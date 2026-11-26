@@ -1,4 +1,34 @@
-# Current: Qualify and deploy merged main, migrate DB, restore portal — 2026-11-26
+# Current: Gemini OAuth connection completed — 2026-11-26
+
+User requested updating Gemini's Homelab MCP connection, explicitly approved
+OAuth authorization, then approved deploying the compatibility fix and finishing
+the connection. Work stayed in this isolated worktree; no main merge or source
+publication was requested.
+
+Runtime is /opt/homelab-forge/mcp/releases/20261126T233207Z-ad20beed-gemini-compat,
+from source commit ad20beed021d1eb3bcc77e8afe23316a034064af. Two narrow fixes:
+consent HTML uses Referrer-Policy same-origin so browsers preserve the form's
+Origin; redirects retain no-referrer. MCP 2025-11-25 is admitted and negotiated,
+with the three older protocol versions retained. Unknown/null Origins, CSRF,
+PKCE and read-only scopes remain covered. Both regressions failed before their
+corrections, then passed. Full MCP suite: 56 tests pass, no skips, including
+disposable PostgreSQL integration. Live runtime hashes match the qualified
+source. Service and public health checks pass; config and credentials unchanged.
+
+Gemini web reports Connected and Account linked for Homelab PostgreSQL Read Only.
+Tool schemas show query, list_tables and describe_table, each Read-only and
+Auth-required. The native Mac app recognizes the endpoint as already connected
+and exposes the connector through @Homelab. The verification draft was cleared;
+no Gemini chat message or live database content query was sent. Temporary local
+client-secret/password and sign-in screenshot copies were removed.
+
+Evidence: /mnt/data/homelab-gemini-oauth-evidence-tfn9xz6h, including source/log
+hashes, deployment receipts, the final patch and gemini-connection-verification.json.
+The source fix branch is codex/gemini-mcp-oauth-tfn9xz6h, local to Mission Control.
+It has not been pushed or merged into main. Future main-based MCP deployment
+must incorporate the fix. Existing OAuth work on backup/main remains separate.
+
+# Previous: Qualify and deploy merged main, migrate DB, restore portal — 2026-11-26
 
 User authorizes starting Jenkins verification, fixing failures, deploying the
 matched web/UI, database and runner/worker release, and restoring the portal.
