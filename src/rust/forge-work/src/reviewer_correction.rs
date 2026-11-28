@@ -7,10 +7,8 @@
 //! source.
 //!
 //! correct() runs inside the caller's transaction (the
-//! verdict path's, or the owner resume's); the resume itself
-//! goes through the decision port in its own transaction
-//! (the F4c fused split), where the bound authority is
-//! re-validated against freshly locked rows.
+//! verdict path's, or the owner resume's); the resume revalidates its typed
+//! authority and writes on that same transaction and locked rows.
 
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -661,23 +659,26 @@ impl ReviewerCorrectionProvider {
             revision: int_of(critic, "revision"),
             target_sha256: text(peer, "target_sha256").to_string(),
         };
-        let receipt = flow.decisions().resume_corrected(
-            &ResumeRequest {
-                project_alias: text(w, "project_alias").to_string(),
-                task_id: uuid_of(critic, "id"),
-                expected_revision: int_of(critic, "revision"),
-                idempotency_key: match command {
-                    Some(command) => command.idempotency_key.clone(),
-                    None => format!("peer-correction-{}", text(critic, "latest_attempt_id")),
+        let receipt = tx.transition(
+            crate::workflow_transition::WorkflowTransition::ResumeCorrected {
+                request: &ResumeRequest {
+                    project_alias: text(w, "project_alias").to_string(),
+                    task_id: uuid_of(critic, "id"),
+                    expected_revision: int_of(critic, "revision"),
+                    idempotency_key: match command {
+                        Some(command) => command.idempotency_key.clone(),
+                        None => format!("peer-correction-{}", text(critic, "latest_attempt_id")),
+                    },
+                    agent_profile: profile.clone(),
+                    reconciliation_receipt_id: uuid_of(&rec, "receipt_id"),
+                    note: note.clone(),
+                    allowed_modes: vec!["review".to_string()],
+                    recipe_digest: recipe.digest.clone(),
+                    actor: operator_actor(&flow.config().owner),
                 },
-                agent_profile: profile.clone(),
-                reconciliation_receipt_id: uuid_of(&rec, "receipt_id"),
-                note: note.clone(),
-                allowed_modes: vec!["review".to_string()],
-                recipe_digest: recipe.digest.clone(),
-                actor: operator_actor(&flow.config().owner),
+                recipe: &recipe,
+                authority: &authority,
             },
-            &authority,
         )?;
         tx.insert_action(&json!({
             "workflow_id": workflow_id.to_string(),

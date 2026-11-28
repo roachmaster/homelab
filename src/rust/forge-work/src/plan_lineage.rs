@@ -422,20 +422,23 @@ impl PlanLineageRecovery {
                 attempt_id: command.attempt_id,
                 revision: command.expected_revision,
             };
-            let receipt = flow.decisions().resume_plan_lineage(
-                &ResumeRequest {
-                    project_alias: command.project_alias.clone(),
-                    task_id: command.task_id,
-                    expected_revision: command.expected_revision,
-                    idempotency_key: command.idempotency_key.to_string(),
-                    agent_profile: text(&snapshot, "author_profile").to_string(),
-                    reconciliation_receipt_id: command.reconciliation_receipt_id,
-                    note: RESUME_NOTE.to_string(),
-                    allowed_modes: vec!["implement".to_string()],
-                    recipe_digest: author_recipe.digest.clone(),
-                    actor: operator_actor(&flow.config().owner),
+            let receipt = tx.transition(
+                crate::workflow_transition::WorkflowTransition::ResumePlanLineage {
+                    request: &ResumeRequest {
+                        project_alias: command.project_alias.clone(),
+                        task_id: command.task_id,
+                        expected_revision: command.expected_revision,
+                        idempotency_key: command.idempotency_key.to_string(),
+                        agent_profile: text(&snapshot, "author_profile").to_string(),
+                        reconciliation_receipt_id: command.reconciliation_receipt_id,
+                        note: RESUME_NOTE.to_string(),
+                        allowed_modes: vec!["implement".to_string()],
+                        recipe_digest: author_recipe.digest.clone(),
+                        actor: operator_actor(&flow.config().owner),
+                    },
+                    recipe: &author_recipe,
+                    authority: &authority,
                 },
-                &authority,
             )?;
             let intent = json!({
                 "policy": POLICY,

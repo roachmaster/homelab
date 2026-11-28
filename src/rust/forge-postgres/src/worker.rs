@@ -530,7 +530,7 @@ impl WorkerApi {
                 &[&REVIEW_ADMISSION_LOCK_SALT],
             )?;
             tx.call_json(
-                "SELECT forge_coding_worker_api.queue_review($1, $2, $3)",
+                "SELECT to_jsonb(forge_coding_worker_api.queue_review($1, $2, $3))",
                 &[&claim.attempt_id, &claim.attempt_token, &receipt_id],
             )
         })?;

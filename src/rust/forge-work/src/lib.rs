@@ -66,6 +66,7 @@ pub mod workflow_factory;
 pub mod workflow_feedback;
 pub mod workflow_ingress;
 pub mod workflow_policy;
+pub mod workflow_transition;
 pub mod workflow_tx;
 
 pub use catalog::WorkCatalog;

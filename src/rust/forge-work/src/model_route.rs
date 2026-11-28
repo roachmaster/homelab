@@ -14,6 +14,7 @@
 //! proof ports, the stateless PublishedQuotaProof, the
 //! execution-policy provider, and the three store services.
 
+use crate::workflow_transition::WorkflowTransition;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -741,7 +742,7 @@ impl WorkflowStore {
             } else {
                 operator_actor(&self.config().owner)
             };
-            let receipt = self.decisions().resume(&ResumeRequest {
+            let receipt = tx.transition(WorkflowTransition::ResumeProviderModel{request:&ResumeRequest {
                 project_alias: command.project_alias.clone(),
                 task_id: command.task_id,
                 expected_revision: command.expected_revision,
@@ -755,7 +756,7 @@ impl WorkflowStore {
                 allowed_modes: vec!["plan".to_string(), "implement".to_string()],
                 recipe_digest: selected.digest.clone(),
                 actor: actor.clone(),
-            })?;
+            },recipe: &selected, authority:&authority})?;
             let finish = json!({
                 "status": "provider_model_routed",
                 "intent_sha256": sha256_canonical(&intent),
@@ -992,7 +993,7 @@ impl WorkflowStore {
                 revision: int_of(&task, "revision"),
             };
             authority.validate(&task, "provider_model_route")?;
-            let receipt = self.decisions().resume(&ResumeRequest {
+            let receipt = tx.transition(WorkflowTransition::ResumeProviderModel{request:&ResumeRequest {
                 project_alias: command.project_alias.clone(),
                 task_id: command.task_id,
                 expected_revision: command.expected_revision,
@@ -1009,7 +1010,7 @@ impl WorkflowStore {
                 allowed_modes: vec!["plan".to_string(), "implement".to_string()],
                 recipe_digest: recipe.digest.clone(),
                 actor: coordinator_actor(),
-            })?;
+            },recipe: &recipe, authority:&authority})?;
             tx.insert_action(&json!({
                 "workflow_id": workflow_id.to_string(),
                 "owner_id": self.config().owner,
@@ -1196,7 +1197,7 @@ impl WorkflowStore {
             };
             authority.validate(&task, "stopped_binary_pin")?;
             let actor = operator_actor(&self.config().owner);
-            let receipt = self.decisions().resume(&ResumeRequest {
+            let receipt = tx.transition(WorkflowTransition::ResumeBinaryPin{request:&ResumeRequest {
                 project_alias: command.project_alias.clone(),
                 task_id: command.task_id,
                 expected_revision: command.expected_revision,
@@ -1210,7 +1211,7 @@ impl WorkflowStore {
                 allowed_modes: vec!["plan".to_string()],
                 recipe_digest: recipe.digest.clone(),
                 actor: actor.clone(),
-            })?;
+            },recipe: &recipe, authority:&authority})?;
             let proof_doc = json!({
                 "task_id": evidence.task_id.to_string(),
                 "attempt_id": evidence.attempt_id.to_string(),
@@ -1695,6 +1696,36 @@ mod tests {
     }
 
     impl WorkflowTx for FakeTx {
+        fn transition(
+            &mut self,
+            operation: crate::workflow_transition::WorkflowTransition<'_>,
+        ) -> Result<Value, WorkError> {
+            use crate::workflow_transition::WorkflowTransition;
+            let task = self.task.as_ref().expect("fixture task");
+            let request = match operation {
+                WorkflowTransition::ResumeProviderModel {
+                    request,
+                    authority,
+                    recipe,
+                } => {
+                    authority.validate(task, "provider_model_route")?;
+                    assert_eq!(recipe.digest, request.recipe_digest);
+                    request
+                }
+                WorkflowTransition::ResumeBinaryPin {
+                    request,
+                    authority,
+                    recipe,
+                } => {
+                    authority.validate(task, "stopped_binary_pin")?;
+                    assert_eq!(recipe.digest, request.recipe_digest);
+                    request
+                }
+                _ => panic!("unexpected scripted transition"),
+            };
+            assert_eq!(request.task_id.to_string(), task["id"]);
+            Ok(json!({"status":"resumed","task_id":request.task_id.to_string()}))
+        }
         fn scope_id(&self) -> u64 {
             self.scope
         }

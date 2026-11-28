@@ -27,7 +27,8 @@ fn retry_policy_max(
         .map_err(work_err)?;
     let policy = policies.first().ok_or_else(not_reviewable)?;
     policy
-        .try_get("max_infrastructure_retries")
+        .try_get::<_, Option<i32>>("max_infrastructure_retries")
+        .map(|value| value.map(i64::from))
         .map_err(|e| forge_work::WorkError::store(e.to_string()))
 }
 
@@ -74,9 +75,11 @@ pub(crate) fn append_review_retry(
     note: &str,
 ) -> Result<Uuid, forge_work::WorkError> {
     let max = retry_policy_max(tx, store, task)?;
-    let retries: i64 = review
-        .try_get("infrastructure_retries")
-        .map_err(|e| forge_work::WorkError::store(e.to_string()))?;
+    let retries = i64::from(
+        review
+            .try_get::<_, i32>("infrastructure_retries")
+            .map_err(|e| forge_work::WorkError::store(e.to_string()))?,
+    );
     if let Some(max) = max {
         if retries >= max {
             return Err(forge_work::WorkError::rejected(409, "not_reviewable"));
@@ -85,7 +88,7 @@ pub(crate) fn append_review_retry(
     insert_review_retry(tx, store, task, review, note)
 }
 
-enum BoundAuthority<'a> {
+pub(crate) enum BoundAuthority<'a> {
     Preparation(&'a forge_work::workflow_ingress::BoundPreparationRetryAuthority),
     Owner(&'a forge_work::owner_reverification::BoundOwnerVerificationAuthority),
     Postfix(&'a forge_work::native_ci_postfix::BoundPostfixVerificationAuthority),
@@ -100,6 +103,16 @@ enum BoundAuthority<'a> {
 /// row must still exist), in Python's _append_review_retry
 /// order.
 fn review_decide_bound(
+    store: &PgWorkStore,
+    request: &forge_work::decision_requests::ReviewDecideRequest,
+    authority: BoundAuthority<'_>,
+) -> Result<Value, forge_work::WorkError> {
+    run_tx(store, |tx| {
+        review_decide_bound_in_tx(tx, store, request, authority)
+    })
+}
+pub(crate) fn review_decide_bound_in_tx(
+    tx: &mut crate::tx::Tx<'_, '_>,
     store: &PgWorkStore,
     request: &forge_work::decision_requests::ReviewDecideRequest,
     authority: BoundAuthority<'_>,
@@ -145,187 +158,192 @@ fn review_decide_bound(
         "findings": request.findings,
         "verified_finding_ids": request.verified_finding_ids,
     }));
-    run_tx(store, |tx| {
-        let task = control_task(
-            tx,
-            store,
-            crate::work_control::ControlRequest {
-                project_alias: &request.project_alias,
-                task_id: request.task_id,
-                expected_revision: request.expected_revision,
-                key: &request.idempotency_key,
-                action: "review_decide",
-                intent: &intent,
-            },
-        )?;
-        if let Some(replay) = &task.replay {
-            return Ok(replay.clone());
+
+    let task = control_task(
+        tx,
+        store,
+        crate::work_control::ControlRequest {
+            project_alias: &request.project_alias,
+            task_id: request.task_id,
+            expected_revision: request.expected_revision,
+            key: &request.idempotency_key,
+            action: "review_decide",
+            intent: &intent,
+        },
+    )?;
+    if let Some(replay) = &task.replay {
+        return Ok(replay.clone());
+    }
+    let task_value = serde_json::json!({
+        "id": task.task_id.to_string(),
+        "owner_id": store.owner,
+        "project_alias": task.project_alias,
+        "workflow_id": task.workflow_id.map(|id| id.to_string()),
+        "latest_attempt_id": task.latest_attempt_id.map(|id| id.to_string()),
+        "revision": task.revision,
+        "mode": task.mode,
+        "status": task.status,
+    });
+    match &authority {
+        BoundAuthority::Preparation(bound) => {
+            bound.validate_review_decision(request.decision, request.review_id)?;
+            bound.validate(&task_value, "code")?;
         }
-        let task_value = serde_json::json!({
-            "id": task.task_id.to_string(),
-            "owner_id": store.owner,
-            "project_alias": task.project_alias,
-            "workflow_id": task.workflow_id.map(|id| id.to_string()),
-            "latest_attempt_id": task.latest_attempt_id.map(|id| id.to_string()),
-            "revision": task.revision,
-            "mode": task.mode,
-            "status": task.status,
-        });
-        match &authority {
-            BoundAuthority::Preparation(bound) => {
-                bound.validate_review_decision(request.decision, request.review_id)?;
-                bound.validate(&task_value, "code")?;
-            }
-            BoundAuthority::Owner(bound) => {
-                bound.validate_review_decision(request.decision, request.review_id)?;
-                bound.validate(&task_value, "code")?;
-            }
-            BoundAuthority::Postfix(bound) => {
-                bound.validate_review_decision(request.decision, request.review_id)?;
-                bound.validate(&task_value, "code")?;
-            }
+        BoundAuthority::Owner(bound) => {
+            bound.validate_review_decision(request.decision, request.review_id)?;
+            bound.validate(&task_value, "code")?;
         }
-        let not_reviewable = || forge_work::WorkError::rejected(409, "not_reviewable");
-        if task.status != "awaiting_review" {
-            return Err(not_reviewable());
+        BoundAuthority::Postfix(bound) => {
+            bound.validate_review_decision(request.decision, request.review_id)?;
+            bound.validate(&task_value, "code")?;
         }
-        let review_params: &[&(dyn ToSql + Sync)] = &[
-            &store.owner,
-            &request.project_alias,
-            &request.task_id,
-            &request.review_id,
-        ];
-        let reviews = tx
+    }
+    let not_reviewable = || forge_work::WorkError::rejected(409, "not_reviewable");
+    if task.status != "awaiting_review" {
+        return Err(not_reviewable());
+    }
+    let review_params: &[&(dyn ToSql + Sync)] = &[
+        &store.owner,
+        &request.project_alias,
+        &request.task_id,
+        &request.review_id,
+    ];
+    let reviews = tx
             .query_rows(
                 "SELECT * FROM forge_agent.coding_reviews WHERE owner_id=$1 AND project_alias=$2 AND task_id=$3 AND review_id=$4 FOR UPDATE",
                 review_params,
             )
             .map_err(work_err)?;
-        let review = reviews.first().ok_or_else(not_reviewable)?;
-        let review_attempt: Option<Uuid> = col(review, "attempt_id")?;
-        let review_status: String = col(review, "status")?;
-        if review_attempt != task.latest_attempt_id
-            || ["pending", "checking", "approved", "cancelled"].contains(&review_status.as_str())
-        {
-            return Err(not_reviewable());
+    let review = reviews.first().ok_or_else(not_reviewable)?;
+    let review_attempt: Option<Uuid> = col(review, "attempt_id")?;
+    let review_status: String = col(review, "status")?;
+    if review_attempt != task.latest_attempt_id
+        || ["pending", "checking", "approved", "cancelled"].contains(&review_status.as_str())
+    {
+        return Err(not_reviewable());
+    }
+    if request.decision != ReviewDecision::RetryInfrastructure {
+        return Err(forge_work::WorkError::rejected(403, "denied"));
+    }
+    let mut result = serde_json::json!({
+        "project_alias": request.project_alias,
+        "task_id": request.task_id.to_string(),
+        "base_revision": request.expected_revision,
+        "revision": request.expected_revision + 1,
+        "status": task.status,
+        "review_id": request.review_id.to_string(),
+    });
+    let new_review_id = match &authority {
+        BoundAuthority::Preparation(_) => {
+            append_review_retry(tx, store, &task, review, &request.note)?
         }
-        if request.decision != ReviewDecision::RetryInfrastructure {
-            return Err(forge_work::WorkError::rejected(403, "denied"));
-        }
-        let mut result = serde_json::json!({
-            "project_alias": request.project_alias,
-            "task_id": request.task_id.to_string(),
-            "base_revision": request.expected_revision,
-            "revision": request.expected_revision + 1,
-            "status": task.status,
-            "review_id": request.review_id.to_string(),
-        });
-        let new_review_id = match &authority {
-            BoundAuthority::Preparation(_) => {
-                append_review_retry(tx, store, &task, review, &request.note)?
-            }
-            BoundAuthority::Owner(bound) => {
-                // The policy row must exist even for the
-                // manual authority; only the cap is skipped.
-                let _max = retry_policy_max(tx, store, &task)?;
-                let doc_params: &[&(dyn ToSql + Sync)] = &[&request.review_id];
-                let docs = tx
+        BoundAuthority::Owner(bound) => {
+            // The policy row must exist even for the
+            // manual authority; only the cap is skipped.
+            let _max = retry_policy_max(tx, store, &task)?;
+            let doc_params: &[&(dyn ToSql + Sync)] = &[&request.review_id];
+            let docs = tx
                     .query_rows(
                         "SELECT to_jsonb(t) AS doc FROM (SELECT * FROM forge_agent.coding_reviews WHERE review_id=$1) t",
                         doc_params,
                     )
                     .map_err(work_err)?;
-                let review_value: Value = docs
-                    .first()
-                    .and_then(|row| row.get::<usize, Option<Value>>(0))
-                    .ok_or_else(not_reviewable)?;
-                let max_params: &[&(dyn ToSql + Sync)] =
-                    &[&store.owner, &request.project_alias, &request.task_id];
-                let max_rows = tx
+            let review_value: Value = docs
+                .first()
+                .and_then(|row| row.get::<usize, Option<Value>>(0))
+                .ok_or_else(not_reviewable)?;
+            let max_params: &[&(dyn ToSql + Sync)] =
+                &[&store.owner, &request.project_alias, &request.task_id];
+            let max_rows = tx
                     .query_rows(
                         "SELECT max(review_no) AS latest FROM forge_agent.coding_reviews WHERE owner_id=$1 AND project_alias=$2 AND task_id=$3",
                         max_params,
                     )
                     .map_err(work_err)?;
-                let max_review_no: Option<i64> = max_rows
-                    .first()
-                    .and_then(|row| row.try_get("latest").ok())
-                    .flatten();
-                let attempt_value: Option<Value> = match task.latest_attempt_id {
-                    Some(attempt_id) => {
-                        let params: &[&(dyn ToSql + Sync)] = &[
-                            &store.owner,
-                            &request.project_alias,
-                            &request.task_id,
-                            &attempt_id,
-                        ];
-                        let rows = tx
+            let max_review_no: Option<i64> = max_rows
+                .first()
+                .map(|row| row.try_get::<_, Option<i32>>("latest"))
+                .transpose()
+                .map_err(|error| forge_work::WorkError::store(error.to_string()))?
+                .flatten()
+                .map(i64::from);
+            let attempt_value: Option<Value> = match task.latest_attempt_id {
+                Some(attempt_id) => {
+                    let params: &[&(dyn ToSql + Sync)] = &[
+                        &store.owner,
+                        &request.project_alias,
+                        &request.task_id,
+                        &attempt_id,
+                    ];
+                    let rows = tx
                             .query_rows(
                                 "SELECT to_jsonb(t) AS doc FROM (SELECT phase, reservation_active, lease_expires_at, result_sha256 FROM forge_agent.coding_attempts WHERE owner_id=$1 AND project_alias=$2 AND task_id=$3 AND attempt_id=$4) t",
                                 params,
                             )
                             .map_err(work_err)?;
-                        rows.first()
-                            .and_then(|row| row.get::<usize, Option<Value>>(0))
-                    }
-                    None => None,
-                };
-                bound.validate_append_rows(
-                    &task_value,
-                    &review_value,
-                    max_review_no,
-                    attempt_value.as_ref(),
-                )?;
-                insert_review_retry(tx, store, &task, review, &request.note)?
-            }
-            BoundAuthority::Postfix(bound) => {
-                // The M38 manual authority mirrors the owner
-                // path (policy row must exist, automatic cap
-                // skipped); its validate_append has no
-                // failed-CI witness or attempt probe - the
-                // bound review's checks never ran.
-                let _max = retry_policy_max(tx, store, &task)?;
-                let doc_params: &[&(dyn ToSql + Sync)] = &[&request.review_id];
-                let docs = tx
+                    rows.first()
+                        .and_then(|row| row.get::<usize, Option<Value>>(0))
+                }
+                None => None,
+            };
+            bound.validate_append_rows(
+                &task_value,
+                &review_value,
+                max_review_no,
+                attempt_value.as_ref(),
+            )?;
+            insert_review_retry(tx, store, &task, review, &request.note)?
+        }
+        BoundAuthority::Postfix(bound) => {
+            // The M38 manual authority mirrors the owner
+            // path (policy row must exist, automatic cap
+            // skipped); its validate_append has no
+            // failed-CI witness or attempt probe - the
+            // bound review's checks never ran.
+            let _max = retry_policy_max(tx, store, &task)?;
+            let doc_params: &[&(dyn ToSql + Sync)] = &[&request.review_id];
+            let docs = tx
                     .query_rows(
                         "SELECT to_jsonb(t) AS doc FROM (SELECT * FROM forge_agent.coding_reviews WHERE review_id=$1) t",
                         doc_params,
                     )
                     .map_err(work_err)?;
-                let review_value: Value = docs
-                    .first()
-                    .and_then(|row| row.get::<usize, Option<Value>>(0))
-                    .ok_or_else(not_reviewable)?;
-                let max_params: &[&(dyn ToSql + Sync)] =
-                    &[&store.owner, &request.project_alias, &request.task_id];
-                let max_rows = tx
+            let review_value: Value = docs
+                .first()
+                .and_then(|row| row.get::<usize, Option<Value>>(0))
+                .ok_or_else(not_reviewable)?;
+            let max_params: &[&(dyn ToSql + Sync)] =
+                &[&store.owner, &request.project_alias, &request.task_id];
+            let max_rows = tx
                     .query_rows(
                         "SELECT max(review_no) AS latest FROM forge_agent.coding_reviews WHERE owner_id=$1 AND project_alias=$2 AND task_id=$3",
                         max_params,
                     )
                     .map_err(work_err)?;
-                let max_review_no: Option<i64> = max_rows
-                    .first()
-                    .and_then(|row| row.try_get("latest").ok())
-                    .flatten();
-                bound.validate_append_rows(&task_value, &review_value, max_review_no)?;
-                insert_review_retry(tx, store, &task, review, &request.note)?
-            }
-        };
-        result["review_id"] = Value::String(new_review_id.to_string());
-        control_record(
-            tx,
-            store,
-            &task,
-            request.expected_revision,
-            &request.idempotency_key,
-            "review_decide",
-            &intent,
-            &result,
-            &request.actor,
-        )?;
-        Ok(result)
-    })
+            let max_review_no: Option<i64> = max_rows
+                .first()
+                .map(|row| row.try_get::<_, Option<i32>>("latest"))
+                .transpose()
+                .map_err(|error| forge_work::WorkError::store(error.to_string()))?
+                .flatten()
+                .map(i64::from);
+            bound.validate_append_rows(&task_value, &review_value, max_review_no)?;
+            insert_review_retry(tx, store, &task, review, &request.note)?
+        }
+    };
+    result["review_id"] = Value::String(new_review_id.to_string());
+    control_record(
+        tx,
+        store,
+        &task,
+        request.expected_revision,
+        &request.idempotency_key,
+        "review_decide",
+        &intent,
+        &result,
+        &request.actor,
+    )?;
+    Ok(result)
 }
 
 /// WorkflowDecisionPort::review_decide_preparation (F5d).
@@ -897,104 +915,123 @@ pub(crate) fn handoff_author_full(
     workspace_digest: Option<&str>,
     authority: &forge_work::agent_handoff::BoundAuthorHandoffAuthority,
 ) -> Result<Value, forge_work::WorkError> {
+    run_tx(store, |tx| {
+        handoff_author_full_in_tx(
+            tx,
+            store,
+            command,
+            target_profile,
+            recipe,
+            workspace_digest,
+            authority,
+        )
+    })
+}
+pub(crate) fn handoff_author_full_in_tx(
+    tx: &mut crate::tx::Tx<'_, '_>,
+    store: &PgWorkStore,
+    command: &forge_work::operator_dtos::AuthorHandoff,
+    target_profile: &str,
+    recipe: &forge_work::pinned_recipe::PinnedRecipe,
+    workspace_digest: Option<&str>,
+    authority: &forge_work::agent_handoff::BoundAuthorHandoffAuthority,
+) -> Result<Value, forge_work::WorkError> {
     if target_profile != authority.target_profile
         || recipe.digest != authority.recipe_digest
         || workspace_digest != authority.workspace_digest.as_deref()
     {
         return Err(forge_work::WorkError::rejected(403, "denied"));
     }
-    run_tx(store, |tx| {
-        let params: &[&(dyn ToSql + Sync)] =
-            &[&store.owner, &command.project_alias, &command.task_id];
-        let task = tx
+
+    let params: &[&(dyn ToSql + Sync)] = &[&store.owner, &command.project_alias, &command.task_id];
+    let task = tx
             .call_json(
                 "SELECT to_jsonb(t) FROM (SELECT * FROM forge_agent.coding_tasks WHERE (owner_id, project_alias, id) = ($1, $2, $3) FOR UPDATE) t",
                 params,
             )
             .map_err(work_err)?
             .ok_or_else(|| forge_work::WorkError::not_found("task"))?;
-        authority.validate(&task, "author_handoff")?;
-        let not_reviewable = || forge_work::WorkError::rejected(409, "not_reviewable");
-        // PinnedRecipe's parse already refuses a non-null
-        // generation_token_limit, as Python's check requires.
-        if !task["cancelled_at"].is_null()
-            || !task["workflow_review_id"].is_null()
-            || recipe.mode != task["mode"].as_str().unwrap_or("")
-            || recipe.backend != "codex"
-            || command.expected_revision >= MAX_REVISION
-        {
-            return Err(not_reviewable());
-        }
-        if task["status"].as_str() == Some("quota_blocked") {
-            let count_params: &[&(dyn ToSql + Sync)] = &[&store.owner, &command.project_alias];
-            let counts = tx
+    authority.validate(&task, "author_handoff")?;
+    let not_reviewable = || forge_work::WorkError::rejected(409, "not_reviewable");
+    // PinnedRecipe's parse already refuses a non-null
+    // generation_token_limit, as Python's check requires.
+    if !task["cancelled_at"].is_null()
+        || !task["workflow_review_id"].is_null()
+        || recipe.mode != task["mode"].as_str().unwrap_or("")
+        || recipe.backend != "codex"
+        || command.expected_revision >= MAX_REVISION
+    {
+        return Err(not_reviewable());
+    }
+    if task["status"].as_str() == Some("quota_blocked") {
+        let count_params: &[&(dyn ToSql + Sync)] = &[&store.owner, &command.project_alias];
+        let counts = tx
                 .query_rows(
                     "SELECT count(*) AS pending FROM forge_agent.coding_tasks WHERE owner_id=$1 AND project_alias=$2 AND status IN ('queued','running','cancel_requested')",
                     count_params,
                 )
                 .map_err(work_err)?;
-            let pending: i64 = counts
-                .first()
-                .ok_or_else(|| forge_work::WorkError::store("pending count missing"))?
-                .try_get("pending")
-                .map_err(|e| forge_work::WorkError::store(e.to_string()))?;
-            if pending >= store.max_pending {
-                return Err(forge_work::WorkError::rejected(503, "queue_full"));
-            }
-        } else if task["resume_workspace_digest"].as_str() != workspace_digest {
-            return Err(forge_work::WorkError::rejected(409, "reconcile_required"));
+        let pending: i64 = counts
+            .first()
+            .ok_or_else(|| forge_work::WorkError::store("pending count missing"))?
+            .try_get("pending")
+            .map_err(|e| forge_work::WorkError::store(e.to_string()))?;
+        if pending >= store.max_pending {
+            return Err(forge_work::WorkError::rejected(503, "queue_full"));
         }
-        let recipe_document = recipe.to_dict();
-        let update_params: &[&(dyn ToSql + Sync)] = &[
-            &target_profile,
-            &recipe_document,
-            &recipe.digest,
-            &workspace_digest,
-            &store.owner,
-            &command.project_alias,
-            &command.task_id,
-            &command.expected_revision,
-        ];
-        let updated = tx
+    } else if task["resume_workspace_digest"].as_str() != workspace_digest {
+        return Err(forge_work::WorkError::rejected(409, "reconcile_required"));
+    }
+    let recipe_document = recipe.to_dict();
+    let update_params: &[&(dyn ToSql + Sync)] = &[
+        &target_profile,
+        &recipe_document,
+        &recipe.digest,
+        &workspace_digest,
+        &store.owner,
+        &command.project_alias,
+        &command.task_id,
+        &command.expected_revision,
+    ];
+    let updated = tx
             .query_rows(
                 "UPDATE forge_agent.coding_tasks SET status='queued', revision=revision+1, agent_profile=$1, pinned_recipe=$2, recipe_digest=$3, resume_workspace_digest=$4, updated_at=clock_timestamp() WHERE (owner_id, project_alias, id, revision) = ($5, $6, $7, $8) RETURNING revision",
                 update_params,
             )
             .map_err(work_err)?;
-        let new_revision: i64 = updated
-            .first()
-            .ok_or_else(|| forge_work::WorkError::rejected(409, "revision_conflict"))?
-            .try_get("revision")
-            .map_err(|e| forge_work::WorkError::store(e.to_string()))?;
-        insert_event(
-            tx,
-            &store.owner,
-            &command.project_alias,
-            command.task_id,
-            "resumed",
-            serde_json::json!({
-                "base_revision": command.expected_revision,
-                "revision": new_revision,
-                "agent_profile": target_profile,
-                "recipe_digest": recipe.digest,
-                "workspace_digest": workspace_digest,
-                "reason": "provider_author_handoff",
-            }),
-            crate::work_rows::EventOptions {
-                actor: &coordinator_actor(),
-                cause: None,
-                first: false,
-            },
-        )?;
-        Ok(serde_json::json!({
-            "project_alias": command.project_alias,
-            "task_id": command.task_id.to_string(),
+    let new_revision: i64 = updated
+        .first()
+        .ok_or_else(|| forge_work::WorkError::rejected(409, "revision_conflict"))?
+        .try_get("revision")
+        .map_err(|e| forge_work::WorkError::store(e.to_string()))?;
+    insert_event(
+        tx,
+        &store.owner,
+        &command.project_alias,
+        command.task_id,
+        "resumed",
+        serde_json::json!({
             "base_revision": command.expected_revision,
             "revision": new_revision,
-            "status": "queued",
+            "agent_profile": target_profile,
             "recipe_digest": recipe.digest,
-        }))
-    })
+            "workspace_digest": workspace_digest,
+            "reason": "provider_author_handoff",
+        }),
+        crate::work_rows::EventOptions {
+            actor: &coordinator_actor(),
+            cause: None,
+            first: false,
+        },
+    )?;
+    Ok(serde_json::json!({
+        "project_alias": command.project_alias,
+        "task_id": command.task_id.to_string(),
+        "base_revision": command.expected_revision,
+        "revision": new_revision,
+        "status": "queued",
+        "recipe_digest": recipe.digest,
+    }))
 }
 
 /// WorkDecisionPort::handoff_author, ported from
@@ -1043,6 +1080,18 @@ pub(crate) fn handoff_author(
         let row = rows
             .first()
             .ok_or_else(|| forge_work::WorkError::not_found("task"))?;
+        crate::work_transition::require(
+            tx,
+            store,
+            crate::work_transition::Target {
+                project: &project_alias,
+                task: task_id,
+                revision: col(row, "revision")?,
+                workflow_required: col(row, "workflow_required")?,
+            },
+            crate::work_transition::Operation::Handoff,
+            None,
+        )?;
         let not_reviewable = || forge_work::WorkError::rejected(409, "not_reviewable");
         let recipe_document = pinned_recipe_for(tx, store, &project_alias, &request.recipe_digest)?
             .ok_or_else(|| forge_work::WorkError::rejected(503, "unavailable"))?;

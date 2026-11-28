@@ -83,3 +83,5 @@ pub use worker::{
 pub use worker_context::NativeDeliveryContext;
 
 mod work_receipt_replay;
+
+mod work_transition;

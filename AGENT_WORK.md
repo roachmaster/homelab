@@ -6,9 +6,12 @@ The feature branch contains the Rust Jenkins verifier, runner, release actor,
 PostgreSQL proxy, external delivery and GPU inference worker. Deployment Python
 has been removed from the candidate. Source qualification is in progress.
 
-Before rollout, verify a native Plan can advance through independent review
-and implementation. The current Rust coordinator takes a second project lock
-during a workflow decision. Qualify the integrated fix through branch and main
+MCP is live on Rust `a93c733c`. The endpoint returns task briefs by default;
+agents pull assignment, metadata and paged query results when needed.
+
+Native Plan, independent review and implementation now advance on one database
+transaction in disposable PostgreSQL. The restored portal data matched on all
+270 comparisons. Qualify the integrated actor and Jenkins installer through
 CI, take a fresh database backup, drain the runner queue, and activate the
 matched runner, publisher, verifier and release actor together.
 

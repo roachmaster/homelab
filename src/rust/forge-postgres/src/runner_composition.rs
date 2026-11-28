@@ -953,12 +953,16 @@ fn coordinator_config(config: &WorkApiConfig) -> forge_work::workflow::Coordinat
     }
 }
 
-fn pg_workflow_tx_factory(config: &WorkApiConfig, pg: &PgConfig) -> PgWorkflowTxFactory {
+fn pg_workflow_tx_factory(
+    config: &WorkApiConfig,
+    pg: &PgConfig,
+) -> Result<PgWorkflowTxFactory, WorkError> {
     PgWorkflowTxFactory::new(
         PgSessionFactory::new(pg.clone()),
         config.owner.clone(),
         config.allowed_projects.clone(),
     )
+    .with_transitions(pg_work_store(config, pg)?)
 }
 
 fn build_workflow_store(
@@ -966,14 +970,14 @@ fn build_workflow_store(
     pg: &PgConfig,
 ) -> Result<Rc<forge_work::workflow::WorkflowStore>, WorkError> {
     let handoff = forge_work::agent_handoff::AgentHandoffProvider::new(
-        Box::new(pg_workflow_tx_factory(config, pg)),
+        Box::new(pg_workflow_tx_factory(config, pg)?),
         Box::new(config.clone()),
         Box::new(forge_work::work_config::native_policy_matches),
         config.owner.clone(),
     );
     let execution_policy = ExecutionPolicyProvider::new(
         Box::new(config.clone()),
-        Box::new(pg_workflow_tx_factory(config, pg)),
+        Box::new(pg_workflow_tx_factory(config, pg)?),
         Box::new(forge_work::work_config::native_policy_matches),
         config.owner.clone(),
         Box::new(handoff),
@@ -981,7 +985,7 @@ fn build_workflow_store(
     let store_factory = WorkflowStoreFactory {
         config: coordinator_config(config),
         catalog: Box::new(config.clone()),
-        tx_factory: Box::new(pg_workflow_tx_factory(config, pg)),
+        tx_factory: Box::new(pg_workflow_tx_factory(config, pg)?),
         decisions: Box::new(PgWorkflowDecisions::new(pg_work_store(config, pg)?)),
         native_policy_matches: Box::new(forge_work::work_config::native_policy_matches),
         retry_events_enabled: true,
@@ -1557,3 +1561,7 @@ mod runner_control_replay_pg_tests;
 #[cfg(all(test, feature = "test-support"))]
 #[path = "runner_result_pg_tests.rs"]
 mod runner_result_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_workflow_transition_pg_tests.rs"]
+mod runner_workflow_transition_pg_tests;

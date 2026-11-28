@@ -3563,3 +3563,50 @@ Strict all-target/all-feature Clippy for both crates and formatting passed.
 Logs `/mnt/data/homelab-build/rust-read-dto-{tests2,clippy}.log`.
 Parent-owned integrated HTTP comparison/header/Event/branch fixes remain the
 final combined-source proof; no deployment qualification is claimed here.
+
+## Rust native workflow transaction authority — 2026-11-28
+
+An owned disposable PostgreSQL predecessor reproduction proved the coordinator's
+project lock blocked its own second-session Plan decision (SQLSTATE 57014 with a
+one-second fixture deadline). Native Plan/code decisions, reviewer correction,
+retry/continuation/model-route/binary-pin recovery, owner verification and author
+handoff now use a closed `WorkflowTx::transition` port on the current SQL handle.
+Factories bind their owner/project writer context without I/O. Runtime-only
+transaction capability IDs are unique across factories and never enter a stored
+identity, recipe, request or wire reply. Fresh public managed-workflow Plan,
+Review, Resume and weak legacy handoff cannot manufacture authority through an
+actor string; exact original control-receipt replay remains valid.
+
+The adapter validates typed authority on the locked source, binds operation/task/
+revision/owner/project to that transaction, and carries the selected frozen recipe
+instead of resolving a changed current catalog. Independent code approvals retain
+the actual peer attestation. The approved-Plan direction recovery keeps its narrow
+empty-source review exception and records the real reconciliation receipt rather
+than shadowing it with the later Resume reply. Existing public port signatures and
+receipt intent encoding remain unchanged; unsupported transaction adapters fail
+closed. The old standalone decision constructor remains compatible but native
+coordinators no longer use its separate-session methods.
+
+The actual protected-worker regression covers Plan result publication and
+reconciliation, independent reviewer claim/target/verdict, Implement claim and
+approved Plan read, synthetic owned check data, independent code review, and
+normal pending publication. It also rejects public actor spoofing, cross-factory
+capabilities, mismatched action tokens/revisions/recipes, and proves enclosing
+failure rolls back task/decision/control receipt and recovery append together.
+These are owned fixtures with explicit stop inputs and synthetic check results:
+no OS/model turn, Jenkins qualification or live deployment is claimed. This real
+flow additionally exposed and fixes UUID token encoding/decoding, UUID result
+projection for reconcile/queue-review, integer counter decoding and typed NULL
+JSON/timestamp/increment binding in the transaction adapter.
+
+Validation: 147 forge-work and 45 forge-postgres tests passed with disposable
+PostgreSQL required and zero ignored tests; the existing model-route BDD adapter
+is updated without changing its scenarios. Strict all-target/all-feature Clippy
+for both runtime crates, import architecture checks and dependency checks pass.
+Evidence: `/mnt/data/homelab-build/rust-fused-final-tests.log`,
+`rust-fused-bdd-final.log`, `rust-fused-clippy-final.log` and
+`rust-fused-dependencies.log` under the same evidence directory. The predecessor
+reproduction is `/mnt/data/homelab-build/rust-workflow-self-lock-repro-20261128.json`.
+No SQL migration, CI graph, source identity format, model call, remote ref,
+production selector/service or live database was changed. Integration and the
+normal full-main qualification remain required before cutover.

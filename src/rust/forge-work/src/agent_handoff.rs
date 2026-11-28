@@ -9,11 +9,10 @@
 //! (effective / handles_quota / run_once) and replaces
 //! NoAuthorHandoff at composition; the transactional handoff
 //! itself is a WorkflowStore method, as in Python (the
-//! provider drives flow.store). The decision port runs in its
-//! own transaction (the F4c fused split), so the bound
-//! authority is re-validated there against freshly locked
-//! rows; Python validates it on the caller's cursor.
+//! provider drives flow.store). Decisions validate the bound authority and
+//! update the task on the caller's current transaction and locked rows.
 
+use crate::workflow_transition::WorkflowTransition;
 use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -616,13 +615,7 @@ impl WorkflowStore {
                 recipe_digest: target_recipe.digest.clone(),
                 workspace_digest: workspace_digest.clone(),
             };
-            let actual = self.decisions().handoff_author(
-                command,
-                text(&selected, "author_profile"),
-                &target_recipe,
-                workspace_digest.as_deref(),
-                &authority,
-            )?;
+            let actual = tx.transition(WorkflowTransition::Handoff{command,target_profile:text(&selected, "author_profile"),recipe:&target_recipe,workspace_digest:workspace_digest.as_deref(),authority:&authority})?;
             if actual != receipt {
                 return Err(mismatch());
             }

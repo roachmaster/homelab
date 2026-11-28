@@ -113,6 +113,36 @@ impl RetryEvents for FakeTx {
 }
 
 impl WorkflowTx for FakeTx {
+    fn transition(
+        &mut self,
+        operation: forge_work::workflow_transition::WorkflowTransition<'_>,
+    ) -> Result<Value, WorkError> {
+        use forge_work::workflow_transition::WorkflowTransition;
+        let task = self.task.as_ref().expect("fixture task");
+        let request = match operation {
+            WorkflowTransition::ResumeProviderModel {
+                request,
+                authority,
+                recipe,
+            } => {
+                authority.validate(task, "provider_model_route")?;
+                assert_eq!(recipe.digest, request.recipe_digest);
+                request
+            }
+            WorkflowTransition::ResumeBinaryPin {
+                request,
+                authority,
+                recipe,
+            } => {
+                authority.validate(task, "stopped_binary_pin")?;
+                assert_eq!(recipe.digest, request.recipe_digest);
+                request
+            }
+            _ => panic!("unexpected scripted transition"),
+        };
+        assert_eq!(request.task_id.to_string(), task["id"]);
+        Ok(json!({"status":"resumed","task_id":request.task_id.to_string()}))
+    }
     fn scope_id(&self) -> u64 {
         self.scope
     }

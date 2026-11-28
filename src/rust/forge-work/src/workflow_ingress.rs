@@ -9,12 +9,12 @@
 //! transaction, mirroring the Python methods check for check
 //! (including which rejection each failed check raises). The
 //! Bound*Authority capabilities are validated in that same
-//! transaction before the call delegates to the decision port;
-//! the port then re-validates under its own lock (the F4c
-//! composition split - Python held one cursor across both).
+//! transaction; the adapter validates again and writes on that same SQL
+//! handle, retaining the caller's action locks and rollback boundary.
 //! The scan drivers swallow only Rejected per candidate, as
 //! Python does; store failures propagate.
 
+use crate::workflow_transition::WorkflowTransition;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -570,7 +570,7 @@ impl WorkflowStore {
                 intent = event_intent;
                 event = Some(reserved);
             }
-            let receipt = self.decisions().resume(&ResumeRequest {
+            let receipt = tx.transition(WorkflowTransition::ResumeNativeRetry{request:&ResumeRequest {
                 project_alias: project.clone(),
                 task_id,
                 expected_revision,
@@ -581,7 +581,7 @@ impl WorkflowStore {
                 allowed_modes: vec!["implement".to_string()],
                 recipe_digest: recipe.digest.clone(),
                 actor: coordinator_actor(),
-            })?;
+            },recipe: &recipe, authority:&authority})?;
             let mut finish = json!({"status": "native_deadline_retried", "receipt": receipt});
             if let Some(event) = &event {
                 finish["retry_event"] = event.clone();
@@ -1343,20 +1343,25 @@ impl WorkflowStore {
             };
             authority.validate(&task, "code")?;
             authority.validate_review_decision(ReviewDecision::RetryInfrastructure, review_id)?;
-            let receipt = self.decisions().review_decide(&ReviewDecideRequest {
-                project_alias: project.clone(),
-                task_id,
-                expected_revision,
-                review_id,
-                decision: ReviewDecision::RetryInfrastructure,
-                agent_profile: None,
-                note: note.clone(),
-                idempotency_key: idem.clone(),
-                findings: json!([]),
-                verified_finding_ids: Vec::new(),
-                recipe_digest: None,
-                actor: coordinator_actor(),
-            })?;
+            let receipt = tx.transition(
+                crate::workflow_transition::WorkflowTransition::ReviewPreparation {
+                    request: &ReviewDecideRequest {
+                        project_alias: project.clone(),
+                        task_id,
+                        expected_revision,
+                        review_id,
+                        decision: ReviewDecision::RetryInfrastructure,
+                        agent_profile: None,
+                        note: note.clone(),
+                        idempotency_key: idem.clone(),
+                        findings: json!([]),
+                        verified_finding_ids: Vec::new(),
+                        recipe_digest: None,
+                        actor: coordinator_actor(),
+                    },
+                    authority: &authority,
+                },
+            )?;
             Ok(receipt)
         })
     }

@@ -97,7 +97,7 @@ impl ReconcilerApi {
         let proof_json = stop_proof.to_json();
         self.session
             .call_text(
-                "SELECT forge_coding_reconciler_api.reconcile($1, $2, $3, $4)",
+                "SELECT forge_coding_reconciler_api.reconcile($1, $2, $3, $4)::text",
                 &[
                     &lease.task_id,
                     &lease.attempt_id,

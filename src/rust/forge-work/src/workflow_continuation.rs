@@ -9,6 +9,7 @@
 //! lands here in F4f. The external recovery CLI that drives
 //! it is S7 host composition.
 
+use crate::workflow_transition::WorkflowTransition;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -817,7 +818,7 @@ impl WorkflowContinuation {
                 revision: int_of(&task, "revision"),
             };
             authority.validate(&task, "native_startup")?;
-            let receipt = flow.decisions().resume(&ResumeRequest {
+            let receipt = tx.transition(WorkflowTransition::ResumeUnstarted{request:&ResumeRequest {
                 project_alias: command.project_alias.clone(),
                 task_id: command.task_id,
                 expected_revision: command.expected_revision,
@@ -828,7 +829,7 @@ impl WorkflowContinuation {
                 allowed_modes: vec!["plan".to_string()],
                 recipe_digest: author_recipe.digest.clone(),
                 actor: operator_actor(&flow.config().owner),
-            })?;
+            },recipe: &author_recipe, authority:&authority})?;
             tx.insert_action(&json!({
                 "workflow_id": workflow_id.to_string(),
                 "owner_id": flow.config().owner,
@@ -1167,19 +1168,20 @@ impl WorkflowContinuation {
                     .map(|review| uuid_of(review, "review_id")),
             };
             authority.validate(&task, "plan_direction")?;
-            let receipt = flow.decisions().resume(&ResumeRequest {
+            let reconciliation_receipt_id = uuid_of(&receipt, "receipt_id");
+            let receipt = tx.transition(WorkflowTransition::ResumePlanDirection{request:&ResumeRequest {
                 project_alias: command.project_alias.clone(),
                 task_id: command.task_id,
                 expected_revision: command.expected_revision,
                 idempotency_key: format!("plan-direction-{}", command.idempotency_key),
                 agent_profile: text(&snapshot, "author_profile").to_string(),
-                reconciliation_receipt_id: uuid_of(&receipt, "receipt_id"),
+                reconciliation_receipt_id,
                 note: "Implement the saved independently approved Plan. The earlier startup recovery note applied only before Plan approval and is historical now. Preserve scope and report actual changes; normal independent checks and review remain required."
                     .to_string(),
                 allowed_modes: vec!["implement".to_string()],
                 recipe_digest: author_recipe.digest.clone(),
                 actor: operator_actor(&flow.config().owner),
-            })?;
+            },recipe: &author_recipe, authority:&authority})?;
             let mut audit = receipt.clone();
             audit["plan_decision_id"] = json!(uuid_of(&plan, "decision_id").to_string());
             audit["source_attempt_id"] = json!(command.attempt_id.to_string());
@@ -1188,7 +1190,7 @@ impl WorkflowContinuation {
                 None => Value::Null,
             };
             audit["reconciliation_receipt_id"] =
-                json!(uuid_of(&receipt, "receipt_id").to_string());
+                json!(reconciliation_receipt_id.to_string());
             audit["retry_event_id"] = json!(uuid_of(&episode, "event_id").to_string());
             audit["retry_charge"] = charged;
             audit["retained_plan_revisions"] = workflow["plan_revisions"].clone();
