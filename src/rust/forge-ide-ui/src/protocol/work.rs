@@ -233,6 +233,16 @@ fn deserialize_defect_metadata_version<'de, D: serde::Deserializer<'de>>(
     Ok(Some(version))
 }
 
+fn deserialize_workflow_options_version<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u8>, D::Error> {
+    let version = u8::deserialize(deserializer)?;
+    if version != 1 {
+        return Err(serde::de::Error::custom("Unknown workflow options version"));
+    }
+    Ok(Some(version))
+}
+
 fn valid_defect_metadata(kind: WorkTaskKind, defect: Option<&WorkDefect>) -> bool {
     match (kind, defect) {
         (WorkTaskKind::Feature, None) => true,
@@ -833,6 +843,9 @@ pub struct WorkProject {
     pub workflow: Option<WorkWorkflowPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_workflow: Option<WorkWorkflowPolicy>,
+    /// Additional native authors, each with its own frozen workflow authority.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflow_options: Vec<WorkWorkflowPolicy>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -959,6 +972,34 @@ impl WorkCatalog {
                     && p.external_workflow
                         .as_ref()
                         .is_none_or(WorkWorkflowPolicy::is_valid)
+                    && p.workflow_options.len() <= 64
+                    && (p.workflow_options.is_empty() || p.workflow.is_some())
+                    && p.workflow_options.iter().all(WorkWorkflowPolicy::is_valid)
+                    && p.workflow
+                        .iter()
+                        .chain(&p.workflow_options)
+                        .map(|policy| &policy.author_profile)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        == usize::from(p.workflow.is_some()) + p.workflow_options.len()
+                    && p.workflow
+                        .iter()
+                        .chain(&p.workflow_options)
+                        .map(|policy| &policy.policy_digest)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        == usize::from(p.workflow.is_some()) + p.workflow_options.len()
+                    && p.workflow
+                        .iter()
+                        .chain(&p.workflow_options)
+                        .filter_map(|policy| policy.policy_id.as_ref())
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        == p.workflow
+                            .iter()
+                            .chain(&p.workflow_options)
+                            .filter(|policy| policy.policy_id.is_some())
+                            .count()
                     && valid_work_name(&p.alias, 64)
                     && valid_work_label(&p.label, 128)
                     && p.base_revision
@@ -1545,6 +1586,12 @@ impl WorkProgress {
 pub enum WorkRequest {
     WorkCatalog {
         request_id: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_workflow_options_version"
+        )]
+        workflow_options_version: Option<u8>,
     },
     WorkSubmit {
         #[serde(
@@ -1732,7 +1779,7 @@ const fn cicd_stage_log_limit() -> usize {
 impl WorkRequest {
     pub fn request_id(&self) -> &str {
         match self {
-            Self::WorkCatalog { request_id }
+            Self::WorkCatalog { request_id, .. }
             | Self::WorkSubmit { request_id, .. }
             | Self::WorkGet { request_id, .. }
             | Self::WorkList { request_id, .. }
@@ -1857,7 +1904,11 @@ impl WorkRequest {
             && self.project_alias().is_none_or(|v| valid_work_name(v, 64))
             && self.task_id().is_none_or(valid_chat_id)
             && match self {
-                Self::WorkCatalog { .. } | Self::WorkGet { .. } => true,
+                Self::WorkCatalog {
+                    workflow_options_version,
+                    ..
+                } => workflow_options_version.is_none_or(|v| v == 1),
+                Self::WorkGet { .. } => true,
                 Self::WorkSubmit {
                     task_kind,
                     defect,

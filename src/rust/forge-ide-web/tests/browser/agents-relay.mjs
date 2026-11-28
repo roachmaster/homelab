@@ -11,6 +11,13 @@ const project = 'workspace';
 const base = 'a'.repeat(40);
 const externalWorkflowPolicy={policy_digest:'d'.repeat(64),author_profile:'muse-db-primary',reviewer_profile:'codex-primary',max_plan_revisions:20,max_code_revisions:20,auto_merge:true};
 const workflowPolicy={policy_digest:'c'.repeat(64),author_profile:'agy-primary',reviewer_profile:'codex-primary',max_plan_revisions:20,max_code_revisions:20,auto_merge:true};
+const grokWorkflowPolicy = {
+  ...workflowPolicy, author_profile: 'grok-primary', policy_digest: 'e'.repeat(64),
+  policy_id: '44444444-4444-4444-8444-444444444444', policy_generation: 1,
+};
+const agyWorkflowOption = {
+  ...workflowPolicy, policy_id: '55555555-5555-4555-8555-555555555555', policy_generation: 1,
+};
 const publicPlan = '## Public fixture plan\n\n1. Inspect approved files.\n2. Implement the change.\n3. Verify the result.\n\nLiteral <script>window.__forgeProgressExecuted = true</script> stays text.';
 const publicMilestone = 'Public fixture milestone: implementation complete; running verification. <script>window.__forgeProgressExecuted = true</script>';
 const foreignProgress = 'FOREIGN ATTEMPT PROGRESS MUST NOT APPEAR';
@@ -203,7 +210,18 @@ export async function startAgentsRelay() {
       const send = (status, kind, fields = {}) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ protocol_version: 1, event: { kind, request_id: requestId, ...fields } })); };
       const failed = (status, code) => send(status, input.kind.startsWith('usage_') ? 'usage_failed' : 'work_failed', { code });
       if (input.kind === 'work_catalog') {
-        send(200, 'work_catalog', { projects: [{ alias: project, label: 'Fixture workspace', base_revision: base, ...(faults.autonomousPolicy?{workflow:workflowPolicy}:{}),...(faults.projectDelivery?{delivery:faults.projectDelivery}:{}),...(faults.externalWorkflow?{external_workflow:externalWorkflowPolicy}:{}) }], profiles, worker_status: 'ready', observed_at: time, agent_branches: faults.agentBranches ?? defaultAgentBranches() }); return;
+        send(200, 'work_catalog', {
+          projects: [{
+            alias: project, label: 'Fixture workspace', base_revision: base,
+            ...(faults.autonomousPolicy ? { workflow: faults.authorOptions ? grokWorkflowPolicy : workflowPolicy } : {}),
+            ...(faults.authorOptions && input.workflow_options_version === 1 ? { workflow_options: [agyWorkflowOption] } : {}),
+            ...(faults.projectDelivery ? { delivery: faults.projectDelivery } : {}),
+            ...(faults.externalWorkflow ? { external_workflow: externalWorkflowPolicy } : {}),
+          }],
+          profiles, worker_status: 'ready', observed_at: time,
+          agent_branches: faults.agentBranches ?? defaultAgentBranches(),
+        });
+        return;
       }
       if (input.project_alias !== project) { failed(403, 'denied'); return; }
       if (input.kind === 'usage_overview' || input.kind === 'usage_detail') {
@@ -231,7 +249,8 @@ export async function startAgentsRelay() {
         const external=input.agent_profile==='muse-db-primary';
         if(external && (faults.externalWorkflow?(input.workflow_policy_digest!==externalWorkflowPolicy.policy_digest||input.mode!=='plan'||input.auto_repair===true):(input.workflow_policy_digest!=null||!['plan','review'].includes(input.mode)))){failed(400,'invalid_request');return;}
         if(faults.autonomousPolicy && !external){
-          if(input.workflow_policy_digest!==workflowPolicy.policy_digest||input.mode!=='plan'||input.agent_profile!==workflowPolicy.author_profile||input.auto_repair===true){failed(400,'invalid_request');return;}
+          const selectedPolicy=faults.authorOptions?(input.agent_profile==='grok-primary'?grokWorkflowPolicy:agyWorkflowOption):workflowPolicy;
+          if((faults.authorOptions&&input.workflow_policy_id!==selectedPolicy.policy_id)||input.workflow_policy_digest!==selectedPolicy.policy_digest||input.mode!=='plan'||input.agent_profile!==selectedPolicy.author_profile||input.auto_repair===true){failed(400,'invalid_request');return;}
           workflowSubmissions.push({...input});
         }
         if (faults.denyNextSubmit) { faults.denyNextSubmit = false; failed(403, 'denied'); return; }
@@ -477,6 +496,7 @@ export async function startAgentsRelay() {
     },
     reviewSnapshot(taskId){const selected=tasks.get(taskId);if(!selected)throw new Error('No fixture task');return JSON.parse(JSON.stringify(detail(selected)));},
     enableAutonomy(){faults.autonomousPolicy=true;},
+    enableAuthorOptions(){faults.authorOptions=true;profiles.find(p=>p.alias==='grok-primary').modes=['plan','review','implement'];},
     enableExternal(){if(profiles.some(p=>p.alias==='muse-db-primary'))return;profiles.push({alias:'muse-db-primary',label:'Muse database runner',backend:'muse',model:'External runner',modes:['plan','review'],branch:'forge/agent/muse-db-primary',transport:'external_db'});},
     setCorrelationCicd(taskId,cicd,stageLogs={}){
       const selected=tasks.get(taskId);if(!selected)throw new Error('No fixture task');
