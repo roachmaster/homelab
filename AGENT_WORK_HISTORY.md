@@ -3610,3 +3610,12 @@ reproduction is `/mnt/data/homelab-build/rust-workflow-self-lock-repro-20261128.
 No SQL migration, CI graph, source identity format, model call, remote ref,
 production selector/service or live database was changed. Integration and the
 normal full-main qualification remain required before cutover.
+
+## ABI19 native release actor qualification
+
+The native release actor now accepts the shipped ABI19 and retains ABI14–18.
+Its publisher file guard accommodates the native executable within a 64 MiB bound,
+with the same exact digest, root ownership, mode and link checks. Actor/publication
+unit coverage passes 95 cases, including actual built host/assets/WASM and actor
+bytes in owned fixtures. This does not replace full CI or authorize activation;
+the workflow transition and transaction prerequisites above still apply.

@@ -25,11 +25,3 @@ Send the task UUID, outcome and next action. Connected agents retrieve details
 through MCP. Sandboxed workers use their staged artifacts.
 Read the relevant section of the [checkpoint archive](AGENT_WORK_HISTORY.md)
 when tracing an earlier decision or looking up a receipt.
-
-
-The native release actor now accepts the shipped ABI19 and retains ABI14–18.
-Its publisher file guard accommodates the native executable within a 64 MiB bound,
-with the same exact digest, root ownership, mode and link checks. Actor/publication
-unit coverage passes 95 cases, including actual built host/assets/WASM and actor
-bytes in owned fixtures. This does not replace full CI or authorize activation;
-the workflow transition and transaction prerequisites above still apply.
