@@ -154,13 +154,7 @@ pub(crate) fn enrich(
             )
             .map_err(work_err)?;
     }
-    let (external, _) = crate::external_adapter::project_work_task(
-        tx,
-        store,
-        project,
-        item.task_id,
-        &item.agent_profile,
-    )?;
+    let external = crate::external_adapter::project_workflow(tx, store, project, item.task_id)?;
     if let Some(external) = external {
         item.workflow_required = Some(true);
         item.workflow_phase = external["phase"].as_str().map(str::to_string);

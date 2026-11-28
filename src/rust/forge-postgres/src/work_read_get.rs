@@ -42,6 +42,10 @@ pub(crate) fn get(
             "acceptance_criteria": col::<String>(row, "acceptance_criteria")?,
             "review_required": col::<bool>(row, "review_required")?,
             "workflow_required": col::<bool>(row, "workflow_required")?,
+            "attempt":Value::Null,
+            "result":Value::Null,
+            "reconciliation_receipt_id":Value::Null,
+            "workflow":Value::Null,
         });
         if let (Some(attempt_id), true) = (
             col::<Option<Uuid>>(row, "latest_attempt_id")?,

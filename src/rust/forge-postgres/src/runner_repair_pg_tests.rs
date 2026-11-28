@@ -277,7 +277,7 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
     assert_eq!(detail["workflow"]["author_profile"], "codex-author");
     assert_eq!(detail["attempt"]["phase"], "starting");
     assert!(detail["attempt"]["finished_at"].is_null());
-    assert!(detail.get("result").is_none());
+    assert!(detail["result"].is_null());
     for forbidden in [
         "latest_attempt_id",
         "plan_decision_id",
@@ -363,6 +363,7 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
             assert!(event.get(forbidden).is_none());
         }
     }
+    super::runner_result_pg_tests::exercise(&normal.service, &mut worker, &claimed);
     super::runner_cicd_pg_tests::exercise(super::runner_cicd_pg_tests::ReadFixture {
         cluster: &cluster,
         runtime: &runtime,
@@ -513,7 +514,7 @@ fn external_admission_and_context_share_task_transaction() {
             opened["event"]["task"]["external_result"]["content"],
             "Owned fixture plan content"
         );
-        assert!(opened["event"]["task"].get("attempt").is_none());
+        assert!(opened["event"]["task"]["attempt"].is_null());
         let (_, history) = normal
             .service
             .dispatch(
@@ -535,6 +536,23 @@ fn external_admission_and_context_share_task_transaction() {
             .any(
                 |event| event["external_progress"]["summary"] == "Owned external fixture progress"
             ));
+        // List needs workflow metadata, not Get's separately authorized result
+        // artifact. Removing that one fixture privilege must not poison a page.
+        runtime.block_on(async{cluster.connect("postgres").await.unwrap().batch_execute("REVOKE EXECUTE ON FUNCTION forge_external_agent_api.artifact_by_task(text,text,uuid) FROM forge_agent").await.unwrap();});
+        super::runner_list_pg_tests::external(&normal.service, task, managed);
+        assert!(normal
+            .service
+            .dispatch(
+                WorkDestination::Get,
+                "fixture",
+                WorkCommand::Get {
+                    project_alias: "homelab".into(),
+                    task_id: task
+                },
+                Some(1)
+            )
+            .is_err());
+        runtime.block_on(async{cluster.connect("postgres").await.unwrap().batch_execute("GRANT EXECUTE ON FUNCTION forge_external_agent_api.artifact_by_task(text,text,uuid) TO forge_agent").await.unwrap();});
         if managed {
             let workflow = runtime.block_on(async {
                 cluster

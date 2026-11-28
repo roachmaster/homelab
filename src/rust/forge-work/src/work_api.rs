@@ -1693,7 +1693,10 @@ impl WorkApiService {
                                 "project_alias": project_alias,
                                 "task_id": task_id.to_string(),
                                 "attempt_id": attempt_id.to_string(),
+                                "result_digest":chunk.result_digest,
                                 "content": chunk.content,
+                                "offset_bytes":chunk.offset_bytes,
+                                "total_bytes":chunk.total_bytes,
                                 "next_cursor": chunk.next_cursor,
                                 "complete": chunk.next_cursor.is_none(),
                             }),
@@ -2205,6 +2208,12 @@ fn submitted_response(
 
 fn list_summary_dict(summary: &TaskSummary) -> Value {
     let mut value = summary_dict(summary);
+    // Every normal list query carries this nullable column, unlike detail.
+    value["workflow_phase"] = summary
+        .workflow_phase
+        .as_ref()
+        .map(|phase| json!(phase))
+        .unwrap_or(Value::Null);
     for (key, field) in [
         ("updated_at", summary.updated_at.as_ref().map(|v| json!(v))),
         (
@@ -2429,6 +2438,9 @@ mod tests {
         item.delivery = Some(json!({"state":"queued"}));
         item.retry_event = Some(json!({"remaining":2}));
         let listed = list_summary_dict(&item);
+        assert!(listed["workflow_phase"].is_null());
+        assert!(listed.get("workflow_phase").is_some());
+        assert!(summary_dict(&item).get("workflow_phase").is_none());
         assert_eq!(
             listed["updated_at"],
             item.updated_at.as_ref().unwrap().as_str()

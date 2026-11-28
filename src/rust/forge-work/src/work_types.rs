@@ -96,6 +96,8 @@ pub struct ResultChunk {
     pub content: String,
     /// The byte offset this chunk starts at.
     pub offset_bytes: i64,
+    /// Total bytes of the same published result manifest.
+    pub total_bytes: i64,
     /// The cursor for the next chunk, when more content remains.
     pub next_cursor: Option<String>,
 }

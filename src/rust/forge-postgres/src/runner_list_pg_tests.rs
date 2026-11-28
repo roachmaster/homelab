@@ -27,6 +27,7 @@ pub(super) fn external(service: &Arc<WorkApiService>, task: Uuid, managed: bool)
     assert_eq!(all["scope_counts"]["all"], 1);
     assert_eq!(all["tasks"][0]["task_id"], task.to_string());
     assert!(all["tasks"][0]["updated_at"].as_str().is_some());
+    assert!(all["tasks"][0].get("workflow_phase").is_some());
     if managed {
         assert_eq!(all["tasks"][0]["workflow_required"], true);
         assert!(all["tasks"][0]["workflow_phase"].as_str().is_some());

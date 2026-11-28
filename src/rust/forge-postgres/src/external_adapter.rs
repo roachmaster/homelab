@@ -120,6 +120,30 @@ pub(crate) fn enqueue_work_admission(
 }
 
 /// Existing scoped external history reads in the caller's coherent snapshot.
+pub(crate) fn project_workflow(
+    tx: &mut Tx<'_, '_>,
+    store: &crate::work_store::PgWorkStore,
+    project: &str,
+    task: Uuid,
+) -> Result<Option<Value>, WorkError> {
+    let Some(config) = store.catalog.as_ref() else {
+        return Ok(None);
+    };
+    let Some(workflow) =
+        crate::runner_composition::build_external_store(config, store.factory.config())?
+    else {
+        return Ok(None);
+    };
+    workflow.project(
+        &mut ExternalTxImpl {
+            tx,
+            owner: &store.owner,
+        },
+        project,
+        task,
+    )
+}
+
 pub(crate) fn project_work_task(
     tx: &mut Tx<'_, '_>,
     store: &crate::work_store::PgWorkStore,
@@ -134,13 +158,7 @@ pub(crate) fn project_work_task(
         tx,
         owner: &store.owner,
     };
-    let workflow = if let Some(workflow) =
-        crate::runner_composition::build_external_store(config, store.factory.config())?
-    {
-        workflow.project(&mut handle, project, task)?
-    } else {
-        None
-    };
+    let workflow = project_workflow(handle.tx, store, project, task)?;
     let artifact = if config
         .profile(profile)
         .is_some_and(|profile| profile.is_external())

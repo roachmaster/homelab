@@ -3534,3 +3534,32 @@ malformed mode. Strict all-target/all-feature Clippy for both crates, formatting
 and diff checks passed. Logs:
 `/mnt/data/homelab-build/rust-control-replay-final-{tests,clippy}.log`.
 No production state, source identity encoding, schema or model process changed.
+
+### 2026-11-28 — Current read DTO and protected result-page completion
+
+Restored-backup comparison identified absent-versus-null legacy fields, not lost
+published data. Get now retains the existing nullable attempt/result/workflow/
+reconciliation keys, and List retains its nullable workflow phase. Detail still
+omits list-only activity metadata. Result replies now include the already-current
+required digest, byte offset and total byte count; existing cursor/hash/UUID/
+window/UTF-8 rules remain intact and the read uses one coherent snapshot.
+
+List projects external workflow metadata separately from Get's protected artifact
+read. A List page no longer acquires Get's artifact FOR SHARE fence or depends on
+artifact validation/privilege; Get retains its full authorization/validation.
+No role privileges changed outside owned test clusters. Read-only inspection of
+the parent's isolated restored backup confirmed all classification SQL variants
+succeed, with configured external filtering retaining 64 roots; no shared fixture
+or production database data/settings were changed by this work.
+
+Validation: 44 PostgreSQL and 147 work library tests passed, zero ignored.
+A normal protected worker claim/append/publish path seals an owned UTF-8 result
+without launching a model/unit; the explicit fixture stop-proof input is not
+production OS evidence. Normal result reads verify digest/offset/total, both
+pages, a cross-chunk window, hash/inside-codepoint/oversized cursor and limit
+refusals plus task/attempt ownership. External List succeeds with only its owned
+fixture artifact-read privilege revoked, while Get refuses until restored.
+Strict all-target/all-feature Clippy for both crates and formatting passed.
+Logs `/mnt/data/homelab-build/rust-read-dto-{tests2,clippy}.log`.
+Parent-owned integrated HTTP comparison/header/Event/branch fixes remain the
+final combined-source proof; no deployment qualification is claimed here.
