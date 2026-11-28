@@ -491,7 +491,7 @@ impl ActorConfig {
             && config.owner.chars().count() <= 128
             && config.candidate_port > 1024
             && config.candidate_port < 65536
-            && matches!(config.expected_abi, 14..=18);
+            && matches!(config.expected_abi, 14..=19);
         if !fixed_ok {
             return Err("Release configuration exceeds the fixed portal boundary".to_string());
         }
@@ -632,8 +632,27 @@ mod tests {
             "source_github_config_dir": "/home/lrocha/.config/gh",
             "candidate_port": 8789, "expected_abi": 18,
         });
-        let config = ActorConfig::parse(&raw).unwrap();
-        assert_eq!(config.candidate_port, 8789);
+        for abi in 14..=19 {
+            raw["expected_abi"] = json!(abi);
+            let config = ActorConfig::parse(&raw).unwrap();
+            assert_eq!(config.candidate_port, 8789);
+            assert_eq!(config.expected_abi, abi);
+        }
+        for invalid in [
+            json!(13),
+            json!(20),
+            json!(0),
+            json!(-1),
+            json!(65535),
+            json!(19.0),
+            json!("19"),
+            json!(true),
+            Value::Null,
+        ] {
+            raw["expected_abi"] = invalid;
+            assert!(ActorConfig::parse(&raw).is_err());
+        }
+        raw["expected_abi"] = json!(19);
         raw["project_alias"] = json!("other");
         assert!(ActorConfig::parse(&raw).is_err());
     }

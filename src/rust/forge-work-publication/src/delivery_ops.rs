@@ -216,22 +216,28 @@ impl RootActorPort {
     }
 }
 
+// Native release actors exceed the retired script's 1 MiB bound. Keep a closed
+// executable bound while preserving exact root ownership, mode, inode and digest.
+const MAX_ACTOR_BYTES: usize = 64 * 1024 * 1024;
+fn validate_actor_file(actor: &Path, expected_sha256: &str, owner: u32) -> Result<(), String> {
+    let executable = actor
+        .symlink_metadata()
+        .map(|meta| {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o111 != 0
+        })
+        .unwrap_or(false);
+    let raw = read_private(actor, MAX_ACTOR_BYTES, Some(owner))
+        .map_err(|_| "Selected root release actor changed".to_string())?;
+    if !executable || sha256_hex(&raw) != expected_sha256 {
+        return Err("Selected root release actor changed".into());
+    }
+    Ok(())
+}
+
 impl ActorPort for RootActorPort {
     fn validate(&self) -> Result<(), String> {
-        let actor = Path::new(ACTOR);
-        let executable = actor
-            .symlink_metadata()
-            .map(|meta| {
-                use std::os::unix::fs::PermissionsExt;
-                meta.permissions().mode() & 0o111 != 0
-            })
-            .unwrap_or(false);
-        let raw = read_private(actor, 1024 * 1024, Some(0))
-            .map_err(|_| "Selected root release actor changed".to_string())?;
-        if !executable || sha256_hex(&raw) != self.expected_sha256 {
-            return Err("Selected root release actor changed".to_string());
-        }
-        Ok(())
+        validate_actor_file(Path::new(ACTOR), &self.expected_sha256, 0)
     }
 
     fn call(
@@ -704,6 +710,56 @@ pub fn owner_uid() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_actor_file_bound_preserves_digest_owner_mode_and_inode_guards() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("forge-actor-bound-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("actor");
+        let built = std::env::var_os("FORGE_ACTOR_TEST_ARTIFACTS").map(std::path::PathBuf::from);
+        let binary = match built {
+            Some(root) => std::fs::read(root.join("bin/forge-portal-release-actor")).unwrap(),
+            None => {
+                let mut b = vec![0; 1024 * 1024 + 8];
+                b[..4].copy_from_slice(b"\x7fELF");
+                b
+            }
+        };
+        assert!(
+            binary.starts_with(b"\x7fELF")
+                && binary.len() > 1024 * 1024
+                && binary.len() <= MAX_ACTOR_BYTES
+        );
+        std::fs::write(&path, &binary).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let owner = effective_uid();
+        let sha = sha256_hex(&binary);
+        assert!(read_private(&path, 1024 * 1024, Some(owner)).is_err());
+        assert!(validate_actor_file(&path, &sha, owner).is_ok());
+        assert!(validate_actor_file(&path, &"0".repeat(64), owner).is_err());
+        assert!(validate_actor_file(&path, &sha, owner.wrapping_add(1)).is_err());
+        for mode in [0o644, 0o777] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(validate_actor_file(&path, &sha, owner).is_err());
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let linked = root.join("linked");
+        std::fs::hard_link(&path, &linked).unwrap();
+        assert!(validate_actor_file(&path, &sha, owner).is_err());
+        std::fs::remove_file(&linked).unwrap();
+        std::os::unix::fs::symlink(&path, &linked).unwrap();
+        assert!(validate_actor_file(&linked, &sha, owner).is_err());
+        std::fs::remove_file(&linked).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_ACTOR_BYTES as u64 + 1)
+            .unwrap();
+        assert!(validate_actor_file(&path, &sha, owner).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn identity() -> Value {
         json!({
