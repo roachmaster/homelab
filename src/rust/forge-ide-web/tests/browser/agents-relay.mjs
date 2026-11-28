@@ -71,7 +71,8 @@ function task(status, number, input = {}) {
   };
   if(input.workflow_policy_digest){
     item.workflow_required=true;
-    const policy=input.agent_profile==='muse-db-primary'?externalWorkflowPolicy:workflowPolicy;
+    const policy = input.agent_profile === 'muse-db-primary' ? externalWorkflowPolicy
+      : input.agent_profile === 'grok-primary' ? grokWorkflowPolicy : workflowPolicy;
     item.workflow={kind:input.agent_profile==='muse-db-primary'?'external_database':'native',workflow_id:randomUUID(),policy_digest:policy.policy_digest,phase:'plan_review',author_profile:policy.author_profile,reviewer_profile:policy.reviewer_profile,plan_revisions:0,max_plan_revisions:policy.max_plan_revisions,code_revisions:0,max_code_revisions:policy.max_code_revisions,escalation_reason:null,can_cancel:true};
   }
   event(item, 'queued');

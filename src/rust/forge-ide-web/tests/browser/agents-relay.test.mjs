@@ -283,4 +283,13 @@ test('author options are catalog opt-in and each submit binds its selected nativ
   assert.equal(relay.workflowSubmissions.length, 1);
   assert.equal(relay.workflowSubmissions[0].agent_profile, 'agy-primary');
   assert.equal(relay.workflowSubmissions[0].workflow_policy_id, option.policy_id);
+  const defaultPolicy = catalog.body.event.projects[0].workflow;
+  const grok = await post('work_submit', {
+    ...input, idempotency_key: randomUUID(), agent_profile: defaultPolicy.author_profile,
+    workflow_policy_id: defaultPolicy.policy_id, workflow_policy_digest: defaultPolicy.policy_digest,
+  });
+  assert.equal(grok.status, 202);
+  const opened = await post('work_get', { task_id: grok.body.event.task_id });
+  assert.equal(opened.body.event.task.workflow.author_profile, 'grok-primary');
+  assert.equal(opened.body.event.task.workflow.policy_digest, defaultPolicy.policy_digest);
 });

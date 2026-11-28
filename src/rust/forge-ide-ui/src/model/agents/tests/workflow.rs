@@ -1035,6 +1035,29 @@ fn restored_unsent_agy_draft_stays_blocked_when_first_catalog_removes_its_author
         assert_eq!(restored.criteria, saved.acceptance_criteria);
         assert_eq!(restored.pane, Pane::Compose);
         assert!(!restored.can_submit());
+        let mut view = ViewModel::default();
+        restored.project(&mut view, true, true, false);
+        assert!(
+            view.visibility
+                .iter()
+                .any(|binding| binding.id == "agents-manual-assignment" && binding.visible),
+            "the sole remaining author must remain reachable for explicit reselection"
+        );
+        let authors = view
+            .choices
+            .iter()
+            .find(|binding| binding.id == "agents-profile")
+            .unwrap();
+        assert!(!authors.disabled);
+        assert_eq!(authors.value, "agy-primary");
+        assert_eq!(
+            authors
+                .options
+                .iter()
+                .map(|option| option.value.as_str())
+                .collect::<Vec<_>>(),
+            ["grok-primary"]
+        );
         assert!(step(
             &mut restored,
             UiEvent::SendAgentTask {

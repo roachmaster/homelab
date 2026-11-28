@@ -110,12 +110,13 @@ impl Agents {
     fn author_choices_available(&self) -> bool {
         self.external_available()
             || self.catalog.as_ref().is_some_and(|catalog| {
-                catalog
+                let mut selectable = catalog
                     .profiles
                     .iter()
-                    .filter(|profile| self.profile_selectable(profile))
-                    .count()
-                    > 1
+                    .filter(|profile| self.profile_selectable(profile));
+                selectable.clone().count() > 1
+                    || !self.profile.is_empty()
+                        && !selectable.any(|profile| profile.alias == self.profile)
             })
     }
     pub(super) fn autonomous(&self) -> bool {
