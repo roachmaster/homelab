@@ -9,6 +9,10 @@ has been removed from the candidate. Source qualification is in progress.
 MCP is live on Rust `a93c733c`. The endpoint returns task briefs by default;
 agents pull assignment, metadata and paged query results when needed.
 
+In-memory tests now cover MCP task reads, Jenkins delivery retries and receipts,
+and post-merge polling, source mismatches and cancellation. The two new
+forge-scene features run with the branch suite.
+
 Native Plan, independent review and implementation now advance on one database
 transaction in disposable PostgreSQL. The restored portal data matched on all
 270 comparisons. Qualify the integrated actor and Jenkins installer through
