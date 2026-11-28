@@ -309,6 +309,7 @@ pub struct McpApp {
     pub config: Arc<Config>,
     pub auth: Arc<dyn Authenticator>,
     pub backend: Backend,
+    task_reader: Option<crate::task_read::TaskReader>,
     pub limiter: Arc<FailureLimiter>,
     pub login_limiter: Arc<FailureLimiter>,
     slots: Slots,
@@ -339,10 +340,18 @@ impl McpApp {
             config,
             auth,
             backend,
+            task_reader: None,
             limiter,
             presence: None,
             oauth: None,
         }
+    }
+
+    /// Select an already-created task read capability. Other tools retain their
+    /// own backend; this does not bypass authentication, admission or formatting.
+    pub fn with_task_reader(mut self, task_reader: crate::task_read::TaskReader) -> Self {
+        self.task_reader = Some(task_reader);
+        self
     }
 
     /// handle_rpc(): a JSON-RPC response, or None for notifications.
@@ -658,35 +667,11 @@ impl McpApp {
     }
 
     fn tool_task(&self, arguments: &Value, view: ResultView) -> Result<Value, String> {
-        if arguments
-            .as_object()
-            .unwrap()
-            .keys()
-            .any(|k| !matches!(k.as_str(), "id" | "section"))
-        {
-            return Err("get_task accepts id, section and view".into());
+        let outcome = match &self.task_reader {
+            Some(reader) => reader.dispatch(arguments),
+            None => crate::task_read::dispatch(&self.backend, arguments),
         }
-        let id = arguments["id"]
-            .as_str()
-            .and_then(|s| uuid::Uuid::parse_str(s).ok())
-            .ok_or("id must be a task UUID")?;
-        let section = arguments
-            .get("section")
-            .map_or(Some("brief"), Value::as_str);
-        let fields = match section {
-            Some("brief") => "title, status, mode, agent_profile",
-            Some("assignment") => "prompt, acceptance_criteria",
-            Some("metadata") => {
-                "project_alias, base_revision, workflow_id::text, task_kind, revision"
-            }
-            _ => return Err("section must be brief, assignment or metadata".into()),
-        };
-        let query =
-            format!("SELECT {fields} FROM forge_agent.coding_tasks WHERE id = $1::text::uuid");
-        let outcome = self
-            .backend
-            .run(&query, &[Param::Text(Some(id.to_string()))], 1, 0, false)
-            .map_err(|error| error.0)?;
+        .map_err(|error| error.0)?;
         let row = outcome.rows.first().ok_or("task not found")?;
         let result = outcome
             .columns

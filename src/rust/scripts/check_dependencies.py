@@ -14,7 +14,7 @@ ALLOWED = {
     "forge-services": set(),
     "forge-portal-release-actor": {("forge-jenkins", "normal")},
     "forge-studio": set(),
-    "forge-mcp-db": set(),
+    "forge-mcp-db": {("forge-core", "normal")},
     "forge-ide-ui": set(),
     "forge-ide-web": {(name,"normal") for name in ("forge-ide-ui","forge-core","forge-template","forge-game-runtime")},
     "forge-ide-web-host": {(name,"normal") for name in ("forge-core","forge-ide","forge-ide-ui","forge-remote","forge-remote-https")} | {("forge-ide-ui", "build")},
@@ -23,7 +23,7 @@ ALLOWED = {
     "forge-core": set(),
     "forge-foundation": {("forge-core", "normal")},
     "forge-scene": {("forge-template", "normal")} | {(name, "dev") for name in
-                    ("forge-core", "forge-foundation", "forge-jobs", "forge-local", "forge-mcp", "forge-mcp-host", "forge-system", "forge-work-worker", "forge-work", "forge-work-publication")},
+                    ("forge-mcp-db", "forge-core", "forge-foundation", "forge-jobs", "forge-local", "forge-mcp", "forge-mcp-host", "forge-system", "forge-work-worker", "forge-work", "forge-work-publication")},
     "forge-agent": {(name,"normal") for name in ("forge-core","forge-system","forge-ide","forge-remote","forge-remote-https")},
     "forge-remote": {("forge-core", "normal")},
     "forge-remote-https": {(name, "normal") for name in ("forge-remote", "forge-core", "forge-ide")} | {("forge-system", "dev"), ("forge-core", "dev")},
