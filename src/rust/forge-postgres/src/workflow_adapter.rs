@@ -4,8 +4,6 @@
 //! inserts/updates build over a column-type discipline, and the
 //! bespoke probes transcribe work_workflow.py's SQL directly.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
@@ -31,7 +29,7 @@ pub struct PgWorkflowTxFactory {
     factory: PgSessionFactory,
     owner: String,
     allowed_projects: Vec<String>,
-    scope: AtomicU64,
+    transition_store: Option<crate::work_store::PgWorkStore>,
 }
 
 impl PgWorkflowTxFactory {
@@ -40,8 +38,20 @@ impl PgWorkflowTxFactory {
             factory,
             owner,
             allowed_projects,
-            scope: AtomicU64::new(1),
+            transition_store: None,
         }
+    }
+
+    /// Bind the normal writer catalog without opening a connection.
+    pub fn with_transitions(
+        mut self,
+        store: crate::work_store::PgWorkStore,
+    ) -> Result<Self, WorkError> {
+        if store.owner != self.owner || store.allowed_projects != self.allowed_projects {
+            return Err(WorkError::store("Workflow transition scope mismatch"));
+        }
+        self.transition_store = Some(store);
+        Ok(self)
     }
 
     pub fn owner(&self) -> &str {
@@ -61,7 +71,6 @@ impl WorkflowTxFactory for PgWorkflowTxFactory {
     ) -> Result<Value, WorkError> {
         let mut session = self.factory.create().map_err(work_err)?;
         let slot: std::cell::RefCell<Option<WorkError>> = std::cell::RefCell::new(None);
-        let scope = self.scope.fetch_add(1, Ordering::Relaxed);
         let owner = self.owner.clone();
         let allowed = self.allowed_projects.clone();
         let out = session.in_tx(|tx| {
@@ -70,10 +79,12 @@ impl WorkflowTxFactory for PgWorkflowTxFactory {
             }
             tx.call_void("SET LOCAL lock_timeout='5s'", &[])?;
             tx.call_void("SET LOCAL statement_timeout='10s'", &[])?;
+            let scope = tx.scope_id();
             let mut handle = WorkflowTxImpl {
                 tx,
                 owner: &owner,
                 allowed_projects: &allowed,
+                transition_store: self.transition_store.as_ref(),
                 scope,
             };
             match body(&mut handle) {
@@ -319,6 +330,7 @@ struct WorkflowTxImpl<'x, 't, 'c, 'o> {
     tx: &'x mut Tx<'t, 'c>,
     owner: &'o str,
     allowed_projects: &'o [String],
+    transition_store: Option<&'o crate::work_store::PgWorkStore>,
     scope: u64,
 }
 
@@ -342,11 +354,24 @@ enum Ty {
 }
 
 fn col_type(table: &str, column: &str, value: &Value) -> Ty {
-    let _ = table;
+    if matches!(
+        (table, column),
+        ("coding_tasks", "pinned_recipe" | "defect")
+            | ("coding_workflows", "snapshot")
+            | ("coding_workflow_reviews", "diagnostics")
+            | ("coding_workflow_actions", "intent" | "finish_receipt")
+            | (
+                "coding_reviews",
+                "findings" | "verified_finding_ids" | "verification" | "owner_decision"
+            )
+    ) {
+        return Ty::Json;
+    }
     if column == "owner_id" || column == "worker_id" {
         return Ty::Text;
     }
-    if column == "id" || column.ends_with("_id") {
+    if column == "id" || column.ends_with("_id") || matches!(column, "lease_token" | "finish_token")
+    {
         return Ty::Uuid;
     }
     if column.ends_with("_at") {
@@ -385,7 +410,8 @@ fn bind(params: &mut Params, ty: Ty, value: &Value) {
 
 fn placeholder(index: usize, ty: Ty) -> String {
     match ty {
-        Ty::Ts => format!("${index}::timestamptz"),
+        Ty::Ts => format!("${index}::text::timestamptz"),
+        Ty::Int => format!("${index}::bigint"),
         Ty::Json => format!("${index}::jsonb"),
         Ty::Uuid => format!("${index}::uuid"),
         _ => format!("${index}"),
@@ -458,7 +484,10 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
         for (column, value) in object.iter() {
             if let Some(incr) = value.get("$incr").and_then(Value::as_i64) {
                 params.push(Box::new(incr));
-                assignments.push(format!("\"{column}\"=\"{column}\"+${}", params.len()));
+                assignments.push(format!(
+                    "\"{column}\"=\"{column}\"+${}::bigint",
+                    params.len()
+                ));
             } else if value.get("$now").and_then(Value::as_bool) == Some(true) {
                 assignments.push(format!("\"{column}\"=clock_timestamp()"));
             } else {
@@ -501,6 +530,13 @@ fn uuid_of(value: &Value) -> Uuid {
 }
 
 impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
+    fn transition(
+        &mut self,
+        operation: forge_work::workflow_transition::WorkflowTransition<'_>,
+    ) -> Result<Value, WorkError> {
+        transition::execute(self, operation)
+    }
+
     fn scope_id(&self) -> u64 {
         self.scope
     }
@@ -940,10 +976,11 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
     fn max_review_no(&mut self, project: &str, task_id: Uuid) -> Result<Option<i64>, WorkError> {
         let params: &[&(dyn ToSql + Sync)] = &[&self.owner, &project, &task_id];
         self.tx
-            .call_scalar(
+            .call_scalar::<i32>(
                 "SELECT max(review_no) FROM forge_agent.coding_reviews WHERE owner_id=$1 AND project_alias=$2 AND task_id=$3",
                 params,
             )
+            .map(|value| value.map(i64::from))
             .map_err(work_err)
     }
 
@@ -1000,7 +1037,8 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
         Ok(rows.first().map(|row| {
             (
                 row.get::<usize, String>(0),
-                row.get::<usize, Option<String>>(1),
+                row.get::<usize, Option<Uuid>>(1)
+                    .map(|token| token.to_string()),
                 row.get::<usize, Option<bool>>(2).unwrap_or(false),
             )
         }))
@@ -3074,7 +3112,8 @@ mod tests {
 
     #[test]
     fn placeholders_carry_the_casts() {
-        assert_eq!(placeholder(2, Ty::Ts), "$2::timestamptz");
+        assert_eq!(placeholder(2, Ty::Ts), "$2::text::timestamptz");
+        assert_eq!(placeholder(4, Ty::Int), "$4::bigint");
         assert_eq!(placeholder(3, Ty::Json), "$3::jsonb");
         assert_eq!(placeholder(1, Ty::Uuid), "$1::uuid");
         assert_eq!(placeholder(4, Ty::Text), "$4");
@@ -3088,3 +3127,6 @@ mod tests {
         assert_eq!(uuid_of(&Value::Null), Uuid::default());
     }
 }
+
+#[path = "workflow_transition.rs"]
+mod transition;

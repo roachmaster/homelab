@@ -846,7 +846,12 @@ pub fn recover(
     );
     let mut decide = command.clone();
     decide.actor = operator_actor(&flow.config().owner);
-    let receipt = flow.decisions().review_decide_owner(&decide, &authority)?;
+    let receipt = tx.transition(
+        crate::workflow_transition::WorkflowTransition::ReviewOwner {
+            request: &decide,
+            authority: &authority,
+        },
+    )?;
     let new_review_id = opt_uuid(&receipt, "review_id").ok_or_else(reconcile_required)?;
     if tx.clear_pending_review(new_review_id, uuid_of(&q, "review_id"))? != 1 {
         return Err(reconcile_required());

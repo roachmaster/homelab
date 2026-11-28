@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
-use crate::work_common::{col, run_tx, work_err};
+use crate::work_common::{col, run_read_tx, work_err};
 use crate::work_store::PgWorkStore;
 
 /// Result limits from work_store.py: the byte window per read, and
@@ -59,7 +59,7 @@ pub(crate) fn result(
             (Some(sha), offset)
         }
     };
-    run_tx(store, |tx| {
+    run_read_tx(store, |tx| {
         let params: &[&(dyn ToSql + Sync)] = &[&store.owner, &project_alias, &task_id, &attempt_id];
         let rows = tx
             .query_rows(
@@ -157,6 +157,7 @@ pub(crate) fn result(
             result_digest: sha,
             content,
             offset_bytes: offset,
+            total_bytes: total,
             next_cursor,
         })
     })

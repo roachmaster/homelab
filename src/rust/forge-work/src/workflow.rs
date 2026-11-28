@@ -1,9 +1,8 @@
 //! work_workflow.py's WorkflowStore + WorkflowCoordinator: the
 //! DB-only autonomous workflow coordinator. Native tasks run
 //! through the ordinary worker; this service owns delegated state
-//! transitions over the WorkflowTx port, delegating the base
-//! store's resume/plan_decide/review_decide to the decision port
-//! (each in its own transaction, per the fused-store split).
+//! transitions over WorkflowTx, including base resume/plan/review writes on
+//! the same locked SQL transaction through closed typed capabilities.
 //!
 //! Error mapping: Python's process() catches (Rejected,
 //! ValueError, KeyError) around the savepoint block. Here,
@@ -15,6 +14,7 @@
 //! escalation writes then fail too and the transaction rolls
 //! back, converging with Python's outcome.
 
+use crate::workflow_transition::WorkflowTransition;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -193,11 +193,9 @@ pub(crate) fn mismatch() -> WorkError {
     WorkError::rejected(409, "result_mismatch")
 }
 
-/// The decision surface the coordinator delegates to: the base
-/// store's plan_decide / review_decide / resume, returning the
-/// Python receipt document. Bound*Authority validation happens
-/// in this service against WorkflowTx before delegating; the
-/// port re-validates under its own lock.
+/// Legacy standalone decision adapter retained for constructor compatibility.
+/// Managed workflow decisions use WorkflowTx::transition so authority checks,
+/// task/control writes and workflow/action updates share one transaction.
 pub trait WorkflowDecisionPort {
     fn plan_decide(&self, request: &PlanDecideRequest) -> Result<Value, WorkError>;
     fn review_decide(&self, request: &ReviewDecideRequest) -> Result<Value, WorkError>;
@@ -450,7 +448,7 @@ pub struct WorkflowStore {
     config: CoordinatorConfig,
     catalog: Box<dyn WorkflowCatalog>,
     tx_factory: Box<dyn WorkflowTxFactory>,
-    decisions: Box<dyn WorkflowDecisionPort>,
+    _legacy_decisions: Box<dyn WorkflowDecisionPort>,
     native_policy_matches: crate::workflow_policy::SharedNativePolicyMatcher,
     /// Mirrors Python's `self.retry_events is not None`: the
     /// transaction itself implements RetryEvents; this flag says
@@ -479,7 +477,7 @@ impl WorkflowStore {
             config,
             catalog,
             tx_factory,
-            decisions,
+            _legacy_decisions: decisions,
             native_policy_matches,
             retry_events_enabled,
             execution_policy: RefCell::new(None),
@@ -526,10 +524,6 @@ impl WorkflowStore {
 
     pub(crate) fn tx_factory(&self) -> &dyn WorkflowTxFactory {
         self.tx_factory.as_ref()
-    }
-
-    pub(crate) fn decisions(&self) -> &dyn WorkflowDecisionPort {
-        self.decisions.as_ref()
     }
 
     pub(crate) fn retry_events_enabled(&self) -> bool {
@@ -1923,24 +1917,28 @@ impl WorkflowStore {
                 },
                 self.native(),
             )?;
-            receipt = self.decisions.plan_decide(&PlanDecideRequest {
-                project_alias: text(workflow, "project_alias").to_string(),
-                task_id: uuid_of(task, "id"),
-                expected_revision: int_of(task, "revision"),
-                plan_attempt_id: uuid_of(&review, "source_attempt_id"),
-                plan_sha256: text(&review, "source_result_sha256").to_string(),
-                decision: if decision == "approve" {
-                    PlanDecision::Resume
-                } else {
-                    PlanDecision::Revise
+            receipt = tx.transition(WorkflowTransition::Plan {
+                request: &PlanDecideRequest {
+                    project_alias: text(workflow, "project_alias").to_string(),
+                    task_id: uuid_of(task, "id"),
+                    expected_revision: int_of(task, "revision"),
+                    plan_attempt_id: uuid_of(&review, "source_attempt_id"),
+                    plan_sha256: text(&review, "source_result_sha256").to_string(),
+                    decision: if decision == "approve" {
+                        PlanDecision::Resume
+                    } else {
+                        PlanDecision::Revise
+                    },
+                    agent_profile: text(&snapshot, "author_profile").to_string(),
+                    idempotency_key: key.clone(),
+                    note,
+                    recipe_digest: recipe.digest.clone(),
+                    auto_repair: true,
+                    actor: coordinator_actor(),
+                    cause: None,
                 },
-                agent_profile: text(&snapshot, "author_profile").to_string(),
-                idempotency_key: key.clone(),
-                note,
-                recipe_digest: recipe.digest.clone(),
-                auto_repair: true,
-                actor: coordinator_actor(),
-                cause: None,
+                recipe: &recipe,
+                authority: &authority,
             })?;
             tx.update_workflow(
                 uuid_of(workflow, "workflow_id"),
@@ -1978,30 +1976,34 @@ impl WorkflowStore {
                 tx.savepoint("peer_code_decision")?;
                 let recipe =
                     PinnedRecipe::from_snapshot(&snapshot, "author_implement", self.native())?;
-                let outcome = self.decisions.review_decide(&ReviewDecideRequest {
-                    project_alias: text(workflow, "project_alias").to_string(),
-                    task_id: uuid_of(task, "id"),
-                    expected_revision: int_of(task, "revision"),
-                    review_id: uuid_of(&review, "source_review_id"),
-                    decision: if decision == "approve" {
-                        crate::decision_requests::ReviewDecision::Approve
-                    } else {
-                        crate::decision_requests::ReviewDecision::Repair
+                let outcome = tx.transition(WorkflowTransition::Review {
+                    request: &ReviewDecideRequest {
+                        project_alias: text(workflow, "project_alias").to_string(),
+                        task_id: uuid_of(task, "id"),
+                        expected_revision: int_of(task, "revision"),
+                        review_id: uuid_of(&review, "source_review_id"),
+                        decision: if decision == "approve" {
+                            crate::decision_requests::ReviewDecision::Approve
+                        } else {
+                            crate::decision_requests::ReviewDecision::Repair
+                        },
+                        agent_profile: Some(text(&snapshot, "author_profile").to_string()),
+                        note: text(&verdict, "summary").to_string(),
+                        idempotency_key: key.clone(),
+                        findings: verdict["findings"].clone(),
+                        verified_finding_ids: verdict["attested_finding_ids"]
+                            .as_array()
+                            .map(|ids| {
+                                ids.iter()
+                                    .filter_map(|id| id.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        recipe_digest: Some(recipe.digest.clone()),
+                        actor: coordinator_actor(),
                     },
-                    agent_profile: Some(text(&snapshot, "author_profile").to_string()),
-                    note: text(&verdict, "summary").to_string(),
-                    idempotency_key: key.clone(),
-                    findings: verdict["findings"].clone(),
-                    verified_finding_ids: verdict["attested_finding_ids"]
-                        .as_array()
-                        .map(|ids| {
-                            ids.iter()
-                                .filter_map(|id| id.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    recipe_digest: Some(recipe.digest.clone()),
-                    actor: coordinator_actor(),
+                    recipe: &recipe,
+                    authority: &authority,
                 });
                 match outcome {
                     Ok(value) => {

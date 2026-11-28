@@ -17,6 +17,13 @@ pub fn register_decision(
             route_key(WorkKind::PlanDecide)?,
             WorkKind::PlanDecide,
             |payload, ctx| match payload {
+                WorkPayload::ControlReplay(request)
+                    if request.action == crate::control_replay::ControlReplayAction::PlanDecide =>
+                {
+                    ctx.admission
+                        .control_replay(&request)
+                        .map(WorkResponse::Replay)
+                }
                 WorkPayload::PlanDecide(request) => ctx
                     .decision
                     .plan_decide(&request)
@@ -30,6 +37,14 @@ pub fn register_decision(
             route_key(WorkKind::ReviewDecide)?,
             WorkKind::ReviewDecide,
             |payload, ctx| match payload {
+                WorkPayload::ControlReplay(request)
+                    if request.action
+                        == crate::control_replay::ControlReplayAction::ReviewDecide =>
+                {
+                    ctx.admission
+                        .control_replay(&request)
+                        .map(WorkResponse::Replay)
+                }
                 WorkPayload::ReviewDecide(request) => ctx
                     .decision
                     .review_decide(&request)
@@ -43,6 +58,13 @@ pub fn register_decision(
             route_key(WorkKind::Repair)?,
             WorkKind::Repair,
             |payload, ctx| match payload {
+                WorkPayload::ControlReplay(request)
+                    if request.action == crate::control_replay::ControlReplayAction::Repair =>
+                {
+                    ctx.admission
+                        .control_replay(&request)
+                        .map(WorkResponse::Replay)
+                }
                 WorkPayload::Repair(request) => {
                     ctx.decision.repair(&request).map(WorkResponse::Control)
                 }

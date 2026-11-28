@@ -738,16 +738,18 @@ impl NativeCiPostfixRecovery {
                 sha256_canonical(v),
                 source_identity_of(&q),
             );
-            let mut receipt = flow.decisions().review_decide_postfix(
-                &decide_request(
-                    &command.project_alias,
-                    &task,
-                    uuid_of(&q, "review_id"),
-                    &command.note,
-                    &command.idempotency_key,
-                    &flow.config().owner,
-                ),
-                &authority,
+            let mut receipt = tx.transition(
+                crate::workflow_transition::WorkflowTransition::ReviewPostfix {
+                    request: &decide_request(
+                        &command.project_alias,
+                        &task,
+                        uuid_of(&q, "review_id"),
+                        &command.note,
+                        &command.idempotency_key,
+                        &flow.config().owner,
+                    ),
+                    authority: &authority,
+                },
             )?;
             let new_review_id = uuid_of(&receipt, "review_id");
             clear_review_fields(tx, new_review_id)?;
@@ -998,16 +1000,18 @@ impl NativeCiReprepareRecovery {
                 revision: int_of(&task, "revision"),
                 review_id: uuid_of(&q, "review_id"),
             };
-            let result = flow.decisions().review_decide_preparation(
-                &decide_request(
-                    &command.project_alias,
-                    &task,
-                    uuid_of(&q, "review_id"),
-                    &command.note,
-                    &command.idempotency_key,
-                    &flow.config().owner,
-                ),
-                &authority,
+            let result = tx.transition(
+                crate::workflow_transition::WorkflowTransition::ReviewPreparation {
+                    request: &decide_request(
+                        &command.project_alias,
+                        &task,
+                        uuid_of(&q, "review_id"),
+                        &command.note,
+                        &command.idempotency_key,
+                        &flow.config().owner,
+                    ),
+                    authority: &authority,
+                },
             )?;
             let new_review_id = uuid_of(&result, "review_id");
             clear_review_fields(tx, new_review_id)?;

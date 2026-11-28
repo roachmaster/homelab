@@ -1002,9 +1002,12 @@ impl OwnerControlProvider {
             };
             let mut decide = command.clone();
             decide.actor = operator_actor(&flow.config().owner);
-            let receipt = flow
-                .decisions()
-                .review_decide_preparation(&decide, &authority)?;
+            let receipt = tx.transition(
+                crate::workflow_transition::WorkflowTransition::ReviewPreparation {
+                    request: &decide,
+                    authority: &authority,
+                },
+            )?;
             // Only this new pending row changes: old failed
             // candidate, seed, build, findings and finish
             // receipt remain immutable evidence.

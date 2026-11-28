@@ -1,3 +1,8 @@
+// Runtime-only capability identity. It is never persisted, hashed into work,
+// or exposed in a wire reply. Every actual SQL transaction has a distinct ID,
+// including transactions opened by different workflow factories.
+static NEXT_TRANSACTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// The handle for one open owner-scoped transaction, handed to the closure
 /// of PgSession::in_tx. Its call_* helpers mirror PgSession's, but every
 /// statement runs on the one transaction in_tx opened instead of a fresh
@@ -9,6 +14,7 @@ pub struct Tx<'t, 'c> {
     pg: &'t mut tokio_postgres::Transaction<'c>,
     /// The session runtime's handle, used to drive each statement.
     handle: tokio::runtime::Handle,
+    identity: u64,
 }
 
 impl<'t, 'c> Tx<'t, 'c> {
@@ -18,7 +24,22 @@ impl<'t, 'c> Tx<'t, 'c> {
         pg: &'t mut tokio_postgres::Transaction<'c>,
         handle: tokio::runtime::Handle,
     ) -> Tx<'t, 'c> {
-        Tx { pg, handle }
+        let identity = NEXT_TRANSACTION_ID
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |value| value.checked_add(1),
+            )
+            .expect("SQL transaction capability identity exhausted");
+        Tx {
+            pg,
+            handle,
+            identity,
+        }
+    }
+
+    pub(crate) fn scope_id(&self) -> u64 {
+        self.identity
     }
 
     /// Executes a query on the open transaction and returns the first
@@ -36,7 +57,10 @@ impl<'t, 'c> Tx<'t, 'c> {
         let row = handle.block_on(async move { pg.query_opt(select, params).await })?;
         // Decode as Option<T>: a SQL NULL first column is no result,
         // not a decode panic - row.get::<T> panics on NULL.
-        Ok(row.and_then(|row| row.get::<usize, Option<T>>(0)))
+        Ok(row
+            .map(|r| r.try_get::<usize, Option<T>>(0))
+            .transpose()?
+            .flatten())
     }
 
     /// Executes a statement on the open transaction that returns no result.
