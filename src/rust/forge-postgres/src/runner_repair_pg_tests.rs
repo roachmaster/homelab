@@ -373,6 +373,7 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
         lineage,
     });
     super::runner_list_pg_tests::exercise(&cluster, &runtime, task);
+    super::runner_control_replay_pg_tests::exercise(&cluster, &runtime, task);
     cluster.stop();
 }
 

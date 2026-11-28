@@ -90,6 +90,8 @@ pub enum WorkPayload {
     /// Internal receipt lookup; shares the Submit admission policy and route.
     /// No public JSON command selects this payload.
     SubmitReplay(SubmitRequest),
+    /// Internal exact receipt query on the corresponding normal control route.
+    ControlReplay(crate::control_replay::ControlReplayRequest),
     Get {
         project_alias: String,
         task_id: Uuid,
@@ -143,6 +145,12 @@ impl Payload for WorkPayload {
     fn kind(&self) -> WorkKind {
         match self {
             WorkPayload::Submit(_) | WorkPayload::SubmitReplay(_) => WorkKind::Submit,
+            WorkPayload::ControlReplay(request) => match request.action {
+                crate::control_replay::ControlReplayAction::Resume => WorkKind::Resume,
+                crate::control_replay::ControlReplayAction::PlanDecide => WorkKind::PlanDecide,
+                crate::control_replay::ControlReplayAction::ReviewDecide => WorkKind::ReviewDecide,
+                crate::control_replay::ControlReplayAction::Repair => WorkKind::Repair,
+            },
             WorkPayload::Get { .. } => WorkKind::Get,
             WorkPayload::List { .. } => WorkKind::List,
             WorkPayload::Events { .. } => WorkKind::Events,

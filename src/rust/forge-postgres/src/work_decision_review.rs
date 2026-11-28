@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
-use crate::work_common::{col, intent_digest, run_tx, work_err};
+use crate::work_common::{col, run_tx, work_err};
 use crate::work_control::{control_record, control_task};
 use crate::work_decision_more::append_review_retry;
 use crate::work_rows::{outcome_for, pinned_recipe_for};
@@ -59,18 +59,7 @@ pub(crate) fn review_decide(
     {
         return Err(forge_work::WorkError::rejected(400, "invalid_request"));
     }
-    let intent = intent_digest(&serde_json::json!({
-        "action": "review_decide",
-        "project_alias": request.project_alias,
-        "task_id": request.task_id.to_string(),
-        "expected_revision": request.expected_revision,
-        "review_id": request.review_id.to_string(),
-        "decision": request.decision.as_str(),
-        "agent_profile": request.agent_profile,
-        "note": request.note,
-        "findings": request.findings,
-        "verified_finding_ids": request.verified_finding_ids,
-    }));
+    let intent = forge_work::control_replay::review(request).intent_digest;
     run_tx(store, |tx| {
         let task = control_task(
             tx,

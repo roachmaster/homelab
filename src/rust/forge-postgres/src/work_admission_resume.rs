@@ -1,9 +1,7 @@
 use serde_json::Value;
 use tokio_postgres::types::ToSql;
 
-use crate::work_common::{
-    advisory_lock, col, intent_digest, notify, run_tx, work_err, MAX_REVISION,
-};
+use crate::work_common::{advisory_lock, col, notify, run_tx, work_err, MAX_REVISION};
 use crate::work_control::ControlTask;
 use crate::work_control_policy::publication_busy;
 use crate::work_rows::{insert_event, outcome_for, pinned_recipe_for};
@@ -28,14 +26,7 @@ pub(crate) fn resume(
     if !(1..=MAX_REVISION).contains(&request.expected_revision) || request.note.len() > 2048 {
         return Err(forge_work::WorkError::rejected(400, "invalid_request"));
     }
-    let intent = intent_digest(&serde_json::json!({
-        "project_alias": request.project_alias,
-        "task_id": request.task_id.to_string(),
-        "expected_revision": request.expected_revision,
-        "agent_profile": request.agent_profile,
-        "reconciliation_receipt_id": request.reconciliation_receipt_id.to_string(),
-        "note": request.note,
-    }));
+    let intent = forge_work::control_replay::resume(request).intent_digest;
     run_tx(store, |tx| {
         advisory_lock(tx, &store.owner, &request.project_alias)?;
         let params: &[&(dyn ToSql + Sync)] =

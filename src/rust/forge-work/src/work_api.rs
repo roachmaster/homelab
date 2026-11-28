@@ -1428,6 +1428,17 @@ impl WorkApiService {
             })
     }
 
+    fn replay_control(
+        &self,
+        correlation: &str,
+        request: crate::control_replay::ControlReplayRequest,
+    ) -> Result<Option<ControlOutcome>, WorkError> {
+        match self.call(correlation, WorkPayload::ControlReplay(request))? {
+            WorkResponse::Replay(outcome) => Ok(outcome),
+            _ => Err(unavailable()),
+        }
+    }
+
     fn external_guard(&self, project_alias: &str, task_id: Uuid) -> Result<(), WorkError> {
         match &self.external {
             Some(external) => external.forbid_manual_control(project_alias, task_id),
@@ -1459,6 +1470,14 @@ impl WorkApiService {
     /// repair: profile must exist, be enabled and be native.
     fn resolve_guarded(&self, agent_profile: &str, mode: &str) -> Result<PinnedRecipe, WorkError> {
         let denied = || WorkError::rejected(403, "denied");
+        if !self
+            .config
+            .allowed_modes
+            .iter()
+            .any(|allowed| allowed == mode)
+        {
+            return Err(denied());
+        }
         let profile = self.config.profile(agent_profile).ok_or_else(denied)?;
         if !profile.execution_enabled || profile.is_external() {
             return Err(denied());
@@ -1725,34 +1744,29 @@ impl WorkApiService {
                 {
                     return Err(WorkError::rejected(403, "denied"));
                 }
+                let mut request = RepairRequest {
+                    project_alias: command.project_alias.clone(),
+                    task_id: command.task_id,
+                    expected_revision: command.expected_revision,
+                    idempotency_key: command.idempotency_key.clone(),
+                    note: command.note.clone(),
+                    candidate_commit: command.candidate_commit.clone(),
+                    agent_profile: command.agent_profile.clone(),
+                    findings: command.findings.clone(),
+                    recipe_digest: None,
+                    actor: self.operator(),
+                };
+                if let Some(outcome) =
+                    self.replay_control(correlation, crate::control_replay::repair(&request))?
+                {
+                    return respond_repair(correlation, &command, &outcome);
+                }
                 let recipe = self.resolve_guarded(&command.agent_profile, "implement")?;
-                match self.call(
-                    correlation,
-                    WorkPayload::Repair(RepairRequest {
-                        project_alias: command.project_alias.clone(),
-                        task_id: command.task_id,
-                        expected_revision: command.expected_revision,
-                        idempotency_key: command.idempotency_key.clone(),
-                        note: command.note.clone(),
-                        candidate_commit: command.candidate_commit.clone(),
-                        agent_profile: command.agent_profile.clone(),
-                        findings: command.findings.clone(),
-                        recipe_digest: Some(recipe.digest),
-                        actor: self.operator(),
-                    }),
-                )? {
-                    WorkResponse::Control(outcome) => Ok((
-                        202,
-                        envelope(
-                            "work_repair_submitted",
-                            correlation,
-                            receipt_with_extras(
-                                &outcome,
-                                command.expected_revision,
-                                &["repair_task_id", "review_id"],
-                            )?,
-                        ),
-                    )),
+                request.recipe_digest = Some(recipe.digest);
+                match self.call(correlation, WorkPayload::Repair(request))? {
+                    WorkResponse::Control(outcome) => {
+                        respond_repair(correlation, &command, &outcome)
+                    }
                     _ => Err(unavailable()),
                 }
             }
@@ -1933,35 +1947,32 @@ impl WorkApiService {
         // Python's store resolves the recipe for the task's current
         // mode inside its transaction; the adapter reads the task
         // first (the revision fence inside the store still decides).
+        let mut request = ResumeRequest {
+            project_alias: command.project_alias.clone(),
+            task_id: command.task_id,
+            expected_revision: command.expected_revision,
+            idempotency_key: command.idempotency_key.clone(),
+            agent_profile: command.agent_profile.clone(),
+            reconciliation_receipt_id: command.reconciliation_receipt_id,
+            note: command.note.clone(),
+            allowed_modes: self.config.allowed_modes.clone(),
+            recipe_digest: String::new(),
+            actor: self.operator(),
+        };
+        if let Some(outcome) =
+            self.replay_control(correlation, crate::control_replay::resume(&request))?
+        {
+            return respond_resume(correlation, command, &outcome);
+        }
         let mode = self
             .read
             .get(&command.project_alias, command.task_id)?
             .summary
             .mode;
         let recipe = self.resolve_guarded(&command.agent_profile, &mode)?;
-        match self.call(
-            correlation,
-            WorkPayload::Resume(ResumeRequest {
-                project_alias: command.project_alias.clone(),
-                task_id: command.task_id,
-                expected_revision: command.expected_revision,
-                idempotency_key: command.idempotency_key.clone(),
-                agent_profile: command.agent_profile.clone(),
-                reconciliation_receipt_id: command.reconciliation_receipt_id,
-                note: command.note.clone(),
-                allowed_modes: self.config.allowed_modes.clone(),
-                recipe_digest: recipe.digest,
-                actor: self.operator(),
-            }),
-        )? {
-            WorkResponse::Control(outcome) => Ok((
-                202,
-                envelope(
-                    "work_resumed",
-                    correlation,
-                    receipt_dict(&outcome, command.expected_revision, true)?,
-                ),
-            )),
+        request.recipe_digest = recipe.digest;
+        match self.call(correlation, WorkPayload::Resume(request))? {
+            WorkResponse::Control(outcome) => respond_resume(correlation, command, &outcome),
             _ => Err(unavailable()),
         }
     }
@@ -1978,6 +1989,31 @@ impl WorkApiService {
             "revise" => PlanDecision::Revise,
             _ => PlanDecision::Cancel,
         };
+        let actor = if command.auto_repair {
+            Actor::new(ActorKind::Coordinator, "forge-coordinator")
+        } else {
+            self.operator()
+        };
+        let mut request = PlanDecideRequest {
+            project_alias: command.project_alias.clone(),
+            task_id: command.task_id,
+            expected_revision: command.expected_revision,
+            plan_attempt_id: command.plan_attempt_id,
+            plan_sha256: command.plan_sha256.clone(),
+            decision,
+            agent_profile: command.agent_profile.clone(),
+            note: command.note.clone(),
+            idempotency_key: command.idempotency_key.clone(),
+            recipe_digest: String::new(),
+            auto_repair: command.auto_repair,
+            actor,
+            cause: None,
+        };
+        if let Some(outcome) =
+            self.replay_control(correlation, crate::control_replay::plan(&request))?
+        {
+            return respond_plan(correlation, command, &outcome);
+        }
         let recipe_digest = if command.decision == "cancel" {
             String::new()
         } else {
@@ -1991,53 +2027,9 @@ impl WorkApiService {
             }
             self.resolve_guarded(&command.agent_profile, mode)?.digest
         };
-        let actor = if command.auto_repair {
-            Actor::new(ActorKind::Coordinator, "forge-coordinator")
-        } else {
-            self.operator()
-        };
-        match self.call(
-            correlation,
-            WorkPayload::PlanDecide(PlanDecideRequest {
-                project_alias: command.project_alias.clone(),
-                task_id: command.task_id,
-                expected_revision: command.expected_revision,
-                plan_attempt_id: command.plan_attempt_id,
-                plan_sha256: command.plan_sha256.clone(),
-                decision,
-                agent_profile: command.agent_profile.clone(),
-                note: command.note.clone(),
-                idempotency_key: command.idempotency_key.clone(),
-                recipe_digest,
-                auto_repair: command.auto_repair,
-                actor,
-                cause: None,
-            }),
-        )? {
-            WorkResponse::Control(outcome) => {
-                let status = if outcome.task.status == "cancelled" {
-                    200
-                } else {
-                    202
-                };
-                let mut fields = receipt_dict(&outcome, command.expected_revision, false)?
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
-                fields.insert(
-                    "mode".to_string(),
-                    outcome
-                        .recorded_receipt
-                        .as_ref()
-                        .and_then(|r| r.get("mode"))
-                        .cloned()
-                        .unwrap_or_else(|| json!(outcome.task.mode)),
-                );
-                Ok((
-                    status,
-                    envelope("work_plan_decided", correlation, Value::Object(fields)),
-                ))
-            }
+        request.recipe_digest = recipe_digest;
+        match self.call(correlation, WorkPayload::PlanDecide(request))? {
+            WorkResponse::Control(outcome) => respond_plan(correlation, command, &outcome),
             _ => Err(unavailable()),
         }
     }
@@ -2073,6 +2065,25 @@ impl WorkApiService {
         };
         // The store resolves an implement recipe only when the
         // verdict queues implementation (approve).
+        let mut request = ReviewDecideRequest {
+            project_alias: command.project_alias.clone(),
+            task_id: command.task_id,
+            expected_revision: command.expected_revision,
+            review_id: command.review_id,
+            decision,
+            agent_profile: Some(command.agent_profile.clone()),
+            note: command.note.clone(),
+            idempotency_key: command.idempotency_key.clone(),
+            findings: command.findings.clone(),
+            verified_finding_ids: command.verified_finding_ids.clone(),
+            recipe_digest: None,
+            actor: self.operator(),
+        };
+        if let Some(outcome) =
+            self.replay_control(correlation, crate::control_replay::review(&request))?
+        {
+            return respond_review(correlation, command, &outcome);
+        }
         let recipe_digest = if command.decision == "approve" {
             Some(
                 self.resolve_guarded(&command.agent_profile, "implement")?
@@ -2081,40 +2092,102 @@ impl WorkApiService {
         } else {
             None
         };
-        match self.call(
-            correlation,
-            WorkPayload::ReviewDecide(ReviewDecideRequest {
-                project_alias: command.project_alias.clone(),
-                task_id: command.task_id,
-                expected_revision: command.expected_revision,
-                review_id: command.review_id,
-                decision,
-                agent_profile: Some(command.agent_profile.clone()),
-                note: command.note.clone(),
-                idempotency_key: command.idempotency_key.clone(),
-                findings: command.findings.clone(),
-                verified_finding_ids: command.verified_finding_ids.clone(),
-                recipe_digest,
-                actor: self.operator(),
-            }),
-        )? {
-            WorkResponse::Control(outcome) => Ok((
-                202,
-                envelope("work_review_decided", correlation, {
-                    let mut value = receipt_with_extras(
-                        &outcome,
-                        command.expected_revision,
-                        &["review_id", "repair_task_id"],
-                    )?;
-                    if value.get("review_id").is_none() {
-                        value["review_id"] = json!(command.review_id.to_string());
-                    }
-                    value
-                }),
-            )),
+        request.recipe_digest = recipe_digest;
+        match self.call(correlation, WorkPayload::ReviewDecide(request))? {
+            WorkResponse::Control(outcome) => respond_review(correlation, command, &outcome),
             _ => Err(unavailable()),
         }
     }
+}
+
+fn respond_resume(
+    correlation: &str,
+    command: &WorkResume,
+    outcome: &ControlOutcome,
+) -> Result<(u16, Value), WorkError> {
+    Ok((
+        202,
+        envelope(
+            "work_resumed",
+            correlation,
+            receipt_dict(outcome, command.expected_revision, true)?,
+        ),
+    ))
+}
+
+fn respond_plan(
+    correlation: &str,
+    command: &WorkPlanDecide,
+    outcome: &ControlOutcome,
+) -> Result<(u16, Value), WorkError> {
+    {
+        let status = if command.decision == "cancel" {
+            200
+        } else {
+            202
+        };
+        let mut fields = receipt_dict(outcome, command.expected_revision, false)?
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let mode = if let Some(receipt) = &outcome.recorded_receipt {
+            let mode = receipt["mode"]
+                .as_str()
+                .filter(|mode| matches!(*mode, "plan" | "implement" | "review"))
+                .ok_or_else(unavailable)?;
+            json!(mode)
+        } else {
+            json!(outcome.task.mode)
+        };
+        fields.insert("mode".to_string(), mode);
+        Ok((
+            status,
+            envelope("work_plan_decided", correlation, Value::Object(fields)),
+        ))
+    }
+}
+
+fn respond_review(
+    correlation: &str,
+    command: &WorkReviewDecide,
+    outcome: &ControlOutcome,
+) -> Result<(u16, Value), WorkError> {
+    Ok((
+        202,
+        envelope("work_review_decided", correlation, {
+            let mut value = receipt_with_extras(
+                outcome,
+                command.expected_revision,
+                &["review_id", "repair_task_id"],
+            )?;
+            if value.get("review_id").is_none() && outcome.recorded_receipt.is_none() {
+                value["review_id"] = json!(command.review_id.to_string());
+            }
+            if value["review_id"].as_str().is_none() {
+                return Err(unavailable());
+            }
+            value
+        }),
+    ))
+}
+
+fn respond_repair(
+    correlation: &str,
+    command: &WorkRepair,
+    outcome: &ControlOutcome,
+) -> Result<(u16, Value), WorkError> {
+    Ok((
+        202,
+        envelope(
+            "work_repair_submitted",
+            correlation,
+            receipt_with_extras(
+                outcome,
+                command.expected_revision,
+                &["repair_task_id", "review_id"],
+            )?,
+        ),
+    ))
 }
 
 fn submitted_response(
@@ -2405,6 +2478,64 @@ mod tests {
             outcome.recorded_receipt = Some(altered);
             assert!(receipt_dict(&outcome, 1, true).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn recorded_decision_keeps_original_mode_http_status_and_required_identity() {
+        let task = summary();
+        let id = Uuid::new_v4();
+        let mut outcome = ControlOutcome {
+            receipt_id: Uuid::new_v4(),
+            task: task.clone(),
+            replayed: true,
+            recorded_receipt: Some(
+                json!({"project_alias":task.project_alias,"task_id":task.task_id.to_string(),"base_revision":1,"revision":2,"status":"queued","mode":"implement","review_id":id.to_string()}),
+            ),
+        };
+        outcome.task.status = "cancelled".into();
+        outcome.task.mode = "plan".into();
+        let plan = WorkPlanDecide {
+            project_alias: "homelab".into(),
+            task_id: task.task_id,
+            expected_revision: 1,
+            plan_attempt_id: Uuid::new_v4(),
+            plan_sha256: "a".repeat(64),
+            decision: "resume".into(),
+            agent_profile: "grok-primary".into(),
+            idempotency_key: "recorded".into(),
+            note: String::new(),
+            auto_repair: false,
+        };
+        let (status, response) = respond_plan("fixture", &plan, &outcome).unwrap();
+        assert_eq!(status, 202);
+        assert_eq!(response["event"]["mode"], "implement");
+        assert_eq!(response["event"]["status"], "queued");
+        outcome.recorded_receipt.as_mut().unwrap()["mode"] = json!("unknown-mode");
+        assert!(respond_plan("fixture", &plan, &outcome).is_err());
+        let review = WorkReviewDecide {
+            project_alias: "homelab".into(),
+            task_id: task.task_id,
+            expected_revision: 1,
+            idempotency_key: "recorded".into(),
+            note: String::new(),
+            review_id: id,
+            decision: "approve".into(),
+            agent_profile: "grok-primary".into(),
+            findings: json!([]),
+            verified_finding_ids: Vec::new(),
+        };
+        assert_eq!(
+            respond_review("fixture", &review, &outcome).unwrap().1["event"]["review_id"],
+            id.to_string()
+        );
+        outcome
+            .recorded_receipt
+            .as_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("review_id");
+        assert!(respond_review("fixture", &review, &outcome).is_err());
     }
 
     struct StubPorts;

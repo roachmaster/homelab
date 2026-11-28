@@ -3506,3 +3506,31 @@ negative checks. Strict all-target/all-feature Clippy for both crates and select
 formatting passed. Logs `/mnt/data/homelab-build/rust-replay-{tests1,clippy1}.log`.
 Other decision recipe guards still need the analogous exact receipt-first lookup;
 Result-page DTO completion and integrated HTTP/UI proof remain separate work.
+
+### 2026-11-28 — Rust receipt-first decision retries
+
+Resume, Plan, review and repair now probe their exact stored control receipt
+before resolving a current recipe. The internal payload retains each original
+bridge kind/admission policy; no public endpoint or JSON authority was added.
+Writers and lookups share the unchanged canonical intent field sets/UTF-8
+encoding. Lookup matches owner/project/task/key/action/intent, follows the
+corresponding writer's existing lock order, and never updates lifecycle state.
+Current upfront project/profile/mode grants remain where the Python API applied
+them; Resume also retains its current task-mode grant before replay. Fresh
+admission still passes every existing writer fence and catalog check.
+
+Recorded Plan replies keep their original mode and HTTP decision status after
+later task changes. Missing/malformed retained decision metadata fails closed.
+Review replies retain their required recorded review identity, with private audit
+fields excluded. Default lookup methods preserve other driven-port adapters.
+
+Validation: 44 PostgreSQL and 147 work library tests passed, zero ignored.
+Independent old literal intent encodings (including Unicode) seed only owned
+history fixtures; normal API/real PG reads replay all four actions with disabled
+current profiles, refuse changed intent/wrong action/foreign owner, retain Resume
+mode-grant refusal, and leave task rows/control counts unchanged. New decision
+projection cases cover later cancellation, recorded mode, missing required ID and
+malformed mode. Strict all-target/all-feature Clippy for both crates, formatting
+and diff checks passed. Logs:
+`/mnt/data/homelab-build/rust-control-replay-final-{tests,clippy}.log`.
+No production state, source identity encoding, schema or model process changed.

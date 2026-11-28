@@ -81,3 +81,5 @@ pub use worker::{
     RenewStatus, ResultManifest, StopProof, WorkerApi,
 };
 pub use worker_context::NativeDeliveryContext;
+
+mod work_receipt_replay;

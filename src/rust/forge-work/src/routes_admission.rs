@@ -55,6 +55,13 @@ pub fn register_admission(
             route_key(WorkKind::Resume)?,
             WorkKind::Resume,
             |payload, ctx| match payload {
+                WorkPayload::ControlReplay(request)
+                    if request.action == crate::control_replay::ControlReplayAction::Resume =>
+                {
+                    ctx.admission
+                        .control_replay(&request)
+                        .map(WorkResponse::Replay)
+                }
                 WorkPayload::Resume(request) => {
                     ctx.admission.resume(&request).map(WorkResponse::Control)
                 }

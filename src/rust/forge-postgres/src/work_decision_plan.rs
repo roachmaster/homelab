@@ -2,9 +2,7 @@ use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
-use crate::work_common::{
-    advisory_lock, col, intent_digest, notify, run_tx, work_err, MAX_REVISION,
-};
+use crate::work_common::{advisory_lock, col, notify, run_tx, work_err, MAX_REVISION};
 use crate::work_rows::{insert_event, outcome_for, pinned_recipe_for};
 use crate::work_store::PgWorkStore;
 
@@ -50,21 +48,7 @@ pub(crate) fn plan_decide(
     if decision == "cancel" && !cause.allowed_for(forge_work::EventKind::Cancelled) {
         return Err(invalid());
     }
-    let mut intent_object = serde_json::json!({
-        "action": "plan_decide",
-        "project_alias": request.project_alias,
-        "task_id": request.task_id.to_string(),
-        "expected_revision": request.expected_revision,
-        "plan_attempt_id": request.plan_attempt_id.to_string(),
-        "plan_sha256": request.plan_sha256,
-        "decision": decision,
-        "agent_profile": request.agent_profile,
-        "note": request.note,
-    });
-    if request.auto_repair {
-        intent_object["auto_repair"] = Value::Bool(true);
-    }
-    let intent = intent_digest(&intent_object);
+    let intent = forge_work::control_replay::plan(request).intent_digest;
     run_tx(store, |tx| {
         advisory_lock(tx, &store.owner, &request.project_alias)?;
         let params: &[&(dyn ToSql + Sync)] =

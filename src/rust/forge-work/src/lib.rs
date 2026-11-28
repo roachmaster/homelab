@@ -6,6 +6,7 @@ pub mod canonical;
 pub mod catalog;
 pub mod catalog_registrar;
 pub mod context_recovery;
+pub mod control_replay;
 pub mod decision_requests;
 pub mod defect;
 pub mod diagnostic;

@@ -1,5 +1,13 @@
 /// The admission port: idempotent lifecycle writers whose receipt, event, and task change commit in one transaction, plus the policy-digest pair.
 pub trait WorkAdmissionPort {
+    /// Receipt-only control lookup; defaults to no replay for legacy adapters.
+    fn control_replay(
+        &self,
+        _request: &crate::control_replay::ControlReplayRequest,
+    ) -> Result<Option<crate::ControlOutcome>, crate::WorkError> {
+        Ok(None)
+    }
+
     /// Exact recorded submit intent lookup before catalog resolution. This may
     /// acquire the normal project lock but must not admit or mutate work.
     fn submit_replay(

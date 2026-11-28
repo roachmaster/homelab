@@ -430,16 +430,7 @@ pub(crate) fn repair(
     {
         return Err(forge_work::WorkError::rejected(400, "invalid_request"));
     }
-    let intent = intent_digest(&serde_json::json!({
-        "action": "repair",
-        "project_alias": request.project_alias,
-        "task_id": request.task_id.to_string(),
-        "expected_revision": request.expected_revision,
-        "candidate_commit": request.candidate_commit,
-        "agent_profile": request.agent_profile,
-        "note": request.note,
-        "findings": request.findings,
-    }));
+    let intent = forge_work::control_replay::repair(request).intent_digest;
     run_tx(store, |tx| {
         let task = control_task(
             tx,
