@@ -572,6 +572,11 @@ impl WorkflowStore {
             .config
             .project_workflow(text(workflow, "project_alias"))
             .ok_or_else(denied)?;
+        // Validate a configured assignment against its own frozen author roles,
+        // without comparing an AGY assignment to the Grok default policy.
+        let policy = policy
+            .for_author(text(&workflow["snapshot"], "author_profile"))
+            .unwrap_or_else(|| policy.clone());
         let current = policy.snapshot(
             self.catalog.as_ref(),
             &self.config.repair_policy,

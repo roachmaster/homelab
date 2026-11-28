@@ -246,6 +246,8 @@ impl<'a> WorkflowPolicyProvider<'a> {
 /// via snapshot().
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectWorkflowPolicy {
+    /// Admission choices only; deliberately excluded from each frozen policy document.
+    pub additional_author_profiles: Vec<String>,
     pub author_profile: String,
     pub reviewer_profile: String,
     pub max_plan_revisions: i64,
@@ -274,6 +276,7 @@ impl ProjectWorkflowPolicy {
             return Err("Invalid workflow revision policy".to_string());
         }
         Ok(ProjectWorkflowPolicy {
+            additional_author_profiles: Vec::new(),
             author_profile: author_profile.to_string(),
             reviewer_profile: reviewer_profile.to_string(),
             max_plan_revisions,
@@ -281,6 +284,21 @@ impl ProjectWorkflowPolicy {
             merge_method: "merge".to_string(),
             version: "forge-autonomy-v1".to_string(),
         })
+    }
+
+    /// Derive one explicitly configured native author without changing reviewer or budgets.
+    pub fn for_author(&self, author: &str) -> Option<Self> {
+        if author != self.author_profile
+            && !self
+                .additional_author_profiles
+                .iter()
+                .any(|alias| alias == author)
+        {
+            return None;
+        }
+        let mut selected = self.clone();
+        selected.author_profile = author.to_string();
+        Some(selected)
     }
 
     /// WorkflowPolicy.snapshot: resolve the three role recipes,

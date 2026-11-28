@@ -96,7 +96,11 @@ impl forge_work::WorkAdmissionPort for PgWorkStore {
             if let Some(object) = document.as_object_mut() {
                 object.remove("policy_digest");
             }
-            let role = "policy";
+            let role = self
+                .catalog
+                .as_ref()
+                .map(|config| config.policy_identity_subject(project_alias, kind, snapshot))
+                .unwrap_or_else(|| "policy".into());
             let params: &[&(dyn ToSql + Sync)] = &[
                 &self.owner,
                 &project_alias,

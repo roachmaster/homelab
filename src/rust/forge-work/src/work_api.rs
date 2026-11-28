@@ -734,6 +734,7 @@ pub struct WorkPublicationRetry {
 #[derive(Debug, Clone)]
 pub enum WorkCommand {
     Catalog,
+    CatalogWithWorkflowOptions,
     Submit(WorkSubmit),
     Get {
         project_alias: String,
@@ -817,8 +818,14 @@ pub fn decode(
             if kind != "work_catalog" {
                 return Err(invalid_request());
             }
-            body.require_keys(&["kind", "request_id"], &[])?;
-            Ok(WorkCommand::Catalog)
+            body.require_keys(&["kind", "request_id"], &["workflow_options_version"])?;
+            match map.get("workflow_options_version") {
+                None => Ok(WorkCommand::Catalog),
+                Some(version) if version.as_i64() == Some(1) => {
+                    Ok(WorkCommand::CatalogWithWorkflowOptions)
+                }
+                Some(_) => Err(invalid_request()),
+            }
         }
         WorkDestination::Submit => {
             if kind != "work_submit" {
@@ -1287,6 +1294,13 @@ pub fn decode(
 /// over the work store plus the API config projection.
 pub trait WorkCatalogPort {
     fn catalog(&self, config: &WorkApiConfig) -> Result<Value, WorkError>;
+    fn catalog_options(
+        &self,
+        config: &WorkApiConfig,
+        _workflow_options: bool,
+    ) -> Result<Value, WorkError> {
+        self.catalog(config)
+    }
 }
 
 /// The external workflow control surface (work_external_workflow):
@@ -1497,6 +1511,10 @@ impl WorkApiService {
         match (route, command) {
             (WorkDestination::Catalog, WorkCommand::Catalog) => {
                 let data = self.catalog_port.catalog(&self.config)?;
+                Ok((200, envelope("work_catalog", correlation, data)))
+            }
+            (WorkDestination::Catalog, WorkCommand::CatalogWithWorkflowOptions) => {
+                let data = self.catalog_port.catalog_options(&self.config, true)?;
                 Ok((200, envelope("work_catalog", correlation, data)))
             }
             (WorkDestination::Submit, WorkCommand::Submit(command)) => {
@@ -2404,6 +2422,39 @@ mod tests {
     };
     use crate::work_config::parse_work_config;
     use crate::work_types::{EventPage, PolicyIdentity, ResultChunk, TaskPage};
+
+    #[test]
+    fn catalog_author_options_requires_explicit_version_one_before_port_dispatch() {
+        let mut body = json!({"kind":"work_catalog","request_id":"fixture"});
+        assert!(matches!(
+            decode(WorkDestination::Catalog, "fixture", &body).unwrap(),
+            WorkCommand::Catalog
+        ));
+        body["workflow_options_version"] = json!(1);
+        assert!(matches!(
+            decode(WorkDestination::Catalog, "fixture", &body).unwrap(),
+            WorkCommand::CatalogWithWorkflowOptions
+        ));
+        for version in [
+            json!(null),
+            json!(true),
+            json!(0),
+            json!(2),
+            json!("1"),
+            json!(1.5),
+            json!([]),
+            json!({}),
+        ] {
+            body["workflow_options_version"] = version;
+            assert!(matches!(
+                decode(WorkDestination::Catalog, "fixture", &body),
+                Err(WorkError::Rejected { status: 400, .. })
+            ));
+        }
+        body["workflow_options_version"] = json!(1);
+        body["unknown"] = json!(true);
+        assert!(decode(WorkDestination::Catalog, "fixture", &body).is_err());
+    }
 
     fn summary() -> TaskSummary {
         TaskSummary {
