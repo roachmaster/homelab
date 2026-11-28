@@ -1,10 +1,10 @@
 # Current Homelab handoff
 
-Codex owns the Rust deployment cutoff on `feature/codex`. Reviewed main
-`6fa2e13d` is the last verified live baseline (schema 54, portal ABI 19).
-The feature branch contains the Rust Jenkins verifier, runner, release actor,
-PostgreSQL proxy, external delivery and GPU inference worker. Deployment Python
-has been removed from the candidate. Source qualification is in progress.
+Codex owns the Rust deployment cutoff on `feature/codex`. On November 28,
+the live v4 publisher submitted merged main `d1902d5a` to Jenkins. Build #162
+passed all 46 checks on schema 56. Its receipt supplied 46 stage results and
+521 log chunks. The runner, four coding workers and publisher were running Rust.
+The Rust PostgreSQL proxy, external delivery and GPU worker are also in main.
 
 MCP is live on Rust `a93c733c`. The endpoint returns task briefs by default;
 agents pull assignment, metadata and paged query results when needed.
@@ -14,12 +14,13 @@ and post-merge polling, source mismatches and cancellation. The two new
 forge-scene features run with the branch suite.
 
 Native Plan, independent review and implementation now advance on one database
-transaction in disposable PostgreSQL. The restored portal data matched on all
-270 comparisons. Qualify the integrated actor and Jenkins installer through
-CI, take a fresh database backup, drain the runner queue, and activate the
-matched runner, publisher, verifier and release actor together.
+transaction in disposable PostgreSQL. A fresh schema 56 backup passed a restore
+check across 72 tables and 123 foreign keys. Build #162 exposed a live stage-event
+binding error, an older release blocking the queue, and a candidate health check
+that read the session token from the wrong response field. For rollout status,
+check the current main verification, release receipt and serving portal identity.
 
-Migrations 56 and 57 passed rehearsal on backup data. The optional proxy
+Migration 56 is live. Migration 57 passed rehearsal on backup data. The optional proxy
 transport switch (55) and the digest-column drop have separate cutovers.
 Preserve applied migrations, historical receipts, budgets and the unresolved
 rollback journal for `4d8ee580`. Branch backend tests skip disposable PostgreSQL.

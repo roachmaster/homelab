@@ -433,16 +433,24 @@ impl ReleaseWorker {
                 if let Some(object) = receipt.as_object_mut() {
                     object.insert("reconciliation_required".to_string(), Value::Bool(true));
                 }
-                let _ = (|| -> Result<(), ProviderError> {
+                let pending_finish = (|| -> Result<bool, ProviderError> {
                     require_lease().map_err(ProviderError::Publication)?;
                     store.delivery_release_finish(
                         job,
                         "pending",
                         &receipt,
                         &format!("Portal release reconciliation pending: {code}."),
-                    )?;
-                    Ok(())
+                    )
                 })();
+                // Acknowledged pending is a durably closed lease, not an actor
+                // success. Let the bounded batch consider another eligible job.
+                // Unknown/refused persistence and cancellation remain fenced.
+                if matches!(pending_finish, Ok(true))
+                    && !lost.load(Ordering::SeqCst)
+                    && !self.stop.load(Ordering::SeqCst)
+                {
+                    return Ok(());
+                }
             }
             return Err(error);
         }
@@ -529,3 +537,7 @@ mod batch_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "delivery_worker_tests.rs"]
+mod worker_regression_tests;
