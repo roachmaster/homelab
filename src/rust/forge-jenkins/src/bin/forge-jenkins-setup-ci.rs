@@ -2,9 +2,14 @@
 //! agent, verifier and pipeline configuration (setup-ci.py). Modes:
 //! default execute (requires --execute), --native-only,
 //! --agent-restart-deferral-only.
+//! `--cargo-registry /opt/forge-ci/cargo-registry-v4-<inventory16>` explicitly
+//! selects a root-owned immutable registry in either exact or native scope.
+//! Omitting it preserves the existing registry. Validation precedes provisioning.
 
 #[path = "forge-jenkins-setup-ci/bundle.rs"]
 mod bundle;
+#[path = "forge-jenkins-setup-ci/registry.rs"]
+mod registry;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -68,14 +73,18 @@ const EXACT_CONFIG: &str = "/etc/forge-ci/pipeline.json";
 const NATIVE_CONFIG: &str = "/etc/forge-ci/native-pipeline.json";
 const NATIVE_RESULTS: &str = "/var/lib/forge-provisioning/delivery-ci-results";
 
-fn pipeline_config(operator: &str, native: bool) -> Result<Value, String> {
+fn pipeline_config(
+    operator: &str,
+    native: bool,
+    registry: Option<&registry::Selection>,
+) -> Result<Value, String> {
     let config_path = Path::new(if native { NATIVE_CONFIG } else { EXACT_CONFIG });
     let baseline = if native && !config_path.try_exists().map_err(|e| e.to_string())? {
         Path::new(EXACT_CONFIG)
     } else {
         config_path
     };
-    let mut config = match baseline.symlink_metadata() {
+    let config = match baseline.symlink_metadata() {
         Ok(_) => forge_jenkins::strict_json::strict_parse(&read_owned(baseline, 0, 65536, 0o022)?)
             .map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({
@@ -90,6 +99,15 @@ fn pipeline_config(operator: &str, native: bool) -> Result<Value, String> {
         }),
         Err(e) => return Err(e.to_string()),
     };
+    configure_pipeline(config, operator, native, registry)
+}
+
+fn configure_pipeline(
+    mut config: Value,
+    operator: &str,
+    native: bool,
+    registry: Option<&registry::Selection>,
+) -> Result<Value, String> {
     if config["version"] != 1
         || config["build_user"] != "forge_ci"
         || config["submitter_user"] != operator
@@ -103,6 +121,9 @@ fn pipeline_config(operator: &str, native: bool) -> Result<Value, String> {
     }
     if config.get("portal_artifact_export").is_none() {
         config["portal_artifact_export"] = json!(native);
+    }
+    if let Some(selection) = registry {
+        selection.apply(&mut config)?;
     }
     Ok(config)
 }
@@ -354,7 +375,10 @@ fn groovy(http: &JenkinsHttp, source: &Path) -> Result<Value, String> {
     request_json(http, "POST", "/scriptText", Some(&[("script", script)]))
 }
 
-fn execute(operator_name: &str) -> Result<Map<String, Value>, String> {
+fn execute(
+    operator_name: &str,
+    registry: Option<&registry::Selection>,
+) -> Result<Map<String, Value>, String> {
     if nix::unistd::geteuid().as_raw() != 0 {
         return Err("CI provisioning requires root".to_string());
     }
@@ -376,7 +400,7 @@ fn execute(operator_name: &str) -> Result<Map<String, Value>, String> {
     )?;
     let opt = PathBuf::from("/opt/forge-ci");
     directory(&opt, 0, 0, 0o755)?;
-    let config = pipeline_config(operator_name, false)?;
+    let config = pipeline_config(operator_name, false, registry)?;
     for (source, key, default) in [
         (".cargo/registry", "cargo_registry", "cargo-registry"),
         (
@@ -551,7 +575,10 @@ fn qualify_stage_token() -> Result<String, String> {
     Ok(source.to_string())
 }
 
-fn execute_native(operator_name: &str) -> Result<Map<String, Value>, String> {
+fn execute_native(
+    operator_name: &str,
+    registry: Option<&registry::Selection>,
+) -> Result<Map<String, Value>, String> {
     if nix::unistd::geteuid().as_raw() != 0 {
         return Err("CI provisioning requires root".to_string());
     }
@@ -561,7 +588,7 @@ fn execute_native(operator_name: &str) -> Result<Map<String, Value>, String> {
     }
     let operator_home = PathBuf::from(&operator.dir);
     let http = client(&operator_home)?;
-    let config = pipeline_config(operator_name, true)?;
+    let config = pipeline_config(operator_name, true, registry)?;
     let bundle = bundle::Bundle::load(&exe_dir(), true)?;
     let digest = bundle.digest();
     bundle.stage()?;
@@ -619,12 +646,21 @@ fn main() -> ExitCode {
     let mut execute_flag = false;
     let mut native_only = false;
     let mut deferral_only = false;
+    let mut registry_path = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "--execute" => execute_flag = true,
             "--native-only" => native_only = true,
             "--agent-restart-deferral-only" => deferral_only = true,
+            "--cargo-registry" => {
+                index += 1;
+                if registry_path.is_some() || args.get(index).is_none() {
+                    eprintln!("--cargo-registry requires one path");
+                    return ExitCode::from(2);
+                }
+                registry_path = args.get(index).map(PathBuf::from);
+            }
             "--operator" => {
                 index += 1;
                 if let Some(value) = args.get(index) {
@@ -638,16 +674,27 @@ fn main() -> ExitCode {
         }
         index += 1;
     }
-    if !execute_flag || (deferral_only && native_only) {
+    if !execute_flag || (deferral_only && native_only) || (deferral_only && registry_path.is_some())
+    {
         eprintln!("Choose one scope and specify --execute");
         return ExitCode::from(2);
     }
+    let registry = match registry_path {
+        Some(path) => match registry::Selection::load(&path) {
+            Ok(selection) => Some(selection),
+            Err(error) => {
+                eprintln!("CI registry selection failed: {error}");
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
     let result = if deferral_only {
         install_agent_restart_deferral()
     } else if native_only {
-        execute_native(&operator)
+        execute_native(&operator, registry.as_ref())
     } else if execute_flag {
-        execute(&operator)
+        execute(&operator, registry.as_ref())
     } else {
         eprintln!("--execute is required");
         return ExitCode::from(2);
