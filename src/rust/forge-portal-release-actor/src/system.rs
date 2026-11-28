@@ -514,7 +514,10 @@ impl PortalProbe {
             ("Origin".to_string(), self.origin.clone()),
             ("Connection".to_string(), "close".to_string()),
         ];
-        headers.extend(extra_headers.iter().cloned());
+        for (name, value) in extra_headers {
+            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
+            headers.push((name.clone(), value.clone()));
+        }
         if let Some(data) = data {
             headers.push(("Content-Length".to_string(), data.len().to_string()));
         }
@@ -656,7 +659,7 @@ impl Probe for PortalProbe {
         let event = value.get("event").cloned().unwrap_or(Value::Null);
         let cookie = cookie.ok_or("Portal admission failed")?;
         let cookie_pair = cookie.split(';').next().unwrap_or("").to_string();
-        let csrf = event
+        let csrf = value
             .get("csrf")
             .and_then(Value::as_str)
             .map(str::to_string);
