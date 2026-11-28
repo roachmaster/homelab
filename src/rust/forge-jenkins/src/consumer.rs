@@ -572,11 +572,21 @@ mod tests {
         }
     }
 
+    #[derive(Debug, PartialEq)]
+    struct FailedDelivery {
+        row: String,
+        lease: String,
+        reason: String,
+        retryable: bool,
+        backoff: Option<i64>,
+        max_backoff: Option<i64>,
+    }
+
     #[derive(Default)]
     struct FakeStore {
         claims: VecDeque<Option<(JenkinsEventRecord, JenkinsDeliveryRecord)>>,
-        completed: Vec<String>,
-        failed: Vec<(String, bool)>,
+        completed: Vec<(String, String, String)>,
+        failed: Vec<FailedDelivery>,
         upserts: usize,
     }
 
@@ -631,23 +641,31 @@ mod tests {
         }
         fn complete_delivery(
             &mut self,
-            _row: &str,
-            _token: &str,
+            row: &str,
+            token: &str,
             digest: &str,
         ) -> Result<bool, JenkinsStoreError> {
-            self.completed.push(digest.to_string());
+            self.completed
+                .push((row.into(), token.into(), digest.into()));
             Ok(true)
         }
         fn fail_delivery(
             &mut self,
-            _row: &str,
-            _token: &str,
-            _error: &str,
+            row: &str,
+            token: &str,
+            error: &str,
             retryable: bool,
-            _b: Option<i64>,
-            _m: Option<i64>,
+            backoff: Option<i64>,
+            max_backoff: Option<i64>,
         ) -> Result<Option<String>, JenkinsStoreError> {
-            self.failed.push((_error.to_string(), retryable));
+            self.failed.push(FailedDelivery {
+                row: row.into(),
+                lease: token.into(),
+                reason: error.into(),
+                retryable,
+                backoff,
+                max_backoff,
+            });
             Ok(Some("failed".to_string()))
         }
         fn upsert_observation(
@@ -671,27 +689,147 @@ mod tests {
         }
     }
 
-    #[test]
-    fn consumer_completes_an_observed_delivery() {
-        let store = FakeStore {
-            claims: VecDeque::from([Some((record(), delivery()))]),
+    fn consumer_with_claims(
+        claims: Vec<JenkinsDeliveryRecord>,
+        handlers: Option<BTreeMap<String, HandlerFactory>>,
+    ) -> (JenkinsEventConsumer, Arc<Mutex<FakeStore>>) {
+        let store = Arc::new(Mutex::new(FakeStore {
+            claims: claims
+                .into_iter()
+                .map(|claim| Some((record(), claim)))
+                .collect(),
             ..Default::default()
-        };
-        let store_ref = Arc::new(Mutex::new(store));
-        let store_ref_clone = store_ref.clone();
-        let factory: StoreFactory = Arc::new(move || {
-            Box::new(SharedStore(store_ref_clone.clone())) as Box<dyn JenkinsStorePort>
-        });
-        let mut consumer = JenkinsConsumerFactory::new(config(), factory, None, "jenkins-consumer")
+        }));
+        let shared = store.clone();
+        let factory: StoreFactory = Arc::new(move || Box::new(SharedStore(shared.clone())));
+        let consumer = JenkinsConsumerFactory::new(config(), factory, handlers, "jenkins-consumer")
             .expect("factory")
             .create()
             .expect("consumer");
-        assert!(consumer.run_once().expect("run_once"));
-        assert!(!consumer.run_once().expect("run_once"));
-        let store = store_ref.lock().expect("lock");
+        (consumer, store)
+    }
+
+    #[test]
+    fn consumer_completes_an_observed_delivery() {
+        let (mut consumer, store) = consumer_with_claims(vec![delivery()], None);
+        assert!(consumer.run_once().unwrap());
+        assert!(!consumer.run_once().unwrap());
+        let store = store.lock().unwrap();
         assert_eq!(store.upserts, 1);
         assert_eq!(store.completed.len(), 1);
         assert!(store.failed.is_empty());
+    }
+
+    #[derive(Clone, Copy)]
+    enum HandlerFixture {
+        RetryFirstAttempt,
+        OtherConsumer,
+        OtherEvent,
+    }
+
+    impl JenkinsEventHandler for HandlerFixture {
+        fn handle(
+            &mut self,
+            store: &mut dyn JenkinsStorePort,
+            event: &JenkinsEventRecord,
+            delivery: &JenkinsDeliveryRecord,
+        ) -> Result<ConsumptionReceipt, HandlerError> {
+            let (consumer_name, event_id) = match self {
+                Self::RetryFirstAttempt if delivery.attempt_count == 1 => {
+                    return Err(HandlerError::Retryable("controller\nunavailable".into()));
+                }
+                Self::RetryFirstAttempt => {
+                    return ObservationJenkinsHandler.handle(store, event, delivery)
+                }
+                Self::OtherConsumer => ("other", event.event_id.as_str()),
+                Self::OtherEvent => (
+                    delivery.consumer_name.as_str(),
+                    "123e4567-e89b-42d3-a456-426614174099",
+                ),
+            };
+            ConsumptionReceipt::create(consumer_name, event_id, &"a".repeat(64), None)
+                .map_err(HandlerError::Unhandled)
+        }
+    }
+
+    impl HandlerFixture {
+        fn factories(self) -> BTreeMap<String, HandlerFactory> {
+            let factory: HandlerFactory = Arc::new(move || Box::new(self));
+            BTreeMap::from([("observation".into(), factory)])
+        }
+    }
+
+    #[test]
+    fn retry_failure_uses_first_lease_and_redelivery_completes_under_its_new_lease() {
+        let first = delivery();
+        let next_lease = "123e4567-e89b-42d3-a456-426614174010";
+        let next = JenkinsDeliveryRecord {
+            attempt_count: 2,
+            lease_token: Some(next_lease.into()),
+            ..first.clone()
+        };
+        let (mut consumer, store) = consumer_with_claims(
+            vec![first.clone(), next],
+            Some(HandlerFixture::RetryFirstAttempt.factories()),
+        );
+        assert!(consumer.run_once().unwrap());
+        {
+            let store = store.lock().unwrap();
+            assert_eq!(
+                store.failed,
+                [FailedDelivery {
+                    row: first.delivery_row_id.clone(),
+                    lease: first.lease_token.unwrap(),
+                    reason: "controller unavailable".into(),
+                    retryable: true,
+                    backoff: Some(consumer.config.backoff_seconds),
+                    max_backoff: Some(consumer.config.max_backoff_seconds),
+                }]
+            );
+            assert!(store.completed.is_empty());
+            assert_eq!(store.upserts, 0);
+        }
+        assert!(consumer.run_once().unwrap());
+        assert!(!consumer.run_once().unwrap());
+        let store = store.lock().unwrap();
+        let [(row, lease, digest)] = store.completed.as_slice() else {
+            panic!("expected exactly one completion")
+        };
+        assert_eq!(row, &first.delivery_row_id);
+        assert_eq!(lease, next_lease);
+        let expected_digest = sha256_canonical(&json!({
+            "consumer_name": first.consumer_name,
+            "event_id": first.event_id,
+            "event_sequence": first.event_sequence,
+            "payload_sha256": record().payload_sha256,
+            "observation_key": "build:42",
+        }));
+        assert_eq!(digest, &expected_digest);
+        assert_eq!(store.upserts, 1);
+        assert_eq!(store.failed.len(), 1);
+    }
+
+    #[test]
+    fn receipt_from_another_event_or_consumer_cannot_complete_the_claim() {
+        for handler in [HandlerFixture::OtherConsumer, HandlerFixture::OtherEvent] {
+            let claim = delivery();
+            let (mut consumer, store) =
+                consumer_with_claims(vec![claim.clone()], Some(handler.factories()));
+            assert!(consumer.run_once().unwrap());
+            let store = store.lock().unwrap();
+            assert!(store.completed.is_empty());
+            assert_eq!(
+                store.failed,
+                [FailedDelivery {
+                    row: claim.delivery_row_id,
+                    lease: claim.lease_token.unwrap(),
+                    reason: "invalid_consumption_receipt".into(),
+                    retryable: false,
+                    backoff: None,
+                    max_backoff: None,
+                }]
+            );
+        }
     }
 
     struct SharedStore(Arc<Mutex<FakeStore>>);

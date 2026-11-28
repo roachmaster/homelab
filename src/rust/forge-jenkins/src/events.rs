@@ -1156,6 +1156,36 @@ mod tests {
     }
 
     #[test]
+    fn consumption_receipt_validates_identity_digest_and_observation_key() {
+        let event = "123e4567-e89b-42d3-a456-426614174001";
+        let digest = "a".repeat(64);
+        let key = "é".repeat(64);
+        let receipt = ConsumptionReceipt::create("observer", event, &digest, Some(&key)).unwrap();
+        assert_eq!(receipt.observation_key.as_deref(), Some(key.as_str()));
+        let too_long = format!("{key}x");
+        for (consumer, id, hash, observation) in [
+            ("", event, digest.as_str(), None),
+            ("observer", "not-an-event", &digest, None),
+            ("observer", event, "short", None),
+            ("observer", event, &digest, Some(too_long.as_str())),
+            ("observer", event, &digest, Some("stage\nname")),
+        ] {
+            assert!(ConsumptionReceipt::create(consumer, id, hash, observation).is_err());
+        }
+    }
+
+    #[test]
+    fn persisted_handler_errors_respect_utf8_byte_boundary_and_empty_reason_fallback() {
+        let prefix = "a".repeat(MAX_ERROR_BYTES - 1);
+        let reason = format!("{prefix}é");
+        assert_eq!(sanitize_error_message(&reason), prefix);
+        assert_eq!(
+            sanitize_error_message_fallback("\r\n\t", "retryable_handler_error"),
+            "retryable_handler_error"
+        );
+    }
+
+    #[test]
     fn queued_event_validates_and_normalizes() {
         let event = JenkinsEventEmit::create(queued_params()).unwrap();
         assert_eq!(event.occurred_at, "2026-11-27T10:00:00Z");
