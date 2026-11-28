@@ -175,7 +175,13 @@ impl Agents {
             Pane::List
         };
         if work && self.pending.is_none() {
-            self.request(WorkRequest::WorkCatalog { request_id: id }, effects);
+            self.request(
+                WorkRequest::WorkCatalog {
+                    request_id: id,
+                    workflow_options_version: Some(1),
+                },
+                effects,
+            );
         } else if !work {
             self.status = "Task execution is not configured on this host.".into();
         }
@@ -490,7 +496,13 @@ impl Agents {
                     {
                         self.presence_refresh_ms = self.now_ms;
                         self.presence_refresh_id = Some(id.clone());
-                        self.request(WorkRequest::WorkCatalog { request_id: id }, effects);
+                        self.request(
+                            WorkRequest::WorkCatalog {
+                                request_id: id,
+                                workflow_options_version: Some(1),
+                            },
+                            effects,
+                        );
                     }
                 }
             }
@@ -537,7 +549,13 @@ impl Agents {
                     && self.processing()
                 {
                     if self.project_delivery_processing() {
-                        self.request(WorkRequest::WorkCatalog { request_id: id }, effects);
+                        self.request(
+                            WorkRequest::WorkCatalog {
+                                request_id: id,
+                                workflow_options_version: Some(1),
+                            },
+                            effects,
+                        );
                     } else {
                         self.list(id, Direction::Current, effects);
                     }
@@ -596,7 +614,13 @@ impl Agents {
                     // A restored draft may be closed before its catalog reply.
                     // Keep bootstrap available for the next assignment.
                     if self.catalog.is_none() {
-                        self.request(WorkRequest::WorkCatalog { request_id: id }, effects);
+                        self.request(
+                            WorkRequest::WorkCatalog {
+                                request_id: id,
+                                workflow_options_version: Some(1),
+                            },
+                            effects,
+                        );
                     } else {
                         self.list(id, Direction::Current, effects);
                     }
@@ -617,7 +641,13 @@ impl Agents {
                         self.events_loaded = false;
                         self.get(id, effects);
                     } else {
-                        self.request(WorkRequest::WorkCatalog { request_id: id }, effects);
+                        self.request(
+                            WorkRequest::WorkCatalog {
+                                request_id: id,
+                                workflow_options_version: Some(1),
+                            },
+                            effects,
+                        );
                     }
                 }
                 if usage {
@@ -1551,6 +1581,8 @@ impl Agents {
                 ..
             } => {
                 self.presence_refresh_ms = self.now_ms;
+                let previous_profile = self.profile.clone();
+                let initial_catalog = self.catalog.is_none();
                 self.catalog = Some(WorkCatalog {
                     projects,
                     profiles,
@@ -1566,13 +1598,42 @@ impl Agents {
                         .first()
                         .map_or_else(String::new, |p| p.alias.clone());
                 }
-                if !c.profiles.iter().any(|p| p.alias == self.profile) {
+                if initial_catalog && !c.profiles.iter().any(|p| p.alias == self.profile) {
                     self.profile = c
                         .profiles
                         .first()
                         .map_or_else(String::new, |p| p.alias.clone());
                 }
-                self.choose_mode();
+                if initial_catalog && previous_profile.is_empty() {
+                    if let Some(policy) = self
+                        .catalog
+                        .as_ref()
+                        .and_then(|catalog| {
+                            catalog
+                                .projects
+                                .iter()
+                                .find(|project| project.alias == self.project)
+                        })
+                        .and_then(|project| project.workflow.as_ref())
+                    {
+                        self.profile = policy.author_profile.clone();
+                    }
+                }
+                if !previous_profile.is_empty()
+                    && !self.catalog.as_ref().is_some_and(|catalog| {
+                        catalog.profiles.iter().any(|profile| {
+                            profile.alias == previous_profile && self.profile_selectable(profile)
+                        })
+                    })
+                    && self.retry.is_none()
+                    && self.pending.is_none()
+                {
+                    // Catalog refresh must not silently change an already selected author.
+                    self.profile = previous_profile;
+                    self.mode = None;
+                } else {
+                    self.choose_mode();
+                }
                 self.status = match worker_status {
                     WorkWorkerStatus::Ready => "Agent worker ready.",
                     WorkWorkerStatus::Offline => {
@@ -3184,7 +3245,7 @@ fn json_text_size(value: &str) -> usize {
 }
 fn rekey(mut request: WorkRequest, id: String) -> WorkRequest {
     match &mut request {
-        WorkRequest::WorkCatalog { request_id }
+        WorkRequest::WorkCatalog { request_id, .. }
         | WorkRequest::WorkSubmit { request_id, .. }
         | WorkRequest::WorkGet { request_id, .. }
         | WorkRequest::WorkList { request_id, .. }

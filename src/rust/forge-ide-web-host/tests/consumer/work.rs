@@ -1960,3 +1960,210 @@ fn invalid_defect_negotiation_fails_before_backend_effects() {
     assert!(response.starts_with("HTTP/1.1 400 "), "{response}");
     no_calls(&upstream);
 }
+
+fn author_catalog() -> Value {
+    let policy = |author: &str, digest: &str, id: &str| {
+        json!({
+            "author_profile": author,
+            "reviewer_profile": "codex-review",
+            "policy_digest": digest.repeat(64),
+            "policy_id": id,
+            "policy_generation": 1,
+            "max_plan_revisions": 20,
+            "max_code_revisions": 20,
+            "auto_merge": true
+        })
+    };
+    reply(
+        "work_catalog",
+        json!({
+            "projects": [{
+                "alias": PROJECT,
+                "label": "Coding",
+                "base_revision": "a".repeat(40),
+                "workflow": policy("grok-primary", "d", TASK),
+                "workflow_options": [policy("agy-plan-v1", "c", OTHER)]
+            }],
+            "profiles": [
+                {"alias":"grok-primary","label":"Grok","backend":"grok","model":"fixture","modes":["plan","implement"]},
+                {"alias":"agy-plan-v1","label":"Gemini","backend":"antigravity","model":"fixture","modes":["plan","implement"]},
+                {"alias":"codex-review","label":"Codex","backend":"codex","model":"fixture","modes":["review"]}
+            ],
+            "worker_status":"ready",
+            "observed_at":STAMP
+        }),
+    )
+}
+
+#[test]
+fn extra_authors_are_read_negotiated_grant_filtered_and_selected_submit_is_relayed_exactly() {
+    let files = Files::new();
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut value = config(&files);
+    let mut grants = settings(&files, &upstream);
+    grants
+        .allowed_profiles
+        .extend(["grok-primary".into(), "codex-review".into()]);
+    grants
+        .allowed_modes
+        .extend([WorkMode::Implement, WorkMode::Review]);
+    value.work = Some(grants);
+    let host = host_with_config(value).0;
+    let auth = authenticate(&host);
+    let catalog = author_catalog();
+    let mut legacy = catalog.clone();
+    legacy["event"]["projects"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("workflow_options");
+    let worker = backend(
+        upstream,
+        vec![
+            (200, catalog.clone()),
+            (200, catalog.clone()),
+            (202, receipt()),
+        ],
+    );
+    assert_reply(
+        &host,
+        "ide.work.catalog",
+        json!({"kind":"work_catalog","request_id":"request-1"}),
+        &auth,
+        200,
+        legacy,
+    );
+    assert_reply(
+        &host,
+        "ide.work.catalog",
+        json!({"kind":"work_catalog","request_id":"request-1","workflow_options_version":1}),
+        &auth,
+        200,
+        catalog,
+    );
+    let mut selected = submit();
+    selected["workflow_policy_digest"] = json!("c".repeat(64));
+    selected["workflow_policy_id"] = json!(OTHER);
+    assert_reply(
+        &host,
+        "ide.work.submit",
+        selected.clone(),
+        &auth,
+        202,
+        receipt(),
+    );
+    let calls = worker.join().unwrap();
+    assert!(calls[0].get("workflow_options_version").is_none());
+    assert_eq!(calls[1]["workflow_options_version"], 1);
+    assert_eq!(
+        calls[2], selected,
+        "host retains selected policy id, digest and author without default substitution"
+    );
+}
+
+#[test]
+fn extra_authors_require_granted_roles_and_catalog_fallback_is_one_read_only_on_explicit_invalid_request(
+) {
+    for refused in ["author", "reviewer", "mode"] {
+        let files = Files::new();
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut value = config(&files);
+        let mut grants = settings(&files, &upstream);
+        grants.allowed_profiles = vec![
+            "grok-primary".into(),
+            "agy-plan-v1".into(),
+            "codex-review".into(),
+        ];
+        grants.allowed_modes = vec![WorkMode::Plan, WorkMode::Implement, WorkMode::Review];
+        if refused == "author" {
+            grants.allowed_profiles.retain(|p| p != "agy-plan-v1");
+        }
+        if refused == "reviewer" {
+            grants.allowed_profiles.retain(|p| p != "codex-review");
+        }
+        if refused == "mode" {
+            grants.allowed_modes.retain(|m| *m != WorkMode::Implement);
+        }
+        value.work = Some(grants);
+        let host = host_with_config(value).0;
+        let auth = authenticate(&host);
+        let catalog = author_catalog();
+        let worker = backend(upstream, vec![(200, catalog)]);
+        let result = exchange(
+            &host,
+            post(
+                &host,
+                "ide.work.catalog",
+                json!({"kind":"work_catalog","request_id":"request-1","workflow_options_version":1}),
+                &auth,
+            ),
+        );
+        assert!(result.starts_with("HTTP/1.1 200"));
+        let body: Value = serde_json::from_str(result.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(body["event"]["projects"][0]
+            .get("workflow_options")
+            .is_none());
+        assert_eq!(worker.join().unwrap().len(), 1);
+    }
+    let files = Files::new();
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = configured(&files, &upstream);
+    let auth = authenticate(&host);
+    let legacy = reply(
+        "work_catalog",
+        json!({"projects":[],"profiles":[],"worker_status":"unknown","observed_at":null}),
+    );
+    let worker = backend(
+        upstream,
+        vec![(400, failure("invalid_request")), (200, legacy.clone())],
+    );
+    assert_reply(
+        &host,
+        "ide.work.catalog",
+        json!({"kind":"work_catalog","request_id":"request-1","workflow_options_version":1}),
+        &auth,
+        200,
+        legacy,
+    );
+    let calls = worker.join().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["workflow_options_version"], 1);
+    assert!(calls[1].get("workflow_options_version").is_none());
+    assert!(calls.iter().all(|call| call["kind"] == "work_catalog"));
+}
+
+#[test]
+fn invalid_catalog_negotiation_has_zero_upstream_calls_and_outages_are_not_retried() {
+    let files = Files::new();
+    let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = configured(&files, &upstream);
+    let auth = authenticate(&host);
+    for version in [json!(null), json!(true), json!(2), json!("1")] {
+        assert_reply(
+            &host,
+            "ide.work.catalog",
+            json!({
+                "kind":"work_catalog", "request_id":"request-1", "workflow_options_version":version
+            }),
+            &auth,
+            400,
+            failure("invalid_request"),
+        );
+    }
+    upstream.set_nonblocking(true).unwrap();
+    assert!(
+        matches!(upstream.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+    upstream.set_nonblocking(false).unwrap();
+    let worker = backend(upstream, vec![(503, failure("unavailable"))]);
+    assert_reply(
+        &host,
+        "ide.work.catalog",
+        json!({
+            "kind":"work_catalog", "request_id":"request-1", "workflow_options_version":1
+        }),
+        &auth,
+        503,
+        failure("unavailable"),
+    );
+    assert_eq!(worker.join().unwrap().len(), 1);
+}

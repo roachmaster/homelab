@@ -412,12 +412,23 @@ pub(crate) fn submit(
                 if let Some(object) = document.as_object_mut() {
                     object.remove("policy_digest");
                 }
+                let subject = store
+                    .catalog
+                    .as_ref()
+                    .map(|config| {
+                        config.policy_identity_subject(
+                            &request.project_alias,
+                            "workflow_policy",
+                            snapshot,
+                        )
+                    })
+                    .unwrap_or_else(|| "policy".into());
                 policy_id = Some(register_identity(
                     tx,
                     store,
                     &request.project_alias,
                     "workflow_policy",
-                    "policy",
+                    &subject,
                     &document,
                     digest,
                 )?);

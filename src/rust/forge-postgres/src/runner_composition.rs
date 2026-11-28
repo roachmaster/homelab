@@ -149,7 +149,20 @@ impl PolicyIdentityPort for PgPolicyIdentity {
             if !identity_ready(tx)? {
                 return Ok(None);
             }
-            register_identity(tx, &store.owner, project_alias, kind, &document, digest)
+            let subject = store
+                .catalog
+                .as_ref()
+                .map(|config| config.policy_identity_subject(project_alias, kind, snapshot))
+                .unwrap_or_else(|| "policy".into());
+            register_identity(
+                tx,
+                &store.owner,
+                project_alias,
+                kind,
+                &subject,
+                &document,
+                digest,
+            )
         });
         result.ok().flatten()
     }
@@ -214,6 +227,13 @@ impl PgWorkCatalog {
 
 impl WorkCatalogPort for PgWorkCatalog {
     fn catalog(&self, config: &WorkApiConfig) -> Result<Value, WorkError> {
+        self.catalog_options(config, false)
+    }
+    fn catalog_options(
+        &self,
+        config: &WorkApiConfig,
+        workflow_options: bool,
+    ) -> Result<Value, WorkError> {
         if config.owner != self.owner {
             return Err(WorkError::store(
                 "Catalog requires matching frozen WorkConfig",
@@ -428,6 +448,27 @@ impl WorkCatalogPort for PgWorkCatalog {
                     .unwrap_or(Value::Null),
             );
             project.insert("workflow".to_string(), workflow.unwrap_or(Value::Null));
+            if let Some(policy) = config.project_workflow(alias).filter(|_| workflow_options) {
+                let options = policy
+                    .additional_author_profiles
+                    .iter()
+                    .map(|author| {
+                        let selected = policy
+                            .for_author(author)
+                            .ok_or_else(|| WorkError::store("Invalid workflow author option"))?;
+                        selected
+                            .snapshot(
+                                config,
+                                &config.repair_policy,
+                                &forge_work::work_config::native_policy_matches,
+                            )
+                            .map(|snapshot| project_summary(&snapshot))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !options.is_empty() {
+                    project.insert("workflow_options".to_string(), Value::Array(options));
+                }
+            }
             project.insert(
                 "external_workflow".to_string(),
                 external_workflow.unwrap_or(Value::Null),
@@ -532,10 +573,10 @@ fn register_identity(
     owner: &str,
     project_alias: &str,
     kind: &str,
+    subject: &str,
     document: &Value,
     legacy_digest: &str,
 ) -> Result<Option<Value>, WorkError> {
-    let subject = "policy";
     let params: &[&(dyn ToSql + Sync)] = &[
         &owner,
         &project_alias,
@@ -574,7 +615,7 @@ impl PgWorkCatalog {
         projects: &mut [Value],
         config: &WorkApiConfig,
     ) -> Result<(), WorkError> {
-        let mut pending: Vec<(usize, &'static str, String, Value)> = Vec::new();
+        let mut pending: Vec<(usize, &'static str, Option<usize>, String, Value)> = Vec::new();
         for (index, project) in projects.iter().enumerate() {
             let alias = project["alias"].as_str().unwrap_or_default().to_string();
             if project["workflow"] != Value::Null {
@@ -584,7 +625,29 @@ impl PgWorkCatalog {
                         &config.repair_policy,
                         &forge_work::work_config::native_policy_matches,
                     )?;
-                    pending.push((index, "workflow_policy", alias.clone(), snapshot));
+                    pending.push((index, "workflow_policy", None, alias.clone(), snapshot));
+                    for (option_index, author) in policy
+                        .additional_author_profiles
+                        .iter()
+                        .enumerate()
+                        .filter(|_| project.get("workflow_options").is_some())
+                    {
+                        let selected = policy
+                            .for_author(author)
+                            .ok_or_else(|| WorkError::store("Invalid workflow author option"))?;
+                        let snapshot = selected.snapshot(
+                            config,
+                            &config.repair_policy,
+                            &forge_work::work_config::native_policy_matches,
+                        )?;
+                        pending.push((
+                            index,
+                            "workflow_policy",
+                            Some(option_index),
+                            alias.clone(),
+                            snapshot,
+                        ));
+                    }
                 }
             }
             if project["external_workflow"] != Value::Null {
@@ -592,7 +655,7 @@ impl PgWorkCatalog {
                     let snapshot = policy
                         .snapshot(config, &config.native_policy_ref())
                         .map_err(WorkError::store)?;
-                    pending.push((index, "external_workflow_policy", alias, snapshot));
+                    pending.push((index, "external_workflow_policy", None, alias, snapshot));
                 }
             }
         }
@@ -605,29 +668,32 @@ impl PgWorkCatalog {
                 return Ok(Vec::new());
             }
             let mut resolved = Vec::new();
-            for (index, kind, alias, snapshot) in &pending {
+            for (index, kind, option_index, alias, snapshot) in &pending {
                 let digest = snapshot
                     .get("policy_digest")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let document = policy_document(snapshot);
+                let subject = config.policy_identity_subject(alias, kind, snapshot);
                 if let Some(identity) =
-                    register_identity(tx, &store.owner, alias, kind, &document, digest)?
+                    register_identity(tx, &store.owner, alias, kind, &subject, &document, digest)?
                 {
-                    resolved.push((*index, *kind, identity));
+                    resolved.push((*index, *kind, *option_index, identity));
                 }
             }
             Ok(resolved)
         })?;
-        for (index, kind, identity) in identities {
+        for (index, kind, option_index, identity) in identities {
             let key = if kind == "workflow_policy" {
                 "workflow"
             } else {
                 "external_workflow"
             };
-            if let (Value::Object(summary), Value::Object(identity)) =
-                (&mut projects[index][key], &identity)
-            {
+            let summary = match option_index {
+                Some(option_index) => &mut projects[index]["workflow_options"][option_index],
+                None => &mut projects[index][key],
+            };
+            if let (Value::Object(summary), Value::Object(identity)) = (summary, &identity) {
                 for (field, value) in identity {
                     summary.insert(field.clone(), value.clone());
                 }
@@ -1565,3 +1631,7 @@ mod runner_result_pg_tests;
 #[cfg(all(test, feature = "test-support"))]
 #[path = "runner_workflow_transition_pg_tests.rs"]
 mod runner_workflow_transition_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_author_options_pg_tests.rs"]
+mod runner_author_options_pg_tests;

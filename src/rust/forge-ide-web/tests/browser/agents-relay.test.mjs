@@ -258,3 +258,38 @@ test('defect browser fixture preserves metadata, discovery links and kind-scoped
   const discovering = (await post('work_get', { task_id: corpus.automatic })).body.event.task;
   assert.deepEqual(discovering.filed_defects.map(link => link.task_id), [defectId]);
 });
+
+test('author options are catalog opt-in and each submit binds its selected native policy', async t => {
+  const { relay, post } = await relayFixture(t);
+  relay.enableAutonomy();
+  relay.enableAuthorOptions();
+  const legacy = await post('work_catalog', {});
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.body.event.projects[0].workflow.author_profile, 'grok-primary');
+  assert.equal(legacy.body.event.projects[0].workflow_options, undefined);
+  const catalog = await post('work_catalog', { workflow_options_version: 1 });
+  assert.equal(catalog.status, 200);
+  const option = catalog.body.event.projects[0].workflow_options[0];
+  assert.equal(option.author_profile, 'agy-primary');
+  const input = {
+    base_revision: 'a'.repeat(40), mode: 'plan', agent_profile: option.author_profile,
+    prompt: 'Owned explicit author fixture', acceptance_criteria: 'Use the selected policy',
+    idempotency_key: randomUUID(), workflow_policy_digest: option.policy_digest,
+    workflow_policy_id: option.policy_id, auto_repair: false
+  };
+  assert.equal((await post('work_submit', { ...input, workflow_policy_id: catalog.body.event.projects[0].workflow.policy_id })).status, 400);
+  assert.equal(relay.workflowSubmissions.length, 0);
+  assert.equal((await post('work_submit', input)).status, 202);
+  assert.equal(relay.workflowSubmissions.length, 1);
+  assert.equal(relay.workflowSubmissions[0].agent_profile, 'agy-primary');
+  assert.equal(relay.workflowSubmissions[0].workflow_policy_id, option.policy_id);
+  const defaultPolicy = catalog.body.event.projects[0].workflow;
+  const grok = await post('work_submit', {
+    ...input, idempotency_key: randomUUID(), agent_profile: defaultPolicy.author_profile,
+    workflow_policy_id: defaultPolicy.policy_id, workflow_policy_digest: defaultPolicy.policy_digest,
+  });
+  assert.equal(grok.status, 202);
+  const opened = await post('work_get', { task_id: grok.body.event.task_id });
+  assert.equal(opened.body.event.task.workflow.author_profile, 'grok-primary');
+  assert.equal(opened.body.event.task.workflow.policy_digest, defaultPolicy.policy_digest);
+});

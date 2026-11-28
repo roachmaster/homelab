@@ -59,6 +59,17 @@ fn publish(
 }
 #[test]
 fn managed_plan_independent_review_and_implementation_share_one_transaction() {
+    managed_author_chain(None);
+}
+#[test]
+fn additional_agy_assignment_keeps_frozen_roles_through_independent_reviews() {
+    managed_author_chain(Some("agy-primary"));
+}
+#[test]
+fn default_grok_assignment_keeps_frozen_roles_with_agy_option_configured() {
+    managed_author_chain(Some("grok-primary"));
+}
+fn managed_author_chain(option: Option<&str>) {
     if !pg16_available() {
         assert_ne!(
             std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref(),
@@ -72,11 +83,30 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
         .build()
         .unwrap();
     let mut cluster = DisposablePostgresCluster::start().unwrap();
-    let mut config = super::runner_repair_pg_tests::config();
+    let author = option.unwrap_or("codex-author");
+    let backend = if author == "agy-primary" {
+        "antigravity"
+    } else if author == "grok-primary" {
+        "grok"
+    } else {
+        "codex"
+    };
+    let model = if author == "codex-author" {
+        "gpt-5"
+    } else {
+        "fixture"
+    };
+    let mut config = if option.is_some() {
+        super::runner_author_options_pg_tests::config()
+    } else {
+        super::runner_repair_pg_tests::config()
+    };
     config.delivery_enabled = false;
     config.delivery_repair_projects.clear();
     config.delivery_repair_authors.clear();
-    config.project_workflows[0].1.author_profile = "codex-author".into();
+    if option.is_none() {
+        config.project_workflows[0].1.author_profile = author.into();
+    }
     let mut pg = PgConfig::new(&config.owner);
     pg.host = cluster.root.to_string_lossy().into_owned();
     pg.user = "forge_agent".into();
@@ -84,20 +114,22 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
     let snapshot = config
         .project_workflow("homelab")
         .unwrap()
+        .for_author(author)
+        .unwrap()
         .snapshot(
             &config,
             &config.repair_policy,
             &forge_work::work_config::native_policy_matches,
         )
         .unwrap();
-    let command=decode(WorkDestination::Submit,"fixture",&json!({"kind":"work_submit","request_id":"fixture","project_alias":"homelab","base_revision":"a".repeat(40),"mode":"plan","agent_profile":"codex-author","prompt":"Bound implementation plan","acceptance_criteria":"Independent review required","idempotency_key":"fused-plan","workflow_policy_digest":snapshot["policy_digest"]})).unwrap();
+    let command=decode(WorkDestination::Submit,"fixture",&json!({"kind":"work_submit","request_id":"fixture","project_alias":"homelab","base_revision":"a".repeat(40),"mode":"plan","agent_profile":author,"prompt":"Bound implementation plan","acceptance_criteria":"Independent review required","idempotency_key":"fused-plan","workflow_policy_digest":snapshot["policy_digest"]})).unwrap();
     let (_, reply) = normal
         .service
         .dispatch(WorkDestination::Submit, "fixture", command, None)
         .unwrap();
     let task = Uuid::parse_str(reply["event"]["task_id"].as_str().unwrap()).unwrap();
     for (alias, modes) in [
-        ("codex-author", vec!["plan", "implement"]),
+        (author, vec!["plan", "implement"]),
         ("codex-primary", vec!["review"]),
     ] {
         runtime
@@ -112,7 +144,7 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
     }
     let mut worker_pg = pg.clone();
     worker_pg.user = "forge_coding_worker".into();
-    let mut worker = WorkerApi::new(PgSession::connect(worker_pg).unwrap());
+    let mut worker = WorkerApi::new(PgSession::connect(worker_pg.clone()).unwrap());
     let incarnation = Uuid::new_v4();
     worker
         .advertise(
@@ -122,21 +154,41 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
                 alias: "homelab".into(),
                 base_revision: Some("a".repeat(40)),
             }],
-            &[
-                crate::worker::AdvertisedProfile {
-                    alias: "codex-author".into(),
-                    backend: "codex".into(),
-                    model: "gpt-5".into(),
-                    modes: vec!["plan".into(), "implement".into()],
-                },
-                crate::worker::AdvertisedProfile {
-                    alias: "codex-primary".into(),
-                    backend: "codex".into(),
-                    model: "gpt-5".into(),
-                    modes: vec!["review".into()],
-                },
-            ],
-            &forge_work_worker::policy::policy_digest(forge_work_worker::policy::POLICY_ID)
+            &[crate::worker::AdvertisedProfile {
+                alias: author.into(),
+                backend: backend.into(),
+                model: model.into(),
+                modes: vec!["plan".into(), "implement".into()],
+            }],
+            config
+                .resolve_recipe(author, "plan")
+                .unwrap()
+                .policy_digest
+                .as_deref()
+                .unwrap(),
+        )
+        .unwrap();
+    let mut critic_worker = WorkerApi::new(PgSession::connect(worker_pg).unwrap());
+    let critic_incarnation = Uuid::new_v4();
+    critic_worker
+        .advertise(
+            "fused-critic",
+            critic_incarnation,
+            &[crate::worker::AdvertisedProject {
+                alias: "homelab".into(),
+                base_revision: Some("a".repeat(40)),
+            }],
+            &[crate::worker::AdvertisedProfile {
+                alias: "codex-primary".into(),
+                backend: "codex".into(),
+                model: "gpt-5".into(),
+                modes: vec!["review".into()],
+            }],
+            config
+                .resolve_recipe("codex-primary", "review")
+                .unwrap()
+                .policy_digest
+                .as_deref()
                 .unwrap(),
         )
         .unwrap();
@@ -144,7 +196,7 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
     reconciler_pg.user = "forge_coding_reconciler".into();
     let mut reconciler = ReconcilerApi::new(PgSession::connect(reconciler_pg).unwrap());
     let plan = worker
-        .claim("fused-fixture", incarnation, &["codex-author".into()])
+        .claim("fused-fixture", incarnation, &[author.into()])
         .unwrap()
         .unwrap();
     assert_eq!(plan.task_id, task.to_string());
@@ -175,13 +227,10 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
         plan_attempt_id: plan.attempt_id,
         plan_sha256: sha,
         decision: PlanDecision::Resume,
-        agent_profile: "codex-author".into(),
+        agent_profile: author.into(),
         idempotency_key: "public-bypass".into(),
         note: "Forged coordinator actor is insufficient".into(),
-        recipe_digest: config
-            .resolve_recipe("codex-author", "implement")
-            .unwrap()
-            .digest,
+        recipe_digest: config.resolve_recipe(author, "implement").unwrap().digest,
         auto_repair: true,
         actor: crate::work_common::coordinator_actor(),
         cause: None,
@@ -195,7 +244,7 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
         task_id: task,
         expected_revision: revision,
         idempotency_key: "public-resume-bypass".into(),
-        agent_profile: "codex-author".into(),
+        agent_profile: author.into(),
         reconciliation_receipt_id: Uuid::new_v4(),
         note: String::new(),
         allowed_modes: vec!["plan".into()],
@@ -230,16 +279,20 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
     assert_eq!(review_job["kind"], "review");
     flow.process(&review_job)
         .expect("normal independent reviewer admission");
-    let critic = worker
-        .claim("fused-fixture", incarnation, &["codex-primary".into()])
+    let critic = critic_worker
+        .claim(
+            "fused-critic",
+            critic_incarnation,
+            &["codex-primary".into()],
+        )
         .unwrap()
         .unwrap();
     assert_eq!(critic.mode, "review");
-    let target = worker.read_review_target(&critic).unwrap().unwrap();
+    let target = critic_worker.read_review_target(&critic).unwrap().unwrap();
     let source: Value = serde_json::from_str(target["target_json"].as_str().unwrap()).unwrap();
     let verdict = review_verdict(&target, &source);
     publish(
-        &mut worker,
+        &mut critic_worker,
         &mut reconciler,
         &critic,
         &serde_json::to_string(&verdict).unwrap(),
@@ -261,7 +314,7 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
             Ok(Value::Null)
         })
         .unwrap();
-    let next_recipe = config.resolve_recipe("codex-author", "implement").unwrap();
+    let next_recipe = config.resolve_recipe(author, "implement").unwrap();
     let unbound_factory = PgWorkflowTxFactory::new(
         PgSessionFactory::new(pg.clone()),
         config.owner.clone(),
@@ -396,7 +449,7 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
 
     flow.process(&decide).expect("normal delegated decision"); // exact completed job replay does not decide twice
     let implement = worker
-        .claim("fused-fixture", incarnation, &["codex-author".into()])
+        .claim("fused-fixture", incarnation, &[author.into()])
         .unwrap()
         .unwrap();
     assert_eq!(implement.mode, "implement");
@@ -486,16 +539,23 @@ fn managed_plan_independent_review_and_implementation_share_one_transaction() {
     let code_job = flow.claim("fused-coordinator").unwrap().unwrap();
     assert_eq!(code_job["kind"], "review");
     flow.process(&code_job).unwrap();
-    let code_critic = worker
-        .claim("fused-fixture", incarnation, &["codex-primary".into()])
+    let code_critic = critic_worker
+        .claim(
+            "fused-critic",
+            critic_incarnation,
+            &["codex-primary".into()],
+        )
         .unwrap()
         .unwrap();
-    let target = worker.read_review_target(&code_critic).unwrap().unwrap();
+    let target = critic_worker
+        .read_review_target(&code_critic)
+        .unwrap()
+        .unwrap();
     let source: Value = serde_json::from_str(target["target_json"].as_str().unwrap()).unwrap();
     assert_eq!(source["target_kind"], "code");
     let verdict = review_verdict(&target, &source);
     publish(
-        &mut worker,
+        &mut critic_worker,
         &mut reconciler,
         &code_critic,
         &serde_json::to_string(&verdict).unwrap(),

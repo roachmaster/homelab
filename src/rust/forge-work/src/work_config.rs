@@ -438,6 +438,27 @@ impl WorkApiConfig {
             .map(|(_, policy)| policy)
     }
 
+    /// Keep the historical default identity subject; explicit alternatives each
+    /// have their own generation stream in the existing M44 catalog.
+    pub fn policy_identity_subject(&self, project: &str, kind: &str, snapshot: &Value) -> String {
+        if kind == "workflow_policy" {
+            if let (Some(policy), Some(author)) = (
+                self.project_workflow(project),
+                snapshot["author_profile"].as_str(),
+            ) {
+                if author != policy.author_profile
+                    && policy
+                        .additional_author_profiles
+                        .iter()
+                        .any(|alias| alias == author)
+                {
+                    return format!("policy:author:{author}");
+                }
+            }
+        }
+        "policy".to_string()
+    }
+
     pub fn external_workflow(&self, alias: &str) -> Option<&ExternalWorkflowPolicy> {
         self.external_workflows
             .iter()
@@ -684,6 +705,7 @@ impl WorkApiConfig {
             }
             return Ok(None);
         };
+        let policy = policy.for_author(profile).unwrap_or_else(|| policy.clone());
         let snapshot = policy.snapshot(self, &self.repair_policy, &native_policy_matches)?;
         require_workflow_submission(
             mode,
@@ -877,6 +899,7 @@ fn freeze_workflows(
             "max_plan_revisions",
             "auto_merge",
             "merge_method",
+            "additional_author_profiles",
         ];
         if !raw_object.contains_key("author_profile")
             || !raw_object.contains_key("reviewer_profile")
@@ -905,7 +928,7 @@ fn freeze_workflows(
             Some(Value::Bool(value)) => *value,
             Some(_) => return Err("Invalid workflow merge delegation".to_string()),
         };
-        let policy = ProjectWorkflowPolicy::new(
+        let mut policy = ProjectWorkflowPolicy::new(
             raw_object["author_profile"].as_str().unwrap_or_default(),
             raw_object["reviewer_profile"].as_str().unwrap_or_default(),
             max_plan_revisions,
@@ -921,6 +944,34 @@ fn freeze_workflows(
         policy
             .snapshot(config, &default_repair_policy(), &native_policy_matches)
             .map_err(|error| error.to_string())?;
+        if let Some(extra) = raw_object.get("additional_author_profiles") {
+            let aliases = if extra.as_array().is_some_and(Vec::is_empty) {
+                Vec::new()
+            } else {
+                unique_sequence(extra, "additional_author_profiles", Some(MAX_PROFILES))?
+            };
+            for alias in &aliases {
+                let profile = config
+                    .profile(alias)
+                    .ok_or("Unknown workflow author profile")?;
+                if alias == &policy.author_profile
+                    || alias == &policy.reviewer_profile
+                    || !profile.execution_enabled
+                    || profile.is_external()
+                    || owned_feature_branch(alias) != Some(profile.branch.as_str())
+                    || profile.quota_handoff_profile.as_deref()
+                        == Some(policy.reviewer_profile.as_str())
+                {
+                    return Err("Additional workflow author requires an enabled independent owned native profile".into());
+                }
+                let mut derived = policy.clone();
+                derived.author_profile = alias.clone();
+                derived
+                    .snapshot(config, &default_repair_policy(), &native_policy_matches)
+                    .map_err(|error| error.to_string())?;
+            }
+            policy.additional_author_profiles = aliases;
+        }
         result.push((project.clone(), policy));
     }
     Ok(result)
@@ -1300,6 +1351,122 @@ mod tests {
         value["delivery_enabled"] = json!(true);
         value["delivery_repair_projects"] = json!(["homelab"]);
         value
+    }
+
+    fn author_options_sample() -> Value {
+        let mut raw = repair_sample();
+        raw["profiles"]["agy-primary"] = json!({"backend":"antigravity","model":"fixture","resource_profile":"forge-coding-v10","branch":"feature/agy"});
+        raw["project_workflows"]["homelab"]["additional_author_profiles"] = json!(["agy-primary"]);
+        raw
+    }
+
+    #[test]
+    fn additional_author_freezes_only_selected_roles_and_leaves_default_and_repairs_intact() {
+        let legacy = parse_work_config(&repair_sample()).unwrap();
+        let mut raw = author_options_sample();
+        raw["delivery_repair_authors"] = json!({"homelab":"codex-author"});
+        let selected = parse_work_config(&raw).unwrap();
+        let snapshot = |config: &WorkApiConfig, author: &str| {
+            config
+                .project_workflow("homelab")
+                .unwrap()
+                .for_author(author)
+                .unwrap()
+                .snapshot(config, &config.repair_policy, &native_policy_matches)
+                .unwrap()
+        };
+        assert_eq!(
+            snapshot(&legacy, "grok-primary"),
+            snapshot(&selected, "grok-primary")
+        );
+        let extra = snapshot(&selected, "agy-primary");
+        assert_eq!(extra["author_profile"], "agy-primary");
+        assert_eq!(extra["reviewer_profile"], "codex-primary");
+        assert_ne!(
+            extra["policy_digest"],
+            snapshot(&legacy, "grok-primary")["policy_digest"]
+        );
+        assert!(extra.get("additional_author_profiles").is_none());
+        assert_eq!(
+            selected
+                .delivery_repair_workflow("homelab")
+                .unwrap()
+                .author_profile,
+            "codex-author"
+        );
+        assert!(selected
+            .workflow_snapshot(
+                "homelab",
+                "plan",
+                "agy-primary",
+                extra["policy_digest"].as_str(),
+                None,
+                &|_, _, _| None
+            )
+            .unwrap()
+            .is_some());
+        assert!(selected
+            .workflow_snapshot(
+                "homelab",
+                "plan",
+                "agy-primary",
+                snapshot(&legacy, "grok-primary")["policy_digest"].as_str(),
+                None,
+                &|_, _, _| None
+            )
+            .is_err());
+        assert!(legacy
+            .workflow_snapshot(
+                "homelab",
+                "plan",
+                "agy-primary",
+                extra["policy_digest"].as_str(),
+                None,
+                &|_, _, _| None
+            )
+            .is_err());
+        raw["project_workflows"]["homelab"]["additional_author_profiles"] = json!([]);
+        assert!(parse_work_config(&raw)
+            .unwrap()
+            .project_workflow("homelab")
+            .unwrap()
+            .additional_author_profiles
+            .is_empty());
+    }
+
+    #[test]
+    fn additional_authors_reject_unknown_duplicate_default_reviewer_external_disabled_and_unowned()
+    {
+        for aliases in [
+            json!(["unknown"]),
+            json!(["agy-primary", "agy-primary"]),
+            json!(["grok-primary"]),
+            json!(["codex-primary"]),
+            json!(null),
+            json!("agy-primary"),
+        ] {
+            let mut raw = author_options_sample();
+            raw["project_workflows"]["homelab"]["additional_author_profiles"] = aliases;
+            assert!(parse_work_config(&raw).is_err());
+        }
+        for (field, value) in [
+            ("execution_enabled", json!(false)),
+            ("branch", json!("forge/agent/agy-primary")),
+            ("branch", json!("feature/grok")),
+            ("resource_profile", json!("forge-local-v1")),
+            ("quota_handoff_profile", json!("codex-primary")),
+        ] {
+            let mut raw = author_options_sample();
+            raw["profiles"]["agy-primary"][field] = value;
+            assert!(parse_work_config(&raw).is_err(), "{field}");
+        }
+        let mut raw = author_options_sample();
+        raw["profiles"]["agy-primary"] = json!({"backend":"muse","model":"external-runner","resource_profile":"forge-external-db-v2","execution_enabled":true,"branch":"feature/agy"});
+        let mut unselected_external = raw.clone();
+        unselected_external["project_workflows"]["homelab"]["additional_author_profiles"] =
+            json!([]);
+        assert!(parse_work_config(&unselected_external).is_ok());
+        assert!(parse_work_config(&raw).is_err());
     }
 
     #[test]
