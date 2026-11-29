@@ -875,6 +875,7 @@ version = "0.1.0"
 dependencies = [
  "forge-core",
  "forge-foundation",
+ "forge-jenkins",
  "forge-jobs",
  "forge-local",
  "forge-mcp",

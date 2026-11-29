@@ -27,7 +27,7 @@ fn steps() -> Steps<World> {
     Steps::new()
         .given(
             "the work boot group needs upstream store and external bindings",
-            |_, _| Ok(()),
+            |_: &mut World, _| Ok(()),
         )
         .given(
             "the work boot group can bind upstream memory doubles after freeze",

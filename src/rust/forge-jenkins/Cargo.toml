@@ -9,6 +9,7 @@ rust-version = "1.89"
 default = []
 http = ["dep:ureq"]
 provisioning = ["dep:ureq", "dep:nix", "dep:serde_yaml_ng"]
+test-doubles = []
 
 [dependencies]
 forge-core.workspace = true

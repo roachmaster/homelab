@@ -33,6 +33,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-scene", "forge-core", "dev"),
     ("forge-scene", "forge-foundation", "dev"),
     ("forge-scene", "forge-jobs", "dev"),
+    ("forge-scene", "forge-jenkins", "dev"),
     ("forge-scene", "forge-local", "dev"),
     ("forge-scene", "forge-mcp", "dev"),
     ("forge-scene", "forge-mcp-host", "dev"),

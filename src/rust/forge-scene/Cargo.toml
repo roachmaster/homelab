@@ -24,6 +24,7 @@ forge-mcp-db = { path = "../forge-mcp-db" }
 forge-core.workspace = true
 forge-foundation.workspace = true
 forge-jobs = { path = "../forge-jobs" }
+forge-jenkins = { path = "../forge-jenkins", features = ["test-doubles"] }
 forge-local = { path = "../forge-local" }
 forge-system = { path = "../forge-system" }
 forge-work-worker = { path = "../forge-work-worker" }
