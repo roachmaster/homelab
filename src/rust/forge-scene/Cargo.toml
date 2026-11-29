@@ -27,7 +27,7 @@ forge-jobs = { path = "../forge-jobs" }
 forge-local = { path = "../forge-local" }
 forge-system = { path = "../forge-system" }
 forge-work-worker = { path = "../forge-work-worker" }
-forge-work = { path = "../forge-work" }
+forge-work = { path = "../forge-work", features = ["test-doubles"] }
 forge-work-publication = { path = "../forge-work-publication", features = ["test-doubles"] }
 forge-mcp = { path = "../forge-mcp" }
 forge-mcp-host = { path = "../forge-mcp-host" }
