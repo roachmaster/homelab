@@ -25,14 +25,17 @@ Feature: Cancellation is caused, terminal, and revival supersedes
     Then the cancellation is rejected
     And the task stays queued
 
-  Scenario: A running task cancels on stop proof and revival supersedes it
+  Scenario: A running task cancels on a verified stop proof
     Given the saga harness can assemble an in-memory Forge from boot memory doubles
     And a worker can claim and start a task
+    And the supervisor double can report a verified stop proof
     When the owner cancels the task with a cause
-    Then the event stream shows cancel requested carrying the cause
-    When the supervisor double reports a verified stop proof
     And the coordinator ticks
-    Then the event stream shows cancelled carrying the cause
+    Then the event stream shows cancel requested and cancelled carrying the cause
+
+  Scenario: Revival supersedes a cancelled task into a fresh lineage
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the store can hold a terminally cancelled task
     When the owner revives the task
     Then a superseding task is queued in a fresh lineage
     And the original task stays terminal cancelled

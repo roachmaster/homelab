@@ -10,15 +10,19 @@ Feature: An interrupted task reconciles only on a verified stop proof
   proves the old worker is stopped, and it is never claimed
   by two workers at once.
 
-  Scenario: A lease expiry reconciles after the stop proof and the task is re-queued
+  Scenario: Without a stop proof the task stays in needs reconcile
     Given the saga harness can assemble an in-memory Forge from boot memory doubles
     And a worker can claim a task whose lease expires without a finish
     And the supervisor double can report the worker process still live
     When the coordinator ticks
     Then the task stays in needs reconcile
     And no second claim is admitted
-    When the supervisor double reports a verified stop proof
-    And the coordinator ticks
+
+  Scenario: A verified stop proof re-queues the task exactly once
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And a worker can claim a task whose lease expires without a finish
+    And the supervisor double can report a verified stop proof
+    When the coordinator ticks
     Then the event stream shows the task queued again
     And exactly one active claim exists for the task
 

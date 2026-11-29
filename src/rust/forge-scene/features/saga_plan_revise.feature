@@ -11,12 +11,16 @@ Feature: Plan decisions drive the plan loop
   a revise that cannot be resumed reconciles instead of
   silently succeeding.
 
-  Scenario: A revise with a stale revision is rejected and a current revise resumes the loop
+  Scenario: A revise with a stale revision is rejected without mutating the store
     Given the saga harness can assemble an in-memory Forge from boot memory doubles
     And the worker can complete a plan task that awaits decision
     When the owner revises the plan with a stale expected revision
     Then the decision is rejected as a conflict
     And the event stream gains no new events
+
+  Scenario: A revise with the current revision resumes the loop
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the worker can complete a plan task that awaits decision
     When the owner revises the plan with the current revision
     Then the event stream shows resumed and queued
     And the new plan task shares the original correlation id and plan lineage

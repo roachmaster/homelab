@@ -14,10 +14,9 @@ Feature: CI failure enters bounded delivery repair and exhaustion escalates
     Given the saga harness can assemble an in-memory Forge from boot memory doubles
     And the reviewer can approve an implementation that awaits publication
     And the Jenkins double can fail the first build and pass the second
-    When the publication worker ticks
+    When the publication worker ticks through the failed build and its repair
     Then the event stream shows a CI failure checkpoint and a queued repair
-    When the repair is published and the second build passes
-    Then the delivery is merged and verified
+    And the delivery is merged and verified
     And the workflow is completed
 
   Scenario: A repair attempt with no source changes escalates

@@ -11,11 +11,9 @@ Feature: Review verdicts open rounds and repeated candidates escalate
   Scenario: A defect verdict queues a repair round that then passes
     Given the saga harness can assemble an in-memory Forge from boot memory doubles
     And the worker can complete an implementation task that awaits review
-    When the peer review returns a defect verdict
+    When the peer review returns a defect verdict and the repair round then passes review
     Then the event stream shows resumed and queued for a repair round
-    When the worker completes the repair with a changed candidate
-    And the peer review approves the candidate
-    Then the workflow advances toward publication
+    And the workflow advances toward publication
     And the rounds share one correlation id
 
   Scenario: An identical candidate on retry escalates as candidate repeated
