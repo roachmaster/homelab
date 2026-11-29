@@ -3,6 +3,7 @@
 //! This capability accepts host-verified owners. It has no network ingress,
 //! general command execution or process-global service locator.
 
+pub mod boot;
 mod jobs;
 mod store;
 mod worker;
