@@ -11,9 +11,9 @@ Feature: CI failure enters bounded delivery repair and exhaustion escalates
   changes nothing is recognised, and a spent budget escalates.
 
   Scenario: A failed build is repaired within budget and the delivery completes
-    Given an in-memory Forge assembled from boot memory doubles
-    And an approved implementation awaits publication
-    And the Jenkins double is scripted to fail the first build and pass the second
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the reviewer can approve an implementation that awaits publication
+    And the Jenkins double can fail the first build and pass the second
     When the publication worker ticks
     Then the event stream shows a CI failure checkpoint and a queued repair
     When the repair is published and the second build passes
@@ -21,18 +21,18 @@ Feature: CI failure enters bounded delivery repair and exhaustion escalates
     And the workflow is completed
 
   Scenario: A repair attempt with no source changes escalates
-    Given an in-memory Forge assembled from boot memory doubles
-    And an approved implementation awaits publication
-    And the Jenkins double is scripted to fail the build
-    And the repair worker is scripted to produce no source changes
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the reviewer can approve an implementation that awaits publication
+    And the Jenkins double can fail the build
+    And the repair worker can produce no source changes
     When the publication worker ticks through the repair attempt
     Then the workflow escalates with cause no source changes
     And no further repair is queued
 
   Scenario: Repeated build failures exhaust the budget and escalate
-    Given an in-memory Forge assembled from boot memory doubles
-    And an approved implementation awaits publication
-    And the Jenkins double is scripted to fail every build
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the reviewer can approve an implementation that awaits publication
+    And the Jenkins double can fail every build
     When the publication worker ticks through the repair budget
     Then the workflow escalates with cause publication failed
     And the number of repair attempts equals the configured budget

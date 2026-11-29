@@ -10,22 +10,22 @@ Feature: Submission is admitted only on current pins
   refreshed submission is admitted cleanly.
 
   Scenario: A submission on a stale base revision is rejected with no events
-    Given an in-memory Forge assembled from boot memory doubles
-    And main has advanced past the base revision a new submission pins
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And main can advance past the base revision a new submission pins
     When the submission is presented
     Then the submission is rejected as a result mismatch
     And the event stream is empty
 
   Scenario: A submission on a stale policy digest is rejected with no events
-    Given an in-memory Forge assembled from boot memory doubles
-    And the policy digest has rotated since a new submission was prepared
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the policy digest can rotate after a submission is prepared
     When the submission is presented
     Then the submission is rejected as a result mismatch
     And the event stream is empty
 
   Scenario: A refreshed submission is admitted and queued
-    Given an in-memory Forge assembled from boot memory doubles
-    And a submission was rejected on a stale pin
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And a submission can be rejected on a stale pin
     When the submission is refreshed to the current base and digest and presented again
     Then the submission is admitted
     And the event stream shows queued with a fresh correlation id

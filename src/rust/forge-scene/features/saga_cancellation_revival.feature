@@ -12,22 +12,22 @@ Feature: Cancellation is caused, terminal, and revival supersedes
   a cancelled task is never resumed in place.
 
   Scenario: A queued task cancels immediately with its cause
-    Given an in-memory Forge assembled from boot memory doubles
-    And a task is queued and unclaimed
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the store can hold a queued unclaimed task
     When the owner cancels the task with a cause
     Then the event stream shows cancelled carrying the cause
     And the task is terminal
 
   Scenario: A cancellation without a cause is rejected
-    Given an in-memory Forge assembled from boot memory doubles
-    And a task is queued and unclaimed
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the store can hold a queued unclaimed task
     When the owner cancels the task without a cause
     Then the cancellation is rejected
     And the task stays queued
 
   Scenario: A running task cancels on stop proof and revival supersedes it
-    Given an in-memory Forge assembled from boot memory doubles
-    And a worker has claimed and started a task
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And a worker can claim and start a task
     When the owner cancels the task with a cause
     Then the event stream shows cancel requested carrying the cause
     When the supervisor double reports a verified stop proof
@@ -38,8 +38,8 @@ Feature: Cancellation is caused, terminal, and revival supersedes
     And the original task stays terminal cancelled
 
   Scenario: Failing one claimed task cancels the workflow's open tasks in the same transition
-    Given an in-memory Forge assembled from boot memory doubles
-    And a workflow holds one claimed task and eleven open tasks
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the store can hold a workflow with one claimed task and eleven open tasks
     When the claimed task is failed through release semantics
     Then the claimed task is failed
     And all eleven open tasks are cancelled in the same transition

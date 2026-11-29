@@ -11,8 +11,8 @@ Feature: Blocked tasks recover by route, by wait, or by owner action
   owner resumes a permission block.
 
   Scenario: A quota block cools down and the task completes on the backup route
-    Given an in-memory Forge assembled from boot memory doubles
-    And the primary worker profile is scripted to fail with a quota error
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the primary worker profile can fail with a quota error
     When the worker ticks
     Then the event stream shows quota blocked
     And the primary profile is withheld until its reset
@@ -22,8 +22,8 @@ Feature: Blocked tasks recover by route, by wait, or by owner action
     And the correlation id is preserved across the route change
 
   Scenario: A permission block escalates and only the owner resume re-queues it
-    Given an in-memory Forge assembled from boot memory doubles
-    And the worker is scripted to fail with a permission denial
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the worker can fail with a permission denial
     When the worker ticks
     Then the event stream shows blocked permission
     And no automatic retry is queued
@@ -32,8 +32,8 @@ Feature: Blocked tasks recover by route, by wait, or by owner action
     And the resume records the owner as its actor
 
   Scenario: An exhausted workflow approved by owner override proceeds
-    Given an in-memory Forge assembled from boot memory doubles
-    And a workflow is escalated after its review rounds are exhausted
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And a workflow can be escalated after its review rounds are exhausted
     When the owner approves the workflow by override
     Then the override is recorded with the owner as its actor
     And the workflow proceeds to implementation

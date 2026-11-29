@@ -11,16 +11,16 @@ Feature: A terminal transition settles projections and closes open retry events
   closed and every projection agrees.
 
   Scenario: Completion closes open retry events and the read model shows completed
-    Given an in-memory Forge assembled from boot memory doubles
-    And a task holds an open retry event from an earlier failed attempt
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And a task can hold an open retry event from an earlier failed attempt
     When the task completes
     Then the open retry event is closed
     And the read model shows the task as completed
     And no projection shows the task in progress
 
   Scenario: Cancellation closes open retry events and the read model shows cancelled
-    Given an in-memory Forge assembled from boot memory doubles
-    And a task holds an open retry event from an earlier failed attempt
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And a task can hold an open retry event from an earlier failed attempt
     When the owner cancels the task with a cause
     Then the open retry event is closed
     And the read model shows the task as cancelled

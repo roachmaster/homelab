@@ -9,8 +9,8 @@ Feature: Review verdicts open rounds and repeated candidates escalate
   identical candidate digest is recognised and escalated.
 
   Scenario: A defect verdict queues a repair round that then passes
-    Given an in-memory Forge assembled from boot memory doubles
-    And an implementation task has been completed by the worker and awaits review
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the worker can complete an implementation task that awaits review
     When the peer review returns a defect verdict
     Then the event stream shows resumed and queued for a repair round
     When the worker completes the repair with a changed candidate
@@ -19,9 +19,9 @@ Feature: Review verdicts open rounds and repeated candidates escalate
     And the rounds share one correlation id
 
   Scenario: An identical candidate on retry escalates as candidate repeated
-    Given an in-memory Forge assembled from boot memory doubles
-    And an implementation task has been completed by the worker and awaits review
-    And the worker is scripted to produce the identical candidate digest on retry
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the worker can complete an implementation task that awaits review
+    And the worker can produce the identical candidate digest on retry
     When the peer review returns a defect verdict
     And the worker completes the repair round
     Then the workflow escalates with cause candidate repeated

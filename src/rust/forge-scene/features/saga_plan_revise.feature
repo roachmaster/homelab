@@ -12,8 +12,8 @@ Feature: Plan decisions drive the plan loop
   silently succeeding.
 
   Scenario: A revise with a stale revision is rejected and a current revise resumes the loop
-    Given an in-memory Forge assembled from boot memory doubles
-    And a plan task has been completed by the worker and awaits decision
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the worker can complete a plan task that awaits decision
     When the owner revises the plan with a stale expected revision
     Then the decision is rejected as a conflict
     And the event stream gains no new events
@@ -22,8 +22,8 @@ Feature: Plan decisions drive the plan loop
     And the new plan task shares the original correlation id and plan lineage
 
   Scenario: A revise on an externally authored attempt reconciles and escalates
-    Given an in-memory Forge assembled from boot memory doubles
-    And a plan task was authored externally and awaits decision
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And an external author can author a plan task that awaits decision
     When the reviewer revises the plan
     And the coordinator ticks
     Then the task enters needs reconcile because the worker cannot resume an externally authored attempt

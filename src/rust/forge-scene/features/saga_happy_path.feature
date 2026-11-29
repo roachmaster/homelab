@@ -10,8 +10,8 @@ Feature: A task travels the whole saga to completion
   verified merge, with the ordered event stream as the record.
 
   Scenario: Plan, implement, review, publish, and complete
-    Given an in-memory Forge assembled from boot memory doubles
-    And a plan task is submitted for the project
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the owner can submit a plan task for the project
     When the worker ticks and completes the plan
     And the owner resumes the plan toward implementation
     And the worker ticks and completes the implementation
