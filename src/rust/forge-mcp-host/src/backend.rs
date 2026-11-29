@@ -1,10 +1,7 @@
-//! Backend selection for `forge-mcp-host`: the typed port implementation
-//! the host dispatches through (fake or live).
+//! Selected Mission Control backend and its transport-neutral dispatch.
 
+use crate::{FakePort, LivePort};
 use forge_mcp::{McError, McRequest, McResponse, MissionControlPort};
-
-use crate::fake::FakePort;
-use crate::live::LivePort;
 
 pub enum Backend {
     Fake(FakePort),

@@ -1,10 +1,11 @@
 //! Library surface for `forge-mcp-host`: typed backend selection, JSON input
 //! schemas, and the transport-neutral `McpServer` handler.
 
-pub mod backend;
+mod backend;
+pub mod boot;
 pub mod fake;
 pub mod live;
-pub mod schema;
+mod schema;
 pub mod server;
 
 pub use backend::Backend;

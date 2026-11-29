@@ -9,11 +9,9 @@
 //! - The runner connects directly (host /var/run/postgresql,
 //!   forge_agent) as the process user with the libpq passfile;
 //!   Python's proxy switch stays retired, as everywhere else.
-//! - The Pg submit's documented v1 boundary stands: delivery
-//!   admission and external-profile enqueue inside the submit
-//!   transaction are not wired through the store; the external
-//!   workflow store is composed for control, catalog and the
-//!   coordinator hooks.
+//! - Private failed-main admission and lineage binding share the
+//!   normal submission transaction. External-profile enqueue must
+//!   remain separately qualified before enabling those submissions.
 //! - The workflow store is built twice (once for the API's
 //!   native-control provider behind a mutex, once for the
 //!   coordinator thread): the providers are stateless over the
@@ -21,6 +19,7 @@
 //!   the publication composition.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Map, Value};
@@ -56,7 +55,7 @@ use crate::workflow_decision::PgWorkflowDecisions;
 
 const RUNNER_DB_HOST: &str = "/var/run/postgresql";
 const RUNNER_DB_NAME: &str = "forge_agent";
-const WORKER_FRESHNESS_SECONDS: i32 = 90;
+const WORKER_FRESHNESS_SECONDS: f64 = 90.0;
 const MODE_ORDER: [&str; 3] = ["plan", "review", "implement"];
 
 /// The runner's database config: Python's queue_store.connect
@@ -76,13 +75,7 @@ pub fn runner_pg_config(owner: &str) -> Result<PgConfig, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     let passfile = std::path::Path::new(&home).join(".pgpass");
     let password = if passfile.exists() {
-        passfile_password(
-            &passfile,
-            RUNNER_DB_HOST,
-            5432,
-            RUNNER_DB_NAME,
-            &user,
-        )
+        passfile_password(&passfile, RUNNER_DB_HOST, 5432, RUNNER_DB_NAME, &user)
     } else {
         None
     };
@@ -127,7 +120,7 @@ fn review_policy(config: &WorkApiConfig) -> ReviewPolicy {
     }
 }
 
-fn pg_work_store(config: &WorkApiConfig, pg: &PgConfig) -> PgWorkStore {
+fn pg_work_store(config: &WorkApiConfig, pg: &PgConfig) -> Result<PgWorkStore, WorkError> {
     PgWorkStore::new(
         PgSessionFactory::new(pg.clone()),
         config.owner.clone(),
@@ -135,6 +128,8 @@ fn pg_work_store(config: &WorkApiConfig, pg: &PgConfig) -> PgWorkStore {
         config.max_pending,
         review_policy(config),
     )
+    .with_delivery_enabled(config.delivery_enabled)
+    .with_recipe_catalog(config)
 }
 
 // ---------------------------------------------------------------------
@@ -146,12 +141,7 @@ pub struct PgPolicyIdentity {
 }
 
 impl PolicyIdentityPort for PgPolicyIdentity {
-    fn policy_identity(
-        &self,
-        project_alias: &str,
-        kind: &str,
-        snapshot: &Value,
-    ) -> Option<Value> {
+    fn policy_identity(&self, project_alias: &str, kind: &str, snapshot: &Value) -> Option<Value> {
         let store = &self.store;
         let digest = snapshot.get("policy_digest")?.as_str()?;
         let document = policy_document(snapshot);
@@ -159,7 +149,20 @@ impl PolicyIdentityPort for PgPolicyIdentity {
             if !identity_ready(tx)? {
                 return Ok(None);
             }
-            register_identity(tx, &store.owner, project_alias, kind, &document, digest)
+            let subject = store
+                .catalog
+                .as_ref()
+                .map(|config| config.policy_identity_subject(project_alias, kind, snapshot))
+                .unwrap_or_else(|| "policy".into());
+            register_identity(
+                tx,
+                &store.owner,
+                project_alias,
+                kind,
+                &subject,
+                &document,
+                digest,
+            )
         });
         result.ok().flatten()
     }
@@ -195,9 +198,8 @@ fn profile_label(config: &WorkApiConfig, alias: &str) -> String {
 
 impl PgWorkCatalog {
     fn session(&self) -> Result<PgSession, WorkError> {
-        PgSession::connect(self.pg.clone()).map_err(|error| {
-            WorkError::store(format!("catalog session: {error}"))
-        })
+        PgSession::connect(self.pg.clone())
+            .map_err(|error| WorkError::store(format!("catalog session: {error}")))
     }
 
     fn external_entries(&self) -> Result<Vec<ExternalReadiness>, WorkError> {
@@ -225,6 +227,13 @@ impl PgWorkCatalog {
 
 impl WorkCatalogPort for PgWorkCatalog {
     fn catalog(&self, config: &WorkApiConfig) -> Result<Value, WorkError> {
+        self.catalog_options(config, false)
+    }
+    fn catalog_options(
+        &self,
+        config: &WorkApiConfig,
+        workflow_options: bool,
+    ) -> Result<Value, WorkError> {
         if config.owner != self.owner {
             return Err(WorkError::store(
                 "Catalog requires matching frozen WorkConfig",
@@ -285,8 +294,7 @@ impl WorkCatalogPort for PgWorkCatalog {
             if entry.is_fresh {
                 worker_status = "ready";
                 let policy_modes: &[&str] =
-                    match forge_work::pinned_recipe::external_policy(&profile.resource_profile)
-                    {
+                    match forge_work::pinned_recipe::external_policy(&profile.resource_profile) {
                         Some((_, modes)) => modes,
                         None => &[],
                     };
@@ -329,8 +337,7 @@ impl WorkCatalogPort for PgWorkCatalog {
                     let valid = match revision {
                         None | Some(Value::Null) => true,
                         Some(Value::String(text)) => {
-                            text.len() == 40
-                                && text.chars().all(|c| c.is_ascii_hexdigit())
+                            text.len() == 40 && text.chars().all(|c| c.is_ascii_hexdigit())
                         }
                         _ => false,
                     };
@@ -413,11 +420,7 @@ impl WorkCatalogPort for PgWorkCatalog {
         }
 
         let mut projects = Vec::new();
-        for alias in config
-            .allowed_projects
-            .iter()
-            .take(64)
-        {
+        for alias in config.allowed_projects.iter().take(64) {
             let workflow = match config.project_workflow(alias) {
                 Some(policy) => {
                     let snapshot = policy.snapshot(
@@ -429,17 +432,12 @@ impl WorkCatalogPort for PgWorkCatalog {
                 }
                 None => None,
             };
-            let external_workflow = config.external_workflow(alias).and_then(|policy| {
-                policy
-                    .summary(config, &config.native_policy_ref())
-                    .ok()
-            });
+            let external_workflow = config
+                .external_workflow(alias)
+                .and_then(|policy| policy.summary(config, &config.native_policy_ref()).ok());
             let mut project = Map::new();
             project.insert("alias".to_string(), json!(alias));
-            project.insert(
-                "label".to_string(),
-                json!(config.project_label(alias)),
-            );
+            project.insert("label".to_string(), json!(config.project_label(alias)));
             project.insert(
                 "base_revision".to_string(),
                 advertised_revisions
@@ -450,6 +448,27 @@ impl WorkCatalogPort for PgWorkCatalog {
                     .unwrap_or(Value::Null),
             );
             project.insert("workflow".to_string(), workflow.unwrap_or(Value::Null));
+            if let Some(policy) = config.project_workflow(alias).filter(|_| workflow_options) {
+                let options = policy
+                    .additional_author_profiles
+                    .iter()
+                    .map(|author| {
+                        let selected = policy
+                            .for_author(author)
+                            .ok_or_else(|| WorkError::store("Invalid workflow author option"))?;
+                        selected
+                            .snapshot(
+                                config,
+                                &config.repair_policy,
+                                &forge_work::work_config::native_policy_matches,
+                            )
+                            .map(|snapshot| project_summary(&snapshot))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !options.is_empty() {
+                    project.insert("workflow_options".to_string(), Value::Array(options));
+                }
+            }
             project.insert(
                 "external_workflow".to_string(),
                 external_workflow.unwrap_or(Value::Null),
@@ -524,7 +543,10 @@ fn project_summary(snapshot: &Value) -> Value {
         "max_code_revisions",
         "auto_merge",
     ] {
-        summary.insert(key.to_string(), snapshot.get(key).cloned().unwrap_or(Value::Null));
+        summary.insert(
+            key.to_string(),
+            snapshot.get(key).cloned().unwrap_or(Value::Null),
+        );
     }
     Value::Object(summary)
 }
@@ -551,10 +573,10 @@ fn register_identity(
     owner: &str,
     project_alias: &str,
     kind: &str,
+    subject: &str,
     document: &Value,
     legacy_digest: &str,
 ) -> Result<Option<Value>, WorkError> {
-    let subject = "policy";
     let params: &[&(dyn ToSql + Sync)] = &[
         &owner,
         &project_alias,
@@ -575,7 +597,7 @@ fn register_identity(
     let identity_id: Uuid = row
         .try_get("identity_id")
         .map_err(|e| WorkError::store(e.to_string()))?;
-    let generation: i64 = row
+    let generation: i32 = row
         .try_get("generation")
         .map_err(|e| WorkError::store(e.to_string()))?;
     Ok(Some(json!({
@@ -593,7 +615,7 @@ impl PgWorkCatalog {
         projects: &mut [Value],
         config: &WorkApiConfig,
     ) -> Result<(), WorkError> {
-        let mut pending: Vec<(usize, &'static str, String, Value)> = Vec::new();
+        let mut pending: Vec<(usize, &'static str, Option<usize>, String, Value)> = Vec::new();
         for (index, project) in projects.iter().enumerate() {
             let alias = project["alias"].as_str().unwrap_or_default().to_string();
             if project["workflow"] != Value::Null {
@@ -603,7 +625,29 @@ impl PgWorkCatalog {
                         &config.repair_policy,
                         &forge_work::work_config::native_policy_matches,
                     )?;
-                    pending.push((index, "workflow_policy", alias.clone(), snapshot));
+                    pending.push((index, "workflow_policy", None, alias.clone(), snapshot));
+                    for (option_index, author) in policy
+                        .additional_author_profiles
+                        .iter()
+                        .enumerate()
+                        .filter(|_| project.get("workflow_options").is_some())
+                    {
+                        let selected = policy
+                            .for_author(author)
+                            .ok_or_else(|| WorkError::store("Invalid workflow author option"))?;
+                        let snapshot = selected.snapshot(
+                            config,
+                            &config.repair_policy,
+                            &forge_work::work_config::native_policy_matches,
+                        )?;
+                        pending.push((
+                            index,
+                            "workflow_policy",
+                            Some(option_index),
+                            alias.clone(),
+                            snapshot,
+                        ));
+                    }
                 }
             }
             if project["external_workflow"] != Value::Null {
@@ -611,42 +655,45 @@ impl PgWorkCatalog {
                     let snapshot = policy
                         .snapshot(config, &config.native_policy_ref())
                         .map_err(WorkError::store)?;
-                    pending.push((index, "external_workflow_policy", alias, snapshot));
+                    pending.push((index, "external_workflow_policy", None, alias, snapshot));
                 }
             }
         }
         if pending.is_empty() {
             return Ok(());
         }
-        let store = pg_work_store(config, &self.pg);
+        let store = pg_work_store(config, &self.pg)?;
         let identities = crate::work_common::run_tx(&store, |tx| {
             if !identity_ready(tx)? {
                 return Ok(Vec::new());
             }
             let mut resolved = Vec::new();
-            for (index, kind, alias, snapshot) in &pending {
+            for (index, kind, option_index, alias, snapshot) in &pending {
                 let digest = snapshot
                     .get("policy_digest")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let document = policy_document(snapshot);
+                let subject = config.policy_identity_subject(alias, kind, snapshot);
                 if let Some(identity) =
-                    register_identity(tx, &store.owner, alias, kind, &document, digest)?
+                    register_identity(tx, &store.owner, alias, kind, &subject, &document, digest)?
                 {
-                    resolved.push((*index, *kind, identity));
+                    resolved.push((*index, *kind, *option_index, identity));
                 }
             }
             Ok(resolved)
         })?;
-        for (index, kind, identity) in identities {
+        for (index, kind, option_index, identity) in identities {
             let key = if kind == "workflow_policy" {
                 "workflow"
             } else {
                 "external_workflow"
             };
-            if let (Value::Object(summary), Value::Object(identity)) =
-                (&mut projects[index][key], &identity)
-            {
+            let summary = match option_index {
+                Some(option_index) => &mut projects[index]["workflow_options"][option_index],
+                None => &mut projects[index][key],
+            };
+            if let (Value::Object(summary), Value::Object(identity)) = (summary, &identity) {
                 for (field, value) in identity {
                     summary.insert(field.clone(), value.clone());
                 }
@@ -721,8 +768,14 @@ impl PgWorkCatalog {
             for row in &rows {
                 let dto = branch_row_dto(row)?;
                 let key = (
-                    dto["project_alias"].as_str().unwrap_or_default().to_string(),
-                    dto["agent_profile"].as_str().unwrap_or_default().to_string(),
+                    dto["project_alias"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    dto["agent_profile"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
                 );
                 live.insert(key, dto);
             }
@@ -733,15 +786,12 @@ impl PgWorkCatalog {
                 config.profiles.iter().collect();
             profiles.sort_by(|a, b| a.alias.cmp(&b.alias));
             for profile in profiles.into_iter().take(64) {
-                if let Some(existing) =
-                    live.get(&(project_alias.clone(), profile.alias.clone()))
-                {
+                if let Some(existing) = live.get(&(project_alias.clone(), profile.alias.clone())) {
                     result.push(existing.clone());
                 } else {
-                    let scope = forge_work_worker::agent_branch::branch_scope_for_branch(
-                        &profile.branch,
-                    )
-                    .map_err(|error| WorkError::store(error.to_string()))?;
+                    let scope =
+                        forge_work_worker::agent_branch::branch_scope_for_branch(&profile.branch)
+                            .map_err(|error| WorkError::store(error.to_string()))?;
                     result.push(json!({
                         "project_alias": project_alias,
                         "agent_profile": profile.alias,
@@ -775,7 +825,7 @@ impl PgWorkCatalog {
     }
 }
 
-fn branch_row_dto(row: &tokio_postgres::Row) -> Result<Value, WorkError> {
+pub(crate) fn branch_row_dto(row: &tokio_postgres::Row) -> Result<Value, WorkError> {
     let text = |name: &str| -> Result<Option<String>, WorkError> {
         row.try_get(name)
             .map_err(|e| WorkError::store(e.to_string()))
@@ -814,7 +864,7 @@ fn branch_row_dto(row: &tokio_postgres::Row) -> Result<Value, WorkError> {
         "last_correlation_id": uuid("last_correlation_id")?,
         "reservation_status": text("reservation_status")?,
         "active_scope_kind": text("active_scope_kind")?,
-        "active_scope_id": text("active_scope_id")?,
+        "active_scope_id": uuid("active_scope_id")?,
         "active_root_task_id": uuid("active_root_task_id")?,
         "active_task_id": uuid("active_task_id")?,
         "active_pr_url": text("active_pr_url")?,
@@ -884,10 +934,7 @@ impl NativeControlPort for ChannelNativeControl {
         )
     }
 
-    fn review_decide(
-        &self,
-        command: &WorkReviewDecide,
-    ) -> Result<Option<Value>, WorkError> {
+    fn review_decide(&self, command: &WorkReviewDecide) -> Result<Option<Value>, WorkError> {
         let _ = &self.owner;
         let (reply, receiver) = std::sync::mpsc::channel();
         send_request(
@@ -926,11 +973,7 @@ impl ExternalControlPort for ChannelExternalControl {
         )
     }
 
-    fn forbid_manual_control(
-        &self,
-        project_alias: &str,
-        task_id: Uuid,
-    ) -> Result<(), WorkError> {
+    fn forbid_manual_control(&self, project_alias: &str, task_id: Uuid) -> Result<(), WorkError> {
         let (reply, receiver) = std::sync::mpsc::channel();
         send_request(
             &self.sender,
@@ -979,27 +1022,28 @@ fn coordinator_config(config: &WorkApiConfig) -> forge_work::workflow::Coordinat
 fn pg_workflow_tx_factory(
     config: &WorkApiConfig,
     pg: &PgConfig,
-) -> PgWorkflowTxFactory {
+) -> Result<PgWorkflowTxFactory, WorkError> {
     PgWorkflowTxFactory::new(
         PgSessionFactory::new(pg.clone()),
         config.owner.clone(),
         config.allowed_projects.clone(),
     )
+    .with_transitions(pg_work_store(config, pg)?)
 }
 
 fn build_workflow_store(
     config: &WorkApiConfig,
     pg: &PgConfig,
-) -> Result<Arc<forge_work::workflow::WorkflowStore>, WorkError> {
+) -> Result<Rc<forge_work::workflow::WorkflowStore>, WorkError> {
     let handoff = forge_work::agent_handoff::AgentHandoffProvider::new(
-        Box::new(pg_workflow_tx_factory(config, pg)),
+        Box::new(pg_workflow_tx_factory(config, pg)?),
         Box::new(config.clone()),
         Box::new(forge_work::work_config::native_policy_matches),
         config.owner.clone(),
     );
     let execution_policy = ExecutionPolicyProvider::new(
         Box::new(config.clone()),
-        Box::new(pg_workflow_tx_factory(config, pg)),
+        Box::new(pg_workflow_tx_factory(config, pg)?),
         Box::new(forge_work::work_config::native_policy_matches),
         config.owner.clone(),
         Box::new(handoff),
@@ -1007,8 +1051,8 @@ fn build_workflow_store(
     let store_factory = WorkflowStoreFactory {
         config: coordinator_config(config),
         catalog: Box::new(config.clone()),
-        tx_factory: Box::new(pg_workflow_tx_factory(config, pg)),
-        decisions: Box::new(PgWorkflowDecisions::new(pg_work_store(config, pg))),
+        tx_factory: Box::new(pg_workflow_tx_factory(config, pg)?),
+        decisions: Box::new(PgWorkflowDecisions::new(pg_work_store(config, pg)?)),
         native_policy_matches: Box::new(forge_work::work_config::native_policy_matches),
         retry_events_enabled: true,
         execution_policy: Some(Box::new(execution_policy)),
@@ -1099,10 +1143,7 @@ impl forge_work_publication::delivery_repair::RepairSnapshotsPort for RepairSnap
         )
     }
 
-    fn external_snapshot(
-        &mut self,
-        policy: &ExternalWorkflowPolicy,
-    ) -> Result<Value, WorkError> {
+    fn external_snapshot(&mut self, policy: &ExternalWorkflowPolicy) -> Result<Value, WorkError> {
         policy
             .snapshot(&self.config, &self.config.native_policy_ref())
             .map_err(WorkError::store)
@@ -1111,6 +1152,7 @@ impl forge_work_publication::delivery_repair::RepairSnapshotsPort for RepairSnap
 
 struct RepairSubmit {
     service: Arc<WorkApiService>,
+    pg: PgConfig,
 }
 
 impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit {
@@ -1119,6 +1161,11 @@ impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit 
         submit: &forge_work_publication::delivery_repair::RepairSubmit,
     ) -> Result<Value, WorkError> {
         let command = forge_work::work_api::WorkSubmit {
+            delivery_admission: submit
+                .delivery_admission
+                .as_ref()
+                .map(forge_work::work_requests::DeliveryAdmission::from_value)
+                .transpose()?,
             project_alias: submit.project_alias.clone(),
             base_revision: submit.base_revision.clone(),
             mode: submit.mode.clone(),
@@ -1139,12 +1186,21 @@ impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit 
             forge_work::work_api::WorkCommand::Submit(command),
             None,
         )?;
-        let mut event = body.get("event").cloned().unwrap_or(Value::Null);
-        if let Some(map) = event.as_object_mut() {
-            map.remove("kind");
-            map.remove("request_id");
-        }
-        Ok(event)
+        // The public V1 response intentionally omits private audit fields.
+        // The ready port must finish with the immutable queued receipt that
+        // the same admission transaction already bound to this operation.
+        let task = body["event"]["task_id"]
+            .as_str()
+            .and_then(|text| Uuid::parse_str(text).ok())
+            .ok_or_else(|| WorkError::store("Repair admission returned no task"))?;
+        let mut session = PgSession::connect(self.pg.clone()).map_err(work_err)?;
+        session
+            .call_json(
+                "SELECT e.payload FROM forge_agent.coding_events e JOIN forge_agent.coding_tasks t ON (t.owner_id,t.project_alias,t.id)=(e.owner_id,e.project_alias,e.task_id) WHERE e.owner_id=$1 AND e.project_alias=$2 AND e.task_id=$3 AND e.sequence=1 AND e.event_kind='queued' AND t.idempotency_key=$4",
+                &[&self.pg.owner, &submit.project_alias, &task, &submit.idempotency_key],
+            )
+            .map_err(work_err)?
+            .ok_or_else(|| WorkError::store("Repair admission queued receipt unavailable"))
     }
 }
 
@@ -1155,12 +1211,19 @@ fn build_delivery_repair(
 ) -> Result<forge_work_publication::delivery_repair::DeliveryRepairConsumer, WorkError> {
     let repair_config = forge_work_publication::delivery_repair::DeliveryRepairConfig {
         delivery_enabled: config.delivery_enabled,
-        delivery_repair_projects: config
-            .delivery_repair_projects
+        delivery_repair_projects: config.delivery_repair_projects.iter().cloned().collect(),
+        project_workflows: config
+            .project_workflows
             .iter()
-            .cloned()
+            .map(|(project, policy)| {
+                (
+                    project.clone(),
+                    config
+                        .delivery_repair_workflow(project)
+                        .unwrap_or_else(|| policy.clone()),
+                )
+            })
             .collect(),
-        project_workflows: config.project_workflows.clone(),
         external_workflows: config.external_workflows.clone(),
         profiles: config
             .profiles
@@ -1179,6 +1242,7 @@ fn build_delivery_repair(
         Box::new(store),
         Box::new(RepairSubmit {
             service: Arc::clone(service),
+            pg: pg.clone(),
         }),
         "delivery-repair",
     )
@@ -1205,7 +1269,7 @@ impl RunOnceHook for ExternalMaintenance {
 }
 
 struct ExternalPass {
-    store: Arc<ExternalWorkflowStore>,
+    store: Rc<ExternalWorkflowStore>,
 }
 
 impl ExternalWorkflowHook for ExternalPass {
@@ -1256,10 +1320,10 @@ impl WorkflowThreadStart {
     }
 }
 
-fn build_external_store(
+pub(crate) fn build_external_store(
     config: &WorkApiConfig,
     pg: &PgConfig,
-) -> Result<Option<Arc<ExternalWorkflowStore>>, WorkError> {
+) -> Result<Option<Rc<ExternalWorkflowStore>>, WorkError> {
     if config.external_workflows.is_empty() {
         return Ok(None);
     }
@@ -1267,24 +1331,23 @@ fn build_external_store(
         PgSessionFactory::new(pg.clone()),
         config.owner.clone(),
     ));
-    let profiles: BTreeMap<String, forge_work::external_workflow::ExternalProfileInfo> =
-        config
-            .profiles
-            .iter()
-            .filter(|profile| profile.is_external())
-            .map(|profile| {
-                (
-                    profile.alias.clone(),
-                    forge_work::external_workflow::ExternalProfileInfo {
-                        execution_enabled: profile.execution_enabled,
-                        branch: Some(profile.branch.clone()),
-                    },
-                )
-            })
-            .collect();
+    let profiles: BTreeMap<String, forge_work::external_workflow::ExternalProfileInfo> = config
+        .profiles
+        .iter()
+        .filter(|profile| profile.is_external())
+        .map(|profile| {
+            (
+                profile.alias.clone(),
+                forge_work::external_workflow::ExternalProfileInfo {
+                    execution_enabled: profile.execution_enabled,
+                    branch: Some(profile.branch.clone()),
+                },
+            )
+        })
+        .collect();
     let policies: BTreeMap<String, ExternalWorkflowPolicy> =
         config.external_workflows.iter().cloned().collect();
-    Ok(Some(Arc::new(ExternalWorkflowStore::new(
+    Ok(Some(Rc::new(ExternalWorkflowStore::new(
         config.owner.clone(),
         policies,
         Arc::new(config.clone()),
@@ -1311,9 +1374,7 @@ fn workflow_thread_main(
     } = start;
     let external_store = build_external_store(&config, &pg)?;
     let workflow_store = build_workflow_store(&config, &pg)?;
-    let correction = Arc::new(ReviewerCorrectionProvider::new(Arc::clone(
-        &workflow_store,
-    )));
+    let correction = Rc::new(ReviewerCorrectionProvider::new(Rc::clone(&workflow_store)));
     let owner_control = OwnerControlProvider::new(workflow_store, Some(correction));
     let external_maintenance: Option<Box<dyn RunOnceHook>> =
         if config.profiles.iter().any(|p| p.is_external()) {
@@ -1329,7 +1390,7 @@ fn workflow_thread_main(
     let external_workflow: Option<Box<dyn ExternalWorkflowHook>> =
         external_store.as_ref().map(|store| {
             Box::new(ExternalPass {
-                store: Arc::clone(store),
+                store: Rc::clone(store),
             }) as Box<dyn ExternalWorkflowHook>
         });
     let delivery_repair: Option<Box<dyn ExternalWorkflowHook>> =
@@ -1396,25 +1457,23 @@ fn handle_control(
                 let decision =
                     forge_work::decision_requests::ReviewDecision::parse(&command.decision)
                         .ok_or_else(|| WorkError::rejected(400, "invalid_request"))?;
-                owner_control.review_decide(
-                    &forge_work::decision_requests::ReviewDecideRequest {
-                        project_alias: command.project_alias.clone(),
-                        task_id: command.task_id,
-                        expected_revision: command.expected_revision,
-                        review_id: command.review_id,
-                        decision,
-                        agent_profile: Some(command.agent_profile.clone()),
-                        note: command.note.clone(),
-                        idempotency_key: command.idempotency_key.clone(),
-                        findings: command.findings.clone(),
-                        verified_finding_ids: command.verified_finding_ids.clone(),
-                        recipe_digest: None,
-                        actor: forge_work::work_actors::Actor::new(
-                            forge_work::work_actors::ActorKind::Operator,
-                            owner.to_string(),
-                        ),
-                    },
-                )
+                owner_control.review_decide(&forge_work::decision_requests::ReviewDecideRequest {
+                    project_alias: command.project_alias.clone(),
+                    task_id: command.task_id,
+                    expected_revision: command.expected_revision,
+                    review_id: command.review_id,
+                    decision,
+                    agent_profile: Some(command.agent_profile.clone()),
+                    note: command.note.clone(),
+                    idempotency_key: command.idempotency_key.clone(),
+                    findings: command.findings.clone(),
+                    verified_finding_ids: command.verified_finding_ids.clone(),
+                    recipe_digest: None,
+                    actor: forge_work::work_actors::Actor::new(
+                        forge_work::work_actors::ActorKind::Operator,
+                        owner.to_string(),
+                    ),
+                })
             })();
             let _ = reply.send(result);
         }
@@ -1462,10 +1521,10 @@ pub struct RunnerWork {
     pub workflow_thread: WorkflowThreadStart,
 }
 
-pub fn create_work_service(
-    config: &WorkApiConfig,
-    pg: &PgConfig,
-) -> Result<RunnerWork, WorkError> {
+pub fn create_work_service(config: &WorkApiConfig, pg: &PgConfig) -> Result<RunnerWork, WorkError> {
+    if config.owner != pg.owner {
+        return Err(WorkError::store("Runner database owner mismatch"));
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     let has_external_workflows = !config.external_workflows.is_empty();
     let external_control: Option<Arc<dyn ExternalControlPort + Send + Sync>> =
@@ -1485,9 +1544,9 @@ pub fn create_work_service(
     };
     let service = WorkApiService::new(
         config.clone(),
-        Arc::new(pg_work_store(config, pg)),
-        Arc::new(pg_work_store(config, pg)),
-        Arc::new(pg_work_store(config, pg)),
+        Arc::new(pg_work_store(config, pg)?),
+        Arc::new(pg_work_store(config, pg)?),
+        Arc::new(pg_work_store(config, pg)?),
         Arc::new(catalog_port),
         bridge_catalog(config),
         external_control,
@@ -1496,7 +1555,7 @@ pub fn create_work_service(
             owner: config.owner.clone(),
         })),
         Arc::new(PgPolicyIdentity {
-            store: pg_work_store(config, pg),
+            store: pg_work_store(config, pg)?,
         }),
     )?;
     Ok(RunnerWork {
@@ -1538,20 +1597,41 @@ pub fn create_usage_service(
     let pg_config = pg.clone();
     let factory = forge_usage::api::UsageServiceFactory::new(
         Some(usage_config),
-        Some(Arc::new(
-            move |config: &forge_usage::store::UsageConfig| {
-                let port = crate::usage_store_adapter::PgUsageStore::new(pg_config.clone());
-                Arc::new(
-                    forge_usage::store::UsageStore::new(
-                        config.clone(),
-                        Arc::new(port),
-                        900,
-                        15,
-                    )
+        Some(Arc::new(move |config: &forge_usage::store::UsageConfig| {
+            let port = crate::usage_store_adapter::PgUsageStore::new(pg_config.clone());
+            Arc::new(
+                forge_usage::store::UsageStore::new(config.clone(), Arc::new(port), 900, 15)
                     .expect("usage store"),
-                ) as Arc<dyn forge_usage::store::UsageReadStore>
-            },
-        )),
+            ) as Arc<dyn forge_usage::store::UsageReadStore>
+        })),
     )?;
     factory.create()
 }
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_repair_pg_tests.rs"]
+mod runner_repair_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_cicd_pg_tests.rs"]
+mod runner_cicd_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_list_pg_tests.rs"]
+mod runner_list_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_control_replay_pg_tests.rs"]
+mod runner_control_replay_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_result_pg_tests.rs"]
+mod runner_result_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_workflow_transition_pg_tests.rs"]
+mod runner_workflow_transition_pg_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "runner_author_options_pg_tests.rs"]
+mod runner_author_options_pg_tests;

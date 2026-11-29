@@ -17,13 +17,89 @@ use uuid::Uuid;
 use forge_work_worker::diagnostic::{diagnostic_text, MAX_DIAGNOSTIC_BYTES};
 
 use crate::ci_contract::CiGateContractFactory;
-use crate::ci_phases::EVENT_PROFILE;
 use crate::ci_contract::SCOPED_PROFILE;
+use crate::ci_phases::EVENT_PROFILE;
 use crate::cicd_artifacts::{extract_stage_evidence_from_receipt, StageEvidenceParams};
 use crate::delivery_stores::{error_code, PostMergeStorePort, RequireLease, StageEvidencePort};
-use crate::publication_clients::PublicationError;
+use crate::durable_files::read_private;
 use crate::publication_clients::ProviderError;
+use crate::publication_clients::PublicationError;
 use crate::publication_config::PublicationConfig;
+
+fn validate_main_evidence(
+    raw: &[u8],
+    log: &[u8],
+    request: &Value,
+    receipt: &Value,
+) -> Result<(Value, String), String> {
+    let receipt_sha = format!("{:x}", Sha256::digest(raw));
+    if receipt["check_receipt_sha256"].as_str() != Some(receipt_sha.as_str()) {
+        return Err("Protected main receipt changed".into());
+    }
+    let full: Value = serde_json::from_slice(raw).map_err(|_| "Invalid protected main receipt")?;
+    for key in [
+        "action_id",
+        "workflow_id",
+        "candidate_commit",
+        "candidate_tree",
+        "branch_scope",
+        "gate_manifest_sha256",
+        "verification_profile",
+        "correlation_id",
+    ] {
+        if full[key] != request[key] {
+            return Err("Protected main identity changed".into());
+        }
+    }
+    if full["expected_main"] != request["integration_base"]
+        || full["checks"] != receipt["checks"]
+        || full["coverage"] != receipt["coverage"]
+        || full["version"] != receipt["result_version"]
+        || full["cleanup_confirmed"] != true
+    {
+        return Err("Protected main evidence changed".into());
+    }
+    let log_sha = format!("{:x}", Sha256::digest(log));
+    if full["log_sha256"].as_str() != Some(log_sha.as_str())
+        || full["log_sha256"] != receipt["log_sha256"]
+    {
+        return Err("Protected main log changed".into());
+    }
+    Ok((full, receipt_sha))
+}
+
+/// Main-only diagnostic projection; generic diagnostics retain their head semantics.
+fn failed_check_diagnostic(request: &Value, receipt: &Value, summary: &str) -> String {
+    let failed: Vec<_> = receipt["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|check| Some((check["index"].as_i64()?, check["returncode"].as_i64()?)))
+        .filter(|(_, code)| *code != 0)
+        .collect();
+    if failed.is_empty() {
+        return diagnostic_text(summary, MAX_DIAGNOSTIC_BYTES);
+    }
+    let mut header = format!(
+        "Main verification failed: action {}",
+        request["action_id"].as_str().unwrap_or_default()
+    );
+    for (index, code) in failed {
+        header.push_str(&format!("; fixed check {index}, exit {code}"));
+    }
+    let marker = "\n[bounded diagnostic tail]\n";
+    let mut prefix = diagnostic_text(&header, MAX_DIAGNOSTIC_BYTES - marker.len() - 1);
+    prefix.push_str(marker);
+    let clean = diagnostic_text(summary, summary.len());
+    let mut begin = clean
+        .len()
+        .saturating_sub(MAX_DIAGNOSTIC_BYTES - prefix.len());
+    while !clean.is_char_boundary(begin) {
+        begin += 1;
+    }
+    prefix.push_str(&clean[begin..]);
+    prefix
+}
 
 pub const REQUEST_KEYS: [&str; 12] = [
     "action_id",
@@ -63,7 +139,7 @@ fn is_gate_contract(value: &str) -> bool {
     let Some((version, scope)) = rest.split_once(':') else {
         return false;
     };
-    if !matches!(version, "1" | "2" | "3") {
+    if !matches!(version, "1" | "2" | "3" | "4") {
         return false;
     }
     if matches!(scope, "main" | "detached") {
@@ -87,9 +163,9 @@ fn is_gate_contract(value: &str) -> bool {
     if !last.is_ascii_lowercase() && !last.is_ascii_digit() {
         return false;
     }
-    bytes[1..bytes.len() - 1]
-        .iter()
-        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-'))
+    bytes[1..bytes.len() - 1].iter().all(|byte| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+    })
 }
 
 fn canonical_uuid(value: &Value) -> Option<String> {
@@ -107,7 +183,7 @@ pub fn validate_request(job: &Value, request: &Value) -> Result<(), String> {
         return Err("Invalid post-merge request shape".to_string());
     }
     let profile = request["verification_profile"].as_str().unwrap_or_default();
-    if profile != SCOPED_PROFILE && profile != EVENT_PROFILE {
+    if profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(profile) {
         return Err("Unsupported post-merge verification profile".to_string());
     }
     let post_merge_id = job["post_merge_id"].as_str().unwrap_or_default();
@@ -146,7 +222,7 @@ pub fn passed_receipt(request: &Value, receipt: &Value) -> bool {
         return false;
     }
     let profile = request["verification_profile"].as_str().unwrap_or_default();
-    if profile != SCOPED_PROFILE && profile != EVENT_PROFILE {
+    if profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(profile) {
         return false;
     }
     let plan = match (CiGateContractFactory {
@@ -194,9 +270,7 @@ pub fn passed_receipt(request: &Value, receipt: &Value) -> bool {
         .checks
         .iter()
         .enumerate()
-        .map(|(index, command)| {
-            json!({"index": index, "argv": command, "returncode": 0})
-        })
+        .map(|(index, command)| json!({"index": index, "argv": command, "returncode": 0}))
         .collect();
     if receipt["checks"] != Value::Array(expected_checks) {
         return false;
@@ -204,9 +278,8 @@ pub fn passed_receipt(request: &Value, receipt: &Value) -> bool {
     receipt["checks"]
         .as_array()
         .map(|rows| {
-            rows.iter().all(|row| {
-                row["index"].is_i64() && row["returncode"].is_i64()
-            })
+            rows.iter()
+                .all(|row| row["index"].is_i64() && row["returncode"].is_i64())
         })
         .unwrap_or(false)
 }
@@ -218,7 +291,7 @@ pub fn stopped_receipt(request: &Value, receipt: &Value) -> bool {
         return false;
     }
     let profile = request["verification_profile"].as_str().unwrap_or_default();
-    if profile != SCOPED_PROFILE && profile != EVENT_PROFILE {
+    if profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(profile) {
         return false;
     }
     let proof = receipt["cleanup_confirmed"] == Value::Bool(true)
@@ -238,7 +311,13 @@ pub fn stopped_receipt(request: &Value, receipt: &Value) -> bool {
         "branch_scope": "main",
         "correlation_id": request["correlation_id"],
     });
-    let version: i64 = if profile == EVENT_PROFILE { 3 } else { 2 };
+    let version: i64 = if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+        4
+    } else if profile == EVENT_PROFILE {
+        3
+    } else {
+        2
+    };
     proof
         && receipt["version"].as_i64() == Some(version)
         && expected
@@ -309,7 +388,12 @@ impl PostMergeWorker {
         }
         let worker_id = format!(
             "{}-post-merge",
-            self.config.worker.worker_id.chars().take(49).collect::<String>()
+            self.config
+                .worker
+                .worker_id
+                .chars()
+                .take(49)
+                .collect::<String>()
         );
         let job = self.store.post_merge_claim(&worker_id)?;
         match job {
@@ -321,9 +405,18 @@ impl PostMergeWorker {
         }
     }
 
-    fn persist_stage_artifacts(&mut self, job: &Value, request: &Value, receipt: &Value) {
-        // Best-effort: any failure defers persistence to a
-        // later reconciliation (Python logs a warning).
+    fn persist_stage_artifacts(
+        &mut self,
+        job: &Value,
+        request: &Value,
+        receipt: &Value,
+        require_lease: RequireLease,
+    ) {
+        // Best-effort telemetry never grants CI authority. Terminal finish does
+        // not automatically retry missing evidence; retain that distinction.
+        if require_lease().is_err() {
+            return;
+        }
         let Some(context) = self.stage_evidence.as_mut() else {
             return;
         };
@@ -331,47 +424,65 @@ impl PostMergeWorker {
         if action_id.is_empty() || !receipt.is_object() {
             return;
         }
-        let mut full_receipt = receipt.clone();
-        let mut receipt_sha = receipt["check_receipt_sha256"].as_str().map(str::to_string);
-        let mut log_bytes: Option<Vec<u8>> = None;
-        if let Some(root) = &context.results_root {
-            let result_path = root.join(format!("{action_id}.json"));
-            if result_path.is_file() {
-                if let Ok(raw) = std::fs::read(&result_path) {
-                    if let Ok(parsed) = serde_json::from_slice::<Value>(&raw) {
-                        full_receipt = parsed;
-                        receipt_sha = Some(format!("{:x}", Sha256::digest(&raw)));
-                    }
-                }
-            }
-            let log_path = root.join(format!("{action_id}.log"));
-            if log_path.is_file() {
-                log_bytes = std::fs::read(&log_path).ok();
-            }
-        }
-        let receipt_sha = match receipt_sha {
-            Some(digest) if is_hex64(&digest) => digest,
-            _ => format!(
-                "{:x}",
-                Sha256::digest(forge_work::canonical::canonical_json(&full_receipt).as_bytes())
-            ),
+        let Some(root) = &context.results_root else {
+            return;
+        };
+        let evidence = (|| -> Result<_, String> {
+            let raw = read_private(
+                &root.join(format!("{action_id}.json")),
+                2 * 1024 * 1024,
+                Some(0),
+            )?;
+            let log = read_private(
+                &root.join(format!("{action_id}.log")),
+                64 * 1024 * 1024,
+                Some(0),
+            )?;
+            let (full, receipt_sha) = validate_main_evidence(&raw, &log, request, receipt)?;
+            Ok((full, log, receipt_sha))
+        })();
+        let Ok((full_receipt, log_bytes, receipt_sha)) = evidence else {
+            eprintln!("Main stage evidence unavailable for action {action_id}");
+            return;
         };
         let params = StageEvidenceParams {
-            project_alias: request["project_alias"].as_str().unwrap_or_default().to_string(),
+            project_alias: request["project_alias"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             action_id: action_id.to_string(),
-            correlation_id: request["correlation_id"].as_str().unwrap_or_default().to_string(),
+            correlation_id: request["correlation_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             job_name: context.job_name.clone(),
-            commit_sha: request["candidate_commit"].as_str().unwrap_or_default().to_string(),
+            commit_sha: request["candidate_commit"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             branch_scope: "main".to_string(),
             pipeline_scope: "main".to_string(),
             receipt_sha256: receipt_sha,
-            task_id: job.get("task_id").and_then(|value| value.as_str()).map(str::to_string),
+            task_id: job
+                .get("task_id")
+                .and_then(|value| value.as_str())
+                .map(str::to_string),
             build_number: receipt["build_number"].as_i64(),
             branch_name: Some("main".to_string()),
         };
-        let entries = extract_stage_evidence_from_receipt(&full_receipt, log_bytes.as_deref(), &params);
+        let entries = extract_stage_evidence_from_receipt(&full_receipt, Some(&log_bytes), &params);
         for (evidence, chunks) in entries {
-            let _ = context.port.record_stage_evidence(&evidence, &chunks);
+            if require_lease().is_err() {
+                return;
+            }
+            if context
+                .port
+                .record_stage_evidence(&evidence, &chunks)
+                .is_err()
+            {
+                eprintln!("Main stage evidence persistence unavailable for action {action_id}");
+                return;
+            }
         }
     }
 
@@ -415,19 +526,25 @@ impl PostMergeWorker {
         let heartbeat = std::thread::spawn(move || {
             // Python waits 10s before the first renewal.
             let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(10) && !heartbeat_done.load(Ordering::SeqCst) {
+            while start.elapsed() < Duration::from_secs(10)
+                && !heartbeat_done.load(Ordering::SeqCst)
+            {
                 std::thread::sleep(Duration::from_millis(100));
             }
             while !heartbeat_done.load(Ordering::SeqCst) {
                 let renewed = !heartbeat_stop.load(Ordering::SeqCst)
                     && !heartbeat_lost.load(Ordering::SeqCst)
-                    && heartbeat_store.post_merge_renew(&heartbeat_job).unwrap_or(false);
+                    && heartbeat_store
+                        .post_merge_renew(&heartbeat_job)
+                        .unwrap_or(false);
                 if !renewed {
                     heartbeat_lost.store(true, Ordering::SeqCst);
                     return;
                 }
                 let start = Instant::now();
-                while start.elapsed() < Duration::from_secs(10) && !heartbeat_done.load(Ordering::SeqCst) {
+                while start.elapsed() < Duration::from_secs(10)
+                    && !heartbeat_done.load(Ordering::SeqCst)
+                {
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
@@ -448,7 +565,11 @@ impl PostMergeWorker {
         require_start_lease: &(dyn Fn() -> Result<(), PublicationError> + Send + Sync),
         lost: &Arc<AtomicBool>,
     ) -> Result<(), ProviderError> {
-        let mut request: Option<Value> = if job.get("request").map(|value| value.is_null()).unwrap_or(true) {
+        let mut request: Option<Value> = if job
+            .get("request")
+            .map(|value| value.is_null())
+            .unwrap_or(true)
+        {
             None
         } else {
             Some(job["request"].clone())
@@ -475,22 +596,32 @@ impl PostMergeWorker {
         };
         let outcome = (|| -> Result<(), ProviderError> {
             if job.get("owner_id") != Some(&Value::String(self.config.worker.owner.clone()))
-                || !self.config.repositories.contains_key(job["project_alias"].as_str().unwrap_or_default())
-                || ["merge_commit", "merge_tree"].iter().any(|key| {
-                    !is_hex40(job[key].as_str().unwrap_or_default())
-                })
+                || !self
+                    .config
+                    .repositories
+                    .contains_key(job["project_alias"].as_str().unwrap_or_default())
+                || ["merge_commit", "merge_tree"]
+                    .iter()
+                    .any(|key| !is_hex40(job[key].as_str().unwrap_or_default()))
             {
                 lost.store(true, Ordering::SeqCst);
                 return Err(ProviderError::Other(
                     "Post-merge owner/project/source mismatch".to_string(),
                 ));
             }
-            let valid_ids = ["post_merge_id", "workflow_id", "correlation_id", "lease_token"]
-                .iter()
-                .all(|key| canonical_uuid(&job[key]).is_some());
+            let valid_ids = [
+                "post_merge_id",
+                "workflow_id",
+                "correlation_id",
+                "lease_token",
+            ]
+            .iter()
+            .all(|key| canonical_uuid(&job[key]).is_some());
             if !valid_ids {
                 lost.store(true, Ordering::SeqCst);
-                return Err(ProviderError::Other("Invalid post-merge identity".to_string()));
+                return Err(ProviderError::Other(
+                    "Invalid post-merge identity".to_string(),
+                ));
             }
             require_lease().map_err(ProviderError::Publication)?;
             if let Some(request_value) = &request {
@@ -511,10 +642,37 @@ impl PostMergeWorker {
             }
             if request.is_none() {
                 require_start_lease().map_err(ProviderError::Publication)?;
-                let prepared = self.provider.prepare(job, require_start_lease)?;
+                let prepared = match self.provider.prepare(job, require_start_lease) {
+                    Err(ProviderError::SourceArtifacts(rejected)) => {
+                        if rejected.candidate_commit
+                            != job["merge_commit"].as_str().unwrap_or_default()
+                            || rejected.candidate_tree
+                                != job["merge_tree"].as_str().unwrap_or_default()
+                            || rejected.prepared_tree
+                                != job["merge_tree"].as_str().unwrap_or_default()
+                        {
+                            return Err(ProviderError::Other(
+                                "Source rejection does not match main preparation".into(),
+                            ));
+                        }
+                        let mut receipt = rejected.result()["receipt"].clone();
+                        receipt["process_started"] = json!(false);
+                        if serde_json::to_vec(&receipt).map_or(usize::MAX, |raw| raw.len()) > 65536
+                        {
+                            return Err(ProviderError::Other(
+                                "Oversized main source rejection receipt".into(),
+                            ));
+                        }
+                        finish("failed", &receipt, "Main source preparation rejected private or generated artifacts; the original failed main verification is retained. Publish a corrected source successor.", require_lease)?;
+                        return Ok(());
+                    }
+                    result => result?,
+                };
                 if prepared["status"].as_str() == Some("superseded") {
                     let observed = prepared["observed_main"].as_str().unwrap_or_default();
-                    if !is_hex40(observed) || observed == job["merge_commit"].as_str().unwrap_or_default() {
+                    if !is_hex40(observed)
+                        || observed == job["merge_commit"].as_str().unwrap_or_default()
+                    {
                         return Err(ProviderError::Other(
                             "Invalid superseded main observation".to_string(),
                         ));
@@ -547,12 +705,13 @@ impl PostMergeWorker {
                 self.provider.cancel(job, &request_value, require_lease)?
             } else {
                 require_start_lease().map_err(ProviderError::Publication)?;
-                self.provider.verify(job, &request_value, require_start_lease)?
+                self.provider
+                    .verify(job, &request_value, require_start_lease)?
             };
-            if !outcome.is_object()
-                || !outcome["receipt"].is_object()
-            {
-                return Err(ProviderError::Other("Invalid post-merge observation".to_string()));
+            if !outcome.is_object() || !outcome["receipt"].is_object() {
+                return Err(ProviderError::Other(
+                    "Invalid post-merge observation".to_string(),
+                ));
             }
             let mut receipt = outcome["receipt"].clone();
             let status = outcome["status"].as_str().unwrap_or_default().to_string();
@@ -561,27 +720,43 @@ impl PostMergeWorker {
                 .cloned()
                 .unwrap_or_else(|| json!("Main verification observation saved."));
             if !summary.is_string() {
-                return Err(ProviderError::Other("Invalid post-merge summary".to_string()));
+                return Err(ProviderError::Other(
+                    "Invalid post-merge summary".to_string(),
+                ));
             }
             let summary = summary.as_str().unwrap_or_default().to_string();
             // Bound stored telemetry; a transport never grants
             // arbitrary DB payloads.
-            if serde_json::to_string(&receipt).map(|text| text.len()).unwrap_or(usize::MAX) > 65536 {
-                return Err(ProviderError::Other("Oversized post-merge receipt".to_string()));
+            if serde_json::to_string(&receipt)
+                .map(|text| text.len())
+                .unwrap_or(usize::MAX)
+                > 65536
+            {
+                return Err(ProviderError::Other(
+                    "Oversized post-merge receipt".to_string(),
+                ));
             }
             if status == "passed" && !cancelling && passed_receipt(&request_value, &receipt) {
-                self.persist_stage_artifacts(job, &request_value, &receipt);
+                self.persist_stage_artifacts(job, &request_value, &receipt, require_lease);
                 finish("passed", &receipt, &summary, require_lease)?;
             } else if matches!(status.as_str(), "failed" | "cancelled")
                 && stopped_receipt(&request_value, &receipt)
             {
-                self.persist_stage_artifacts(job, &request_value, &receipt);
+                self.persist_stage_artifacts(job, &request_value, &receipt, require_lease);
                 let summary = previous["failure_summary"]
                     .as_str()
                     .unwrap_or(&summary)
                     .to_string();
-                finish("failed", &receipt, &summary, require_lease)?;
-            } else if matches!(status.as_str(), "pending" | "failed" | "cancelled" | "passed") {
+                finish(
+                    "failed",
+                    &receipt,
+                    &failed_check_diagnostic(&request_value, &receipt, &summary),
+                    require_lease,
+                )?;
+            } else if matches!(
+                status.as_str(),
+                "pending" | "failed" | "cancelled" | "passed"
+            ) {
                 if cancelling || status != "pending" {
                     if let Some(object) = receipt.as_object_mut() {
                         object.insert("cancellation_required".to_string(), Value::Bool(true));
@@ -654,7 +829,8 @@ mod tests {
     fn gate_contract_shapes() {
         assert!(is_gate_contract("forge-sdlc-jenkins-v2:main"));
         assert!(is_gate_contract("forge-sdlc-jenkins-v3:branch/feat-1.x"));
-        assert!(!is_gate_contract("forge-sdlc-jenkins-v4:main"));
+        assert!(is_gate_contract("forge-sdlc-jenkins-v4:main"));
+        assert!(!is_gate_contract("forge-sdlc-jenkins-v5:main"));
         assert!(!is_gate_contract("forge-sdlc-jenkins-v2:branch/-bad"));
         assert!(!is_gate_contract("forge-sdlc-jenkins-v2:branch/"));
     }
@@ -693,3 +869,7 @@ mod tests {
         assert!(validate_request(&job, &changed).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "post_merge_runtime_tests.rs"]
+mod runtime_tests;

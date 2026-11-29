@@ -9,6 +9,7 @@
 //! lands here in F4f. The external recovery CLI that drives
 //! it is S7 host composition.
 
+use crate::workflow_transition::WorkflowTransition;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -16,13 +17,13 @@ use crate::execution_policy::sha256_canonical;
 use crate::peer_review::{parse_review_target, parse_review_verdict};
 use crate::pinned_recipe::PinnedRecipe;
 use crate::retry_events::is_id;
+use crate::work_error::WorkError;
+use crate::work_requests::ResumeRequest;
 use crate::workflow::{
     actor_json, coordinator_actor, denied, int_of, operator_actor, prepare_title, present,
     ready_for_recipe, text, truncate_chars, uuid_of, WorkflowStore, NATIVE_POLICY_DIGESTS,
 };
 use crate::workflow_tx::WorkflowTx;
-use crate::work_error::WorkError;
-use crate::work_requests::ResumeRequest;
 
 pub const CONTINUATION_POLICY: &str = "forge-policy-incident-continuation-v1";
 pub const CONTINUATION_PREFIX: &str = "policy-continuation:";
@@ -46,13 +47,11 @@ pub fn task_binding(task: &Value) -> Value {
 
 pub fn is_retained_source(task: &Value, bindings: &[Value]) -> bool {
     let binding = task_binding(task);
-    bindings.iter().any(|candidate| *candidate == binding)
+    bindings.contains(&binding)
 }
 
 fn note_valid(note: &str) -> bool {
-    !note.trim().is_empty()
-        && note.len() <= 1024
-        && !note.chars().any(|c| (c as u32) < 32)
+    !note.trim().is_empty() && note.len() <= 1024 && !note.chars().any(|c| (c as u32) < 32)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,12 +243,7 @@ impl BoundPlanDirectionAuthority {
 /// the application role intentionally cannot enumerate them,
 /// so composition supplies a separately-credentialed reader.
 pub trait RetryEvidencePort {
-    fn read(
-        &self,
-        owner: &str,
-        project: &str,
-        workflow_id: Uuid,
-    ) -> Result<Vec<Value>, WorkError>;
+    fn read(&self, owner: &str, project: &str, workflow_id: Uuid) -> Result<Vec<Value>, WorkError>;
 }
 
 fn rejected(status: u16, code: &str) -> WorkError {
@@ -292,7 +286,7 @@ fn evidence_exhausted(events: &[Value]) -> bool {
 /// supplies the ready workflow store per call and the
 /// historical retry-evidence reader at construction. The
 /// profile -> configured-branch map comes from the worker
-/// configuration (Python reads flow.config.profiles[alias]
+/// configuration (Python reads `flow.config.profiles[alias]`
 /// .branch); it is injected because the coordinator config's
 /// catalog profiles carry no branch.
 pub struct WorkflowContinuation {
@@ -824,7 +818,7 @@ impl WorkflowContinuation {
                 revision: int_of(&task, "revision"),
             };
             authority.validate(&task, "native_startup")?;
-            let receipt = flow.decisions().resume(&ResumeRequest {
+            let receipt = tx.transition(WorkflowTransition::ResumeUnstarted{request:&ResumeRequest {
                 project_alias: command.project_alias.clone(),
                 task_id: command.task_id,
                 expected_revision: command.expected_revision,
@@ -835,7 +829,7 @@ impl WorkflowContinuation {
                 allowed_modes: vec!["plan".to_string()],
                 recipe_digest: author_recipe.digest.clone(),
                 actor: operator_actor(&flow.config().owner),
-            })?;
+            },recipe: &author_recipe, authority:&authority})?;
             tx.insert_action(&json!({
                 "workflow_id": workflow_id.to_string(),
                 "owner_id": flow.config().owner,
@@ -1174,19 +1168,20 @@ impl WorkflowContinuation {
                     .map(|review| uuid_of(review, "review_id")),
             };
             authority.validate(&task, "plan_direction")?;
-            let receipt = flow.decisions().resume(&ResumeRequest {
+            let reconciliation_receipt_id = uuid_of(&receipt, "receipt_id");
+            let receipt = tx.transition(WorkflowTransition::ResumePlanDirection{request:&ResumeRequest {
                 project_alias: command.project_alias.clone(),
                 task_id: command.task_id,
                 expected_revision: command.expected_revision,
                 idempotency_key: format!("plan-direction-{}", command.idempotency_key),
                 agent_profile: text(&snapshot, "author_profile").to_string(),
-                reconciliation_receipt_id: uuid_of(&receipt, "receipt_id"),
+                reconciliation_receipt_id,
                 note: "Implement the saved independently approved Plan. The earlier startup recovery note applied only before Plan approval and is historical now. Preserve scope and report actual changes; normal independent checks and review remain required."
                     .to_string(),
                 allowed_modes: vec!["implement".to_string()],
                 recipe_digest: author_recipe.digest.clone(),
                 actor: operator_actor(&flow.config().owner),
-            })?;
+            },recipe: &author_recipe, authority:&authority})?;
             let mut audit = receipt.clone();
             audit["plan_decision_id"] = json!(uuid_of(&plan, "decision_id").to_string());
             audit["source_attempt_id"] = json!(command.attempt_id.to_string());
@@ -1195,7 +1190,7 @@ impl WorkflowContinuation {
                 None => Value::Null,
             };
             audit["reconciliation_receipt_id"] =
-                json!(uuid_of(&receipt, "receipt_id").to_string());
+                json!(reconciliation_receipt_id.to_string());
             audit["retry_event_id"] = json!(uuid_of(&episode, "event_id").to_string());
             audit["retry_charge"] = charged;
             audit["retained_plan_revisions"] = workflow["plan_revisions"].clone();
@@ -1244,7 +1239,7 @@ mod tests {
         let binding = task_binding(&task);
         assert_eq!(binding["revision"], json!("3"));
         assert_eq!(binding["latest_attempt_id"], Value::Null);
-        assert!(is_retained_source(&task, &[binding.clone()]));
+        assert!(is_retained_source(&task, std::slice::from_ref(&binding)));
         assert!(!is_retained_source(&task, &[]));
     }
 
@@ -1306,17 +1301,22 @@ mod tests {
         );
         assert!(!wrong_branch.branch_qualified("codex-author"));
 
-        assert!(!evidence_exhausted(&[json!({"status": "resolved", "used": 1, "attempt_limit": 20})]));
-        assert!(evidence_exhausted(&[json!({"status": "open", "used": 0, "attempt_limit": 20})]));
-        assert!(evidence_exhausted(&[json!({"status": "resolved", "used": 20, "attempt_limit": 20})]));
+        assert!(!evidence_exhausted(&[
+            json!({"status": "resolved", "used": 1, "attempt_limit": 20})
+        ]));
+        assert!(evidence_exhausted(&[
+            json!({"status": "open", "used": 0, "attempt_limit": 20})
+        ]));
+        assert!(evidence_exhausted(&[
+            json!({"status": "resolved", "used": 20, "attempt_limit": 20})
+        ]));
     }
 
     #[test]
     fn direction_dto_validation() {
         let id = Uuid::nil();
         assert!(
-            ApprovedPlanDirectionResume::new("homelab", id, id, 1, id, id, &"b".repeat(40))
-                .is_ok()
+            ApprovedPlanDirectionResume::new("homelab", id, id, 1, id, id, &"b".repeat(40)).is_ok()
         );
         assert!(
             ApprovedPlanDirectionResume::new("homelab", id, id, 1, id, id, &"b".repeat(39))
@@ -1328,18 +1328,13 @@ mod tests {
     fn dto_validation() {
         let id = Uuid::nil();
         assert!(
-            PolicyIncidentContinuation::new("homelab", id, &"a".repeat(64), id, "note")
-                .is_ok()
+            PolicyIncidentContinuation::new("homelab", id, &"a".repeat(64), id, "note").is_ok()
         );
         assert!(
             PolicyIncidentContinuation::new("homelab", id, &"a".repeat(64), id, "bad\nnote")
                 .is_err()
         );
-        assert!(
-            UnstartedPlanResume::new("homelab", id, id, 1, id, id, &"b".repeat(40)).is_ok()
-        );
-        assert!(
-            UnstartedPlanResume::new("homelab", id, id, 0, id, id, &"b".repeat(40)).is_err()
-        );
+        assert!(UnstartedPlanResume::new("homelab", id, id, 1, id, id, &"b".repeat(40)).is_ok());
+        assert!(UnstartedPlanResume::new("homelab", id, id, 0, id, id, &"b".repeat(40)).is_err());
     }
 }

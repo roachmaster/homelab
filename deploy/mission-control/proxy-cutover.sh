@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # forge-pg-proxy cutover (rollout step 4): make the proxy the only writer.
 #
-# Preparation (migration 52) is installed by an ordinary upgrade;
-# cutover (migration 53) is NOT. This script is the only entry point
+# Preparation (migration 54) is installed by an ordinary upgrade;
+# cutover (migration 55) is NOT. This script is the only entry point
 # for cutover, and it refuses to proceed unless every gate passes:
-#   1. Migration 52 applied, migration 53 not yet applied.
+#   1. Migration 54 applied, migration 55 not yet applied.
 #   2. Caller migration complete (rollout steps 2-3): every inventoried
 #      caller is pointed at the proxy and verified in staging. The
 #      script proves the enforceable part before cutover
@@ -112,25 +112,10 @@ reconcile_expired_leases() {
         printf 'warning: cannot read the coordinator token; expired leases will lapse on their own\n'
         return 0
     }
-    result="$(/usr/bin/python3 - "$token" <<'PY' 2>/dev/null
-import http.client
-import json
-import sys
-
-connection = http.client.HTTPConnection("127.0.0.1", 18087, timeout=15)
-connection.request("POST", "/v1/operation",
-                   body=json.dumps({
-                       "operation": "fn.forge_external_agent_api.reconcile",
-                       "args": {"p_owner": "mission-control"}}),
-                   headers={"Authorization": f"Bearer {sys.argv[1]}",
-                            "Content-Type": "application/json"})
-response = connection.getresponse()
-payload = json.loads(response.read() or b"{}")
-if response.status != 200:
-    raise SystemExit(f"proxy error: {payload.get('error', response.status)}")
-print(payload.get("result", {}).get("count", "?"))
-PY
-)" || {
+    result="$(printf 'Authorization: Bearer %s\n' "$token" |
+        curl -fsS --max-time 15 --header @- --header 'Content-Type: application/json' \
+            --data-binary '{"operation":"fn.forge_external_agent_api.reconcile","args":{"p_owner":"mission-control"}}' \
+            http://127.0.0.1:18087/v1/operation | jq -er '.result.count | numbers')" || {
         printf 'warning: proxy reconcile call failed; expired leases will lapse on their own\n'
         return 0
     }
@@ -140,26 +125,16 @@ PY
 # Caller paths the proxy API cannot serve yet: these methods still
 # execute statements the proxy translator refuses (row locking,
 # savepoints, LISTEN, and multi-statement transaction flows with
-# interleaved Python callbacks), so they run direct today and
-# cutover would strand them. The set is measured exactly by
-# test_forge_pg_proxy.ProxyMigrationGuardTest (an AST scan feeding
-# every literal statement to proxy_statements.translate); the guard
-# fails if a listed method's statements become translatable or an
-# unlisted one regresses, so this list cannot silently go stale.
-# Remove an entry only when the guard shows its statements gone
-# AND tests prove the path operates through the proxy with direct
-# access disabled. usage_store is deliberately absent: every one
-# of its statements translates (the guard proves it), so it is
-# carried by the shared queue_store.connect() selection like the
-# migrated coordinator reads.
+# interleaved callbacks), so they run direct today and cutover would
+# strand them. Remove an entry only when its statements translate
+# through the proxy AND tests prove the path operates with direct
+# access disabled.
 UNMIGRATED_CALLERS=(
-    'WorkStore decide/control endpoints (work_store.py: plan_decide, review_decide, accept, resume, repair, publication_retry, _control_task, handoff_author, _workflow_projection)'
-    'coordinator workflow engine (work_workflow.py: process, validate, _apply_verdict, _escalate, _cancel_workflow, retry_peer_verdict, retry_preparation, retry_native_timeout, defer_source_readiness, _admit_reviewer, _code_review_source, _verify_peer_recovery_source)'
-    'owner control flows (work_owner_control.py: resume, review_decide; work_owner_reverification.py: recover)'
-    'queue_store locked run/workspace paths (queue_store.py: _lock_owned_run, restore_workspace, _workspace_history, _workspace_tab, _workspace_history_marker, _seed_workspace_history, listen)'
-    'jenkins_store delivery paths (jenkins_store.py: claim_next, renew_lease, complete_delivery, fail_delivery, list_deliveries, list_events, listen)'
-    'chat_history_store locked chat paths (chat_history_store.py: lock_chat, open_chat, expire_due, _remove)'
-    'mail_store locked thread paths (mail_store.py: lock_thread, open_thread, archive_manual)'
+    'WorkStore decide/control endpoints (forge-postgres/src/work_decision.rs, work_control.rs)'
+    'coordinator workflow engine (forge-work/src/workflow.rs, forge-postgres/src/workflow_adapter.rs)'
+    'owner control flows (forge-work/src/owner_control.rs, owner_reverification.rs)'
+    'workspace/inference locked paths (forge-postgres/src/workspace_store.rs, inference_runs.rs)'
+    'jenkins_store delivery paths (forge-postgres/src/jenkins_store_adapter.rs)'
 )
 
 unit_config_value() {
@@ -173,18 +148,11 @@ config_selects_proxy() {
     # $1 = config file, $2 = dotted path to the database object
     # (e.g. database or worker.database). Returns 0 when the config
     # selects the proxy transport (database.proxy.url + token_file).
-    /usr/bin/python3 - "$1" "$2" <<'PY' 2>/dev/null
-import json
-import sys
-
-config = json.load(open(sys.argv[1]))
-node = config
-for part in sys.argv[2].split("."):
-    node = node[part]
-proxy = node["proxy"]
-assert isinstance(proxy["url"], str) and proxy["url"]
-assert isinstance(proxy["token_file"], str) and proxy["token_file"]
-PY
+    jq -e --arg selector "$2" '
+        getpath($selector | split(".")) | .proxy |
+        (.url | type == "string" and length > 0) and
+        (.token_file | type == "string" and length > 0)
+    ' "$1" >/dev/null 2>&1
 }
 
 check_caller_routing() {
@@ -194,8 +162,7 @@ check_caller_routing() {
     # 1. The pre-cutover verification sequence: every caller
     # authenticates and runs a safe probe through the proxy, and the
     # proxy OS user is admitted as each caller role via peer auth.
-    /usr/bin/python3 "$directory/agent-runner/proxy_verify.py" \
-        --config-dir /etc/homelab-forge/forge-pg-proxy || ready=false
+    "$directory/agent-runner/verify-proxy.sh" || ready=false
     # 2. The migrated callers' deployed configs select the proxy
     # transport. The config path comes from the installed unit, not
     # a hardcoded filename (the worker config is release-versioned).
@@ -241,11 +208,11 @@ check_caller_routing() {
 check_ready() {
     local ready=true
     if ! migration_applied 54 pg_proxy_preparation; then
-        printf 'NOT READY: preparation migration (50) is not applied.\n'
+        printf 'NOT READY: preparation migration (54) is not applied.\n'
         ready=false
     fi
     if migration_applied 55 pg_proxy_cutover; then
-        printf 'NOT READY: cutover migration (53) is already applied.\n'
+        printf 'NOT READY: cutover migration (55) is already applied.\n'
         ready=false
     fi
     if [[ "$ready" == true ]]; then
@@ -276,9 +243,9 @@ fi
 
 # --- cutover run ----------------------------------------------------------
 migration_applied 54 pg_proxy_preparation ||
-    fail 'Cutover requires the preparation migration (52) first.'
+    fail 'Cutover requires the preparation migration (54) first.'
 migration_applied 55 pg_proxy_cutover &&
-    fail 'Cutover migration (53) is already applied; nothing to do.'
+    fail 'Cutover migration (55) is already applied; nothing to do.'
 
 # Prove caller routing before stopping anything: cutover refuses
 # while any inventoried caller is still direct (see
@@ -321,7 +288,7 @@ printf 'quiescent: no caller sessions, leased assignments, or leased runs\n'
 # run afterwards, so a later re-provision cannot restore them.
 psql_as postgres forge_agent -c 'SET ROLE forge_agent_owner' \
     -f "$directory/sql/apply-cutover.sql"
-printf 'cutover migration (53) applied\n'
+printf 'cutover migration (55) applied\n'
 
 # Rotate the SCRAM credentials so the old ones stop working. The new
 # values are written to root-only files and never printed; the
@@ -332,8 +299,7 @@ install -d -m 0700 "$credential_directory"
 for role in forge_gpu_worker muse_events; do
     temporary="$(mktemp "$credential_directory/.password-XXXXXXXX")"
     trap 'rm -f -- "$temporary"' EXIT
-    /usr/bin/python3 -c 'import secrets; print(secrets.token_urlsafe(32))' \
-        > "$temporary"
+    openssl rand -hex 32 > "$temporary"
     new_password="$(cat -- "$temporary")"
     psql_as postgres postgres -c \
         "ALTER ROLE $role PASSWORD '$new_password'"
@@ -370,28 +336,15 @@ printf 'provisioning verified at the post-cutover stage\n'
 # running before. The proxy readiness check lives in
 # setup-runner.sh (127.0.0.1:18087 /health).
 systemctl restart forge-pg-proxy.service
-/usr/bin/python3 - <<'PY'
-import http.client
-import sys
-import time
-
-for _ in range(40):
-    connection = http.client.HTTPConnection("127.0.0.1", 18087, timeout=1)
-    try:
-        connection.request("GET", "/health")
-        response = connection.getresponse()
-        response.read()
-        if response.status == 200:
-            print("Forge Postgres proxy ready")
-            break
-    except (OSError, http.client.HTTPException):
-        pass
-    finally:
-        connection.close()
-    time.sleep(0.25)
-else:
-    sys.exit("Forge Postgres proxy did not become ready")
-PY
+ready=false
+for ((attempt=0; attempt<40; attempt++)); do
+    if curl -fsS --max-time 1 --output /dev/null http://127.0.0.1:18087/health; then
+        ready=true
+        break
+    fi
+    sleep 0.25
+done
+[[ $ready == true ]] || fail 'Forge PostgreSQL proxy did not become ready.'
 for unit in "${stopped_units[@]}"; do
     systemctl start "$unit"
     printf 'restarted %s\n' "$unit"

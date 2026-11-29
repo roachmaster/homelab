@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use forge_jenkins::config::JenkinsConfig;
 use forge_jenkins::events::{
-    parse_utc_timestamp, validate_build_url, validate_identifier, validate_int_range,
-    validate_job_name, validate_commit_sha, validate_sha256, JenkinsDeliveryRecord,
+    parse_utc_timestamp, validate_build_url, validate_commit_sha, validate_identifier,
+    validate_int_range, validate_job_name, validate_sha256, JenkinsDeliveryRecord,
     JenkinsEventEmit, JenkinsEventKind, JenkinsEventRecord, VALID_DELIVERY_STATUSES,
 };
 use forge_jenkins::store::{
@@ -63,6 +63,16 @@ fn iso_utc(value: &Value) -> Option<String> {
     Some(parse_utc_timestamp(raw).unwrap_or_else(|_| raw.to_string()))
 }
 
+fn pg_int4(value: i64, label: &str) -> Result<i32, JenkinsStoreError> {
+    i32::try_from(value).map_err(|_| JenkinsStoreError::Value(format!("Invalid {label}")))
+}
+
+fn pg_timestamp(value: &str) -> Result<chrono::DateTime<chrono::Utc>, JenkinsStoreError> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|parsed| parsed.with_timezone(&chrono::Utc))
+        .map_err(|_| JenkinsStoreError::Value("Invalid Jenkins timestamp".into()))
+}
+
 pub struct PgJenkinsStore {
     config: JenkinsConfig,
     pg_config: PgConfig,
@@ -105,8 +115,7 @@ impl PgJenkinsStore {
         &self,
         f: impl FnOnce(&mut Tx) -> Result<T, JenkinsStoreError>,
     ) -> Result<T, JenkinsStoreError> {
-        let mut session =
-            PgSession::connect(self.pg_config.clone()).map_err(unavailable)?;
+        let mut session = PgSession::connect(self.pg_config.clone()).map_err(unavailable)?;
         let parked: RefCell<Option<JenkinsStoreError>> = RefCell::new(None);
         let result = session.in_tx(|tx| {
             let park = |error: JenkinsStoreError| {
@@ -159,10 +168,26 @@ impl JenkinsStorePort for PgJenkinsStore {
             &event.job_name,
             event.build_url.as_deref(),
         )?;
+        let build_number = event
+            .build_number
+            .map(|value| pg_int4(value, "build_number"))
+            .transpose()?;
+        let duration_ms = event
+            .duration_ms
+            .map(|value| pg_int4(value, "duration_ms"))
+            .transpose()?;
+        let occurred_at = pg_timestamp(&event.occurred_at)?;
+        let started_at = event.started_at.as_deref().map(pg_timestamp).transpose()?;
+        let action_id = event
+            .action_id
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| JenkinsStoreError::Value("Invalid action_id".into()))?;
         let digest = event.payload_sha256();
-        let subscribers =
-            self.config
-                .subscribed_consumers(&event.project_alias, event.event_kind);
+        let subscribers = self
+            .config
+            .subscribed_consumers(&event.project_alias, event.event_kind);
         let config = &self.config;
         self.transact(|tx| {
             // Capacity is owner-wide. Always take this before the project sequence lock.
@@ -184,9 +209,11 @@ impl JenkinsStorePort for PgJenkinsStore {
                     return Err(JenkinsStoreError::rejected(409, "idempotency_conflict"));
                 }
                 let event_id = stored["event_id"].as_str().unwrap_or_default().to_string();
+                let event_uuid = Uuid::parse_str(&event_id)
+                    .map_err(|_| JenkinsStoreError::Unavailable("stored event_id is not a uuid".into()))?;
                 let counts = db(tx.query_rows(
                     "SELECT count(*) AS count FROM forge_agent.jenkins_event_deliveries WHERE event_id = $1::uuid",
-                    &[&event_id],
+                    &[&event_uuid],
                 ))?;
                 let count: i64 = counts.first().map(|row| row.get("count")).unwrap_or(0);
                 return Ok(json!({
@@ -240,25 +267,25 @@ impl JenkinsStorePort for PgJenkinsStore {
                     &event.job_name,
                     &event.delivery_id,
                     &event.event_kind.value(),
-                    &event.build_number,
+                    &build_number,
                     &event.queue_id,
                     &event.commit_sha,
                     &event.branch,
                     &build_result,
                     &event.stage_name,
                     &stage_status,
-                    &event.duration_ms,
+                    &duration_ms,
                     &event.build_url,
                     &event.summary,
                     &event.correlation_id,
-                    &event.occurred_at,
+                    &occurred_at,
                     &digest,
                     &event.actor,
                     &event.backfilled,
                     &event.reconciled,
                     &event.completion_time_estimated,
-                    &event.started_at,
-                    &event.action_id,
+                    &started_at,
+                    &action_id,
                     &event.branch_scope,
                 ],
             ))?;
@@ -266,19 +293,22 @@ impl JenkinsStorePort for PgJenkinsStore {
                 .first()
                 .ok_or_else(|| JenkinsStoreError::Unavailable("emit insert returned no row".into()))?;
             let event_id: String = inserted.get("event_id");
+            let event_uuid = Uuid::parse_str(&event_id)
+                .map_err(|_| JenkinsStoreError::Unavailable("inserted event_id is not a uuid".into()))?;
             for subscriber in &subscribers {
+                let max_attempts = pg_int4(subscriber.max_attempts, "max_attempts")?;
                 db(tx.execute_count(
                     "INSERT INTO forge_agent.jenkins_event_deliveries (\
                         event_id, owner_id, project_alias, event_sequence, \
                         consumer_name, status, max_attempts) \
                      VALUES ($1::uuid, $2, $3, $4, $5, 'pending', $6)",
                     &[
-                        &event_id,
+                        &event_uuid,
                         &config.owner,
                         &event.project_alias,
                         &next_seq,
                         &subscriber.name,
-                        &subscriber.max_attempts,
+                        &max_attempts,
                     ],
                 ))?;
             }
@@ -310,7 +340,12 @@ impl JenkinsStorePort for PgJenkinsStore {
         if !self.config.allowed_projects.contains(project_alias) {
             return Err(JenkinsStoreError::rejected(403, "denied"));
         }
-        validate_int_range(after_sequence, 0, forge_jenkins::events::MAX_SEQUENCE, "after_sequence")?;
+        validate_int_range(
+            after_sequence,
+            0,
+            forge_jenkins::events::MAX_SEQUENCE,
+            "after_sequence",
+        )?;
         validate_int_range(limit, 1, EVENTS_MAX_LIMIT, "limit")?;
         let mut builder = SqlBuilder::default();
         let p_owner = builder.param(SqlValue::Text(self.config.owner.clone()));
@@ -415,7 +450,12 @@ impl JenkinsStorePort for PgJenkinsStore {
         if !self.config.allowed_projects.contains(project_alias) {
             return Err(JenkinsStoreError::rejected(403, "denied"));
         }
-        validate_int_range(after_sequence, 0, forge_jenkins::events::MAX_SEQUENCE, "after_sequence")?;
+        validate_int_range(
+            after_sequence,
+            0,
+            forge_jenkins::events::MAX_SEQUENCE,
+            "after_sequence",
+        )?;
         if let Some(after_consumer) = after_consumer {
             validate_identifier(after_consumer, "after_consumer")?;
             if after_sequence == 0 {
@@ -475,7 +515,9 @@ impl JenkinsStorePort for PgJenkinsStore {
         } else if after_sequence > 0 {
             (
                 json!(after_sequence),
-                after_consumer.map(|name| json!(name)).unwrap_or(Value::Null),
+                after_consumer
+                    .map(|name| json!(name))
+                    .unwrap_or(Value::Null),
             )
         } else {
             (Value::Null, Value::Null)
@@ -559,7 +601,7 @@ impl JenkinsStorePort for PgJenkinsStore {
                 "UPDATE forge_agent.jenkins_event_deliveries \
                  SET status = 'leased', attempt_count = attempt_count + 1, \
                      worker_id = $1, lease_token = $2, \
-                     lease_expires_at = clock_timestamp() + make_interval(secs => $3), \
+                     lease_expires_at = clock_timestamp() + make_interval(secs => $3::bigint::double precision), \
                      updated_at = clock_timestamp() \
                  WHERE delivery_row_id = $4",
                 &[&worker_id, &token, &effective_lease, &row_id],
@@ -612,12 +654,12 @@ impl JenkinsStorePort for PgJenkinsStore {
         let scope = delivery_scope(&self.config, None, &mut builder)?;
         let sql = format!(
             "UPDATE forge_agent.jenkins_event_deliveries d \
-             SET lease_expires_at = clock_timestamp() + make_interval(secs => {p_lease}), \
+             SET lease_expires_at = clock_timestamp() + make_interval(secs => {p_lease}::bigint::double precision), \
                  updated_at = clock_timestamp() \
              WHERE owner_id = {p_owner} \
-               AND delivery_row_id = {p_row}::uuid \
+               AND delivery_row_id = {p_row}::text::uuid \
                AND status = 'leased' \
-               AND lease_token = {p_token}::uuid \
+               AND lease_token = {p_token}::text::uuid \
                AND lease_expires_at > clock_timestamp() \
                AND EXISTS(SELECT FROM forge_agent.jenkins_events e \
                  WHERE (e.owner_id, e.project_alias, e.event_id, e.sequence) \
@@ -652,9 +694,9 @@ impl JenkinsStorePort for PgJenkinsStore {
                  lease_expires_at = NULL, receipt_digest = {p_receipt}, \
                  consumed_at = clock_timestamp(), updated_at = clock_timestamp() \
              WHERE owner_id = {p_owner} \
-               AND delivery_row_id = {p_row}::uuid \
+               AND delivery_row_id = {p_row}::text::uuid \
                AND status = 'leased' \
-               AND lease_token = {p_token}::uuid \
+               AND lease_token = {p_token}::text::uuid \
                AND lease_expires_at > clock_timestamp() \
                AND EXISTS(SELECT FROM forge_agent.jenkins_events e \
                  WHERE (e.owner_id, e.project_alias, e.event_id, e.sequence) \
@@ -675,11 +717,9 @@ impl JenkinsStorePort for PgJenkinsStore {
         backoff_seconds: Option<i64>,
         max_backoff_seconds: Option<i64>,
     ) -> Result<Option<String>, JenkinsStoreError> {
-        let sanitized =
-            forge_jenkins::events::sanitize_error_message(error_message);
+        let sanitized = forge_jenkins::events::sanitize_error_message(error_message);
         let base_backoff = backoff_seconds.unwrap_or(self.config.backoff_seconds);
-        let cap_backoff =
-            max_backoff_seconds.unwrap_or(self.config.max_backoff_seconds);
+        let cap_backoff = max_backoff_seconds.unwrap_or(self.config.max_backoff_seconds);
         let row_uuid = Uuid::parse_str(delivery_row_id)
             .map_err(|_| JenkinsStoreError::Value("Invalid delivery_row_id".to_string()))?;
         let token_uuid = Uuid::parse_str(lease_token)
@@ -693,9 +733,9 @@ impl JenkinsStorePort for PgJenkinsStore {
             "SELECT attempt_count, max_attempts \
              FROM forge_agent.jenkins_event_deliveries d \
              WHERE owner_id = {p_owner} \
-               AND delivery_row_id = {p_row}::uuid \
+               AND delivery_row_id = {p_row}::text::uuid \
                AND status = 'leased' \
-               AND lease_token = {p_token}::uuid \
+               AND lease_token = {p_token}::text::uuid \
                AND lease_expires_at > clock_timestamp() \
                AND EXISTS(SELECT FROM forge_agent.jenkins_events e \
                  WHERE (e.owner_id, e.project_alias, e.event_id, e.sequence) \
@@ -708,17 +748,17 @@ impl JenkinsStorePort for PgJenkinsStore {
             let Some(row) = rows.first() else {
                 return Ok(None);
             };
-            let attempt_count: i64 = row.get("attempt_count");
-            let max_attempts: i64 = row.get("max_attempts");
+            let attempt_count = i64::from(row.get::<_, i32>("attempt_count"));
+            let max_attempts = i64::from(row.get::<_, i32>("max_attempts"));
             if retryable && attempt_count < max_attempts {
-                let exponent = (attempt_count - 1).max(0).min(40);
-                let delay = ((base_backoff as i128) * (1i128 << exponent))
-                    .min(cap_backoff as i128) as i64;
+                let exponent = (attempt_count - 1).clamp(0, 40);
+                let delay =
+                    ((base_backoff as i128) * (1i128 << exponent)).min(cap_backoff as i128) as i64;
                 db(tx.execute_count(
                     "UPDATE forge_agent.jenkins_event_deliveries \
                      SET status = 'failed', worker_id = NULL, lease_token = NULL, \
                          lease_expires_at = NULL, \
-                         next_attempt_at = clock_timestamp() + make_interval(secs => $1), \
+                         next_attempt_at = clock_timestamp() + make_interval(secs => $1::bigint::double precision), \
                          last_error = $2, updated_at = clock_timestamp() \
                      WHERE delivery_row_id = $3",
                     &[&delay, &sanitized, &row_uuid],
@@ -755,6 +795,15 @@ impl JenkinsStorePort for PgJenkinsStore {
             .map_err(|_| JenkinsStoreError::Value("Invalid event_id".to_string()))?;
         let build_result = event.build_result.map(|result| result.value());
         let stage_status = event.stage_status.map(|status| status.value());
+        let build_number = event
+            .build_number
+            .map(|value| pg_int4(value, "build_number"))
+            .transpose()?;
+        let duration_ms = event
+            .duration_ms
+            .map(|value| pg_int4(value, "duration_ms"))
+            .transpose()?;
+        let occurred_at = pg_timestamp(&event.occurred_at)?;
         let owner = self.config.owner.clone();
         let rows = self.transact(|tx| {
             db(tx.query_rows(
@@ -790,7 +839,7 @@ impl JenkinsStorePort for PgJenkinsStore {
                     &event.jenkins_instance,
                     &event.job_name,
                     &obs_key,
-                    &event.build_number,
+                    &build_number,
                     &event.queue_id,
                     &event_uuid,
                     &event.sequence,
@@ -800,10 +849,10 @@ impl JenkinsStorePort for PgJenkinsStore {
                     &build_result,
                     &event.stage_name,
                     &stage_status,
-                    &event.duration_ms,
+                    &duration_ms,
                     &event.build_url,
                     &event.summary,
-                    &event.occurred_at,
+                    &occurred_at,
                 ],
             ))
         })?;
@@ -832,7 +881,13 @@ impl JenkinsStorePort for PgJenkinsStore {
                 "SELECT to_jsonb(o) AS j FROM forge_agent.jenkins_observations o \
                  WHERE owner_id = $1 AND project_alias = $2 AND jenkins_instance = $3 \
                    AND job_name = $4 AND observation_key = $5",
-                &[&owner, &project_alias, &jenkins_instance, &job_name, &observation_key],
+                &[
+                    &owner,
+                    &project_alias,
+                    &jenkins_instance,
+                    &job_name,
+                    &observation_key,
+                ],
             ))
         })?;
         let Some(row) = rows.first() else {
@@ -893,9 +948,7 @@ impl PgJenkinsListener {
                         let _ = sender.send(());
                     }
                     Poll::Ready(Some(Ok(_))) => continue,
-                    Poll::Ready(Some(Err(_))) | Poll::Ready(None) => {
-                        return Poll::Ready(())
-                    }
+                    Poll::Ready(Some(Err(_))) | Poll::Ready(None) => return Poll::Ready(()),
                     Poll::Pending => return Poll::Pending,
                 }
             })

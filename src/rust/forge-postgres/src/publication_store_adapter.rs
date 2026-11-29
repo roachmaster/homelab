@@ -10,10 +10,10 @@ use forge_work_publication::native_jenkins::NativeCiStorePort;
 use forge_work_publication::publication::PublicationClaimPort;
 use forge_work_publication::publication_clients::{ProviderError, PublicationError};
 
+use crate::client::PgSession;
 use crate::config::PgConfig;
 use crate::error::AdapterError;
 use crate::reconciler::ReconcilerApi;
-use crate::client::PgSession;
 
 pub const REVIEW_ADMISSION_LOCK_SALT: i64 = 731_492_647_451;
 
@@ -69,11 +69,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 impl PgNativeCiStore {
-    fn native_ci_context(
-        &mut self,
-        job: &Value,
-        acquire: bool,
-    ) -> Result<Value, PublicationError> {
+    fn native_ci_context(&mut self, job: &Value, acquire: bool) -> Result<Value, PublicationError> {
         if !job.is_object() {
             return Err(PublicationError::new("Invalid native CI identity"));
         }
@@ -132,15 +128,16 @@ impl PgNativeCiStore {
             && value["active"].is_boolean()
             && ["active", "cancelled", "superseded", "completed", "inactive"].contains(&state)
             && value["active"].as_bool().unwrap_or(false) == (state == "active")
-            && (value["candidate_commit"].is_null()
-                || is_sha1(text(&value, "candidate_commit")));
+            && (value["candidate_commit"].is_null() || is_sha1(text(&value, "candidate_commit")));
         if !valid {
             return Err(PublicationError::new("Invalid native CI context response"));
         }
         coerce_uuid(text(&value, "workflow_id"), "native CI workflow")?;
         coerce_uuid(text(&value, "correlation_id"), "native CI correlation")?;
         if acquire && value["active"].as_bool() != Some(true) {
-            return Err(PublicationError::new("Native CI source is no longer active"));
+            return Err(PublicationError::new(
+                "Native CI source is no longer active",
+            ));
         }
         Ok(value)
     }
@@ -374,7 +371,9 @@ impl PublicationClaimPort for PgPublicationStore {
         let publication = coerce_uuid_provider(job, "publication_id")?;
         let token = coerce_uuid_provider(job, "lease_token")?;
         if !["publishing", "published", "failed"].contains(&status) {
-            return Err(ProviderError::Other("Invalid publication outcome".to_string()));
+            return Err(ProviderError::Other(
+                "Invalid publication outcome".to_string(),
+            ));
         }
         if summary.contains('\0') || summary.len() > 4096 {
             return Err(ProviderError::Other("Invalid attempt summary".to_string()));
@@ -410,6 +409,14 @@ pub struct PgPublicationListener {
 
 impl PgPublicationListener {
     pub fn connect(config: &PgConfig) -> Result<Self, AdapterError> {
+        Self::listen(config, "LISTEN forge_coding_jobs")
+    }
+
+    pub(crate) fn gpu(config: &PgConfig) -> Result<Self, AdapterError> {
+        Self::listen(config, "LISTEN forge_agent_jobs")
+    }
+
+    fn listen(config: &PgConfig, sql: &'static str) -> Result<Self, AdapterError> {
         use std::task::Poll;
         use tokio_postgres::{AsyncMessage, NoTls};
 
@@ -439,7 +446,7 @@ impl PgPublicationListener {
             .await;
         });
         runtime
-            .block_on(client.simple_query("LISTEN forge_coding_jobs"))
+            .block_on(client.simple_query(sql))
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
         Ok(Self {
             _runtime: runtime,
@@ -454,19 +461,17 @@ impl forge_work_publication::publication::PublicationListenerPort for PgPublicat
     fn wait(&mut self, seconds: f64) -> bool {
         use std::time::{Duration, Instant};
         let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return false;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        match self.receiver.recv_timeout(remaining) {
+            Ok(()) => {
+                while self.receiver.try_recv().is_ok() {}
+                true
             }
-            match self.receiver.recv_timeout(remaining) {
-                Ok(()) => {
-                    while self.receiver.try_recv().is_ok() {}
-                    return true;
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return false,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
-            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => false,
         }
     }
 }
@@ -485,28 +490,34 @@ impl PgPublicationStore {
 pub struct RetryingPublicationListener {
     config: PgConfig,
     inner: Option<PgPublicationListener>,
+    connect: fn(&PgConfig) -> Result<PgPublicationListener, AdapterError>,
 }
 
 impl RetryingPublicationListener {
+    pub(crate) fn for_gpu(config: PgConfig) -> Self {
+        Self {
+            config,
+            inner: None,
+            connect: PgPublicationListener::gpu,
+        }
+    }
+
     pub fn new(config: PgConfig) -> RetryingPublicationListener {
         RetryingPublicationListener {
             config,
             inner: None,
+            connect: PgPublicationListener::connect,
         }
     }
 }
 
-impl forge_work_publication::publication::PublicationListenerPort
-    for RetryingPublicationListener
-{
+impl forge_work_publication::publication::PublicationListenerPort for RetryingPublicationListener {
     fn wait(&mut self, seconds: f64) -> bool {
         if self.inner.is_none() {
-            match PgPublicationListener::connect(&self.config) {
+            match (self.connect)(&self.config) {
                 Ok(listener) => self.inner = Some(listener),
                 Err(_) => {
-                    std::thread::sleep(std::time::Duration::from_secs_f64(
-                        seconds.max(0.0),
-                    ));
+                    std::thread::sleep(std::time::Duration::from_secs_f64(seconds.max(0.0)));
                     return false;
                 }
             }

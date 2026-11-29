@@ -15,6 +15,7 @@ fn ready() -> Agents {
             projects: vec![WorkProject {
                 delivery: None,
                 external_workflow: None,
+                workflow_options: Vec::new(),
                 alias: "workspace".into(),
                 label: "Workspace".into(),
                 base_revision: Some("a".repeat(40)),
@@ -964,6 +965,7 @@ fn closing_a_restored_draft_before_catalog_arrives_restarts_catalog_admission() 
     agents.request(
         WorkRequest::WorkCatalog {
             request_id: "initial".into(),
+            workflow_options_version: Some(1),
         },
         &mut vec![],
     );

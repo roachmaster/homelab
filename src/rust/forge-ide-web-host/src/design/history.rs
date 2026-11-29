@@ -344,11 +344,11 @@ pub(super) const BODY: &[Node] = &[
         ),
         element!(P;
             text("Source evidence: "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/chat_history_api.py"]; text("request DTOs and routing")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/sql/migrations/0003_ide_chat_history.sql"]; text("chat history schema")),
             text(" · "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/chat_history_store.py"]; text("ChatHistoryDao")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/sql/migrations/0004_ide_chat_default_expiration.sql"]; text("default expiration policy")),
             text(" · "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/runner.py"]; text("expiry scheduler")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-host/src/bin/forge-runner.rs"]; text("Rust runner host")),
         ),
     ),
 ];

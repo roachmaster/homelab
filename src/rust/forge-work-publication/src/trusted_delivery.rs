@@ -10,7 +10,7 @@
 //! trusted_delivery_provider.rs.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, PathBuf};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -21,7 +21,6 @@ use forge_work::external_step::validate_gate_reference;
 use crate::ci_contract::{
     legacy_checks, CiGateContract, CiGateContractFactory, LEGACY_PROFILE, SCOPED_PROFILE,
 };
-use crate::ci_phases::EVENT_PROFILE;
 use crate::durable_files::{effective_uid, home_dir, read_private};
 use crate::jenkins_observer::JenkinsObserverError;
 use crate::publication_clients::{CommandExecutor, PublicationError};
@@ -131,9 +130,7 @@ impl SourceArtifactRejected {
                     && path.len() <= 1024
                     && !path.starts_with('/')
                     && !path.chars().any(|ch| (ch as u32) < 32)
-                    && !path
-                        .split('/')
-                        .any(|part| matches!(part, "" | "." | ".."))
+                    && !path.split('/').any(|part| matches!(part, "" | "." | ".."))
                     && ARTIFACT_REJECTION_CODES.contains(&code.as_str())
             });
         if !valid {
@@ -231,7 +228,7 @@ pub fn digest(value: &str) -> DeliveryResult<String> {
 }
 
 /// The Jenkins gate is a named contract
-/// '<profile>:<branch_scope>'; a legacy 64-hex manifest
+/// `<profile>:<branch_scope>`; a legacy 64-hex manifest
 /// digest is still accepted.
 pub fn gate_ref(value: &str) -> DeliveryResult<String> {
     validate_gate_reference(&json!(value))
@@ -300,9 +297,9 @@ fn is_branch_name(value: &str) -> bool {
     !bytes.is_empty()
         && bytes.len() <= 128
         && (bytes[0].is_ascii_alphanumeric())
-        && bytes[1..].iter().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'/' | b'-')
-        })
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'/' | b'-'))
 }
 
 pub fn validate_branch_name(value: &str) -> DeliveryResult<String> {
@@ -462,21 +459,21 @@ pub fn jenkins_gate_manifest(
         .filter(|(path, _)| protected_delivery_gate_for(path, &contract))
         .map(|(path, value)| (path.clone(), value.clone()))
         .collect();
-    let protected_value = Value::Object(
-        protected
-            .into_iter()
-            .map(|(key, value)| (key, value))
-            .collect::<Map<_, _>>(),
-    );
+    let protected_value = Value::Object(protected.into_iter().collect::<Map<_, _>>());
     let source_digest = format!("{:x}", Sha256::digest(canonical_bytes(&protected_value)));
     let helper_digest = format!(
         "{:x}",
-        Sha256::digest(read_private(&config.verifier, 1024 * 1024, Some(0))?)
+        Sha256::digest(read_private(
+            &config.verifier,
+            verifier_maximum(&config.verification_profile),
+            Some(0)
+        )?)
     );
     let plan = contract
         .plan(branch_scope.unwrap_or("detached"))
         .map_err(DeliveryError::value)?;
-    let scoped = contract.profile == SCOPED_PROFILE || contract.profile == EVENT_PROFILE;
+    let scoped =
+        contract.profile == SCOPED_PROFILE || crate::ci_phases::is_event_profile(&contract.profile);
     let mut policy = json!({
         "version": plan.result_version(),
         "provider": "jenkins",
@@ -491,7 +488,7 @@ pub fn jenkins_gate_manifest(
         };
         policy["branch_scope"] = json!(scope);
     }
-    if contract.profile == EVENT_PROFILE {
+    if crate::ci_phases::is_event_profile(&contract.profile) {
         let phases: Vec<Value> = plan
             .phases
             .iter()
@@ -540,6 +537,9 @@ pub struct DeliveryConfig {
     pub jenkins_binary_sha256: String,
     pub jenkins_config: PathBuf,
     pub verifier: PathBuf,
+    pub policy_path: Option<PathBuf>,
+    pub policy_sha256: Option<String>,
+    pub verifier_sha256: Option<String>,
     pub jenkins_job: String,
     pub verification_profile: String,
     /// The Jenkins instance alias this delivery client
@@ -584,7 +584,14 @@ impl DeliveryConfig {
             "jenkins_config",
             "verifier",
         ];
-        let optional = ["jenkins_job", "verification_profile", "jenkins_instance"];
+        let optional = [
+            "jenkins_job",
+            "verification_profile",
+            "jenkins_instance",
+            "policy_path",
+            "policy_sha256",
+            "verifier_sha256",
+        ];
         if !required.iter().all(|key| object.contains_key(*key))
             || !object
                 .keys()
@@ -616,7 +623,9 @@ impl DeliveryConfig {
         {
             return Err(invalid("Invalid delivery database scope"));
         }
-        let projects_raw = raw["projects"].as_object().ok_or_else(|| invalid("Invalid delivery projects"))?;
+        let projects_raw = raw["projects"]
+            .as_object()
+            .ok_or_else(|| invalid("Invalid delivery projects"))?;
         if projects_raw.is_empty() || projects_raw.len() > 64 {
             return Err(invalid("Invalid delivery projects"));
         }
@@ -661,7 +670,9 @@ impl DeliveryConfig {
                 .ok_or_else(|| invalid("Delivery paths must be explicit absolute paths"))
         };
         digest(raw["jenkins_binary_sha256"].as_str().unwrap_or_default())?;
-        let job = raw["jenkins_job"].as_str().unwrap_or("forge-exact-candidate");
+        let job = raw["jenkins_job"]
+            .as_str()
+            .unwrap_or("forge-exact-candidate");
         if job != "forge-exact-candidate" && job != "forge-native-candidate" {
             return Err(invalid("Invalid fixed Jenkins job"));
         }
@@ -676,10 +687,36 @@ impl DeliveryConfig {
             }
         };
         let profile = CiGateContractFactory::new(
-            raw["verification_profile"].as_str().unwrap_or(LEGACY_PROFILE),
+            raw["verification_profile"]
+                .as_str()
+                .unwrap_or(LEGACY_PROFILE),
         )
         .map(|factory| factory.create().profile)
         .map_err(DeliveryError::value)?;
+        let native = profile == forge_jenkins::native_policy::NATIVE_PROFILE;
+        let binding_keys = ["policy_path", "policy_sha256", "verifier_sha256"];
+        if native != binding_keys.iter().all(|k| raw.get(*k).is_some())
+            || (!native && binding_keys.iter().any(|k| raw.get(*k).is_some()))
+        {
+            return Err(invalid(
+                "Native verifier requires an explicit policy and binary binding",
+            ));
+        }
+        let policy_path = if native {
+            Some(path_field("policy_path")?)
+        } else {
+            None
+        };
+        let policy_sha256 = if native {
+            Some(digest(raw["policy_sha256"].as_str().unwrap_or_default())?)
+        } else {
+            None
+        };
+        let verifier_sha256 = if native {
+            Some(digest(raw["verifier_sha256"].as_str().unwrap_or_default())?)
+        } else {
+            None
+        };
         Ok(DeliveryConfig {
             owner: owner.to_string(),
             worker_id: worker_id.to_string(),
@@ -696,6 +733,9 @@ impl DeliveryConfig {
                 .to_string(),
             jenkins_config: path_field("jenkins_config")?,
             verifier: path_field("verifier")?,
+            policy_path,
+            policy_sha256,
+            verifier_sha256,
             jenkins_job: job.to_string(),
             verification_profile: profile,
             jenkins_instance: instance,
@@ -765,7 +805,12 @@ impl ForgeJenkinsPort {
         }
     }
 
-    pub fn call(&mut self, action: &str, arguments: &[String], structured: bool) -> DeliveryResult<Value> {
+    pub fn call(
+        &mut self,
+        action: &str,
+        arguments: &[String],
+        structured: bool,
+    ) -> DeliveryResult<Value> {
         let binary = &self.config.jenkins_binary;
         let pinned = format!(
             "{:x}",
@@ -786,16 +831,13 @@ impl ForgeJenkinsPort {
             format!("jenkins.{action}"),
         ];
         argv.extend(arguments.iter().cloned());
-        let output = self
-            .execute
-            .execute(&argv, &env, None, None, 20.0)?;
+        let output = self.execute.execute(&argv, &env, None, None, 20.0)?;
         if output.len() > 1024 * 1024 {
             return value_error("Oversized Jenkins observation");
         }
         if structured {
-            return serde_json::from_slice(&output).map_err(|_| {
-                DeliveryError::value("Malformed Jenkins observation".to_string())
-            });
+            return serde_json::from_slice(&output)
+                .map_err(|_| DeliveryError::value("Malformed Jenkins observation".to_string()));
         }
         let text = String::from_utf8(output)
             .map_err(|_| DeliveryError::value("Malformed Jenkins observation".to_string()))?;
@@ -805,7 +847,10 @@ impl ForgeJenkinsPort {
         }
         for line in text.split('\n') {
             let line = line.strip_suffix('\r').unwrap_or(line);
-            if line.is_empty() && text.ends_with('\n') && line == text.split('\n').last().unwrap_or_default() {
+            if line.is_empty()
+                && text.ends_with('\n')
+                && line == text.split('\n').next_back().unwrap_or_default()
+            {
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else {
@@ -846,8 +891,14 @@ impl ForgeJenkinsPort {
         })?;
         let mut matches: Vec<(String, Value)> = Vec::new();
         for (kind, rows) in [
-            ("build", builds["builds"].as_array().cloned().unwrap_or_default()),
-            ("queue", queue["items"].as_array().cloned().unwrap_or_default()),
+            (
+                "build",
+                builds["builds"].as_array().cloned().unwrap_or_default(),
+            ),
+            (
+                "queue",
+                queue["items"].as_array().cloned().unwrap_or_default(),
+            ),
         ] {
             for item in rows {
                 let params = &item["parameters"];
@@ -860,7 +911,8 @@ impl ForgeJenkinsPort {
                         return value_error("Jenkins correlation intent changed");
                     }
                 }
-                if kind == "queue" && item["job"].as_str() != Some(self.config.jenkins_job.as_str()) {
+                if kind == "queue" && item["job"].as_str() != Some(self.config.jenkins_job.as_str())
+                {
                     return value_error("Jenkins queue job changed");
                 }
                 matches.push((kind.to_string(), item));
@@ -886,7 +938,12 @@ impl ForgeJenkinsPort {
                     "Conflicting Jenkins runs require reconciliation".to_string(),
                 ));
             }
-            return Ok(Some(matches.into_iter().find(|(kind, _)| kind == "build").unwrap()));
+            return Ok(Some(
+                matches
+                    .into_iter()
+                    .find(|(kind, _)| kind == "build")
+                    .unwrap(),
+            ));
         }
         if let Some(found) = matches.into_iter().next() {
             return Ok(Some(found));
@@ -956,6 +1013,15 @@ pub fn owner_uid() -> u32 {
     effective_uid()
 }
 
+/// Native executables have a separate bounded limit from legacy script sources.
+pub fn verifier_maximum(profile: &str) -> usize {
+    if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+        64 * 1024 * 1024
+    } else {
+        1024 * 1024
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -964,10 +1030,7 @@ mod tests {
     fn branch_scopes_derive_and_validate() {
         let commit = "a".repeat(40);
         let other = "b".repeat(40);
-        assert_eq!(
-            derive_branch_scope(&commit, &commit, None).unwrap(),
-            "main"
-        );
+        assert_eq!(derive_branch_scope(&commit, &commit, None).unwrap(), "main");
         assert_eq!(
             derive_branch_scope(&commit, &other, None).unwrap(),
             "detached"
@@ -1001,7 +1064,10 @@ mod tests {
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);
         // Deterministic across calls.
-        assert_eq!(native_action_id("forge-native-v1", &identity).unwrap(), ids[1]);
+        assert_eq!(
+            native_action_id("forge-native-v1", &identity).unwrap(),
+            ids[1]
+        );
     }
 
     #[test]
@@ -1022,6 +1088,20 @@ mod tests {
         });
         let config = DeliveryConfig::parse(&raw).unwrap();
         assert_eq!(config.verification_profile, LEGACY_PROFILE);
+        let mut native = raw.clone();
+        native["verification_profile"] = json!(forge_jenkins::native_policy::NATIVE_PROFILE);
+        assert!(DeliveryConfig::parse(&native).is_err());
+        native["policy_path"] = json!("/srv/native/policy.json");
+        native["policy_sha256"] = json!(forge_jenkins::native_policy::native_policy_sha256());
+        native["verifier_sha256"] = json!("b".repeat(64));
+        let selected = DeliveryConfig::parse(&native).unwrap();
+        assert_eq!(
+            selected.policy_path,
+            Some(PathBuf::from("/srv/native/policy.json"))
+        );
+        native["policy_path"] = json!("relative.json");
+        assert!(DeliveryConfig::parse(&native).is_err());
+
         let mut drifted = raw.clone();
         drifted["database"]["user"] = json!("forge_coding_worker");
         assert!(DeliveryConfig::parse(&drifted).is_err());
@@ -1039,7 +1119,10 @@ mod tests {
         .unwrap();
         let result = rejected.result();
         assert_eq!(result["status"], json!("failed"));
-        assert_eq!(result["receipt"]["reason"], json!("source_artifact_rejected"));
+        assert_eq!(
+            result["receipt"]["reason"],
+            json!("source_artifact_rejected")
+        );
         assert!(SourceArtifactRejected::new(
             &"a".repeat(40),
             &"b".repeat(40),

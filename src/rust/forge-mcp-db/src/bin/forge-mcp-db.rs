@@ -57,13 +57,20 @@ fn main() {
         match OAuthServer::new(&config.oauth) {
             Ok(server) => {
                 let server = Arc::new(server);
-                for problem in server.problems() {
+                let problems = server.problems();
+                for problem in &problems {
                     eprintln!("OAuth: {problem}");
+                }
+                if check_config && !problems.is_empty() {
+                    std::process::exit(2);
                 }
                 oauth = Some(server);
             }
             Err(error) => {
                 eprintln!("OAuth disabled: cannot open state database: {error}");
+                if check_config {
+                    std::process::exit(2);
+                }
             }
         }
     }
@@ -96,13 +103,17 @@ fn main() {
         println!("config ok");
         return;
     }
-    let listener = match std::net::TcpListener::bind((config.listen_host.as_str(), config.listen_port)) {
-        Ok(listener) => listener,
-        Err(error) => {
-            eprintln!("cannot bind {}:{}: {error}", config.listen_host, config.listen_port);
-            std::process::exit(1);
-        }
-    };
+    let listener =
+        match std::net::TcpListener::bind((config.listen_host.as_str(), config.listen_port)) {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!(
+                    "cannot bind {}:{}: {error}",
+                    config.listen_host, config.listen_port
+                );
+                std::process::exit(1);
+            }
+        };
     if let Ok(address) = listener.local_addr() {
         eprintln!("listening on {address}");
     }

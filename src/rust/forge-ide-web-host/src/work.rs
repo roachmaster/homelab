@@ -229,7 +229,37 @@ impl WorkRelay {
                 return Ok((status, raw));
             }
         }
-        let Some((status, raw, mut reply)) = self.call(&request, body.to_vec(), deadline) else {
+        let mut result = self.call(&request, body.to_vec(), deadline);
+        // Only a catalog read may fall back to an older runner that explicitly
+        // rejects the optional negotiation. Never retry a write or an outage.
+        if matches!(
+            &request,
+            WorkRequest::WorkCatalog {
+                workflow_options_version: Some(1),
+                ..
+            }
+        ) && matches!(
+            &result,
+            Some((
+                400,
+                _,
+                Envelope {
+                    event: WorkReply::WorkFailed {
+                        code: Failure::InvalidRequest,
+                        ..
+                    },
+                    ..
+                }
+            ))
+        ) {
+            let legacy = WorkRequest::WorkCatalog {
+                request_id: request.request_id().into(),
+                workflow_options_version: None,
+            };
+            let bytes = serde_json::to_vec(&legacy).map_err(|_| Rejection::Unavailable)?;
+            result = self.call(&legacy, bytes, deadline);
+        }
+        let Some((status, raw, mut reply)) = result else {
             return failed(header, Failure::Unavailable);
         };
         let is_catalog = matches!(reply.event, WorkReply::WorkCatalog { .. });
@@ -251,6 +281,30 @@ impl WorkRelay {
                     .retain(|mode| self.grants.allowed_modes.contains(mode));
             }
             profiles.retain(|p| !p.modes.is_empty());
+            for project in projects.iter_mut() {
+                if !matches!(
+                    &request,
+                    WorkRequest::WorkCatalog {
+                        workflow_options_version: Some(1),
+                        ..
+                    }
+                ) {
+                    project.workflow_options.clear();
+                } else {
+                    project.workflow_options.retain(|policy| {
+                        profiles.iter().any(|profile| {
+                            profile.alias == policy.author_profile
+                                && profile.transport
+                                    != Some(forge_ide_ui::protocol::WorkTransport::ExternalDb)
+                                && profile.modes.contains(&WorkMode::Plan)
+                                && profile.modes.contains(&WorkMode::Implement)
+                        }) && profiles.iter().any(|profile| {
+                            profile.alias == policy.reviewer_profile
+                                && profile.modes.contains(&WorkMode::Review)
+                        })
+                    });
+                }
+            }
             agent_branches.retain(|b| {
                 self.grants.allowed_projects.contains(&b.project_alias)
                     && self.grants.allowed_profiles.contains(&b.agent_profile)

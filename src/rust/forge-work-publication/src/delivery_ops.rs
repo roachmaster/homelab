@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,9 +14,9 @@ use sha2::Digest as _;
 use forge_work_worker::process::terminate_and_reap;
 
 use crate::delivery_stores::{DeliveryStorePort, RequireLease};
-use crate::publication_clients::ProviderError;
 use crate::delivery_worker::ReleaseProviderPort;
 use crate::durable_files::{effective_uid, read_private};
+use crate::publication_clients::ProviderError;
 use crate::publication_clients::PublicationError;
 use crate::publication_config::PublicationConfig;
 use crate::strict_json::strict_parse;
@@ -41,7 +41,12 @@ pub const IDENTITY: [&str; 9] = [
 
 fn plan_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = IDENTITY.to_vec();
-    keys.extend(["version", "policy", "artifact_manifest_sha256", "plan_sha256"]);
+    keys.extend([
+        "version",
+        "policy",
+        "artifact_manifest_sha256",
+        "plan_sha256",
+    ]);
     keys
 }
 
@@ -54,8 +59,13 @@ pub fn release_authority(value: Option<&Value>) -> Result<Value, String> {
     if object.len() != 2
         || !object.contains_key("generation")
         || !object.contains_key("lease_token")
-        || !generation.map(|value| value.is_i64() || value.is_u64()).unwrap_or(false)
-        || generation.and_then(Value::as_i64).map(|value| !(1..=100_000).contains(&value)).unwrap_or(true)
+        || !generation
+            .map(|value| value.is_i64() || value.is_u64())
+            .unwrap_or(false)
+        || generation
+            .and_then(Value::as_i64)
+            .map(|value| !(1..=100_000).contains(&value))
+            .unwrap_or(true)
     {
         return Err("Invalid private release authority".to_string());
     }
@@ -186,18 +196,19 @@ pub trait ActorPort: Send {
     ) -> Result<Value, String>;
 }
 
+pub type RootActorExecute = Box<
+    dyn Fn(&[String], &[(String, String)], &[u8], f64) -> Result<Vec<u8>, PublicationError> + Send,
+>;
+
 pub struct RootActorPort {
     pub expected_sha256: String,
-    pub execute: Box<
-        dyn Fn(&[String], &[(String, String)], &[u8], f64) -> Result<Vec<u8>, PublicationError>
-            + Send,
-    >,
+    pub execute: RootActorExecute,
 }
 
 impl RootActorPort {
     pub fn new(expected_sha256: &str) -> Result<Self, String> {
-        let expected_sha256 = validate_digest(expected_sha256)
-            .map_err(|error| error.to_string())?;
+        let expected_sha256 =
+            validate_digest(expected_sha256).map_err(|error| error.to_string())?;
         Ok(RootActorPort {
             expected_sha256,
             execute: Box::new(actor_command),
@@ -205,23 +216,28 @@ impl RootActorPort {
     }
 }
 
+// Native release actors exceed the retired script's 1 MiB bound. Keep a closed
+// executable bound while preserving exact root ownership, mode, inode and digest.
+const MAX_ACTOR_BYTES: usize = 64 * 1024 * 1024;
+fn validate_actor_file(actor: &Path, expected_sha256: &str, owner: u32) -> Result<(), String> {
+    let executable = actor
+        .symlink_metadata()
+        .map(|meta| {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o111 != 0
+        })
+        .unwrap_or(false);
+    let raw = read_private(actor, MAX_ACTOR_BYTES, Some(owner))
+        .map_err(|_| "Selected root release actor changed".to_string())?;
+    if !executable || sha256_hex(&raw) != expected_sha256 {
+        return Err("Selected root release actor changed".into());
+    }
+    Ok(())
+}
+
 impl ActorPort for RootActorPort {
     fn validate(&self) -> Result<(), String> {
-        let actor = Path::new(ACTOR);
-        let executable = actor
-            .symlink_metadata()
-            .map(|meta| {
-                use std::os::unix::fs::PermissionsExt;
-                meta.permissions().mode() & 0o111 != 0
-            })
-            .unwrap_or(false);
-        let raw = read_private(actor, 1024 * 1024, Some(0)).map_err(|_| {
-            "Selected root release actor changed".to_string()
-        })?;
-        if !executable || sha256_hex(&raw) != self.expected_sha256 {
-            return Err("Selected root release actor changed".to_string());
-        }
-        Ok(())
+        validate_actor_file(Path::new(ACTOR), &self.expected_sha256, 0)
     }
 
     fn call(
@@ -263,12 +279,13 @@ impl ActorPort for RootActorPort {
         ]
         .into_iter()
         .collect();
-        let output = (self.execute)(&argv, &env, &raw, 120.0)
-            .map_err(|error| error.code().to_string())?;
+        let output =
+            (self.execute)(&argv, &env, &raw, 120.0).map_err(|error| error.code().to_string())?;
         if output.len() > 65_536 {
             return Err("Oversized release actor response".to_string());
         }
-        let value = strict_parse(&output).map_err(|_| "Invalid release actor response".to_string())?;
+        let value =
+            strict_parse(&output).map_err(|_| "Invalid release actor response".to_string())?;
         if !value.is_object() {
             return Err("Invalid release actor response".to_string());
         }
@@ -288,10 +305,11 @@ impl ReleaseProvider {
             && job.get("owner_id").and_then(Value::as_str)
                 == Some(self.config.worker.owner.as_str())
             && job.get("project_alias").and_then(Value::as_str) == Some("homelab")
-            && self
-                .config
-                .repositories
-                .contains_key(job.get("project_alias").and_then(Value::as_str).unwrap_or_default());
+            && self.config.repositories.contains_key(
+                job.get("project_alias")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            );
         if !scope_ok {
             return Err("Portal release scope denied".to_string());
         }
@@ -327,8 +345,12 @@ impl ReleaseProvider {
         if !shape_ok {
             return Err("Portal release plan identity changed".to_string());
         }
-        validate_digest(plan["artifact_manifest_sha256"].as_str().unwrap_or_default())
-            .map_err(|_| "Portal release plan identity changed".to_string())?;
+        validate_digest(
+            plan["artifact_manifest_sha256"]
+                .as_str()
+                .unwrap_or_default(),
+        )
+        .map_err(|_| "Portal release plan identity changed".to_string())?;
         let unsigned = plan
             .as_object()
             .expect("checked")
@@ -350,22 +372,37 @@ impl ReleaseProvider {
         plan: Option<&Value>,
         result: &Value,
     ) -> Result<(), String> {
-        let status = result.get("status").and_then(Value::as_str).unwrap_or_default();
+        let status = result
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let receipt = result.get("receipt").cloned().unwrap_or(Value::Null);
-        let summary = result.get("summary").and_then(Value::as_str).unwrap_or_default();
+        let summary = result
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !result.is_object()
             || !["pending", "deployed", "failed", "superseded"].contains(&status)
             || !receipt.is_object()
-            || result.get("summary").map(|value| !value.is_string()).unwrap_or(true)
+            || result
+                .get("summary")
+                .map(|value| !value.is_string())
+                .unwrap_or(true)
             || summary.len() > 4096
         {
             return Err("Invalid portal release observation".to_string());
         }
-        if IDENTITY.iter().any(|key| receipt.get(*key) != identity.get(*key)) {
+        if IDENTITY
+            .iter()
+            .any(|key| receipt.get(*key) != identity.get(*key))
+        {
             return Err("Portal release receipt identity changed".to_string());
         }
         if let Some(plan) = plan {
-            if plan_keys().iter().any(|key| receipt.get(*key) != plan.get(*key)) {
+            if plan_keys()
+                .iter()
+                .any(|key| receipt.get(*key) != plan.get(*key))
+            {
                 return Err("Portal release receipt plan changed".to_string());
             }
         }
@@ -379,8 +416,12 @@ impl ReleaseProvider {
             {
                 return Err("Portal activation is not healthy and confirmed".to_string());
             }
-            validate_digest(receipt["activation_receipt_sha256"].as_str().unwrap_or_default())
-                .map_err(|_| "Portal activation is not healthy and confirmed".to_string())?;
+            validate_digest(
+                receipt["activation_receipt_sha256"]
+                    .as_str()
+                    .unwrap_or_default(),
+            )
+            .map_err(|_| "Portal activation is not healthy and confirmed".to_string())?;
         }
         if status == "failed" && receipt.get("rollback_confirmed") == Some(&json!(true)) {
             if receipt.get("health_confirmed") != Some(&json!(true))
@@ -389,8 +430,12 @@ impl ReleaseProvider {
             {
                 return Err("Portal rollback health remains unconfirmed".to_string());
             }
-            validate_digest(receipt["activation_receipt_sha256"].as_str().unwrap_or_default())
-                .map_err(|_| "Portal rollback health remains unconfirmed".to_string())?;
+            validate_digest(
+                receipt["activation_receipt_sha256"]
+                    .as_str()
+                    .unwrap_or_default(),
+            )
+            .map_err(|_| "Portal rollback health remains unconfirmed".to_string())?;
         }
         Ok(())
     }
@@ -425,11 +470,17 @@ impl ReleaseProvider {
         require_lease().map_err(ProviderError::Publication)?;
         let result = self
             .actor
-            .call(action, identity["release_id"].as_str().unwrap_or_default(), &identity, plan.as_ref(), &authority)
+            .call(
+                action,
+                identity["release_id"].as_str().unwrap_or_default(),
+                &identity,
+                plan.as_ref(),
+                &authority,
+            )
             .map_err(ProviderError::Other)?;
         if result.get("status").and_then(Value::as_str) == Some("planned") {
-            let recovered = Self::plan_valid(&identity, &result["plan"])
-                .map_err(ProviderError::Other)?;
+            let recovered =
+                Self::plan_valid(&identity, &result["plan"]).map_err(ProviderError::Other)?;
             if let Some(plan) = &plan {
                 if &recovered != plan {
                     return Err(ProviderError::Other(
@@ -449,7 +500,9 @@ impl ReleaseProvider {
                             .map(|key| (key.to_string(), receipt[*key].clone()))
                             .collect(),
                     );
-                    plan = Some(Self::plan_valid(&identity, &extracted).map_err(ProviderError::Other)?);
+                    plan = Some(
+                        Self::plan_valid(&identity, &extracted).map_err(ProviderError::Other)?,
+                    );
                 }
             }
         }
@@ -460,21 +513,22 @@ impl ReleaseProvider {
 }
 
 impl ReleaseProviderPort for ReleaseProvider {
-    fn plan(
-        &mut self,
-        job: &Value,
-        require_lease: RequireLease,
-    ) -> Result<Value, ProviderError> {
+    fn plan(&mut self, job: &Value, require_lease: RequireLease) -> Result<Value, ProviderError> {
         let identity = self.identity(job).map_err(ProviderError::Other)?;
         let authority = self.authority(job).map_err(ProviderError::Other)?;
         require_lease().map_err(ProviderError::Publication)?;
         let result = self
             .actor
-            .call("plan", identity["release_id"].as_str().unwrap_or_default(), &identity, None, &authority)
+            .call(
+                "plan",
+                identity["release_id"].as_str().unwrap_or_default(),
+                &identity,
+                None,
+                &authority,
+            )
             .map_err(ProviderError::Other)?;
         if result.get("status").and_then(Value::as_str) == Some("planned") {
-            Self::plan_valid(&identity, &result["plan"])
-                .map_err(ProviderError::Other)?;
+            Self::plan_valid(&identity, &result["plan"]).map_err(ProviderError::Other)?;
         } else {
             self.observation(&identity, None, &result)
                 .map_err(ProviderError::Other)?;
@@ -541,12 +595,8 @@ impl SourceObserver {
         store: Box<dyn DeliveryStorePort>,
         delivery: TrustedDeliveryPort,
     ) -> Result<Self, String> {
-        if !config.source_observation_enabled
-            || config.source_observation_interval_seconds != 60
-        {
-            return Err(
-                "Source observation requires the explicit sixty-second policy".to_string(),
-            );
+        if !config.source_observation_enabled || config.source_observation_interval_seconds != 60 {
+            return Err("Source observation requires the explicit sixty-second policy".to_string());
         }
         let mut projects: Vec<String> = config.repositories.keys().cloned().collect();
         projects.sort();
@@ -631,6 +681,7 @@ fn provider_message(error: ProviderError) -> String {
     match error {
         ProviderError::Publication(publication) => publication.code().to_string(),
         ProviderError::Other(message) => message,
+        ProviderError::SourceArtifacts(error) => error.code,
     }
 }
 
@@ -659,6 +710,56 @@ pub fn owner_uid() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_actor_file_bound_preserves_digest_owner_mode_and_inode_guards() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("forge-actor-bound-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("actor");
+        let built = std::env::var_os("FORGE_ACTOR_TEST_ARTIFACTS").map(std::path::PathBuf::from);
+        let binary = match built {
+            Some(root) => std::fs::read(root.join("bin/forge-portal-release-actor")).unwrap(),
+            None => {
+                let mut b = vec![0; 1024 * 1024 + 8];
+                b[..4].copy_from_slice(b"\x7fELF");
+                b
+            }
+        };
+        assert!(
+            binary.starts_with(b"\x7fELF")
+                && binary.len() > 1024 * 1024
+                && binary.len() <= MAX_ACTOR_BYTES
+        );
+        std::fs::write(&path, &binary).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let owner = effective_uid();
+        let sha = sha256_hex(&binary);
+        assert!(read_private(&path, 1024 * 1024, Some(owner)).is_err());
+        assert!(validate_actor_file(&path, &sha, owner).is_ok());
+        assert!(validate_actor_file(&path, &"0".repeat(64), owner).is_err());
+        assert!(validate_actor_file(&path, &sha, owner.wrapping_add(1)).is_err());
+        for mode in [0o644, 0o777] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(validate_actor_file(&path, &sha, owner).is_err());
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let linked = root.join("linked");
+        std::fs::hard_link(&path, &linked).unwrap();
+        assert!(validate_actor_file(&path, &sha, owner).is_err());
+        std::fs::remove_file(&linked).unwrap();
+        std::os::unix::fs::symlink(&path, &linked).unwrap();
+        assert!(validate_actor_file(&linked, &sha, owner).is_err());
+        std::fs::remove_file(&linked).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_ACTOR_BYTES as u64 + 1)
+            .unwrap();
+        assert!(validate_actor_file(&path, &sha, owner).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn identity() -> Value {
         json!({

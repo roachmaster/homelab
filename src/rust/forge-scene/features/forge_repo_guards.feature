@@ -1,0 +1,26 @@
+Feature: Forge repository architecture and syntax guards
+
+  Scenario: Workspace import checker rejects unresolved and private imports
+    Given a caller can supply an in-memory Rust crate with a broken import and a private item
+    When the caller runs the workspace import checker
+    Then the import report records an R1 unresolved error and an R2 visibility violation
+
+  Scenario: Core layer guard rejects forbidden upward layer dependencies
+    Given a caller can supply an in-memory forge-core tree where provider imports task
+    When the caller runs the core layer check
+    Then the layer report rejects the forbidden provider to task edge
+
+  Scenario: Process exec guard rejects unapproved raw Command spawns
+    Given a caller can supply an in-memory crate containing a raw Command spawn outside allowlisted adapters
+    When the caller runs the process exec guard
+    Then the process exec report rejects the unapproved subprocess site
+
+  Scenario: Portal style check rejects duplicate YAML keys and CRLF line endings
+    Given a caller can supply an in-memory portal YAML file with duplicate keys and CRLF endings
+    When the caller runs the portal style check
+    Then the style report flags both the duplicate key and the CRLF violation
+
+  Scenario: Dependency guard rejects cyclic and leaked dependencies
+    Given a caller can supply workspace metadata containing a core to system dependency
+    When the caller validates the package dependency graph
+    Then the dependency validator refuses the forbidden edge

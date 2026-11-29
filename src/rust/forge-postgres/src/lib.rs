@@ -1,6 +1,22 @@
+pub mod boot;
 pub mod branch;
 pub mod candidate_source;
+pub mod client;
+pub mod config;
 pub mod context_providers;
+pub mod delivery_repair_adapter;
+pub mod delivery_workers_adapter;
+pub mod error;
+pub mod external_adapter;
+pub mod external_context;
+pub mod external_delivery_adapter;
+pub mod factory;
+pub mod gpu_adapter;
+pub mod gpu_worker;
+pub mod inference_runs;
+pub mod jenkins_store_adapter;
+pub mod model_route_proofs;
+pub mod peer_validator;
 /// This adapter provides a synchronous facade over tokio-postgres, dedicated to PostgreSQL operations.
 /// It uses explicit leases, which are values that expire server-side and are not cleaned up by Drop.
 /// The transport decision is handled by forge-postgres, and this crate does not route through forge-pg-proxy.
@@ -8,26 +24,15 @@ pub mod context_providers;
 /// over the same session/transaction surface; their helpers stay crate-internal.
 #[cfg(feature = "test-support")]
 pub mod pg_fixture;
-pub mod client;
-pub mod config;
-pub mod error;
-pub mod delivery_repair_adapter;
-pub mod delivery_workers_adapter;
-pub mod external_adapter;
-pub mod external_delivery_adapter;
-pub mod external_context;
-pub mod factory;
-pub mod gpu_adapter;
-pub mod gpu_worker;
-pub mod jenkins_store_adapter;
-pub mod model_route_proofs;
-pub mod peer_validator;
 pub mod postfix_ledger;
+pub mod proxy;
+pub mod publication_composition;
 pub mod publication_store_adapter;
 pub mod reconciler;
+pub mod registrar;
 pub mod retry_evidence;
 pub mod review_store;
-pub mod registrar;
+pub mod runner_composition;
 pub mod tx;
 pub mod usage_store_adapter;
 pub mod work_admission;
@@ -41,6 +46,10 @@ pub mod work_decision;
 pub mod work_decision_more;
 pub mod work_decision_plan;
 pub mod work_decision_review;
+mod work_projection;
+mod work_projection_cicd;
+mod work_projection_queries;
+mod work_projection_review;
 pub mod work_read;
 pub mod work_read_cicd;
 pub mod work_read_events;
@@ -51,14 +60,14 @@ pub mod work_read_scope;
 pub mod work_rows;
 pub mod work_store;
 pub mod worker;
-pub mod publication_composition;
-pub mod runner_composition;
-pub mod worker_composition;
 pub mod worker_adapter;
 pub mod worker_adapter_reconciler;
+pub mod worker_composition;
 pub mod worker_context;
 pub mod workflow_adapter;
 pub mod workflow_decision;
+mod workspace_snapshot;
+pub mod workspace_store;
 
 pub use branch::{AgentBranch, AgentBranchUpsert};
 pub use client::PgSession;
@@ -73,3 +82,7 @@ pub use worker::{
     RenewStatus, ResultManifest, StopProof, WorkerApi,
 };
 pub use worker_context::NativeDeliveryContext;
+
+mod work_receipt_replay;
+
+mod work_transition;

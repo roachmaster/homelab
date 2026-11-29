@@ -58,7 +58,17 @@ impl Agents {
                 .external_workflow
                 .as_ref();
         }
-        self.project_policy()
+        let project = self
+            .catalog
+            .as_ref()?
+            .projects
+            .iter()
+            .find(|p| p.alias == self.project)?;
+        project
+            .workflow_options
+            .iter()
+            .find(|policy| policy.author_profile == self.profile)
+            .or(project.workflow.as_ref())
     }
     fn project_policy(&self) -> Option<&WorkWorkflowPolicy> {
         self.catalog
@@ -83,8 +93,31 @@ impl Agents {
     pub(super) fn profile_selectable(&self, profile: &WorkProfile) -> bool {
         self.project_policy().is_none_or(|p| {
             profile.alias == p.author_profile
+                || self.catalog.as_ref().is_some_and(|c| {
+                    c.projects
+                        .iter()
+                        .find(|project| project.alias == self.project)
+                        .is_some_and(|project| {
+                            project
+                                .workflow_options
+                                .iter()
+                                .any(|policy| policy.author_profile == profile.alias)
+                        })
+                })
                 || profile.transport == Some(WorkTransport::ExternalDb)
         })
+    }
+    fn author_choices_available(&self) -> bool {
+        self.external_available()
+            || self.catalog.as_ref().is_some_and(|catalog| {
+                let mut selectable = catalog
+                    .profiles
+                    .iter()
+                    .filter(|profile| self.profile_selectable(profile));
+                selectable.clone().count() > 1
+                    || !self.profile.is_empty()
+                        && !selectable.any(|profile| profile.alias == self.profile)
+            })
     }
     pub(super) fn autonomous(&self) -> bool {
         self.task
@@ -164,7 +197,7 @@ impl Agents {
         view.visibility.extend([
             visible(
                 "agents-manual-assignment",
-                compose && (policy.is_none() || self.external_available()),
+                compose && (policy.is_none() || self.author_choices_available()),
             ),
             visible("agents-assignment-workflow", compose && policy.is_some()),
             visible("agents-workflow", reader && autonomous),
@@ -176,7 +209,7 @@ impl Agents {
         ]);
         view.texts.extend([
             text("agents-compose-help",if self.external_assignment() && policy.is_some(){"Muse authors through PostgreSQL. The independent reviewer, required checks and trusted merger advance this assignment automatically."}else if self.external_assignment(){"Muse owns its runner. PostgreSQL carries the assignment and returned artifact; this transport does not authorize a merge."}else if policy.is_some(){"The configured author and reviewer carry this assignment through peer review, required checks and merge."}else{"Runs in the background. Review the result before accepting it."}),
-            text("agents-assignment-roles",policy.map_or_else(String::new,|p|format!("{} authors · {} reviews",self.role_label(&p.author_profile),self.role_label(&p.reviewer_profile)))),
+            text("agents-assignment-roles",policy.map_or_else(String::new,|p|if p.author_profile != self.profile {"Selected author unavailable. Choose a configured author or refresh.".into()}else{format!("{} authors · {} reviews",self.role_label(&p.author_profile),self.role_label(&p.reviewer_profile))})),
             text("agents-assignment-policy",policy.map_or_else(String::new,|p|if !self.workflow_submission_ready(){"The configured workflow is unavailable. Refresh after its roles, policy and workers are ready.".into()}else{format!("Each failure event allows up to {MAX_AGENT_RETRIES} retries · {}",if p.auto_merge{"Merge after required checks"}else{"Project merge policy"})})),
             text("agents-workflow-source",workflow.map_or_else(String::new,|w|{
                 let mut lines=Vec::new();
@@ -232,7 +265,7 @@ impl Agents {
             }
             for binding in &mut view.choices {
                 if binding.id == "agents-mode"
-                    || binding.id == "agents-profile" && !self.external_available()
+                    || binding.id == "agents-profile" && !self.author_choices_available()
                 {
                     binding.disabled = true;
                 }

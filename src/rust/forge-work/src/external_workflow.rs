@@ -56,7 +56,8 @@ pub(crate) fn is_hex(value: &Value, len: usize) -> bool {
         .as_str()
         .map(|raw| {
             raw.len() == len
-                && raw.bytes()
+                && raw
+                    .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         })
         .unwrap_or(false)
@@ -70,11 +71,8 @@ pub struct ExternalProfileInfo {
     pub branch: Option<String>,
 }
 
-/// AGENT_BRANCH_INSTRUCTIONS (mirror of the forge-work-worker
-/// constant; the crates cannot import each other): instruction
-/// text only - never changes permissions, frozen branch
-/// bindings or recipes.
-pub(crate) const AGENT_BRANCH_INSTRUCTIONS: &str = r#"Keep one persistent named feature/<agent> branch per agent, never renamed or replaced. Assignments: agy-primary=feature/agy; codex-author and codex-primary=feature/codex; grok-primary=feature/grok; muse-primary and muse-db-primary=feature/muse; dot-primary=feature/dot. Configured aliases must use their explicitly assigned agent branch; do not infer a new owner from an alias. Never create agent-owned per-task branches. Before any authorized push, rebase onto current main, rerun required tests, and push incrementally after green tests rather than one final dump. Manage your own local build cache outside source using the provisioned cache paths; preserve other agents' caches. These rules grant no commit or push permission. Native task workers must not commit or push; their authorized publisher owns publication. Plan and review remain read-only pinned snapshots. If a receipt-bound author workspace has a different branch, stop and request receipt-preserving reconciliation; never rewrite frozen identities or switch another owner's checkout. Legacy machinery-owned publication exception: work_publication_clients.py:branch_name() retains forge/task-<publication-id> fallback refs for explicit ephemeral-task-v1, legacy identities and jobs without persistent profile resolution. Historical forge/agent/<profile-slug> defaults remain compatibility bindings, not author branch instructions. Preserve their receipts; only a separately authorized transition may reconcile them."#;
+/// Included once in the immutable external author claim.
+const AUTHOR_BRANCH_RULES: &str = "Use only your assigned persistent feature branch and provisioned cache. Stop on a binding mismatch. Never create, switch or rename branches. Before an authorized push, rebase onto current main, rerun required tests and publish incrementally after green checks. Preserve other agents' work and caches.";
 
 pub struct ExternalWorkflowStore {
     pub(crate) owner: String,
@@ -214,8 +212,8 @@ impl ExternalWorkflowStore {
             let mut label = kind.replace('_', " ");
             let mut chars = label.chars();
             if let Some(first) = chars.next() {
-                label = first.to_ascii_uppercase().to_string()
-                    + &chars.as_str().to_ascii_lowercase();
+                label =
+                    first.to_ascii_uppercase().to_string() + &chars.as_str().to_ascii_lowercase();
             }
             self.escalate(
                 tx,
@@ -312,13 +310,21 @@ impl ExternalWorkflowStore {
             {
                 continue;
             }
-            let uuids_ok = ["source_review_id", "source_assignment_id", "idempotency_key"]
-                .iter()
-                .all(|key| record[*key].as_str().and_then(|raw| raw.parse::<Uuid>().ok()).is_some())
-                && receipt["task_id"]
+            let uuids_ok = [
+                "source_review_id",
+                "source_assignment_id",
+                "idempotency_key",
+            ]
+            .iter()
+            .all(|key| {
+                record[*key]
                     .as_str()
                     .and_then(|raw| raw.parse::<Uuid>().ok())
-                    .is_some();
+                    .is_some()
+            }) && receipt["task_id"]
+                .as_str()
+                .and_then(|raw| raw.parse::<Uuid>().ok())
+                .is_some();
             if !uuids_ok
                 || !is_hex(&record["source_sha256"], 64)
                 || !is_hex(&record["reviewer_result_sha256"], 64)
@@ -354,7 +360,10 @@ impl ExternalWorkflowStore {
                 get(&w["plan_revisions"]),
                 get(&w["code_revisions"]),
             );
-            if !(1 <= prior_wf && prior_wf < receipt_wf && receipt_wf <= w_rev && w_rev < (1i64 << 53))
+            if !(1 <= prior_wf
+                && prior_wf < receipt_wf
+                && receipt_wf <= w_rev
+                && w_rev < (1i64 << 53))
                 || receipt_wf != prior_wf + 1
                 || !(1 <= prior_root && prior_root < receipt_root && receipt_root < (1i64 << 53))
                 || receipt_root != prior_root + 1
@@ -453,11 +462,7 @@ impl ExternalWorkflowStore {
 
     /// forbid_manual_control: an enrolled task refuses the
     /// manual control surface.
-    pub fn forbid_manual_control(
-        &self,
-        project: &str,
-        task_id: Uuid,
-    ) -> Result<(), WorkError> {
+    pub fn forbid_manual_control(&self, project: &str, task_id: Uuid) -> Result<(), WorkError> {
         if !self.manages(project) {
             return Ok(());
         }
@@ -575,11 +580,7 @@ impl ExternalWorkflowStore {
 impl ExternalWorkflowStore {
     /// _create: enroll the root task's workflow (insert, or
     /// the existing row on conflict).
-    pub(crate) fn create(
-        &self,
-        tx: &mut dyn ExternalTx,
-        task: &Value,
-    ) -> Result<Value, WorkError> {
+    pub(crate) fn create(&self, tx: &mut dyn ExternalTx, task: &Value) -> Result<Value, WorkError> {
         let project = text(task, "project_alias");
         let policy = &self.policies[project];
         let snapshot = policy
@@ -636,6 +637,7 @@ impl ExternalWorkflowStore {
         tx: &mut dyn ExternalTx,
         project: &str,
         task_id: Uuid,
+        author_profile: &str,
         context: &Value,
     ) -> Result<Uuid, WorkError> {
         let assignment = tx.enqueue_v2(project, task_id)?;
@@ -644,10 +646,18 @@ impl ExternalWorkflowStore {
         // original request stays untouched.
         let mut enriched = context.clone();
         if let Some(map) = enriched.as_object_mut() {
-            map.insert(
-                "instructions".to_string(),
-                Value::String(AGENT_BRANCH_INSTRUCTIONS.to_string()),
-            );
+            let branch = crate::work_config::owned_feature_branch(author_profile).or_else(|| {
+                self.profiles
+                    .get(author_profile)?
+                    .branch
+                    .as_deref()
+                    .filter(|branch| branch.starts_with("feature/"))
+            });
+            let instructions = match branch {
+                Some(branch) => format!("Assigned branch: {branch}. {AUTHOR_BRANCH_RULES}"),
+                None => AUTHOR_BRANCH_RULES.to_owned(),
+            };
+            map.insert("instructions".into(), Value::String(instructions));
         }
         let raw = canonical_json(&enriched);
         if raw.len() > 1_048_576 {
@@ -677,7 +687,7 @@ impl ExternalWorkflowStore {
             "acceptance_criteria": task["acceptance_criteria"],
         });
         crate::defect::merge_defect_context(&mut context, &task);
-        self.enqueue_ext(tx, project, task_id, &context)
+        self.enqueue_ext(tx, project, task_id, text(&w, "author_profile"), &context)
     }
 
     /// discover: enroll fresh plan tasks for every managed
@@ -708,7 +718,13 @@ impl ExternalWorkflowStore {
             let workflows = tx.leased_workflows(&projects)?;
             for w in workflows {
                 let mut w = w;
-                if !self.scope(tx, text(&w, "project_alias"), text(&w, "author_profile"), true, false)? {
+                if !self.scope(
+                    tx,
+                    text(&w, "project_alias"),
+                    text(&w, "author_profile"),
+                    true,
+                    false,
+                )? {
                     self.escalate(
                         tx,
                         &mut w,
@@ -836,7 +852,11 @@ impl ExternalWorkflowStore {
             )?;
             Ok(receipt)
         })?;
-        Ok(if outcome.is_null() { None } else { Some(outcome) })
+        Ok(if outcome.is_null() {
+            None
+        } else {
+            Some(outcome)
+        })
     }
 }
 

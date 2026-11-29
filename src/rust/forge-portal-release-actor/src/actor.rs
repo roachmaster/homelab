@@ -8,18 +8,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use crate::config::{
-    ActorConfig, CORE, IDENTITY, POLICY, STARTUP_IDENTITY_SECONDS, UNIT, artifact_commands,
-    canonical, decode, is_gate_ref, is_sha40, is_sha64, main_checks, read_root, safe_relative, sha,
-    v3_main_checks, v3_main_phases, write_root,
+    artifact_commands_for_profile, canonical, decode, is_gate_ref, is_sha40, is_sha64, main_checks,
+    read_root, safe_relative, sha, v3_main_checks, v3_main_phases, write_root, ActorConfig, CORE,
+    IDENTITY, POLICY, STARTUP_IDENTITY_SECONDS, UNIT,
 };
-use crate::system::{ProbeFactory, SystemPort, portal_probe_factory};
+use crate::system::{portal_probe_factory, ProbeFactory, SystemPort};
 
 pub type ReadFn = Arc<dyn Fn(&Path, usize) -> Result<Vec<u8>, String> + Send + Sync>;
 pub type WriteFn = Arc<dyn Fn(&Path, &[u8], u32, u32) -> Result<(), String> + Send + Sync>;
 pub type PublicDirFn = Arc<dyn Fn(&Path, &Path) -> Result<(), String> + Send + Sync>;
+
+struct ReceiptEvidence {
+    health: bool,
+    rollback: bool,
+    entry: bool,
+}
 
 pub fn is_canonical_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -57,8 +63,8 @@ impl PortalReleaseActor {
         PortalReleaseActor {
             config,
             system,
-            read: Arc::new(|path, maximum| read_root(path, maximum)),
-            write: Arc::new(|path, raw, mode, group| write_root(path, raw, mode, group)),
+            read: Arc::new(read_root),
+            write: Arc::new(write_root),
             probe_factory: portal_probe_factory(),
             public_directory: None,
             clock: Arc::new(|| {
@@ -75,19 +81,14 @@ impl PortalReleaseActor {
         }
     }
 
-    fn authorize(
-        &self,
-        job: &Value,
-        start: bool,
-        plan_sha256: Option<&str>,
-    ) -> Result<(), String> {
+    fn authorize(&self, job: &Value, start: bool, plan_sha256: Option<&str>) -> Result<(), String> {
         let authority = self
             .authority
             .clone()
             .ok_or_else(|| "Release lease or capability is no longer current".to_string())?;
         // The authorizer is the system port by default (Python:
         // authorizer or system.authorize).
-        if self.system.authorize(job, &authority, start, plan_sha256)? != true {
+        if !self.system.authorize(job, &authority, start, plan_sha256)? {
             return Err("Release lease or capability is no longer current".to_string());
         }
         Ok(())
@@ -97,8 +98,7 @@ impl PortalReleaseActor {
         let object = job
             .as_object()
             .ok_or_else(|| "Unexpected release identity fields".to_string())?;
-        if object.len() != IDENTITY.len()
-            || !IDENTITY.iter().all(|name| object.contains_key(*name))
+        if object.len() != IDENTITY.len() || !IDENTITY.iter().all(|name| object.contains_key(*name))
         {
             return Err("Unexpected release identity fields".to_string());
         }
@@ -184,9 +184,7 @@ impl PortalReleaseActor {
             .to_string();
         let binary_path = PathBuf::from(&binary);
         let config = PathBuf::from(&config_path);
-        let inside_releases = binary_path
-            .strip_prefix(&self.config.releases_root)
-            .is_ok();
+        let inside_releases = binary_path.strip_prefix(&self.config.releases_root).is_ok();
         if !inside_releases || config.parent() != Some(self.config.web_config_root.as_path()) {
             return Err("Portal command escaped configured release boundary".to_string());
         }
@@ -215,7 +213,10 @@ impl PortalReleaseActor {
     fn proof(&self, job: &Value) -> Result<(PathBuf, String, Map<String, Value>), String> {
         let ci_action = get_str(job, "ci_action_id").unwrap_or("");
         let raw = (self.read)(
-            &self.config.ci_results_root.join(format!("{ci_action}.json")),
+            &self
+                .config
+                .ci_results_root
+                .join(format!("{ci_action}.json")),
             0,
         )?;
         let result = decode(&raw)?;
@@ -223,23 +224,43 @@ impl PortalReleaseActor {
             return Err("CI result digest mismatch".to_string());
         }
         let profile = get_str(&result, "verification_profile").unwrap_or("");
-        if !matches!(profile, "forge-sdlc-jenkins-v2" | "forge-sdlc-jenkins-v3") {
+        if !matches!(
+            profile,
+            "forge-sdlc-jenkins-v2" | "forge-sdlc-jenkins-v3" | "forge-sdlc-jenkins-v4"
+        ) {
             return Err("Unsupported full main proof".to_string());
         }
-        let version: i64 = if profile == "forge-sdlc-jenkins-v3" { 3 } else { 2 };
-        let commands = if version == 3 {
+        let version: i64 = if profile == "forge-sdlc-jenkins-v4" {
+            4
+        } else if profile == "forge-sdlc-jenkins-v3" {
+            3
+        } else {
+            2
+        };
+        let commands = if version == 4 {
+            forge_jenkins::native_policy::native_phases_for_scope("main")?
+                .into_iter()
+                .map(|p| p.argv)
+                .collect()
+        } else if version == 3 {
             v3_main_checks()
         } else {
             main_checks()
         };
-        if version == 3 {
-            let phases = v3_main_phases();
+        if version >= 3 {
+            let phases = if version == 4 {
+                forge_jenkins::native_policy::native_phases_for_scope("main")?.into_iter().enumerate().map(|(index,p)|json!({"index":index,"phase_id":p.phase_id,"kind":p.kind,"argv":p.argv,"returncode":0})).collect()
+            } else {
+                v3_main_phases()
+            };
             let kinds: BTreeSet<String> = phases
                 .iter()
                 .filter_map(|row| row.get("kind").and_then(Value::as_str).map(str::to_string))
                 .collect();
-            let expected_kinds: Vec<Value> =
-                kinds.iter().map(|kind| Value::String(kind.clone())).collect();
+            let expected_kinds: Vec<Value> = kinds
+                .iter()
+                .map(|kind| Value::String(kind.clone()))
+                .collect();
             if result.get("phase_results") != Some(&Value::Array(phases))
                 || result.get("failure_kind") != Some(&Value::Null)
                 || result.get("passed_kinds") != Some(&Value::Array(expected_kinds))
@@ -264,14 +285,13 @@ impl PortalReleaseActor {
             (
                 "gate_manifest_sha256",
                 Value::String(
-                    get_str(job, "gate_manifest_sha256").unwrap_or("").to_string(),
+                    get_str(job, "gate_manifest_sha256")
+                        .unwrap_or("")
+                        .to_string(),
                 ),
             ),
             ("branch_scope", Value::String("main".to_string())),
-            (
-                "verification_profile",
-                Value::String(profile.to_string()),
-            ),
+            ("verification_profile", Value::String(profile.to_string())),
             ("status", Value::String("passed".to_string())),
         ];
         let checks_expected: Vec<Value> = commands
@@ -308,12 +328,10 @@ impl PortalReleaseActor {
                     "scope": "main",
                     "browser": "required",
                     "database": "required_zero_skips",
-                    "backend_suites": "all_four",
+                    "backend_suites": if version==4 {"rust"} else {"all_four"},
                 }))
         {
-            return Err(
-                "Release requires exact full main verification and cleanup".to_string(),
-            );
+            return Err("Release requires exact full main verification and cleanup".to_string());
         }
         let export = result
             .get("artifact_export")
@@ -345,7 +363,8 @@ impl PortalReleaseActor {
             || get_str(&manifest, "action_id") != Some(ci_action)
             || get_str(&manifest, "source_commit") != get_str(job, "commit_sha")
             || get_str(&manifest, "source_tree") != get_str(job, "tree_sha")
-            || manifest.get("commands") != Some(&Value::Array(artifact_commands()))
+            || manifest.get("commands")
+                != Some(&Value::Array(artifact_commands_for_profile(profile)))
             || manifest.get("request_sha256") != result.get("request_sha256")
         {
             return Err("Artifact provenance mismatch".to_string());
@@ -369,7 +388,10 @@ impl PortalReleaseActor {
             let executable_expected = name == "bin/forge-ide-web-host";
             if keys.len() != 4
                 || !item.get("byte_count").map(Value::is_i64).unwrap_or(false)
-                || !item.get("executable").map(Value::is_boolean).unwrap_or(false)
+                || !item
+                    .get("executable")
+                    .map(Value::is_boolean)
+                    .unwrap_or(false)
                 || item.get("executable") != Some(&Value::Bool(executable_expected))
                 || inventory.contains_key(&name)
                 || !(executable_expected || name.starts_with("assets/"))
@@ -425,9 +447,7 @@ impl PortalReleaseActor {
                     .ok_or_else(|| "Portal manifest file mismatch".to_string())?,
             )?;
             let name = format!("assets/{relative}");
-            if inventory.get(&name).and_then(|entry| entry.get("sha256"))
-                != item.get("sha256")
-            {
+            if inventory.get(&name).and_then(|entry| entry.get("sha256")) != item.get("sha256") {
                 return Err("Portal manifest file mismatch".to_string());
             }
         }
@@ -457,8 +477,7 @@ impl PortalReleaseActor {
         }
         for path in chain {
             std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
-            let metadata =
-                std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+            let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
             use std::os::unix::fs::MetadataExt;
             if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
                 return Err("Unsafe public artifact directory".to_string());
@@ -470,7 +489,6 @@ impl PortalReleaseActor {
     }
 
     fn archive(&self, current: &Map<String, Value>) -> Result<(), String> {
-        use std::os::unix::fs::PermissionsExt;
         let assets = current
             .get("value")
             .and_then(|value| get_str(value, "assets"))
@@ -507,10 +525,7 @@ impl PortalReleaseActor {
                 raw
             };
             let target = old.join(name);
-            self.public_parent(
-                &self.config.replay_archive_root,
-                target.parent().unwrap(),
-            )?;
+            self.public_parent(&self.config.replay_archive_root, target.parent().unwrap())?;
             if target.exists() {
                 if (self.read)(&target, 0)? != raw {
                     return Err("Retained replay archive conflict".to_string());
@@ -534,7 +549,10 @@ impl PortalReleaseActor {
             if let Some(outcome) = state.get("outcome") {
                 return Ok(map_of(outcome));
             }
-            if matches!(get_str(&Value::Object(state.clone()), "phase"), Some("staging" | "candidate")) {
+            if matches!(
+                get_str(&Value::Object(state.clone()), "phase"),
+                Some("staging" | "candidate")
+            ) {
                 let plan = state.get("plan").cloned().unwrap_or(Value::Null);
                 return self.reconcile(&job, &plan);
             }
@@ -576,9 +594,11 @@ impl PortalReleaseActor {
                 &directory,
                 &mut state,
                 "superseded",
-                false,
-                false,
-                false,
+                ReceiptEvidence {
+                    health: false,
+                    rollback: false,
+                    entry: false,
+                },
                 "Main advanced before release preparation; portal was not changed.",
             );
         }
@@ -592,7 +612,8 @@ impl PortalReleaseActor {
         packet: &Path,
     ) -> Result<Map<String, Value>, String> {
         use std::os::unix::fs::PermissionsExt;
-        let release = PathBuf::from(get_str(&Value::Object(state.clone()), "release").unwrap_or(""));
+        let release =
+            PathBuf::from(get_str(&Value::Object(state.clone()), "release").unwrap_or(""));
         let web_gid = nix::unistd::Group::from_name(&self.config.web_group)
             .ok()
             .flatten()
@@ -648,7 +669,12 @@ impl PortalReleaseActor {
         );
         config.insert(
             "cooked_replay_archive".to_string(),
-            Value::String(self.config.replay_archive_root.to_string_lossy().into_owned()),
+            Value::String(
+                self.config
+                    .replay_archive_root
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
         );
         let job = state.get("job").cloned().unwrap_or(Value::Null);
         let release_id = get_str(&job, "release_id").unwrap_or("");
@@ -704,9 +730,11 @@ impl PortalReleaseActor {
                     directory,
                     state,
                     "failed",
-                    false,
-                    false,
-                    false,
+                    ReceiptEvidence {
+                        health: false,
+                        rollback: false,
+                        entry: false,
+                    },
                     "Candidate failed; an independent portal change was preserved.",
                 );
             }
@@ -719,10 +747,7 @@ impl PortalReleaseActor {
             let mut old_inventory = Map::new();
             for name in CORE {
                 let raw = (self.read)(&old_assets.join(name), 8 * 1024 * 1024)?;
-                old_inventory.insert(
-                    format!("assets/{name}"),
-                    json!({"sha256": sha(&raw)}),
-                );
+                old_inventory.insert(format!("assets/{name}"), json!({"sha256": sha(&raw)}));
             }
             let before_value = before.get("value").cloned().unwrap_or(Value::Null);
             self.live_health(&map_of(&before_value), &Value::Object(old_inventory))?;
@@ -730,18 +755,18 @@ impl PortalReleaseActor {
                 directory,
                 state,
                 "failed",
-                true,
-                true,
-                true,
+                ReceiptEvidence { health: true, rollback: true, entry: true },
                 "Candidate health failed; the existing healthy portal was retained without a restart.",
             );
         }
         state.insert("phase".to_string(), Value::String("prepared".to_string()));
         self.save(directory, state)?;
-        Ok(json!({"status": "planned", "plan": state.get("plan").cloned().unwrap_or(Value::Null)})
-            .as_object()
-            .unwrap()
-            .clone())
+        Ok(
+            json!({"status": "planned", "plan": state.get("plan").cloned().unwrap_or(Value::Null)})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
     }
 
     fn health(&self, config: &Map<String, Value>, inventory: &Value) -> Result<(), String> {
@@ -782,11 +807,7 @@ impl PortalReleaseActor {
         self.health(&entry, inventory)
     }
 
-    fn load(
-        &self,
-        job: &Value,
-        public: &Value,
-    ) -> Result<(PathBuf, Map<String, Value>), String> {
+    fn load(&self, job: &Value, public: &Value) -> Result<(PathBuf, Map<String, Value>), String> {
         let (directory, _) = self.paths(job);
         let state = map_of(&decode(&(self.read)(&directory.join("state.json"), 0)?)?);
         if state.get("job") != Some(job)
@@ -802,17 +823,23 @@ impl PortalReleaseActor {
         directory: &Path,
         state: &mut Map<String, Value>,
         status: &str,
-        health: bool,
-        rollback: bool,
-        entry: bool,
+        evidence: ReceiptEvidence,
         summary: &str,
     ) -> Result<Map<String, Value>, String> {
+        let ReceiptEvidence {
+            health,
+            rollback,
+            entry,
+        } = evidence;
         let plan = map_of(state.get("plan").unwrap_or(&Value::Null));
         let mut body = Map::new();
         body.insert("version".to_string(), json!(1));
         body.insert("policy".to_string(), Value::String(POLICY.to_string()));
         body.insert("status".to_string(), Value::String(status.to_string()));
-        body.insert("job".to_string(), state.get("job").cloned().unwrap_or(Value::Null));
+        body.insert(
+            "job".to_string(),
+            state.get("job").cloned().unwrap_or(Value::Null),
+        );
         body.insert(
             "plan_sha256".to_string(),
             plan.get("plan_sha256").cloned().unwrap_or(Value::Null),
@@ -878,8 +905,12 @@ impl PortalReleaseActor {
             }
             _ => false,
         };
-        let local_deadline =
-            (self.monotonic)() + if valid_window { deadline.unwrap() - now } else { 0.0 };
+        let local_deadline = (self.monotonic)()
+            + if valid_window {
+                deadline.unwrap() - now
+            } else {
+                0.0
+            };
         let target = PathBuf::from(get_str(&Value::Object(state.clone()), "release").unwrap_or(""))
             .join("bin/forge-ide-web-host")
             .to_string_lossy()
@@ -908,7 +939,10 @@ impl PortalReleaseActor {
             if current.get("process_binary").and_then(Value::as_str) == Some(target.as_str()) {
                 return Some(current);
             }
-            let process_binary = current.get("process_binary").cloned().unwrap_or(Value::Null);
+            let process_binary = current
+                .get("process_binary")
+                .cloned()
+                .unwrap_or(Value::Null);
             let transient = current.get("service_type").and_then(Value::as_str) == Some("simple")
                 && matches!(
                     current.get("active_state").and_then(Value::as_str),
@@ -936,7 +970,9 @@ impl PortalReleaseActor {
                 let _ = self.diagnostic(directory, state, "startup_identity_timeout");
                 return None;
             }
-            if state.get("activation_diagnostic_stage").and_then(Value::as_str)
+            if state
+                .get("activation_diagnostic_stage")
+                .and_then(Value::as_str)
                 != Some("startup_identity_pending")
             {
                 let _ = self.diagnostic(directory, state, "startup_identity_pending");
@@ -948,11 +984,7 @@ impl PortalReleaseActor {
         }
     }
 
-    pub fn activate(
-        &mut self,
-        job: &Value,
-        public: &Value,
-    ) -> Result<Map<String, Value>, String> {
+    pub fn activate(&mut self, job: &Value, public: &Value) -> Result<Map<String, Value>, String> {
         let (directory, mut state) = self.load(job, public)?;
         if let Some(outcome) = state.get("outcome") {
             return Ok(map_of(outcome));
@@ -965,9 +997,11 @@ impl PortalReleaseActor {
                 &directory,
                 &mut state,
                 "superseded",
-                false,
-                false,
-                false,
+                ReceiptEvidence {
+                    health: false,
+                    rollback: false,
+                    entry: false,
+                },
                 "Main advanced; the previous release was retained.",
             );
         }
@@ -997,7 +1031,9 @@ impl PortalReleaseActor {
             .to_string();
         let command = format!(
             "{} serve --config {}",
-            PathBuf::from(&release).join("bin/forge-ide-web-host").display(),
+            PathBuf::from(&release)
+                .join("bin/forge-ide-web-host")
+                .display(),
             live_config
         );
         let override_text = format!("[Service]\nExecStart=\nExecStart={command}\n");
@@ -1038,11 +1074,7 @@ impl PortalReleaseActor {
         self.reconcile(job, public)
     }
 
-    pub fn reconcile(
-        &mut self,
-        job: &Value,
-        public: &Value,
-    ) -> Result<Map<String, Value>, String> {
+    pub fn reconcile(&mut self, job: &Value, public: &Value) -> Result<Map<String, Value>, String> {
         let (directory, mut state) = self.load(job, public)?;
         if let Some(outcome) = state.get("outcome") {
             return Ok(map_of(outcome));
@@ -1088,9 +1120,11 @@ impl PortalReleaseActor {
                     &directory,
                     &mut state,
                     "deployed",
-                    true,
-                    false,
-                    true,
+                    ReceiptEvidence {
+                        health: true,
+                        rollback: false,
+                        entry: true,
+                    },
                     "Exact verified main is active; portal health and admission passed.",
                 );
             }
@@ -1100,23 +1134,18 @@ impl PortalReleaseActor {
         self.rollback(job, public)
     }
 
-    pub fn rollback(
-        &mut self,
-        job: &Value,
-        public: &Value,
-    ) -> Result<Map<String, Value>, String> {
+    pub fn rollback(&mut self, job: &Value, public: &Value) -> Result<Map<String, Value>, String> {
         let (directory, mut state) = self.load(job, public)?;
         if let Some(outcome) = state.get("outcome") {
             return Ok(map_of(outcome));
         }
         let before = map_of(state.get("before").unwrap_or(&Value::Null));
         let current = self.system.current()?;
-        let release_binary = PathBuf::from(
-            get_str(&Value::Object(state.clone()), "release").unwrap_or(""),
-        )
-        .join("bin/forge-ide-web-host")
-        .to_string_lossy()
-        .into_owned();
+        let release_binary =
+            PathBuf::from(get_str(&Value::Object(state.clone()), "release").unwrap_or(""))
+                .join("bin/forge-ide-web-host")
+                .to_string_lossy()
+                .into_owned();
         let live_config = get_str(&Value::Object(state.clone()), "live_config")
             .unwrap_or("")
             .to_string();
@@ -1189,10 +1218,7 @@ impl PortalReleaseActor {
                 ));
             }
             state.insert("rollback_restart_requested".to_string(), json!(true));
-            state.insert(
-                "rollback_restart_attempts".to_string(),
-                json!(attempts + 1),
-            );
+            state.insert("rollback_restart_attempts".to_string(), json!(attempts + 1));
             self.save(&directory, &state)?;
             self.system.restart()?;
         }
@@ -1231,9 +1257,11 @@ impl PortalReleaseActor {
             &directory,
             &mut state,
             "failed",
-            true,
-            true,
-            true,
+            ReceiptEvidence {
+                health: true,
+                rollback: true,
+                entry: true,
+            },
             "Release failed; the previous healthy portal was restored.",
         )
     }
@@ -1498,8 +1526,17 @@ mod tests {
 
     #[test]
     fn plan_seals_a_prepared_release() {
+        for version in [2, 3, 4] {
+            plan_fixture(version, 18);
+        }
+    }
+    #[test]
+    fn plan_seals_abi19_release_with_exact_artifact_boundary() {
+        plan_fixture(4, 19);
+    }
+    fn plan_fixture(version: i64, abi: i64) {
         let root = std::env::temp_dir().join(format!(
-            "forge-actor-test-{}",
+            "forge-actor-test-{}-{version}-{abi}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&root);
@@ -1518,31 +1555,56 @@ mod tests {
         let packet = ci.join(format!("{action}.artifacts"));
         std::fs::create_dir_all(packet.join("assets")).unwrap();
         std::fs::create_dir_all(packet.join("bin")).unwrap();
-        std::fs::write(packet.join("bin/forge-ide-web-host"), b"binary").unwrap();
+        // An explicit owned qualification can feed the exact shipped host and assets.
+        // The normal fixture remains self-contained; no hidden deployment path is read.
+        let built = (abi == 19)
+            .then(|| std::env::var_os("FORGE_ACTOR_TEST_ARTIFACTS"))
+            .flatten()
+            .map(PathBuf::from);
+        let binary = match &built {
+            Some(root) => std::fs::read(root.join("bin/forge-ide-web-host")).unwrap(),
+            None => b"binary".to_vec(),
+        };
+        if built.is_some() {
+            assert!(binary.starts_with(b"\x7fELF"));
+        }
+        std::fs::write(packet.join("bin/forge-ide-web-host"), &binary).unwrap();
         let mut asset_files = Vec::new();
         let mut packet_files: Vec<Value> = vec![json!({
             "path": "bin/forge-ide-web-host",
-            "sha256": sha(b"binary"),
-            "byte_count": 6,
+            "sha256": sha(&binary),
+            "byte_count": binary.len(),
             "executable": true,
         })];
-        let mut total: i64 = 6;
+        let mut total: i64 = binary.len() as i64;
         for name in CORE {
-            let content = format!("content-{name}");
+            let content = match &built {
+                Some(root) => std::fs::read(root.join("assets").join(name)).unwrap(),
+                None => format!("content-{name}").into_bytes(),
+            };
+            if built.is_some() && name == "app.wasm" {
+                assert!(content.starts_with(b"\0asm\x01\0\0\0"));
+            }
             std::fs::write(packet.join("assets").join(name), &content).unwrap();
-            asset_files.push(json!({"path": name, "sha256": sha(content.as_bytes())}));
+            asset_files.push(json!({"path": name, "sha256": sha(&content)}));
             packet_files.push(json!({
                 "path": format!("assets/{name}"),
-                "sha256": sha(content.as_bytes()),
+                "sha256": sha(&content),
                 "byte_count": content.len(),
                 "executable": false,
             }));
             total += content.len() as i64;
         }
         let assets_manifest = json!({
-            "format_version": 1, "abi_version": 18, "files": asset_files,
+            "format_version": 1, "abi_version": abi, "files": asset_files,
         });
-        let assets_raw = canonical(&assets_manifest);
+        let assets_raw = if let Some(root) = &built {
+            let raw = std::fs::read(root.join("assets/manifest.json")).unwrap();
+            assert_eq!(decode(&raw).unwrap(), assets_manifest);
+            raw
+        } else {
+            canonical(&assets_manifest)
+        };
         std::fs::write(packet.join("assets/manifest.json"), &assets_raw).unwrap();
         packet_files.push(json!({
             "path": "assets/manifest.json",
@@ -1555,13 +1617,13 @@ mod tests {
             "version": 1, "policy": "forge-portal-artifact-v1",
             "action_id": action, "source_commit": commit, "source_tree": tree,
             "request_sha256": "c".repeat(64),
-            "commands": artifact_commands(),
+            "commands": artifact_commands_for_profile(&format!("forge-sdlc-jenkins-v{version}")),
             "files": packet_files,
         });
         let manifest_raw = canonical(&manifest);
         std::fs::write(packet.join("manifest.json"), &manifest_raw).unwrap();
         let file_count = manifest["files"].as_array().unwrap().len();
-        let result = json!({
+        let mut result = json!({
             "action_id": action, "candidate_commit": commit, "candidate_tree": tree,
             "expected_main": commit, "gate_manifest_sha256": "d".repeat(64),
             "branch_scope": "main", "verification_profile": "forge-sdlc-jenkins-v2",
@@ -1579,6 +1641,36 @@ mod tests {
                 "file_count": file_count, "total_bytes": total,
             },
         });
+        if version >= 3 {
+            let profile = format!("forge-sdlc-jenkins-v{version}");
+            let phases = if version == 4 {
+                forge_jenkins::native_policy::native_phases_for_scope("main").unwrap().into_iter().enumerate().map(|(index,p)|json!({"index":index,"phase_id":p.phase_id,"kind":p.kind,"argv":p.argv,"returncode":0})).collect::<Vec<_>>()
+            } else {
+                v3_main_phases()
+            };
+            result["version"] = json!(version);
+            result["result_version"] = json!(version);
+            result["verification_profile"] = json!(profile);
+            result["checks"] = Value::Array(
+                phases
+                    .iter()
+                    .map(|p| json!({"index":p["index"],"argv":p["argv"],"returncode":0}))
+                    .collect(),
+            );
+            result["phase_results"] = json!(phases);
+            result["failure_kind"] = Value::Null;
+            result["passed_kinds"] = json!([
+                "browser",
+                "compilation",
+                "formatting",
+                "lint",
+                "tests",
+                "verification"
+            ]);
+            if version == 4 {
+                result["coverage"] = forge_jenkins::native_policy::native_coverage("main").unwrap();
+            }
+        }
         let result_raw = canonical(&result);
         std::fs::write(ci.join(format!("{action}.json")), &result_raw).unwrap();
         // The currently-live portal: config + override + replay assets.
@@ -1628,7 +1720,7 @@ mod tests {
             source_account: "lrocha".to_string(),
             source_github_config_dir: PathBuf::from("/home/lrocha/.config/gh"),
             candidate_port: 8789,
-            expected_abi: 18,
+            expected_abi: abi,
             mcp_presence: None,
         };
         let mut current = Map::new();
@@ -1647,9 +1739,18 @@ mod tests {
         );
         current.insert("pid".to_string(), json!(0));
         current.insert("process_binary".to_string(), Value::Null);
-        current.insert("service_type".to_string(), Value::String("simple".to_string()));
-        current.insert("active_state".to_string(), Value::String("active".to_string()));
-        current.insert("sub_state".to_string(), Value::String("running".to_string()));
+        current.insert(
+            "service_type".to_string(),
+            Value::String("simple".to_string()),
+        );
+        current.insert(
+            "active_state".to_string(),
+            Value::String("active".to_string()),
+        );
+        current.insert(
+            "sub_state".to_string(),
+            Value::String("running".to_string()),
+        );
         current.insert("startup_job".to_string(), json!(false));
         let system = FakeSystem {
             current,
@@ -1657,9 +1758,8 @@ mod tests {
         };
         let mut actor = PortalReleaseActor::new(config, Box::new(system));
         // Test reader/writer: plain filesystem, no Root ownership.
-        actor.read = Arc::new(|path, _maximum| {
-            std::fs::read(path).map_err(|error| error.to_string())
-        });
+        actor.read =
+            Arc::new(|path, _maximum| std::fs::read(path).map_err(|error| error.to_string()));
         actor.write = Arc::new(|path, raw, mode, _group| {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -1681,6 +1781,40 @@ mod tests {
             "ci_receipt_sha256": sha(&result_raw),
             "gate_manifest_sha256": "d".repeat(64),
         });
+        if abi == 19 {
+            assert!(actor.proof(&job).is_ok());
+            actor.config.expected_abi = 18;
+            assert_eq!(actor.proof(&job).unwrap_err(), "Portal asset ABI mismatch");
+            actor.config.expected_abi = 19;
+            for relative in ["bin/forge-ide-web-host", "assets/app.wasm"] {
+                let path = packet.join(relative);
+                let original = std::fs::read(&path).unwrap();
+                let mut changed = original.clone();
+                changed.push(0);
+                std::fs::write(&path, changed).unwrap();
+                assert_eq!(
+                    actor.proof(&job).unwrap_err(),
+                    "Artifact file digest mismatch"
+                );
+                std::fs::write(&path, original).unwrap();
+            }
+        }
+        if version == 4 {
+            let mut bad = result.clone();
+            bad["checks"][45]["argv"] = json!([
+                "/usr/bin/python3",
+                "-B",
+                "deploy/mission-control/backend-suites.py",
+                "--scope",
+                "main"
+            ]);
+            let raw = canonical(&bad);
+            std::fs::write(ci.join(format!("{action}.json")), &raw).unwrap();
+            let mut bad_job = job.clone();
+            bad_job["ci_receipt_sha256"] = json!(sha(&raw));
+            assert!(actor.proof(&bad_job).is_err());
+            std::fs::write(ci.join(format!("{action}.json")), &result_raw).unwrap();
+        }
         let authority = json!({
             "generation": 1,
             "lease_token": "123e4567-e89b-12d3-a456-426614174003",
@@ -1688,7 +1822,10 @@ mod tests {
         let outcome = actor
             .invoke("plan", &job, None, Some(&authority))
             .expect("plan succeeds");
-        assert_eq!(outcome.get("status").and_then(Value::as_str), Some("planned"));
+        assert_eq!(
+            outcome.get("status").and_then(Value::as_str),
+            Some("planned")
+        );
         let state = map_of(
             &decode(
                 &std::fs::read(state_root.join("123e4567-e89b-12d3-a456-426614174000/state.json"))
@@ -1696,10 +1833,7 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(
-            state.get("phase").and_then(Value::as_str),
-            Some("prepared")
-        );
+        assert_eq!(state.get("phase").and_then(Value::as_str), Some("prepared"));
         std::fs::remove_dir_all(&root).ok();
     }
 }

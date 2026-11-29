@@ -2,9 +2,8 @@
 //! store ports (work_worker_store's delivery family over
 //! forge_coding_reconciler_api). A fresh session per call, so
 //! the ports can be shared with the workers' heartbeat
-//! threads. No live smoke test exists (muse_events has no
-//! USAGE on the reconciler API); the SQL transcribes the
-//! Python calls.
+//! threads. Disposable PostgreSQL tests exercise actual scalar decoding and
+//! lease fences; production credentials and services are not test fixtures.
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -36,7 +35,9 @@ impl PgDeliveryWorkers {
 
 fn provider_error(error: AdapterError) -> ProviderError {
     match error {
-        AdapterError::OutcomeConflict(_) => ProviderError::Other("OutcomeConflictError".to_string()),
+        AdapterError::OutcomeConflict(_) => {
+            ProviderError::Other("OutcomeConflictError".to_string())
+        }
         other => ProviderError::Other(other.to_string()),
     }
 }
@@ -56,14 +57,18 @@ fn validate_identifier(value: &str, label: &str) -> Result<String, ProviderError
 
 fn coerce_uuid(job: &Value, key: &str) -> Result<Uuid, ProviderError> {
     let text = job[key].as_str().unwrap_or_default();
-    Uuid::parse_str(text)
-        .map_err(|_| ProviderError::Other(format!("Invalid {key}: not a uuid")))
+    Uuid::parse_str(text).map_err(|_| ProviderError::Other(format!("Invalid {key}: not a uuid")))
 }
 
-fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i64, Uuid), ProviderError> {
+fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i32, Uuid), ProviderError> {
+    let generation = job["generation"]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| ProviderError::Other("Invalid delivery lease generation".into()))?;
     Ok((
         coerce_uuid(job, key)?,
-        job["generation"].as_i64().unwrap_or_default(),
+        generation,
         coerce_uuid(job, "lease_token")?,
     ))
 }
@@ -92,7 +97,7 @@ fn resolve_open_native_retries(
         .map(|row| row.get::<_, bool>("present"))
         .unwrap_or(false);
     if present {
-        tx.call_json(
+        tx.call_scalar::<i32>(
             "SELECT forge_coding_reconciler_api.retry_event_resolve_open_scope($1, 'native_workflow', $2)",
             &[&project, &workflow_uuid],
         )?;
@@ -138,7 +143,12 @@ impl MergeStorePort for PgDeliveryWorkers {
         result.ok_or_else(|| ProviderError::Other("merge_intent returned no row".to_string()))
     }
 
-    fn merge_finish(&self, job: &Value, status: &str, receipt: &Value) -> Result<Value, ProviderError> {
+    fn merge_finish(
+        &self,
+        job: &Value,
+        status: &str,
+        receipt: &Value,
+    ) -> Result<Value, ProviderError> {
         if !matches!(status, "merged" | "handoff" | "needs_reconcile") || !receipt.is_object() {
             return Err(ProviderError::Other("Invalid merge outcome".to_string()));
         }
@@ -185,9 +195,7 @@ impl MergeStorePort for PgDeliveryWorkers {
         let workflow = job["workflow_id"].as_str().map(str::to_string);
         let mut session = PgSession::connect(self.config.clone()).map_err(|error| match error {
             AdapterError::OutcomeConflict(_) => NativeMergeFailureError::Conflict,
-            AdapterError::Unavailable(message) => {
-                NativeMergeFailureError::Connection(message)
-            }
+            AdapterError::Unavailable(message) => NativeMergeFailureError::Connection(message),
             other => NativeMergeFailureError::Other(other.to_string()),
         })?;
         let result = session
@@ -208,12 +216,12 @@ impl MergeStorePort for PgDeliveryWorkers {
             })
             .map_err(|error| match error {
                 AdapterError::OutcomeConflict(_) => NativeMergeFailureError::Conflict,
-                AdapterError::Unavailable(message) => {
-                    NativeMergeFailureError::Connection(message)
-                }
+                AdapterError::Unavailable(message) => NativeMergeFailureError::Connection(message),
                 other => NativeMergeFailureError::Other(other.to_string()),
             })?;
-        result.ok_or_else(|| NativeMergeFailureError::Other("native_merge_failure returned no row".to_string()))
+        result.ok_or_else(|| {
+            NativeMergeFailureError::Other("native_merge_failure returned no row".to_string())
+        })
     }
 }
 
@@ -231,7 +239,8 @@ impl PgDeliveryWorkers {
             .join(", ");
         let select = format!("SELECT forge_coding_reconciler_api.{name}({placeholders})");
         let mut api = self.api().map_err(provider_error)?;
-        api.call_json_params(&select, params).map_err(provider_error)
+        api.call_json_params(&select, params)
+            .map_err(provider_error)
     }
 
     fn delivery_bool(
@@ -239,7 +248,14 @@ impl PgDeliveryWorkers {
         name: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
     ) -> Result<bool, ProviderError> {
-        Ok(self.delivery_call(name, params)?.is_some_and(|value| value == Value::Bool(true)))
+        let placeholders = (1..=params.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let select = format!("SELECT forge_coding_reconciler_api.{name}({placeholders})");
+        let mut api = self.api().map_err(provider_error)?;
+        api.call_bool_params(&select, params)
+            .map_err(provider_error)
     }
 }
 
@@ -251,8 +267,7 @@ impl DeliveryStorePort for PgDeliveryWorkers {
         if owner != self.config.owner {
             return Ok(false);
         }
-        let value = self.delivery_call("delivery_available", &[&owner])?;
-        Ok(value == Some(Value::Bool(true)))
+        self.delivery_bool("delivery_available", &[&owner])
     }
 
     fn delivery_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError> {
@@ -334,12 +349,22 @@ impl DeliveryStorePort for PgDeliveryWorkers {
 
     fn delivery_release_start_allowed(&self, job: &Value) -> Result<bool, ProviderError> {
         let (id, generation, token) = delivery_lease(job, "release_id")?;
-        self.delivery_bool("delivery_release_start_allowed", &[&id, &generation, &token])
+        self.delivery_bool(
+            "delivery_release_start_allowed",
+            &[&id, &generation, &token],
+        )
     }
 
-    fn delivery_release_checkpoint(&self, job: &Value, plan: &Value) -> Result<bool, ProviderError> {
+    fn delivery_release_checkpoint(
+        &self,
+        job: &Value,
+        plan: &Value,
+    ) -> Result<bool, ProviderError> {
         let (id, generation, token) = delivery_lease(job, "release_id")?;
-        self.delivery_bool("delivery_release_checkpoint", &[&id, &generation, &token, plan])
+        self.delivery_bool(
+            "delivery_release_checkpoint",
+            &[&id, &generation, &token, plan],
+        )
     }
 
     fn delivery_release_finish(
@@ -390,7 +415,9 @@ impl PostMergeStorePort for PgDeliveryWorkers {
 
     fn post_merge_checkpoint(&self, job: &Value, request: &Value) -> Result<bool, ProviderError> {
         if !request.is_object() {
-            return Err(ProviderError::Other("Invalid post-merge request".to_string()));
+            return Err(ProviderError::Other(
+                "Invalid post-merge request".to_string(),
+            ));
         }
         let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
         let prepare = Uuid::new_v5(&id, "prepare-v1".as_bytes()).to_string();
@@ -414,11 +441,16 @@ impl PostMergeStorePort for PgDeliveryWorkers {
         receipt: &Value,
         summary: &str,
     ) -> Result<bool, ProviderError> {
-        if !matches!(status, "pending" | "passed" | "failed" | "superseded") || !receipt.is_object() {
-            return Err(ProviderError::Other("Invalid post-merge result".to_string()));
+        if !matches!(status, "pending" | "passed" | "failed" | "superseded") || !receipt.is_object()
+        {
+            return Err(ProviderError::Other(
+                "Invalid post-merge result".to_string(),
+            ));
         }
         if summary.len() > 4096 {
-            return Err(ProviderError::Other("Invalid post-merge summary".to_string()));
+            return Err(ProviderError::Other(
+                "Invalid post-merge summary".to_string(),
+            ));
         }
         let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
         let mut api = self.api().map_err(provider_error)?;
@@ -451,11 +483,10 @@ impl PgDeliveryWorkers {
                 if !present {
                     return Ok(false);
                 }
-                let value = tx.call_json(
+                tx.call_bool(
                     "SELECT forge_coding_reconciler_api.post_merge_available($1)",
                     &[&owner],
-                )?;
-                Ok(value == Some(Value::Bool(true)))
+                )
             })
             .map_err(provider_error)?;
         Ok(available)
@@ -479,7 +510,9 @@ impl PgDeliveryWorkers {
                 &[&evidence, &chunks],
             )
             .map_err(provider_error)?;
-        result.ok_or_else(|| ProviderError::Other("record_jenkins_stage_evidence returned no row".to_string()))
+        result.ok_or_else(|| {
+            ProviderError::Other("record_jenkins_stage_evidence returned no row".to_string())
+        })
     }
 }
 
@@ -490,5 +523,102 @@ impl StageEvidencePort for PgDeliveryWorkers {
         chunks: &[Value],
     ) -> Result<Value, ProviderError> {
         self.record_jenkins_stage_evidence(evidence, chunks)
+    }
+}
+
+#[cfg(test)]
+mod scalar_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lease_generation_matches_positive_sql_integer_without_truncation() {
+        let mut job = json!({"post_merge_id":Uuid::new_v4().to_string(),"lease_token":Uuid::new_v4().to_string(),"generation":1});
+        assert_eq!(delivery_lease(&job, "post_merge_id").unwrap().1, 1);
+        job["generation"] = json!(i32::MAX);
+        assert_eq!(delivery_lease(&job, "post_merge_id").unwrap().1, i32::MAX);
+        for bad in [
+            Value::Null,
+            json!(true),
+            json!(-1),
+            json!(0),
+            json!(i64::from(i32::MAX) + 1),
+            json!(i64::MAX),
+            json!(1.5),
+        ] {
+            job["generation"] = bad;
+            assert!(delivery_lease(&job, "post_merge_id").is_err());
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn terminal_merge_retry_settlement_decodes_integer_in_its_transaction() {
+        use crate::pg_fixture::{pg16_available, DisposablePostgresCluster};
+        if !pg16_available() {
+            assert!(std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"));
+            return;
+        }
+        let cluster = DisposablePostgresCluster::start().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(cluster.admin_exec(&[
+            r#"INSERT INTO forge_agent.coding_tasks(owner_id,project_alias,id,idempotency_key,intent_digest,base_revision,mode,agent_profile,title,prompt,acceptance_criteria,pinned_recipe,recipe_digest,status,revision,review_required)
+            VALUES('fixture','homelab','ef9990ba-a143-4807-9fa3-c8c0302bc601','retry-scalar',repeat('a',64),repeat('b',40),'plan','muse-db-primary','Fixture','Fixture','Fixture',
+            jsonb_build_object('version',2,'backend','muse','model','external-runner','resource_profile','forge-external-db-v1','mode','plan','generation_token_limit',NULL,'policy_digest',repeat('a',64)),repeat('a',64),'queued',1,false)"#,
+            "INSERT INTO forge_agent.coding_workflows(workflow_id,owner_id,project_alias,root_task_id,policy_digest,snapshot,phase,enabled) VALUES('ed44ba76-c5e3-4165-b7dc-77fe715acfe1','fixture','homelab','ef9990ba-a143-4807-9fa3-c8c0302bc601',repeat('a',64),'{}','escalated',false)",
+            "SELECT set_config('forge.coding_owner','fixture',true)",
+            "SELECT forge_agent.retry_event_observe('homelab','native_workflow','ed44ba76-c5e3-4165-b7dc-77fe715acfe1','infrastructure','fixture-source',repeat('c',64))",
+        ],false)).unwrap();
+        let config = PgConfig {
+            host: cluster.root.display().to_string(),
+            user: "forge_coding_reconciler".into(),
+            ..PgConfig::new("fixture")
+        };
+        let mut session = PgSession::connect(config).unwrap();
+        let before = runtime.block_on(async {
+            cluster
+                .connect("postgres")
+                .await
+                .unwrap()
+                .query_one("SELECT status FROM forge_agent.coding_retry_events", &[])
+                .await
+                .unwrap()
+                .get::<_, String>(0)
+        });
+        assert_eq!(before, "open");
+        // Exactly the helper invoked inside normal merge_finish/handoff. Decode
+        // failure must not roll back its integer-returning settlement operation.
+        session
+            .in_tx(|tx| {
+                resolve_open_native_retries(
+                    tx,
+                    Some("homelab"),
+                    Some("ed44ba76-c5e3-4165-b7dc-77fe715acfe1"),
+                )
+            })
+            .unwrap();
+        let after = runtime.block_on(async {
+            cluster
+                .connect("postgres")
+                .await
+                .unwrap()
+                .query_one("SELECT status FROM forge_agent.coding_retry_events", &[])
+                .await
+                .unwrap()
+                .get::<_, String>(0)
+        });
+        assert_eq!(after, "resolved");
+        session
+            .in_tx(|tx| {
+                resolve_open_native_retries(
+                    tx,
+                    Some("homelab"),
+                    Some("ed44ba76-c5e3-4165-b7dc-77fe715acfe1"),
+                )
+            })
+            .unwrap();
     }
 }

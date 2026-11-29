@@ -71,41 +71,69 @@ pub fn run_env(
     let mut child = command
         .spawn()
         .map_err(|error| format!("{}: {error}", argv[0]))?;
+    // Drain both pipes while the child is running. The policy descriptor can
+    // exceed a kernel pipe buffer. Bound retained output independently so a
+    // full or inherited pipe cannot stall or exhaust the provisioning process.
+    fn drain(
+        mut input: impl std::io::Read + Send + 'static,
+    ) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            const MAX: usize = 4 * 1024 * 1024;
+            let result = (|| {
+                let mut bytes = Vec::new();
+                let mut buffer = [0u8; 8192];
+                let mut overflow = false;
+                loop {
+                    let n = input.read(&mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    let keep = n.min(MAX - bytes.len());
+                    bytes.extend_from_slice(&buffer[..keep]);
+                    overflow |= keep < n;
+                }
+                if overflow {
+                    return Err(std::io::Error::other("Provisioning output exceeds limit"));
+                }
+                Ok(bytes)
+            })();
+            let _ = send.send(result);
+        });
+        receive
+    }
+    let stdout = drain(child.stdout.take().ok_or("Missing stdout pipe")?);
+    let stderr = drain(child.stderr.take().ok_or("Missing stderr pipe")?);
     let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
-                use std::io::Read;
-                if let Some(mut pipe) = child.stdout.take() {
-                    let _ = pipe.read_to_end(&mut stdout);
-                }
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_end(&mut stderr);
-                }
-                if status.success() {
-                    return Ok(String::from_utf8_lossy(&stdout).into_owned());
-                }
-                return Err(format!(
-                    "Command {} exited with {status}: {}",
-                    argv.join(" "),
-                    String::from_utf8_lossy(&stderr)
-                        .chars()
-                        .take(512)
-                        .collect::<String>()
-                ));
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("Command {} timed out", argv.join(" ")));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error.to_string()),
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
         }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Command {} timed out", argv[0]));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let receive = |pipe: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| {
+        pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| "Provisioning output timed out".to_string())?
+            .map_err(|e| e.to_string())
+    };
+    let output = receive(stdout)?;
+    let diagnostic = receive(stderr)?;
+    if status.success() {
+        Ok(String::from_utf8_lossy(&output).into_owned())
+    } else {
+        Err(format!(
+            "Command {} exited with {status}: {}",
+            argv[0],
+            String::from_utf8_lossy(&diagnostic)
+                .chars()
+                .take(512)
+                .collect::<String>()
+        ))
     }
 }
 
@@ -214,8 +242,7 @@ pub fn write_new(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
     let mut file = options
         .open(&temporary)
         .map_err(|error| error.to_string())?;
-    file.write_all(content)
-        .map_err(|error| error.to_string())?;
+    file.write_all(content).map_err(|error| error.to_string())?;
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode))
         .map_err(|error| error.to_string())?;
     drop(file);
@@ -243,6 +270,9 @@ pub fn directory(path: &Path, owner: u32, group: u32, mode: u32) -> Result<(), S
     Ok(())
 }
 
+/// Status, headers and bytes from a bounded Jenkins response.
+pub type JenkinsHttpResponse = (u32, Vec<(String, String)>, Vec<u8>);
+
 /// Minimal Jenkins HTTP client over ureq: Basic auth, optional form
 /// body, no redirects, bounded response.
 pub struct JenkinsHttp {
@@ -252,15 +282,15 @@ pub struct JenkinsHttp {
 
 impl JenkinsHttp {
     pub fn new(base: &str, username: &str, secret: &str) -> JenkinsHttp {
-        let encoded = base64::engine::general_purpose::STANDARD
-            .encode(format!("{username}:{secret}"));
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(format!("{username}:{secret}"));
         JenkinsHttp {
             base: base.to_string(),
             authorization: format!("Basic {encoded}"),
         }
     }
 
-    pub fn get(&self, path: &str) -> Result<(u32, Vec<(String, String)>, Vec<u8>), String> {
+    pub fn get(&self, path: &str) -> Result<JenkinsHttpResponse, String> {
         self.send("GET", path, None, &[])
     }
 
@@ -269,16 +299,10 @@ impl JenkinsHttp {
         path: &str,
         form: &[(&str, String)],
         extra_headers: &[(String, String)],
-    ) -> Result<(u32, Vec<(String, String)>, Vec<u8>), String> {
+    ) -> Result<JenkinsHttpResponse, String> {
         let body = form
             .iter()
-            .map(|(key, value)| {
-                format!(
-                    "{}={}",
-                    urlencoding(key),
-                    urlencoding(value)
-                )
-            })
+            .map(|(key, value)| format!("{}={}", urlencoding(key), urlencoding(value)))
             .collect::<Vec<_>>()
             .join("&");
         self.send("POST", path, Some(body.into_bytes()), extra_headers)
@@ -290,7 +314,7 @@ impl JenkinsHttp {
         path: &str,
         body: Option<Vec<u8>>,
         extra_headers: &[(String, String)],
-    ) -> Result<(u32, Vec<(String, String)>, Vec<u8>), String> {
+    ) -> Result<JenkinsHttpResponse, String> {
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .http_status_as_error(false)
@@ -320,9 +344,7 @@ impl JenkinsHttp {
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .send(body)
                     .map_err(|error| error.to_string())?,
-                None => request
-                    .send_empty()
-                    .map_err(|error| error.to_string())?,
+                None => request.send_empty().map_err(|error| error.to_string())?,
             }
         };
         let status = response.status().as_u16() as u32;

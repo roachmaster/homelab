@@ -22,7 +22,6 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
       CARGO_TERM_COLOR: always
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
@@ -48,19 +47,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            postgresql-16 postgresql-client-16 libpq-dev python3-psycopg2 python3-yaml
+            postgresql-16 postgresql-client-16 libpq-dev
           test -x /usr/lib/postgresql/16/bin/initdb
           command -v pg_config
-          python3 -B -c "import psycopg2, yaml"
       - name: Verify game asset cooking and pixel-art exports
         run: |
-          python3 -B -m unittest discover -s src/python/game-assets/tests -v
-          python3 -B -m unittest discover -s src/python/pixel-art/tests -v
+          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-cook
       - name: Authoritative shared repository quality gates
         run: make ci
       - name: Verify Mission Control portal backend suites (zero silent skips)
         if: github.event_name != 'pull_request'
-        run: python3 -B deploy/mission-control/backend-suites.py
+        run: make backend-suites
 
   pr-fast-gate:
     if: github.event_name == 'pull_request'
@@ -69,7 +66,6 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
       CARGO_TERM_COLOR: always
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
@@ -84,11 +80,11 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo fetch --manifest-path src/rust/Cargo.toml --locked
           node --version
-      - name: Install game asset cooker and YAML prerequisites
+      - name: Install game asset cooker prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgdk-pixbuf2.0-bin librsvg2-common imagemagick python3-yaml
+            libgdk-pixbuf2.0-bin librsvg2-common imagemagick
       - name: Formatting, portal style, and DAG guard
         run: |
           make fmt-check
@@ -110,26 +106,14 @@ jobs:
           run_selective() {
             local mode="$1"
             set +e
-            python3 -B src/rust/scripts/affected_build.py "$mode"
+            cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
             local rc=$?
             set -e
             if [ "$rc" -eq 0 ]; then
               return 0
             fi
             if [ "$rc" -eq 3 ]; then
-              python3 -B - "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode" <<'PY'
-          import pathlib, sys
-          sys.path.insert(0, "src/rust/scripts")
-          import yaml_io
-          plan = yaml_io.load_yaml(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if plan.get("incomplete_graph"):
-              print(f"FAIL: {sys.argv[2]} refused due to incomplete AST graph: {plan.get('graph_incomplete_reasons')}", file=sys.stderr)
-              sys.exit(3)
-          print(
-              f"NOTICE: {sys.argv[2]} conservatively deferred to authoritative full `check` job "
-              f"(reasons={plan.get('invalidation_reasons')}, global={plan.get('global_files')}, unmapped={plan.get('unmapped_files')})."
-          )
-          PY
+              cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
               return $?
             fi
             return "$rc"

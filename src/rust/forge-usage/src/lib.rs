@@ -9,6 +9,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod api;
+pub mod boot;
 pub mod collector;
 pub mod diagnostics;
 pub mod muse_process;

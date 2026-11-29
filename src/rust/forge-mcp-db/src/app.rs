@@ -3,7 +3,6 @@
 //! cursors. Transport lives in http.rs; authentication is the
 //! Authenticator trait (static tokens now, DualAuth with OAuth).
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,21 +16,20 @@ use crate::util::{epoch_now, hmac_sha256, sha256_hex};
 
 pub const SERVER_NAME: &str = "homelab-mcp-postgres";
 pub const SERVER_VERSION: &str = "0.1.0";
-pub const PROTOCOL_VERSIONS: [&str; 4] =
-    ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 pub const MCP_PATH: &str = "/mcp";
 pub const PRESENCE_PATH: &str = "/internal/agent-presence";
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
-const LIST_TABLES_SQL: &str = "
-SELECT table_schema, table_name, table_type FROM information_schema.tables
+const TABLES_FROM: &str = "
+FROM information_schema.tables
 WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
   AND ($1::text IS NULL OR table_schema = $1::text)
 ORDER BY table_schema, table_name
 LIMIT $2 OFFSET $3
 ";
-const DESCRIBE_SQL: &str = "
-SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+const COLUMNS_FROM: &str = "
+FROM information_schema.columns
 WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position
 ";
 
@@ -52,18 +50,56 @@ impl Authenticator for crate::auth::BearerTokenAuth {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResultView {
+    Compact,
+    Structured,
+    Full,
+}
+
+impl ResultView {
+    fn parse(value: Option<&Value>) -> Result<Self, &'static str> {
+        match value {
+            None => Ok(Self::Compact),
+            Some(v) => match v.as_str() {
+                Some("compact") => Ok(Self::Compact),
+                Some("structured") => Ok(Self::Structured),
+                Some("full") => Ok(Self::Full),
+                _ => Err("view must be compact, structured or full"),
+            },
+        }
+    }
+
+    fn result(self, payload: Value) -> Value {
+        match self {
+            Self::Compact => {
+                json!({"content":[{"type":"text","text":payload.to_string()}], "isError":false})
+            }
+            Self::Structured => json!({"content":[], "structuredContent":payload, "isError":false}),
+            Self::Full => json!({"content":[{"type":"text","text":payload.to_string()}],
+                                 "structuredContent":payload, "isError":false}),
+        }
+    }
+}
+
+fn view_property() -> Value {
+    json!({"type":"string","enum":["compact","structured","full"],
+           "description":"compact: JSON text (default); structured: one object; full: legacy metadata and both forms."})
+}
+
 pub fn tools_json() -> Value {
     json!([
         {
             "name": "query",
             "title": "Run a read-only SQL query",
-            "description": "Run one read-only SQL statement (SELECT, WITH, VALUES, TABLE, EXPLAIN or SHOW) against the Forge PostgreSQL database. Results are paginated: each call returns up to page_size rows and, when more rows exist, a next_cursor. To get the next page, call again with the same sql and cursor=next_cursor. Include an ORDER BY on a unique key so pages are stable. EXPLAIN and SHOW return a single page. The transaction is always rolled back.",
+            "description": "Read-only SQL. Select the fields you need. Use a unique ORDER BY for paging and pass next_cursor with the same SQL and page size.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "view": view_property(),
                     "sql": {"type": "string", "description": "A single read-only SQL statement."},
                     "page_size": {"type": "integer", "minimum": 1,
-                                  "description": "Rows per page (default 100, capped at the server maximum)."},
+                                  "description": "Rows requested. Compact pages default to at most 10."},
                     "cursor": {"type": "string",
                                "description": "next_cursor from the previous page of this same sql."},
                 },
@@ -79,7 +115,7 @@ pub fn tools_json() -> Value {
             "description": "List tables and views this server's database role can read. Paginated like query: pass next_cursor back as cursor with the same schema filter.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"schema": {"type": "string", "description": "Optional schema filter."},
+                "properties": {"view":view_property(), "schema": {"type": "string", "description": "Optional schema filter."},
                                "page_size": {"type": "integer", "minimum": 1},
                                "cursor": {"type": "string"}},
                 "additionalProperties": false,
@@ -93,12 +129,22 @@ pub fn tools_json() -> Value {
             "description": "List the columns, types and nullability of one readable table or view.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"schema": {"type": "string"}, "table": {"type": "string"}},
+                "properties": {"view":view_property(), "schema": {"type": "string"}, "table": {"type": "string"}},
                 "required": ["schema", "table"],
                 "additionalProperties": false,
             },
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true,
                             "openWorldHint": false},
+        },
+        {
+            "name": "get_task",
+            "description": "Read a Forge task by ID. Start with its brief. Request assignment or metadata only when needed.",
+            "inputSchema": {"type":"object","properties":{
+                "id":{"type":"string","format":"uuid"},
+                "section":{"type":"string","enum":["brief","assignment","metadata"]},
+                "view":view_property()
+            },"required":["id"],"additionalProperties":false},
+            "annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}
         },
     ])
 }
@@ -108,7 +154,7 @@ pub fn heartbeat_tool_json() -> Value {
         "name": "heartbeat",
         "title": "Report this authenticated agent connection",
         "description": "Record connection presence for the administrator-mapped authenticated client. Call every 60 seconds while connected; presence becomes stale after 180 seconds. This never advertises execution readiness or changes PostgreSQL.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+        "inputSchema": {"type": "object", "properties": {"view":view_property()}, "additionalProperties": false},
         "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true,
                         "openWorldHint": false},
     })
@@ -116,7 +162,7 @@ pub fn heartbeat_tool_json() -> Value {
 
 fn tool_scopes(name: &str) -> Option<&'static str> {
     match name {
-        "query" | "list_tables" | "describe_table" | "heartbeat" => Some("read"),
+        "query" | "list_tables" | "describe_table" | "get_task" | "heartbeat" => Some("read"),
         _ => None,
     }
 }
@@ -211,18 +257,24 @@ pub fn json_value(cell: &Cell, max_chars: usize) -> Value {
             Value::String(text)
         }
         Cell::Json(value) => json_value_json(value, max_chars),
-        Cell::Array(items) => {
-            Value::Array(items.iter().map(|item| json_value(item, max_chars)).collect())
-        }
+        Cell::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| json_value(item, max_chars))
+                .collect(),
+        ),
     }
 }
 
 fn json_value_json(value: &Value, max_chars: usize) -> Value {
     match value {
         Value::String(text) => Value::String(truncate(text, max_chars)),
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|item| json_value_json(item, max_chars)).collect())
-        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| json_value_json(item, max_chars))
+                .collect(),
+        ),
         Value::Object(map) => Value::Object(
             map.iter()
                 .map(|(key, item)| (key.clone(), json_value_json(item, max_chars)))
@@ -257,6 +309,7 @@ pub struct McpApp {
     pub config: Arc<Config>,
     pub auth: Arc<dyn Authenticator>,
     pub backend: Backend,
+    task_reader: Option<crate::task_read::TaskReader>,
     pub limiter: Arc<FailureLimiter>,
     pub login_limiter: Arc<FailureLimiter>,
     slots: Slots,
@@ -266,7 +319,6 @@ pub struct McpApp {
     /// OAuth server; None when OAuth is disabled or failed to open.
     pub oauth: Option<Arc<crate::oauth::OAuthServer>>,
 }
-
 
 impl McpApp {
     pub fn new(
@@ -288,10 +340,18 @@ impl McpApp {
             config,
             auth,
             backend,
+            task_reader: None,
             limiter,
             presence: None,
             oauth: None,
         }
+    }
+
+    /// Select an already-created task read capability. Other tools retain their
+    /// own backend; this does not bypass authentication, admission or formatting.
+    pub fn with_task_reader(mut self, task_reader: crate::task_read::TaskReader) -> Self {
+        self.task_reader = Some(task_reader);
+        self
     }
 
     /// handle_rpc(): a JSON-RPC response, or None for notifications.
@@ -345,7 +405,7 @@ impl McpApp {
                         "capabilities": {"tools": {"listChanged": false}},
                         "serverInfo": {"name": SERVER_NAME, "title": "Homelab PostgreSQL (read-only)",
                                        "version": SERVER_VERSION},
-                        "instructions": "Read-only access to the Homelab Forge PostgreSQL database. Use list_tables and describe_table to explore, then query with a single SELECT.",
+                        "instructions": "Start with get_task(id). Request section=assignment or metadata when needed. Use query for specific fields or events. Follow next_cursor for more rows.",
                     }),
                 ))
             }
@@ -357,10 +417,7 @@ impl McpApp {
                     .as_ref()
                     .is_some_and(|presence| presence.is_mapped(Some(principal)))
                 {
-                    tools
-                        .as_array_mut()
-                        .unwrap()
-                        .push(heartbeat_tool_json());
+                    tools.as_array_mut().unwrap().push(heartbeat_tool_json());
                 }
                 Some(result_response(request_id, json!({"tools": tools})))
             }
@@ -390,21 +447,16 @@ impl McpApp {
         if !principal.has_scope(scope) {
             return tool_error("token lacks the required scope");
         }
-        let mut arguments = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or(Value::Null);
+        let mut arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
         if is_falsy(&arguments) {
             arguments = Value::Object(Map::new());
         }
         if name == "heartbeat" {
-            let keys_ok = params
-                .as_object()
-                .is_some_and(|object| {
-                    object
-                        .keys()
-                        .all(|key| ["name", "arguments", "_meta"].contains(&key.as_str()))
-                });
+            let keys_ok = params.as_object().is_some_and(|object| {
+                object
+                    .keys()
+                    .all(|key| ["name", "arguments", "_meta"].contains(&key.as_str()))
+            });
             if !keys_ok {
                 return tool_error("heartbeat does not accept identity or other parameters");
             }
@@ -416,15 +468,21 @@ impl McpApp {
         if !arguments.is_object() {
             return tool_error("arguments must be an object");
         }
+        let view =
+            match ResultView::parse(arguments.as_object_mut().unwrap().remove("view").as_ref()) {
+                Ok(view) => view,
+                Err(message) => return tool_error(message),
+            };
         let started = Instant::now();
         let Some(_slot) = self.slots.acquire(Duration::from_secs(2)) else {
             return tool_error("server is busy; retry shortly");
         };
         let outcome = match name.as_str() {
-            "query" => self.tool_query(&arguments, principal),
-            "list_tables" => self.tool_list_tables(&arguments, principal),
-            "describe_table" => self.tool_describe_table(&arguments, principal),
-            "heartbeat" => self.tool_heartbeat(&arguments, principal),
+            "query" => self.tool_query(&arguments, principal, view),
+            "list_tables" => self.tool_list_tables(&arguments, principal, view),
+            "describe_table" => self.tool_describe_table(&arguments, principal, view),
+            "get_task" => self.tool_task(&arguments, view),
+            "heartbeat" => self.tool_heartbeat(&arguments, principal, view),
             _ => unreachable!(),
         };
         let (result, status) = match outcome {
@@ -441,39 +499,49 @@ impl McpApp {
         result
     }
 
-    fn tool_heartbeat(&self, arguments: &Value, principal: &Principal) -> Result<Value, String> {
-        if arguments.as_object().is_some_and(|object| !object.is_empty()) {
-            return Err("heartbeat accepts only an empty arguments object".to_string());
+    fn tool_heartbeat(
+        &self,
+        arguments: &Value,
+        principal: &Principal,
+        view: ResultView,
+    ) -> Result<Value, String> {
+        if arguments
+            .as_object()
+            .is_some_and(|object| !object.is_empty())
+        {
+            return Err("heartbeat accepts only an optional view".to_string());
         }
         let Some(presence) = &self.presence else {
             return Err("connection presence is not enabled".to_string());
         };
         let result = presence.heartbeat(principal).map_err(|error| error.0)?;
-        Ok(json!({
-            "content": [{"type": "text", "text": serde_json::to_string(&result).unwrap()}],
-            "structuredContent": result,
-            "isError": false,
+        Ok(view.result(if view == ResultView::Full {
+            result
+        } else {
+            json!({"state": result["state"]})
         }))
     }
 
     // --- pagination -------------------------------------------------
 
-    fn page_args(&self, arguments: &Value) -> Result<i64, ToolError> {
-        let size = arguments
-            .get("page_size")
-            .cloned()
-            .unwrap_or(Value::from(self.config.default_page_size));
+    fn page_args(&self, arguments: &Value, view: ResultView) -> Result<i64, ToolError> {
+        let size = arguments.get("page_size").cloned().unwrap_or(Value::from(
+            if view == ResultView::Full {
+                self.config.default_page_size
+            } else {
+                self.config.default_page_size.min(10)
+            },
+        ));
         match size.as_i64() {
-            Some(value) if !size.is_f64() && value >= 1 => {
-                Ok(value.min(self.config.max_rows))
-            }
-            _ => Err(ToolError("page_size must be a positive integer".to_string())),
+            Some(value) if !size.is_f64() && value >= 1 => Ok(value.min(self.config.max_rows)),
+            _ => Err(ToolError(
+                "page_size must be a positive integer".to_string(),
+            )),
         }
     }
 
     fn binding(&self, tool: &str, principal: &Principal, subject: &Value) -> String {
-        let material = serde_json::to_string(&json!([tool, principal.token_id, subject]))
-            .unwrap();
+        let material = serde_json::to_string(&json!([tool, principal.token_id, subject])).unwrap();
         sha256_hex(material.as_bytes())[..32].to_string()
     }
 
@@ -485,9 +553,7 @@ impl McpApp {
         }))
         .unwrap();
         let mac = hmac_sha256(&self.cursor_key, payload.as_bytes());
-        let encode = |data: &[u8]| {
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
-        };
+        let encode = |data: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data);
         format!("{}.{}", encode(payload.as_bytes()), encode(&mac))
     }
 
@@ -509,9 +575,7 @@ impl McpApp {
         let decode = |text: &str| {
             base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .decode(text)
-                .or_else(|_| {
-                    base64::engine::general_purpose::URL_SAFE.decode(text)
-                })
+                .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(text))
         };
         let (payload_part, mac_part) = cursor.split_once('.').unwrap();
         let (Ok(payload), Ok(mac)) = (decode(payload_part), decode(mac_part)) else {
@@ -520,15 +584,13 @@ impl McpApp {
         let expected = hmac_sha256(&self.cursor_key, &payload);
         if !crate::util::constant_time_eq(&mac, &expected) {
             return Err(ToolError(
-                "invalid or expired cursor (cursors do not survive a server restart)"
-                    .to_string(),
+                "invalid or expired cursor (cursors do not survive a server restart)".to_string(),
             ));
         }
         let data: Value = serde_json::from_slice(&payload).map_err(|_| invalid())?;
         if data.get("b").and_then(Value::as_str) != Some(binding) {
             return Err(ToolError(
-                "cursor does not match this request; resend the same arguments with it"
-                    .to_string(),
+                "cursor does not match this request; resend the same arguments with it".to_string(),
             ));
         }
         if data.get("e").and_then(Value::as_i64).unwrap_or(0) < epoch_now() as i64 {
@@ -552,53 +614,85 @@ impl McpApp {
         offset: i64,
         page_size: Option<i64>,
         binding: Option<&str>,
+        view: ResultView,
     ) -> Value {
-        let limit_chars = self.config.max_cell_chars;
-        let mut data: Vec<BTreeMap<String, Value>> = rows
+        let mut data: Vec<Value> = rows
             .iter()
             .map(|row| {
-                columns
+                let cells = row
                     .iter()
-                    .cloned()
-                    .zip(row.iter().map(|cell| json_value(cell, limit_chars)))
-                    .collect()
+                    .map(|cell| json_value(cell, self.config.max_cell_chars));
+                if view == ResultView::Full {
+                    Value::Object(columns.iter().cloned().zip(cells).collect())
+                } else {
+                    Value::Array(cells.collect())
+                }
             })
             .collect();
-        let mut size_cut = false;
+        let original_len = data.len();
+        let budget = if view == ResultView::Full {
+            self.config.max_response_bytes
+        } else {
+            self.config.max_response_bytes.min(8192)
+        };
         loop {
-            let more = has_more || size_cut;
+            let more = has_more || data.len() < original_len;
             let following = offset + data.len() as i64;
-            let cursor = if more && binding.is_some() && following <= self.config.max_offset {
-                Some(self.make_cursor(binding.unwrap(), following))
+            let cursor = binding
+                .filter(|_| more && following <= self.config.max_offset)
+                .map(|binding| self.make_cursor(binding, following));
+            let payload = if view == ResultView::Full {
+                json!({
+                    "columns": columns, "rows": data, "row_count": data.len(),
+                    "offset": offset, "page_size": page_size.unwrap_or(data.len() as i64),
+                    "has_more": more, "truncated": more, "next_cursor": cursor,
+                })
             } else {
-                None
+                let mut page = json!({"columns": columns, "rows": data});
+                if let Some(cursor) = cursor {
+                    page["next_cursor"] = json!(cursor);
+                } else if more {
+                    page["truncated"] = json!(true);
+                }
+                page
             };
-            let payload = json!({
-                "columns": columns,
-                "rows": data,
-                "row_count": data.len(),
-                "offset": offset,
-                "page_size": page_size.unwrap_or(data.len() as i64),
-                "has_more": more,
-                "next_cursor": cursor,
-                "truncated": more,
-            });
-            let text = serde_json::to_string(&payload).unwrap();
-            if text.len() <= self.config.max_response_bytes || data.len() <= 1 {
-                return json!({
-                    "content": [{"type": "text", "text": text}],
-                    "structuredContent": payload,
-                    "isError": false,
-                });
+            if payload.to_string().len() <= budget {
+                return view.result(payload);
+            }
+            if data.len() <= 1 {
+                return tool_error("One row exceeds the result budget. Select fewer fields or request a slice of a large value.");
             }
             data.truncate(data.len() / 2);
-            size_cut = true;
         }
+    }
+
+    fn tool_task(&self, arguments: &Value, view: ResultView) -> Result<Value, String> {
+        let outcome = match &self.task_reader {
+            Some(reader) => reader.dispatch(arguments),
+            None => crate::task_read::dispatch(&self.backend, arguments),
+        }
+        .map_err(|error| error.0)?;
+        let row = outcome.rows.first().ok_or("task not found")?;
+        let result = outcome
+            .columns
+            .iter()
+            .cloned()
+            .zip(
+                row.iter()
+                    .map(|cell| json_value(cell, self.config.max_cell_chars)),
+            )
+            .collect();
+        Ok(view.result(Value::Object(result)))
     }
 
     // --- tools ------------------------------------------------------
 
-    fn tool_query(&self, arguments: &Value, principal: &Principal) -> Result<Value, String> {
+    fn tool_query(
+        &self,
+        arguments: &Value,
+        principal: &Principal,
+        view: ResultView,
+    ) -> Result<Value, String> {
         if arguments
             .as_object()
             .unwrap()
@@ -609,20 +703,16 @@ impl McpApp {
         }
         let sql = check_read_only(arguments.get("sql").and_then(Value::as_str))
             .map_err(|error: GuardError| error.0)?;
-        let page_size = self.page_args(arguments).map_err(|error| error.0)?;
+        let page_size = self.page_args(arguments, view).map_err(|error| error.0)?;
         let stripped = strip_literals(&sql).map_err(|error: GuardError| error.0)?;
-        let first = first_word(&stripped)
-            .unwrap_or_default()
-            .to_lowercase();
+        let first = first_word(&stripped).unwrap_or_default().to_lowercase();
         let pageable = PAGEABLE_FIRST.contains(&first.as_str());
         let cursor = arguments.get("cursor");
         let (binding, offset) = if pageable {
-            let binding = self.binding(
-                "query",
-                principal,
-                &json!([sql, page_size]),
-            );
-            let offset = self.read_cursor(cursor, &binding).map_err(|error| error.0)?;
+            let binding = self.binding("query", principal, &json!([sql, page_size]));
+            let offset = self
+                .read_cursor(cursor, &binding)
+                .map_err(|error| error.0)?;
             (Some(binding), offset)
         } else if cursor.is_some() {
             let offset = self
@@ -643,6 +733,7 @@ impl McpApp {
             offset,
             Some(page_size),
             binding.as_deref(),
+            view,
         ))
     }
 
@@ -650,6 +741,7 @@ impl McpApp {
         &self,
         arguments: &Value,
         principal: &Principal,
+        view: ResultView,
     ) -> Result<Value, String> {
         let schema = arguments.get("schema").cloned().unwrap_or(Value::Null);
         let keys_ok = arguments
@@ -658,11 +750,9 @@ impl McpApp {
             .keys()
             .all(|key| ["schema", "page_size", "cursor"].contains(&key.as_str()));
         if !keys_ok || !(schema.is_null() || schema.is_string()) {
-            return Err(
-                "arguments are schema (string), page_size and cursor".to_string(),
-            );
+            return Err("arguments are schema (string), page_size and cursor".to_string());
         }
-        let page_size = self.page_args(arguments).map_err(|error| error.0)?;
+        let page_size = self.page_args(arguments, view).map_err(|error| error.0)?;
         let binding = self.binding("list_tables", principal, &json!([schema, page_size]));
         let offset = self
             .read_cursor(arguments.get("cursor"), &binding)
@@ -672,16 +762,18 @@ impl McpApp {
             Param::Int(page_size + 1),
             Param::Int(offset),
         ];
+        let columns = if view == ResultView::Full {
+            "table_schema, table_name, table_type"
+        } else {
+            "table_schema, table_name"
+        };
+        let sql = format!("SELECT {columns} {TABLES_FROM}");
         let outcome = self
             .backend
-            .run(LIST_TABLES_SQL, &params, page_size + 1, 0, false)
+            .run(&sql, &params, page_size + 1, 0, false)
             .map_err(|error| error.0)?;
         let has_more = outcome.rows.len() as i64 > page_size;
-        let rows: Vec<Vec<Cell>> = outcome
-            .rows
-            .into_iter()
-            .take(page_size as usize)
-            .collect();
+        let rows: Vec<Vec<Cell>> = outcome.rows.into_iter().take(page_size as usize).collect();
         Ok(self.rows_result(
             outcome.columns,
             rows,
@@ -689,6 +781,7 @@ impl McpApp {
             offset,
             Some(page_size),
             Some(&binding),
+            view,
         ))
     }
 
@@ -696,6 +789,7 @@ impl McpApp {
         &self,
         arguments: &Value,
         _principal: &Principal,
+        view: ResultView,
     ) -> Result<Value, String> {
         let schema = arguments.get("schema");
         let table = arguments.get("table");
@@ -704,9 +798,7 @@ impl McpApp {
             .unwrap()
             .keys()
             .all(|key| ["schema", "table"].contains(&key.as_str()));
-        if !keys_ok
-            || !schema.is_some_and(Value::is_string)
-            || !table.is_some_and(Value::is_string)
+        if !keys_ok || !schema.is_some_and(Value::is_string) || !table.is_some_and(Value::is_string)
         {
             return Err("schema and table must be strings".to_string());
         }
@@ -716,24 +808,27 @@ impl McpApp {
             Param::Text(Some(schema.to_string())),
             Param::Text(Some(table.to_string())),
         ];
+        let columns = if view == ResultView::Full {
+            "column_name, data_type, is_nullable, column_default"
+        } else {
+            "column_name, data_type"
+        };
+        let sql = format!("SELECT {columns} {COLUMNS_FROM}");
         let outcome = self
             .backend
-            .run(DESCRIBE_SQL, &params, self.config.max_rows, 0, false)
+            .run(&sql, &params, self.config.max_rows, 0, false)
             .map_err(|error| error.0)?;
-        let result = self.rows_result(
+        if outcome.rows.is_empty() {
+            return Err(format!("no readable table {schema}.{table}"));
+        }
+        Ok(self.rows_result(
             outcome.columns,
             outcome.rows,
             outcome.has_more,
             0,
             None,
             None,
-        );
-        if result["structuredContent"]["rows"]
-            .as_array()
-            .is_some_and(|rows| rows.is_empty())
-        {
-            return Err(format!("no readable table {schema}.{table}"));
-        }
-        Ok(result)
+            view,
+        ))
     }
 }

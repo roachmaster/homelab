@@ -17,7 +17,7 @@ pub(super) const BODY: &[Node] = &[
     ),
     element!(Section [Id = "cooking", Class = "design-section", AriaLabelledby = "cooking-title"];
         element!(H2 [Id = "cooking-title"]; text("Cook a reproducible build")),
-        element!(P; text("src/python/game-assets/cook.py validates both authored levels and the Scout recipe/skin, exports canonical level JSON and a 4x atlas, and builds the version-1 manifest. The manifest records stable IDs, relative paths, SHA-256, required dependencies and optional dependencies. cook-state.json records authoring fingerprints for incremental reuse.")),
+        element!(P; text("forge-asset-cook (src/rust/forge-asset-cook) validates both authored levels and the Scout recipe/skin, exports canonical level JSON and a 4x atlas, and builds the version-1 manifest. The manifest records stable IDs, relative paths, SHA-256, required dependencies and optional dependencies. cook-state.json records authoring fingerprints for incremental reuse.")),
         element!(Div [Class = "gallery contract-sequences"];
             element!(Figure [Class = "wireframe"];
                 element!(Figcaption;

@@ -20,9 +20,9 @@ use crate::pinned_recipe::{
 };
 use crate::retry_policy::AGENT_RETRY_LIMIT;
 use crate::validation::is_identifier;
+use crate::work_error::WorkError;
 use crate::workflow::NATIVE_POLICY_DIGESTS;
 use crate::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
-use crate::work_error::WorkError;
 
 pub const CONFIG_ENV_VAR: &str = "FORGE_RUNNER_WORK_CONFIG";
 pub const USAGE_CONFIG_ENV_VAR: &str = "FORGE_RUNNER_USAGE_CONFIG";
@@ -192,7 +192,7 @@ pub fn canonical_profile_slug(profile_alias: &str) -> Result<String, String> {
         return Err("Invalid canonical profile slug".to_string());
     }
     let truncated: String = slug.chars().take(64).collect();
-    let slug = truncated.trim_end_matches(|c| c == '.' || c == '_' || c == '-');
+    let slug = truncated.trim_end_matches(['.', '_', '-']);
     if slug.is_empty()
         || slug.len() > 64
         || !slug
@@ -209,18 +209,13 @@ pub fn canonical_profile_slug(profile_alias: &str) -> Result<String, String> {
     Ok(slug.to_string())
 }
 
-pub fn validate_persistent_branch(
-    branch: &str,
-    allow_non_forge: bool,
-) -> Result<String, String> {
+pub fn validate_persistent_branch(branch: &str, allow_non_forge: bool) -> Result<String, String> {
     let validated = validate_git_branch_name(branch)?;
     if validated == "main" {
         return Err("Persistent agent branch cannot be main".to_string());
     }
     if validated.starts_with("forge/task-") {
-        return Err(
-            "Persistent agent branch cannot use ephemeral forge/task-* prefix".to_string(),
-        );
+        return Err("Persistent agent branch cannot use ephemeral forge/task-* prefix".to_string());
     }
     if !allow_non_forge && !is_forge_branch(&validated) {
         return Err("Native persistent agent branch must be under forge/*".to_string());
@@ -295,7 +290,9 @@ impl ApiProfile {
             return Err("Invalid work profile model".to_string());
         }
         if backup_models.len() > 4
-            || backup_models.iter().any(|m| m.trim().is_empty() || !is_printable_ascii_128(m))
+            || backup_models
+                .iter()
+                .any(|m| m.trim().is_empty() || !is_printable_ascii_128(m))
             || backup_models.iter().collect::<BTreeSet<_>>().len() != backup_models.len()
             || backup_models.iter().any(|m| m == model)
             || (!backup_models.is_empty() && backend != "antigravity")
@@ -324,24 +321,17 @@ impl ApiProfile {
             model: model.to_string(),
             resource_profile: resource_profile.to_string(),
             label,
-            execution_enabled: execution_enabled
-                .unwrap_or(!matches!(backend, "grok" | "muse")),
+            execution_enabled: execution_enabled.unwrap_or(!matches!(backend, "grok" | "muse")),
             backup_models,
             quota_handoff_profile,
             branch: String::new(),
         };
-        if profile.is_external()
-            && (profile.backend != "muse" || profile.model != EXTERNAL_MODEL)
-        {
+        if profile.is_external() && (profile.backend != "muse" || profile.model != EXTERNAL_MODEL) {
             return Err("Invalid external database work profile".to_string());
         }
         let resolved_branch = match branch {
             None => default_agent_branch(alias)?,
-            Some(branch) => validate_profile_branch(
-                alias,
-                &branch,
-                profile.is_external(),
-            )?,
+            Some(branch) => validate_profile_branch(alias, &branch, profile.is_external())?,
         };
         Ok(ApiProfile {
             branch: resolved_branch,
@@ -433,6 +423,7 @@ pub struct WorkApiConfig {
     pub delivery_repair_projects: Vec<String>,
     pub identity_protocol: String,
     pub workflow_policy_compatibility: String,
+    pub delivery_repair_authors: Vec<(String, String)>,
 }
 
 impl WorkApiConfig {
@@ -445,6 +436,27 @@ impl WorkApiConfig {
             .iter()
             .find(|(name, _)| name == alias)
             .map(|(_, policy)| policy)
+    }
+
+    /// Keep the historical default identity subject; explicit alternatives each
+    /// have their own generation stream in the existing M44 catalog.
+    pub fn policy_identity_subject(&self, project: &str, kind: &str, snapshot: &Value) -> String {
+        if kind == "workflow_policy" {
+            if let (Some(policy), Some(author)) = (
+                self.project_workflow(project),
+                snapshot["author_profile"].as_str(),
+            ) {
+                if author != policy.author_profile
+                    && policy
+                        .additional_author_profiles
+                        .iter()
+                        .any(|alias| alias == author)
+                {
+                    return format!("policy:author:{author}");
+                }
+            }
+        }
+        "policy".to_string()
     }
 
     pub fn external_workflow(&self, alias: &str) -> Option<&ExternalWorkflowPolicy> {
@@ -502,9 +514,8 @@ impl WorkApiConfig {
             });
         }
         if native_policy_digest(&profile.resource_profile, &profile.backend).is_some() {
-            let policy_digest =
-                native_policy_digest(&profile.resource_profile, &profile.backend)
-                    .expect("native checked");
+            let policy_digest = native_policy_digest(&profile.resource_profile, &profile.backend)
+                .expect("native checked");
             let payload = json!({
                 "version": 2,
                 "backend": profile.backend,
@@ -599,7 +610,46 @@ impl WorkApiConfig {
             delivery_repair_projects: self.delivery_repair_projects.clone(),
             identity_protocol: self.identity_protocol.clone(),
             workflow_policy_compatibility: self.workflow_policy_compatibility.clone(),
+            delivery_repair_authors: self.delivery_repair_authors.clone(),
         }
+    }
+
+    /// Repair-only derived roles; normal project defaults and frozen workflows remain untouched.
+    pub fn delivery_repair_workflow(&self, project: &str) -> Option<ProjectWorkflowPolicy> {
+        let mut policy = self.project_workflow(project)?.clone();
+        if let Some((_, author)) = self
+            .delivery_repair_authors
+            .iter()
+            .find(|(alias, _)| alias == project)
+        {
+            policy.author_profile = author.clone();
+        }
+        Some(policy)
+    }
+
+    pub fn delivery_submission_config(
+        &self,
+        project: &str,
+        profile: &str,
+        digest: Option<&str>,
+    ) -> Result<Self, WorkError> {
+        if !self.delivery_enabled || !self.delivery_repair_projects.iter().any(|p| p == project) {
+            return Err(WorkError::rejected(403, "denied"));
+        }
+        let mut selected = self.clone();
+        if let Some(policy) = self.delivery_repair_workflow(project) {
+            let snapshot = policy.snapshot(self, &self.repair_policy, &native_policy_matches)?;
+            if profile == policy.author_profile && digest == snapshot["policy_digest"].as_str() {
+                if let Some((_, current)) = selected
+                    .project_workflows
+                    .iter_mut()
+                    .find(|(alias, _)| alias == project)
+                {
+                    *current = policy;
+                }
+            }
+        }
+        Ok(selected)
     }
 
     /// WorkService._workflow_snapshot + _require_workflow_submission:
@@ -655,6 +705,7 @@ impl WorkApiConfig {
             }
             return Ok(None);
         };
+        let policy = policy.for_author(profile).unwrap_or_else(|| policy.clone());
         let snapshot = policy.snapshot(self, &self.repair_policy, &native_policy_matches)?;
         require_workflow_submission(
             mode,
@@ -696,49 +747,25 @@ fn require_workflow_submission(
     current_identity: &dyn Fn() -> Option<Value>,
 ) -> Result<(), WorkError> {
     if mode != "plan" {
-        return Err(rejected_reason(
-            409,
-            "result_mismatch",
-            "workflow_mode",
-        ));
+        return Err(rejected_reason(409, "result_mismatch", "workflow_mode"));
     }
     if profile != author_profile {
-        return Err(rejected_reason(
-            409,
-            "result_mismatch",
-            "workflow_profile",
-        ));
+        return Err(rejected_reason(409, "result_mismatch", "workflow_profile"));
     }
     if digest.is_none() && policy_id.is_none() {
-        return Err(rejected_reason(
-            409,
-            "result_mismatch",
-            "policy_missing",
-        ));
+        return Err(rejected_reason(409, "result_mismatch", "policy_missing"));
     }
     if let Some(digest) = digest {
         if digest != current_digest {
-            return Err(rejected_reason(
-                409,
-                "result_mismatch",
-                "policy_stale",
-            ));
+            return Err(rejected_reason(409, "result_mismatch", "policy_stale"));
         }
     }
     if let Some(policy_id) = policy_id {
         let Some(identity) = current_identity() else {
-            return Err(rejected_reason(
-                409,
-                "result_mismatch",
-                "policy_missing",
-            ));
+            return Err(rejected_reason(409, "result_mismatch", "policy_missing"));
         };
         if identity["policy_id"].as_str() != Some(policy_id.to_string().as_str()) {
-            return Err(rejected_reason(
-                409,
-                "result_mismatch",
-                "policy_stale",
-            ));
+            return Err(rejected_reason(409, "result_mismatch", "policy_stale"));
         }
     }
     Ok(())
@@ -774,7 +801,7 @@ impl WorkflowCatalog for WorkApiConfig {
         &self,
         alias: &str,
         mode: &str,
-        _native_policy_matches: &dyn Fn(Option<&str>, Option<&str>, Option<&str>) -> bool,
+        _native_policy_matches: &crate::workflow_policy::NativePolicyMatcher<'_>,
     ) -> Option<PinnedRecipe> {
         self.resolve_recipe(alias, mode)
     }
@@ -784,7 +811,7 @@ impl WorkflowCatalog for WorkApiConfig {
         alias: &str,
         mode: &str,
         model: &str,
-        _native_policy_matches: &dyn Fn(Option<&str>, Option<&str>, Option<&str>) -> bool,
+        _native_policy_matches: &crate::workflow_policy::NativePolicyMatcher<'_>,
     ) -> Option<PinnedRecipe> {
         self.resolve_backup_recipe(alias, mode, model)
     }
@@ -793,7 +820,7 @@ impl WorkflowCatalog for WorkApiConfig {
 // --- parse_work_config (work_config.py) ---
 
 const CONFIG_REQUIRED_KEYS: [&str; 4] = ["owner", "allowed_projects", "allowed_modes", "profiles"];
-const CONFIG_ALLOWED_KEYS: [&str; 13] = [
+const CONFIG_ALLOWED_KEYS: [&str; 14] = [
     "owner",
     "allowed_projects",
     "allowed_modes",
@@ -805,6 +832,7 @@ const CONFIG_ALLOWED_KEYS: [&str; 13] = [
     "external_workflows",
     "delivery_enabled",
     "delivery_repair_projects",
+    "delivery_repair_authors",
     "identity_protocol",
     "workflow_policy_compatibility",
 ];
@@ -859,9 +887,7 @@ fn freeze_workflows(
                 .iter()
                 .all(|mode| config.allowed_modes.iter().any(|allowed| allowed == mode))
         {
-            return Err(
-                "Workflow requires granted project and all execution modes".to_string(),
-            );
+            return Err("Workflow requires granted project and all execution modes".to_string());
         }
         let raw_object = raw
             .as_object()
@@ -873,10 +899,13 @@ fn freeze_workflows(
             "max_plan_revisions",
             "auto_merge",
             "merge_method",
+            "additional_author_profiles",
         ];
         if !raw_object.contains_key("author_profile")
             || !raw_object.contains_key("reviewer_profile")
-            || raw_object.keys().any(|key| !allowed.contains(&key.as_str()))
+            || raw_object
+                .keys()
+                .any(|key| !allowed.contains(&key.as_str()))
         {
             return Err("Invalid project workflow policy".to_string());
         }
@@ -891,9 +920,7 @@ fn freeze_workflows(
         }
         let max_plan_revisions = match raw_object.get("max_plan_revisions") {
             None => AGENT_RETRY_LIMIT,
-            Some(number) if crate::validation::is_int(number) => {
-                number.as_i64().unwrap_or(-1)
-            }
+            Some(number) if crate::validation::is_int(number) => number.as_i64().unwrap_or(-1),
             Some(_) => return Err("Invalid workflow revision policy".to_string()),
         };
         let auto_merge = match raw_object.get("auto_merge") {
@@ -901,7 +928,7 @@ fn freeze_workflows(
             Some(Value::Bool(value)) => *value,
             Some(_) => return Err("Invalid workflow merge delegation".to_string()),
         };
-        let policy = ProjectWorkflowPolicy::new(
+        let mut policy = ProjectWorkflowPolicy::new(
             raw_object["author_profile"].as_str().unwrap_or_default(),
             raw_object["reviewer_profile"].as_str().unwrap_or_default(),
             max_plan_revisions,
@@ -917,6 +944,34 @@ fn freeze_workflows(
         policy
             .snapshot(config, &default_repair_policy(), &native_policy_matches)
             .map_err(|error| error.to_string())?;
+        if let Some(extra) = raw_object.get("additional_author_profiles") {
+            let aliases = if extra.as_array().is_some_and(Vec::is_empty) {
+                Vec::new()
+            } else {
+                unique_sequence(extra, "additional_author_profiles", Some(MAX_PROFILES))?
+            };
+            for alias in &aliases {
+                let profile = config
+                    .profile(alias)
+                    .ok_or("Unknown workflow author profile")?;
+                if alias == &policy.author_profile
+                    || alias == &policy.reviewer_profile
+                    || !profile.execution_enabled
+                    || profile.is_external()
+                    || owned_feature_branch(alias) != Some(profile.branch.as_str())
+                    || profile.quota_handoff_profile.as_deref()
+                        == Some(policy.reviewer_profile.as_str())
+                {
+                    return Err("Additional workflow author requires an enabled independent owned native profile".into());
+                }
+                let mut derived = policy.clone();
+                derived.author_profile = alias.clone();
+                derived
+                    .snapshot(config, &default_repair_policy(), &native_policy_matches)
+                    .map_err(|error| error.to_string())?;
+            }
+            policy.additional_author_profiles = aliases;
+        }
         result.push((project.clone(), policy));
     }
     Ok(result)
@@ -1015,13 +1070,17 @@ pub fn parse_work_config(raw: &Value) -> Result<WorkApiConfig, String> {
             spec["backend"].as_str().unwrap_or_default(),
             spec["model"].as_str().unwrap_or_default(),
             spec["resource_profile"].as_str().unwrap_or_default(),
-            spec.get("label").and_then(Value::as_str).map(str::to_string),
+            spec.get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             execution_enabled,
             backup_models,
             spec.get("quota_handoff_profile")
                 .and_then(Value::as_str)
                 .map(str::to_string),
-            spec.get("branch").and_then(Value::as_str).map(str::to_string),
+            spec.get("branch")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         )?);
     }
     profiles.sort_by(|a, b| a.alias.cmp(&b.alias));
@@ -1095,6 +1154,7 @@ pub fn parse_work_config(raw: &Value) -> Result<WorkApiConfig, String> {
         delivery_repair_projects: Vec::new(),
         identity_protocol,
         workflow_policy_compatibility,
+        delivery_repair_authors: Vec::new(),
     };
     // WorkCatalog.__init__ quota-handoff validation.
     for profile in &config.profiles {
@@ -1109,9 +1169,7 @@ pub fn parse_work_config(raw: &Value) -> Result<WorkApiConfig, String> {
                 && native_policy_digest(&target.resource_profile, &target.backend).is_some()
         });
         if !valid {
-            return Err(
-                "Quota handoff requires an enabled native Codex profile".to_string(),
-            );
+            return Err("Quota handoff requires an enabled native Codex profile".to_string());
         }
         for mode in ["plan", "implement"] {
             let recipe = config.resolve_recipe(target_alias, mode);
@@ -1124,9 +1182,7 @@ pub fn parse_work_config(raw: &Value) -> Result<WorkApiConfig, String> {
                     )
             });
             if !valid {
-                return Err(
-                    "Quota handoff requires current immutable execution policy".to_string(),
-                );
+                return Err("Quota handoff requires current immutable execution policy".to_string());
             }
         }
     }
@@ -1144,8 +1200,11 @@ pub fn parse_work_config(raw: &Value) -> Result<WorkApiConfig, String> {
     }
     if let Some(external) = object.get("external_workflows") {
         let projects: BTreeSet<String> = config.allowed_projects.iter().cloned().collect();
-        let profile_names: BTreeSet<String> =
-            config.profiles.iter().map(|profile| profile.alias.clone()).collect();
+        let profile_names: BTreeSet<String> = config
+            .profiles
+            .iter()
+            .map(|profile| profile.alias.clone())
+            .collect();
         let modes: BTreeSet<String> = config.allowed_modes.iter().cloned().collect();
         let frozen = freeze_external_workflows(
             external,
@@ -1183,10 +1242,18 @@ pub fn parse_work_config(raw: &Value) -> Result<WorkApiConfig, String> {
     for alias in &delivery_repair_projects {
         let policy = config
             .project_workflow(alias)
-            .map(|policy| (policy.author_profile.clone(), policy.reviewer_profile.clone()))
+            .map(|policy| {
+                (
+                    policy.author_profile.clone(),
+                    policy.reviewer_profile.clone(),
+                )
+            })
             .or_else(|| {
                 config.external_workflow(alias).map(|policy| {
-                    (policy.author_profile.clone(), policy.reviewer_profile.clone())
+                    (
+                        policy.author_profile.clone(),
+                        policy.reviewer_profile.clone(),
+                    )
                 })
             });
         let valid = policy.is_some_and(|(author, reviewer)| {
@@ -1199,12 +1266,52 @@ pub fn parse_work_config(raw: &Value) -> Result<WorkApiConfig, String> {
         });
         if !valid {
             return Err(
-                "Delivery repair requires current enabled author and reviewer policy"
-                    .to_string(),
+                "Delivery repair requires current enabled author and reviewer policy".to_string(),
             );
         }
     }
     config.delivery_repair_projects = delivery_repair_projects;
+    if let Some(raw) = object.get("delivery_repair_authors") {
+        let map = raw
+            .as_object()
+            .filter(|map| map.len() <= 64)
+            .ok_or("Invalid delivery repair authors")?;
+        for (project, author) in map {
+            let author = author
+                .as_str()
+                .filter(|value| is_identifier_str(value))
+                .ok_or("Invalid delivery repair author")?;
+            if config.workflow_policy_compatibility != "forge-frozen-workflow-roles-v1" {
+                return Err("Delivery repair author requires native frozen-role policy".into());
+            }
+            let base = config
+                .project_workflow(project)
+                .ok_or("Delivery repair author requires native frozen-role policy")?;
+            let profile = config
+                .profile(author)
+                .ok_or("Invalid delivery repair author")?;
+            if owned_feature_branch(author) != Some(profile.branch.as_str()) {
+                return Err("Delivery repair author requires its owned feature branch".into());
+            }
+            if !profile.execution_enabled
+                || profile.quota_handoff_profile.as_deref() == Some(base.reviewer_profile.as_str())
+                || !config
+                    .profile(&base.reviewer_profile)
+                    .is_some_and(|p| p.execution_enabled)
+                || author == base.reviewer_profile
+            {
+                return Err("Delivery repair requires enabled independent role profiles".into());
+            }
+            let mut derived = base.clone();
+            derived.author_profile = author.into();
+            derived
+                .snapshot(&config, &config.repair_policy, &native_policy_matches)
+                .map_err(|e| format!("Invalid repair workflow: {e:?}"))?;
+            config
+                .delivery_repair_authors
+                .push((project.clone(), author.into()));
+        }
+    }
     Ok(config)
 }
 
@@ -1232,6 +1339,221 @@ mod tests {
         })
     }
 
+    fn repair_sample() -> Value {
+        let mut value = sample();
+        value["profiles"]["codex-author"]["branch"] = json!("feature/codex");
+        value["profiles"]["codex-primary"] =
+            json!({"backend":"codex","model":"gpt-5","resource_profile":"forge-coding-v10"});
+        value["profiles"]["grok-primary"] = json!({"backend":"grok","model":"fixture","resource_profile":"forge-coding-v10","branch":"feature/grok","execution_enabled":true});
+        value["project_workflows"] =
+            json!({"homelab":{"author_profile":"grok-primary","reviewer_profile":"codex-primary"}});
+        value["workflow_policy_compatibility"] = json!("forge-frozen-workflow-roles-v1");
+        value["delivery_enabled"] = json!(true);
+        value["delivery_repair_projects"] = json!(["homelab"]);
+        value
+    }
+
+    fn author_options_sample() -> Value {
+        let mut raw = repair_sample();
+        raw["profiles"]["agy-primary"] = json!({"backend":"antigravity","model":"fixture","resource_profile":"forge-coding-v10","branch":"feature/agy"});
+        raw["project_workflows"]["homelab"]["additional_author_profiles"] = json!(["agy-primary"]);
+        raw
+    }
+
+    #[test]
+    fn additional_author_freezes_only_selected_roles_and_leaves_default_and_repairs_intact() {
+        let legacy = parse_work_config(&repair_sample()).unwrap();
+        let mut raw = author_options_sample();
+        raw["delivery_repair_authors"] = json!({"homelab":"codex-author"});
+        let selected = parse_work_config(&raw).unwrap();
+        let snapshot = |config: &WorkApiConfig, author: &str| {
+            config
+                .project_workflow("homelab")
+                .unwrap()
+                .for_author(author)
+                .unwrap()
+                .snapshot(config, &config.repair_policy, &native_policy_matches)
+                .unwrap()
+        };
+        assert_eq!(
+            snapshot(&legacy, "grok-primary"),
+            snapshot(&selected, "grok-primary")
+        );
+        let extra = snapshot(&selected, "agy-primary");
+        assert_eq!(extra["author_profile"], "agy-primary");
+        assert_eq!(extra["reviewer_profile"], "codex-primary");
+        assert_ne!(
+            extra["policy_digest"],
+            snapshot(&legacy, "grok-primary")["policy_digest"]
+        );
+        assert!(extra.get("additional_author_profiles").is_none());
+        assert_eq!(
+            selected
+                .delivery_repair_workflow("homelab")
+                .unwrap()
+                .author_profile,
+            "codex-author"
+        );
+        assert!(selected
+            .workflow_snapshot(
+                "homelab",
+                "plan",
+                "agy-primary",
+                extra["policy_digest"].as_str(),
+                None,
+                &|_, _, _| None
+            )
+            .unwrap()
+            .is_some());
+        assert!(selected
+            .workflow_snapshot(
+                "homelab",
+                "plan",
+                "agy-primary",
+                snapshot(&legacy, "grok-primary")["policy_digest"].as_str(),
+                None,
+                &|_, _, _| None
+            )
+            .is_err());
+        assert!(legacy
+            .workflow_snapshot(
+                "homelab",
+                "plan",
+                "agy-primary",
+                extra["policy_digest"].as_str(),
+                None,
+                &|_, _, _| None
+            )
+            .is_err());
+        raw["project_workflows"]["homelab"]["additional_author_profiles"] = json!([]);
+        assert!(parse_work_config(&raw)
+            .unwrap()
+            .project_workflow("homelab")
+            .unwrap()
+            .additional_author_profiles
+            .is_empty());
+    }
+
+    #[test]
+    fn additional_authors_reject_unknown_duplicate_default_reviewer_external_disabled_and_unowned()
+    {
+        for aliases in [
+            json!(["unknown"]),
+            json!(["agy-primary", "agy-primary"]),
+            json!(["grok-primary"]),
+            json!(["codex-primary"]),
+            json!(null),
+            json!("agy-primary"),
+        ] {
+            let mut raw = author_options_sample();
+            raw["project_workflows"]["homelab"]["additional_author_profiles"] = aliases;
+            assert!(parse_work_config(&raw).is_err());
+        }
+        for (field, value) in [
+            ("execution_enabled", json!(false)),
+            ("branch", json!("forge/agent/agy-primary")),
+            ("branch", json!("feature/grok")),
+            ("resource_profile", json!("forge-local-v1")),
+            ("quota_handoff_profile", json!("codex-primary")),
+        ] {
+            let mut raw = author_options_sample();
+            raw["profiles"]["agy-primary"][field] = value;
+            assert!(parse_work_config(&raw).is_err(), "{field}");
+        }
+        let mut raw = author_options_sample();
+        raw["profiles"]["agy-primary"] = json!({"backend":"muse","model":"external-runner","resource_profile":"forge-external-db-v2","execution_enabled":true,"branch":"feature/agy"});
+        let mut unselected_external = raw.clone();
+        unselected_external["project_workflows"]["homelab"]["additional_author_profiles"] =
+            json!([]);
+        assert!(parse_work_config(&unselected_external).is_ok());
+        assert!(parse_work_config(&raw).is_err());
+    }
+
+    #[test]
+    fn repair_author_is_private_derived_policy_and_preserves_old_intents() {
+        let legacy = parse_work_config(&repair_sample()).unwrap();
+        assert!(legacy.delivery_repair_authors.is_empty());
+        let mut value = repair_sample();
+        value["delivery_repair_authors"] = json!({"homelab":"codex-author"});
+        let config = parse_work_config(&value).unwrap();
+        assert_eq!(
+            config.project_workflow("homelab").unwrap().author_profile,
+            "grok-primary"
+        );
+        let derived = config.delivery_repair_workflow("homelab").unwrap();
+        assert_eq!(derived.author_profile, "codex-author");
+        assert_eq!(derived.reviewer_profile, "codex-primary");
+        let snapshot = derived
+            .snapshot(&config, &config.repair_policy, &native_policy_matches)
+            .unwrap();
+        let selected = config
+            .delivery_submission_config(
+                "homelab",
+                "codex-author",
+                snapshot["policy_digest"].as_str(),
+            )
+            .unwrap();
+        assert_eq!(
+            selected.project_workflow("homelab").unwrap().author_profile,
+            "codex-author"
+        );
+        let normal = legacy
+            .project_workflow("homelab")
+            .unwrap()
+            .snapshot(&legacy, &legacy.repair_policy, &native_policy_matches)
+            .unwrap();
+        let selected = config
+            .delivery_submission_config("homelab", "grok-primary", normal["policy_digest"].as_str())
+            .unwrap();
+        assert_eq!(
+            selected.project_workflow("homelab").unwrap().author_profile,
+            "grok-primary"
+        );
+        assert_eq!(
+            normal,
+            selected
+                .project_workflow("homelab")
+                .unwrap()
+                .snapshot(&selected, &selected.repair_policy, &native_policy_matches)
+                .unwrap()
+        );
+        assert!(config
+            .delivery_submission_config("other", "codex-author", None)
+            .is_err());
+        let mut disabled = config;
+        disabled.delivery_enabled = false;
+        assert!(disabled
+            .delivery_submission_config(
+                "homelab",
+                "codex-author",
+                snapshot["policy_digest"].as_str()
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn repair_author_requires_current_independent_owned_role() {
+        for author in [json!("missing"), json!("codex-primary"), json!(false)] {
+            let mut value = repair_sample();
+            value["delivery_repair_authors"] = json!({"homelab":author});
+            assert!(parse_work_config(&value).is_err());
+        }
+        for (field, setting) in [
+            ("branch", json!("forge/agent/codex-author")),
+            ("execution_enabled", json!(false)),
+            ("quota_handoff_profile", json!("codex-primary")),
+        ] {
+            let mut value = repair_sample();
+            value["delivery_repair_authors"] = json!({"homelab":"codex-author"});
+            value["profiles"]["codex-author"][field] = setting;
+            assert!(parse_work_config(&value).is_err(), "{field}");
+        }
+        let mut value = repair_sample();
+        value["delivery_repair_authors"] = json!({"homelab":"codex-author"});
+        value["workflow_policy_compatibility"] = json!("strict-defaults-v1");
+        assert!(parse_work_config(&value).is_err());
+    }
+
     #[test]
     fn parse_and_resolve() {
         let config = parse_work_config(&sample()).expect("config parses");
@@ -1241,9 +1563,15 @@ mod tests {
             .resolve_recipe("codex-author", "plan")
             .expect("native recipe");
         assert_eq!(native.version, 2);
-        assert_eq!(native.policy_digest.as_deref(), Some(NATIVE_POLICY_DIGESTS[0]));
+        assert_eq!(
+            native.policy_digest.as_deref(),
+            Some(NATIVE_POLICY_DIGESTS[0])
+        );
         // The digest is the canonical sha256 of the recipe document.
-        assert_eq!(native.digest, sha256_hex(canonical_json(&native.to_dict()).as_bytes()));
+        assert_eq!(
+            native.digest,
+            sha256_hex(canonical_json(&native.to_dict()).as_bytes())
+        );
         let plain = config.resolve_recipe("plain", "plan").expect("v1 recipe");
         assert_eq!(plain.version, 1);
         assert!(plain.policy_digest.is_none());

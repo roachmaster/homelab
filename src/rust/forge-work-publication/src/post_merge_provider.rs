@@ -13,15 +13,14 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::ci_contract::SCOPED_PROFILE;
-use crate::ci_phases::EVENT_PROFILE;
 use crate::delivery_stores::RequireLease;
 use crate::durable_files::{effective_uid, read_private};
 use crate::post_merge::PostMergeProviderPort;
 use crate::publication_clients::{CommandExecutor, ProviderError};
 use crate::publication_config::PublicationConfig;
 use crate::trusted_delivery::{
-    canonical_bytes, contract_for_config, digest as validate_digest, gate_ref, sha,
-    validate_uid, DeliveryConfig, DeliveryError,
+    canonical_bytes, contract_for_config, digest as validate_digest, gate_ref, sha, validate_uid,
+    DeliveryConfig, DeliveryError,
 };
 use crate::trusted_delivery_provider::{DeliveryProviderFactory, TrustedDeliveryPort};
 
@@ -44,7 +43,7 @@ fn provider_error(error: DeliveryError) -> ProviderError {
         DeliveryError::LeaseLost => {
             ProviderError::Other("Delivery worker lease is no longer active".to_string())
         }
-        DeliveryError::Artifacts(error) => ProviderError::Other(error.code.clone()),
+        DeliveryError::Artifacts(error) => ProviderError::SourceArtifacts(error),
     }
 }
 
@@ -59,7 +58,9 @@ pub struct PostMergeVerificationProvider {
 impl PostMergeVerificationProvider {
     pub fn new(delivery: TrustedDeliveryPort) -> Result<Self, ProviderError> {
         let contract = contract_for_config(&delivery.config).map_err(provider_error)?;
-        if contract.profile != SCOPED_PROFILE && contract.profile != EVENT_PROFILE {
+        if contract.profile != SCOPED_PROFILE
+            && !crate::ci_phases::is_event_profile(&contract.profile)
+        {
             return value_error("Post-merge verification requires a scoped Jenkins profile");
         }
         Ok(PostMergeVerificationProvider { delivery })
@@ -68,9 +69,7 @@ impl PostMergeVerificationProvider {
     fn scope(&self, job: &Value) -> Result<Value, ProviderError> {
         let denied = || ProviderError::Other("Post-merge verification scope denied".to_string());
         if !job.is_object()
-            || !IDENTITY
-                .iter()
-                .all(|key| job.get(*key).is_some())
+            || !IDENTITY.iter().all(|key| job.get(*key).is_some())
             || job["owner_id"].as_str() != Some(self.delivery.config.owner.as_str())
             || !self
                 .delivery
@@ -93,7 +92,10 @@ impl PostMergeVerificationProvider {
     }
 
     fn ids(scope: &Value) -> (String, String) {
-        let action = scope["post_merge_id"].as_str().unwrap_or_default().to_string();
+        let action = scope["post_merge_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         let namespace = Uuid::parse_str(&action).unwrap_or_default();
         let prepare = Uuid::new_v5(&namespace, b"prepare-v1").to_string();
         (action, prepare)
@@ -133,8 +135,12 @@ impl PostMergeVerificationProvider {
         let verifier_sha256 = format!(
             "{:x}",
             Sha256::digest(
-                read_private(&selected.verifier, 1024 * 1024, Some(0))
-                    .map_err(ProviderError::Other)?
+                read_private(
+                    &selected.verifier,
+                    crate::trusted_delivery::verifier_maximum(&selected.verification_profile),
+                    Some(0)
+                )
+                .map_err(ProviderError::Other)?
             )
         );
         let body = json!({
@@ -159,8 +165,7 @@ impl PostMergeVerificationProvider {
         if !binding.is_object()
             || binding["version"].as_str() != Some(VERSION)
             || binding["scope"] != *scope
-            || binding["transport_sha256"].as_str()
-                != Some(self.transport_digest()?.as_str())
+            || binding["transport_sha256"].as_str() != Some(self.transport_digest()?.as_str())
         {
             return value_error("Post-merge verification binding changed");
         }
@@ -256,27 +261,31 @@ impl PostMergeProviderPort for PostMergeVerificationProvider {
         require_start_lease()?;
         let repository = self.delivery.config.projects
             [scope["project_alias"].as_str().unwrap_or_default()]
-            .canonical_repo
-            .clone();
-        let tree = sha(&self.delivery.git_text(
-            Some(&repository),
-            &[
-                "rev-parse",
-                "--verify",
-                &format!("{}^{{tree}}", scope["merge_commit"].as_str().unwrap_or_default()),
-            ],
-            None,
-            None,
-            45.0,
-        ).map_err(provider_error)?)
+        .canonical_repo
+        .clone();
+        let tree = sha(&self
+            .delivery
+            .git_text(
+                Some(&repository),
+                &[
+                    "rev-parse",
+                    "--verify",
+                    &format!(
+                        "{}^{{tree}}",
+                        scope["merge_commit"].as_str().unwrap_or_default()
+                    ),
+                ],
+                None,
+                None,
+                45.0,
+            )
+            .map_err(provider_error)?)
         .map_err(provider_error)?;
         if tree != scope["merge_tree"].as_str().unwrap_or_default() {
             return value_error("Post-merge immutable tree changed");
         }
         let (action, prepare) = Self::ids(&scope);
-        let lease = || {
-            require_start_lease().map_err(DeliveryError::Publication)
-        };
+        let lease = || require_start_lease().map_err(DeliveryError::Publication);
         let prepared = self
             .delivery
             .prepare_candidate(
@@ -293,9 +302,7 @@ impl PostMergeProviderPort for PostMergeVerificationProvider {
             )
             .map_err(provider_error)?;
         if prepared["status"].as_str() == Some("main_changed") {
-            return Self::superseded(
-                prepared["expected_main"].as_str().unwrap_or_default(),
-            );
+            return Self::superseded(prepared["expected_main"].as_str().unwrap_or_default());
         }
         let expected = json!({
             "candidate_commit": scope["merge_commit"],
@@ -341,8 +348,7 @@ impl PostMergeProviderPort for PostMergeVerificationProvider {
             "transport_sha256": self.transport_digest()?,
             "gate_source_sha256": prepared["gate_source_sha256"],
         });
-        crate::durable_files::durable_json(&path, &binding, 0o600)
-            .map_err(ProviderError::Other)?;
+        crate::durable_files::durable_json(&path, &binding, 0o600).map_err(ProviderError::Other)?;
         Ok(json!({
             "status": "prepared",
             "request": request,
@@ -358,7 +364,9 @@ impl PostMergeProviderPort for PostMergeVerificationProvider {
         require_start_lease()?;
         let request = self.request(job, request)?;
         let lease = || require_start_lease().map_err(DeliveryError::Publication);
-        self.delivery.verify(&request, &lease).map_err(provider_error)
+        self.delivery
+            .verify(&request, &lease)
+            .map_err(provider_error)
     }
 
     fn cancel(
@@ -401,6 +409,16 @@ impl PostMergeProviderFactory {
         execute: Box<dyn CommandExecutor>,
         git_port: std::sync::Arc<dyn crate::artifact_source::GitArtifactGitPort + Send + Sync>,
     ) -> Result<PostMergeVerificationProvider, ProviderError> {
+        self.create_with_observer(jenkins_execute, execute, git_port, None)
+    }
+
+    pub fn create_with_observer(
+        self,
+        jenkins_execute: Box<dyn CommandExecutor>,
+        execute: Box<dyn CommandExecutor>,
+        git_port: std::sync::Arc<dyn crate::artifact_source::GitArtifactGitPort + Send + Sync>,
+        observer: Option<Box<dyn crate::trusted_delivery::JenkinsObserverPort>>,
+    ) -> Result<PostMergeVerificationProvider, ProviderError> {
         let config = &self.config;
         let delivery_config_path = config
             .post_merge_jenkins_delivery_config
@@ -419,7 +437,7 @@ impl PostMergeProviderFactory {
                 .keys()
                 .all(|alias| config.repositories.contains_key(alias));
         if (selected.verification_profile != SCOPED_PROFILE
-            && selected.verification_profile != EVENT_PROFILE)
+            && !crate::ci_phases::is_event_profile(&selected.verification_profile))
             || selected.owner != config.worker.owner
             || selected.github_config_dir != config.github_config_dir
             || !projects_match
@@ -443,10 +461,33 @@ impl PostMergeProviderFactory {
         selected.state_root = config.state_root().join("post-merge-ci");
         let delivery = DeliveryProviderFactory {
             config: selected,
-            observer: None,
+            observer,
         }
         .create(jenkins_execute, execute, git_port)
         .map_err(provider_error)?;
         PostMergeVerificationProvider::new(delivery)
+    }
+}
+
+#[cfg(test)]
+mod source_error_tests {
+    use super::*;
+    #[test]
+    fn source_preparation_keeps_typed_rejection_across_the_normal_provider_boundary() {
+        let source = crate::trusted_delivery::SourceArtifactRejected::new(
+            &"a".repeat(40),
+            &"b".repeat(40),
+            &"b".repeat(40),
+            vec![(
+                "cache/fixture.pyc".into(),
+                "private_or_generated_artifact".into(),
+            )],
+            1,
+        )
+        .unwrap();
+        match provider_error(DeliveryError::Artifacts(Box::new(source.clone()))) {
+            ProviderError::SourceArtifacts(actual) => assert_eq!(*actual, source),
+            _ => panic!("source rejection must not become a transient text error"),
+        }
     }
 }

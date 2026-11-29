@@ -1,0 +1,270 @@
+//! CI/CD audit and graph integrity regression tests (ported from `test_cicd_audit_regressions.py`).
+
+use forge_repo_tools::{
+    build_compiler_profiles, detect_ast_baseline_changed_files, load_yaml_strict,
+    select_one_hop_affected, validate_graph_schema,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+#[test]
+fn strict_yaml_rejects_all_duplicate_key_forms() {
+    let duplicates = [
+        "complete: true\ncomplete: false\n",
+        "outer:\n  complete: true\n  complete: false\n",
+        "- complete: true\n  complete: false\n",
+        "{complete: true, complete: false}\n",
+        "{\"complete\": true, \"complete\": false}\n",
+        "outer: {\"complete\": true, \"complete\": false}\n",
+    ];
+    for text in duplicates {
+        let err =
+            load_yaml_strict(text).expect_err(&format!("expected duplicate error for {text}"));
+        assert!(
+            err.to_string().contains("duplicate"),
+            "unexpected error for {text}: {err}"
+        );
+    }
+}
+
+#[test]
+fn dangling_graph_edge_endpoints_are_rejected() {
+    let mut graph = json!({
+        "format_version": 1,
+        "complete": true,
+        "modules": [{
+            "id": "crate:real",
+            "kind": "rust_crate",
+            "path": "src/rust/real",
+            "files": []
+        }],
+        "edges": []
+    });
+    validate_graph_schema(&graph, "test").unwrap();
+
+    for (src, dst) in [
+        ("crate:real", "crate:missing"),
+        ("crate:missing", "crate:real"),
+    ] {
+        graph["edges"] = json!([{"from": src, "to": dst, "kind": "normal"}]);
+        let err = validate_graph_schema(&graph, "test").unwrap_err();
+        assert!(
+            err.to_string().contains("unknown module"),
+            "unexpected error: {err}"
+        );
+    }
+}
+
+#[test]
+fn deploy_tree_contains_no_python_runtime_or_unit_invocations() {
+    let deploy = repo_root().join("deploy");
+    assert!(deploy.is_dir(), "deploy/ must exist");
+    let mut stack = vec![deploy];
+    let banned_exts = ["py", "whl", "pyc", "pyo", "pyz"];
+    let banned_names = [
+        "Pipfile",
+        "Pipfile.lock",
+        "pyproject.toml",
+        "requirements.txt",
+        "requirements-mail-tokenizer.txt",
+    ];
+
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+            assert!(
+                !banned_exts.contains(&ext),
+                "unexpected Python artifact in deploy/: {}",
+                path.display()
+            );
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            assert!(
+                !banned_names.contains(&name),
+                "unexpected Python dependency manifest in deploy/: {}",
+                path.display()
+            );
+            if ext == "service" || ext == "timer" {
+                let text = fs::read_to_string(&path).unwrap();
+                for line in text.lines() {
+                    if line.starts_with("ExecStart=")
+                        || line.starts_with("ExecStartPre=")
+                        || line.starts_with("ExecReload=")
+                        || line.starts_with("ExecStop=")
+                    {
+                        assert!(
+                            !line.contains("python") && !line.contains(".py"),
+                            "systemd unit invokes Python in {}: {line}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_required_hosted_check_runs_for_all_pull_request_paths() {
+    let root = repo_root();
+    let source =
+        fs::read_to_string(root.join("src/rust/forge-work-publication/src/verification.rs"))
+            .unwrap();
+    let decl = source
+        .split("DEFAULT_REQUIRED_HOSTED_CHECKS")
+        .nth(1)
+        .unwrap()
+        .split("];")
+        .next()
+        .unwrap();
+    let literals: Vec<&str> = decl
+        .split('"')
+        .enumerate()
+        .filter_map(|(i, part)| (i % 2 == 1).then_some(part))
+        .collect();
+    assert!(!literals.is_empty() && literals.len().is_multiple_of(3));
+
+    for chunk in literals.chunks_exact(3) {
+        let (wf_path, wf_name, job_name) = (chunk[0], chunk[1], chunk[2]);
+        let yaml_text = fs::read_to_string(root.join(wf_path)).unwrap();
+        let workflow = load_yaml_strict(&yaml_text).unwrap();
+        let events = workflow
+            .get("on")
+            .or_else(|| workflow.get("true"))
+            .expect("workflow must have `on` key");
+        let events_obj = events.as_object().expect("`on` must be a mapping");
+        assert!(
+            events_obj.contains_key("pull_request"),
+            "{wf_path} missing pull_request trigger"
+        );
+        let pr_cfg = &events_obj["pull_request"];
+        assert!(
+            pr_cfg.is_null() || pr_cfg.as_object().is_some_and(|m| m.is_empty()),
+            "{wf_path} pull_request trigger must be unfiltered, got {pr_cfg}"
+        );
+        assert!(
+            !events_obj.contains_key("pull_request_target"),
+            "{wf_path} must not use pull_request_target"
+        );
+        assert_eq!(workflow["name"].as_str(), Some(wf_name));
+        assert!(
+            workflow["jobs"]
+                .as_object()
+                .is_some_and(|j| j.contains_key(job_name)),
+            "{wf_path} missing job {job_name}"
+        );
+    }
+}
+
+#[test]
+fn baseline_diff_detects_global_and_dev_edges_and_compiler_profiles() {
+    let base = json!({
+        "format_version": 1,
+        "complete": true,
+        "global_files": {"Makefile": "aaa", "src/rust/Cargo.lock": "bbb"},
+        "modules": [
+            {"id": "crate:a", "kind": "rust_crate", "path": "src/rust/a", "content_sha256": "1", "portal_member": false, "files": [{"path": "src/rust/a/src/lib.rs", "sha256": "1"}]},
+            {"id": "crate:b", "kind": "rust_crate", "path": "src/rust/b", "content_sha256": "2", "portal_member": false, "files": [{"path": "src/rust/b/src/lib.rs", "sha256": "2"}]}
+        ],
+        "edges": [{"from": "crate:b", "to": "crate:a", "kind": "dev"}]
+    });
+    let mut cur = base.clone();
+    cur["global_files"]["Makefile"] = Value::String("zzz".into());
+    let changed = detect_ast_baseline_changed_files(&base, &cur).unwrap();
+    assert_eq!(changed, vec!["Makefile".to_string()]);
+
+    let build_plan = select_one_hop_affected(
+        &base,
+        &["src/rust/a/src/lib.rs".into()],
+        None,
+        "build",
+        "all",
+        false,
+        Path::new("/repo"),
+    )
+    .unwrap();
+    assert_eq!(build_plan["direct_dependents"], json!([]));
+
+    let test_plan = select_one_hop_affected(
+        &base,
+        &["src/rust/a/src/lib.rs".into()],
+        None,
+        "test",
+        "all",
+        false,
+        Path::new("/repo"),
+    )
+    .unwrap();
+    assert_eq!(test_plan["direct_dependents"], json!(["crate:b"]));
+
+    let profiles = build_compiler_profiles(
+        Path::new("/repo/src/rust/Cargo.toml"),
+        "portal",
+        Some(&["forge-ide-web".into(), "forge-core".into()]),
+    )
+    .unwrap();
+    assert_eq!(profiles.len(), 3);
+    assert_eq!(profiles[2].name, "wasm32-forge-ide-web");
+}
+
+#[test]
+fn pr_fast_gate_uses_rust_forge_repo_without_inline_python() {
+    let wf_text = fs::read_to_string(repo_root().join(".github/workflows/rust.yml")).unwrap();
+    let wf = load_yaml_strict(&wf_text).unwrap();
+    let steps = wf["jobs"]["pr-fast-gate"]["steps"].as_array().unwrap();
+    let selective = steps
+        .iter()
+        .find(|s| s["name"] == "Run strictly 1-hop direct-dependent build and test")
+        .expect("selective step must exist");
+    let run = selective["run"].as_str().unwrap();
+    assert!(run.contains("forge-repo -- affected"));
+    assert!(run.contains("forge-repo -- affected-plan-check"));
+    assert!(!run.contains("python3"));
+}
+
+#[test]
+fn repository_contains_zero_python_source_files() {
+    let root = repo_root();
+    let mut stack = vec![root.clone()];
+    let mut found = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let name_s = name.to_string_lossy();
+            if matches!(
+                name_s.as_ref(),
+                ".git" | "target" | "node_modules" | "__pycache__" | ".venv"
+            ) {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("py") {
+                found.push(path.strip_prefix(&root).unwrap().display().to_string());
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "Python files must not remain in the repository: {found:?}"
+    );
+}

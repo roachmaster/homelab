@@ -2,8 +2,12 @@
 
 Generated from the `deploy/mission-control/agent-runner` sources at base
 57a0aca plus the SQL migrations and `grant-runner.sql`. Every data access
-below gets exactly one proxy operation (see `forge_pg_proxy.py`
-`OPERATIONS`). No ad-hoc SQL from clients, ever.
+below gets exactly one proxy operation. The native implementation now uses
+[`forge-postgres::proxy`](../../src/rust/forge-postgres/README.md) and its neutral,
+closed `catalog.json`, extracted from the retained6fa declarations without
+executing the retired Python server. The disabled source unit selects
+`/opt/homelab-forge/event-current/bin/forge-pg-proxy` from the immutable event
+release. No ad-hoc SQL from clients, ever; migration55 remains a separate cutover.
 
 ## 1. Callers and their DB roles
 
@@ -214,7 +218,7 @@ defaults for local peer + other hosts). `forge_agent`,
 `forge_coding_worker`, `forge_coding_reconciler` connect over the
 local Unix socket (peer) and/or TCP from the runner host.
 
-Preparation (migration 50 applied, 51 not yet): the preparation
+Preparation (migration 54 applied, 55 not yet): the preparation
 HBA template (`postgres-worker-hba-preparation.conf`) admits the
 caller roles via local peer auth through the `forge-preparation`
 ident map (six peer rules first), then retains the original four

@@ -209,14 +209,14 @@ rules (0 errors).
 
 ## 4. Coverage
 
-llvm-cov over the full workspace test run (1,424 passed / 0 failed),
-own code only (registry dependencies excluded), measured on the
-merged tree at `33bac6c7`:
+Baseline `llvm-cov` measurement over the full workspace test run
+(1,424 passed / 0 failed, own code only, registry dependencies excluded)
+recorded on the merged `feature/muse` tree at `33bac6c7`:
 
 **Workspace: 55.5% lines (92,732 / 166,956)** — up from the 53.5%
 baseline (86,248 / 161,084) taken before the mantra/BDD pass.
 
-| Crate | Lines | vs baseline |
+| Crate | Lines (`33bac6c7`) | Pre-pass baseline |
 |---|---|---|
 | forge-work | 37.6% | 32.2% |
 | forge-work-worker | 42.6% | 39.3% |
@@ -232,7 +232,8 @@ baseline (86,248 / 161,084) taken before the mantra/BDD pass.
 | forge-mcp-db | 21.4% | 21.4% |
 | forge-postgres | 7.9% | 7.9% (live-DB-gated) |
 
-Pre-existing crates remain 68.8–97.7%. The low three are structural:
-forge-postgres is exercised against a live database, forge-host is
-composition wiring, and forge-mcp-db's OAuth surface awaits its own
-test pass.
+Pre-existing crates remain 68.8–97.7%. Since `33bac6c7`, `main` has added
+`forge-ci-verifier`, deleted all `deploy/` Python sources (`b3ab834d`), and
+added the `mcp_db_task_reads` and `post_merge_recovery` BDD features; rerun
+`cargo llvm-cov --workspace` on a host with `cargo-llvm-cov` installed to
+refresh post-cutover percentages.

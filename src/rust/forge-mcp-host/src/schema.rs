@@ -1,4 +1,4 @@
-//! JSON input schemas for the Mission Control MCP tools.
+//! JSON argument schemas for the exposed Mission Control tools.
 
 use serde_json::{json, Map, Value};
 
