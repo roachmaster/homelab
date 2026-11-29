@@ -48,10 +48,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            postgresql-16 postgresql-client-16 libpq-dev python3-psycopg2 python3-yaml
+            postgresql-16 postgresql-client-16 libpq-dev python3-yaml
           test -x /usr/lib/postgresql/16/bin/initdb
           command -v pg_config
-          python3 -B -c "import psycopg2, yaml"
+          python3 -B -c "import yaml"
       - name: Verify game asset cooking and pixel-art exports
         run: |
           python3 -B -m unittest discover -s src/python/game-assets/tests -v

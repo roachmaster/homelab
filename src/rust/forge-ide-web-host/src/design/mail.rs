@@ -122,9 +122,9 @@ pub(super) const BODY: &[Node] = &[
         element!(P; text("Sent messages and replies are durable. Unsent Mail drafts live in the current Rust model and the bounded same-tab Home/Design handoff cache. They are not a cross-device draft store; regular reload is a separate leave-guard path.")),
         element!(P;
             text("Source evidence: "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/mail_tokenizer.py"]; text("profile and tokenizer")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/sql/migrations/0007_ide_mail.sql"]; text("Mail PostgreSQL schema")),
             text(" · "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/mail_store.py"]; text("Mail data access")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/sql/migrations/0008_mail_archive.sql"]; text("Mail archive contract")),
             text(" · "),
             element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-ide-ui/src/model/mail.rs"]; text("Rust Mail state")),
         ),

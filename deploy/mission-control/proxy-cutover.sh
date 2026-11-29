@@ -125,26 +125,16 @@ reconcile_expired_leases() {
 # Caller paths the proxy API cannot serve yet: these methods still
 # execute statements the proxy translator refuses (row locking,
 # savepoints, LISTEN, and multi-statement transaction flows with
-# interleaved Python callbacks), so they run direct today and
-# cutover would strand them. The set is measured exactly by
-# test_forge_pg_proxy.ProxyMigrationGuardTest (an AST scan feeding
-# every literal statement to proxy_statements.translate); the guard
-# fails if a listed method's statements become translatable or an
-# unlisted one regresses, so this list cannot silently go stale.
-# Remove an entry only when the guard shows its statements gone
-# AND tests prove the path operates through the proxy with direct
-# access disabled. usage_store is deliberately absent: every one
-# of its statements translates (the guard proves it), so it is
-# carried by the shared queue_store.connect() selection like the
-# migrated coordinator reads.
+# interleaved callbacks), so they run direct today and cutover would
+# strand them. Remove an entry only when its statements translate
+# through the proxy AND tests prove the path operates with direct
+# access disabled.
 UNMIGRATED_CALLERS=(
-    'WorkStore decide/control endpoints (work_store.py: plan_decide, review_decide, accept, resume, repair, publication_retry, _control_task, handoff_author, _workflow_projection)'
-    'coordinator workflow engine (work_workflow.py: process, validate, _apply_verdict, _escalate, _cancel_workflow, retry_peer_verdict, retry_preparation, retry_native_timeout, defer_source_readiness, _admit_reviewer, _code_review_source, _verify_peer_recovery_source)'
-    'owner control flows (work_owner_control.py: resume, review_decide; work_owner_reverification.py: recover)'
-    'queue_store locked run/workspace paths (queue_store.py: _lock_owned_run, restore_workspace, _workspace_history, _workspace_tab, _workspace_history_marker, _seed_workspace_history, listen)'
-    'jenkins_store delivery paths (jenkins_store.py: claim_next, renew_lease, complete_delivery, fail_delivery, list_deliveries, list_events, listen)'
-    'chat_history_store locked chat paths (chat_history_store.py: lock_chat, open_chat, expire_due, _remove)'
-    'mail_store locked thread paths (mail_store.py: lock_thread, open_thread, archive_manual)'
+    'WorkStore decide/control endpoints (forge-postgres/src/work_decision.rs, work_control.rs)'
+    'coordinator workflow engine (forge-work/src/workflow.rs, forge-postgres/src/workflow_adapter.rs)'
+    'owner control flows (forge-work/src/owner_control.rs, owner_reverification.rs)'
+    'workspace/inference locked paths (forge-postgres/src/workspace_store.rs, inference_runs.rs)'
+    'jenkins_store delivery paths (forge-postgres/src/jenkins_store_adapter.rs)'
 )
 
 unit_config_value() {
