@@ -35,6 +35,7 @@ ALLOWED = {
     "forge-postgres/src/worker_composition.rs": (1, "host composition root"),
     "forge-services/src/manager.rs": (1, "standalone service manager CLI"),
     "forge-studio/src/artifact.rs": (1, "standalone studio artifact helper"),
+    "forge-doc-tools/src/process.rs": (1, "bounded doc-tools subprocess IoClient adapter"),
 }
 
 

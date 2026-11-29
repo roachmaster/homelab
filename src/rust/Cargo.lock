@@ -602,6 +602,28 @@ name = "forge-core"
 version = "0.1.0"
 
 [[package]]
+name = "forge-design-forge"
+version = "0.1.0"
+dependencies = [
+ "forge-core",
+ "forge-scene",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "forge-doc-tools"
+version = "0.1.0"
+dependencies = [
+ "forge-core",
+ "forge-scene",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "forge-foundation"
 version = "0.1.0"
 dependencies = [
