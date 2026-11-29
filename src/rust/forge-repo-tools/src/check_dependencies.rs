@@ -26,6 +26,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-ide-web-host", "forge-remote", "normal"),
     ("forge-ide-web-host", "forge-remote-https", "normal"),
     ("forge-ide-web-host", "forge-ide-ui", "build"),
+    ("forge-ide-web-host", "forge-scene", "dev"),
     ("forge-jobs", "forge-core", "normal"),
     ("forge-foundation", "forge-core", "normal"),
     ("forge-scene", "forge-template", "normal"),

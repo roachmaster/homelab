@@ -710,6 +710,7 @@ dependencies = [
  "forge-ide-ui",
  "forge-remote",
  "forge-remote-https",
+ "forge-scene",
  "getrandom 0.4.3",
  "http-body-util",
  "httparse",
