@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-const FEATURE: &str = include_str!("../../forge-scene/features/forge_repo_ui_qa.feature");
+const FEATURE: &str = include_str!("../features/forge_repo_ui_qa.feature");
 
 #[derive(Clone, Default)]
 struct MemFs {

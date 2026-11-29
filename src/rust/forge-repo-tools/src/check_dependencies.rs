@@ -52,6 +52,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-scene", "forge-work", "dev"),
     ("forge-scene", "forge-work-publication", "dev"),
     ("forge-scene", "forge-usage", "dev"),
+    ("forge-scene", "forge-repo-tools", "dev"),
     ("forge-agent", "forge-core", "normal"),
     ("forge-agent", "forge-system", "normal"),
     ("forge-agent", "forge-ide", "normal"),
@@ -111,7 +112,6 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-asset-cook", "forge-core", "normal"),
     ("forge-asset-cook", "forge-scene", "dev"),
     ("forge-repo-tools", "forge-core", "normal"),
-    ("forge-repo-tools", "forge-scene", "dev"),
 ];
 
 const WORKSPACE_MEMBERS: &[&str] = &[

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const FEATURE: &str = include_str!("../../forge-scene/features/forge_repo_guards.feature");
+const FEATURE: &str = include_str!("../features/forge_repo_guards.feature");
 
 #[derive(Clone, Default)]
 struct MemFs {

@@ -18,14 +18,6 @@ serde_yaml_ng = "=0.10.0"
 sha2 = "0.10"
 syn = { version = "2", features = ["full", "visit"] }
 
-[dev-dependencies]
-forge-scene = { path = "../forge-scene" }
-
-[[test]]
-name = "bdd_boot"
-path = "tests/bdd_boot.rs"
-required-features = ["test-doubles"]
-
 [lints]
 workspace = true
 

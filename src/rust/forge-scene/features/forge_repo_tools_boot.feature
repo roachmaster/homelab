@@ -1,5 +1,5 @@
 # Repo-tools boot module normalization and FS/process/QA memory doubles.
-# Bindings: forge-repo-tools/tests/bdd_boot.rs.
+# Bindings: forge-scene/tests/bdd_forge_repo_boot.rs.
 
 Feature: Repo-tools boot module wires FS, process, and QA driver doubles cleanly
   The repo-tools boot module defers repository directory checks until factory
