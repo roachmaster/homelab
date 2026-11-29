@@ -20,6 +20,8 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-portal-release-actor", "forge-scene", "dev"),
     ("forge-agent-driver", "forge-core", "normal"),
     ("forge-agent-driver", "forge-scene", "dev"),
+    ("forge-services", "forge-core", "normal"),
+    ("forge-services", "forge-scene", "dev"),
     ("forge-studio", "forge-core", "normal"),
     ("forge-studio", "forge-scene", "dev"),
     ("forge-mcp-db", "forge-core", "normal"),
