@@ -1,9 +1,15 @@
-# The full Forge coding-workflow saga, end to end in memory:
-# submission, claim, plan, review, implement, publication, merge.
-# Real WorkService, CodingWorker, WorkflowCoordinator, and
-# PublicationWorker over one shared in-memory store assembled
-# from the crates' boot::memory registrations.
-# Bindings: tests/bdd_saga_happy_path.rs.
+# The full Forge coding-workflow saga, end to end:
+# submission, claim, plan, review, implement, publication,
+# merge. Disposition (2026-11-29): the stages bind across
+# the pack rather than in one file — the plan loop in
+# tests/bdd_saga_plan_revise.rs (the Plan transition seam),
+# the implement + review rounds in
+# tests/bdd_saga_review_rounds.rs (the coordinator's claim
+# and process loop, ending at phase "publishing"), and the
+# delivery half in forge-work-publication's own runtime
+# suites (see features/saga_publication_repair.feature for
+# why that half lives at that layer). The scenario below is
+# the capstone specification the stage bindings compose to.
 
 Feature: A task travels the whole saga to completion
   One shared correlation id carries a task from submission to a

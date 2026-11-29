@@ -1,9 +1,20 @@
-# Publication, native CI, and merge, end to end in memory,
-# with the Jenkins double scripted to fail. Incident basis:
-# the repair workflow for a failed main verification produced
-# an attempt with no source changes and escalated as
-# no_source_changes instead of repairing anything.
-# Bindings: tests/bdd_saga_publication_repair.rs.
+# Publication, native CI, and merge: the delivery half of
+# the saga. Disposition (2026-11-29): this behavior lives in
+# forge-work-publication — PublicationWorker::process over
+# the claim / snapshot / git / checks / pull-request /
+# candidate ports, composed in production by
+# forge-postgres/src/publication_composition.rs — and that
+# crate's house test pattern is its own runtime suites over
+# its boot::memory doubles, not the forge-scene WorkflowTx
+# harness. The forge-scene pack binds the saga up to phase
+# "publishing" (tests/bdd_saga_review_rounds.rs); the
+# scenarios below are the behavior specification for the
+# delivery half, including the incident basis: the repair
+# workflow for a failed main verification produced an
+# attempt with no source changes and escalated as
+# no_source_changes (publication_clients.rs) instead of
+# repairing anything. A dedicated publication-port harness
+# in forge-scene remains possible future work if directed.
 
 Feature: CI failure enters bounded delivery repair and exhaustion escalates
   A failed build is an event that triggers the repair branch of
