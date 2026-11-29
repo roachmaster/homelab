@@ -1,25 +1,15 @@
-# Publication, native CI, and merge: the delivery half of
-# the saga. Disposition (2026-11-29): this behavior lives in
-# forge-work-publication — PublicationWorker::process over
-# the claim / snapshot / git / checks / pull-request /
-# candidate ports, composed in production by
-# forge-postgres/src/publication_composition.rs — and that
-# crate's house test pattern is its own runtime suites over
-# its boot::memory doubles, not the forge-scene WorkflowTx
-# harness. The forge-scene pack binds the saga up to phase
-# "publishing" (tests/bdd_saga_review_rounds.rs); the
-# scenarios below are the behavior specification for the
-# delivery half, including the incident basis: the repair
-# workflow for a failed main verification produced an
-# attempt with no source changes and escalated as
-# no_source_changes (publication_clients.rs) instead of
-# repairing anything. A dedicated publication-port harness
-# in forge-scene remains possible future work if directed.
+# Publication, native CI, and merge: the delivery half of the saga.
+# Bound as an executable, voice-checked BDD suite by
+# tests/bdd_saga_publication_repair.rs over MergeWorker::process,
+# PublicationWorker + ReviewWorker + GitRepositoryProvider
+# (ProcessCommandExecutor<MemoryProcessClient>), and WorkflowCoordinator
+# sharing saga_harness::SagaDb, pinning current production behavior.
 
 Feature: CI failure enters bounded delivery repair and exhaustion escalates
   A failed build is an event that triggers the repair branch of
   the saga, bounded by the retry budget. A repair attempt that
-  changes nothing is recognised, and a spent budget escalates.
+  changes nothing is recognised, a spent budget escalates as
+  handoff, and a mutable merge conflict stops with needs reconcile.
 
   Scenario: A failed build is repaired within budget and the delivery completes
     Given the saga harness can assemble an in-memory Forge from boot memory doubles
@@ -44,5 +34,13 @@ Feature: CI failure enters bounded delivery repair and exhaustion escalates
     And the reviewer can approve an implementation that awaits publication
     And the Jenkins double can fail every build
     When the publication worker ticks through the repair budget
-    Then the workflow escalates with cause publication failed
+    Then the merge finishes as handoff and the workflow escalates with budget exhausted
     And the number of repair attempts equals the configured budget
+
+  Scenario: Merge conflict records needs reconcile and escalates without silent merge
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the reviewer can approve an implementation that awaits publication
+    And the merge provider can report a mutable merge conflict
+    When the merge worker processes the approved publication
+    Then the merge finishes as needs reconcile and the workflow escalates without silent merge
+    And no automatic repair or retry is queued past the conflict

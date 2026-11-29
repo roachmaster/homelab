@@ -32,6 +32,7 @@ pub struct SagaDb {
     pub workflow_reviews: BTreeMap<String, Value>,
     pub plan_decisions: BTreeMap<String, Value>,
     pub receipts: BTreeMap<String, Value>,
+    pub publications: BTreeMap<String, Value>,
     pub events: Vec<Value>,
     pub retry_events: BTreeMap<String, Value>,
     pub readiness: Vec<Value>,
@@ -1553,6 +1554,7 @@ impl WorkflowTx for SagaTx {
         let mut best: Option<String> = None;
         for (id, a) in db.actions.iter() {
             if a["status"].as_str() == Some("pending")
+                && a["kind"].as_str() != Some("merge")
                 && enabled
                     .iter()
                     .any(|w| w == a["workflow_id"].as_str().unwrap_or(""))
@@ -1601,17 +1603,44 @@ impl WorkflowTx for SagaTx {
     }
     fn reconciliation_exists(
         &mut self,
-        project: &str,
+        _project: &str,
         task_id: Uuid,
         attempt_id: Uuid,
     ) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::reconciliation_exists not yet live")
+        let db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let task_str = task_id.to_string();
+        let attempt_str = attempt_id.to_string();
+        Ok(db
+            .receipts
+            .values()
+            .any(|row| text(row, "task_id") == task_str && text(row, "attempt_id") == attempt_str))
     }
     fn latest_publication(&mut self, review_id: Uuid) -> Result<Option<Value>, WorkError> {
-        Ok(None)
+        let db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let review_key = review_id.to_string();
+        let mut matches: Vec<Value> = db
+            .publications
+            .values()
+            .filter(|row| {
+                text(row, "review_id") == review_key || text(row, "source_review_id") == review_key
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| {
+            text(a, "created_at")
+                .cmp(text(b, "created_at"))
+                .then_with(|| text(a, "publication_id").cmp(text(b, "publication_id")))
+        });
+        Ok(matches.pop())
     }
     fn merge_action_active(&mut self, publication_id: Uuid) -> Result<bool, WorkError> {
-        Ok(false)
+        let db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let pub_key = publication_id.to_string();
+        Ok(db.actions.values().any(|row| {
+            text(row, "kind") == "merge"
+                && text(row, "source_publication_id") == pub_key
+                && matches!(text(row, "status"), "pending" | "leased")
+        }))
     }
     fn ensure_decide_action(
         &mut self,
@@ -1621,7 +1650,32 @@ impl WorkflowTx for SagaTx {
         Ok(())
     }
     fn hosted_merge_candidates(&mut self, workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
-        Ok(Vec::new())
+        let db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let wf_key = workflow_id.to_string();
+        Ok(db
+            .publications
+            .values()
+            .filter(|pub_row| {
+                if text(pub_row, "status") != "published" {
+                    return false;
+                }
+                let matches_workflow = text(pub_row, "workflow_id") == wf_key
+                    || db
+                        .tasks
+                        .get(text(pub_row, "task_id"))
+                        .map(|task| text(task, "workflow_id") == wf_key)
+                        .unwrap_or(false);
+                if !matches_workflow {
+                    return false;
+                }
+                let pub_id = text(pub_row, "publication_id");
+                !db.actions.values().any(|action| {
+                    text(action, "kind") == "merge"
+                        && text(action, "source_publication_id") == pub_id
+                })
+            })
+            .cloned()
+            .collect())
     }
     fn insert_merge_action(
         &mut self,
@@ -1630,6 +1684,44 @@ impl WorkflowTx for SagaTx {
         publication_id: Uuid,
         commit_sha: &str,
     ) -> Result<(), WorkError> {
+        let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let pub_key = publication_id.to_string();
+        if db.actions.values().any(|row| {
+            text(row, "kind") == "merge" && text(row, "source_publication_id") == pub_key
+        }) {
+            return Ok(());
+        }
+        let pub_row = db.publications.get(&pub_key).cloned().unwrap_or(json!({}));
+        let review_id = text(&pub_row, "review_id").to_string();
+        let review_row = db.reviews.get(&review_id).cloned().unwrap_or(json!({}));
+        let wf_row = db
+            .workflows
+            .get(&workflow_id.to_string())
+            .cloned()
+            .unwrap_or(json!({}));
+        let action_id = Uuid::new_v4().to_string();
+        let now = db.now_iso();
+        db.actions.insert(
+            action_id.clone(),
+            json!({
+                "action_id": action_id,
+                "merge_id": action_id,
+                "workflow_id": workflow_id.to_string(),
+                "project_alias": project,
+                "kind": "merge",
+                "status": "pending",
+                "source_publication_id": pub_key,
+                "target_publication_id": pub_row.get("target_publication_id").cloned().unwrap_or_else(|| json!(pub_key)),
+                "review_id": review_id,
+                "task_id": text(&pub_row, "task_id"),
+                "candidate_commit": commit_sha,
+                "pr_url": pub_row.get("pr_url").cloned().unwrap_or(Value::Null),
+                "gate_manifest_sha256": review_row.get("gate_manifest_sha256").cloned().unwrap_or(Value::Null),
+                "policy_digest": wf_row.get("policy_digest").cloned().unwrap_or_else(|| json!(pub_row.get("policy_digest").cloned().unwrap_or(Value::Null))),
+                "merge_method": "merge",
+                "created_at": now,
+            }),
+        );
         Ok(())
     }
     fn workflow_busy(
