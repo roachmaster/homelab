@@ -647,6 +647,13 @@ where
             self.scan_file(&m.file, module)?;
         }
 
+        if self.scans.is_empty() {
+            return Err(RepoToolError::Violation(format!(
+                "vacuous scan: 0 forge-core files scanned under {}",
+                self.crate_dir.display()
+            )));
+        }
+
         let scans = std::mem::take(&mut self.scans);
         for scan in scans {
             for rec in scan.uses {
@@ -709,4 +716,17 @@ where
         root.join("forge-core")
     };
     LayersChecker::new(fs, &crate_dir)?.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boot::memory::MemoryRepoFs;
+
+    #[test]
+    fn empty_core_dir_fails_as_vacuous_scan() {
+        let fs = MemoryRepoFs::new();
+        let err = check_core_layers(&fs, Path::new("/empty")).unwrap_err();
+        assert!(err.to_string().contains("vacuous scan"), "got: {err}");
+    }
 }

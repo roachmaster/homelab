@@ -95,6 +95,7 @@ pub enum PinRefreshRefusal {
     DirtyTree,
     AlreadyCurrent,
     NonContentPreservingRebase,
+    RebaseFailed,
     GateFailed,
 }
 
@@ -106,6 +107,7 @@ impl PinRefreshRefusal {
             Self::DirtyTree => "dirty-tree",
             Self::AlreadyCurrent => "already-current",
             Self::NonContentPreservingRebase => "non-content-preserving-rebase",
+            Self::RebaseFailed => "rebase-failed",
             Self::GateFailed => "gate-failed",
         }
     }
@@ -157,6 +159,8 @@ pub struct PinRefreshReport {
     pub refusal: Option<PinRefreshRefusal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underlying_error: Option<String>,
     pub gate_evidence: Vec<GateEvidence>,
 }
 
@@ -171,6 +175,23 @@ impl PinRefreshReport {
             audit_record: None,
             refusal: Some(refusal),
             detail: Some(detail.into()),
+            underlying_error: None,
+            gate_evidence,
+        }
+    }
+
+    fn refused_with_error(
+        refusal: PinRefreshRefusal,
+        detail: impl Into<String>,
+        underlying_error: impl Into<String>,
+        gate_evidence: Vec<GateEvidence>,
+    ) -> Self {
+        Self {
+            status: PinRefreshStatus::Refused,
+            audit_record: None,
+            refusal: Some(refusal),
+            detail: Some(detail.into()),
+            underlying_error: Some(underlying_error.into()),
             gate_evidence,
         }
     }
@@ -424,12 +445,20 @@ where
         ],
     )?;
     if rebase.exit_code != 0 {
-        return Ok(PinRefreshReport::refused(
-            PinRefreshRefusal::NonContentPreservingRebase,
+        let stderr = rebase.stderr_str();
+        let trimmed = stderr.trim();
+        let underlying = if trimmed.is_empty() {
+            format!("git rebase exited with {}", rebase.exit_code)
+        } else {
+            format!("git rebase exited with {}: {trimmed}", rebase.exit_code)
+        };
+        return Ok(PinRefreshReport::refused_with_error(
+            PinRefreshRefusal::RebaseFailed,
             format!(
-                "isolated worktree rebase failed (exit {}); candidate ref untouched",
+                "isolated worktree rebase failed to run (exit {}); candidate ref untouched: {underlying}",
                 rebase.exit_code
             ),
+            underlying,
             Vec::new(),
         ));
     }
@@ -522,6 +551,7 @@ where
         audit_record: Some(audit),
         refusal: None,
         detail: None,
+        underlying_error: None,
         gate_evidence,
     })
 }
@@ -743,5 +773,23 @@ mod tests {
         let val = serde_json::to_value(&refused).unwrap();
         assert_eq!(val["status"], "refused");
         assert_eq!(val["refusal"], "gates-required");
+
+        let rebase_failed = PinRefreshReport::refused_with_error(
+            PinRefreshRefusal::RebaseFailed,
+            "isolated worktree rebase failed to run (exit 128); candidate ref untouched",
+            "git rebase exited with 128: fatal: empty ident name not allowed",
+            Vec::new(),
+        );
+        assert_eq!(rebase_failed.exit_code(), 2);
+        let rf_val = serde_json::to_value(&rebase_failed).unwrap();
+        assert_eq!(rf_val["status"], "refused");
+        assert_eq!(rf_val["refusal"], "rebase-failed");
+        assert!(rf_val.get("audit_record").is_none());
+        assert_eq!(
+            rf_val["underlying_error"],
+            "git rebase exited with 128: fatal: empty ident name not allowed"
+        );
+        let round_trip: PinRefreshReport = serde_json::from_value(rf_val).unwrap();
+        assert_eq!(round_trip, rebase_failed);
     }
 }

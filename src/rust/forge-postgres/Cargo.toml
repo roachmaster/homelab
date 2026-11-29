@@ -10,12 +10,14 @@ description = "Dedicated Postgres adapter for Forge stores: a synchronous facade
 workspace = true
 
 [features]
-test-support = []
+pg-fixture = []
+test-support = ["pg-fixture"]
 test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
 forge-jenkins.workspace = true
+forge-process.workspace = true
 forge-work.workspace = true
 forge-work-publication.workspace = true
 forge-work-worker.workspace = true
@@ -34,6 +36,7 @@ nix = { version = "0.31", features = ["fs", "user", "signal"] }
 
 [dev-dependencies]
 forge-mcp-db.workspace = true
+forge-process = { path = "../forge-process", features = ["test-doubles"] }
 forge-scene = { path = "../forge-scene" }
 
 [[test]]

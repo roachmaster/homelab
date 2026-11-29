@@ -59,53 +59,14 @@ pub const STREAMING_EXCEPTIONS: &[ProcessSiteEntry] = &[
     ),
 ];
 
-/// Inlined bounded subprocess debt scheduled for Gen 2 migration onto `forge-process`.
-pub const LEGACY_DEBT: &[ProcessSiteEntry] = &[
-    (
-        "forge-postgres/src/worker_composition.rs",
-        1,
-        "Gen 2 debt: inlined git command in worker composition",
-    ),
-    (
-        "forge-postgres/src/publication_composition.rs",
-        1,
-        "Gen 2 debt: inlined git command in publication composition",
-    ),
-    (
-        "forge-postgres/src/pg_fixture.rs",
-        2,
-        "Gen 2 debt: PostgreSQL test fixture helper pending pg-fixture feature gate",
-    ),
-    (
-        "forge-jenkins/src/provisioning.rs",
-        1,
-        "Gen 2 debt: Jenkins provisioning host helper",
-    ),
-    (
-        "forge-jenkins/src/bin/forge-jenkins-client-token.rs",
-        1,
-        "Gen 2 debt: Jenkins CLI binary",
-    ),
-    (
-        "forge-jenkins/src/bin/forge-jenkins-connect-github.rs",
-        2,
-        "Gen 2 debt: Jenkins CLI binary",
-    ),
-    (
-        "forge-work-publication/src/delivery_ops.rs",
-        1,
-        "Gen 2 debt: bounded actor launcher with process_group(0)",
-    ),
-    (
-        "forge-work-publication/src/publication_clients.rs",
-        1,
-        "Gen 2 debt: process_group(0) + terminate_and_reap launcher",
-    ),
-];
+/// Inlined bounded subprocess debt scheduled for Gen 2 migration onto `forge-process`
+/// (empty after Gen 2 migration).
+pub const LEGACY_DEBT: &[ProcessSiteEntry] = &[];
 
 /// Result of running the process-exec guard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessExecReport {
+    pub files_scanned: usize,
     pub seen: BTreeMap<String, usize>,
     pub errors: Vec<String>,
 }
@@ -194,6 +155,7 @@ where
         _ => return Err(RepoToolError::Io("unexpected WalkFiles response".into())),
     };
 
+    let mut files_scanned = 0usize;
     let mut seen = BTreeMap::new();
     let mut errors = Vec::new();
     for path in paths {
@@ -204,6 +166,7 @@ where
         if !is_guarded_rust_file(&rel_posix) {
             continue;
         }
+        files_scanned += 1;
 
         let bytes = match fs.execute(RepoFsRequest::ReadBytes(path))? {
             RepoFsResponse::Bytes(b) => b,
@@ -228,7 +191,18 @@ where
         }
     }
 
-    Ok(ProcessExecReport { seen, errors })
+    if files_scanned == 0 {
+        errors.push(format!(
+            "vacuous scan: 0 guarded Rust files scanned under {}",
+            rust_root.display()
+        ));
+    }
+
+    Ok(ProcessExecReport {
+        files_scanned,
+        seen,
+        errors,
+    })
 }
 
 #[cfg(test)]
@@ -260,5 +234,13 @@ mod tests {
         assert!(is_guarded_rust_file("forge-demo/examples/run.rs"));
         assert!(is_guarded_rust_file("forge-demo/build.rs"));
         assert!(!is_guarded_rust_file("forge-demo/tests/it.rs"));
+    }
+
+    #[test]
+    fn empty_workspace_fails_as_vacuous_scan() {
+        let fs = crate::boot::memory::MemoryRepoFs::new();
+        let report = check_process_exec(&fs, Path::new("/empty")).unwrap();
+        assert_eq!(report.files_scanned, 0);
+        assert!(report.errors.iter().any(|e| e.contains("vacuous scan")));
     }
 }

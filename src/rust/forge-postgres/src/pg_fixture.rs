@@ -1,5 +1,6 @@
 //! Disposable socket-only PostgreSQL 16 cluster for store tests
-//! (work_pg_fixture.py), behind the `test-support` feature.
+//! (work_pg_fixture.py), gated behind `pg-fixture` (and enabled by
+//! `test-support` and unit tests).
 //!
 //! Branch-scope CI sets FORGE_DISABLE_DISPOSABLE_POSTGRES=1: database
 //! tests run only on the main pipeline build. The SQL directory
@@ -7,10 +8,13 @@
 //! root (FORGE_SQL_DIR overrides it), mirroring the Python module's
 //! location-relative lookup.
 
-use std::io::Read;
+use forge_core::io_client::IoClient;
+use forge_process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const POSTGRES_BIN: &str = "/usr/lib/postgresql/16/bin";
 
@@ -56,45 +60,61 @@ fn outside_repo_tempdir() -> Result<PathBuf, String> {
     Err("could not create a temporary directory".to_string())
 }
 
-fn run(binary: &str, args: &[String], timeout_seconds: u64) -> Result<String, String> {
-    let mut child = Command::new(Path::new(POSTGRES_BIN).join(binary))
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
-                if let Some(mut pipe) = child.stdout.take() {
-                    let _ = pipe.read_to_end(&mut stdout);
-                }
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_end(&mut stderr);
-                }
-                if status.success() {
-                    return Ok(String::from_utf8_lossy(&stdout).into_owned());
-                }
-                return Err(format!(
-                    "{binary} exited with {status}: {}",
-                    String::from_utf8_lossy(&stderr)
-                ));
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{binary} timed out"));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error.to_string()),
-        }
+fn pg_request(program: PathBuf, args: Vec<String>, timeout_seconds: u64) -> ProcessRequest {
+    ProcessRequest {
+        argv: std::iter::once(program.to_string_lossy().into_owned())
+            .chain(args)
+            .collect(),
+        cwd: None,
+        env: EnvPolicy::Inherit,
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: None,
+            max_stderr: None,
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(timeout_seconds.max(1))),
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
     }
+}
+
+pub fn run_with<P>(
+    client: &P,
+    binary: &str,
+    args: &[String],
+    timeout_seconds: u64,
+) -> Result<String, String>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    let req = pg_request(
+        Path::new(POSTGRES_BIN).join(binary),
+        args.to_vec(),
+        timeout_seconds,
+    );
+    let resp = client.execute(req).map_err(|err| match err {
+        ProcessError::TimedOut { .. } => format!("{binary} timed out"),
+        other => other.to_string(),
+    })?;
+    if resp.status.success() {
+        Ok(String::from_utf8_lossy(&resp.stdout).into_owned())
+    } else {
+        Err(format!(
+            "{binary} exited with {}: {}",
+            resp.status,
+            String::from_utf8_lossy(&resp.stderr)
+        ))
+    }
+}
+
+fn run(binary: &str, args: &[String], timeout_seconds: u64) -> Result<String, String> {
+    run_with(
+        &SystemProcessClient::new(forge_process::Config::default()),
+        binary,
+        args,
+        timeout_seconds,
+    )
 }
 
 /// Owns a non-root, socket-only PostgreSQL 16 test cluster outside
@@ -271,33 +291,47 @@ impl DisposablePostgresCluster {
         Ok(client)
     }
 
+    pub fn run_sql_script_with<P>(
+        &self,
+        client: &P,
+        script_path: &Path,
+        user: &str,
+    ) -> Result<(i32, String, String), String>
+    where
+        P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    {
+        let args = vec![
+            "-h".to_string(),
+            self.root.to_string_lossy().into_owned(),
+            "-U".to_string(),
+            user.to_string(),
+            "-X".to_string(),
+            "-v".to_string(),
+            "ON_ERROR_STOP=1".to_string(),
+            "-d".to_string(),
+            "forge_agent".to_string(),
+            "-f".to_string(),
+            script_path.to_string_lossy().into_owned(),
+        ];
+        let req = pg_request(Path::new(POSTGRES_BIN).join("psql"), args, 60);
+        let resp = client.execute(req).map_err(|err| err.to_string())?;
+        Ok((
+            resp.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&resp.stdout).into_owned(),
+            String::from_utf8_lossy(&resp.stderr).into_owned(),
+        ))
+    }
+
     pub fn run_sql_script(
         &self,
         script_path: &Path,
         user: &str,
     ) -> Result<(i32, String, String), String> {
-        let output = Command::new(Path::new(POSTGRES_BIN).join("psql"))
-            .args([
-                "-h",
-                &self.root.to_string_lossy(),
-                "-U",
-                user,
-                "-X",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-d",
-                "forge_agent",
-                "-f",
-                &script_path.to_string_lossy(),
-            ])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| error.to_string())?;
-        Ok((
-            output.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ))
+        self.run_sql_script_with(
+            &SystemProcessClient::new(forge_process::Config::default()),
+            script_path,
+            user,
+        )
     }
 
     pub async fn admin_exec(&self, statements: &[&str], owner: bool) -> Result<(), String> {
@@ -392,5 +426,54 @@ impl DisposablePostgresCluster {
 impl Drop for DisposablePostgresCluster {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forge_process::boot::memory::MemoryProcessClient;
+
+    #[test]
+    fn pg_fixture_routes_bin_and_psql_requests_through_forge_process() {
+        let double = MemoryProcessClient::new();
+        double.push_exit(0, b"initdb ok\n", b"");
+        double.push_timeout(Duration::from_secs(5), true);
+        double.push_exit(0, b"SELECT 1\n", b"");
+
+        let out = run_with(&double, "initdb", &["--version".into()], 5).unwrap();
+        assert_eq!(out, "initdb ok\n");
+
+        let timed = run_with(&double, "pg_ctl", &["start".into()], 5).unwrap_err();
+        assert_eq!(timed, "pg_ctl timed out");
+
+        let cluster = DisposablePostgresCluster {
+            root: PathBuf::from("/tmp/pg-test"),
+            data: PathBuf::from("/tmp/pg-test/data"),
+            stopped: true,
+        };
+        let (code, stdout, stderr) = cluster
+            .run_sql_script_with(&double, Path::new("/tmp/verify.sql"), "postgres")
+            .unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(stdout, "SELECT 1\n");
+        assert!(stderr.is_empty());
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 3);
+        assert_eq!(
+            recorded[0].argv,
+            vec![format!("{POSTGRES_BIN}/initdb"), "--version".to_string()]
+        );
+        assert_eq!(
+            recorded[0].timeout,
+            TimeoutPolicy::Bounded(Duration::from_secs(5))
+        );
+        assert_eq!(
+            recorded[2].timeout,
+            TimeoutPolicy::Bounded(Duration::from_secs(60))
+        );
+        assert_eq!(recorded[2].env, EnvPolicy::Inherit);
+        assert_eq!(recorded[2].stdin, StdinPolicy::Null);
     }
 }

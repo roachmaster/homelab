@@ -89,7 +89,7 @@ use crate::worker_composition::{passfile_password, pg_config_for};
 type FactoryResult<T> = Result<T, String>;
 
 fn executor() -> Box<dyn CommandExecutor> {
-    Box::new(ProcessCommandExecutor)
+    Box::new(ProcessCommandExecutor::default())
 }
 
 fn provider_string(error: ProviderError) -> String {
@@ -156,56 +156,48 @@ fn supervisor(worker: &WorkerConfig) -> FactoryResult<Box<dyn SupervisorPort + S
     ))))
 }
 
-/// Bounded raw git for the artifact/delivery ports (the host's
-/// _git with an explicit timeout).
+/// Execute a bounded git query through any `forge-process` `IoClient` using
+/// studio-grade `GitPolicy` and an explicit caller timeout bound.
+pub fn git_bytes_timeout_with<P>(
+    client: &P,
+    repo: &Path,
+    args: &[&str],
+    timeout_seconds: f64,
+) -> Result<Vec<u8>, String>
+where
+    P: forge_core::io_client::IoClient<
+            Request = forge_process::ProcessRequest,
+            Response = forge_process::ProcessResponse,
+            Error = forge_process::ProcessError,
+        > + Clone,
+{
+    let secs = if timeout_seconds.is_finite() {
+        timeout_seconds.max(0.1)
+    } else {
+        0.1
+    };
+    let git = forge_process::GitClient::with_default_policy(client.clone());
+    git.run_bytes_with_timeout(repo, args, Duration::from_secs_f64(secs))
+        .map_err(|err| match err {
+            forge_process::GitError::Process(forge_process::ProcessError::TimedOut { .. }) => {
+                "git timed out".to_string()
+            }
+            forge_process::GitError::NonZero { status, stderr, .. } => {
+                format!("git exited with {status}: {stderr}")
+            }
+            other => other.to_string(),
+        })
+}
+
+/// Bounded git for the artifact/delivery ports (the host's
+/// _git with an explicit timeout) via `forge_process::GitClient`.
 fn git_bytes_timeout(repo: &Path, args: &[&str], timeout_seconds: f64) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let mut child = std::process::Command::new("/usr/bin/git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
-    let stdout_thread = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut bytes);
-        bytes
-    });
-    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
-    let stderr_thread = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = std::time::Instant::now() + Duration::from_secs_f64(timeout_seconds.max(0.0));
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let stdout = stdout_thread.join().unwrap_or_default();
-                let stderr = stderr_thread.join().unwrap_or_default();
-                if status.success() {
-                    return Ok(stdout);
-                }
-                return Err(format!(
-                    "git exited with {status}: {}",
-                    String::from_utf8_lossy(&stderr)
-                ));
-            }
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("git timed out".to_string());
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
+    git_bytes_timeout_with(
+        &forge_process::SystemProcessClient::new(forge_process::Config::default()),
+        repo,
+        args,
+        timeout_seconds,
+    )
 }
 
 fn git_port() -> Arc<dyn GitArtifactGitPort + Send + Sync> {
@@ -957,6 +949,32 @@ mod observer_tests {
                 "scope:source",
                 "source:source"
             ]
+        );
+    }
+
+    #[test]
+    fn git_bytes_timeout_with_pins_studio_git_policy_and_clamped_timeout() {
+        let double = forge_process::boot::memory::MemoryProcessClient::new();
+        double.push_exit(0, b"tree-sha\n", b"");
+        double.push_timeout(Duration::from_millis(100), true);
+
+        let ok = git_bytes_timeout_with(&double, Path::new("/repo"), &["rev-parse", "HEAD"], 12.5)
+            .unwrap();
+        assert_eq!(ok, b"tree-sha\n");
+
+        let timed =
+            git_bytes_timeout_with(&double, Path::new("/repo"), &["status"], 0.0).unwrap_err();
+        assert_eq!(timed, "git timed out");
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(
+            recorded[0].timeout,
+            forge_process::TimeoutPolicy::Bounded(Duration::from_secs_f64(12.5))
+        );
+        assert_eq!(
+            recorded[1].timeout,
+            forge_process::TimeoutPolicy::Bounded(Duration::from_millis(100))
         );
     }
 }

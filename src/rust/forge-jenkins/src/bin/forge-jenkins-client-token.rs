@@ -7,8 +7,14 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use forge_core::io_client::IoClient;
 use forge_jenkins::provisioning::{read_owned, utc_now_string, JenkinsHttp};
+use forge_process::{
+    Config as ProcessConfig, EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
+};
 use serde_json::{json, Map, Value};
+use std::time::Duration;
 
 const STATE: &str = "/var/lib/forge-provisioning/jenkins";
 const RECEIPT_NAME: &str = "mission-control-client-token.secret.json";
@@ -325,16 +331,29 @@ fn main_inner() -> Result<Map<String, Value>, String> {
     }
     nix::unistd::chown(&staging, Some(operator.uid), Some(operator.gid))
         .map_err(|error| error.to_string())?;
-    let status = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-        .arg("--for-operator")
-        .arg(&staging)
-        .arg(&target)
-        .uid(operator.uid.as_raw())
-        .gid(operator.gid.as_raw())
-        .status()
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let status = SystemProcessClient::new(ProcessConfig::default())
+        .execute(ProcessRequest {
+            argv: vec![
+                current_exe.to_string_lossy().into_owned(),
+                "--for-operator".to_string(),
+                staging.to_string_lossy().into_owned(),
+                target.to_string_lossy().into_owned(),
+            ],
+            cwd: None,
+            env: EnvPolicy::Inherit,
+            stdin: StdinPolicy::Null,
+            stdio: StdioPolicy::Inherit,
+            timeout: TimeoutPolicy::Bounded(Duration::from_secs(30)),
+            teardown: TeardownPolicy::KillChild,
+            credentials: Some(UnixCredentials::uid_gid_only(
+                operator.uid.as_raw(),
+                operator.gid.as_raw(),
+            )),
+        })
         .map_err(|error| error.to_string());
     let _ = std::fs::remove_file(&staging);
-    if !status.map(|value| value.success()).unwrap_or(false) {
+    if !status.map(|value| value.status.success()).unwrap_or(false) {
         return Err("Operator token installation failed".to_string());
     }
     let verification = verify(&token_value)?;
@@ -375,9 +394,7 @@ fn main() -> ExitCode {
                     "detail": "Read the private provisioning state and Jenkins service journal; no automatic retry.",
                 })
             );
-            ExitCode::from(1)
+            ExitCode::FAILURE
         }
     }
 }
-
-use std::os::unix::process::CommandExt;

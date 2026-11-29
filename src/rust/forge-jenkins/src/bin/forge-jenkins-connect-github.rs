@@ -10,8 +10,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use base64::Engine;
-use forge_jenkins::provisioning::{run, sha256_hex};
+use forge_core::io_client::IoClient;
+use forge_jenkins::provisioning::{jenkins_cleared_request, run, run_cleared_with, sha256_hex};
+use forge_process::{
+    Config as ProcessConfig, EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
+};
 use serde_json::{json, Map, Value};
+use std::time::Duration;
 
 const STATE: &str = "/var/lib/forge-provisioning/jenkins";
 const JENKINS_HOME: &str = "/var/lib/jenkins";
@@ -118,38 +124,18 @@ fn as_jenkins_install() -> Result<(), String> {
 }
 
 fn as_jenkins(argv: &[String], expected_codes: &[i32]) -> Result<String, String> {
-    let mut command: Vec<String> = vec![
-        "/usr/bin/sudo".to_string(),
-        "-H".to_string(),
-        "-u".to_string(),
-        "jenkins".to_string(),
-        "/usr/bin/env".to_string(),
-        "-i".to_string(),
-        format!("HOME={JENKINS_HOME}"),
-        "PATH=/usr/local/bin:/usr/bin:/bin".to_string(),
-        "LANG=C.UTF-8".to_string(),
-    ];
-    command.extend(argv.iter().cloned());
-    // run() treats non-zero as error; emulate check semantics here.
-    let output = std::process::Command::new(&command[0])
-        .args(&command[1..])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| error.to_string())?;
-    let code = output.status.code().unwrap_or(-1);
-    let mut combined = output.stdout.clone();
-    combined.extend_from_slice(&output.stderr);
-    if !expected_codes.contains(&code) {
-        return Err(format!(
-            "Command {} exited with {code}: {}",
-            argv.join(" "),
-            String::from_utf8_lossy(&combined)
-                .chars()
-                .take(512)
-                .collect::<String>()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&combined).into_owned())
+    let jenkins_user = nix::unistd::User::from_name("jenkins")
+        .ok()
+        .flatten()
+        .ok_or("jenkins account missing")?;
+    let req = jenkins_cleared_request(
+        argv,
+        JENKINS_HOME,
+        jenkins_user.uid.as_raw(),
+        jenkins_user.gid.as_raw(),
+    );
+    let client = SystemProcessClient::new(ProcessConfig::default());
+    run_cleared_with(&client, req, expected_codes)
 }
 
 fn main_inner() -> Result<Map<String, Value>, String> {
@@ -330,32 +316,34 @@ fn main_inner() -> Result<Map<String, Value>, String> {
     });
     // Feed the bundle to the dropped-privilege child over stdin.
     {
-        use std::io::Write;
-        use std::os::unix::process::CommandExt;
         let jenkins_user = nix::unistd::User::from_name("jenkins")
             .ok()
             .flatten()
             .ok_or("jenkins account missing")?;
-        let mut child =
-            std::process::Command::new(std::env::current_exe().map_err(|error| error.to_string())?)
-                .arg("--as-jenkins-install")
-                .stdin(std::process::Stdio::piped())
-                .uid(jenkins_user.uid.as_raw())
-                .gid(jenkins_user.gid.as_raw())
-                .spawn()
-                .map_err(|error| error.to_string())?;
-        child
-            .stdin
-            .take()
-            .ok_or("child stdin")?
-            .write_all(
-                serde_json::to_string(&bundle)
-                    .unwrap_or_default()
-                    .as_bytes(),
-            )
+        let current_exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let bundle_bytes = serde_json::to_string(&bundle)
+            .unwrap_or_default()
+            .into_bytes();
+        let req = ProcessRequest {
+            argv: vec![
+                current_exe.to_string_lossy().into_owned(),
+                "--as-jenkins-install".to_string(),
+            ],
+            cwd: None,
+            env: EnvPolicy::Inherit,
+            stdin: StdinPolicy::Bytes(bundle_bytes),
+            stdio: StdioPolicy::Inherit,
+            timeout: TimeoutPolicy::Bounded(Duration::from_secs(30)),
+            teardown: TeardownPolicy::KillChild,
+            credentials: Some(UnixCredentials::uid_gid_only(
+                jenkins_user.uid.as_raw(),
+                jenkins_user.gid.as_raw(),
+            )),
+        };
+        let resp = SystemProcessClient::new(ProcessConfig::default())
+            .execute(req)
             .map_err(|error| error.to_string())?;
-        let status = child.wait().map_err(|error| error.to_string())?;
-        if !status.success() {
+        if !resp.status.success() {
             return Err("Jenkins-side credential installation failed".to_string());
         }
     }

@@ -14,6 +14,8 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-ci-verifier", "forge-jenkins", "normal"),
     ("forge-ci-verifier", "forge-scene", "dev"),
     ("forge-jenkins", "forge-core", "normal"),
+    ("forge-jenkins", "forge-process", "normal"),
+    ("forge-jenkins", "forge-process", "dev"),
     ("forge-usage", "forge-core", "normal"),
     ("forge-portal-release-actor", "forge-core", "normal"),
     ("forge-portal-release-actor", "forge-jenkins", "normal"),
@@ -92,6 +94,8 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-postgres", "forge-mcp-db", "dev"),
     ("forge-postgres", "forge-scene", "dev"),
     ("forge-postgres", "forge-core", "normal"),
+    ("forge-postgres", "forge-process", "normal"),
+    ("forge-postgres", "forge-process", "dev"),
     ("forge-postgres", "forge-work", "normal"),
     ("forge-postgres", "forge-work-worker", "normal"),
     ("forge-postgres", "forge-work-publication", "normal"),
@@ -104,6 +108,8 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-work-worker", "forge-usage", "normal"),
     ("forge-work-worker", "forge-jenkins", "normal"),
     ("forge-work-publication", "forge-core", "normal"),
+    ("forge-work-publication", "forge-process", "normal"),
+    ("forge-work-publication", "forge-process", "dev"),
     ("forge-work-publication", "forge-work", "normal"),
     ("forge-work-publication", "forge-work-worker", "normal"),
     ("forge-work-publication", "forge-jenkins", "normal"),
@@ -438,6 +444,15 @@ pub fn validate_packages(
     {
         return Err(RepoToolError::Violation(
             "Jenkins HTTP transport must remain optional".into(),
+        ));
+    }
+    if !find_dep(jenkins, "forge-process")
+        .and_then(|d| d.get("optional"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(RepoToolError::Violation(
+            "Jenkins process client must remain optional under provisioning".into(),
         ));
     }
     for name in ["forge-local", "forge-terminal"] {
@@ -946,6 +961,12 @@ where
             .to_string();
         packages.insert(name, pkg.clone());
     }
+    if packages.is_empty() {
+        return Err(RepoToolError::Violation(format!(
+            "vacuous scan: 0 workspace packages found under {}",
+            rust_root.display()
+        )));
+    }
 
     validate_packages(&packages, rust_root)?;
     let rejected = verify_negative_fixtures(&packages, rust_root)?;
@@ -1205,4 +1226,18 @@ where
             "PASS: node-only terminal omits disk/jobs; jobs-only omits disk".into(),
         ],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boot::memory::MemoryRepoProcess;
+
+    #[test]
+    fn empty_packages_fail_as_vacuous_scan() {
+        let proc = MemoryRepoProcess::default();
+        proc.push_response(0, br#"{"packages":[]}"#, b"");
+        let err = check_dependencies(&proc, Path::new("/empty")).unwrap_err();
+        assert!(err.to_string().contains("vacuous scan"), "got: {err}");
+    }
 }

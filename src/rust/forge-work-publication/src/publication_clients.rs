@@ -13,6 +13,11 @@
 //! this port - failures surface only as PublicationError codes.
 
 use crate::publication_config::PublicationConfig;
+use forge_core::io_client::IoClient;
+use forge_process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
 use forge_work_worker::review_ports::{
     ReviewError, ReviewGitPort, ReviewSnapshot, SnapshotFileData, SnapshotPort,
     SourceIntegrationConflict,
@@ -20,11 +25,8 @@ use forge_work_worker::review_ports::{
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const MAX_FILES: usize = 20_000;
 pub const MAX_WORKSPACE_BYTES: usize = 256 * 1024 * 1024;
@@ -376,16 +378,64 @@ pub trait CommandExecutor: Send {
     ) -> PublicationResult<Vec<u8>>;
 }
 
-/// The production executor (work_publication_clients.command).
-pub struct ProcessCommandExecutor;
-
-enum Chunk {
-    Stdout(Vec<u8>),
-    Stderr(Vec<u8>),
-    StreamEnd,
+/// The production executor (work_publication_clients.command) backed by `forge-process`.
+pub struct ProcessCommandExecutor<P = SystemProcessClient> {
+    client: P,
 }
 
-impl CommandExecutor for ProcessCommandExecutor {
+impl Default for ProcessCommandExecutor<SystemProcessClient> {
+    fn default() -> Self {
+        Self::new(SystemProcessClient::new(ProcessConfig::default()))
+    }
+}
+
+impl<P> ProcessCommandExecutor<P> {
+    pub fn new(client: P) -> Self {
+        Self { client }
+    }
+
+    pub fn build_request(
+        argv: &[String],
+        env: &[(String, String)],
+        cwd: Option<&Path>,
+        data: Option<&[u8]>,
+        timeout_seconds: f64,
+    ) -> ProcessRequest {
+        let secs = if timeout_seconds.is_finite() {
+            timeout_seconds.max(0.1)
+        } else {
+            0.1
+        };
+        ProcessRequest {
+            argv: argv.to_vec(),
+            cwd: cwd.map(Path::to_path_buf),
+            env: EnvPolicy::Cleared {
+                retain: Vec::new(),
+                set: env.iter().cloned().collect::<BTreeMap<_, _>>(),
+            },
+            stdin: match data {
+                Some(bytes) => StdinPolicy::Bytes(bytes.to_vec()),
+                None => StdinPolicy::Null,
+            },
+            stdio: StdioPolicy::Capture {
+                max_stdout: Some(MAX_COMMAND_OUTPUT),
+                max_stderr: Some(MAX_COMMAND_OUTPUT),
+                discard_stderr: false,
+            },
+            timeout: TimeoutPolicy::Bounded(Duration::from_secs_f64(secs)),
+            teardown: TeardownPolicy::ProcessGroup {
+                grace: Duration::from_secs(2),
+                kill_wait: Duration::from_secs(2),
+            },
+            credentials: None,
+        }
+    }
+}
+
+impl<P> CommandExecutor for ProcessCommandExecutor<P>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError> + Send,
+{
     fn execute(
         &mut self,
         argv: &[String],
@@ -394,160 +444,35 @@ impl CommandExecutor for ProcessCommandExecutor {
         data: Option<&[u8]>,
         timeout_seconds: f64,
     ) -> PublicationResult<Vec<u8>> {
-        let mut command = Command::new(&argv[0]);
-        command
-            .args(&argv[1..])
-            .env_clear()
-            .envs(env.iter().cloned())
-            .stdin(if data.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        if let Some(cwd) = cwd {
-            command.current_dir(cwd);
-        }
-        let mut process = match command.spawn() {
-            Ok(process) => process,
+        let req = Self::build_request(argv, env, cwd, data, timeout_seconds);
+        let response = match self.client.execute(req) {
+            Ok(resp) => resp,
+            Err(
+                ProcessError::CleanupUnconfirmed(_)
+                | ProcessError::TimedOut {
+                    cleanup_confirmed: false,
+                    ..
+                },
+            ) => return failed("publication_launcher_uncertain"),
+            Err(ProcessError::TimedOut {
+                cleanup_confirmed: true,
+                ..
+            }) => return failed("publication_command_timeout"),
             Err(_) => return failed("publication_command_unavailable"),
         };
-        let result = self.run(&mut process, data, timeout_seconds);
-        let stopped =
-            forge_work_worker::process::terminate_and_reap(&mut process, 2.0, 2.0).unwrap_or(false);
-        if !stopped {
+        if !response.cleanup_confirmed {
             return failed("publication_launcher_uncertain");
         }
-        result
-    }
-}
-
-impl ProcessCommandExecutor {
-    fn run(
-        &self,
-        process: &mut std::process::Child,
-        data: Option<&[u8]>,
-        timeout_seconds: f64,
-    ) -> PublicationResult<Vec<u8>> {
-        use std::io::Read;
-        let deadline = Instant::now() + Duration::from_secs_f64(timeout_seconds.max(0.01));
-        let (sender, receiver) = mpsc::channel::<Chunk>();
-        let mut stdout = process.stdout.take().expect("piped stdout");
-        let stdout_sender = sender.clone();
-        let stdout_thread = std::thread::spawn(move || {
-            let mut buffer = [0u8; 65536];
-            loop {
-                match stdout.read(&mut buffer) {
-                    Ok(0) | Err(_) => {
-                        let _ = stdout_sender.send(Chunk::StreamEnd);
-                        break;
-                    }
-                    Ok(read) => {
-                        if stdout_sender
-                            .send(Chunk::Stdout(buffer[..read].to_vec()))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        let mut stderr = process.stderr.take().expect("piped stderr");
-        let stderr_sender = sender.clone();
-        let stderr_thread = std::thread::spawn(move || {
-            let mut buffer = [0u8; 65536];
-            loop {
-                match stderr.read(&mut buffer) {
-                    Ok(0) | Err(_) => {
-                        let _ = stderr_sender.send(Chunk::StreamEnd);
-                        break;
-                    }
-                    Ok(read) => {
-                        if stderr_sender
-                            .send(Chunk::Stderr(buffer[..read].to_vec()))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        drop(sender);
-        if let (Some(data), Some(mut stdin)) = (data, process.stdin.take()) {
-            let data = data.to_vec();
-            std::thread::spawn(move || {
-                let _ = stdin.write_all(&data);
-                let _ = stdin.flush();
-            });
+        if response.stdout_truncated
+            || response.stderr_truncated
+            || response.stdout.len().saturating_add(response.stderr.len()) > MAX_COMMAND_OUTPUT
+        {
+            return failed("publication_command_output_limit");
         }
-        let mut output: Vec<u8> = Vec::new();
-        let mut total = 0usize;
-        let mut open_streams = 2;
-        let outcome = loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break failed("publication_command_timeout");
-            }
-            match receiver.recv_timeout(remaining.min(Duration::from_millis(100))) {
-                Ok(Chunk::Stdout(chunk)) => {
-                    total += chunk.len();
-                    if total > MAX_COMMAND_OUTPUT {
-                        break failed("publication_command_output_limit");
-                    }
-                    output.extend_from_slice(&chunk);
-                }
-                Ok(Chunk::Stderr(chunk)) => {
-                    total += chunk.len();
-                    if total > MAX_COMMAND_OUTPUT {
-                        break failed("publication_command_output_limit");
-                    }
-                }
-                Ok(Chunk::StreamEnd) => {
-                    open_streams -= 1;
-                    if open_streams == 0 {
-                        break Ok(());
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
-                        break failed("publication_command_timeout");
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break Ok(()),
-            }
-        };
-        let outcome = match outcome {
-            Ok(()) => {
-                // Both streams closed; the process gets the
-                // remaining deadline to exit on its own.
-                loop {
-                    match process.try_wait() {
-                        Ok(Some(status)) => {
-                            if status.success() {
-                                break Ok(output.clone());
-                            } else {
-                                break failed("publication_command_failed");
-                            }
-                        }
-                        Ok(None) => {
-                            if Instant::now() >= deadline {
-                                break failed("publication_command_timeout");
-                            }
-                            std::thread::sleep(Duration::from_millis(10));
-                        }
-                        Err(_) => break failed("publication_command_unavailable"),
-                    }
-                }
-            }
-            Err(error) => Err(error),
-        };
-        let _ = stdout_thread.join();
-        let _ = stderr_thread.join();
-        outcome
+        if !response.status.success() {
+            return failed("publication_command_failed");
+        }
+        Ok(response.stdout)
     }
 }
 
@@ -2332,7 +2257,7 @@ mod tests {
 
     #[test]
     fn command_runner_bounds_output_and_status() {
-        let mut executor = ProcessCommandExecutor;
+        let mut executor = ProcessCommandExecutor::default();
         let out = executor
             .execute(
                 &["/bin/echo".to_string(), "hello".to_string()],
@@ -2363,6 +2288,89 @@ mod tests {
     }
 
     #[test]
+    fn command_executor_maps_truncation_and_unconfirmed_cleanup_over_memory_client() {
+        let double = forge_process::boot::memory::MemoryProcessClient::new();
+        double.push_exit(0, b"git-ok\n", b"");
+        double.push_truncated(
+            forge_process::ExitStatus::Exited(0),
+            vec![b'x'; 32],
+            Vec::new(),
+            true,
+            false,
+        );
+        double.push_timeout(Duration::from_secs(10), true);
+        double.push_timeout(Duration::from_secs(10), false);
+        double.push_response(ProcessResponse {
+            status: forge_process::ExitStatus::Exited(0),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            timed_out: false,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            cleanup_confirmed: false,
+        });
+
+        let mut executor = ProcessCommandExecutor::new(double.clone());
+        let argv = vec!["/usr/bin/git".to_string(), "status".to_string()];
+        let env = vec![("PATH".to_string(), "/usr/bin".to_string())];
+
+        assert_eq!(
+            executor
+                .execute(&argv, &env, Some(Path::new("/repo")), Some(b"in"), 10.0)
+                .unwrap(),
+            b"git-ok\n"
+        );
+        assert_eq!(
+            executor
+                .execute(&argv, &env, None, None, 10.0)
+                .unwrap_err()
+                .code(),
+            "publication_command_output_limit"
+        );
+        assert_eq!(
+            executor
+                .execute(&argv, &env, None, None, 10.0)
+                .unwrap_err()
+                .code(),
+            "publication_command_timeout"
+        );
+        assert_eq!(
+            executor
+                .execute(&argv, &env, None, None, 10.0)
+                .unwrap_err()
+                .code(),
+            "publication_launcher_uncertain"
+        );
+        assert_eq!(
+            executor
+                .execute(&argv, &env, None, None, 10.0)
+                .unwrap_err()
+                .code(),
+            "publication_launcher_uncertain"
+        );
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 5);
+        assert_eq!(
+            recorded[0].stdio,
+            StdioPolicy::Capture {
+                max_stdout: Some(MAX_COMMAND_OUTPUT),
+                max_stderr: Some(MAX_COMMAND_OUTPUT),
+                discard_stderr: false,
+            }
+        );
+        assert_eq!(
+            recorded[0].teardown,
+            TeardownPolicy::ProcessGroup {
+                grace: Duration::from_secs(2),
+                kill_wait: Duration::from_secs(2),
+            }
+        );
+        assert_eq!(recorded[0].cwd, Some(PathBuf::from("/repo")));
+        assert_eq!(recorded[0].stdin, StdinPolicy::Bytes(b"in".to_vec()));
+    }
+
+    #[test]
     fn urlencode_matches_quote_plus() {
         let query = urlencode(&[("head", "owner:feature/x".to_string())]);
         assert_eq!(query, "head=owner%3Afeature%2Fx");
@@ -2378,7 +2386,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let canonical = root.join("canonical");
         let run = |argv: &[&str], cwd: Option<&Path>| -> Vec<u8> {
-            let mut executor = ProcessCommandExecutor;
+            let mut executor = ProcessCommandExecutor::default();
             let env: Vec<(String, String)> = vec![
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("GIT_AUTHOR_NAME".into(), "Forge Test".into()),
@@ -2486,7 +2494,7 @@ mod tests {
         let canonical_text = canonical.to_string_lossy().into_owned();
         let mut provider = GitRepositoryProvider::new(
             config,
-            Box::new(ProcessCommandExecutor),
+            Box::new(ProcessCommandExecutor::default()),
             Some(Box::new(move |_| canonical_text.clone())),
             None,
         );

@@ -125,7 +125,21 @@ where
         &self,
         root: Option<&Path>,
     ) -> Result<DependencyCheckReport, RepoToolError> {
-        check_dependencies(&self.proc, root.unwrap_or(&self.rust_root))
+        let target = root.unwrap_or(&self.rust_root);
+        match self
+            .fs
+            .execute(RepoFsRequest::IsFile(target.join("Cargo.toml")))?
+        {
+            RepoFsResponse::Bool(true) => {}
+            RepoFsResponse::Bool(false) => {
+                return Err(RepoToolError::Violation(format!(
+                    "vacuous scan: missing Cargo.toml under {}",
+                    target.display()
+                )));
+            }
+            _ => return Err(RepoToolError::Io("unexpected IsFile response".into())),
+        }
+        check_dependencies(&self.proc, target)
     }
 
     pub fn check_process_exec(

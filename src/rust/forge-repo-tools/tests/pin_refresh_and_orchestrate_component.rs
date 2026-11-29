@@ -10,6 +10,7 @@
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
+use forge_repo_tools::boot::memory::MemoryQaDriver;
 use forge_repo_tools::boot::{register, register_with, Config};
 use forge_repo_tools::{
     CiReconciliationSignal, ClassifiedConflict, ConflictAction, ConflictClass, ConflictContext,
@@ -721,4 +722,240 @@ fn forge_repo_cli_gen2_emits_json_and_exact_addendum_exit_codes() {
     assert_eq!(clean.status.code(), Some(0));
     let j3: Value = serde_json::from_slice(&clean.stdout).unwrap();
     assert_eq!(j3["status"], "clean");
+}
+
+/// Process adapter delegating to `forge_process::SystemProcessClient` with a
+/// cleared git config environment and NO author/committer identity set, so real
+/// `git rebase --onto` fails to create commits.
+#[derive(Clone, Copy, Debug, Default)]
+struct IdentityUnsetSystemProc;
+
+impl IoClient for IdentityUnsetSystemProc {
+    type Request = RepoProcRequest;
+    type Response = RepoProcResponse;
+    type Error = RepoToolError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let mut set = BTreeMap::from([
+            ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
+            ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
+        ]);
+        for (k, v) in request.env_overrides {
+            set.insert(k, v);
+        }
+        let mut argv = vec![request.program];
+        argv.extend(request.args);
+        let resp = forge_process::SystemProcessClient::allowing_unbounded()
+            .execute(forge_process::ProcessRequest {
+                argv,
+                cwd: request.cwd,
+                env: forge_process::EnvPolicy::Cleared {
+                    retain: vec!["PATH".to_string()],
+                    set,
+                },
+                stdin: forge_process::StdinPolicy::Null,
+                stdio: forge_process::StdioPolicy::Capture {
+                    max_stdout: None,
+                    max_stderr: None,
+                    discard_stderr: false,
+                },
+                timeout: forge_process::TimeoutPolicy::Bounded(std::time::Duration::from_secs(30)),
+                teardown: forge_process::TeardownPolicy::KillChild,
+                credentials: None,
+            })
+            .map_err(|e| RepoToolError::Process(e.to_string()))?;
+        Ok(RepoProcResponse {
+            exit_code: resp.status.code().unwrap_or(-1),
+            stdout: resp.stdout,
+            stderr: resp.stderr,
+        })
+    }
+}
+
+#[test]
+fn real_git_repo_pin_refresh_refuses_rebase_failed_when_identity_unset() {
+    let repo = TempGitRepo::new("forge-gen2-rebase-failed");
+    repo.git(&["init", "--initial-branch=main"]);
+    repo.write("base.txt", "v1\n");
+    repo.git(&["add", "base.txt"]);
+    repo.git(&["commit", "-m", "init"]);
+    let old_base = repo.git(&["rev-parse", "HEAD"]);
+
+    repo.git(&["checkout", "-b", "feature/task-ident"]);
+    repo.write("task.txt", "work\n");
+    repo.git(&["add", "task.txt"]);
+    repo.git(&["commit", "-m", "task work"]);
+    let old_candidate = repo.git(&["rev-parse", "HEAD"]);
+
+    repo.git(&["checkout", "main"]);
+    repo.write("main_only.txt", "main\n");
+    repo.git(&["add", "main_only.txt"]);
+    repo.git(&["commit", "-m", "main advance"]);
+    let _new_base = repo.git(&["rev-parse", "HEAD"]);
+    // Ensure git does not guess identity from OS GECOS/hostname when user.name/user.email are unset.
+    repo.git(&["config", "user.useConfigOnly", "true"]);
+
+    let before_candidate = repo.git(&["rev-parse", "refs/heads/feature/task-ident"]);
+    assert_eq!(before_candidate, old_candidate);
+
+    let cfg = Config::for_repo_root(&repo.root);
+    let frozen = Registry::new()
+        .register(
+            register_with(
+                cfg,
+                forge_repo_tools::SystemRepoFs,
+                IdentityUnsetSystemProc,
+                MemoryQaDriver::returning(QaDriverOutcome::Passed),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((), factories) = frozen.into_factories();
+    let svc = factories.service.create().unwrap();
+
+    let input = PinRefreshInput {
+        task_base_revision: old_base,
+        main_tip: MainTipSource::GitRef {
+            reference: "refs/heads/main".into(),
+        },
+        candidate: "feature/task-ident".into(),
+        workflow_policy_digest: digest('2'),
+        recipe_policy_digest: digest('1'),
+        generation_count: 0,
+        actor: PinRefreshActor::new("operator", "leonardo"),
+        gates: vec![GateSpec::new("ok", "/usr/bin/true", Vec::new())],
+    };
+
+    let report = svc.pin_refresh(&input).unwrap();
+    assert_eq!(report.exit_code(), 2);
+    assert_eq!(report.status, PinRefreshStatus::Refused);
+    assert_eq!(report.refusal, Some(PinRefreshRefusal::RebaseFailed));
+    assert!(report.audit_record.is_none());
+    let underlying = report
+        .underlying_error
+        .as_deref()
+        .expect("underlying_error populated on RebaseFailed");
+    assert!(!underlying.is_empty());
+
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["refusal"], "rebase-failed");
+    assert!(json.get("audit_record").is_none());
+    assert!(json["underlying_error"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
+
+    // Candidate ref and worktrees remain untouched after RebaseFailed.
+    assert_eq!(
+        repo.git(&["rev-parse", "refs/heads/feature/task-ident"]),
+        before_candidate
+    );
+    let worktrees = repo.git(&["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        worktrees
+            .lines()
+            .filter(|l| l.starts_with("worktree "))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn forge_repo_cli_supports_help_root_flags_and_rejects_vacuous_scans() {
+    let bin = env!("CARGO_BIN_EXE_forge-repo");
+    let rust_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    // 1. Top-level and per-subcommand -h/--help exit 0 and print usage.
+    for args in [
+        &["--help"][..],
+        &["-h"][..],
+        &["check-process-exec", "--help"][..],
+        &["check-imports", "-h"][..],
+        &["check-core-layers", "--help"][..],
+        &["check-deps", "--help"][..],
+        &["rust-ast", "--help"][..],
+        &["pin-refresh", "--help"][..],
+    ] {
+        let out = Command::new(bin).args(args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "help failed for {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("usage: forge-repo"),
+            "missing usage for {args:?}: {stdout}"
+        );
+    }
+
+    // 2. Unknown --* flags and both --root + positional fail loudly (exit 2), never silently treated as paths.
+    for bad_args in [
+        &["check-process-exec", "--bogus"][..],
+        &["check-imports", "--unknown-flag"][..],
+        &["check-core-layers", "--root"][..],
+        &["check-deps", "--root", "src/rust", "extra"][..],
+        &["rust-ast", "--root", "--other"][..],
+    ] {
+        let out = Command::new(bin).args(bad_args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {bad_args:?}, got {:?}",
+            out.status.code()
+        );
+    }
+
+    // 3. Both `--root <PATH>` and positional `<PATH>` work on check-process-exec & check-core-layers.
+    for args in [
+        &["check-process-exec", "--root", rust_root.to_str().unwrap()][..],
+        &["check-process-exec", rust_root.to_str().unwrap()][..],
+        &["check-core-layers", "--root", rust_root.to_str().unwrap()][..],
+        &["check-core-layers", rust_root.to_str().unwrap()][..],
+    ] {
+        let out = Command::new(bin).args(args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "failed for {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 4. Pointing any check-* subcommand at an empty temp dir fails non-zero (no vacuous pass).
+    let base = Path::new("/tmp")
+        .canonicalize()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let empty_dir = base.join(format!("forge-repo-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty_dir);
+    std::fs::create_dir_all(&empty_dir).unwrap();
+
+    for subcmd in [
+        "check-process-exec",
+        "check-imports",
+        "check-core-layers",
+        "check-deps",
+    ] {
+        let out = Command::new(bin)
+            .args([subcmd, "--root", empty_dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_ne!(
+            out.status.code(),
+            Some(0),
+            "{subcmd} unexpectedly exited 0 on empty dir"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("vacuous scan"),
+            "{subcmd} missing vacuous scan error in stderr: {stderr}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&empty_dir);
 }

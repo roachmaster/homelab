@@ -3,14 +3,21 @@
 //! Only built with the `provisioning` feature; the library default
 //! tree is unchanged.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
+use forge_core::io_client::IoClient;
+use forge_process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
+};
 use sha2::{Digest, Sha256};
+
+pub const MAX_PROVISIONING_OUTPUT: usize = 4 * 1024 * 1024;
 
 pub fn sha256_hex(raw: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -48,10 +55,65 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
+/// Build the universal `forge-process` request for `run_env`.
+pub fn run_env_request(
+    argv: &[String],
+    timeout_seconds: u64,
+    extra_env: &[(String, String)],
+) -> ProcessRequest {
+    let map: BTreeMap<String, String> = extra_env.iter().cloned().collect();
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: None,
+        env: EnvPolicy::InheritWith(map),
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: Some(MAX_PROVISIONING_OUTPUT),
+            max_stderr: Some(MAX_PROVISIONING_OUTPUT),
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(timeout_seconds.max(1))),
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
+    }
+}
+
 /// subprocess.run(check=True) with combined output (the scripts'
 /// run() shape): Ok(stdout) on exit 0, Err(message) otherwise.
 pub fn run(argv: &[String], timeout_seconds: u64) -> Result<String, String> {
     run_env(argv, timeout_seconds, &[])
+}
+
+pub fn run_env_with<P>(
+    client: &P,
+    argv: &[String],
+    timeout_seconds: u64,
+    extra_env: &[(String, String)],
+) -> Result<String, String>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    let req = run_env_request(argv, timeout_seconds, extra_env);
+    let program = argv.first().map(String::as_str).unwrap_or("");
+    let resp = client.execute(req).map_err(|err| match err {
+        ProcessError::TimedOut { .. } => format!("Command {program} timed out"),
+        other => format!("{program}: {other}"),
+    })?;
+    if resp.stdout_truncated || resp.stderr_truncated {
+        return Err("Provisioning output exceeds limit".to_string());
+    }
+    if resp.status.success() {
+        Ok(String::from_utf8_lossy(&resp.stdout).into_owned())
+    } else {
+        Err(format!(
+            "Command {program} exited with {}: {}",
+            resp.status,
+            String::from_utf8_lossy(&resp.stderr)
+                .chars()
+                .take(512)
+                .collect::<String>()
+        ))
+    }
 }
 
 pub fn run_env(
@@ -59,82 +121,76 @@ pub fn run_env(
     timeout_seconds: u64,
     extra_env: &[(String, String)],
 ) -> Result<String, String> {
-    let mut command = Command::new(&argv[0]);
-    command
-        .args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in extra_env {
-        command.env(key, value);
+    run_env_with(
+        &SystemProcessClient::new(forge_process::Config::default()),
+        argv,
+        timeout_seconds,
+        extra_env,
+    )
+}
+
+/// Build the cleared-environment Jenkins command request (retires `/usr/bin/env -i`),
+/// dropping privileges via explicit `UnixCredentials::uid_gid_only(uid, gid)`.
+pub fn jenkins_cleared_request(
+    argv: &[String],
+    jenkins_home: &str,
+    uid: u32,
+    gid: u32,
+) -> ProcessRequest {
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: None,
+        env: EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: BTreeMap::from([
+                ("HOME".to_string(), jenkins_home.to_string()),
+                (
+                    "PATH".to_string(),
+                    "/usr/local/bin:/usr/bin:/bin".to_string(),
+                ),
+                ("LANG".to_string(), "C.UTF-8".to_string()),
+            ]),
+        },
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: Some(MAX_PROVISIONING_OUTPUT),
+            max_stderr: Some(MAX_PROVISIONING_OUTPUT),
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(60)),
+        teardown: TeardownPolicy::KillChild,
+        credentials: Some(UnixCredentials::uid_gid_only(uid, gid)),
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("{}: {error}", argv[0]))?;
-    // Drain both pipes while the child is running. The policy descriptor can
-    // exceed a kernel pipe buffer. Bound retained output independently so a
-    // full or inherited pipe cannot stall or exhaust the provisioning process.
-    fn drain(
-        mut input: impl std::io::Read + Send + 'static,
-    ) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
-        let (send, receive) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            const MAX: usize = 4 * 1024 * 1024;
-            let result = (|| {
-                let mut bytes = Vec::new();
-                let mut buffer = [0u8; 8192];
-                let mut overflow = false;
-                loop {
-                    let n = input.read(&mut buffer)?;
-                    if n == 0 {
-                        break;
-                    }
-                    let keep = n.min(MAX - bytes.len());
-                    bytes.extend_from_slice(&buffer[..keep]);
-                    overflow |= keep < n;
-                }
-                if overflow {
-                    return Err(std::io::Error::other("Provisioning output exceeds limit"));
-                }
-                Ok(bytes)
-            })();
-            let _ = send.send(result);
-        });
-        receive
+}
+
+/// Execute a prepared cleared-environment Jenkins request via any `forge-process`
+/// `IoClient`, checking `expected_codes` and combining stdout + stderr.
+pub fn run_cleared_with<P>(
+    client: &P,
+    request: ProcessRequest,
+    expected_codes: &[i32],
+) -> Result<String, String>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    let argv_label = request.argv.join(" ");
+    let resp = client.execute(request).map_err(|err| err.to_string())?;
+    if resp.stdout_truncated || resp.stderr_truncated {
+        return Err("Provisioning output exceeds limit".to_string());
     }
-    let stdout = drain(child.stdout.take().ok_or("Missing stdout pipe")?);
-    let stderr = drain(child.stderr.take().ok_or("Missing stderr pipe")?);
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("Command {} timed out", argv[0]));
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let receive = |pipe: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| {
-        pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| "Provisioning output timed out".to_string())?
-            .map_err(|e| e.to_string())
-    };
-    let output = receive(stdout)?;
-    let diagnostic = receive(stderr)?;
-    if status.success() {
-        Ok(String::from_utf8_lossy(&output).into_owned())
-    } else {
-        Err(format!(
-            "Command {} exited with {status}: {}",
-            argv[0],
-            String::from_utf8_lossy(&diagnostic)
+    let code = resp.status.code().unwrap_or(-1);
+    let mut combined = resp.stdout;
+    combined.extend_from_slice(&resp.stderr);
+    if !expected_codes.contains(&code) {
+        return Err(format!(
+            "Command {argv_label} exited with {code}: {}",
+            String::from_utf8_lossy(&combined)
                 .chars()
                 .take(512)
                 .collect::<String>()
-        ))
+        ));
     }
+    Ok(String::from_utf8_lossy(&combined).into_owned())
 }
 
 /// Read a private owned file with the scripts' fstat discipline
@@ -385,4 +441,73 @@ fn urlencoding(value: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forge_process::boot::memory::MemoryProcessClient;
+
+    #[test]
+    fn run_env_with_routes_through_forge_process_without_raw_spawn() {
+        let double = MemoryProcessClient::new();
+        double.push_exit(0, b"ok\n", b"");
+        double.push_timeout(Duration::from_secs(5), true);
+
+        let argv = vec!["/usr/bin/systemctl".into(), "status".into()];
+        let out =
+            run_env_with(&double, &argv, 5, &[("SYSTEMD_COLORS".into(), "0".into())]).unwrap();
+        assert_eq!(out, "ok\n");
+
+        let timed = run_env_with(&double, &argv, 5, &[]).unwrap_err();
+        assert!(timed.contains("timed out"));
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].argv, argv);
+        assert!(matches!(recorded[0].env, EnvPolicy::InheritWith(_)));
+        assert_eq!(
+            recorded[0].timeout,
+            TimeoutPolicy::Bounded(Duration::from_secs(5))
+        );
+    }
+
+    #[test]
+    fn jenkins_cleared_request_retires_env_i_and_sets_uid_gid_credentials() {
+        let double = MemoryProcessClient::new();
+        double.push_exit(0, b"Logged in\n", b"");
+
+        let argv = vec!["/usr/bin/gh".into(), "auth".into(), "status".into()];
+        let req = jenkins_cleared_request(&argv, "/var/lib/jenkins", 112, 118);
+        let out = run_cleared_with(&double, req, &[0]).unwrap();
+        assert_eq!(out, "Logged in\n");
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].argv, argv);
+        assert!(!recorded[0].argv.iter().any(|a| a.contains("/usr/bin/env")));
+        assert_eq!(
+            recorded[0].credentials,
+            Some(UnixCredentials {
+                uid: 112,
+                gid: 118,
+                clear_supplementary_groups: false,
+            })
+        );
+        match &recorded[0].env {
+            EnvPolicy::Cleared { retain, set } => {
+                assert!(retain.is_empty());
+                assert_eq!(
+                    set.get("HOME").map(String::as_str),
+                    Some("/var/lib/jenkins")
+                );
+                assert_eq!(
+                    set.get("PATH").map(String::as_str),
+                    Some("/usr/local/bin:/usr/bin:/bin")
+                );
+                assert_eq!(set.get("LANG").map(String::as_str), Some("C.UTF-8"));
+            }
+            other => panic!("expected cleared env, got {other:?}"),
+        }
+    }
 }

@@ -485,7 +485,7 @@ impl Default for ActivePublicationSelector {
 impl ActivePublicationSelector {
     pub fn new() -> Self {
         Self {
-            execute: std::cell::RefCell::new(ProcessCommandExecutor),
+            execute: std::cell::RefCell::new(ProcessCommandExecutor::default()),
         }
     }
 
@@ -773,7 +773,7 @@ impl NativePostfixProof {
         Self {
             config,
             selector,
-            execute: std::cell::RefCell::new(ProcessCommandExecutor),
+            execute: std::cell::RefCell::new(ProcessCommandExecutor::default()),
             ast_port: Box::new(RustAstPort),
         }
     }

@@ -377,6 +377,12 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
 {
     let graph = build_workspace_graph(fs, rust_root)?;
+    if graph.crates.is_empty() || graph.modules.is_empty() {
+        return Err(RepoToolError::Violation(format!(
+            "vacuous scan: 0 Rust crates/modules scanned under {}",
+            rust_root.display()
+        )));
+    }
     Ok(check_graph_imports(&graph))
 }
 
@@ -740,4 +746,17 @@ fn check_unreachable_pub_r4(index: &Index<'_>) -> Vec<ImportFinding> {
         }
     }
     findings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boot::memory::MemoryRepoFs;
+
+    #[test]
+    fn empty_workspace_fails_as_vacuous_scan() {
+        let fs = MemoryRepoFs::new();
+        let err = check_workspace_imports(&fs, Path::new("/empty")).unwrap_err();
+        assert!(err.to_string().contains("vacuous scan"), "got: {err}");
+    }
 }

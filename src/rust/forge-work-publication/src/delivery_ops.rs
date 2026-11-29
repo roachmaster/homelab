@@ -2,16 +2,18 @@
 //! release boundary (work_delivery_ops.py).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use forge_core::io_client::IoClient;
+use forge_process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
 use serde_json::{json, Value};
 use sha2::Digest as _;
 
-use forge_work_worker::process::terminate_and_reap;
+pub const MAX_ACTOR_OUTPUT: usize = 65_536;
 
 use crate::delivery_stores::{DeliveryStorePort, RequireLease};
 use crate::delivery_worker::ReleaseProviderPort;
@@ -80,6 +82,81 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Build the universal `forge-process` request for executing the root portal
+/// release actor with cleared env, piped stdin, 64 KiB stdout cap, and
+/// `ProcessGroup { 2s, 2s }` teardown.
+pub fn actor_command_request(
+    argv: &[String],
+    env: &[(String, String)],
+    data: &[u8],
+    timeout: f64,
+) -> ProcessRequest {
+    let secs = if timeout.is_finite() {
+        timeout.max(0.1)
+    } else {
+        0.1
+    };
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: None,
+        env: EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: env.iter().cloned().collect::<BTreeMap<_, _>>(),
+        },
+        stdin: StdinPolicy::Bytes(data.to_vec()),
+        stdio: StdioPolicy::Capture {
+            max_stdout: Some(MAX_ACTOR_OUTPUT),
+            max_stderr: None,
+            discard_stderr: true,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs_f64(secs)),
+        teardown: TeardownPolicy::ProcessGroup {
+            grace: Duration::from_secs(2),
+            kill_wait: Duration::from_secs(2),
+        },
+        credentials: None,
+    }
+}
+
+/// Drain bounded stdout while writing stdin over any universal `forge-process`
+/// `IoClient`; never retain actor diagnostics.
+pub fn actor_command_with<P>(
+    client: &P,
+    argv: &[String],
+    env: &[(String, String)],
+    data: &[u8],
+    timeout: f64,
+) -> Result<Vec<u8>, PublicationError>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    let req = actor_command_request(argv, env, data, timeout);
+    let response = client.execute(req).map_err(|err| match err {
+        ProcessError::TimedOut {
+            cleanup_confirmed: false,
+            ..
+        }
+        | ProcessError::CleanupUnconfirmed(_) => {
+            PublicationError::new("release_actor_process_unstopped")
+        }
+        ProcessError::TimedOut {
+            cleanup_confirmed: true,
+            ..
+        } => PublicationError::new("release_actor_timeout"),
+        _ => PublicationError::new("release_actor_unavailable"),
+    })?;
+    if !response.cleanup_confirmed {
+        return Err(PublicationError::new("release_actor_process_unstopped"));
+    }
+    if response.stdout_truncated || response.stdout.len() > MAX_ACTOR_OUTPUT {
+        return Err(PublicationError::new("release_actor_output_limit"));
+    }
+    if !response.status.success() {
+        return Err(PublicationError::new("release_actor_failed"));
+    }
+    Ok(response.stdout)
+}
+
 /// Drain bounded stdout while writing stdin; never retain actor
 /// diagnostics.
 pub fn actor_command(
@@ -88,99 +165,13 @@ pub fn actor_command(
     data: &[u8],
     timeout: f64,
 ) -> Result<Vec<u8>, PublicationError> {
-    let mut command = Command::new(&argv[0]);
-    command
-        .args(&argv[1..])
-        .env_clear()
-        .envs(env.iter().cloned())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|_| PublicationError::new("release_actor_unavailable"))?;
-    let mut stdin = child.stdin.take();
-    let data = data.to_vec();
-    let writer = std::thread::spawn(move || {
-        if let Some(mut stdin) = stdin.take() {
-            let _ = stdin.write_all(&data);
-            let _ = stdin.flush();
-        }
-    });
-    let mut stdout = child.stdout.take();
-    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let overflow = Arc::new(AtomicBool::new(false));
-    let output_clone = output.clone();
-    let overflow_clone = overflow.clone();
-    let reader = std::thread::spawn(move || {
-        use std::io::Read;
-        if let Some(mut stdout) = stdout.take() {
-            let mut buffer = [0u8; 8192];
-            loop {
-                match stdout.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(count) => {
-                        let mut collected = output_clone.lock().expect("output lock");
-                        collected.extend_from_slice(&buffer[..count]);
-                        if collected.len() > 65_536 {
-                            overflow_clone.store(true, Ordering::SeqCst);
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-    });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout);
-    let mut status: Option<std::process::ExitStatus> = None;
-    let mut failure: Option<PublicationError> = None;
-    loop {
-        if overflow.load(Ordering::SeqCst) {
-            failure = Some(PublicationError::new("release_actor_output_limit"));
-            break;
-        }
-        match child.try_wait() {
-            Ok(Some(exit)) => {
-                status = Some(exit);
-                break;
-            }
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    failure = Some(PublicationError::new("release_actor_timeout"));
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            Err(_) => {
-                failure = Some(PublicationError::new("release_actor_unavailable"));
-                break;
-            }
-        }
-    }
-    let stopped = terminate_and_reap(&mut child, 2.0, 2.0).unwrap_or(false);
-    let _ = writer.join();
-    let _ = reader.join();
-    if !stopped {
-        return Err(PublicationError::new("release_actor_process_unstopped"));
-    }
-    if let Some(failure) = failure {
-        return Err(failure);
-    }
-    let status = status.expect("status or failure");
-    if !status.success() {
-        return Err(PublicationError::new("release_actor_failed"));
-    }
-    let collected = output.lock().expect("output lock").clone();
-    if collected.len() > 65_536 {
-        return Err(PublicationError::new("release_actor_output_limit"));
-    }
-    Ok(collected)
+    actor_command_with(
+        &SystemProcessClient::new(ProcessConfig::default()),
+        argv,
+        env,
+        data,
+        timeout,
+    )
 }
 
 /// The root actor surface (sudo-wrapped, pinned by digest).
@@ -810,5 +801,69 @@ mod tests {
         assert!(ReleaseProvider::plan_valid(&identity, &plan).is_ok());
         plan["commit_sha"] = json!("0".repeat(40));
         assert!(ReleaseProvider::plan_valid(&identity, &plan).is_err());
+    }
+
+    #[test]
+    fn actor_command_with_enforces_cleared_env_cap_group_teardown_and_truncation() {
+        let double = forge_process::boot::memory::MemoryProcessClient::new();
+        double.push_exit(0, b"{\"ok\":true}", b"");
+        double.push_truncated(
+            forge_process::ExitStatus::Exited(0),
+            vec![b'a'; 128],
+            Vec::new(),
+            true,
+            false,
+        );
+        double.push_timeout(Duration::from_secs(5), true);
+        double.push_timeout(Duration::from_secs(5), false);
+
+        let argv = vec![
+            ACTOR.to_string(),
+            "--action".to_string(),
+            "ping".to_string(),
+        ];
+        let env = vec![("FORGE_ROLE".to_string(), "release".to_string())];
+
+        let ok = actor_command_with(&double, &argv, &env, b"{}", 5.0).unwrap();
+        assert_eq!(ok, b"{\"ok\":true}");
+
+        assert_eq!(
+            actor_command_with(&double, &argv, &env, b"{}", 5.0)
+                .unwrap_err()
+                .code(),
+            "release_actor_output_limit"
+        );
+        assert_eq!(
+            actor_command_with(&double, &argv, &env, b"{}", 5.0)
+                .unwrap_err()
+                .code(),
+            "release_actor_timeout"
+        );
+        assert_eq!(
+            actor_command_with(&double, &argv, &env, b"{}", 5.0)
+                .unwrap_err()
+                .code(),
+            "release_actor_process_unstopped"
+        );
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 4);
+        assert_eq!(
+            recorded[0].stdio,
+            StdioPolicy::Capture {
+                max_stdout: Some(MAX_ACTOR_OUTPUT),
+                max_stderr: None,
+                discard_stderr: true,
+            }
+        );
+        assert_eq!(
+            recorded[0].teardown,
+            TeardownPolicy::ProcessGroup {
+                grace: Duration::from_secs(2),
+                kill_wait: Duration::from_secs(2),
+            }
+        );
+        assert_eq!(recorded[0].stdin, StdinPolicy::Bytes(b"{}".to_vec()));
+        assert!(matches!(recorded[0].env, EnvPolicy::Cleared { .. }));
     }
 }
