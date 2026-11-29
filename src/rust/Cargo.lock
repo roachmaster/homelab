@@ -904,6 +904,7 @@ dependencies = [
  "forge-mcp",
  "forge-mcp-db",
  "forge-mcp-host",
+ "forge-process",
  "forge-repo-tools",
  "forge-system",
  "forge-template",
