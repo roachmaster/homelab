@@ -584,6 +584,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-asset-cook"
+version = "0.1.0"
+dependencies = [
+ "forge-core",
+ "forge-scene",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "forge-ci-verifier"
 version = "0.1.0"
 dependencies = [

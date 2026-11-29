@@ -886,6 +886,16 @@ def build_workspace_graph(
                     "target_cfg": None,
                 }
             )
+        if "forge-asset-cook" in workspace_crate_names:
+            edges.append(
+                {
+                    "from": "portal:ui-assets",
+                    "to": "crate:forge-asset-cook",
+                    "kind": "asset",
+                    "optional": False,
+                    "target_cfg": None,
+                }
+            )
         for py_rel in ("src/python/game-assets/cook.py", "src/python/game-assets/level.py"):
             if (repo_root / py_rel).is_file():
                 edges.append(

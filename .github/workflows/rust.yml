@@ -54,8 +54,7 @@ jobs:
           python3 -B -c "import yaml"
       - name: Verify game asset cooking and pixel-art exports
         run: |
-          python3 -B -m unittest discover -s src/python/game-assets/tests -v
-          python3 -B -m unittest discover -s src/python/pixel-art/tests -v
+          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-cook
       - name: Authoritative shared repository quality gates
         run: make ci
       - name: Verify Mission Control portal backend suites (zero silent skips)

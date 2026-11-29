@@ -36,6 +36,7 @@ ALLOWED = {
     "forge-services/src/manager.rs": (1, "standalone service manager CLI"),
     "forge-studio/src/artifact.rs": (1, "standalone studio artifact helper"),
     "forge-doc-tools/src/process.rs": (1, "bounded doc-tools subprocess IoClient adapter"),
+    "forge-asset-cook/src/process.rs": (1, "bounded asset-cook subprocess IoClient adapter"),
 }
 
 

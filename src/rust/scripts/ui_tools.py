@@ -13,7 +13,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-GAME_COOKER = ROOT.parent / "python/game-assets/cook.py"
 
 def cargo(*args):
     return ["cargo", args[0], "--manifest-path", str(ROOT / "Cargo.toml"), "--offline", "--locked", *args[1:]]
@@ -33,10 +32,10 @@ def build(archive=None):
     output = workspace / "assets"
     run(cargo("run", "-p", "forge-ide-web", "--features", "build-assets", "--bin", "forge-ui-assets", "--", "--wasm", str(wasm), "--output", str(output)))
     cooked = workspace / "cooked-game"
-    cook = [sys.executable, "-B", str(GAME_COOKER), "--out", str(cooked)]
+    cook_args = ["run", "-p", "forge-asset-cook", "--bin", "forge-asset-cook", "--", "cook", "--out", str(cooked)]
     if archive:
-        cook.extend(("--archive", archive))
-    run(cook)
+        cook_args.extend(("--archive", archive))
+    run(cargo(*cook_args))
     # Each UI release pins its own cooker generation before copying bytes.
     shutil.copytree(
         cooked.resolve(strict=True), output / "game-assets",
