@@ -1,0 +1,307 @@
+//! Layer 3 voice-checked BDD scenarios for `forge-clients` Phase 3A:
+//! 1. Service receives `FacadeProvider` backed by `MemoryProcessClient`, acquires
+//!    `GitOps`, resolves a revision, and asserts studio git policy on the recorded
+//!    wire request without knowing the core type.
+//! 2. Service receives `FacadeProvider` backed by `SpyIoClient` wrapping
+//!    `MemoryProcessClient`, executes a fluent `ProcessCall`, and asserts `SpyRecorder`
+//!    captured request + exit status while service saw the unchanged response.
+//! 3. Service declares `requires: &[FACADE_BINDING, GIT_BINDING]` while
+//!    `FacadeConfig` omits `git`, and `Registry::freeze()` fails with
+//!    `ValidationError::MissingRequirement`.
+
+use forge_clients::boot::{
+    register, CoreMode, FacadeConfig, FacadeProvider, GitConfig, FACADE_BINDING, GIT_BINDING,
+    PROCESS_BINDING,
+};
+use forge_clients::git::{GitOps, GitPolicy};
+use forge_clients::process::boot::memory::MemoryProcessClient;
+use forge_clients::process::{
+    EnvPolicy, ExitStatus, ProcessResponse, ProcessSpyRecorder, StdinPolicy, TimeoutPolicy,
+};
+use forge_core::bootstrap::{PreparedGroup, Registry, ValidationError};
+use forge_core::provider::Factory;
+use forge_scene::bdd::{check_voice, ensure, parse, verify, Steps};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+const FEATURE: &str = include_str!("../features/forge_clients_facade.feature");
+
+struct DownstreamRevisionService {
+    facade: FacadeProvider,
+}
+
+impl DownstreamRevisionService {
+    fn resolve_head(&self, repo: &Path) -> Result<String, String> {
+        let git: &dyn GitOps = self.facade.git().map_err(|e| e.to_string())?;
+        let raw = git
+            .repo(repo)
+            .timeout(Duration::from_secs(15))
+            .run_bytes(&["rev-parse", "HEAD"])
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&raw).trim().to_string())
+    }
+
+    fn run_echo(&self) -> Result<ProcessResponse, String> {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("FORGE_TRACE".into(), "1".into());
+        self.facade
+            .process_call("/bin/echo")
+            .map_err(|e| e.to_string())?
+            .arg("facade-spy")
+            .env(EnvPolicy::Cleared {
+                retain: vec!["PATH".into()],
+                set: overrides,
+            })
+            .stdin(StdinPolicy::Null)
+            .bounded_timeout(Duration::from_secs(5))
+            .execute()
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Default)]
+struct World {
+    git_double: Option<MemoryProcessClient>,
+    proc_spy: Option<ProcessSpyRecorder>,
+    service: Option<DownstreamRevisionService>,
+    resolved_revision: Option<String>,
+    process_response: Option<ProcessResponse>,
+    omitted_git_config: Option<FacadeConfig>,
+    freeze_validation_error: Option<ValidationError>,
+}
+
+#[test]
+fn forge_clients_facade_feature() {
+    let parsed = parse(FEATURE).expect("feature file parses cleanly");
+    let voice_violations = check_voice(&parsed);
+    assert!(
+        voice_violations.is_empty(),
+        "voice lint failed: {voice_violations:?}"
+    );
+
+    let steps = Steps::<World>::new()
+        .given(
+            "composition can wire a facade provider backed by a memory process double",
+            |w, _| {
+                let double = MemoryProcessClient::new();
+                double.push_exit(0, b"deadbeef1234\n", b"");
+
+                let facade_group = register(FacadeConfig::empty().with_git(GitConfig::memory(
+                    double.clone(),
+                    GitPolicy::default().with_no_optional_locks(true),
+                )))
+                .map_err(|e| e.to_string())?;
+                let consumer_group = PreparedGroup::new(
+                    "bdd.revision_service",
+                    &["bdd.revision_service.api"],
+                    &[FACADE_BINDING, GIT_BINDING],
+                    (),
+                )
+                .map_err(|e| format!("consumer prepare failed: {e}"))?;
+
+                let frozen = Registry::new()
+                    .register(facade_group)
+                    .map_err(|e| format!("facade register failed: {:?}", e.reason()))?
+                    .register(consumer_group)
+                    .map_err(|e| format!("consumer register failed: {:?}", e.reason()))?
+                    .freeze()
+                    .map_err(|e| format!("freeze failed: {:?}", e.reason()))?;
+                let (((), facade_factory), ()) = frozen.into_factories();
+                let facade = facade_factory
+                    .create()
+                    .map_err(|e| format!("facade create failed: {e}"))?;
+
+                w.git_double = Some(double);
+                w.service = Some(DownstreamRevisionService { facade });
+                Ok(())
+            },
+        )
+        .given(
+            "composition can attach a spy core around a memory process double",
+            |w, _| {
+                let double = MemoryProcessClient::new();
+                double.push_exit(0, b"facade-spy\n", b"");
+                let recorder = ProcessSpyRecorder::new();
+
+                let facade_group = register(FacadeConfig::empty().with_process(
+                    CoreMode::spy_memory(double, recorder.clone()),
+                ))
+                .map_err(|e| e.to_string())?;
+                let consumer_group = PreparedGroup::new(
+                    "bdd.process_service",
+                    &["bdd.process_service.api"],
+                    &[FACADE_BINDING, PROCESS_BINDING],
+                    (),
+                )
+                .map_err(|e| format!("consumer prepare failed: {e}"))?;
+
+                let frozen = Registry::new()
+                    .register(facade_group)
+                    .map_err(|e| format!("facade register failed: {:?}", e.reason()))?
+                    .register(consumer_group)
+                    .map_err(|e| format!("consumer register failed: {:?}", e.reason()))?
+                    .freeze()
+                    .map_err(|e| format!("freeze failed: {:?}", e.reason()))?;
+                let (((), facade_factory), ()) = frozen.into_factories();
+                let facade = facade_factory
+                    .create()
+                    .map_err(|e| format!("facade create failed: {e}"))?;
+
+                w.proc_spy = Some(recorder);
+                w.service = Some(DownstreamRevisionService { facade });
+                Ok(())
+            },
+        )
+        .given(
+            "composition needs to stage a facade configuration that omits the git client",
+            |w, _| {
+                w.omitted_git_config = Some(FacadeConfig::empty().with_process(
+                    CoreMode::memory(MemoryProcessClient::new()),
+                ));
+                Ok(())
+            },
+        )
+        .when(
+            "a downstream service acquires the git client to resolve a repository revision",
+            |w, _| {
+                let svc = w.service.as_ref().ok_or("service not wired")?;
+                w.resolved_revision = Some(svc.resolve_head(Path::new("/repo"))?);
+                Ok(())
+            },
+        )
+        .when("the downstream service executes a fluent process call", |w, _| {
+            let svc = w.service.as_ref().ok_or("service not wired")?;
+            w.process_response = Some(svc.run_echo()?);
+            Ok(())
+        })
+        .when(
+            "a service requiring the git binding registers and freezes the startup registry",
+            |w, _| {
+                let cfg = w
+                    .omitted_git_config
+                    .take()
+                    .ok_or("omitted git config missing")?;
+                let facade_group = register(cfg).map_err(|e| e.to_string())?;
+                let consumer_group = PreparedGroup::new(
+                    "bdd.git_consumer",
+                    &["bdd.git_consumer.api"],
+                    &[FACADE_BINDING, GIT_BINDING],
+                    (),
+                )
+                .map_err(|e| format!("consumer prepare failed: {e}"))?;
+
+                let err = Registry::new()
+                    .register(facade_group)
+                    .map_err(|e| format!("facade register failed: {:?}", e.reason()))?
+                    .register(consumer_group)
+                    .map_err(|e| format!("consumer register failed: {:?}", e.reason()))?
+                    .freeze()
+                    .expect_err("freeze must reject missing GIT_BINDING");
+                w.freeze_validation_error = Some(err.reason().clone());
+                Ok(())
+            },
+        )
+        .then("the service sees the expected revision output", |w, _| {
+            ensure(
+                w.resolved_revision.as_deref() == Some("deadbeef1234"),
+                format!("unexpected resolved revision: {:?}", w.resolved_revision),
+            )
+        })
+        .then(
+            "the recorded request pins hardened git hygiene without leaking the core type",
+            |w, _| {
+                let double = w.git_double.as_ref().ok_or("git double missing")?;
+                let recorded = double.recorded_requests();
+                ensure(
+                    recorded.len() == 1,
+                    format!("expected 1 recorded request, got {}", recorded.len()),
+                )?;
+                let req = &recorded[0];
+                ensure(
+                    req.argv
+                        == vec![
+                            "/usr/bin/git",
+                            "--no-optional-locks",
+                            "-C",
+                            "/repo",
+                            "rev-parse",
+                            "HEAD",
+                        ],
+                    format!("unexpected argv: {:?}", req.argv),
+                )?;
+                ensure(
+                    req.timeout == TimeoutPolicy::Bounded(Duration::from_secs(15)),
+                    format!("unexpected timeout: {:?}", req.timeout),
+                )?;
+                match &req.env {
+                    EnvPolicy::Cleared { retain, set } => ensure(
+                        retain.is_empty()
+                            && set.get("PATH").map(String::as_str) == Some("/usr/bin")
+                            && set.get("GIT_CONFIG_GLOBAL").map(String::as_str)
+                                == Some("/dev/null")
+                            && set.get("GIT_CONFIG_NOSYSTEM").map(String::as_str) == Some("1")
+                            && set.get("GIT_TERMINAL_PROMPT").map(String::as_str) == Some("0"),
+                        format!("unexpected git env: {set:?}"),
+                    ),
+                    other => Err(format!("expected EnvPolicy::Cleared, got {other:?}")),
+                }
+            },
+        )
+        .then(
+            "the service observes the unchanged exit code and stdout",
+            |w, _| {
+                let resp = w
+                    .process_response
+                    .as_ref()
+                    .ok_or("missing process response")?;
+                ensure(
+                    resp.status == ExitStatus::Exited(0) && resp.stdout == b"facade-spy\n",
+                    format!("unexpected response: {resp:?}"),
+                )
+            },
+        )
+        .then(
+            "the spy recorder preserves sequence number, request payload, and completion status",
+            |w, _| {
+                let recorder = w.proc_spy.as_ref().ok_or("spy recorder missing")?;
+                let entries = recorder.entries();
+                ensure(
+                    entries.len() == 1,
+                    format!("expected 1 spy entry, got {}", entries.len()),
+                )?;
+                let entry = &entries[0];
+                ensure(
+                    entry.seq == 1
+                        && entry.request.argv == vec!["/bin/echo", "facade-spy"]
+                        && matches!(
+                            &entry.outcome,
+                            Ok(ProcessResponse {
+                                status: ExitStatus::Exited(0),
+                                stdout,
+                                ..
+                            }) if stdout == b"facade-spy\n"
+                        ),
+                    format!("unexpected spy entry: {entry:?}"),
+                )
+            },
+        )
+        .then(
+            "registration freeze rejects the graph before runtime creation with a missing requirement error",
+            |w, _| {
+                ensure(
+                    matches!(
+                        &w.freeze_validation_error,
+                        Some(ValidationError::MissingRequirement { group, binding })
+                            if group == "bdd.git_consumer" && binding == GIT_BINDING
+                    ),
+                    format!(
+                        "expected MissingRequirement on {GIT_BINDING}, got {:?}",
+                        w.freeze_validation_error
+                    ),
+                )
+            },
+        );
+
+    verify(FEATURE, &steps).expect("forge_clients_facade.feature passes");
+}

@@ -906,6 +906,7 @@ dependencies = [
 name = "forge-scene"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
  "forge-foundation",
  "forge-jenkins",
