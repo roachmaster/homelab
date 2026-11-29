@@ -130,9 +130,13 @@ impl ProgressReader {
         let directory =
             crate::native_auth::open_directory(&path).map_err(|_| ProgressFailure::Invalid)?;
         let stat = fstat(&directory).map_err(|_| ProgressFailure::Invalid)?;
+        #[allow(clippy::unnecessary_cast)]
+        let dev = stat.st_dev as u64;
+        #[allow(clippy::unnecessary_cast)]
+        let ino = stat.st_ino as u64;
         Ok(ProgressReader {
             path,
-            identity: (stat.st_dev, stat.st_ino),
+            identity: (dev, ino),
             directory: Some(directory),
             callback,
             accepted: Default::default(),
@@ -339,20 +343,30 @@ pub fn write_report(path: &Path, kind: &str, summary: &str) -> Result<(), Progre
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
             .map_err(|_| ProgressFailure::Invalid)?;
-        nix::fcntl::renameat2(
-            dir,
-            tmp.as_str(),
-            dir,
-            dest.as_str(),
-            nix::fcntl::RenameFlags::RENAME_NOREPLACE,
-        )
-        .map_err(bad)?;
+        rename_noreplace(dir, tmp.as_str(), dest.as_str()).map_err(bad)?;
         nix::unistd::fsync(dir).map_err(bad)
     })();
     if result.is_err() {
         let _ = nix::unistd::unlinkat(dir, tmp.as_str(), nix::unistd::UnlinkatFlags::NoRemoveDir);
     }
     result
+}
+
+#[cfg(target_os = "linux")]
+fn rename_noreplace(dir: &OwnedFd, src: &str, dest: &str) -> nix::Result<()> {
+    nix::fcntl::renameat2(
+        dir,
+        src,
+        dir,
+        dest,
+        nix::fcntl::RenameFlags::RENAME_NOREPLACE,
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rename_noreplace(dir: &OwnedFd, src: &str, dest: &str) -> nix::Result<()> {
+    nix::unistd::linkat(dir, src, dir, dest, AtFlags::empty())?;
+    nix::unistd::unlinkat(dir, src, nix::unistd::UnlinkatFlags::NoRemoveDir)
 }
 
 #[cfg(test)]
@@ -373,7 +387,10 @@ mod tests {
 
     #[test]
     fn writers_publish_once_in_order_under_a_shared_lock() {
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&dir).unwrap();
         assert!(write_report(&dir, "progress", "early").is_err());
         write_report(&dir, "plan", "Investigate").unwrap();
