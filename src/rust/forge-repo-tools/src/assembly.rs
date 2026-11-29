@@ -10,8 +10,10 @@ use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
 use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
 use crate::check_imports::{check_workspace_imports, ImportFinding};
 use crate::check_process_exec::{check_process_exec, ProcessExecReport};
+use crate::conflict_scan::{run_conflict_scan, ConflictContext, ConflictScanInput};
 use crate::dead_code::{run_dead_code, DeadCodeOptions, DeadCodeOutcome};
 use crate::error::RepoToolError;
+use crate::pin_check::{run_pin_check, PinCheckInput, PinCheckReport};
 use crate::ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
@@ -127,6 +129,21 @@ where
         root: Option<&Path>,
     ) -> Result<ProcessExecReport, RepoToolError> {
         check_process_exec(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    /// Read-only pin freshness check over a validated `PinCheckInput`.
+    /// Validates the input BEFORE any runtime git or filesystem port call.
+    pub fn pin_check(&self, input: &PinCheckInput) -> Result<PinCheckReport, RepoToolError> {
+        run_pin_check(&self.proc, &self.repo_root, input)
+    }
+
+    /// Read-only conflict scan over a validated `ConflictScanInput`.
+    /// Validates the input BEFORE any runtime git or filesystem port call.
+    pub fn conflict_scan(
+        &self,
+        input: &ConflictScanInput,
+    ) -> Result<ConflictContext, RepoToolError> {
+        run_conflict_scan(&self.proc, &self.repo_root, input)
     }
 
     pub fn run_fmt(&self, opts: &FmtOptions) -> Result<String, RepoToolError> {

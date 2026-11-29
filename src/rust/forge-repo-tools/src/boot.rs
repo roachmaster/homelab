@@ -250,7 +250,7 @@ pub mod memory {
     use forge_core::bootstrap::PreparedGroup;
     use forge_core::io_client::IoClient;
     use forge_core::provider::Factory;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, VecDeque};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
@@ -260,6 +260,7 @@ pub mod memory {
     #[derive(Clone, Default, Debug)]
     pub struct MemoryRepoFs {
         files: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
+        calls: Arc<Mutex<Vec<RepoFsRequest>>>,
     }
 
     impl MemoryRepoFs {
@@ -273,6 +274,14 @@ pub mod memory {
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(path.into(), bytes.into());
         }
+
+        pub fn call_count(&self) -> usize {
+            self.calls.lock().unwrap_or_else(|p| p.into_inner()).len()
+        }
+
+        pub fn recorded_requests(&self) -> Vec<RepoFsRequest> {
+            self.calls.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        }
     }
 
     impl IoClient for MemoryRepoFs {
@@ -281,6 +290,10 @@ pub mod memory {
         type Error = RepoToolError;
 
         fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(request.clone());
             let mut files = self.files.lock().unwrap_or_else(|p| p.into_inner());
             match request {
                 RepoFsRequest::ReadBytes(p) => files
@@ -338,17 +351,48 @@ pub mod memory {
         }
     }
 
-    /// In-memory `RepoProcRequest` `IoClient` double.
+    /// In-memory `RepoProcRequest` `IoClient` double with optional FIFO scripted
+    /// responses and call recording.
     #[derive(Clone, Debug)]
     pub struct MemoryRepoProcess {
         stdout: Vec<u8>,
+        scripted: Arc<Mutex<VecDeque<Result<RepoProcResponse, RepoToolError>>>>,
+        calls: Arc<Mutex<Vec<RepoProcRequest>>>,
     }
 
     impl MemoryRepoProcess {
         pub fn ok(stdout: &[u8]) -> Self {
             Self {
                 stdout: stdout.to_vec(),
+                scripted: Arc::new(Mutex::new(VecDeque::new())),
+                calls: Arc::new(Mutex::new(Vec::new())),
             }
+        }
+
+        pub fn push_response(&self, exit_code: i32, stdout: &[u8], stderr: &[u8]) {
+            self.scripted
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push_back(Ok(RepoProcResponse {
+                    exit_code,
+                    stdout: stdout.to_vec(),
+                    stderr: stderr.to_vec(),
+                }));
+        }
+
+        pub fn push_error(&self, err: RepoToolError) {
+            self.scripted
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push_back(Err(err));
+        }
+
+        pub fn call_count(&self) -> usize {
+            self.calls.lock().unwrap_or_else(|p| p.into_inner()).len()
+        }
+
+        pub fn recorded_requests(&self) -> Vec<RepoProcRequest> {
+            self.calls.lock().unwrap_or_else(|p| p.into_inner()).clone()
         }
     }
 
@@ -363,7 +407,19 @@ pub mod memory {
         type Response = RepoProcResponse;
         type Error = RepoToolError;
 
-        fn execute(&self, _request: Self::Request) -> Result<Self::Response, Self::Error> {
+        fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+            self.calls
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(request);
+            if let Some(next) = self
+                .scripted
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .pop_front()
+            {
+                return next;
+            }
             Ok(RepoProcResponse {
                 exit_code: 0,
                 stdout: self.stdout.clone(),

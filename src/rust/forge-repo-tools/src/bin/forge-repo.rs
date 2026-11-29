@@ -3,8 +3,8 @@
 use forge_core::bootstrap::Registry;
 use forge_core::provider::InstanceProvider;
 use forge_repo_tools::{
-    register_repo_tools, AffectedOptions, CargoHelperOptions, DeadCodeOptions, FmtOptions,
-    RepoToolsConfig, SystemQaDriver,
+    register_repo_tools, AffectedOptions, CargoHelperOptions, ConflictScanInput, DeadCodeOptions,
+    FmtOptions, GeneratorRule, PinCheckInput, PinContext, RepoToolsConfig, SystemQaDriver,
 };
 use std::env;
 use std::path::PathBuf;
@@ -387,6 +387,192 @@ fn run() -> Result<i32, String> {
             }
             Ok(outcome.exit_code)
         }
+        "pin-check" => {
+            let mut task_base: Option<String> = None;
+            let mut main_tip: Option<String> = None;
+            let mut main_ref: Option<String> = None;
+            let mut workflow_digest: Option<String> = None;
+            let mut recipe_digest: Option<String> = None;
+            let mut generation: u32 = 0;
+            let mut format = "text".to_string();
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--task-base" if i + 1 < rest.len() => {
+                        task_base = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--main-tip" if i + 1 < rest.len() => {
+                        main_tip = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--main-ref" if i + 1 < rest.len() => {
+                        main_ref = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--workflow-digest" if i + 1 < rest.len() => {
+                        workflow_digest = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--recipe-digest" if i + 1 < rest.len() => {
+                        recipe_digest = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--generation" if i + 1 < rest.len() => {
+                        generation = rest[i + 1].parse::<u32>().map_err(|_| {
+                            format!("pin-check: invalid --generation {:?}", rest[i + 1])
+                        })?;
+                        i += 2;
+                    }
+                    "--format" if i + 1 < rest.len() => {
+                        format = rest[i + 1].clone();
+                        i += 2;
+                    }
+                    other => {
+                        return Err(format!(
+                            "pin-check: unexpected argument {other:?}\nusage: forge-repo pin-check --task-base <sha> (--main-tip <sha> | --main-ref <ref>) --workflow-digest <sha256> --recipe-digest <sha256> [--generation <n>] [--format json|text]"
+                        ));
+                    }
+                }
+            }
+            if !matches!(format.as_str(), "json" | "text") {
+                return Err(format!(
+                    "pin-check: --format must be json or text, got {format:?}"
+                ));
+            }
+            let task_base = task_base.ok_or("pin-check: --task-base is required")?;
+            let workflow_digest =
+                workflow_digest.ok_or("pin-check: --workflow-digest is required")?;
+            let recipe_digest = recipe_digest.ok_or("pin-check: --recipe-digest is required")?;
+            let input = match (main_tip, main_ref) {
+                (Some(tip), None) => {
+                    let ctx =
+                        PinContext::new(task_base, tip, workflow_digest, recipe_digest, generation)
+                            .map_err(|e| e.to_string())?;
+                    PinCheckInput::from_context(ctx).map_err(|e| e.to_string())?
+                }
+                (None, Some(reference)) => PinCheckInput::with_main_ref(
+                    task_base,
+                    reference,
+                    workflow_digest,
+                    recipe_digest,
+                    generation,
+                )
+                .map_err(|e| e.to_string())?,
+                (Some(_), Some(_)) => {
+                    return Err("pin-check: pass either --main-tip or --main-ref, not both".into());
+                }
+                (None, None) => {
+                    return Err("pin-check: one of --main-tip or --main-ref is required".into());
+                }
+            };
+            let report = svc.pin_check(&input).map_err(|e| e.to_string())?;
+            if format == "json" {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("verdict={}", report.verdict.as_str());
+                if let Some(drift) = &report.base_revision {
+                    println!("base_revision: {} -> {}", drift.old, drift.new);
+                }
+                if let Some(drift) = &report.policy_digest {
+                    println!("policy_digest: {} -> {}", drift.old, drift.new);
+                }
+            }
+            Ok(0)
+        }
+        "conflict-scan" => {
+            let mut base: Option<String> = None;
+            let mut candidate: Option<String> = None;
+            let mut task_id: Option<String> = None;
+            let mut task_owned_paths: Vec<String> = Vec::new();
+            let mut generated_rules: Vec<GeneratorRule> = Vec::new();
+            let mut human_authors: Vec<String> = Vec::new();
+            let mut format = "text".to_string();
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--base" if i + 1 < rest.len() => {
+                        base = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--candidate" if i + 1 < rest.len() => {
+                        candidate = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--task-id" if i + 1 < rest.len() => {
+                        task_id = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--task-owned" if i + 1 < rest.len() => {
+                        task_owned_paths.push(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--generated-rule" if i + 1 < rest.len() => {
+                        let raw = &rest[i + 1];
+                        let Some((pattern, command)) = raw.split_once('=') else {
+                            return Err(format!(
+                                "conflict-scan: --generated-rule expects <pattern>=<command>, got {raw:?}"
+                            ));
+                        };
+                        generated_rules.push(GeneratorRule::new(pattern, command));
+                        i += 2;
+                    }
+                    "--human-author" if i + 1 < rest.len() => {
+                        human_authors.push(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    "--format" if i + 1 < rest.len() => {
+                        format = rest[i + 1].clone();
+                        i += 2;
+                    }
+                    other => {
+                        return Err(format!(
+                            "conflict-scan: unexpected argument {other:?}\nusage: forge-repo conflict-scan --base <ref> --candidate <ref> [--task-id <id>] [--task-owned <path>]... [--generated-rule <pattern>=<cmd>]... [--human-author <name>]... [--format json|text]"
+                        ));
+                    }
+                }
+            }
+            if !matches!(format.as_str(), "json" | "text") {
+                return Err(format!(
+                    "conflict-scan: --format must be json or text, got {format:?}"
+                ));
+            }
+            let base = base.ok_or("conflict-scan: --base is required")?;
+            let candidate = candidate.ok_or("conflict-scan: --candidate is required")?;
+            let mut input = ConflictScanInput::new(base, candidate).map_err(|e| e.to_string())?;
+            input.task_id = task_id;
+            input.task_owned_paths = task_owned_paths;
+            input.generated_rules = generated_rules;
+            input.human_authors = human_authors;
+            input.validate().map_err(|e| e.to_string())?;
+
+            let ctx = svc.conflict_scan(&input).map_err(|e| e.to_string())?;
+            if format == "json" {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&ctx).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "verdict={:?} conflicts={}",
+                    ctx.verdict,
+                    ctx.conflicts.len()
+                );
+                for c in &ctx.conflicts {
+                    println!(
+                        "{}: {} [{}] ({})",
+                        c.path,
+                        c.class.as_str(),
+                        c.action.as_str(),
+                        c.evidence.reason
+                    );
+                }
+            }
+            Ok(0)
+        }
         other => Err(format!("unknown subcommand `{other}`\n{}", usage())),
     }
 }
@@ -417,7 +603,7 @@ fn env_bool_default(name: &str, default: bool) -> Result<bool, String> {
 }
 
 fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa> [args]".into()
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa|pin-check|conflict-scan> [args]".into()
 }
 
 fn main() -> ExitCode {

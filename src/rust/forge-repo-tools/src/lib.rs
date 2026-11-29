@@ -12,8 +12,10 @@ pub mod check_core_layers;
 pub mod check_dependencies;
 pub mod check_imports;
 pub mod check_process_exec;
+pub mod conflict_scan;
 pub mod dead_code;
 pub mod error;
+pub mod pin_check;
 pub mod ports;
 pub mod process;
 pub mod qa_driver;
@@ -47,11 +49,20 @@ pub use check_imports::{check_workspace_imports, ImportFinding};
 pub use check_process_exec::{
     check_process_exec, production_slice, ProcessExecReport, ALLOWED_PROCESS_SITES,
 };
+pub use conflict_scan::{
+    classify_conflicts, default_generated_rules, run_conflict_scan, ClassifiedConflict,
+    ConflictAction, ConflictClass, ConflictContext, ConflictEvidence, ConflictFacts,
+    ConflictScanInput, GeneratorRule, HumanEditEvidence, ScanVerdict,
+};
 pub use dead_code::{
     analyze_rust_ast_layer, build_compiler_profiles, default_report_path, run_dead_code,
     CompilerProfile, DeadCodeOptions, DeadCodeOutcome, DEAD_CODE_CLIPPY_ARGS,
 };
 pub use error::RepoToolError;
+pub use pin_check::{
+    evaluate_pin_context, run_pin_check, MainTipSource, PinCheckInput, PinCheckReport, PinContext,
+    PinDrift, PinVerdict,
+};
 pub use ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
