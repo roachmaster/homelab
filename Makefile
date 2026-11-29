@@ -126,7 +126,7 @@ check-deps:
 
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:
-	@python3 -B -m unittest discover -s "$$FORGE_RUST_ROOT/scripts/tests" -v
+	@cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools
 	$(MAKE) fmt-check PACKAGE= CHANGED_ONLY=0
 	$(MAKE) check-imports
 	$(MAKE) check-deps
@@ -173,15 +173,15 @@ ci-main:
 session: ARGS =
 
 run session template ide remote agent asm:
-	@python3 "$$FORGE_RUST_ROOT/scripts/cargo_tools.py" $@
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- cargo $@
 
 ui:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_tools.py" serve
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui serve
 ui-build:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_tools.py" build
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui build
 ui-check:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_tools.py" check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui check
 ui-qa:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_qa.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui-qa
 ui-qa-check:
 	@node --test "$$FORGE_RUST_ROOT/forge-ide-web/tests/browser/"*.test.mjs

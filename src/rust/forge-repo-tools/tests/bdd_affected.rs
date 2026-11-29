@@ -66,6 +66,9 @@ impl IoClient for MemFs {
                     .cloned()
                     .collect(),
             )),
+            other => Err(RepoToolError::Io(format!(
+                "unsupported in test MemFs: {other:?}"
+            ))),
         }
     }
 }

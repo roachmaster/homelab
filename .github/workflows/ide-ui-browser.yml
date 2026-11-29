@@ -3,7 +3,7 @@ name: IDE browser acceptance
 on:
   push:
     branches: [main, validation/forge-ide-ui]
-    paths: ['src/rust/forge-ide-ui/**', 'src/rust/forge-ide-web/**', 'src/rust/forge-ide-web-host/**', 'src/rust/forge-game-runtime/**', 'src/python/game-assets/**', 'src/python/pixel-art/**', 'src/rust/forge-agent/**', 'src/rust/forge-ide/**', 'src/rust/forge-remote*/**', 'src/rust/Cargo.*', 'src/rust/forge-core/**', 'src/rust/forge-template/**', 'Makefile', 'src/rust/scripts/ui_tools.py', 'src/rust/scripts/ui_qa.py', 'src/rust/scripts/tests/test_ui_qa.py', '.github/workflows/ide-ui-browser.yml']
+    paths: ['src/rust/forge-ide-ui/**', 'src/rust/forge-ide-web/**', 'src/rust/forge-ide-web-host/**', 'src/rust/forge-game-runtime/**', 'src/python/game-assets/**', 'src/python/pixel-art/**', 'src/rust/forge-agent/**', 'src/rust/forge-ide/**', 'src/rust/forge-remote*/**', 'src/rust/Cargo.*', 'src/rust/forge-core/**', 'src/rust/forge-template/**', 'Makefile', 'src/rust/forge-repo-tools/**', 'src/rust/forge-asset-cook/**', '.github/workflows/ide-ui-browser.yml']
   # The job runs on every PR (it is a required hosted check: a missing
   # check would stall Forge tasks forever), but the headless-browser
   # step runs only on the main pipeline build — see the step below and
@@ -48,7 +48,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libgdk-pixbuf2.0-bin librsvg2-common imagemagick
       - name: Verify QA reporting and failure handling
         run: |
-          python3 -B -m unittest discover -s src/rust/scripts/tests -v
+          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools
           make ui-qa-check
       # Out-of-memory stage (docs/architecture/ci-pipeline.md): the real
       # browser run happens only on the main pipeline build. On pull

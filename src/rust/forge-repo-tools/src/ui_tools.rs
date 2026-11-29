@@ -1,0 +1,245 @@
+//! Generated UI asset build, two-build reproducibility verification, real WASM ABI/worker
+//! checks, and local IDE web-host launcher (port of `ui_tools.py`).
+
+use crate::ast_graph::sha256_hex;
+use crate::cargo_tools::split_shell_words;
+use crate::error::RepoToolError;
+use crate::ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse};
+use forge_core::io_client::IoClient;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn cargo_cmd(rust_root: &Path, subcmd: &str, extra: Vec<String>) -> Vec<String> {
+    let mut args = vec![
+        subcmd.to_string(),
+        "--manifest-path".into(),
+        rust_root.join("Cargo.toml").to_string_lossy().into_owned(),
+        "--offline".into(),
+        "--locked".into(),
+    ];
+    args.extend(extra);
+    args
+}
+
+fn run_checked<P>(proc: &P, program: &str, args: Vec<String>) -> Result<(), RepoToolError>
+where
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let mut req = RepoProcRequest::captured(program, args.clone());
+    req.inherit_stdio = true;
+    let resp = proc.execute(req)?;
+    if resp.exit_code != 0 {
+        return Err(RepoToolError::Process(format!(
+            "{program} {} failed (exit {})",
+            args.join(" "),
+            resp.exit_code
+        )));
+    }
+    Ok(())
+}
+
+/// Build the WASM bundle, generated HTML/CSS/JS assets, and cooked game assets into a fresh
+/// directory under `src/rust/target/ui-assets/build-*`, returning `(assets_dir, wasm_path)`.
+pub fn build_ui_assets<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    archive: Option<&str>,
+) -> Result<(PathBuf, PathBuf), RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    run_checked(
+        proc,
+        "cargo",
+        cargo_cmd(
+            rust_root,
+            "build",
+            vec![
+                "-p".into(),
+                "forge-ide-web".into(),
+                "--lib".into(),
+                "--release".into(),
+                "--no-default-features".into(),
+                "--target".into(),
+                "wasm32-unknown-unknown".into(),
+            ],
+        ),
+    )?;
+
+    let target_base = std::env::var("CARGO_TARGET_DIR")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| rust_root.join("target"));
+    let target_base = target_base.canonicalize().unwrap_or(target_base);
+    let wasm = target_base.join("wasm32-unknown-unknown/release/forge_ide_web.wasm");
+
+    let parent = rust_root.join("target/ui-assets");
+    let workspace = match fs.execute(RepoFsRequest::CreateTempDir {
+        parent,
+        prefix: "build-".into(),
+    })? {
+        RepoFsResponse::Path(p) => p,
+        _ => {
+            return Err(RepoToolError::Io(
+                "unexpected CreateTempDir response".into(),
+            ))
+        }
+    };
+    let output = workspace.join("assets");
+
+    run_checked(
+        proc,
+        "cargo",
+        cargo_cmd(
+            rust_root,
+            "run",
+            vec![
+                "-p".into(),
+                "forge-ide-web".into(),
+                "--features".into(),
+                "build-assets".into(),
+                "--bin".into(),
+                "forge-ui-assets".into(),
+                "--".into(),
+                "--wasm".into(),
+                wasm.to_string_lossy().into_owned(),
+                "--output".into(),
+                output.to_string_lossy().into_owned(),
+            ],
+        ),
+    )?;
+
+    let cooked = workspace.join("cooked-game");
+    let mut cook_extra = vec![
+        "-p".into(),
+        "forge-asset-cook".into(),
+        "--bin".into(),
+        "forge-asset-cook".into(),
+        "--".into(),
+        "cook".into(),
+        "--out".into(),
+        cooked.to_string_lossy().into_owned(),
+    ];
+    if let Some(arch) = archive.filter(|s| !s.trim().is_empty()) {
+        cook_extra.push("--archive".into());
+        cook_extra.push(arch.to_string());
+    }
+    run_checked(proc, "cargo", cargo_cmd(rust_root, "run", cook_extra))?;
+
+    fs.execute(RepoFsRequest::CopyTreeFollowRoot {
+        from: cooked,
+        to: output.join("game-assets"),
+        skip_names: vec!["cook-state.json".into()],
+    })?;
+
+    Ok((output, wasm))
+}
+
+/// Compute a deterministic relative-path -> SHA-256 inventory of all files under `root`.
+pub fn asset_inventory<F>(fs: &F, root: &Path) -> Result<BTreeMap<String, String>, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+{
+    let paths = match fs.execute(RepoFsRequest::WalkFiles {
+        root: root.to_path_buf(),
+        skip_dirs: Vec::new(),
+    })? {
+        RepoFsResponse::Paths(p) => p,
+        _ => return Err(RepoToolError::Io("unexpected WalkFiles response".into())),
+    };
+    let mut inv = BTreeMap::new();
+    for path in paths {
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
+        let rel_posix = rel.to_string_lossy().replace('\\', "/");
+        let bytes = match fs.execute(RepoFsRequest::ReadBytes(path))? {
+            RepoFsResponse::Bytes(b) => b,
+            _ => return Err(RepoToolError::Io("unexpected ReadBytes response".into())),
+        };
+        inv.insert(rel_posix, sha256_hex(&bytes));
+    }
+    Ok(inv)
+}
+
+/// Run two independent UI builds, verify byte-identical SHA-256 inventories, and execute all
+/// Node syntax, WASM ABI, playtest-wire, worker glue, and input-presentation checks.
+pub fn check_ui_assets<F, P>(fs: &F, proc: &P, rust_root: &Path) -> Result<PathBuf, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let (assets, wasm) = build_ui_assets(fs, proc, rust_root, None)?;
+    let (second, _) = build_ui_assets(fs, proc, rust_root, None)?;
+    if asset_inventory(fs, &assets)? != asset_inventory(fs, &second)? {
+        return Err(RepoToolError::Violation(
+            "generated assets are not reproducible".into(),
+        ));
+    }
+
+    for js_file in ["main.js", "worker.js"] {
+        run_checked(
+            proc,
+            "node",
+            vec![
+                "--check".into(),
+                assets.join(js_file).to_string_lossy().into_owned(),
+            ],
+        )?;
+    }
+
+    let checks = [
+        (
+            rust_root.join("forge-ide-ui/tests/wasm_abi.mjs"),
+            wasm.clone(),
+        ),
+        (
+            rust_root.join("forge-ide-web/tests/playtest-wire.mjs"),
+            wasm,
+        ),
+        (
+            rust_root.join("forge-ide-ui/tests/worker_glue.mjs"),
+            assets.clone(),
+        ),
+        (
+            rust_root.join("forge-ide-web/tests/input-presentation.mjs"),
+            assets.join("main.js"),
+        ),
+    ];
+    for (script, arg) in checks {
+        run_checked(
+            proc,
+            "node",
+            vec![
+                script.to_string_lossy().into_owned(),
+                arg.to_string_lossy().into_owned(),
+            ],
+        )?;
+    }
+
+    Ok(assets)
+}
+
+/// Launch `forge-ide-web-host` with POSIX-tokenized `ARGS`.
+pub fn serve_ui<P>(proc: &P, rust_root: &Path, args_raw: &str) -> Result<i32, RepoToolError>
+where
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let user_args = split_shell_words(args_raw)?;
+    let mut extra = vec!["-p".into(), "forge-ide-web-host".into(), "--".into()];
+    extra.extend(user_args);
+    let mut req = RepoProcRequest::captured("cargo", cargo_cmd(rust_root, "run", extra));
+    req.inherit_stdio = true;
+    let resp = proc.execute(req)?;
+    Ok(if resp.exit_code == 0 {
+        0
+    } else if resp.exit_code > 0 {
+        resp.exit_code
+    } else {
+        1
+    })
+}

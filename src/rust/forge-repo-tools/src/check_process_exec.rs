@@ -121,6 +121,11 @@ pub const ALLOWED_PROCESS_SITES: &[(&str, usize, &str)] = &[
         1,
         "bounded repo-tools subprocess IoClient adapter",
     ),
+    (
+        "forge-repo-tools/src/qa_driver.rs",
+        2,
+        "streaming headless browser QA driver with deadline and SIGTERM teardown",
+    ),
 ];
 
 /// Result of running the process-exec guard.

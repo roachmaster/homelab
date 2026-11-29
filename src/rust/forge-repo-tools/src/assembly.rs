@@ -5,6 +5,7 @@ use crate::affected_build::{
     check_affected_plan_deferral, run_affected, AffectedOptions, AffectedRunOutcome,
 };
 use crate::ast_graph::write_ast_graph;
+use crate::cargo_tools::{run_cargo_helper, CargoHelperOptions, CargoHelperOutcome};
 use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
 use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
 use crate::check_imports::{check_workspace_imports, ImportFinding};
@@ -12,11 +13,14 @@ use crate::check_process_exec::{check_process_exec, ProcessExecReport};
 use crate::dead_code::{run_dead_code, DeadCodeOptions, DeadCodeOutcome};
 use crate::error::RepoToolError;
 use crate::ports::{
-    RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse, SystemRepoFs,
+    QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
+    RepoProcResponse, SystemRepoFs,
 };
 use crate::process::SystemRepoProcess;
 use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
+use crate::ui_qa::{run_qa, QaRunOutcome};
+use crate::ui_tools::{build_ui_assets, check_ui_assets, serve_ui};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, Singleton, Transient};
@@ -157,6 +161,48 @@ where
 
     pub fn run_dead_code(&self, opts: &DeadCodeOptions) -> Result<DeadCodeOutcome, RepoToolError> {
         run_dead_code(&self.fs, &self.proc, &self.repo_root, opts)
+    }
+
+    pub fn run_cargo_helper(
+        &self,
+        mode: &str,
+        opts: &CargoHelperOptions,
+    ) -> Result<CargoHelperOutcome, RepoToolError> {
+        run_cargo_helper(&self.fs, &self.proc, &self.rust_root, mode, opts)
+    }
+
+    pub fn build_ui_assets(
+        &self,
+        archive: Option<&str>,
+    ) -> Result<(PathBuf, PathBuf), RepoToolError> {
+        build_ui_assets(&self.fs, &self.proc, &self.rust_root, archive)
+    }
+
+    pub fn check_ui_assets(&self) -> Result<PathBuf, RepoToolError> {
+        check_ui_assets(&self.fs, &self.proc, &self.rust_root)
+    }
+
+    pub fn serve_ui(&self, args_raw: &str) -> Result<i32, RepoToolError> {
+        serve_ui(&self.proc, &self.rust_root, args_raw)
+    }
+
+    pub fn run_ui_qa<D>(&self, driver: &D, output: &Path) -> Result<QaRunOutcome, RepoToolError>
+    where
+        D: IoClient<Request = QaDriverRequest, Response = QaDriverOutcome, Error = RepoToolError>,
+    {
+        run_qa(&self.fs, &self.proc, driver, &self.repo_root, output)
+    }
+
+    pub fn reserve_qa_output_dir(&self, parent: &Path) -> Result<PathBuf, RepoToolError> {
+        match self.fs.execute(RepoFsRequest::CreateTempDir {
+            parent: parent.to_path_buf(),
+            prefix: "forge-ui-qa-".into(),
+        })? {
+            RepoFsResponse::Path(p) => Ok(p),
+            _ => Err(RepoToolError::Io(
+                "unexpected CreateTempDir response".into(),
+            )),
+        }
     }
 }
 

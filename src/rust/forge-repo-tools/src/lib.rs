@@ -1,11 +1,12 @@
 //! Repository architecture guards, pre-compile Rust syntax/import/layer checkers,
 //! deterministic YAML AST graph, 1-hop affected planner, layered dead-code analysis,
-//! and style helpers wired over `forge-core` `IoClient` ports and effect-free
-//! `PreparedGroup` bootstrap registration.
+//! Cargo/UI asset tooling, headless UI QA orchestration, and style helpers wired over
+//! `forge-core` `IoClient` ports and effect-free `PreparedGroup` bootstrap registration.
 
 pub mod affected_build;
 pub mod assembly;
 pub mod ast_graph;
+pub mod cargo_tools;
 pub mod check_core_layers;
 pub mod check_dependencies;
 pub mod check_imports;
@@ -14,8 +15,11 @@ pub mod dead_code;
 pub mod error;
 pub mod ports;
 pub mod process;
+pub mod qa_driver;
 pub mod rust_syntax;
 pub mod style_check;
+pub mod ui_qa;
+pub mod ui_tools;
 pub mod yaml_io;
 
 pub use affected_build::{
@@ -31,6 +35,9 @@ pub use ast_graph::{
     build_ast_graph, collect_global_file_digests, default_ast_output_path, write_ast_graph,
     DESIGN_DOC_FILES, GLOBAL_TRACKED_FILES, PORTAL_RUST_CRATES, UI_ASSET_FILES,
 };
+pub use cargo_tools::{
+    feature_args, run_cargo_helper, split_shell_words, CargoHelperOptions, CargoHelperOutcome,
+};
 pub use check_core_layers::{check_core_layers, CoreLayerFinding};
 pub use check_dependencies::{
     check_dependencies, validate_packages, DependencyCheckReport, ALLOWED_EDGES,
@@ -44,12 +51,21 @@ pub use dead_code::{
     CompilerProfile, DeadCodeOptions, DeadCodeOutcome, DEAD_CODE_CLIPPY_ARGS,
 };
 pub use error::RepoToolError;
-pub use ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse, SystemRepoFs};
+pub use ports::{
+    QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
+    RepoProcResponse, SystemRepoFs,
+};
 pub use process::SystemRepoProcess;
+pub use qa_driver::SystemQaDriver;
 pub use rust_syntax::{
     build_workspace_graph, parse_rust_source, ParsedFile, WorkspaceGraph, STD_ROOTS,
 };
 pub use style_check::{
     check_yaml_and_json_files, run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport,
 };
+pub use ui_qa::{
+    fingerprint_source, run_qa, save_qa_report, QaReport, QaRunOutcome, QaStageRecord,
+    SourceFingerprint, QA_STAGES,
+};
+pub use ui_tools::{asset_inventory, build_ui_assets, check_ui_assets, serve_ui};
 pub use yaml_io::{dump_yaml, load_yaml_strict};

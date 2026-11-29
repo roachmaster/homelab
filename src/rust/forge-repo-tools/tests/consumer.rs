@@ -77,6 +77,9 @@ impl IoClient for MemFs {
                 }
                 Ok(RepoFsResponse::Paths(out))
             }
+            other => Err(RepoToolError::Io(format!(
+                "unsupported in test MemFs: {other:?}"
+            ))),
         }
     }
 }

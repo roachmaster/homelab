@@ -3,7 +3,8 @@
 use forge_core::bootstrap::Registry;
 use forge_core::provider::InstanceProvider;
 use forge_repo_tools::{
-    register_repo_tools, AffectedOptions, DeadCodeOptions, FmtOptions, RepoToolsConfig,
+    register_repo_tools, AffectedOptions, CargoHelperOptions, DeadCodeOptions, FmtOptions,
+    RepoToolsConfig, SystemQaDriver,
 };
 use std::env;
 use std::path::PathBuf;
@@ -307,6 +308,85 @@ fn run() -> Result<i32, String> {
             println!("{}", outcome.summary_line);
             Ok(if outcome.passed { 0 } else { 1 })
         }
+        "cargo" => {
+            if rest.len() != 1 {
+                return Err(
+                    "usage: forge-repo cargo <run|session|template|ide|remote|agent|asm>".into(),
+                );
+            }
+            let opts = CargoHelperOptions {
+                args_raw: env::var("ARGS").unwrap_or_else(|_| "--help".into()),
+                package: env::var("PACKAGE").unwrap_or_default().trim().to_string(),
+                asm_target: env_str("ASM_TARGET", "lib"),
+                features: env::var("FEATURES").unwrap_or_default().trim().to_string(),
+                all_features: env_bool("ALL_FEATURES")?,
+                no_default_features: env_bool("NO_DEFAULT_FEATURES")?,
+                native: env_bool("NATIVE")?,
+            };
+            let outcome = svc
+                .run_cargo_helper(&rest[0], &opts)
+                .map_err(|e| e.to_string())?;
+            for line in outcome.stdout_lines {
+                println!("{line}");
+            }
+            for line in outcome.stderr_lines {
+                eprintln!("{line}");
+            }
+            Ok(outcome.exit_code)
+        }
+        "ui" => {
+            if rest.len() != 1 {
+                return Err("usage: forge-repo ui <build|check|serve>".into());
+            }
+            match rest[0].as_str() {
+                "serve" => {
+                    let args_raw = env::var("ARGS").unwrap_or_else(|_| "--help".into());
+                    svc.serve_ui(&args_raw).map_err(|e| e.to_string())
+                }
+                "build" => {
+                    let archive = env::var("FORGE_COOKED_REPLAY_ARCHIVE").ok();
+                    let (assets, _) = svc
+                        .build_ui_assets(archive.as_deref())
+                        .map_err(|e| e.to_string())?;
+                    println!("ASSETS {}", assets.display());
+                    Ok(0)
+                }
+                "check" => {
+                    let assets = svc.check_ui_assets().map_err(|e| e.to_string())?;
+                    println!("PASS: deterministic generated assets, JavaScript grammar, real WASM ABI, isolated worker faults and input-presentation checks");
+                    println!("ASSETS {}", assets.display());
+                    Ok(0)
+                }
+                other => Err(format!("ui: expected build, check or serve; got {other:?}")),
+            }
+        }
+        "ui-qa" => {
+            if !rest.is_empty() {
+                eprintln!("ui-qa: no arguments; use QA_OUTPUT_ROOT to choose an output parent");
+                return Ok(2);
+            }
+            let parent = env_opt_path("QA_OUTPUT_ROOT")
+                .unwrap_or_else(|| svc.rust_root().join("target/ui-qa"));
+            let output = match svc.reserve_qa_output_dir(&parent) {
+                Ok(p) => p,
+                Err(_) => {
+                    eprintln!(
+                        "ui-qa: cannot reserve a new output directory; no existing report changed"
+                    );
+                    return Ok(2);
+                }
+            };
+            println!("QA_OUTPUT {}", output.display());
+            let outcome = svc
+                .run_ui_qa(&SystemQaDriver, &output)
+                .map_err(|e| e.to_string())?;
+            if outcome.exit_code == 0 {
+                println!("{}", outcome.message);
+            } else {
+                eprintln!("{}", outcome.message);
+            }
+            Ok(outcome.exit_code)
+        }
         other => Err(format!("unknown subcommand `{other}`\n{}", usage())),
     }
 }
@@ -337,7 +417,7 @@ fn env_bool_default(name: &str, default: bool) -> Result<bool, String> {
 }
 
 fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code> [args]".into()
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa> [args]".into()
 }
 
 fn main() -> ExitCode {
