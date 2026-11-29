@@ -31,7 +31,7 @@ forge-work-worker = { path = "../forge-work-worker", features = ["test-doubles"]
 forge-work = { path = "../forge-work", features = ["test-doubles"] }
 forge-work-publication = { path = "../forge-work-publication", features = ["test-doubles"] }
 forge-usage = { path = "../forge-usage", features = ["test-doubles"] }
-forge-mcp = { path = "../forge-mcp" }
+forge-mcp = { path = "../forge-mcp", features = ["test-doubles"] }
 forge-mcp-host = { path = "../forge-mcp-host" }
 tokio = { version = "1", features = ["rt"] }
 uuid = { version = "1", features = ["v4", "v5"] }

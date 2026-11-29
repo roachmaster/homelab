@@ -763,6 +763,7 @@ dependencies = [
 name = "forge-mcp"
 version = "0.1.0"
 dependencies = [
+ "forge-core",
  "serde",
  "serde_json",
 ]
