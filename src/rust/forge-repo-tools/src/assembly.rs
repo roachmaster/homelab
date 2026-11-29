@@ -13,7 +13,11 @@ use crate::check_process_exec::{check_process_exec, ProcessExecReport};
 use crate::conflict_scan::{run_conflict_scan, ConflictContext, ConflictScanInput};
 use crate::dead_code::{run_dead_code, DeadCodeOptions, DeadCodeOutcome};
 use crate::error::RepoToolError;
+use crate::merge_orchestrate::{
+    run_merge_orchestrate, MergeOrchestrateInput, MergeOrchestrateReport,
+};
 use crate::pin_check::{run_pin_check, PinCheckInput, PinCheckReport};
+use crate::pin_refresh::{run_pin_refresh, PinRefreshInput, PinRefreshReport};
 use crate::ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
@@ -144,6 +148,21 @@ where
         input: &ConflictScanInput,
     ) -> Result<ConflictContext, RepoToolError> {
         run_conflict_scan(&self.proc, &self.repo_root, input)
+    }
+
+    /// Audited, worktree-isolated pin refresh over a validated `PinRefreshInput`.
+    /// Validates syntax & pure refusals BEFORE any runtime git or filesystem port call.
+    pub fn pin_refresh(&self, input: &PinRefreshInput) -> Result<PinRefreshReport, RepoToolError> {
+        run_pin_refresh(&self.fs, &self.proc, &self.repo_root, input)
+    }
+
+    /// Plan-first merge orchestration over a validated `MergeOrchestrateInput`.
+    /// Expresses and validates `MergePlan` BEFORE any mutating I/O.
+    pub fn merge_orchestrate(
+        &self,
+        input: &MergeOrchestrateInput,
+    ) -> Result<MergeOrchestrateReport, RepoToolError> {
+        run_merge_orchestrate(&self.proc, &self.repo_root, input)
     }
 
     pub fn run_fmt(&self, opts: &FmtOptions) -> Result<String, RepoToolError> {

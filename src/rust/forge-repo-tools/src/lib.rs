@@ -15,7 +15,9 @@ pub mod check_process_exec;
 pub mod conflict_scan;
 pub mod dead_code;
 pub mod error;
+pub mod merge_orchestrate;
 pub mod pin_check;
+pub mod pin_refresh;
 pub mod ports;
 pub mod process;
 pub mod qa_driver;
@@ -59,9 +61,18 @@ pub use dead_code::{
     CompilerProfile, DeadCodeOptions, DeadCodeOutcome, DEAD_CODE_CLIPPY_ARGS,
 };
 pub use error::RepoToolError;
+pub use merge_orchestrate::{
+    build_merge_plan, run_merge_orchestrate, CiReconciliationSignal, DecisionPayload,
+    MergeOrchestrateInput, MergeOrchestrateReport, MergeOrchestrateStatus, MergePlan, MergeStep,
+    StepExecution,
+};
 pub use pin_check::{
     evaluate_pin_context, run_pin_check, MainTipSource, PinCheckInput, PinCheckReport, PinContext,
     PinDrift, PinVerdict,
+};
+pub use pin_refresh::{
+    run_pin_refresh, CandidateAudit, GateEvidence, GateSpec, PinRefreshActor,
+    PinRefreshAuditRecord, PinRefreshInput, PinRefreshRefusal, PinRefreshReport, PinRefreshStatus,
 };
 pub use ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
