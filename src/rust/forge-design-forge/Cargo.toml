@@ -8,6 +8,7 @@ rust-version = "1.89"
 [features]
 default = []
 http = ["dep:ureq"]
+test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
@@ -17,6 +18,11 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], op
 
 [dev-dependencies]
 forge-scene = { path = "../forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["test-doubles"]
 
 [lints]
 workspace = true

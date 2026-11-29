@@ -4,6 +4,7 @@
 
 pub mod assemble;
 pub mod assembly;
+pub mod boot;
 pub mod model;
 pub mod policy;
 pub mod ports;
