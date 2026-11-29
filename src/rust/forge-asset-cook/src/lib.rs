@@ -3,6 +3,7 @@
 //! effect-free `PreparedGroup` bootstrap registration.
 
 pub mod assembly;
+pub mod boot;
 pub mod cook;
 pub mod error;
 pub mod illustrated;
