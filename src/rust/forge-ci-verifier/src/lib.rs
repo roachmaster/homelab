@@ -3,6 +3,7 @@
 mod admission;
 mod artifacts;
 mod assembly;
+pub mod boot;
 pub mod cargo_cache;
 mod cargo_profile;
 pub mod cargo_publication;

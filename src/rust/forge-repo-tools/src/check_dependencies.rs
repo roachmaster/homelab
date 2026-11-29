@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-ci-verifier", "forge-core", "normal"),
     ("forge-ci-verifier", "forge-jenkins", "normal"),
+    ("forge-ci-verifier", "forge-scene", "dev"),
     ("forge-jenkins", "forge-core", "normal"),
     ("forge-usage", "forge-core", "normal"),
     ("forge-portal-release-actor", "forge-jenkins", "normal"),
