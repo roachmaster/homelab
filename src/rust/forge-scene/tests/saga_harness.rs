@@ -33,6 +33,11 @@ pub struct SagaDb {
     pub events: Vec<Value>,
     pub retry_events: BTreeMap<String, Value>,
     pub readiness: Vec<Value>,
+    pub assignments: BTreeMap<String, Value>,
+    pub workflow_tasks: Vec<Value>,
+    pub ext_artifacts: BTreeMap<String, Value>,
+    pub scope_disabled: Vec<String>,
+    pub clock: i128,
     seq: u64,
 }
 
@@ -816,112 +821,260 @@ impl RetryEvents for ExternalSagaTx {
 
 impl ExternalTx for ExternalSagaTx {
     fn owner(&self) -> &str {
-        unimplemented!("saga harness: ExternalTx::owner not yet live")
+        "saga-harness"
     }
     fn savepoint(&mut self, name: &str) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::savepoint not yet live")
+        Ok(())
     }
     fn rollback_to_savepoint(&mut self, name: &str) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::rollback_to_savepoint not yet live")
+        Ok(())
     }
     fn release_savepoint(&mut self, name: &str) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::release_savepoint not yet live")
+        Ok(())
     }
     fn notify_jobs(&mut self) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::notify_jobs not yet live")
+        Ok(())
     }
     fn notify_delivery(&mut self) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::notify_delivery not yet live")
+        Ok(())
     }
     fn clock_now(&mut self) -> Result<i128, WorkError> {
-        unimplemented!("saga harness: ExternalTx::clock_now not yet live")
+        let mut db = self.db.borrow_mut();
+        db.clock += 1;
+        Ok(1_700_000_000_000i128 + db.clock)
+    
     }
     fn insert_event(&mut self, project: &str, task_id: Uuid, kind: &str, payload: Value, actor: &Actor, cause: Option<&str>, cause_detail: Option<&str>, first: bool,) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_event not yet live")
+        self.db.borrow_mut().events.push(json!({
+            "project": project, "task_id": task_id.to_string(), "kind": kind,
+            "payload": payload, "actor": format!("{:?}", actor),
+            "cause": cause, "cause_detail": cause_detail, "first": first,
+        }));
+        Ok(())
+    
     }
     fn lock_task_row(&mut self, project: &str, task_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::lock_task_row not yet live")
+        Ok(self.db.borrow().tasks.get(&task_id.to_string())
+            .map(|t| t["project_alias"].as_str() == Some(project) || t["project"].as_str() == Some(project))
+            .unwrap_or(false))
+    
     }
     fn scope_enabled(&mut self, project: &str, profile: &str, active: bool,) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::scope_enabled not yet live")
+        let _ = (project, active);
+        Ok(!self.db.borrow().scope_disabled.iter().any(|p| p == profile))
+    
     }
     fn enqueue(&mut self, project: &str, task_id: Uuid) -> Result<Uuid, WorkError> {
-        unimplemented!("saga harness: ExternalTx::enqueue not yet live")
+        let id = Uuid::new_v4();
+        self.db.borrow_mut().assignments.insert(id.to_string(), json!({
+            "id": id.to_string(), "project_alias": project,
+            "task_id": task_id.to_string(), "status": "queued",
+        }));
+        Ok(id)
+    
     }
     fn catalogue(&mut self) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: ExternalTx::catalogue not yet live")
+        Ok(json!({}))
     }
     fn reconcile_external(&mut self) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::reconcile_external not yet live")
+        Ok(())
     }
     fn artifact_by_task(&mut self, project: &str, task_id: Uuid,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::artifact_by_task not yet live")
+        let _ = project;
+        Ok(self.db.borrow().ext_artifacts.get(&task_id.to_string()).cloned())
+    
     }
     fn enqueue_v2(&mut self, project: &str, task_id: Uuid) -> Result<Uuid, WorkError> {
-        unimplemented!("saga harness: ExternalTx::enqueue_v2 not yet live")
+        let id = Uuid::new_v4();
+        self.db.borrow_mut().assignments.insert(id.to_string(), json!({
+            "id": id.to_string(), "project_alias": project,
+            "task_id": task_id.to_string(), "status": "queued", "version": 2,
+        }));
+        Ok(id)
+    
     }
     fn insert_context(&mut self, assignment_id: Uuid, content: &str, sha256: &str,) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_context not yet live")
+        let mut db = self.db.borrow_mut();
+        match db.assignments.get_mut(&assignment_id.to_string()) {
+            Some(a) => {
+                a["context"] = json!(content);
+                a["context_sha256"] = json!(sha256);
+                Ok(())
+            }
+            None => Err(WorkError::store("assignment vanished")),
+        }
+    
     }
     fn workflow_for_task(&mut self, project: &str, task_id: Uuid,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::workflow_for_task not yet live")
+        let db = self.db.borrow();
+        let wf_id = db.workflow_tasks.iter()
+            .find(|l| l["task_id"] == json!(task_id.to_string()))
+            .map(|l| l["workflow_id"].as_str().unwrap_or("").to_string())
+            .or_else(|| db.workflows.values()
+                .find(|w| w["root_task_id"] == json!(task_id.to_string()) || w["active_task_id"] == json!(task_id.to_string()))
+                .map(|w| w["workflow_id"].as_str().unwrap_or("").to_string()));
+        Ok(wf_id.and_then(|id| db.workflows.get(&id).cloned()))
+    
     }
     fn workflow_author_for_task(&mut self, project: &str, task_id: Uuid,) -> Result<Option<String>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::workflow_author_for_task not yet live")
+        Ok(self.workflow_for_task(project, task_id)?
+            .map(|w| w["author_profile"].as_str().unwrap_or("").to_string()))
+    
     }
     fn workflow_by_identity(&mut self, project: &str, workflow_id: Uuid, root_task_id: Uuid, for_update: bool,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::workflow_by_identity not yet live")
+        Ok(self.db.borrow().workflows.get(&workflow_id.to_string()).cloned()
+            .filter(|w| w["root_task_id"] == json!(root_task_id.to_string())))
+    
     }
     fn workflow_by_join(&mut self, project: &str, task_id: Uuid,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::workflow_by_join not yet live")
+        Ok(self.workflow_for_task(project, task_id)?)
     }
     fn create_workflow(&mut self, row: &Value) -> Result<(Value, bool), WorkError> {
-        unimplemented!("saga harness: ExternalTx::create_workflow not yet live")
+        let mut db = self.db.borrow_mut();
+        if let Some(existing) = db.workflows.values()
+            .find(|w| w["root_task_id"] == row["root_task_id"] && w["project_alias"] == row["project_alias"])
+            .cloned() {
+            return Ok((existing, false));
+        }
+        let mut row = row.clone();
+        let id = row["workflow_id"].as_str().map(|s| s.to_string())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        row["workflow_id"] = json!(id);
+        row["id"] = json!(id);
+        row["revision"] = json!(1);
+        db.workflows.insert(id, row.clone());
+        Ok((row, true))
+    
     }
     fn save_workflow(&mut self, w: &Value) -> Result<Option<i64>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::save_workflow not yet live")
+        let id = w["workflow_id"].as_str().unwrap_or("").to_string();
+        let mut db = self.db.borrow_mut();
+        match db.workflows.get_mut(&id) {
+            Some(existing) => {
+                let revision = existing["revision"].as_i64().unwrap_or(0) + 1;
+                let mut w = w.clone();
+                w["revision"] = json!(revision);
+                *existing = w;
+                Ok(Some(revision))
+            }
+            None => Ok(None),
+        }
+    
     }
     fn update_workflow_state(&mut self, workflow_id: Uuid, state: &Value, revision: Option<i64>,) -> Result<u64, WorkError> {
-        unimplemented!("saga harness: ExternalTx::update_workflow_state not yet live")
+        let mut db = self.db.borrow_mut();
+        match db.workflows.get_mut(&workflow_id.to_string()) {
+            Some(w) => {
+                w["state"] = state.clone();
+                if let Some(r) = revision { w["revision"] = json!(r); }
+                Ok(1)
+            }
+            None => Ok(0),
+        }
+    
     }
     fn insert_workflow_task(&mut self, project: &str, task_id: Uuid, workflow_id: Uuid, role: &str,) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_workflow_task not yet live")
+        let mut db = self.db.borrow_mut();
+        db.workflow_tasks.push(json!({
+            "project_alias": project, "task_id": task_id.to_string(),
+            "workflow_id": workflow_id.to_string(), "role": role,
+        }));
+        if let Some(t) = db.tasks.get_mut(&task_id.to_string()) {
+            t["workflow_id"] = json!(workflow_id.to_string());
+        }
+        Ok(())
+    
     }
     fn related_task(&mut self, project: &str, workflow_id: Uuid, task_id: Uuid,) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::related_task not yet live")
+        Ok(self.db.borrow().workflow_tasks.iter().any(|l|
+            l["workflow_id"] == json!(workflow_id.to_string())
+            && l["task_id"] == json!(task_id.to_string())))
+    
     }
     fn leased_workflows(&mut self, projects: &[String]) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::leased_workflows not yet live")
+        Ok(self.db.borrow().workflows.values().filter(|w|
+            projects.iter().any(|p| p == w["project_alias"].as_str().unwrap_or(""))
+            && !matches!(w["phase"].as_str(), Some("completed") | Some("escalated") | Some("cancelled")))
+            .cloned().collect())
+    
     }
     fn discover_tasks(&mut self, project: &str, author_profile: &str,) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::discover_tasks not yet live")
+        let db = self.db.borrow();
+        Ok(db.tasks.values().filter(|t|
+            (t["project_alias"].as_str() == Some(project))
+            && t["agent_profile"].as_str() == Some(author_profile)
+            && t["mode"].as_str() == Some("plan")
+            && t["status"].as_str() == Some("queued")
+            && t["latest_attempt_id"].is_null()
+            && !db.workflow_tasks.iter().any(|l| l["task_id"] == t["id"]))
+            .cloned().collect())
+    
     }
     fn task_row(&mut self, project: &str, task_id: Uuid, for_update: bool,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::task_row not yet live")
+        Ok(self.db.borrow().tasks.get(&task_id.to_string()).cloned()
+            .filter(|t| t["project_alias"].as_str() == Some(project) || t["project"].as_str() == Some(project)))
+    
     }
     fn update_task_row(&mut self, project: &str, task_id: Uuid, set: &Value,) -> Result<u64, WorkError> {
-        unimplemented!("saga harness: ExternalTx::update_task_row not yet live")
+        let mut db = self.db.borrow_mut();
+        match db.tasks.get_mut(&task_id.to_string()) {
+            Some(row) => {
+                if let (Some(dst), Some(src)) = (row.as_object_mut(), set.as_object()) {
+                    for (k, v) in src { dst.insert(k.clone(), v.clone()); }
+                }
+                Ok(1)
+            }
+            None => Ok(0),
+        }
+    
     }
     fn insert_task_row(&mut self, row: &Value) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_task_row not yet live")
+        let id = row["id"].as_str().ok_or_else(|| WorkError::rejected(400, "task row has no id"))?.to_string();
+        self.db.borrow_mut().tasks.insert(id, row.clone());
+        Ok(())
+    
     }
     fn workflow_tasks_locked(&mut self, workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::workflow_tasks_locked not yet live")
+        let db = self.db.borrow();
+        Ok(db.workflow_tasks.iter()
+            .filter(|l| l["workflow_id"] == json!(workflow_id.to_string()))
+            .filter_map(|l| db.tasks.get(l["task_id"].as_str().unwrap_or("")).cloned())
+            .collect())
+    
     }
     fn task_attempt_active(&mut self, task_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::task_attempt_active not yet live")
+        Ok(self.db.borrow().attempts.values().any(|a|
+            a["task_id"] == json!(task_id.to_string())
+            && matches!(a["status"].as_str(), Some("running") | Some("leased") | Some("reserved"))))
+    
     }
     fn attempts_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::attempts_active not yet live")
+        let db = self.db.borrow();
+        let task_ids: Vec<String> = db.workflow_tasks.iter()
+            .filter(|l| l["workflow_id"] == json!(workflow_id.to_string()))
+            .map(|l| l["task_id"].as_str().unwrap_or("").to_string()).collect();
+        Ok(db.attempts.values().any(|a|
+            task_ids.iter().any(|t| t == a["task_id"].as_str().unwrap_or(""))
+            && matches!(a["status"].as_str(), Some("running") | Some("leased") | Some("reserved"))))
+    
     }
     fn actions_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::actions_active not yet live")
+        Ok(self.db.borrow().actions.values().any(|a|
+            a["workflow_id"] == json!(workflow_id.to_string())
+            && matches!(a["status"].as_str(), Some("pending") | Some("leased"))))
+    
     }
     fn tasks_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::tasks_active not yet live")
+        let db = self.db.borrow();
+        Ok(db.workflow_tasks.iter()
+            .filter(|l| l["workflow_id"] == json!(workflow_id.to_string()))
+            .filter_map(|l| db.tasks.get(l["task_id"].as_str().unwrap_or("")))
+            .any(|t| matches!(t["status"].as_str(), Some("queued") | Some("running") | Some("cancel_requested"))))
+    
     }
     fn any_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::any_active not yet live")
+        Ok(self.tasks_active(workflow_id)? || self.actions_active(workflow_id)? || self.attempts_active(workflow_id)?)
+    
     }
     fn cancel_receipt_exists(&mut self, task_ids: &[Uuid]) -> Result<bool, WorkError> {
         unimplemented!("saga harness: ExternalTx::cancel_receipt_exists not yet live")
