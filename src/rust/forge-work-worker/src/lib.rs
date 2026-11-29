@@ -8,6 +8,7 @@
 
 pub mod agent_branch;
 pub mod attempt_helper;
+pub mod boot;
 pub mod branch;
 pub mod cli_argv;
 pub mod cli_parser;

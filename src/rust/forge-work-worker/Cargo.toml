@@ -6,6 +6,9 @@ publish.workspace = true
 rust-version = "1.89"
 description = "Native execution capability for Forge: the CodingWorker loop, provider CLI execution, workspace leases, and the WorkerDB role ports (worker store, reconciler, execution context, branch ownership). Adapters live in forge-postgres; this crate owns the port traits and domain types and performs no SQL."
 
+[features]
+test-doubles = []
+
 [lints]
 workspace = true
 
