@@ -1953,7 +1953,15 @@ impl ExternalTx for ExternalSagaTx {
         Ok(())
     }
     fn insert_review_row(&mut self, row: &Value) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_review_row not yet live")
+        let mut db = self.db.borrow_mut();
+        let mut row = row.clone();
+        let key = row["review_id"].as_str().unwrap_or_default().to_string();
+        row["id"] = json!(key);
+        if row["status"].is_null() {
+            row["status"] = json!("reviewing");
+        }
+        db.reviews.insert(key, row);
+        Ok(())
     }
     fn review_row(
         &mut self,
@@ -1979,17 +1987,44 @@ impl ExternalTx for ExternalSagaTx {
     fn reviewing_reviewer_task(&mut self, workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
         unimplemented!("saga harness: ExternalTx::reviewing_reviewer_task not yet live")
     }
-    fn action_by_key(&mut self, workflow_id: Uuid, kind: &str, source_key: &str,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::action_by_key not yet live")
+    fn action_by_key(
+        &mut self,
+        workflow_id: Uuid,
+        kind: &str,
+        source_key: &str,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .actions
+            .values()
+            .find(|row| {
+                text(row, "workflow_id") == workflow_id.to_string()
+                    && text(row, "kind") == kind
+                    && text(row, "source_key") == source_key
+            })
+            .cloned())
     }
-    fn expire_action(&mut self, action_id: Uuid) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::expire_action not yet live")
+    fn expire_action(
+        &mut self,
+        _action_id: Uuid,
+    ) -> Result<Option<Value>, WorkError> {
+        // Seeded actions carry no lease deadline, so nothing
+        // expires in the harness.
+        Ok(None)
     }
     fn action_row(&mut self, workflow_id: Uuid, action_id: Uuid, for_share: bool,) -> Result<Option<Value>, WorkError> {
         unimplemented!("saga harness: ExternalTx::action_row not yet live")
     }
     fn insert_action_row(&mut self, row: &Value) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_action_row not yet live")
+        let mut db = self.db.borrow_mut();
+        let mut row = row.clone();
+        let key = row["action_id"].as_str().unwrap_or_default().to_string();
+        row["id"] = json!(key);
+        if row["status"].is_null() {
+            row["status"] = json!("queued");
+        }
+        db.actions.insert(key, row.clone());
+        Ok(row)
     }
     fn verify_actions(&mut self, workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
         let db = self.db.borrow();
