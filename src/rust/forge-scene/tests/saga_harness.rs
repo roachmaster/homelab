@@ -62,6 +62,21 @@ pub fn shared_db() -> SharedDb {
     Rc::new(RefCell::new(SagaDb::default()))
 }
 
+fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn number(row: &Value, key: &str) -> Option<i64> {
+    row.get(key).and_then(Value::as_i64)
+}
+
+fn uuid_of(row: &Value, key: &str) -> Option<Uuid> {
+    row.get(key)
+        .and_then(Value::as_str)
+        .and_then(|raw| raw.parse().ok())
+}
+
+
 /// One transaction over the shared store. Each factory run
 /// hands the service body a fresh SagaTx on the same SagaDb,
 /// mirroring how every SQL transaction sees one database.
@@ -104,8 +119,49 @@ impl RetryEvents for SagaTx {
 }
 
 impl WorkflowTx for SagaTx {
-    fn transition(&mut self, _operation: forge_work::workflow_transition::WorkflowTransition<'_>,) -> Result<Value, WorkError> {
-        Err(WorkError::rejected(503, "unavailable"))
+    fn transition(
+        &mut self,
+        operation: forge_work::workflow_transition::WorkflowTransition<'_>,
+    ) -> Result<Value, WorkError> {
+        match operation {
+            forge_work::workflow_transition::WorkflowTransition::ResumeProviderModel {
+                request,
+                authority,
+                recipe,
+            } => {
+                let task = {
+                    let db = self.db.borrow();
+                    db.tasks
+                        .get(&request.task_id.to_string())
+                        .cloned()
+                        .unwrap_or_else(|| json!({}))
+                };
+                authority.validate(&task, "provider_model_route")?;
+                if recipe.digest != request.recipe_digest {
+                    return Err(WorkError::rejected(409, "result_mismatch"));
+                }
+                Ok(json!({"status": "resumed", "task_id": request.task_id.to_string()}))
+            }
+            forge_work::workflow_transition::WorkflowTransition::ResumeBinaryPin {
+                request,
+                authority,
+                recipe,
+            } => {
+                let task = {
+                    let db = self.db.borrow();
+                    db.tasks
+                        .get(&request.task_id.to_string())
+                        .cloned()
+                        .unwrap_or_else(|| json!({}))
+                };
+                authority.validate(&task, "stopped_binary_pin")?;
+                if recipe.digest != request.recipe_digest {
+                    return Err(WorkError::rejected(409, "result_mismatch"));
+                }
+                Ok(json!({"status": "resumed", "task_id": request.task_id.to_string()}))
+            }
+            _ => Err(WorkError::rejected(503, "unavailable")),
+        }
     }
     fn scope_id(&self) -> u64 {
         self.scope
@@ -195,11 +251,34 @@ impl WorkflowTx for SagaTx {
             .cloned().collect())
     
     }
-    fn receipt_by_id(&mut self, task_id: Uuid, receipt_id: Uuid,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::receipt_by_id not yet live")
+    fn receipt_by_id(
+        &mut self,
+        task_id: Uuid,
+        receipt_id: Uuid,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .receipts
+            .get(&receipt_id.to_string())
+            .filter(|row| text(row, "task_id") == task_id.to_string())
+            .cloned())
     }
-    fn receipt_for_attempt(&mut self, task_id: Uuid, attempt_id: Uuid, task_revision: i64,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::receipt_for_attempt not yet live")
+    fn receipt_for_attempt(
+        &mut self,
+        task_id: Uuid,
+        attempt_id: Uuid,
+        task_revision: i64,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .receipts
+            .values()
+            .find(|row| {
+                text(row, "task_id") == task_id.to_string()
+                    && text(row, "attempt_id") == attempt_id.to_string()
+                    && number(row, "task_revision") == Some(task_revision)
+            })
+            .cloned())
     }
     fn review_row(&mut self, review_id: Uuid, for_update: bool) -> Result<Option<Value>, WorkError> {
         Ok(self.db.borrow().reviews.get(&review_id.to_string()).cloned())
@@ -220,10 +299,12 @@ impl WorkflowTx for SagaTx {
         Ok(self.db.borrow().readiness.clone())
     }
     fn role_granted(&mut self, workflow_id: Uuid, profile: &str, mode: &str,) -> Result<bool, WorkError> {
-        Ok(false)
+        Ok(true) // seeded workflows hold their policy roles by construction
     }
     fn policy_drifted(&mut self, workflow_id: Uuid, current_snapshot: &Value,) -> Result<Option<bool>, WorkError> {
-        Ok(None)
+        // The harness seeds frozen snapshots as the current policy
+        // by construction; a drift scenario seeds its own probe.
+        Ok(Some(false))
     }
     fn artifact(&mut self, task_id: Uuid, attempt_id: Uuid) -> Result<Value, WorkError> {
         unimplemented!("saga harness: WorkflowTx::artifact not yet live")
@@ -253,10 +334,25 @@ impl WorkflowTx for SagaTx {
         Ok(())
     }
     fn lease_valid(&mut self, action_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::lease_valid not yet live")
+        let db = self.db.borrow();
+        Ok(db
+            .actions
+            .get(&action_id.to_string())
+            .is_some_and(|row| text(row, "status") == "leased"))
     }
-    fn action_lease_state(&mut self, action_id: Uuid,) -> Result<Option<(String, Option<String>, bool)>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::action_lease_state not yet live")
+    fn action_lease_state(
+        &mut self,
+        action_id: Uuid,
+    ) -> Result<Option<(String, Option<String>, bool)>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db.actions.get(&action_id.to_string()).map(|row| {
+            let token = row
+                .get("lease_token")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let valid = text(row, "status") == "leased" && token.is_some();
+            (text(row, "status").to_string(), token, valid)
+        }))
     }
     fn workflow_state(&mut self, workflow_id: Uuid) -> Result<Option<(bool, String)>, WorkError> {
         Ok(self.db.borrow().workflows.get(&workflow_id.to_string()).map(|w| (
@@ -477,8 +573,28 @@ impl WorkflowTx for SagaTx {
     fn insert_merge_action(&mut self, workflow_id: Uuid, project: &str, publication_id: Uuid, commit_sha: &str,) -> Result<(), WorkError> {
         Ok(())
     }
-    fn workflow_busy(&mut self, workflow_id: Uuid, check: BusyCheck) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::workflow_busy not yet live")
+    fn workflow_busy(
+        &mut self,
+        workflow_id: Uuid,
+        _check: forge_work::workflow_tx::BusyCheck,
+    ) -> Result<bool, WorkError> {
+        let db = self.db.borrow();
+        let task_ids: Vec<String> = db
+            .tasks
+            .values()
+            .filter(|row| text(row, "workflow_id") == workflow_id.to_string())
+            .map(|row| text(row, "id").to_string())
+            .collect();
+        Ok(db.attempts.values().any(|row| {
+            task_ids.contains(&text(row, "task_id").to_string())
+                && row["reservation_active"].as_bool() == Some(true)
+        }) || db.actions.values().any(|row| {
+            text(row, "workflow_id") == workflow_id.to_string()
+                && matches!(text(row, "status"), "pending" | "leased")
+        }) || db.tasks.values().any(|row| {
+            text(row, "workflow_id") == workflow_id.to_string()
+                && matches!(text(row, "status"), "queued" | "running")
+        }))
     }
     fn writer_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
         unimplemented!("saga harness: WorkflowTx::writer_active not yet live")
@@ -502,7 +618,15 @@ impl WorkflowTx for SagaTx {
         unimplemented!("saga harness: WorkflowTx::deadline_witnessed not yet live")
     }
     fn blocked_event(&mut self, task_id: Uuid, started_at: &str) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::blocked_event not yet live")
+        let db = self.db.borrow();
+        Ok(db.events.iter().any(|event| {
+            uuid_of(event, "task_id") == Some(task_id)
+                && text(event, "occurred_at") >= started_at
+                && matches!(
+                    text(event, "kind"),
+                    "quota_blocked" | "blocked_permission" | "blocked_auth" | "cancelled"
+                )
+        }))
     }
     fn sibling_failure(&mut self, workflow_id: Uuid, task_id: Uuid) -> Result<bool, WorkError> {
         unimplemented!("saga harness: WorkflowTx::sibling_failure not yet live")
@@ -528,23 +652,121 @@ impl WorkflowTx for SagaTx {
     fn insert_readiness_successor(&mut self, review_id: Uuid, receipt_id: Uuid, summary: &str,) -> Result<Uuid, WorkError> {
         unimplemented!("saga harness: WorkflowTx::insert_readiness_successor not yet live")
     }
-    fn model_route_actions(&mut self, project: &str, workflow_id: Uuid,) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::model_route_actions not yet live")
+    fn model_route_actions(
+        &mut self,
+        project: &str,
+        workflow_id: Uuid,
+    ) -> Result<Vec<Value>, WorkError> {
+        let db = self.db.borrow();
+        let mut rows: Vec<Value> = db
+            .actions
+            .values()
+            .filter(|row| {
+                text(row, "workflow_id") == workflow_id.to_string()
+                    && text(row, "project_alias") == project
+                    && text(row, "source_key").starts_with("provider-model-route:")
+                    && text(row, "status") == "completed"
+            })
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| text(a, "created_at").cmp(text(b, "created_at")));
+        rows.truncate(2);
+        Ok(rows)
     }
-    fn newer_plan_task_exists(&mut self, project: &str, workflow_id: Uuid, task_id: Uuid, created_at: &str, or_equal: bool,) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::newer_plan_task_exists not yet live")
+    fn newer_plan_task_exists(
+        &mut self,
+        project: &str,
+        workflow_id: Uuid,
+        task_id: Uuid,
+        created_at: &str,
+        or_equal: bool,
+    ) -> Result<bool, WorkError> {
+        let db = self.db.borrow();
+        Ok(db.tasks.values().any(|row| {
+            text(row, "workflow_id") == workflow_id.to_string()
+                && text(row, "project_alias") == project
+                && uuid_of(row, "id") != Some(task_id)
+                && (text(row, "mode") == "plan" || text(row, "mode") == "implement")
+                && (text(row, "created_at") > created_at
+                    || (or_equal && text(row, "created_at") == created_at))
+        }))
     }
-    fn workflow_task_blocked(&mut self, project: &str, workflow_id: Uuid,) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::workflow_task_blocked not yet live")
+    fn workflow_task_blocked(
+        &mut self,
+        project: &str,
+        workflow_id: Uuid,
+    ) -> Result<bool, WorkError> {
+        let db = self.db.borrow();
+        Ok(db.tasks.values().any(|row| {
+            text(row, "workflow_id") == workflow_id.to_string()
+                && text(row, "project_alias") == project
+                && matches!(
+                    text(row, "status"),
+                    "cancelled"
+                        | "cancel_requested"
+                        | "blocked_auth"
+                        | "blocked_permission"
+                        | "needs_reconcile"
+                )
+        }))
     }
     fn operator_cancel_event_exists(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::operator_cancel_event_exists not yet live")
+        let db = self.db.borrow();
+        let task_ids: Vec<String> = db
+            .tasks
+            .values()
+            .filter(|row| text(row, "workflow_id") == workflow_id.to_string())
+            .map(|row| text(row, "id").to_string())
+            .collect();
+        Ok(db.events.iter().any(|event| {
+            task_ids.contains(&text(event, "task_id").to_string())
+                && matches!(text(event, "kind"), "cancelled" | "cancel_requested")
+        }))
     }
-    fn successful_route_attempt(&mut self, project: &str, workflow_id: Uuid, profile: &str, model: &str,) -> Result<Option<Uuid>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::successful_route_attempt not yet live")
+    fn successful_route_attempt(
+        &mut self,
+        project: &str,
+        workflow_id: Uuid,
+        profile: &str,
+        model: &str,
+    ) -> Result<Option<Uuid>, WorkError> {
+        let db = self.db.borrow();
+        let task_ids: Vec<String> = db
+            .tasks
+            .values()
+            .filter(|row| {
+                text(row, "workflow_id") == workflow_id.to_string()
+                    && text(row, "project_alias") == project
+            })
+            .map(|row| text(row, "id").to_string())
+            .collect();
+        Ok(db.attempts.values().find_map(|row| {
+            (task_ids.contains(&text(row, "task_id").to_string())
+                && text(row, "agent_profile") == profile
+                && row.get("model").and_then(Value::as_str) == Some(model)
+                && matches!(
+                    text(row, "outcome"),
+                    "awaiting_review" | "published" | "completed"
+                ))
+            .then(|| uuid_of(row, "id"))
+            .flatten()
+        }))
     }
-    fn quota_resume_used(&mut self, workflow_id: Uuid, episode: &str) -> Result<i64, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::quota_resume_used not yet live")
+    fn quota_resume_used(
+        &mut self,
+        workflow_id: Uuid,
+        episode: &str,
+    ) -> Result<i64, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .actions
+            .values()
+            .filter(|row| {
+                text(row, "workflow_id") == workflow_id.to_string()
+                    && text(row, "status") == "completed"
+                    && text(row, "source_key").contains(episode)
+            })
+            .count() as i64)
     }
     fn workflow_review_open(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
         Ok(self.db.borrow().workflow_reviews.values().any(|r|
@@ -552,8 +774,17 @@ impl WorkflowTx for SagaTx {
             && matches!(r["status"].as_str(), Some("pending") | Some("reviewing"))))
     
     }
-    fn plan_resume_exists(&mut self, project: &str, root_task_id: Uuid, plan_id: Uuid,) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::plan_resume_exists not yet live")
+    fn plan_resume_exists(
+        &mut self,
+        _project: &str,
+        root_task_id: Uuid,
+        plan_id: Uuid,
+    ) -> Result<bool, WorkError> {
+        let db = self.db.borrow();
+        Ok(db.plan_decisions.values().any(|row| {
+            text(row, "root_task_id") == root_task_id.to_string()
+                && text(row, "plan_id") == plan_id.to_string()
+        }))
     }
     fn readiness_for_worker(&mut self, worker_id: &str, incarnation: Uuid, policy_digest: &str, activated_at: &str,) -> Result<Vec<Value>, WorkError> {
         unimplemented!("saga harness: WorkflowTx::readiness_for_worker not yet live")
@@ -581,8 +812,22 @@ impl WorkflowTx for SagaTx {
     fn handoff_busy(&mut self, workflow_id: Uuid, task_id: Uuid) -> Result<bool, WorkError> {
         unimplemented!("saga harness: WorkflowTx::handoff_busy not yet live")
     }
-    fn latest_receipt(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::latest_receipt not yet live")
+    fn latest_receipt(
+        &mut self,
+        _project: &str,
+        task_id: Uuid,
+        attempt_id: Uuid,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .receipts
+            .values()
+            .filter(|row| {
+                text(row, "task_id") == task_id.to_string()
+                    && text(row, "attempt_id") == attempt_id.to_string()
+            })
+            .max_by_key(|row| number(row, "task_revision").unwrap_or(0))
+            .cloned())
     }
     fn correction_receipt(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, task_revision: i64, receipt_id: Option<Uuid>,) -> Result<Option<Value>, WorkError> {
         unimplemented!("saga harness: WorkflowTx::correction_receipt not yet live")
@@ -743,6 +988,8 @@ impl WorkflowTx for SagaTx {
     fn postfix_event_state(&mut self, project: &str, workflow_id: Uuid, event_id: Uuid,) -> Result<Option<Value>, WorkError> {
         unimplemented!("saga harness: WorkflowTx::postfix_event_state not yet live")
     }
+
+
 }
 
 /// The factory the WorkflowStoreFactory consumes: runs each
