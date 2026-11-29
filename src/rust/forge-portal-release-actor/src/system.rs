@@ -1,12 +1,17 @@
 //! The system port (systemctl/psql/git/probes) and the portal
 //! health probe (SystemPort + PortalProbe in portal_release_actor.py).
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use forge_core::io_client::IoClient;
+use forge_process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
 use serde_json::{json, Map, Value};
 
 use crate::config::{
@@ -48,63 +53,72 @@ pub trait SystemPort: Send {
 
 pub struct SubprocessSystem;
 
+/// Build the universal `forge-process` request for one portal-release-actor system call.
+pub fn call_request(
+    argv: &[String],
+    timeout_seconds: f64,
+    data: Option<&[u8]>,
+) -> Result<ProcessRequest, String> {
+    if !timeout_seconds.is_finite() || timeout_seconds <= 0.0 {
+        return Err(format!("Invalid timeout_seconds: {timeout_seconds}"));
+    }
+    Ok(ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: Some(PathBuf::from("/")),
+        env: EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: BTreeMap::from([
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("LANG".to_string(), "C.UTF-8".to_string()),
+            ]),
+        },
+        stdin: match data {
+            Some(bytes) => StdinPolicy::Bytes(bytes.to_vec()),
+            None => StdinPolicy::Null,
+        },
+        stdio: StdioPolicy::Capture {
+            max_stdout: None,
+            max_stderr: None,
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs_f64(timeout_seconds)),
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
+    })
+}
+
+/// Run a portal-release-actor system command through any universal `forge-process` `IoClient`.
+pub fn run_command_with<C>(
+    client: &C,
+    argv: &[String],
+    timeout_seconds: f64,
+    data: Option<&[u8]>,
+) -> Result<Vec<u8>, String>
+where
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    let req = call_request(argv, timeout_seconds, data)?;
+    let response = client.execute(req).map_err(|err| match err {
+        ProcessError::TimedOut { .. } => "Command timed out".to_string(),
+        other => format!("Command failed: {other}"),
+    })?;
+    if response.status.success() {
+        Ok(response.stdout)
+    } else {
+        Err(format!(
+            "Command {} exited with {}",
+            argv.join(" "),
+            response.status
+        ))
+    }
+}
+
 fn run_command(
     argv: &[String],
     timeout_seconds: f64,
     data: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
-    let mut command = Command::new(&argv[0]);
-    command
-        .args(&argv[1..])
-        .current_dir("/")
-        .env_clear()
-        .envs([("PATH", "/usr/bin:/bin"), ("LANG", "C.UTF-8")])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    match data {
-        Some(_) => {
-            command.stdin(Stdio::piped());
-        }
-        None => {
-            command.stdin(Stdio::null());
-        }
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("Command failed: {error}"))?;
-    if let Some(data) = data {
-        let mut stdin = child.stdin.take();
-        let data = data.to_vec();
-        std::thread::spawn(move || {
-            if let Some(mut stdin) = stdin.take() {
-                let _ = stdin.write_all(&data);
-            }
-        });
-    }
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout_seconds);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = Vec::new();
-                if let Some(mut pipe) = child.stdout.take() {
-                    let _ = pipe.read_to_end(&mut stdout);
-                }
-                if status.success() {
-                    return Ok(stdout);
-                }
-                return Err(format!("Command {} exited with {status}", argv.join(" ")));
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("Command timed out".to_string());
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(format!("Command failed: {error}")),
-        }
-    }
+    run_command_with(&SystemProcessClient::default(), argv, timeout_seconds, data)
 }
 
 fn strings(values: &[&str]) -> Vec<String> {
@@ -763,3 +777,33 @@ impl Probe for PortalProbe {
 // actor's live-health path).
 #[allow(dead_code)]
 const _ENTRY_PORT_ANCHOR: u32 = ENTRY_PORT;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forge_process::boot::memory::MemoryProcessClient;
+
+    #[test]
+    fn run_command_with_pins_root_cwd_cleared_env_and_timeout() {
+        let double = MemoryProcessClient::new();
+        double.push_exit(0, b"active\n", b"");
+        double.push_timeout(Duration::from_secs(30), true);
+
+        let argv = strings(&["/usr/bin/systemctl", "show", UNIT]);
+        let out = run_command_with(&double, &argv, 30.0, Some(b"SELECT 1;")).unwrap();
+        assert_eq!(out, b"active\n");
+
+        let err = run_command_with(&double, &argv, 30.0, None).unwrap_err();
+        assert_eq!(err, "Command timed out");
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].cwd, Some(PathBuf::from("/")));
+        assert_eq!(recorded[0].stdin, StdinPolicy::Bytes(b"SELECT 1;".to_vec()));
+        assert_eq!(
+            recorded[0].timeout,
+            TimeoutPolicy::Bounded(Duration::from_secs(30))
+        );
+        assert!(matches!(recorded[0].env, EnvPolicy::Cleared { .. }));
+    }
+}

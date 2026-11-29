@@ -1,17 +1,76 @@
-//! Streaming headless browser QA driver `IoClient` adapter with bounded deadline
-//! and graceful `SIGTERM` -> grace -> `SIGKILL` teardown.
+//! Headless browser QA driver `IoClient` adapter delegating bounded timeout
+//! and graceful `SIGTERM` -> grace -> `SIGKILL` process-group teardown to
+//! `forge-process` as `TeardownPolicy` data (no spawned `kill` binary).
 
 use crate::error::RepoToolError;
 use crate::ports::{QaDriverOutcome, QaDriverRequest};
 use forge_core::io_client::IoClient;
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use forge_process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
+use std::time::Duration;
 
-const GRACE_SECS: u64 = 60;
-const KILL_WAIT_SECS: u64 = 10;
+pub const GRACE_SECS: u64 = 60;
+pub const KILL_WAIT_SECS: u64 = 10;
 
-/// Production browser QA driver adapter implementing `IoClient`.
+/// Translate a `QaDriverRequest` into a universal `forge_process::ProcessRequest`
+/// with explicit `TeardownPolicy::ProcessGroup` data.
+pub fn to_universal_request(request: &QaDriverRequest) -> ProcessRequest {
+    let env = if request.env_overrides.is_empty() {
+        EnvPolicy::Inherit
+    } else {
+        EnvPolicy::InheritWith(request.env_overrides.clone())
+    };
+    ProcessRequest {
+        argv: vec![
+            "node".to_string(),
+            request.script.to_string_lossy().into_owned(),
+            request.assets.to_string_lossy().into_owned(),
+            request.agent.to_string_lossy().into_owned(),
+            request.fixture.to_string_lossy().into_owned(),
+            request.browser_output.to_string_lossy().into_owned(),
+        ],
+        cwd: None,
+        env,
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Inherit,
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(request.timeout_secs.max(1))),
+        teardown: TeardownPolicy::ProcessGroup {
+            grace: Duration::from_secs(GRACE_SECS),
+            kill_wait: Duration::from_secs(KILL_WAIT_SECS),
+        },
+        credentials: None,
+    }
+}
+
+/// Execute a `QaDriverRequest` through any universal `forge-process` `IoClient`.
+pub fn execute_with<C>(
+    client: &C,
+    request: QaDriverRequest,
+) -> Result<QaDriverOutcome, RepoToolError>
+where
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    match client.execute(to_universal_request(&request)) {
+        Ok(resp) => Ok(if resp.status.success() {
+            QaDriverOutcome::Passed
+        } else {
+            QaDriverOutcome::DriverFailed
+        }),
+        Err(ProcessError::TimedOut {
+            cleanup_confirmed: true,
+            ..
+        }) => Ok(QaDriverOutcome::DriverDeadline),
+        Err(ProcessError::TimedOut {
+            cleanup_confirmed: false,
+            ..
+        }) => Ok(QaDriverOutcome::DriverKilledCleanupUnconfirmed),
+        Err(err) => Err(RepoToolError::Process(format!("browser driver: {err}"))),
+    }
+}
+
+/// Production browser QA driver adapter implementing `IoClient` over `forge-process`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemQaDriver;
 
@@ -21,83 +80,79 @@ impl IoClient for SystemQaDriver {
     type Error = RepoToolError;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        let mut cmd = Command::new("node");
-        cmd.arg(&request.script)
-            .arg(&request.assets)
-            .arg(&request.agent)
-            .arg(&request.fixture)
-            .arg(&request.browser_output)
-            .stdin(Stdio::null());
-        for (k, v) in &request.env_overrides {
-            cmd.env(k, v);
-        }
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| RepoToolError::Process(format!("spawn node browser driver: {e}")))?;
-
-        let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    return Ok(if status.success() {
-                        QaDriverOutcome::Passed
-                    } else {
-                        QaDriverOutcome::DriverFailed
-                    });
-                }
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let clean = stop_driver_child(&mut child);
-                        return Ok(if clean {
-                            QaDriverOutcome::DriverDeadline
-                        } else {
-                            QaDriverOutcome::DriverKilledCleanupUnconfirmed
-                        });
-                    }
-                    thread::sleep(Duration::from_millis(100));
-                }
-                Err(e) => {
-                    let _ = stop_driver_child(&mut child);
-                    return Err(RepoToolError::Process(format!("wait browser driver: {e}")));
-                }
-            }
-        }
+        execute_with(&SystemProcessClient::default(), request)
     }
 }
 
-fn stop_driver_child(child: &mut Child) -> bool {
-    if matches!(child.try_wait(), Ok(Some(_))) {
-        return true;
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forge_process::boot::memory::MemoryProcessClient;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
-    // Ask the child gracefully first so its own cleanup handler can stop detached fixtures.
-    #[cfg(unix)]
-    {
-        let pid = child.id().to_string();
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &pid])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-
-    let grace_deadline = Instant::now() + Duration::from_secs(GRACE_SECS);
-    while Instant::now() < grace_deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return true;
+    fn sample_qa_request() -> QaDriverRequest {
+        QaDriverRequest {
+            script: PathBuf::from("/repo/journey.mjs"),
+            assets: PathBuf::from("/repo/assets"),
+            agent: PathBuf::from("/repo/agent"),
+            fixture: PathBuf::from("/repo/fixture"),
+            browser_output: PathBuf::from("/tmp/qa"),
+            env_overrides: BTreeMap::from([("HEADLESS".into(), "1".into())]),
+            timeout_secs: 120,
         }
-        thread::sleep(Duration::from_millis(100));
     }
 
-    let _ = child.kill();
-    let kill_deadline = Instant::now() + Duration::from_secs(KILL_WAIT_SECS);
-    while Instant::now() < kill_deadline {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(50));
+    #[test]
+    fn encodes_process_group_teardown_data_and_maps_all_outcomes() {
+        let double = MemoryProcessClient::new();
+        double.push_exit(0, b"", b"");
+        double.push_exit(1, b"", b"");
+        double.push_timeout(Duration::from_secs(120), true);
+        double.push_timeout(Duration::from_secs(120), false);
+
+        assert_eq!(
+            execute_with(&double, sample_qa_request()).unwrap(),
+            QaDriverOutcome::Passed
+        );
+        assert_eq!(
+            execute_with(&double, sample_qa_request()).unwrap(),
+            QaDriverOutcome::DriverFailed
+        );
+        assert_eq!(
+            execute_with(&double, sample_qa_request()).unwrap(),
+            QaDriverOutcome::DriverDeadline
+        );
+        assert_eq!(
+            execute_with(&double, sample_qa_request()).unwrap(),
+            QaDriverOutcome::DriverKilledCleanupUnconfirmed
+        );
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 4);
+        assert_eq!(
+            recorded[0].argv,
+            vec![
+                "node",
+                "/repo/journey.mjs",
+                "/repo/assets",
+                "/repo/agent",
+                "/repo/fixture",
+                "/tmp/qa",
+            ]
+        );
+        assert_eq!(recorded[0].stdin, StdinPolicy::Null);
+        assert_eq!(recorded[0].stdio, StdioPolicy::Inherit);
+        assert_eq!(
+            recorded[0].timeout,
+            TimeoutPolicy::Bounded(Duration::from_secs(120))
+        );
+        assert_eq!(
+            recorded[0].teardown,
+            TeardownPolicy::ProcessGroup {
+                grace: Duration::from_secs(GRACE_SECS),
+                kill_wait: Duration::from_secs(KILL_WAIT_SECS),
+            }
+        );
     }
-    false
 }

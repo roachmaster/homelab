@@ -3,12 +3,17 @@
 //! writing/reading are hand-rolled (no tar/zip crates in the tree);
 //! the writer only stores, so the reader handles stored entries.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use forge_core::io_client::IoClient;
+use forge_process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
 use sha2::{Digest, Sha256};
 
 pub const MAX_ARTIFACT: usize = 16 * 1024 * 1024;
@@ -98,73 +103,76 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     out
 }
 
-fn read_archive(repository: &Path, revision: &str, directory: &str) -> Result<Vec<u8>, String> {
-    let mut child = Command::new("/usr/bin/git")
-        .args([
-            "--no-optional-locks",
-            "-C",
-            &repository.to_string_lossy(),
-            "archive",
-            "--format=tar",
-            revision,
-            "--",
-            directory,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .env_clear()
-        .env("PATH", "/usr/bin")
-        .env("LANG", "C")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let mut stdout = child.stdout.take().ok_or("git stdout")?;
-    let (sender, receiver) = std::sync::mpsc::channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        let mut collected = Vec::new();
-        let mut buffer = [0u8; 65536];
-        loop {
-            match stdout.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => {
-                    collected.extend_from_slice(&buffer[..count]);
-                    if collected.len() > MAX_ARCHIVE {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        let _ = sender.send(collected);
-    });
-    let deadline = Instant::now() + Duration::from_secs(BUILD_SECONDS);
-    let output = loop {
-        match receiver.recv_timeout(Duration::from_millis(50)) {
-            Ok(data) => break data,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("git archive timed out".to_string());
-                }
-            }
-            Err(_) => return Err("git archive failed".to_string()),
-        }
-    };
-    match child.wait() {
-        Ok(status) if status.success() => {}
-        _ => {
-            let _ = child.kill();
-            return Err("git archive failed".to_string());
-        }
+/// Build the universal `forge-process` request for reading a bounded `git archive`
+/// tar stream from an approved pinned revision.
+pub fn archive_request(repository: &Path, revision: &str, directory: &str) -> ProcessRequest {
+    ProcessRequest {
+        argv: vec![
+            "/usr/bin/git".to_string(),
+            "--no-optional-locks".to_string(),
+            "-C".to_string(),
+            repository.to_string_lossy().into_owned(),
+            "archive".to_string(),
+            "--format=tar".to_string(),
+            revision.to_string(),
+            "--".to_string(),
+            directory.to_string(),
+        ],
+        cwd: None,
+        env: EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: BTreeMap::from([
+                ("PATH".to_string(), "/usr/bin".to_string()),
+                ("LANG".to_string(), "C".to_string()),
+                ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
+                ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
+                ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
+            ]),
+        },
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: Some(MAX_ARCHIVE),
+            max_stderr: None,
+            discard_stderr: true,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(BUILD_SECONDS)),
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
     }
-    if output.len() > MAX_ARCHIVE {
+}
+
+/// Read a bounded `git archive` through any universal `forge-process` `IoClient`.
+pub fn read_archive_with<C>(
+    client: &C,
+    repository: &Path,
+    revision: &str,
+    directory: &str,
+) -> Result<Vec<u8>, String>
+where
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    let response = client
+        .execute(archive_request(repository, revision, directory))
+        .map_err(|err| match err {
+            ProcessError::TimedOut { .. } => "git archive timed out".to_string(),
+            other => other.to_string(),
+        })?;
+    if !response.status.success() {
+        return Err("git archive failed".to_string());
+    }
+    if response.stdout_truncated || response.stdout.len() > MAX_ARCHIVE {
         return Err("git archive exceeds limit".to_string());
     }
-    Ok(output)
+    Ok(response.stdout)
+}
+
+fn read_archive(repository: &Path, revision: &str, directory: &str) -> Result<Vec<u8>, String> {
+    read_archive_with(
+        &SystemProcessClient::default(),
+        repository,
+        revision,
+        directory,
+    )
 }
 
 struct TarEntry {
@@ -602,5 +610,75 @@ mod tests {
             Some(1_000)
         ));
         assert!(!valid_signature(secret, &digest, "bad", Some(1_000)));
+    }
+
+    #[test]
+    fn read_archive_with_pins_git_hygiene_cap_and_timeout() {
+        let double = forge_process::boot::memory::MemoryProcessClient::new();
+        double.push_exit(0, b"tar-bytes", b"");
+        double.push_truncated(
+            forge_process::ExitStatus::Exited(0),
+            vec![0u8; 16],
+            Vec::new(),
+            true,
+            false,
+        );
+        double.push_timeout(Duration::from_secs(BUILD_SECONDS), true);
+        double.push_exit(128, b"", b"");
+
+        let ok = read_archive_with(&double, Path::new("/repo"), "abc123", "dist").unwrap();
+        assert_eq!(ok, b"tar-bytes");
+
+        let trunc = read_archive_with(&double, Path::new("/repo"), "abc123", "dist").unwrap_err();
+        assert_eq!(trunc, "git archive exceeds limit");
+
+        let timeout = read_archive_with(&double, Path::new("/repo"), "abc123", "dist").unwrap_err();
+        assert_eq!(timeout, "git archive timed out");
+
+        let fail = read_archive_with(&double, Path::new("/repo"), "abc123", "dist").unwrap_err();
+        assert_eq!(fail, "git archive failed");
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 4);
+        assert_eq!(
+            recorded[0].argv,
+            vec![
+                "/usr/bin/git",
+                "--no-optional-locks",
+                "-C",
+                "/repo",
+                "archive",
+                "--format=tar",
+                "abc123",
+                "--",
+                "dist",
+            ]
+        );
+        assert_eq!(
+            recorded[0].stdio,
+            StdioPolicy::Capture {
+                max_stdout: Some(MAX_ARCHIVE),
+                max_stderr: None,
+                discard_stderr: true,
+            }
+        );
+        assert_eq!(
+            recorded[0].timeout,
+            TimeoutPolicy::Bounded(Duration::from_secs(BUILD_SECONDS))
+        );
+        match &recorded[0].env {
+            EnvPolicy::Cleared { retain, set } => {
+                assert!(retain.is_empty());
+                assert_eq!(
+                    set.get("GIT_TERMINAL_PROMPT").map(String::as_str),
+                    Some("0")
+                );
+                assert_eq!(
+                    set.get("GIT_CONFIG_GLOBAL").map(String::as_str),
+                    Some("/dev/null")
+                );
+            }
+            other => panic!("expected cleared env, got {other:?}"),
+        }
     }
 }

@@ -10,6 +10,7 @@ test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
+forge-process.workspace = true
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 serde = { version = "1", features = ["derive"] }
@@ -17,6 +18,9 @@ serde_json = "1"
 serde_yaml_ng = "=0.10.0"
 sha2 = "0.10"
 syn = { version = "2", features = ["full", "visit"] }
+
+[dev-dependencies]
+forge-process = { path = "../forge-process", features = ["test-doubles"] }
 
 [lints]
 workspace = true

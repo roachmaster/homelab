@@ -11,10 +11,12 @@ use crate::error::WorkerError;
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use std::io::{Read, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use forge_process::{
+    EnvPolicy as UniversalEnvPolicy, ProcessError, ProcessRequest as UniversalProcessRequest,
+    ProcessResponse, StdinPolicy, StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 pub const PROCESS_EXEC_GROUP: &str = "forge.work_worker.process_exec";
 pub const PROCESS_EXEC_BINDING: &str = "forge.work_worker.process_exec.client";
@@ -84,8 +86,68 @@ pub struct ProcessOutput {
     pub stderr: Vec<u8>,
 }
 
-/// Concrete `IoClient` that spawns a bounded subprocess with optional stdin,
-/// piped stdout/stderr, and a hard wall-clock kill deadline.
+/// Translate a worker `ProcessRequest` into a universal `forge_process::ProcessRequest`.
+pub fn to_universal_request(request: ProcessRequest) -> UniversalProcessRequest {
+    let env = match request.env {
+        EnvPolicy::Inherit => UniversalEnvPolicy::Inherit,
+        EnvPolicy::Cleared { retain, set } => UniversalEnvPolicy::Cleared {
+            retain,
+            set: set.into_iter().collect::<BTreeMap<_, _>>(),
+        },
+    };
+    let stdin = match request.stdin {
+        Some(bytes) => StdinPolicy::Bytes(bytes),
+        None => StdinPolicy::Null,
+    };
+    UniversalProcessRequest {
+        argv: request.argv,
+        cwd: None,
+        env,
+        stdin,
+        stdio: StdioPolicy::Capture {
+            max_stdout: None,
+            max_stderr: None,
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(request.timeout_seconds.max(1))),
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
+    }
+}
+
+/// Execute a worker `ProcessRequest` through any universal `forge-process` `IoClient`.
+pub fn execute_with<C>(client: &C, request: ProcessRequest) -> Result<ProcessOutput, WorkerError>
+where
+    C: IoClient<
+        Request = UniversalProcessRequest,
+        Response = ProcessResponse,
+        Error = ProcessError,
+    >,
+{
+    if request.argv.first().is_none_or(|arg| arg.trim().is_empty()) {
+        return Err(WorkerError::Protocol(
+            "command argv must not be empty".to_string(),
+        ));
+    }
+    let response = client
+        .execute(to_universal_request(request))
+        .map_err(|err| match err {
+            ProcessError::TimedOut { .. } => {
+                WorkerError::Protocol("command exceeded its time bound".to_string())
+            }
+            ProcessError::SpawnFailed { message, .. } => {
+                WorkerError::Protocol(format!("command spawn failed: {message}"))
+            }
+            other => WorkerError::Protocol(other.to_string()),
+        })?;
+    Ok(ProcessOutput {
+        exit_code: response.status.code().unwrap_or(-1),
+        stdout: response.stdout,
+        stderr: response.stderr,
+    })
+}
+
+/// Concrete `IoClient` that executes bounded subprocesses through `forge-process`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemProcessExec;
 
@@ -95,95 +157,7 @@ impl IoClient for SystemProcessExec {
     type Error = WorkerError;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        let program = request
-            .argv
-            .first()
-            .filter(|arg| !arg.is_empty())
-            .ok_or_else(|| WorkerError::Protocol("command argv must not be empty".to_string()))?;
-
-        let mut builder = Command::new(program);
-        builder
-            .args(&request.argv[1..])
-            .stdin(if request.stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        match &request.env {
-            EnvPolicy::Inherit => {}
-            EnvPolicy::Cleared { retain, set } => {
-                builder.env_clear();
-                for (key, value) in std::env::vars() {
-                    if retain.iter().any(|allowed| allowed == &key) {
-                        builder.env(key, value);
-                    }
-                }
-                for (key, value) in set {
-                    builder.env(key, value);
-                }
-            }
-        }
-
-        let mut child = builder
-            .spawn()
-            .map_err(|error| WorkerError::Protocol(format!("command spawn failed: {error}")))?;
-
-        if let Some(input) = request.stdin {
-            let mut stdin_pipe = child.stdin.take().expect("stdin piped");
-            std::thread::spawn(move || {
-                let _ = stdin_pipe.write_all(&input);
-                let _ = stdin_pipe.flush();
-            });
-        }
-
-        let mut stdout_pipe = child.stdout.take().expect("stdout piped");
-        let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
-        std::thread::spawn(move || {
-            let mut data = Vec::new();
-            let _ = stdout_pipe.read_to_end(&mut data);
-            let _ = out_tx.send(data);
-        });
-
-        let mut stderr_pipe = child.stderr.take().expect("stderr piped");
-        let (err_tx, err_rx) = mpsc::channel::<Vec<u8>>();
-        std::thread::spawn(move || {
-            let mut data = Vec::new();
-            let _ = stderr_pipe.read_to_end(&mut data);
-            let _ = err_tx.send(data);
-        });
-
-        let deadline = Instant::now() + Duration::from_secs(request.timeout_seconds.max(1));
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(WorkerError::Protocol(
-                            "command exceeded its time bound".to_string(),
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                Err(error) => {
-                    return Err(WorkerError::Protocol(format!(
-                        "command wait failed: {error}"
-                    )));
-                }
-            }
-        };
-
-        let stdout = out_rx.recv().unwrap_or_default();
-        let stderr = err_rx.recv().unwrap_or_default();
-        Ok(ProcessOutput {
-            exit_code: status.code().unwrap_or(-1),
-            stdout,
-            stderr,
-        })
+        execute_with(&SystemProcessClient::default(), request)
     }
 }
 
@@ -273,8 +247,13 @@ mod tests {
         assert_eq!(out.stdout, b"forge-stdin");
         assert!(out.stderr.is_empty());
 
+        let false_bin = if Path::new("/bin/false").exists() {
+            "/bin/false"
+        } else {
+            "/usr/bin/false"
+        };
         let failed = SystemProcessExec
-            .execute(ProcessRequest::inherited(vec!["/bin/false".into()], 5))
+            .execute(ProcessRequest::inherited(vec![false_bin.into()], 5))
             .unwrap();
         assert_ne!(failed.exit_code, 0);
     }
@@ -402,5 +381,45 @@ mod tests {
         assert_eq!(reqs[0].argv, argv);
         assert_eq!(reqs[0].timeout_seconds, 10);
         assert_eq!(reqs[0].env, EnvPolicy::Inherit);
+    }
+
+    #[test]
+    fn execute_with_translates_worker_request_to_universal_process_request() {
+        let double = forge_process::boot::memory::MemoryProcessClient::new();
+        double.push_exit(0, b"ok", b"warn");
+        double.push_timeout(Duration::from_secs(12), true);
+
+        let req = ProcessRequest::cleared(
+            vec!["/usr/bin/git".into(), "status".into()],
+            12,
+            &["PATH"],
+            &[("GIT_TERMINAL_PROMPT", "0")],
+        )
+        .with_stdin(b"payload".to_vec());
+        let out = execute_with(&double, req).unwrap();
+        assert_eq!(out.exit_code, 0);
+        assert_eq!(out.stdout, b"ok");
+        assert_eq!(out.stderr, b"warn");
+
+        let err = execute_with(
+            &double,
+            ProcessRequest::inherited(vec!["/bin/sleep".into(), "5".into()], 12),
+        )
+        .unwrap_err();
+        assert!(matches!(err, WorkerError::Protocol(msg) if msg.contains("time bound")));
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].argv, vec!["/usr/bin/git", "status"]);
+        assert_eq!(recorded[0].stdin, StdinPolicy::Bytes(b"payload".to_vec()));
+        assert_eq!(
+            recorded[0].timeout,
+            TimeoutPolicy::Bounded(Duration::from_secs(12))
+        );
+        assert_eq!(recorded[0].teardown, TeardownPolicy::KillChild);
+        assert!(matches!(
+            recorded[0].env,
+            UniversalEnvPolicy::Cleared { .. }
+        ));
     }
 }

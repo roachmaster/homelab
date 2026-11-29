@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use forge_core::io_client::IoClient;
+use forge_process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
 use serde_yaml_ng::Value as Yaml;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,19 +34,44 @@ fn error(message: impl Into<String>) -> ServiceError {
 
 pub type RunFn = Arc<dyn Fn(&[String]) -> Result<String, ServiceError> + Send + Sync>;
 
-pub fn subprocess_run(argv: &[String]) -> Result<String, ServiceError> {
-    let output = std::process::Command::new(&argv[0])
-        .args(&argv[1..])
-        .output()
-        .map_err(|io| error(io.to_string()))?;
-    if !output.status.success() {
+/// Build the universal `forge-process` request for a `forge-services` command.
+pub fn subprocess_request(argv: &[String]) -> ProcessRequest {
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: None,
+        env: EnvPolicy::Inherit,
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: None,
+            max_stderr: None,
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Unbounded,
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
+    }
+}
+
+/// Run a `forge-services` subprocess through any universal `forge-process` `IoClient`.
+pub fn subprocess_run_with<C>(client: &C, argv: &[String]) -> Result<String, ServiceError>
+where
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    let response = client
+        .execute(subprocess_request(argv))
+        .map_err(|err| error(err.to_string()))?;
+    if !response.status.success() {
         return Err(error(format!(
             "Command {} exited with {}",
             argv.join(" "),
-            output.status
+            response.status
         )));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&response.stdout).into_owned())
+}
+
+pub fn subprocess_run(argv: &[String]) -> Result<String, ServiceError> {
+    subprocess_run_with(&SystemProcessClient::allowing_unbounded(), argv)
 }
 
 pub const PROPERTIES: [&str; 4] = ["LoadState", "ActiveState", "UnitFileState", "FragmentPath"];
@@ -599,5 +629,26 @@ mod tests {
                 PathBuf::from("forge-runner.service.d/40-forge.conf")
             ]
         );
+    }
+
+    #[test]
+    fn subprocess_run_with_translates_request_and_checks_exit() {
+        let double = forge_process::boot::memory::MemoryProcessClient::allowing_unbounded();
+        double.push_exit(0, b"ActiveState=active\n", b"");
+        double.push_exit(3, b"", b"failed");
+
+        let argv = vec!["systemctl".into(), "show".into(), "forge.service".into()];
+        let out = subprocess_run_with(&double, &argv).unwrap();
+        assert_eq!(out, "ActiveState=active\n");
+
+        let err = subprocess_run_with(&double, &argv).unwrap_err();
+        assert!(err.0.contains("exited with"));
+
+        let recorded = double.recorded_requests();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].argv, argv);
+        assert_eq!(recorded[0].env, EnvPolicy::Inherit);
+        assert_eq!(recorded[0].stdin, StdinPolicy::Null);
+        assert_eq!(recorded[0].timeout, TimeoutPolicy::Unbounded);
     }
 }

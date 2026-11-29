@@ -49,7 +49,8 @@ pub use check_dependencies::{
 };
 pub use check_imports::{check_workspace_imports, ImportFinding};
 pub use check_process_exec::{
-    check_process_exec, production_slice, ProcessExecReport, ALLOWED_PROCESS_SITES,
+    check_process_exec, production_slice, ProcessExecReport, ProcessSiteEntry, LEGACY_DEBT,
+    STREAMING_EXCEPTIONS, UNIVERSAL_ADAPTERS,
 };
 pub use conflict_scan::{
     classify_conflicts, default_generated_rules, run_conflict_scan, ClassifiedConflict,
