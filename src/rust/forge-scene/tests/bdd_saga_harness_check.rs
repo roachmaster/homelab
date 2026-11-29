@@ -5,8 +5,9 @@
 //! schema alignment (`insert_control_receipt` -> `cancel_receipt_exists`), and
 //! `ResumeProviderModel` / `ResumeBinaryPin` state mutation.
 
-#[path = "saga_harness.rs"]
-mod saga_harness;
+#[path = "saga_worker_harness.rs"]
+mod saga_worker_harness;
+use saga_worker_harness::saga_harness;
 
 use forge_work::external_tx::ExternalTxFactory;
 use forge_work::work_actors::{Actor, ActorKind};
@@ -291,4 +292,184 @@ fn shared_db_is_send_sync_and_tracks_correlation_id() {
     let events = guard.task_events(task_id);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["correlation_id"], json!(corr_id.to_string()));
+}
+
+#[test]
+fn coding_worker_factory_advertises_and_polls_empty_queue() {
+    let root = saga_worker_harness::SafeTempDir::new("saga-check-empty").expect("temp root");
+    let db = shared_db();
+    let cfg = saga_worker_harness::saga_worker_config(
+        &root,
+        "worker-empty",
+        "forge-owner",
+        "homelab",
+        &[saga_worker_harness::ProfileSpec::codex_author()],
+    )
+    .expect("valid worker config");
+    let mut built = saga_worker_harness::build_coding_worker(
+        db.clone(),
+        &root,
+        cfg,
+        "homelab",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        saga_worker_harness::RunnerScript::new(),
+        saga_worker_harness::ManualClock::new(1_700_000_000.0),
+    )
+    .expect("CodingWorkerFactory::create succeeds");
+
+    built.worker.advertise().expect("advertise succeeds");
+    assert!(
+        !built.worker.run_once().expect("empty run_once succeeds"),
+        "empty queue must return false"
+    );
+    assert_eq!(built.workspaces.active_leases(), 0);
+    let guard = saga_harness::lock_db(&db);
+    assert_eq!(guard.readiness.len(), 1);
+    assert_eq!(guard.readiness[0]["worker_id"], json!("worker-empty"));
+}
+
+#[test]
+fn coding_worker_run_once_executes_and_releases_workspace() {
+    let root = saga_worker_harness::SafeTempDir::new("saga-check-run").expect("temp root");
+    let db = shared_db();
+    let base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let cfg = saga_worker_harness::saga_worker_config(
+        &root,
+        "worker-run",
+        "forge-owner",
+        "homelab",
+        &[saga_worker_harness::ProfileSpec::codex_author()],
+    )
+    .expect("valid worker config");
+    let recipe =
+        saga_worker_harness::pinned_recipe_for(&cfg, "codex-author", None, "plan").expect("recipe");
+
+    let task_id = Uuid::new_v4();
+    let corr_id = Uuid::new_v4();
+    {
+        let mut guard = saga_harness::lock_db(&db);
+        guard.main_head = Some(base.to_string());
+        guard.tasks.insert(
+            task_id.to_string(),
+            json!({
+                "id": task_id.to_string(),
+                "task_id": task_id.to_string(),
+                "correlation_id": corr_id.to_string(),
+                "project_alias": "homelab",
+                "base_revision": base,
+                "mode": "plan",
+                "agent_profile": "codex-author",
+                "pinned_recipe": recipe,
+                "prompt": "Plan the native saga harness",
+                "acceptance_criteria": "Tests pass",
+                "task_kind": "feature",
+                "status": "queued",
+                "revision": 1,
+            }),
+        );
+        saga_harness::record_event(
+            &mut guard,
+            "homelab",
+            task_id,
+            "queued",
+            json!({"correlation_id": corr_id.to_string(), "revision": 1}),
+            &Actor::new(ActorKind::Operator, "forge-owner"),
+            None,
+            None,
+            true,
+        );
+    }
+
+    let script = saga_worker_harness::RunnerScript::new();
+    script.push_succeed("# Plan\nReady to implement.", "Plan completed cleanly.");
+
+    let mut built = saga_worker_harness::build_coding_worker(
+        db.clone(),
+        &root,
+        cfg,
+        "homelab",
+        base,
+        script,
+        saga_worker_harness::ManualClock::new(1_700_000_000.0),
+    )
+    .expect("CodingWorkerFactory::create succeeds");
+
+    assert!(
+        built.worker.run_once().expect("run_once executes"),
+        "queued task must be claimed and processed"
+    );
+    assert_eq!(
+        built.workspaces.active_leases(),
+        0,
+        "workspace lease must be released with zero leaks"
+    );
+    assert_eq!(built.workspaces.acquire_count(), 1);
+    assert_eq!(built.workspaces.release_count(), 1);
+
+    let guard = saga_harness::lock_db(&db);
+    assert_eq!(
+        guard.event_kinds(task_id),
+        vec!["queued", "started", "checkpoint", "awaiting_review"]
+    );
+    let events = guard.task_events(task_id);
+    for ev in &events {
+        assert_eq!(
+            ev["correlation_id"],
+            json!(corr_id.to_string()),
+            "every event must carry the task correlation_id"
+        );
+    }
+    let task = &guard.tasks[&task_id.to_string()];
+    assert_eq!(task["status"], json!("awaiting_review"));
+    assert_eq!(guard.receipts.len(), 1);
+    let receipt = guard.receipts.values().next().unwrap();
+    assert_eq!(receipt["task_revision"], task["revision"]);
+}
+
+#[test]
+fn saga_worker_store_rejects_mismatched_attempt_token() {
+    use forge_work_worker::ports_store::WorkerStorePort;
+    let root = saga_worker_harness::SafeTempDir::new("saga-check-token").expect("temp root");
+    let db = shared_db();
+    let cfg = saga_worker_harness::saga_worker_config(
+        &root,
+        "worker-tok",
+        "forge-owner",
+        "homelab",
+        &[saga_worker_harness::ProfileSpec::codex_author()],
+    )
+    .expect("valid worker config");
+    let task_id = Uuid::new_v4();
+    let recipe =
+        saga_worker_harness::pinned_recipe_for(&cfg, "codex-author", None, "plan").expect("recipe");
+    saga_harness::lock_db(&db).tasks.insert(
+        task_id.to_string(),
+        json!({
+            "id": task_id.to_string(),
+            "task_id": task_id.to_string(),
+            "project_alias": "homelab",
+            "base_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "mode": "plan",
+            "agent_profile": "codex-author",
+            "pinned_recipe": recipe,
+            "prompt": "Check token",
+            "acceptance_criteria": "Rejected",
+            "status": "queued",
+            "revision": 1,
+        }),
+    );
+    let mut store = saga_worker_harness::SagaWorkerStore::new(db, cfg);
+    let mut lease = store
+        .claim(
+            "worker-tok",
+            &Uuid::new_v4().to_string(),
+            &["codex-author".to_string()],
+        )
+        .expect("claim runs")
+        .expect("lease claimed");
+    lease.attempt_token = Uuid::new_v4().to_string();
+    assert!(
+        store.checkpoint(&lease, "forged").is_err(),
+        "forged attempt_token must be rejected"
+    );
 }

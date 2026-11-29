@@ -215,6 +215,7 @@ fn apply_resume_transition(
         "model": recipe.model,
         "resource_profile": recipe.resource_profile,
         "mode": recipe.mode,
+        "generation_token_limit": Value::Null,
         "policy_digest": recipe.policy_digest,
     });
     if let Some(row) = db.tasks.get_mut(&task_key) {
@@ -320,6 +321,22 @@ pub fn submit_task(db: &mut SagaDb, request: &SubmitRequest) -> Result<ControlOu
                 }),
             );
         }
+        let pinned_recipe = request
+            .workflow_snapshot
+            .as_ref()
+            .and_then(|snap| snap.get("recipes"))
+            .and_then(Value::as_object)
+            .and_then(|recipes| {
+                recipes.values().find_map(|entry| {
+                    if entry.get("digest").and_then(Value::as_str)
+                        == Some(request.recipe_digest.as_str())
+                    {
+                        entry.get("recipe").cloned()
+                    } else {
+                        None
+                    }
+                })
+            });
         db.tasks.insert(
             task_id.to_string(),
             json!({
@@ -332,6 +349,11 @@ pub fn submit_task(db: &mut SagaDb, request: &SubmitRequest) -> Result<ControlOu
                 "mode": request.mode,
                 "agent_profile": request.agent_profile,
                 "recipe_digest": request.recipe_digest,
+                "pinned_recipe": pinned_recipe,
+                "prompt": request.prompt,
+                "acceptance_criteria": request.acceptance_criteria,
+                "task_kind": request.task_kind,
+                "defect": request.defect,
                 "status": "queued",
                 "revision": 1,
                 "created_at": created_at,
