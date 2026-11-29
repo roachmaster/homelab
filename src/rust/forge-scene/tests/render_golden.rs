@@ -129,6 +129,8 @@ fn feature_files_parse_into_the_feature_schema() {
         include_str!("../features/forge_core_providers.feature"),
         include_str!("../features/forge_jobs.feature"),
         include_str!("../features/forge_template_renderers.feature"),
+        include_str!("../features/saga_revise_resume_deadend.feature"),
+        include_str!("../features/saga_release_cascade.feature"),
     ] {
         let feature = parse(source).unwrap();
         forge_scene::json_schema::validate(&schema, &feature.to_json()).unwrap();
