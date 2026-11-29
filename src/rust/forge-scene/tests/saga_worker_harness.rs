@@ -143,7 +143,7 @@ impl ProfileSpec {
             model: primary_model.to_string(),
             modes: vec!["plan".into(), "implement".into()],
             backup_models: vec![backup_model.to_string()],
-            branch: Some("feature/agy".to_string()),
+            branch: None,
         }
     }
 
@@ -254,7 +254,7 @@ pub fn stopped_proof(lease: &Lease) -> StopProof {
         unit_name: lease.unit_name.clone(),
         scope_stopped: true,
         source: "systemd".to_string(),
-        checked_at: "2026-11-27T02:00:00.000000Z".to_string(),
+        checked_at: "2026-11-27T23:59:00.000000Z".to_string(),
     }
 }
 
@@ -264,7 +264,7 @@ pub fn unstopped_proof(lease: &Lease) -> StopProof {
         unit_name: lease.unit_name.clone(),
         scope_stopped: false,
         source: "systemd".to_string(),
-        checked_at: "2026-11-27T02:00:00.000000Z".to_string(),
+        checked_at: "2026-11-27T23:59:00.000000Z".to_string(),
     }
 }
 
@@ -1019,11 +1019,17 @@ impl WorkerStorePort for SagaWorkerStore {
             };
             validate_lease(&lease)?;
 
+            let recipe_digest = task["recipe_digest"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| forge_work::execution_policy::sha256_canonical(&recipe));
             if let Some(row) = db.tasks.get_mut(&task_key) {
                 row["status"] = json!("running");
                 row["revision"] = json!(new_rev);
                 row["attempt_id"] = json!(attempt_id);
+                row["latest_attempt_id"] = json!(attempt_id);
                 row["pinned_recipe"] = recipe.clone();
+                row["recipe_digest"] = json!(recipe_digest);
                 row["updated_at"] = json!(now);
             }
             db.attempts.insert(
@@ -1041,11 +1047,16 @@ impl WorkerStorePort for SagaWorkerStore {
                     "unit_name": unit,
                     "agent_profile": agent_profile,
                     "recipe": recipe,
+                    "pinned_recipe": recipe,
+                    "recipe_digest": recipe_digest,
+                    "phase": "running",
+                    "reservation_active": true,
                     "status": "running",
                     "outcome": Value::Null,
                     "summary": Value::Null,
                     "started_at": now,
                     "finished_at": Value::Null,
+                    "published_at": Value::Null,
                     "lease_expired": false,
                     "deadline_exceeded": false,
                     "needs_reconcile": false,
@@ -1253,6 +1264,7 @@ impl WorkerStorePort for SagaWorkerStore {
                 task["status"] = json!(outcome);
                 task["revision"] = json!(new_rev);
                 task["attempt_id"] = json!(lease.attempt_id);
+                task["latest_attempt_id"] = json!(lease.attempt_id);
                 task["attempt_outcome"] = json!(outcome);
                 task["outcome_summary"] = json!(summary);
                 task["result_manifest"] = manifest_json.clone().unwrap_or(Value::Null);
@@ -1262,11 +1274,18 @@ impl WorkerStorePort for SagaWorkerStore {
                 }
             }
             if let Some(attempt) = db.attempts.get_mut(&lease.attempt_id) {
+                attempt["phase"] = json!(if stop_proof.scope_stopped {
+                    "stopped"
+                } else {
+                    "running"
+                });
+                attempt["reservation_active"] = json!(!stop_proof.scope_stopped);
                 attempt["status"] = json!(outcome);
                 attempt["outcome"] = json!(outcome);
                 attempt["summary"] = json!(summary);
                 attempt["outcome_summary"] = json!(summary);
                 attempt["finished_at"] = json!(now);
+                attempt["published_at"] = json!(now);
                 attempt["stop_proof"] = proof_json.clone();
                 attempt["usage"] = usage.clone().unwrap_or(Value::Null);
                 attempt["result_manifest"] = manifest_json.unwrap_or(Value::Null);
@@ -1641,6 +1660,8 @@ impl ReconcilerPort for SagaWorkerStore {
             }),
         );
         if let Some(attempt) = db.attempts.get_mut(&lease.attempt_id) {
+            attempt["phase"] = json!("stopped");
+            attempt["reservation_active"] = json!(false);
             attempt["reconciled"] = json!(true);
             attempt["needs_reconcile"] = json!(false);
             attempt["reconciliation_receipt_id"] = json!(receipt_id);

@@ -192,7 +192,7 @@ fn release_savepoint(savepoints: &mut Vec<(String, SagaDb)>, name: &str) -> Resu
 /// check expected_revision, update the task row (`status = "queued"`, `revision += 1`,
 /// `agent_profile`, `pinned_recipe`, `recipe_digest`, clear `cancelled_at`, set `updated_at`),
 /// append a `"resumed"` event via `record_event`, and store a `"resume"` control receipt.
-fn apply_resume_transition(
+pub fn apply_resume_transition(
     db: &mut SagaDb,
     request: &ResumeRequest,
     recipe: &PinnedRecipe,
