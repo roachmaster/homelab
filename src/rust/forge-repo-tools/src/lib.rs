@@ -6,6 +6,7 @@
 pub mod affected_build;
 pub mod assembly;
 pub mod ast_graph;
+pub mod boot;
 pub mod cargo_tools;
 pub mod check_core_layers;
 pub mod check_dependencies;
