@@ -13,6 +13,7 @@ use std::rc::Rc;
 use forge_work::retry_events::{RetryEvents, RetryScope};
 use forge_work::work_actors::Actor;
 use forge_work::work_error::WorkError;
+use forge_work::external_tx::{ExternalTx, ExternalTxFactory, LockMode};
 use forge_work::workflow_tx::{BusyCheck, WorkflowTx, WorkflowTxFactory};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -783,4 +784,220 @@ impl WorkflowTxFactory for SagaTxFactory {
     fn feedback_recovery_candidates(&self, summaries: &[String]) -> Result<Vec<Value>, WorkError> {
         unimplemented!("saga harness: WorkflowTxFactory::feedback_recovery_candidates not yet live")
     }
+}
+
+// -- The external-agent transaction over the same store -----
+// ExternalTx is the muse-db / external-workflow port
+// (external_workflow.rs + external_step.rs). Same discipline:
+// generic row ops live, the rest stubbed until a scenario
+// promotes them.
+
+pub struct ExternalSagaTx {
+    pub db: SharedDb,
+    scope: u64,
+}
+
+impl ExternalSagaTx {
+    pub fn new(db: SharedDb, scope: u64) -> Self {
+        ExternalSagaTx { db, scope }
+    }
+}
+
+impl RetryEvents for ExternalSagaTx {
+    fn observe_failure(&mut self, _scope: &RetryScope, _kind: &str, _key: &str, _summary: &str, _causes: &[String], _digest: &str, _proofs: &[String]) -> Result<Value, WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::observe_failure not yet live") }
+    fn reserve(&mut self, _event_id: Uuid, _action_key: &str) -> Result<Value, WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::reserve not yet live") }
+    fn resolve_verified(&mut self, _scope: &RetryScope, _kind: &str, _key: &str, _summary: &str, _digest: Option<&str>) -> Result<Value, WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::resolve_verified not yet live") }
+    fn resolve_open_scope(&mut self, _scope: &RetryScope) -> Result<i64, WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::resolve_open_scope not yet live") }
+    fn adopt_legacy(&mut self, _event_id: Uuid, _revision: i64, _summary: &str, _digest: &str) -> Result<Value, WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::adopt_legacy not yet live") }
+    fn bind_review(&mut self, _event_id: Uuid, _review_id: Uuid, _digest: &str) -> Result<(), WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::bind_review not yet live") }
+    fn get(&mut self, _event_id: Uuid) -> Result<Value, WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::get not yet live") }
+    fn project(&mut self, _scope: &RetryScope) -> Result<Option<Value>, WorkError> { unimplemented!("saga harness: ExternalTx RetryEvents::project not yet live") }
+}
+
+impl ExternalTx for ExternalSagaTx {
+    fn owner(&self) -> &str {
+        unimplemented!("saga harness: ExternalTx::owner not yet live")
+    }
+    fn savepoint(&mut self, name: &str) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::savepoint not yet live")
+    }
+    fn rollback_to_savepoint(&mut self, name: &str) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::rollback_to_savepoint not yet live")
+    }
+    fn release_savepoint(&mut self, name: &str) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::release_savepoint not yet live")
+    }
+    fn notify_jobs(&mut self) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::notify_jobs not yet live")
+    }
+    fn notify_delivery(&mut self) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::notify_delivery not yet live")
+    }
+    fn clock_now(&mut self) -> Result<i128, WorkError> {
+        unimplemented!("saga harness: ExternalTx::clock_now not yet live")
+    }
+    fn insert_event(&mut self, project: &str, task_id: Uuid, kind: &str, payload: Value, actor: &Actor, cause: Option<&str>, cause_detail: Option<&str>, first: bool,) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_event not yet live")
+    }
+    fn lock_task_row(&mut self, project: &str, task_id: Uuid) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::lock_task_row not yet live")
+    }
+    fn scope_enabled(&mut self, project: &str, profile: &str, active: bool,) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::scope_enabled not yet live")
+    }
+    fn enqueue(&mut self, project: &str, task_id: Uuid) -> Result<Uuid, WorkError> {
+        unimplemented!("saga harness: ExternalTx::enqueue not yet live")
+    }
+    fn catalogue(&mut self) -> Result<Value, WorkError> {
+        unimplemented!("saga harness: ExternalTx::catalogue not yet live")
+    }
+    fn reconcile_external(&mut self) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::reconcile_external not yet live")
+    }
+    fn artifact_by_task(&mut self, project: &str, task_id: Uuid,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::artifact_by_task not yet live")
+    }
+    fn enqueue_v2(&mut self, project: &str, task_id: Uuid) -> Result<Uuid, WorkError> {
+        unimplemented!("saga harness: ExternalTx::enqueue_v2 not yet live")
+    }
+    fn insert_context(&mut self, assignment_id: Uuid, content: &str, sha256: &str,) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_context not yet live")
+    }
+    fn workflow_for_task(&mut self, project: &str, task_id: Uuid,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::workflow_for_task not yet live")
+    }
+    fn workflow_author_for_task(&mut self, project: &str, task_id: Uuid,) -> Result<Option<String>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::workflow_author_for_task not yet live")
+    }
+    fn workflow_by_identity(&mut self, project: &str, workflow_id: Uuid, root_task_id: Uuid, for_update: bool,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::workflow_by_identity not yet live")
+    }
+    fn workflow_by_join(&mut self, project: &str, task_id: Uuid,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::workflow_by_join not yet live")
+    }
+    fn create_workflow(&mut self, row: &Value) -> Result<(Value, bool), WorkError> {
+        unimplemented!("saga harness: ExternalTx::create_workflow not yet live")
+    }
+    fn save_workflow(&mut self, w: &Value) -> Result<Option<i64>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::save_workflow not yet live")
+    }
+    fn update_workflow_state(&mut self, workflow_id: Uuid, state: &Value, revision: Option<i64>,) -> Result<u64, WorkError> {
+        unimplemented!("saga harness: ExternalTx::update_workflow_state not yet live")
+    }
+    fn insert_workflow_task(&mut self, project: &str, task_id: Uuid, workflow_id: Uuid, role: &str,) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_workflow_task not yet live")
+    }
+    fn related_task(&mut self, project: &str, workflow_id: Uuid, task_id: Uuid,) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::related_task not yet live")
+    }
+    fn leased_workflows(&mut self, projects: &[String]) -> Result<Vec<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::leased_workflows not yet live")
+    }
+    fn discover_tasks(&mut self, project: &str, author_profile: &str,) -> Result<Vec<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::discover_tasks not yet live")
+    }
+    fn task_row(&mut self, project: &str, task_id: Uuid, for_update: bool,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::task_row not yet live")
+    }
+    fn update_task_row(&mut self, project: &str, task_id: Uuid, set: &Value,) -> Result<u64, WorkError> {
+        unimplemented!("saga harness: ExternalTx::update_task_row not yet live")
+    }
+    fn insert_task_row(&mut self, row: &Value) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_task_row not yet live")
+    }
+    fn workflow_tasks_locked(&mut self, workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::workflow_tasks_locked not yet live")
+    }
+    fn task_attempt_active(&mut self, task_id: Uuid) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::task_attempt_active not yet live")
+    }
+    fn attempts_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::attempts_active not yet live")
+    }
+    fn actions_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::actions_active not yet live")
+    }
+    fn tasks_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::tasks_active not yet live")
+    }
+    fn any_active(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::any_active not yet live")
+    }
+    fn cancel_receipt_exists(&mut self, task_ids: &[Uuid]) -> Result<bool, WorkError> {
+        unimplemented!("saga harness: ExternalTx::cancel_receipt_exists not yet live")
+    }
+    fn control_receipt(&mut self, project: &str, task_id: Uuid, idempotency_key: &str,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::control_receipt not yet live")
+    }
+    fn insert_control_receipt(&mut self, project: &str, task_id: Uuid, action: &str, idempotency_key: &str, intent_digest: &str, base_revision: i64, result_revision: i64, receipt: &Value,) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_control_receipt not yet live")
+    }
+    fn insert_review_row(&mut self, row: &Value) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_review_row not yet live")
+    }
+    fn review_row(&mut self, review_id: Uuid, lock: LockMode) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::review_row not yet live")
+    }
+    fn update_review_row(&mut self, review_id: Uuid, set: &Value) -> Result<u64, WorkError> {
+        unimplemented!("saga harness: ExternalTx::update_review_row not yet live")
+    }
+    fn reviewing_reviewer_task(&mut self, workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::reviewing_reviewer_task not yet live")
+    }
+    fn action_by_key(&mut self, workflow_id: Uuid, kind: &str, source_key: &str,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::action_by_key not yet live")
+    }
+    fn expire_action(&mut self, action_id: Uuid) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::expire_action not yet live")
+    }
+    fn action_row(&mut self, workflow_id: Uuid, action_id: Uuid, for_share: bool,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::action_row not yet live")
+    }
+    fn insert_action_row(&mut self, row: &Value) -> Result<Value, WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_action_row not yet live")
+    }
+    fn verify_actions(&mut self, workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::verify_actions not yet live")
+    }
+    fn fail_open_actions(&mut self, workflow_id: Uuid, result: &Value) -> Result<u64, WorkError> {
+        unimplemented!("saga harness: ExternalTx::fail_open_actions not yet live")
+    }
+    fn native_attempt(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, revision: i64,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::native_attempt not yet live")
+    }
+    fn result_chunks(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid,) -> Result<Vec<String>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::result_chunks not yet live")
+    }
+    fn failed_attempt(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, revision: i64, outcome: &str, summary: &str,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::failed_attempt not yet live")
+    }
+    fn reconciliation_by(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, receipt_id: Uuid,) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::reconciliation_by not yet live")
+    }
+    fn attempt_unit_name(&mut self, attempt_id: Uuid) -> Result<Option<String>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::attempt_unit_name not yet live")
+    }
+    fn existing_override(&mut self, workflow_id: Uuid) -> Result<Option<Value>, WorkError> {
+        unimplemented!("saga harness: ExternalTx::existing_override not yet live")
+    }
+    fn insert_plan_override(&mut self, row: &Value) -> Result<(), WorkError> {
+        unimplemented!("saga harness: ExternalTx::insert_plan_override not yet live")
+    }
+}
+
+pub struct ExternalSagaTxFactory {
+    pub db: SharedDb,
+}
+
+impl ExternalTxFactory for ExternalSagaTxFactory {
+    fn run(
+        &self,
+        _read_only: bool,
+        body: &mut dyn FnMut(&mut dyn ExternalTx) -> Result<Value, WorkError>,
+    ) -> Result<Value, WorkError> {
+        let scope = self.db.borrow_mut().next_scope();
+        let mut tx = ExternalSagaTx::new(self.db.clone(), scope);
+        body(&mut tx)
+    }
+
 }

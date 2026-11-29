@@ -16,3 +16,14 @@ fn saga_factory_satisfies_the_tx_factory_port() {
         .expect("run over the in-memory store");
     assert_eq!(value["ok"], serde_json::json!(true));
 }
+
+#[test]
+fn saga_external_factory_satisfies_the_tx_factory_port() {
+    use forge_work::external_tx::ExternalTxFactory;
+    use saga_harness::ExternalSagaTxFactory;
+    let factory = ExternalSagaTxFactory { db: shared_db() };
+    let value = factory
+        .run(true, &mut |_tx| Ok(serde_json::json!({"ok": true})))
+        .expect("run over the in-memory store");
+    assert_eq!(value["ok"], serde_json::json!(true));
+}
