@@ -1,0 +1,214 @@
+//! Effect-free `forge-core` bootstrap registrar, typed configuration, and factory
+//! assembly for `forge-repo-tools`.
+
+use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
+use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
+use crate::check_imports::{check_workspace_imports, ImportFinding};
+use crate::check_process_exec::{check_process_exec, ProcessExecReport};
+use crate::error::RepoToolError;
+use crate::ports::{
+    RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse, SystemRepoFs,
+};
+use crate::process::SystemRepoProcess;
+use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
+use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
+use forge_core::bootstrap::{PreparedGroup, RegistrationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, Singleton, Transient};
+use std::path::{Path, PathBuf};
+
+pub const REPO_TOOLS_GROUP: &str = "forge.repo_tools.runtime";
+pub const REPO_TOOLS_BINDING: &str = "forge.repo_tools.runtime.factory";
+
+/// Typed configuration selecting the repository and Rust workspace roots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoToolsConfig {
+    pub repo_root: PathBuf,
+    pub rust_root: PathBuf,
+}
+
+impl RepoToolsConfig {
+    pub fn for_repo_root(repo_root: impl Into<PathBuf>) -> Self {
+        let repo_root = repo_root.into();
+        let rust_root = repo_root.join("src/rust");
+        Self {
+            repo_root,
+            rust_root,
+        }
+    }
+
+    pub fn for_rust_root(rust_root: impl Into<PathBuf>) -> Self {
+        let rust_root = rust_root.into();
+        let repo_root = rust_root
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| rust_root.clone());
+        Self {
+            repo_root,
+            rust_root,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), RepoToolError> {
+        if self.repo_root.as_os_str().is_empty() || self.rust_root.as_os_str().is_empty() {
+            return Err(RepoToolError::Config(
+                "repo_root and rust_root must be non-empty".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Service facade wiring pure repo-guard logic over injected filesystem and subprocess `IoClient` ports.
+#[derive(Clone, Debug)]
+pub struct RepoToolsService<F, P> {
+    repo_root: PathBuf,
+    rust_root: PathBuf,
+    fs: F,
+    proc: P,
+}
+
+impl<F, P> RepoToolsService<F, P>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    pub fn new(repo_root: PathBuf, rust_root: PathBuf, fs: F, proc: P) -> Self {
+        Self {
+            repo_root,
+            rust_root,
+            fs,
+            proc,
+        }
+    }
+
+    pub fn repo_root(&self) -> &Path {
+        &self.repo_root
+    }
+
+    pub fn rust_root(&self) -> &Path {
+        &self.rust_root
+    }
+
+    pub fn build_rust_ast(&self, root: Option<&Path>) -> Result<WorkspaceGraph, RepoToolError> {
+        build_workspace_graph(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn check_imports(&self, root: Option<&Path>) -> Result<Vec<ImportFinding>, RepoToolError> {
+        check_workspace_imports(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn check_core_layers(
+        &self,
+        root: Option<&Path>,
+    ) -> Result<Vec<CoreLayerFinding>, RepoToolError> {
+        check_core_layers(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn check_dependencies(
+        &self,
+        root: Option<&Path>,
+    ) -> Result<DependencyCheckReport, RepoToolError> {
+        check_dependencies(&self.proc, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn check_process_exec(
+        &self,
+        root: Option<&Path>,
+    ) -> Result<ProcessExecReport, RepoToolError> {
+        check_process_exec(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn run_fmt(&self, opts: &FmtOptions) -> Result<String, RepoToolError> {
+        run_rust_fmt(&self.fs, &self.proc, &self.repo_root, opts)
+    }
+
+    pub fn run_portal_style_check(&self) -> Result<PortalStyleReport, RepoToolError> {
+        run_portal_style_check(&self.fs, &self.proc, &self.repo_root)
+    }
+}
+
+/// `forge-core` `Factory` creating `RepoToolsService<F, P>` after registry freeze.
+#[derive(Clone, Debug)]
+pub struct RepoToolsFactory<F, P> {
+    config: RepoToolsConfig,
+    fs: F,
+    proc: P,
+}
+
+impl<F, P> RepoToolsFactory<F, P>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError> + Clone,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>
+        + Clone,
+{
+    pub fn new(config: RepoToolsConfig, fs: F, proc: P) -> Self {
+        Self { config, fs, proc }
+    }
+
+    pub fn into_singleton(self) -> Result<Singleton<RepoToolsService<F, P>>, RepoToolError> {
+        Ok(Singleton::new(self.create()?))
+    }
+
+    pub fn into_transient(self) -> Transient<Self> {
+        Transient::new(self)
+    }
+}
+
+impl<F, P> Factory<RepoToolsService<F, P>> for RepoToolsFactory<F, P>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError> + Clone,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>
+        + Clone,
+{
+    type Error = RepoToolError;
+
+    fn create(&self) -> Result<RepoToolsService<F, P>, Self::Error> {
+        Ok(RepoToolsService::new(
+            self.config.repo_root.clone(),
+            self.config.rust_root.clone(),
+            self.fs.clone(),
+            self.proc.clone(),
+        ))
+    }
+}
+
+/// Generic factory group returned from `Frozen::into_factories()`.
+#[derive(Clone, Debug)]
+pub struct GenericRepoToolsFactories<F, P> {
+    pub service: RepoToolsFactory<F, P>,
+}
+
+/// Production-typed handle over `SystemRepoFs` + `SystemRepoProcess`.
+pub type RepoToolsFactories = GenericRepoToolsFactories<SystemRepoFs, SystemRepoProcess>;
+
+/// Stage custom `IoClient`-backed `forge-repo-tools` factories (effect-free).
+pub fn register_repo_tools_with<F, P>(
+    config: RepoToolsConfig,
+    fs: F,
+    proc: P,
+) -> Result<PreparedGroup<GenericRepoToolsFactories<F, P>>, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError> + Clone,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>
+        + Clone,
+{
+    config.validate()?;
+    PreparedGroup::new(
+        REPO_TOOLS_GROUP,
+        &[REPO_TOOLS_BINDING],
+        &[],
+        GenericRepoToolsFactories {
+            service: RepoToolsFactory::new(config, fs, proc),
+        },
+    )
+    .map_err(|e: RegistrationError| RepoToolError::Config(e.to_string()))
+}
+
+/// Stage the production `forge-repo-tools` registrar group without performing any I/O.
+pub fn register_repo_tools(
+    config: RepoToolsConfig,
+) -> Result<PreparedGroup<RepoToolsFactories>, RepoToolError> {
+    register_repo_tools_with(config, SystemRepoFs, SystemRepoProcess)
+}

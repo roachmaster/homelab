@@ -855,6 +855,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-repo-tools"
+version = "0.1.0"
+dependencies = [
+ "forge-core",
+ "forge-scene",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "syn 2.0.118",
+]
+
+[[package]]
 name = "forge-scene"
 version = "0.1.0"
 dependencies = [

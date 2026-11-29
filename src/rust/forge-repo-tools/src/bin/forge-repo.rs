@@ -1,0 +1,231 @@
+//! Thin CLI entrypoint for `forge-repo` (composition root over `forge-repo-tools`).
+
+use forge_core::bootstrap::Registry;
+use forge_core::provider::InstanceProvider;
+use forge_repo_tools::{register_repo_tools, FmtOptions, RepoToolsConfig};
+use std::env;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+fn default_repo_root() -> PathBuf {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+fn env_bool(name: &str) -> Result<bool, String> {
+    match env::var(name) {
+        Err(_) => Ok(false),
+        Ok(raw) if raw == "0" => Ok(false),
+        Ok(raw) if raw == "1" => Ok(true),
+        Ok(raw) => Err(format!("{name} must be 0 or 1, got {raw:?}")),
+    }
+}
+
+fn run() -> Result<i32, String> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(subcmd) = args.first().map(String::as_str) else {
+        return Err(usage());
+    };
+    let rest = &args[1..];
+
+    let repo_root = default_repo_root();
+    let config = RepoToolsConfig::for_repo_root(&repo_root);
+    let group = register_repo_tools(config).map_err(|e| e.to_string())?;
+    let frozen = Registry::new()
+        .register(group)
+        .map_err(|e| e.to_string())?
+        .freeze()
+        .map_err(|e| e.to_string())?;
+    let ((), factories) = frozen.into_factories();
+    let provider = factories
+        .service
+        .into_singleton()
+        .map_err(|e| e.to_string())?;
+    let svc = provider.acquire().map_err(|e| e.to_string())?;
+
+    match subcmd {
+        "rust-ast" => {
+            let mut format = "text".to_string();
+            let mut root: Option<PathBuf> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] == "--format" && i + 1 < rest.len() {
+                    format = rest[i + 1].clone();
+                    i += 2;
+                } else {
+                    root = Some(PathBuf::from(&rest[i]));
+                    i += 1;
+                }
+            }
+            let graph = svc
+                .build_rust_ast(root.as_deref())
+                .map_err(|e| e.to_string())?;
+            if format == "json" {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&graph).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "{} crates, {} modules, {} missing, {} orphans, {} parse errors",
+                    graph.crates.len(),
+                    graph.modules.len(),
+                    graph.missing_modules.len(),
+                    graph.orphans.len(),
+                    graph.errors.len()
+                );
+            }
+            Ok(0)
+        }
+        "check-imports" => {
+            let mut strict = false;
+            let mut format = "text".to_string();
+            let mut root: Option<PathBuf> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] == "--strict" {
+                    strict = true;
+                    i += 1;
+                } else if rest[i] == "--format" && i + 1 < rest.len() {
+                    format = rest[i + 1].clone();
+                    i += 2;
+                } else {
+                    root = Some(PathBuf::from(&rest[i]));
+                    i += 1;
+                }
+            }
+            let findings = svc
+                .check_imports(root.as_deref())
+                .map_err(|e| e.to_string())?;
+            let errors = findings.iter().filter(|f| f.level == "error").count();
+            let warns = findings.iter().filter(|f| f.level == "warn").count();
+            if format == "json" {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&findings).map_err(|e| e.to_string())?
+                );
+            } else {
+                for f in &findings {
+                    println!(
+                        "{}:{}: {} [{}] {}",
+                        f.file, f.line, f.level, f.rule, f.message
+                    );
+                }
+                println!("{errors} error(s), {warns} warning(s)");
+            }
+            Ok(if errors > 0 || (strict && warns > 0) {
+                1
+            } else {
+                0
+            })
+        }
+        "check-core-layers" => {
+            let root = rest.first().map(PathBuf::from);
+            let target = root.as_deref().unwrap_or_else(|| svc.rust_root());
+            let crate_dir = if target.file_name().and_then(|n| n.to_str()) == Some("forge-core") {
+                target.to_path_buf()
+            } else {
+                target.join("forge-core")
+            };
+            let findings = svc
+                .check_core_layers(Some(&crate_dir))
+                .map_err(|e| e.to_string())?;
+            for f in &findings {
+                println!(
+                    "{}:{}: error: {}",
+                    crate_dir.join(&f.file).display(),
+                    f.line,
+                    f.message
+                );
+            }
+            println!("Core layer check: {} error(s)", findings.len());
+            Ok(if findings.is_empty() { 0 } else { 1 })
+        }
+        "check-deps" => {
+            let root = rest.first().map(PathBuf::from);
+            let report = svc
+                .check_dependencies(root.as_deref())
+                .map_err(|e| e.to_string())?;
+            for msg in &report.messages {
+                println!("{msg}");
+            }
+            Ok(0)
+        }
+        "check-process-exec" => {
+            let root = rest.first().map(PathBuf::from);
+            let report = svc
+                .check_process_exec(root.as_deref())
+                .map_err(|e| e.to_string())?;
+            if !report.errors.is_empty() {
+                for err in &report.errors {
+                    eprintln!("ERROR: {err}");
+                }
+                return Ok(1);
+            }
+            println!(
+                "Process-exec guard: 0 error(s) ({} allowlisted sites across {} files)",
+                report.total_sites(),
+                report.seen.len()
+            );
+            Ok(0)
+        }
+        "fmt" | "fmt-check" => {
+            let package = env::var("PACKAGE").unwrap_or_default().trim().to_string();
+            let changed_only = env_bool("CHANGED_ONLY")?;
+            let base_ref = {
+                let v = env::var("BASE_REF").unwrap_or_default();
+                let t = v.trim();
+                if t.is_empty() {
+                    "HEAD".to_string()
+                } else {
+                    t.to_string()
+                }
+            };
+            let msg = svc
+                .run_fmt(&FmtOptions {
+                    check: subcmd == "fmt-check",
+                    package,
+                    changed_only,
+                    base_ref,
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{msg}");
+            Ok(0)
+        }
+        "portal-style-check" => {
+            let report = svc.run_portal_style_check().map_err(|e| e.to_string())?;
+            if !report.errors.is_empty() {
+                for err in &report.errors {
+                    eprintln!("FAIL: {err}");
+                }
+                return Ok(1);
+            }
+            println!(
+                "PASS: portal style check (Rust rustfmt, {} YAML declarations parsed via serde_yaml_ng)",
+                report.yaml_checked
+            );
+            Ok(0)
+        }
+        other => Err(format!("unknown subcommand `{other}`\n{}", usage())),
+    }
+}
+
+fn usage() -> String {
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check> [args]".into()
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code.clamp(1, 255) as u8),
+        Err(err) => {
+            eprintln!("forge-repo: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

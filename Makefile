@@ -30,11 +30,11 @@ help:
 	  'Forge Rust — run from the repository root' \
 	  '  make build / check     Compile / type-check selected packages and targets' \
 	  '  make fmt / fmt-check   Format / verify Rust (supports PACKAGE=<pkg> or CHANGED_ONLY=1)' \
-	  '  make portal-style-check Verify Rust fmt + portal Python syntax/LF + UI YAML parsing' \
+	  '  make portal-style-check Verify Rust fmt + UI YAML parsing (via forge-repo)' \
 	  '  make dead-code         Layered dead-code check (SCOPE=all|portal, CHANGED_ONLY=0|1)' \
 	  '  make ast-yaml          Generate deterministic workspace YAML AST + dependency graph' \
-	  '  make rust-ast          Parse all Rust sources (pure Python) and report parse notes' \
-	  '  make check-imports     Imports / pub use check (runs before compile)' \
+	  '  make rust-ast          Parse all Rust sources (syn) and report parse notes' \
+	  '  make check-imports     Imports / pub use + forge-core layer DAG check' \
 	  '  make build-affected    Rebuild changed + strictly 1-hop direct dependents (no transitive)' \
 	  '  make check-affected    Type-check changed + strictly 1-hop direct dependents' \
 	  '  make test-affected     Test changed + strictly 1-hop direct dependents (includes dev edges)' \
@@ -101,20 +101,20 @@ ci-ui-compile:
 doc:
 	$(call cargo-selected,RUSTDOCFLAGS="-D warnings",doc,--no-deps)
 fmt:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/style_check.py" fmt
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- fmt
 fmt-check:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/style_check.py" fmt-check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- fmt-check
 portal-style-check:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/style_check.py" portal-style-check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- portal-style-check
 dead-code:
 	@python3 -B "$$FORGE_RUST_ROOT/scripts/dead_code.py"
 ast-yaml:
 	@python3 -B "$$FORGE_RUST_ROOT/scripts/ast_graph.py"
 rust-ast:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/rust_ast.py" "$$FORGE_RUST_ROOT" --quiet
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT"
 check-imports:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/check_imports.py" "$$FORGE_RUST_ROOT"
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/check_core_layers.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-imports "$$FORGE_RUST_ROOT"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers "$$FORGE_RUST_ROOT"
 build-affected:
 	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" build
 check-affected:
@@ -122,7 +122,7 @@ check-affected:
 test-affected:
 	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" test
 check-deps:
-	@python3 "$$FORGE_RUST_ROOT/scripts/check_dependencies.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-deps "$$FORGE_RUST_ROOT"
 
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:

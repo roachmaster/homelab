@@ -13,7 +13,7 @@ Start with [Wire Forge Providers](../wire-forge-providers/SKILL.md) and the assi
 - Creating a new Rust crate or module in the Forge workspace
 - Deciding whether a crate should stay a stitch-free utility or adopt `PreparedGroup`, `IoClient`, `forge-foundation`, or `Bridge`
 - Reviewing an existing crate's public exports, dependency edges, and bootstrap wiring
-- Updating `src/rust/Cargo.toml` and `src/rust/scripts/check_dependencies.py` for a new module
+- Updating `src/rust/Cargo.toml` and `src/rust/forge-repo-tools/src/check_dependencies.rs` for a new module
 
 ## Steps
 
@@ -37,20 +37,20 @@ Do not force every crate into every trait. Choose the smallest layer that fits:
 
 ### 3. Register Dependencies and Verify
 
-1. Add the crate to `src/rust/Cargo.toml` and record its exact local and external edges in `src/rust/scripts/check_dependencies.py`. Gate optional transports or CLI deps behind non-default Cargo features.
+1. Add the crate to `src/rust/Cargo.toml` and record its exact local and external edges in `src/rust/forge-repo-tools/src/check_dependencies.rs`. Gate optional transports or CLI deps behind non-default Cargo features.
 2. Add an independent consumer test exercising `register -> freeze -> create/acquire -> execute` strictly through public exports, plus duplicate-binding rejection, missing-requirement freeze rejection, denied admission with zero side effects, and header/payload-variant mismatch rejection.
 3. Run workspace verification:
 
 ```bash
 cargo test --manifest-path src/rust/Cargo.toml -p forge-<name>
-python3 src/rust/scripts/check_core_layers.py
-python3 src/rust/scripts/check_process_exec.py
-python3 src/rust/scripts/check_dependencies.py
+cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers
+cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec
+make check-deps
 ```
 
 ## Gotchas
 
-- Changing workspace membership without updating `ALLOWED` in `check_dependencies.py` fails the architecture guard immediately.
+- Changing workspace membership without updating `ALLOWED_EDGES` / `WORKSPACE_MEMBERS` in `forge-repo-tools/src/check_dependencies.rs` fails the architecture guard immediately.
 - Putting `pub` helpers in a binary-only `main.rs` blocks other crates (including `forge-scene` BDD suites) from importing them. Always expose a thin `lib.rs`.
 - Never mix startup dependency binding (`PreparedGroup`) with inbound command routing (`Bridge`). They are separate registrations.
 
