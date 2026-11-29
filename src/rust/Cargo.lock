@@ -886,6 +886,7 @@ dependencies = [
  "forge-mcp-host",
  "forge-system",
  "forge-template",
+ "forge-usage",
  "forge-work",
  "forge-work-publication",
  "forge-work-worker",

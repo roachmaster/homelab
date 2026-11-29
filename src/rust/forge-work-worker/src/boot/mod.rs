@@ -34,7 +34,7 @@ pub const GROK_TRANSPORT_BINDING: &str = "forge.work_worker.grok_transport";
 pub const STORE_BINDING: &str = "forge.work_worker.store";
 
 /// Upstream usage collector binding provided by `forge-usage` (or `boot::memory`).
-pub const USAGE_COLLECTOR_BINDING: &str = "forge.usage.collector";
+pub const USAGE_COLLECTOR_BINDING: &str = forge_usage::boot::COLLECTOR_BINDING;
 
 /// Prepared workspace filesystem operation covering workspace, sessions, progress, and cooldown state.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -41,7 +41,7 @@ pub const WORK_EXTERNAL_BINDING: &str = forge_work::boot::EXTERNAL_BINDING;
 pub const WORKER_STORE_BINDING: &str = forge_work_worker::boot::STORE_BINDING;
 pub const PUBLICATION_STORE_BINDING: &str = forge_work_publication::boot::STORE_BINDING;
 pub const JENKINS_STORE_BINDING: &str = forge_jenkins::boot::STORE_BINDING;
-pub const USAGE_STORE_BINDING: &str = "forge.usage.store";
+pub const USAGE_STORE_BINDING: &str = forge_usage::boot::STORE_BINDING;
 
 /// Prepared filesystem read/write request for `candidate_source` and `model_route_proofs`.
 #[derive(Clone, Debug, PartialEq, Eq)]
