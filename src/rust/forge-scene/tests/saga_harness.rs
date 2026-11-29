@@ -93,29 +93,160 @@ impl SagaTx {
 }
 
 impl RetryEvents for SagaTx {
-    fn observe_failure(&mut self, scope: &RetryScope, kind: &str, source_id: &str, digest: &str, passed_kinds: &[String], phase_id: &str, passed_phase_ids: &[String],) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: RetryEvents::observe_failure not yet live")
+    fn observe_failure(
+        &mut self,
+        scope: &RetryScope,
+        kind: &str,
+        source_id: &str,
+        digest: &str,
+        _passed_kinds: &[String],
+        phase_id: &str,
+        _passed_phase_ids: &[String],
+    ) -> Result<Value, WorkError> {
+        let mut db = self.db.borrow_mut();
+        if let Some(row) = db.retry_events.values_mut().find(|row| {
+            text(row, "owner_id") == scope.owner_id
+                && text(row, "project_alias") == scope.project_alias
+                && text(row, "scope_kind") == scope.scope_kind
+                && text(row, "scope_id") == scope.scope_id.to_string()
+                && text(row, "kind") == kind
+                && text(row, "source_id") == source_id
+                && matches!(text(row, "status"), "open" | "reserved")
+        }) {
+            row["digest"] = json!(digest);
+            row["phase_id"] = json!(phase_id);
+            return Ok(row.clone());
+        }
+        let event_id = Uuid::new_v4();
+        let row = json!({
+            "id": event_id.to_string(),
+            "event_id": event_id.to_string(),
+            "owner_id": scope.owner_id,
+            "project_alias": scope.project_alias,
+            "scope_kind": scope.scope_kind,
+            "scope_id": scope.scope_id.to_string(),
+            "kind": kind,
+            "source_id": source_id,
+            "digest": digest,
+            "phase_id": phase_id,
+            "used": 0,
+            "limit": 20,
+            "status": "open",
+        });
+        db.retry_events.insert(event_id.to_string(), row.clone());
+        Ok(row)
     }
+
     fn reserve(&mut self, event_id: Uuid, action_key: &str) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: RetryEvents::reserve not yet live")
+        let mut db = self.db.borrow_mut();
+        let row = db
+            .retry_events
+            .get_mut(&event_id.to_string())
+            .ok_or_else(|| WorkError::rejected(404, "not_found"))?;
+        row["status"] = json!("reserved");
+        row["action_key"] = json!(action_key);
+        row["used"] = json!(number(row, "used").unwrap_or(0) + 1);
+        Ok(row.clone())
     }
-    fn resolve_verified(&mut self, scope: &RetryScope, kind: &str, source_id: &str, digest: &str, phase_id: Option<&str>,) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: RetryEvents::resolve_verified not yet live")
+
+    fn resolve_verified(
+        &mut self,
+        scope: &RetryScope,
+        kind: &str,
+        source_id: &str,
+        _digest: &str,
+        _phase_id: Option<&str>,
+    ) -> Result<Value, WorkError> {
+        let mut db = self.db.borrow_mut();
+        let key = db
+            .retry_events
+            .iter()
+            .find(|(_, row)| {
+                text(row, "owner_id") == scope.owner_id
+                    && text(row, "project_alias") == scope.project_alias
+                    && text(row, "scope_kind") == scope.scope_kind
+                    && text(row, "scope_id") == scope.scope_id.to_string()
+                    && text(row, "kind") == kind
+                    && text(row, "source_id") == source_id
+                    && matches!(text(row, "status"), "open" | "reserved")
+            })
+            .map(|(key, _)| key.clone())
+            .ok_or_else(|| WorkError::rejected(404, "not_found"))?;
+        let row = db.retry_events.get_mut(&key).expect("key found");
+        row["status"] = json!("resolved");
+        Ok(row.clone())
     }
+
     fn resolve_open_scope(&mut self, scope: &RetryScope) -> Result<i64, WorkError> {
-        unimplemented!("saga harness: RetryEvents::resolve_open_scope not yet live")
+        let mut db = self.db.borrow_mut();
+        let mut count = 0_i64;
+        for row in db.retry_events.values_mut() {
+            if text(row, "owner_id") == scope.owner_id
+                && text(row, "project_alias") == scope.project_alias
+                && text(row, "scope_kind") == scope.scope_kind
+                && text(row, "scope_id") == scope.scope_id.to_string()
+                && matches!(text(row, "status"), "open" | "reserved")
+            {
+                row["status"] = json!("resolved");
+                count += 1;
+            }
+        }
+        Ok(count)
     }
-    fn adopt_legacy(&mut self, event_id: Uuid, used: i64, source_id: &str, digest: &str,) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: RetryEvents::adopt_legacy not yet live")
+
+    fn adopt_legacy(
+        &mut self,
+        event_id: Uuid,
+        used: i64,
+        source_id: &str,
+        digest: &str,
+    ) -> Result<Value, WorkError> {
+        let mut db = self.db.borrow_mut();
+        let row = db
+            .retry_events
+            .get_mut(&event_id.to_string())
+            .ok_or_else(|| WorkError::rejected(404, "not_found"))?;
+        row["used"] = json!(used);
+        row["source_id"] = json!(source_id);
+        row["digest"] = json!(digest);
+        Ok(row.clone())
     }
-    fn bind_review(&mut self, review_id: Uuid, event_id: Uuid, action_key: &str,) -> Result<(), WorkError> {
-        unimplemented!("saga harness: RetryEvents::bind_review not yet live")
+
+    fn bind_review(
+        &mut self,
+        review_id: Uuid,
+        event_id: Uuid,
+        action_key: &str,
+    ) -> Result<(), WorkError> {
+        let mut db = self.db.borrow_mut();
+        if let Some(row) = db.retry_events.get_mut(&event_id.to_string()) {
+            row["review_id"] = json!(review_id.to_string());
+            row["action_key"] = json!(action_key);
+        }
+        Ok(())
     }
+
     fn get(&mut self, event_id: Uuid) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: RetryEvents::get not yet live")
+        let db = self.db.borrow();
+        db.retry_events
+            .get(&event_id.to_string())
+            .cloned()
+            .ok_or_else(|| WorkError::rejected(404, "not_found"))
     }
+
     fn project(&mut self, scope: &RetryScope) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: RetryEvents::project not yet live")
+        let db = self.db.borrow();
+        Ok(db
+            .retry_events
+            .values()
+            .find(|row| {
+                text(row, "owner_id") == scope.owner_id
+                    && text(row, "project_alias") == scope.project_alias
+                    && text(row, "scope_kind") == scope.scope_kind
+                    && text(row, "scope_id") == scope.scope_id.to_string()
+                    && matches!(text(row, "status"), "open" | "reserved")
+            })
+            .cloned())
     }
 }
 
