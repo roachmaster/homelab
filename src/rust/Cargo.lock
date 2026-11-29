@@ -653,8 +653,10 @@ name = "forge-host"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-core",
  "forge-jenkins",
  "forge-postgres",
+ "forge-scene",
  "forge-usage",
  "forge-work",
  "forge-work-publication",
