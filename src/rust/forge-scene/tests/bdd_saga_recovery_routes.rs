@@ -6,9 +6,7 @@
 
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
-use forge_work::execution_policy::{
-    sha256_canonical, ModelRoute, ModelRouteEvidence,
-};
+use forge_work::execution_policy::{sha256_canonical, ModelRoute, ModelRouteEvidence};
 use forge_work::model_route::{NoAuthorHandoff, QuotaProofPort};
 use forge_work::pinned_recipe::PinnedRecipe;
 use forge_work::work_error::WorkError;
@@ -367,9 +365,8 @@ impl World {
                 recipe_digest: recipe.digest.clone(),
                 model: "gemini-backup".to_string(),
                 source_config_sha256: "f".repeat(64),
-                error_sha256:
-                    "aeb6f801f8121cdd783d2841b96c3610c227d73b066c2c0c1ed45b9230c4ee80"
-                        .to_string(),
+                error_sha256: "aeb6f801f8121cdd783d2841b96c3610c227d73b066c2c0c1ed45b9230c4ee80"
+                    .to_string(),
                 audit_sha256: "9".repeat(64),
             },
         };
@@ -419,27 +416,31 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
-        .given("a route can already be recorded for the task", |w: &mut World, _| {
-            let db = w.db();
-            let mut db = db.borrow_mut();
-            let action_id = Uuid::from_u128(900);
-            db.actions.insert(
-                action_id.to_string(),
-                json!({
-                    "id": action_id.to_string(),
-                    "workflow_id": workflow_id().to_string(),
-                    "project_alias": "homelab",
-                    "kind": "decide",
-                    "status": "completed",
-                    "source_key": format!("provider-model-route:{}", Uuid::from_u128(999)),
-                    "created_at": "2026-11-27T01:10:00+00:00",
-                }),
-            );
-            Ok(())
-        })
-        .when("the coordinator recovers the model route", |w: &mut World, _| {
-            w.recover_route()
-        })
+        .given(
+            "a route can already be recorded for the task",
+            |w: &mut World, _| {
+                let db = w.db();
+                let mut db = db.borrow_mut();
+                let action_id = Uuid::from_u128(900);
+                db.actions.insert(
+                    action_id.to_string(),
+                    json!({
+                        "id": action_id.to_string(),
+                        "workflow_id": workflow_id().to_string(),
+                        "project_alias": "homelab",
+                        "kind": "decide",
+                        "status": "completed",
+                        "source_key": format!("provider-model-route:{}", Uuid::from_u128(999)),
+                        "created_at": "2026-11-27T01:10:00+00:00",
+                    }),
+                );
+                Ok(())
+            },
+        )
+        .when(
+            "the coordinator recovers the model route",
+            |w: &mut World, _| w.recover_route(),
+        )
         .when("the quota wait is checked", |w: &mut World, _| {
             // The wait judges the primary profile only.
             w.seed_quota(false);
@@ -448,11 +449,30 @@ fn steps() -> Steps<World> {
         .then("the task is resumed", |w: &mut World, _| {
             let result = w.result.as_ref().ok_or("no result")?;
             match result {
-                Ok(receipt) => ensure(
-                    receipt
-                        == &json!({"status": "resumed", "task_id": task_id().to_string()}),
-                    format!("receipt was {receipt}"),
-                ),
+                Ok(receipt) => {
+                    ensure(
+                        receipt == &json!({"status": "resumed", "task_id": task_id().to_string()}),
+                        format!("receipt was {receipt}"),
+                    )?;
+                    let db = w.db();
+                    let db = db.borrow();
+                    let task = db
+                        .tasks
+                        .get(&task_id().to_string())
+                        .ok_or("task row missing after resume")?;
+                    ensure(
+                        task["status"] == json!("queued"),
+                        format!("expected task status queued, got {}", task["status"]),
+                    )?;
+                    ensure(
+                        task["revision"] == json!(4),
+                        format!("expected revision 4, got {}", task["revision"]),
+                    )?;
+                    ensure(
+                        db.event_kinds(task_id()).iter().any(|k| k == "resumed"),
+                        "expected resumed event in stream",
+                    )
+                }
                 Err(error) => Err(format!("the recovery failed: {error}")),
             }
         })
@@ -462,9 +482,7 @@ fn steps() -> Steps<World> {
             let routes: Vec<&Value> = db
                 .actions
                 .values()
-                .filter(|row| {
-                    row["finish_receipt"]["status"] == json!("provider_model_routed")
-                })
+                .filter(|row| row["finish_receipt"]["status"] == json!("provider_model_routed"))
                 .collect();
             ensure(routes.len() == 1, "the route was not recorded")?;
             ensure(
