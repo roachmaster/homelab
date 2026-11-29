@@ -816,6 +816,7 @@ dependencies = [
  "forge-core",
  "forge-jenkins",
  "forge-mcp-db",
+ "forge-scene",
  "forge-usage",
  "forge-work",
  "forge-work-publication",

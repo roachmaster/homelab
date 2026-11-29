@@ -1,3 +1,4 @@
+pub mod boot;
 pub mod branch;
 pub mod candidate_source;
 pub mod client;

@@ -11,6 +11,7 @@ workspace = true
 
 [features]
 test-support = []
+test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
@@ -33,6 +34,12 @@ nix = { version = "0.31", features = ["fs", "user", "signal"] }
 
 [dev-dependencies]
 forge-mcp-db.workspace = true
+forge-scene = { path = "../forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["test-doubles"]
 
 [[bin]]
 name = "forge-pg-proxy"

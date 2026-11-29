@@ -67,6 +67,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-terminal", "forge-jobs", "normal"),
     ("forge-mcp-host", "forge-mcp", "normal"),
     ("forge-postgres", "forge-mcp-db", "dev"),
+    ("forge-postgres", "forge-scene", "dev"),
     ("forge-postgres", "forge-core", "normal"),
     ("forge-postgres", "forge-work", "normal"),
     ("forge-postgres", "forge-work-worker", "normal"),
