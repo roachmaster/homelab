@@ -2,6 +2,7 @@
 //! schemas, and the transport-neutral `McpServer` handler.
 
 mod backend;
+pub mod boot;
 pub mod fake;
 pub mod live;
 mod schema;
