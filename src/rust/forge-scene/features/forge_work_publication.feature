@@ -1,23 +1,27 @@
-# Publication runtime registration and process-backed ports:
-# register_publication requires the worker's process_exec binding at
-# freeze. Observer execution takes an injected IoClient, and the
-# historical policy parser reads source directly in Rust.
+# Publication boot module registration, 2-stage Recipe::bind, and in-memory doubles:
+# boot::register validates pure Config, declares process_exec/store/jenkins requires,
+# performs zero I/O before create, and binds upstream IoClient handles after freeze.
 # Bindings: tests/bdd_forge_work_publication.rs.
 
-Feature: Publication registrar and process-backed ports honor contracts
-  The publication runtime stages its observer and AST factories in a
-  PreparedGroup, enforces its process_exec requirement at freeze, and
-  surfaces bounded observer and parser outcomes cleanly.
+Feature: Publication boot module and process-backed ports honor contracts
+  The publication boot module stages pure configuration and recipes in a
+  PreparedGroup, enforces upstream requirements at freeze, and surfaces
+  bounded observer, filesystem, delivery, merge, and parser outcomes cleanly.
 
-  Scenario: Freezing publication without process execution fails
-    Given the publication runtime needs the worker process executor
+  Scenario: Freezing publication without required upstream bindings fails
+    Given the publication boot group needs its upstream bindings
     When publication is staged alone and frozen
-    Then freeze fails because the required binding is missing
+    Then freeze fails because an upstream binding is missing
 
-  Scenario: Staging after process execution freezes and refuses duplicates
-    Given the publication runtime can register alongside the worker process executor
+  Scenario: Staging after upstream doubles freezes and refuses duplicates
+    Given the publication boot group can register alongside upstream memory doubles
     When both groups are staged and publication is submitted a second time
     Then the duplicate is refused and the frozen factories construct cleanly
+
+  Scenario: Registration performs zero filesystem I/O until factory creation
+    Given the publication boot module can validate paths without touching disk
+    When publication is staged with a nonexistent absolute state directory
+    Then staging succeeds while filesystem factory creation reports a construction error
 
   Scenario: Observer execution returns stdout on zero exit
     Given the publication observer can run over an injected executor

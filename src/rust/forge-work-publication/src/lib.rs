@@ -11,6 +11,7 @@
 
 pub mod artifact_identity;
 pub mod artifact_source;
+pub mod boot;
 pub mod ci_contract;
 pub mod ci_phases;
 pub mod cicd_artifacts;
@@ -40,7 +41,6 @@ pub mod publication;
 pub mod publication_checks;
 pub mod publication_clients;
 pub mod publication_config;
-pub mod registrar;
 pub mod source_revision;
 pub mod strict_json;
 pub mod trusted_delivery;
