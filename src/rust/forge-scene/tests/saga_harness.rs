@@ -37,6 +37,7 @@ pub struct SagaDb {
     pub workflow_tasks: Vec<Value>,
     pub ext_artifacts: BTreeMap<String, Value>,
     pub control_receipts: BTreeMap<String, Value>,
+    pub budgets: BTreeMap<String, Value>,
     pub scope_disabled: Vec<String>,
     pub clock: i128,
     seq: u64,
@@ -521,7 +522,11 @@ impl WorkflowTx for SagaTx {
                                 "workflow_id": task["workflow_id"],
                                 "root_task_id": task["root_task_id"],
                                 "parent_task_id": request.task_id.to_string(),
-                                "repair_root_task_id": task["root_task_id"],
+                                "repair_root_task_id": if task["repair_root_task_id"].is_null() {
+                                    task["id"].clone()
+                                } else {
+                                    task["repair_root_task_id"].clone()
+                                },
                                 "project_alias": request.project_alias,
                                 "mode": "implement",
                                 "status": "queued",
@@ -529,6 +534,7 @@ impl WorkflowTx for SagaTx {
                                 "agent_profile": request.agent_profile,
                                 "pinned_recipe": recipe.to_dict(),
                                 "recipe_digest": recipe.digest,
+                                "plan_decision_id": task["plan_decision_id"],
                                 "scope_plan_decision_id": task["scope_plan_decision_id"],
                                 "prompt": task["prompt"],
                                 "acceptance_criteria": task["acceptance_criteria"],
@@ -694,8 +700,17 @@ impl WorkflowTx for SagaTx {
     fn plan_decision(&mut self, decision_id: Uuid) -> Result<Option<Value>, WorkError> {
         Ok(self.db.borrow().plan_decisions.get(&decision_id.to_string()).cloned())
     }
-    fn budget(&mut self, project: &str, root_task_id: Uuid) -> Result<Option<Value>, WorkError> {
-        Ok(None)
+    fn budget(
+        &mut self,
+        _project: &str,
+        root_task_id: Uuid,
+    ) -> Result<Option<Value>, WorkError> {
+        Ok(self
+            .db
+            .borrow()
+            .budgets
+            .get(&root_task_id.to_string())
+            .cloned())
     }
     fn readiness(&mut self, policy_digests: Option<&[String]>) -> Result<Vec<Value>, WorkError> {
         Ok(self.db.borrow().readiness.clone())
@@ -744,8 +759,22 @@ impl WorkflowTx for SagaTx {
     fn max_review_no(&mut self, project: &str, task_id: Uuid) -> Result<Option<i64>, WorkError> {
         unimplemented!("saga harness: WorkflowTx::max_review_no not yet live")
     }
-    fn review_identity(&mut self, workflow_review_id: Uuid,) -> Result<Option<(Uuid, Uuid)>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::review_identity not yet live")
+    fn review_identity(
+        &mut self,
+        workflow_review_id: Uuid,
+    ) -> Result<Option<(Uuid, Uuid)>, WorkError> {
+        let db = self.db.borrow();
+        let Some(review) = db.workflow_reviews.get(&workflow_review_id.to_string()) else {
+            return Ok(None);
+        };
+        let source = uuid_of(review, "source_task_id").unwrap_or_default();
+        let workflow_id = text(review, "workflow_id");
+        let root = db
+            .workflows
+            .get(workflow_id)
+            .and_then(|row| uuid_of(row, "root_task_id"))
+            .unwrap_or(source);
+        Ok(Some((source, root)))
     }
     fn lock_task(&mut self, task_id: Uuid) -> Result<(), WorkError> {
         Ok(())
