@@ -193,7 +193,7 @@ impl World {
         let recipe = PinnedRecipe::from_snapshot(&snapshot, "author_implement", &native_matcher)
             .expect("the implement recipe resolves");
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             workflow_id().to_string(),
             json!({
@@ -290,7 +290,7 @@ impl World {
 
     fn workflow_row(&self) -> Value {
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows[&workflow_id().to_string()].clone()
     }
 }
@@ -325,7 +325,7 @@ fn steps() -> Steps<World> {
         })
         .then("the open retry event is closed", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let event = &db.retry_events[&event_id().to_string()];
             ensure(
                 event["status"] == json!("resolved"),
@@ -343,19 +343,22 @@ fn steps() -> Steps<World> {
                 )
             },
         )
-        .then("the read model shows the task as cancelled", |w: &mut World, _| {
-            let workflow = w.workflow_row();
-            ensure(
-                workflow["phase"] == json!("cancelled"),
-                "the workflow does not show cancelled",
-            )?;
-            let db = w.db();
-            let db = db.borrow();
-            ensure(
-                db.tasks[&task_id().to_string()]["status"] == json!("cancelled"),
-                "the task does not show cancelled",
-            )
-        })
+        .then(
+            "the read model shows the task as cancelled",
+            |w: &mut World, _| {
+                let workflow = w.workflow_row();
+                ensure(
+                    workflow["phase"] == json!("cancelled"),
+                    "the workflow does not show cancelled",
+                )?;
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                ensure(
+                    db.tasks[&task_id().to_string()]["status"] == json!("cancelled"),
+                    "the task does not show cancelled",
+                )
+            },
+        )
         .then(
             "no projection shows the task in progress",
             |w: &mut World, _| {
@@ -364,14 +367,10 @@ fn steps() -> Steps<World> {
                     .map_err(|error| error.to_string())?;
                 let projected = factory
                     .run(true, &mut |tx| {
-                        tx.project(&scope)
-                            .map(|open| json!(open.is_some()))
+                        tx.project(&scope).map(|open| json!(open.is_some()))
                     })
                     .map_err(|error| error.to_string())?;
-                ensure(
-                    projected == json!(false),
-                    "an open projection remains",
-                )
+                ensure(projected == json!(false), "an open projection remains")
             },
         )
 }

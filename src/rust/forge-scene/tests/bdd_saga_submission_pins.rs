@@ -7,7 +7,7 @@
 #[path = "saga_harness.rs"]
 mod saga_harness;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use forge_core::bootstrap::Registry;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
@@ -25,7 +25,7 @@ use forge_work::work_error::WorkError;
 use forge_work::work_requests::{AcceptRequest, CancelRequest, ResumeRequest, SubmitRequest};
 use forge_work::work_types::{ControlOutcome, PolicyIdentity};
 use forge_work::WorkCatalog;
-use saga_harness::{submit_task, SagaDb};
+use saga_harness::{shared_db, submit_task, SharedDb};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -43,7 +43,7 @@ impl WorkCatalogPort for SagaCatalogPort {
 }
 
 struct SagaAdmissionPort {
-    db: Arc<Mutex<SagaDb>>,
+    db: SharedDb,
 }
 
 impl WorkAdmissionPort for SagaAdmissionPort {
@@ -141,7 +141,7 @@ fn is_result_mismatch(err: &WorkError) -> bool {
 }
 
 struct World {
-    db: Arc<Mutex<SagaDb>>,
+    db: SharedDb,
     catalog: Option<Singleton<WorkCatalog>>,
     config: Option<WorkApiConfig>,
     pinned_base: String,
@@ -154,7 +154,7 @@ struct World {
 impl Default for World {
     fn default() -> Self {
         Self {
-            db: Arc::new(Mutex::new(SagaDb::default())),
+            db: shared_db(),
             catalog: None,
             config: None,
             pinned_base: BASE_V1.to_string(),

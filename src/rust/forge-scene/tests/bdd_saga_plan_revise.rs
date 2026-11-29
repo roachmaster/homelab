@@ -86,7 +86,7 @@ impl World {
         let recipe = PinnedRecipe::from_snapshot(&snapshot, "author_plan", &native_matcher)
             .expect("the plan recipe resolves");
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             workflow_id().to_string(),
             json!({
@@ -251,34 +251,38 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
-        .then("the decision is rejected as a conflict", |w: &mut World, _| {
-            match w.decide.as_ref().expect("the decision ran") {
+        .then(
+            "the decision is rejected as a conflict",
+            |w: &mut World, _| match w.decide.as_ref().expect("the decision ran") {
                 Err(WorkError::Rejected { status, code }) => ensure(
                     *status == 409 && code == "revision_conflict",
                     format!("rejection was {status} {code}"),
                 ),
                 other => Err(format!("the decision was not rejected: {other:?}")),
-            }
-        })
-        .then("the event stream gains no new events", |w: &mut World, _| {
-            let db = w.db();
-            let db = db.borrow();
-            ensure(
-                db.events.len() == w.events_before,
-                "the rejected decision recorded events",
-            )?;
-            ensure(
-                db.plan_decisions.is_empty(),
-                "the rejected decision was recorded",
-            )?;
-            ensure(
-                db.tasks[&task_id().to_string()]["status"] == json!("awaiting_review"),
-                "the rejected decision mutated the task",
-            )
-        })
+            },
+        )
+        .then(
+            "the event stream gains no new events",
+            |w: &mut World, _| {
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                ensure(
+                    db.events.len() == w.events_before,
+                    "the rejected decision recorded events",
+                )?;
+                ensure(
+                    db.plan_decisions.is_empty(),
+                    "the rejected decision was recorded",
+                )?;
+                ensure(
+                    db.tasks[&task_id().to_string()]["status"] == json!("awaiting_review"),
+                    "the rejected decision mutated the task",
+                )
+            },
+        )
         .then("the decision is recorded as revise", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(
                 db.plan_decisions
                     .values()
@@ -288,7 +292,7 @@ fn steps() -> Steps<World> {
         })
         .then("the decision is recorded as resume", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(
                 db.plan_decisions
                     .values()
@@ -300,7 +304,7 @@ fn steps() -> Steps<World> {
             "a new plan task is queued in the same lineage",
             |w: &mut World, _| {
                 let db = w.db();
-                let db = db.borrow();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 let next = db.tasks.values().find(|row| {
                     row["parent_task_id"] == json!(task_id().to_string())
                         && row["mode"] == json!("plan")
@@ -312,15 +316,17 @@ fn steps() -> Steps<World> {
                     "the follow-up plan task is not queued in the lineage",
                 )?;
                 ensure(
-                    db.event_kinds(Uuid::parse_str(next["id"].as_str().unwrap_or("")).unwrap_or_default())
-                        .contains(&"queued".to_string()),
+                    db.event_kinds(
+                        Uuid::parse_str(next["id"].as_str().unwrap_or("")).unwrap_or_default(),
+                    )
+                    .contains(&"queued".to_string()),
                     "the follow-up plan task has no queued event",
                 )
             },
         )
         .then("the decided plan task is completed", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(
                 db.tasks[&task_id().to_string()]["status"] == json!("completed"),
                 "the decided task did not complete",
@@ -330,7 +336,7 @@ fn steps() -> Steps<World> {
             "an implementation task is queued against the decision",
             |w: &mut World, _| {
                 let db = w.db();
-                let db = db.borrow();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 let decision_id = db
                     .plan_decisions
                     .values()

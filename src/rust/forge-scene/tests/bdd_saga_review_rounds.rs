@@ -258,7 +258,7 @@ impl World {
         let sha = digest_of(candidate);
         let commit = format!("{:040x}", self.round);
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.attempts.insert(
             attempt.to_string(),
             json!({
@@ -337,10 +337,11 @@ impl World {
         let snapshot = snapshot();
         let plan_recipe =
             PinnedRecipe::from_snapshot(&snapshot, "author_plan", &native_matcher).expect("plan");
-        let impl_recipe = PinnedRecipe::from_snapshot(&snapshot, "author_implement", &native_matcher)
-            .expect("implement");
+        let impl_recipe =
+            PinnedRecipe::from_snapshot(&snapshot, "author_implement", &native_matcher)
+                .expect("implement");
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             workflow_id().to_string(),
             json!({
@@ -442,18 +443,13 @@ impl World {
             .ok_or("no action was claimed")?;
         store.process(&job).map_err(|e| e.to_string())?;
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         let wfr = self.workflow_review.expect("round seeded").to_string();
         self.reviewer_task = db
             .tasks
             .values()
-            .find(|row| {
-                row["mode"] == json!("review")
-                    && row["workflow_review_id"] == json!(wfr)
-            })
-            .map(|row| {
-                Uuid::parse_str(row["id"].as_str().unwrap_or("")).unwrap_or_default()
-            });
+            .find(|row| row["mode"] == json!("review") && row["workflow_review_id"] == json!(wfr))
+            .map(|row| Uuid::parse_str(row["id"].as_str().unwrap_or("")).unwrap_or_default());
         if self.reviewer_task.is_none() {
             return Err("the reviewer was not admitted".to_string());
         }
@@ -467,25 +463,18 @@ impl World {
         let wfr = self.workflow_review.expect("round seeded");
         let (target_raw, target_sha, source, attempt) = {
             let db = self.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let review = &db.workflow_reviews[&wfr.to_string()];
             (
-                review["target_json"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string(),
-                review["target_sha256"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string(),
+                review["target_json"].as_str().unwrap_or("").to_string(),
+                review["target_sha256"].as_str().unwrap_or("").to_string(),
                 Uuid::parse_str(review["source_task_id"].as_str().unwrap_or(""))
                     .unwrap_or_default(),
                 Uuid::parse_str(review["source_attempt_id"].as_str().unwrap_or(""))
                     .unwrap_or_default(),
             )
         };
-        let target: Value =
-            serde_json::from_str(&target_raw).map_err(|e| e.to_string())?;
+        let target: Value = serde_json::from_str(&target_raw).map_err(|e| e.to_string())?;
         let verdict = json!({
             "version": 1,
             "workflow_id": workflow_id().to_string(),
@@ -506,7 +495,7 @@ impl World {
         let action = Uuid::new_v4();
         {
             let db = self.db();
-            let mut db = db.borrow_mut();
+            let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
             db.attempts.insert(
                 reviewer_attempt.to_string(),
                 json!({
@@ -546,7 +535,7 @@ impl World {
 
     fn repair_task(&self) -> Option<Value> {
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         let source = self.source_task.expect("source seeded").to_string();
         db.tasks
             .values()
@@ -563,8 +552,7 @@ impl World {
     /// with the new round.
     fn complete_repair(&mut self, approve: bool) -> Result<(), String> {
         let repair = self.repair_task().ok_or("no repair task to complete")?;
-        let repair_id =
-            Uuid::parse_str(repair["id"].as_str().unwrap_or("")).unwrap_or_default();
+        let repair_id = Uuid::parse_str(repair["id"].as_str().unwrap_or("")).unwrap_or_default();
         let candidate = if self.identical_retry {
             self.first_candidate.clone()
         } else {
@@ -576,7 +564,7 @@ impl World {
             // The finish path recorded that this candidate
             // repeats the lineage's earlier digest.
             let db = self.db();
-            let mut db = db.borrow_mut();
+            let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
             let wfr = self.workflow_review.expect("round seeded").to_string();
             let local_id = db.workflow_reviews[&wfr]["source_review_id"]
                 .as_str()
@@ -607,7 +595,7 @@ impl World {
 
     fn workflow_row(&self) -> Value {
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows[&workflow_id().to_string()].clone()
     }
 }
@@ -650,38 +638,41 @@ fn steps() -> Steps<World> {
                 )?;
                 // Snapshot the moment the defect verdict
                 // landed, before the repair round runs.
-                let phase = w.workflow_row()["phase"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string();
+                let phase = w.workflow_row()["phase"].as_str().unwrap_or("").to_string();
                 w.repair_snapshot = Some((w.repair_task().is_some(), phase));
                 w.complete_repair(true)
             },
         )
-        .when("the peer review returns a defect verdict", |w: &mut World, _| {
-            w.admit_reviewer()?;
-            w.apply_verdict(
-                "revise",
-                json!([{
-                    "finding_id": "F-1",
-                    "category": "source",
-                    "summary": "The candidate misses the boundary case.",
-                    "status": "open",
-                }]),
-            )
-        })
-        .when("the worker completes the repair round", |w: &mut World, _| {
-            w.complete_repair(false)?;
-            w.apply_verdict(
-                "revise",
-                json!([{
-                    "finding_id": "F-1",
-                    "category": "source",
-                    "summary": "The candidate still misses the boundary case.",
-                    "status": "open",
-                }]),
-            )
-        })
+        .when(
+            "the peer review returns a defect verdict",
+            |w: &mut World, _| {
+                w.admit_reviewer()?;
+                w.apply_verdict(
+                    "revise",
+                    json!([{
+                        "finding_id": "F-1",
+                        "category": "source",
+                        "summary": "The candidate misses the boundary case.",
+                        "status": "open",
+                    }]),
+                )
+            },
+        )
+        .when(
+            "the worker completes the repair round",
+            |w: &mut World, _| {
+                w.complete_repair(false)?;
+                w.apply_verdict(
+                    "revise",
+                    json!([{
+                        "finding_id": "F-1",
+                        "category": "source",
+                        "summary": "The candidate still misses the boundary case.",
+                        "status": "open",
+                    }]),
+                )
+            },
+        )
         .then(
             "a repair task is queued and the workflow is in phase repair",
             |w: &mut World, _| {
@@ -696,16 +687,19 @@ fn steps() -> Steps<World> {
                 )
             },
         )
-        .then("the workflow advances toward publication", |w: &mut World, _| {
-            let workflow = w.workflow_row();
-            ensure(
-                workflow["phase"] == json!("publishing"),
-                format!("phase was {}", workflow["phase"]),
-            )
-        })
+        .then(
+            "the workflow advances toward publication",
+            |w: &mut World, _| {
+                let workflow = w.workflow_row();
+                ensure(
+                    workflow["phase"] == json!("publishing"),
+                    format!("phase was {}", workflow["phase"]),
+                )
+            },
+        )
         .then("the rounds share one workflow", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(
                 db.workflow_reviews.len() == 2,
                 "the two rounds were not recorded on one workflow",
@@ -727,16 +721,19 @@ fn steps() -> Steps<World> {
                 )
             },
         )
-        .then("no further automatic round is queued", |w: &mut World, _| {
-            let db = w.db();
-            let db = db.borrow();
-            let queued = db
-                .tasks
-                .values()
-                .filter(|row| row["status"] == json!("queued"))
-                .count();
-            ensure(queued == 0, format!("{queued} tasks are still queued"))
-        })
+        .then(
+            "no further automatic round is queued",
+            |w: &mut World, _| {
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                let queued = db
+                    .tasks
+                    .values()
+                    .filter(|row| row["status"] == json!("queued"))
+                    .count();
+                ensure(queued == 0, format!("{queued} tasks are still queued"))
+            },
+        )
 }
 
 #[test]
@@ -748,4 +745,3 @@ fn saga_review_rounds_feature() {
     .unwrap_or_else(|errors| panic!("saga_review_rounds.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 2);
 }
-

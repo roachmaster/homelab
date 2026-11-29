@@ -25,8 +25,7 @@ const FEATURE: &str = include_str!("../features/saga_external_admission.feature"
 const PROJECT: &str = "homelab";
 const AUTHOR: &str = "muse-db-primary";
 const REVIEWER: &str = "codex-reviewer";
-const NATIVE_DIGEST: &str =
-    "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
+const NATIVE_DIGEST: &str = "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
 
 struct SagaCatalog;
 
@@ -108,7 +107,7 @@ impl World {
         let db = self.db();
         let task_id = Uuid::new_v4();
         self.task_id = Some(task_id);
-        db.borrow_mut().tasks.insert(
+        db.lock().unwrap_or_else(|p| p.into_inner()).tasks.insert(
             task_id.to_string(),
             json!({
                 "id": task_id.to_string(),
@@ -135,9 +134,7 @@ impl World {
         });
         match result {
             Ok(value) => {
-                self.assignment = value
-                    .as_str()
-                    .and_then(|s| Uuid::parse_str(s).ok());
+                self.assignment = value.as_str().and_then(|s| Uuid::parse_str(s).ok());
                 Ok(())
             }
             Err(_) => {
@@ -181,7 +178,7 @@ fn steps() -> Steps<World> {
         })
         .then("a workflow exists in phase plan", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.workflows.len() == 1, "expected exactly one workflow")?;
             let workflow = db.workflows.values().next().expect("one workflow");
             ensure(workflow["phase"] == json!("plan"), "workflow not in plan phase")?;
@@ -196,7 +193,7 @@ fn steps() -> Steps<World> {
         })
         .then("the author assignment carries the v2 claim context for the plan stage", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.assignments.len() == 1, "expected exactly one assignment")?;
             let assignment = db.assignments.values().next().expect("one assignment");
             let context: Value = serde_json::from_str(
@@ -217,7 +214,7 @@ fn steps() -> Steps<World> {
         })
         .then("the assignment instructions name the author's feature branch", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let assignment = db.assignments.values().next().expect("one assignment");
             let context: Value = serde_json::from_str(
                 assignment["context"].as_str().expect("context stored"),
@@ -231,7 +228,7 @@ fn steps() -> Steps<World> {
         })
         .then("the event stream shows the admission checkpoint", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let found = db.events.iter().any(|e| {
                 e["kind"] == json!("checkpoint")
                     && e["payload"]["summary"]
@@ -241,12 +238,12 @@ fn steps() -> Steps<World> {
         })
         .then("no workflow is created", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.workflows.is_empty(), "a workflow was created")
         })
         .then("no assignment exists", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.assignments.is_empty(), "an assignment was created")
         })
         .then("the admission is refused", |w: &mut World, _| {
@@ -257,13 +254,13 @@ fn steps() -> Steps<World> {
         })
         .then("the workflow is still in phase plan", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let workflow = db.workflows.values().next().expect("one workflow");
             ensure(workflow["phase"] == json!("plan"), "workflow left the plan phase")
         })
         .then("exactly one assignment exists", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.assignments.len() == 1, "assignment count changed")
         })
 }

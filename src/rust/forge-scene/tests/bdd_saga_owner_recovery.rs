@@ -33,8 +33,7 @@ use saga_harness::{shared_db, ExternalSagaTxFactory, SagaTxFactory, SharedDb};
 const PROJECT: &str = "homelab";
 const AUTHOR: &str = "muse-db-primary";
 const REVIEWER: &str = "codex-reviewer";
-const NATIVE_DIGEST: &str =
-    "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
+const NATIVE_DIGEST: &str = "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
 const OWNER: &str = "saga-harness";
 
 // ---------- native half (permission block) ----------
@@ -350,11 +349,10 @@ impl World {
 
     fn seed_blocked(&self) {
         let snapshot = native_snapshot();
-        let recipe =
-            PinnedRecipe::from_snapshot(&snapshot, "author_implement", &native_matcher)
-                .expect("the implement recipe resolves");
+        let recipe = PinnedRecipe::from_snapshot(&snapshot, "author_implement", &native_matcher)
+            .expect("the implement recipe resolves");
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             native_workflow_id().to_string(),
             json!({
@@ -506,7 +504,7 @@ impl World {
             forge_work::external_review::parse_verdict(&verdict_raw, &target, &target_sha)
                 .expect("the verdict parses against its target");
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             ext_workflow_id().to_string(),
             json!({
@@ -570,10 +568,7 @@ impl World {
                 "workflow_required": true,
             }),
         );
-        for (task, role) in [
-            (root_task_id(), "root"),
-            (critic_task_id(), "reviewer"),
-        ] {
+        for (task, role) in [(root_task_id(), "root"), (critic_task_id(), "reviewer")] {
             db.workflow_tasks.push(json!({
                 "project_alias": PROJECT,
                 "task_id": task.to_string(),
@@ -683,58 +678,61 @@ fn steps() -> Steps<World> {
                 .map_err(|error| error.to_string())?;
             Ok(())
         })
-        .when("the owner approves the workflow by override", |w: &mut World, _| {
-            let store = external_store(&w.db());
-            let command = ExternalPlanApproveOverride::new(
-                PROJECT,
-                ext_workflow_id(),
-                root_task_id(),
-                review_id(),
-                plan_assignment_id(),
-                &sha256_hex(PLAN_CONTENT.as_bytes()),
-                7,
-                3,
-                "override-key-1",
-                "The owner accepts the plan as-is.",
-                "acceptance:owner-review",
-                true,
-            )
-            .map_err(|error| error.to_string())?;
-            w.override_receipt = Some(
-                store
-                    .approve_plan_override(&command)
-                    .map_err(|error| error.to_string())?,
-            );
-            Ok(())
-        })
-        .then("the task remains blocked on permission", |w: &mut World, _| {
-            let db = w.db();
-            let db = db.borrow();
-            ensure(
-                db.tasks[&blocked_task_id().to_string()]["status"]
-                    == json!("blocked_permission"),
-                "the blocked task moved",
-            )
-        })
+        .when(
+            "the owner approves the workflow by override",
+            |w: &mut World, _| {
+                let store = external_store(&w.db());
+                let command = ExternalPlanApproveOverride::new(
+                    PROJECT,
+                    ext_workflow_id(),
+                    root_task_id(),
+                    review_id(),
+                    plan_assignment_id(),
+                    &sha256_hex(PLAN_CONTENT.as_bytes()),
+                    7,
+                    3,
+                    "override-key-1",
+                    "The owner accepts the plan as-is.",
+                    "acceptance:owner-review",
+                    true,
+                )
+                .map_err(|error| error.to_string())?;
+                w.override_receipt = Some(
+                    store
+                        .approve_plan_override(&command)
+                        .map_err(|error| error.to_string())?,
+                );
+                Ok(())
+            },
+        )
+        .then(
+            "the task remains blocked on permission",
+            |w: &mut World, _| {
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                ensure(
+                    db.tasks[&blocked_task_id().to_string()]["status"]
+                        == json!("blocked_permission"),
+                    "the blocked task moved",
+                )
+            },
+        )
         .then("no automatic retry is queued", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(
                 db.tasks
                     .values()
                     .all(|row| row["status"] != json!("queued")),
                 "a retry was queued",
             )?;
-            ensure(
-                db.actions.is_empty(),
-                "a recovery action was recorded",
-            )
+            ensure(db.actions.is_empty(), "a recovery action was recorded")
         })
         .then(
             "the override is recorded with the owner as its actor",
             |w: &mut World, _| {
                 let db = w.db();
-                let db = db.borrow();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 let row = db
                     .plan_overrides
                     .values()
@@ -752,34 +750,31 @@ fn steps() -> Steps<World> {
                 )
             },
         )
-        .then("the workflow proceeds to implementation", |w: &mut World, _| {
-            let receipt = w
-                .override_receipt
-                .as_ref()
-                .ok_or("no override receipt")?;
-            ensure(
-                receipt["status"] == json!("implement_queued")
-                    && receipt["phase"] == json!("implement"),
-                format!("the receipt was {receipt}"),
-            )?;
-            let db = w.db();
-            let db = db.borrow();
-            let workflow = &db.workflows[&ext_workflow_id().to_string()];
-            ensure(
-                workflow["enabled"] == json!(true)
-                    && workflow["state"]["approved_plan"]["sha256"]
-                        == json!(sha256_hex(PLAN_CONTENT.as_bytes())),
-                "the workflow does not carry the approved plan",
-            )?;
-            let implement = db.tasks.values().find(|row| {
-                row["mode"] == json!("implement")
-                    && row["workflow_id"] == json!(ext_workflow_id().to_string())
-            });
-            ensure(
-                implement.is_some(),
-                "no implementation task was queued",
-            )
-        })
+        .then(
+            "the workflow proceeds to implementation",
+            |w: &mut World, _| {
+                let receipt = w.override_receipt.as_ref().ok_or("no override receipt")?;
+                ensure(
+                    receipt["status"] == json!("implement_queued")
+                        && receipt["phase"] == json!("implement"),
+                    format!("the receipt was {receipt}"),
+                )?;
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                let workflow = &db.workflows[&ext_workflow_id().to_string()];
+                ensure(
+                    workflow["enabled"] == json!(true)
+                        && workflow["state"]["approved_plan"]["sha256"]
+                            == json!(sha256_hex(PLAN_CONTENT.as_bytes())),
+                    "the workflow does not carry the approved plan",
+                )?;
+                let implement = db.tasks.values().find(|row| {
+                    row["mode"] == json!("implement")
+                        && row["workflow_id"] == json!(ext_workflow_id().to_string())
+                });
+                ensure(implement.is_some(), "no implementation task was queued")
+            },
+        )
 }
 
 #[test]

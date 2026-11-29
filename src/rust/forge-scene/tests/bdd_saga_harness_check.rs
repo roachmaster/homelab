@@ -71,8 +71,11 @@ fn saga_tx_savepoints_and_error_rollback_restore_snapshot() {
             Ok(json!({}))
         })
         .expect("savepoint rollback commits prior work");
-    assert_eq!(db.borrow().events.len(), 1);
-    assert_eq!(db.borrow().events[0]["task_id"], json!(task_a.to_string()));
+    assert_eq!(db.lock().unwrap_or_else(|p| p.into_inner()).events.len(), 1);
+    assert_eq!(
+        db.lock().unwrap_or_else(|p| p.into_inner()).events[0]["task_id"],
+        json!(task_a.to_string())
+    );
 
     // Returning Err from run() restores the pre-transaction snapshot completely.
     let err = factory
@@ -92,7 +95,7 @@ fn saga_tx_savepoints_and_error_rollback_restore_snapshot() {
         .expect_err("failing tx must return Err");
     assert!(matches!(err, WorkError::Rejected { status: 409, .. }));
     assert_eq!(
-        db.borrow().events.len(),
+        db.lock().unwrap_or_else(|p| p.into_inner()).events.len(),
         1,
         "failed tx must roll back partial writes"
     );
@@ -133,8 +136,12 @@ fn external_saga_tx_savepoints_and_error_rollback_restore_snapshot() {
             Ok(json!({}))
         })
         .expect("external savepoint rollback succeeds");
-    assert_eq!(db.borrow().events.len(), 1);
-    assert!(db.borrow().control_receipts.is_empty());
+    assert_eq!(db.lock().unwrap_or_else(|p| p.into_inner()).events.len(), 1);
+    assert!(db
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .control_receipts
+        .is_empty());
 
     let err = factory
         .run(false, &mut |tx| {
@@ -152,7 +159,11 @@ fn external_saga_tx_savepoints_and_error_rollback_restore_snapshot() {
         })
         .expect_err("failing external tx returns Err");
     assert!(matches!(err, WorkError::Rejected { status: 409, .. }));
-    assert!(db.borrow().control_receipts.is_empty());
+    assert!(db
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .control_receipts
+        .is_empty());
 }
 
 #[test]
@@ -160,7 +171,7 @@ fn insert_event_triggers_operator_cancelled_and_blocked_event_guards() {
     let db = shared_db();
     let wf_id = Uuid::new_v4();
     let task_id = Uuid::new_v4();
-    db.borrow_mut().tasks.insert(
+    db.lock().unwrap_or_else(|p| p.into_inner()).tasks.insert(
         task_id.to_string(),
         json!({
             "id": task_id.to_string(),
@@ -200,7 +211,7 @@ fn insert_event_triggers_operator_cancelled_and_blocked_event_guards() {
         "operator_cancelled must fire on insert_event rows"
     );
     assert!(blocked, "blocked_event must fire on insert_event rows");
-    let ev = &db.borrow().events[0];
+    let ev = &db.lock().unwrap_or_else(|p| p.into_inner()).events[0];
     assert_eq!(ev["actor_kind"], json!("operator"));
     assert_eq!(ev["actor_id"], json!("owner"));
     assert_eq!(ev["payload"]["actor"]["kind"], json!("operator"));
@@ -238,4 +249,46 @@ fn external_control_receipt_insert_is_visible_to_cancel_receipt_exists() {
         exists,
         "cancel_receipt_exists must match receipts written by insert_control_receipt"
     );
+}
+
+#[test]
+fn shared_db_is_send_sync_and_tracks_correlation_id() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<saga_harness::SharedDb>();
+
+    let db = shared_db();
+    let task_id = Uuid::new_v4();
+    let corr_id = Uuid::new_v4();
+    saga_harness::lock_db(&db).tasks.insert(
+        task_id.to_string(),
+        json!({
+            "id": task_id.to_string(),
+            "task_id": task_id.to_string(),
+            "correlation_id": corr_id.to_string(),
+            "project_alias": "homelab",
+        }),
+    );
+
+    let bg = db.clone();
+    std::thread::spawn(move || {
+        let mut guard = saga_harness::lock_db(&bg);
+        saga_harness::record_event(
+            &mut guard,
+            "homelab",
+            task_id,
+            "started",
+            json!({}),
+            &Actor::new(ActorKind::Worker, "worker-1"),
+            None,
+            None,
+            false,
+        );
+    })
+    .join()
+    .expect("worker thread joined");
+
+    let guard = saga_harness::lock_db(&db);
+    let events = guard.task_events(task_id);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["correlation_id"], json!(corr_id.to_string()));
 }

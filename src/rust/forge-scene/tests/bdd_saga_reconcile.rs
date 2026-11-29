@@ -199,7 +199,7 @@ impl World {
         let recipe = PinnedRecipe::from_snapshot(&snapshot, "author_implement", &native)
             .expect("the implement recipe resolves");
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             workflow_id.to_string(),
             json!({
@@ -324,7 +324,7 @@ impl World {
     fn task_status(&self, index: u128) -> String {
         let (_, task_id, _, _) = ids(index);
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.tasks[&task_id.to_string()]["status"]
             .as_str()
             .unwrap_or("")
@@ -333,7 +333,7 @@ impl World {
 
     fn recoveries(&self) -> Vec<Value> {
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.actions
             .values()
             .filter(|row| {
@@ -373,7 +373,7 @@ fn steps() -> Steps<World> {
                 // Re-seed task 0 with its receipt.
                 let db = w.db();
                 let (_, task_id, attempt_id, receipt_id) = ids(0);
-                let mut db = db.borrow_mut();
+                let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
                 db.receipts.insert(
                     receipt_id.to_string(),
                     json!({
@@ -410,7 +410,7 @@ fn steps() -> Steps<World> {
                 for index in indexes {
                     let (_, task_id, attempt_id, receipt_id) = ids(index);
                     let db = w.db();
-                    let mut db = db.borrow_mut();
+                    let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
                     db.receipts.insert(
                         receipt_id.to_string(),
                         json!({
@@ -449,25 +449,28 @@ fn steps() -> Steps<World> {
         .then("the task is queued again", |w: &mut World, _| {
             ensure(w.task_status(0) == "queued", "the task was not re-queued")
         })
-        .then("the recovery is recorded against the receipt", |w: &mut World, _| {
-            let recoveries = w.recoveries();
-            ensure(recoveries.len() == 1, "the recovery was not recorded once")?;
-            let (_, _, attempt_id, receipt_id) = ids(0);
-            ensure(
-                recoveries[0]["source_key"]
-                    == json!(format!("native-deadline-retry:{attempt_id}")),
-                "the recovery names another attempt",
-            )?;
-            ensure(
-                recoveries[0]["intent"]["reconciliation_receipt_id"]
-                    == json!(receipt_id.to_string()),
-                "the recovery names another receipt",
-            )?;
-            ensure(
-                recoveries[0]["finish_receipt"]["status"] == json!("native_deadline_retried"),
-                "the recorded finish is not the deadline retry",
-            )
-        })
+        .then(
+            "the recovery is recorded against the receipt",
+            |w: &mut World, _| {
+                let recoveries = w.recoveries();
+                ensure(recoveries.len() == 1, "the recovery was not recorded once")?;
+                let (_, _, attempt_id, receipt_id) = ids(0);
+                ensure(
+                    recoveries[0]["source_key"]
+                        == json!(format!("native-deadline-retry:{attempt_id}")),
+                    "the recovery names another attempt",
+                )?;
+                ensure(
+                    recoveries[0]["intent"]["reconciliation_receipt_id"]
+                        == json!(receipt_id.to_string()),
+                    "the recovery names another receipt",
+                )?;
+                ensure(
+                    recoveries[0]["finish_receipt"]["status"] == json!("native_deadline_retried"),
+                    "the recorded finish is not the deadline retry",
+                )
+            },
+        )
         .then("all six tasks are queued again", |w: &mut World, _| {
             for index in 0..6 {
                 ensure(
@@ -477,35 +480,38 @@ fn steps() -> Steps<World> {
             }
             Ok(())
         })
-        .then("six recoveries are recorded, one per receipt", |w: &mut World, _| {
-            let recoveries = w.recoveries();
-            ensure(recoveries.len() == 6, "the recoveries were not all recorded")?;
-            let mut receipts: Vec<String> = recoveries
-                .iter()
-                .map(|row| {
-                    row["intent"]["reconciliation_receipt_id"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_string()
-                })
-                .collect();
-            receipts.sort();
-            receipts.dedup();
-            ensure(receipts.len() == 6, "two recoveries share one receipt")
-        })
+        .then(
+            "six recoveries are recorded, one per receipt",
+            |w: &mut World, _| {
+                let recoveries = w.recoveries();
+                ensure(
+                    recoveries.len() == 6,
+                    "the recoveries were not all recorded",
+                )?;
+                let mut receipts: Vec<String> = recoveries
+                    .iter()
+                    .map(|row| {
+                        row["intent"]["reconciliation_receipt_id"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string()
+                    })
+                    .collect();
+                receipts.sort();
+                receipts.dedup();
+                ensure(receipts.len() == 6, "two recoveries share one receipt")
+            },
+        )
         .then("no task is lost or duplicated", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.tasks.len() == 6, "the task set changed size")
         })
 }
 
 #[test]
 fn saga_reconcile_feature() {
-    let report = verify(
-        include_str!("../features/saga_reconcile.feature"),
-        &steps(),
-    )
-    .unwrap_or_else(|errors| panic!("saga_reconcile.feature failed:\n{errors}"));
+    let report = verify(include_str!("../features/saga_reconcile.feature"), &steps())
+        .unwrap_or_else(|errors| panic!("saga_reconcile.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 3);
 }

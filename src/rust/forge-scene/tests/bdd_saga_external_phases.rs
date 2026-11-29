@@ -27,8 +27,7 @@ use saga_harness::{shared_db, ExternalSagaTxFactory, SharedDb};
 const PROJECT: &str = "homelab";
 const AUTHOR: &str = "muse-db-primary";
 const REVIEWER: &str = "codex-reviewer";
-const NATIVE_DIGEST: &str =
-    "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
+const NATIVE_DIGEST: &str = "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const CANDIDATE_COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const CANDIDATE_TREE: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -124,7 +123,7 @@ impl World {
 
     fn workflow(&self) -> Value {
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows
             .values()
             .next()
@@ -134,7 +133,7 @@ impl World {
 
     fn assignment_for(&self, task_id: Uuid) -> Uuid {
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.assignments
             .values()
             .find(|row| row["task_id"] == json!(task_id.to_string()))
@@ -151,7 +150,7 @@ impl World {
         let db = self.db();
         let root = Uuid::new_v4();
         self.root_task = Some(root);
-        db.borrow_mut().tasks.insert(
+        db.lock().unwrap_or_else(|p| p.into_inner()).tasks.insert(
             root.to_string(),
             json!({
                 "id": root.to_string(),
@@ -186,7 +185,7 @@ impl World {
     /// `kind` with the scripted result.
     fn complete_action(&self, kind: &str, result: Value) {
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         let action = db
             .actions
             .values_mut()
@@ -199,7 +198,7 @@ impl World {
     fn publish_artifact(&self, task_id: Uuid, content: &str) {
         let assignment = self.assignment_for(task_id);
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(task) = db.tasks.get_mut(&task_id.to_string()) {
             task["status"] = json!("awaiting_review");
         }
@@ -219,7 +218,7 @@ impl World {
     fn publish_verdict(&self, decision: &str) {
         let (review, critic_id) = {
             let db = self.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let review = db
                 .reviews
                 .values()
@@ -267,7 +266,7 @@ impl World {
         let attempt_id = Uuid::new_v4();
         let receipt_id = Uuid::new_v4();
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         let (revision, unit) = {
             let critic = db
                 .tasks
@@ -303,10 +302,7 @@ impl World {
         // pins the base; the plan review is queued.
         self.publish_artifact(self.root_task.expect("root"), PLAN_CONTENT);
         self.tick()?;
-        self.complete_action(
-            "source",
-            json!({"receipt": {"base_revision": BASE}}),
-        );
+        self.complete_action("source", json!({"receipt": {"base_revision": BASE}}));
         self.tick()?;
         Ok(())
     }
@@ -315,14 +311,19 @@ impl World {
         self.plan_leg()?;
         self.publish_verdict("approve");
         self.tick()?; // consume plan review -> implement queued
-        // The author returns the candidate manifest.
+                      // The author returns the candidate manifest.
         let implement = self
             .db()
-            .borrow()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .tasks
             .values()
             .find(|row| row["mode"] == json!("implement"))
-            .and_then(|row| row["id"].as_str().and_then(|text| Uuid::parse_str(text).ok()))
+            .and_then(|row| {
+                row["id"]
+                    .as_str()
+                    .and_then(|text| Uuid::parse_str(text).ok())
+            })
             .expect("the implementation task exists");
         let manifest = json!({
             "version": 1,
@@ -332,12 +333,15 @@ impl World {
             "summary": "The implementation is complete.",
             "source_branch": Value::Null,
         });
-        self.publish_artifact(implement, &serde_json::to_string(&manifest).expect("manifest"));
+        self.publish_artifact(
+            implement,
+            &serde_json::to_string(&manifest).expect("manifest"),
+        );
         self.tick()?; // prepare action queued
-        // The delivery daemon prepares the candidate.
+                      // The delivery daemon prepares the candidate.
         let prepare_id = {
             let db = self.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             db.actions
                 .values()
                 .find(|row| row["kind"] == json!("prepare"))
@@ -350,11 +354,12 @@ impl World {
             "version": 1,
             "policy": {"checks": ["fmt", "test"]},
         });
-        let policy = VerificationPolicySnapshot::parse_dict(&envelope)
-            .map_err(|error| error.to_string())?;
+        let policy =
+            VerificationPolicySnapshot::parse_dict(&envelope).map_err(|error| error.to_string())?;
         let artifact_digest = "a".repeat(64);
-        let identity = VerificationIdentity::new(&artifact_digest, &policy.policy_sha256(), prepare_uuid)
-            .map_err(|error| error.to_string())?;
+        let identity =
+            VerificationIdentity::new(&artifact_digest, &policy.policy_sha256(), prepare_uuid)
+                .map_err(|error| error.to_string())?;
         let candidate = json!({
             "candidate_commit": CANDIDATE_COMMIT,
             "candidate_tree": CANDIDATE_TREE,
@@ -418,9 +423,10 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
-        .given("the external workflow can admit a plan task", |w: &mut World, _| {
-            w.admit()
-        })
+        .given(
+            "the external workflow can admit a plan task",
+            |w: &mut World, _| w.admit(),
+        )
         .when(
             "the author publishes the plan and the source action completes",
             |w: &mut World, _| w.plan_leg(),
@@ -447,7 +453,7 @@ fn steps() -> Steps<World> {
             "an implementation task is queued for the author",
             |w: &mut World, _| {
                 let db = w.db();
-                let db = db.borrow();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 ensure(
                     db.tasks.values().any(|row| {
                         row["mode"] == json!("implement")
@@ -458,12 +464,15 @@ fn steps() -> Steps<World> {
                 )
             },
         )
-        .then("the workflow is in phase plan revision", |w: &mut World, _| {
-            ensure(
-                w.workflow()["phase"] == json!("plan_revision"),
-                "the workflow did not enter plan revision",
-            )
-        })
+        .then(
+            "the workflow is in phase plan revision",
+            |w: &mut World, _| {
+                ensure(
+                    w.workflow()["phase"] == json!("plan_revision"),
+                    "the workflow did not enter plan revision",
+                )
+            },
+        )
         .then(
             "a new plan task is queued with the revision counted",
             |w: &mut World, _| {
@@ -473,7 +482,7 @@ fn steps() -> Steps<World> {
                     "the revision was not counted",
                 )?;
                 let db = w.db();
-                let db = db.borrow();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 ensure(
                     db.tasks.values().any(|row| {
                         row["mode"] == json!("plan")
@@ -487,17 +496,15 @@ fn steps() -> Steps<World> {
         .then("the workflow is completed", |w: &mut World, _| {
             let workflow = w.workflow();
             ensure(
-                workflow["phase"] == json!("completed")
-                    && workflow["enabled"] == json!(false),
+                workflow["phase"] == json!("completed") && workflow["enabled"] == json!(false),
                 "the workflow did not complete",
             )
         })
         .then("the root task is completed", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(
-                db.tasks[&w.root_task.expect("root").to_string()]["status"]
-                    == json!("completed"),
+                db.tasks[&w.root_task.expect("root").to_string()]["status"] == json!("completed"),
                 "the root task did not complete",
             )
         })
@@ -506,8 +513,7 @@ fn steps() -> Steps<World> {
             |w: &mut World, _| {
                 let workflow = w.workflow();
                 ensure(
-                    workflow["state"]["merge_receipt"]["merge_commit"]
-                        == json!(CANDIDATE_COMMIT),
+                    workflow["state"]["merge_receipt"]["merge_commit"] == json!(CANDIDATE_COMMIT),
                     "the merge receipt does not name the candidate",
                 )
             },

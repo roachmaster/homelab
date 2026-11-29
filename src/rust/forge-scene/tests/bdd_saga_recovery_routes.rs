@@ -224,7 +224,7 @@ impl World {
         let snapshot = snapshot();
         let recipe = PinnedRecipe::from_snapshot(&snapshot, "author_plan", &native)
             .expect("the author plan recipe resolves");
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             workflow_id().to_string(),
             json!({
@@ -420,7 +420,7 @@ fn steps() -> Steps<World> {
             "a route can already be recorded for the task",
             |w: &mut World, _| {
                 let db = w.db();
-                let mut db = db.borrow_mut();
+                let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
                 let action_id = Uuid::from_u128(900);
                 db.actions.insert(
                     action_id.to_string(),
@@ -455,7 +455,7 @@ fn steps() -> Steps<World> {
                         format!("receipt was {receipt}"),
                     )?;
                     let db = w.db();
-                    let db = db.borrow();
+                    let db = db.lock().unwrap_or_else(|p| p.into_inner());
                     let task = db
                         .tasks
                         .get(&task_id().to_string())
@@ -478,7 +478,7 @@ fn steps() -> Steps<World> {
         })
         .then("the route to the backup is recorded", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let routes: Vec<&Value> = db
                 .actions
                 .values()
@@ -501,7 +501,7 @@ fn steps() -> Steps<World> {
         })
         .then("no second route is recorded", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.actions.len() == 1, "a second route was recorded")
         })
         .then("the task waits for its allowance", |w: &mut World, _| {
@@ -513,7 +513,7 @@ fn steps() -> Steps<World> {
         })
         .then("the wait is recorded exactly once", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let waits: Vec<&Value> = db
                 .actions
                 .values()

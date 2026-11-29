@@ -35,8 +35,7 @@ use saga_harness::{shared_db, ExternalSagaTxFactory, SharedDb};
 const PROJECT: &str = "homelab";
 const AUTHOR: &str = "muse-db-primary";
 const REVIEWER: &str = "codex-reviewer";
-const NATIVE_DIGEST: &str =
-    "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
+const NATIVE_DIGEST: &str = "58a3f1c876630627ee01220b0d45524557cf3f4f685993f027ee31d9fe52d523";
 
 struct SagaCatalog;
 
@@ -322,7 +321,7 @@ impl World {
         let db = self.db();
         let task_id = Uuid::from_u128(301);
         self.task_id = Some(task_id);
-        db.borrow_mut().tasks.insert(
+        db.lock().unwrap_or_else(|p| p.into_inner()).tasks.insert(
             task_id.to_string(),
             json!({
                 "id": task_id.to_string(),
@@ -362,7 +361,7 @@ impl World {
     fn seed_escalated(&mut self) {
         let snapshot = snapshot();
         let db = self.db();
-        let mut db = db.borrow_mut();
+        let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.workflows.insert(
             workflow_id().to_string(),
             json!({
@@ -422,7 +421,7 @@ impl World {
 
     fn task_status(&self, task_id: Uuid) -> String {
         let db = self.db();
-        let db = db.borrow();
+        let db = db.lock().unwrap_or_else(|p| p.into_inner());
         db.tasks[&task_id.to_string()]["status"]
             .as_str()
             .unwrap_or("")
@@ -449,14 +448,17 @@ fn steps() -> Steps<World> {
         .given("the author's attempt can be live", |w: &mut World, _| {
             let db = w.db();
             let attempt_id = Uuid::from_u128(302);
-            db.borrow_mut().attempts.insert(
-                attempt_id.to_string(),
-                json!({
-                    "id": attempt_id.to_string(),
-                    "task_id": w.task_id.expect("task admitted").to_string(),
-                    "status": "running",
-                }),
-            );
+            db.lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .attempts
+                .insert(
+                    attempt_id.to_string(),
+                    json!({
+                        "id": attempt_id.to_string(),
+                        "task_id": w.task_id.expect("task admitted").to_string(),
+                        "status": "running",
+                    }),
+                );
             Ok(())
         })
         .given(
@@ -470,20 +472,26 @@ fn steps() -> Steps<World> {
             "a person can have cancelled work in the workflow",
             |w: &mut World, _| {
                 let db = w.db();
-                db.borrow_mut().events.push(json!({
-                    "task_id": root_task_id().to_string(),
-                    "kind": "cancelled",
-                    "actor_kind": "operator",
-                    "actor_id": "owner",
-                    "occurred_at": "2026-11-27T01:30:00+00:00",
-                }));
+                db.lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .events
+                    .push(json!({
+                        "task_id": root_task_id().to_string(),
+                        "kind": "cancelled",
+                        "actor_kind": "operator",
+                        "actor_id": "owner",
+                        "occurred_at": "2026-11-27T01:30:00+00:00",
+                    }));
                 Ok(())
             },
         )
-        .when("the owner cancels the task with a cause", |w: &mut World, _| {
-            w.cancel(Some("operator_request"));
-            Ok(())
-        })
+        .when(
+            "the owner cancels the task with a cause",
+            |w: &mut World, _| {
+                w.cancel(Some("operator_request"));
+                Ok(())
+            },
+        )
         .when(
             "the owner cancels the task with an unknown cause",
             |w: &mut World, _| {
@@ -495,27 +503,30 @@ fn steps() -> Steps<World> {
             w.revive();
             Ok(())
         })
-        .then("the cancellation receipt is recorded", |w: &mut World, _| {
-            let result = w.cancel.as_ref().ok_or("no cancel result")?;
-            match result {
-                Ok(Some(receipt)) => ensure(
-                    receipt["status"] == json!("cancelled"),
-                    format!("receipt was {receipt}"),
-                ),
-                other => Err(format!("the cancel did not record a receipt: {other:?}")),
-            }?;
-            let db = w.db();
-            let db = db.borrow();
-            ensure(
-                db.control_receipts.len() == 1,
-                "the control receipt was not stored",
-            )
-        })
+        .then(
+            "the cancellation receipt is recorded",
+            |w: &mut World, _| {
+                let result = w.cancel.as_ref().ok_or("no cancel result")?;
+                match result {
+                    Ok(Some(receipt)) => ensure(
+                        receipt["status"] == json!("cancelled"),
+                        format!("receipt was {receipt}"),
+                    ),
+                    other => Err(format!("the cancel did not record a receipt: {other:?}")),
+                }?;
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                ensure(
+                    db.control_receipts.len() == 1,
+                    "the control receipt was not stored",
+                )
+            },
+        )
         .then(
             "the event stream shows cancelled carrying the cause",
             |w: &mut World, _| {
                 let db = w.db();
-                let db = db.borrow();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 let task_id = w.task_id.expect("task admitted");
                 ensure(
                     db.event_kinds(task_id).contains(&"cancelled".to_string()),
@@ -556,7 +567,7 @@ fn steps() -> Steps<World> {
         })
         .then("the workflow phase is cancelled", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let phases: Vec<String> = db
                 .workflows
                 .values()
@@ -597,18 +608,17 @@ fn steps() -> Steps<World> {
             "the workflow is enabled in phase implement",
             |w: &mut World, _| {
                 let db = w.db();
-                let db = db.borrow();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 let workflow = &db.workflows[&workflow_id().to_string()];
                 ensure(
-                    workflow["phase"] == json!("implement")
-                        && workflow["enabled"] == json!(true),
+                    workflow["phase"] == json!("implement") && workflow["enabled"] == json!(true),
                     "the workflow was not re-enabled in implement",
                 )
             },
         )
         .then("the revival is recorded", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(
                 db.actions.values().any(|row| {
                     row["source_key"]
@@ -636,7 +646,7 @@ fn steps() -> Steps<World> {
         )
         .then("no superseding task is created", |w: &mut World, _| {
             let db = w.db();
-            let db = db.borrow();
+            let db = db.lock().unwrap_or_else(|p| p.into_inner());
             ensure(db.tasks.len() == 1, "a superseding task was created")
         })
 }
