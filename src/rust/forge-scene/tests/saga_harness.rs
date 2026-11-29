@@ -38,6 +38,7 @@ pub struct SagaDb {
     pub ext_artifacts: BTreeMap<String, Value>,
     pub control_receipts: BTreeMap<String, Value>,
     pub budgets: BTreeMap<String, Value>,
+    pub plan_overrides: BTreeMap<String, Value>,
     pub scope_disabled: Vec<String>,
     pub clock: i128,
     seq: u64,
@@ -1906,7 +1907,11 @@ impl ExternalTx for ExternalSagaTx {
     
     }
     fn cancel_receipt_exists(&mut self, task_ids: &[Uuid]) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: ExternalTx::cancel_receipt_exists not yet live")
+        let db = self.db.borrow();
+        Ok(db.control_receipts.values().any(|row| {
+            task_ids.iter().any(|id| text(row, "task_id") == id.to_string())
+                && row["receipt"]["status"].as_str() == Some("cancelled")
+        }))
     }
     fn control_receipt(
         &mut self,
@@ -1950,11 +1955,26 @@ impl ExternalTx for ExternalSagaTx {
     fn insert_review_row(&mut self, row: &Value) -> Result<(), WorkError> {
         unimplemented!("saga harness: ExternalTx::insert_review_row not yet live")
     }
-    fn review_row(&mut self, review_id: Uuid, lock: LockMode) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::review_row not yet live")
+    fn review_row(
+        &mut self,
+        review_id: Uuid,
+        _lock: LockMode,
+    ) -> Result<Option<Value>, WorkError> {
+        Ok(self.db.borrow().reviews.get(&review_id.to_string()).cloned())
     }
-    fn update_review_row(&mut self, review_id: Uuid, set: &Value) -> Result<u64, WorkError> {
-        unimplemented!("saga harness: ExternalTx::update_review_row not yet live")
+    fn update_review_row(
+        &mut self,
+        review_id: Uuid,
+        set: &Value,
+    ) -> Result<u64, WorkError> {
+        let mut db = self.db.borrow_mut();
+        match db.reviews.get_mut(&review_id.to_string()) {
+            Some(row) => {
+                apply_set(row, set);
+                Ok(1)
+            }
+            None => Ok(0),
+        }
     }
     fn reviewing_reviewer_task(&mut self, workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
         unimplemented!("saga harness: ExternalTx::reviewing_reviewer_task not yet live")
@@ -2001,26 +2021,101 @@ impl ExternalTx for ExternalSagaTx {
         }
         Ok(count)
     }
-    fn native_attempt(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, revision: i64,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::native_attempt not yet live")
+    fn native_attempt(
+        &mut self,
+        _project: &str,
+        task_id: Uuid,
+        attempt_id: Uuid,
+        revision: i64,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .attempts
+            .values()
+            .find(|row| {
+                text(row, "task_id") == task_id.to_string()
+                    && (uuid_of(row, "id") == Some(attempt_id)
+                        || uuid_of(row, "attempt_id") == Some(attempt_id))
+                    && number(row, "task_revision") == Some(revision)
+            })
+            .cloned())
     }
-    fn result_chunks(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid,) -> Result<Vec<String>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::result_chunks not yet live")
+    fn result_chunks(
+        &mut self,
+        _project: &str,
+        _task_id: Uuid,
+        attempt_id: Uuid,
+    ) -> Result<Vec<String>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .attempts
+            .values()
+            .find(|row| {
+                uuid_of(row, "id") == Some(attempt_id)
+                    || uuid_of(row, "attempt_id") == Some(attempt_id)
+            })
+            .and_then(|row| row["chunks"].as_array().cloned())
+            .map(|chunks| {
+                chunks
+                    .iter()
+                    .filter_map(|chunk| chunk.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default())
     }
     fn failed_attempt(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, revision: i64, outcome: &str, summary: &str,) -> Result<Option<Value>, WorkError> {
         unimplemented!("saga harness: ExternalTx::failed_attempt not yet live")
     }
-    fn reconciliation_by(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, receipt_id: Uuid,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::reconciliation_by not yet live")
+    fn reconciliation_by(
+        &mut self,
+        _project: &str,
+        task_id: Uuid,
+        attempt_id: Uuid,
+        receipt_id: Uuid,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .receipts
+            .get(&receipt_id.to_string())
+            .filter(|row| {
+                text(row, "task_id") == task_id.to_string()
+                    && text(row, "attempt_id") == attempt_id.to_string()
+            })
+            .cloned())
     }
-    fn attempt_unit_name(&mut self, attempt_id: Uuid) -> Result<Option<String>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::attempt_unit_name not yet live")
+    fn attempt_unit_name(
+        &mut self,
+        attempt_id: Uuid,
+    ) -> Result<Option<String>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .attempts
+            .values()
+            .find(|row| {
+                uuid_of(row, "id") == Some(attempt_id)
+                    || uuid_of(row, "attempt_id") == Some(attempt_id)
+            })
+            .and_then(|row| row["unit_name"].as_str().map(str::to_string)))
     }
-    fn existing_override(&mut self, workflow_id: Uuid) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::existing_override not yet live")
+    fn existing_override(
+        &mut self,
+        workflow_id: Uuid,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .plan_overrides
+            .values()
+            .find(|row| text(row, "workflow_id") == workflow_id.to_string())
+            .cloned())
     }
     fn insert_plan_override(&mut self, row: &Value) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_plan_override not yet live")
+        let mut db = self.db.borrow_mut();
+        let key = row["override_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        db.plan_overrides.insert(key, row.clone());
+        Ok(())
     }
 }
 
