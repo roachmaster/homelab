@@ -6,6 +6,8 @@ use crate::ports::{
     DocError, DocFsRequest, DocFsResponse, DocProcRequest, DocProcResponse, SystemDocFs,
 };
 use crate::process::SystemDocProcess;
+use crate::proposals::{build_proposal_pdf, ProposalKind, ProposalPdfReport};
+use crate::wireframes::{build_wireframes, WireframeRecord};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, Singleton, Transient};
@@ -69,6 +71,30 @@ where
         reviewed_on: &str,
     ) -> Result<CaptureExportReport, DocError> {
         export_captures(&self.fs, run_dir, &self.config.repo_root, reviewed_on)
+    }
+
+    pub fn build_wireframes(
+        &self,
+        output_dir: &Path,
+        render_pngs: bool,
+    ) -> Result<Vec<WireframeRecord>, DocError> {
+        build_wireframes(&self.fs, &self.process, output_dir, render_pngs)
+    }
+
+    pub fn build_proposal_pdf(
+        &self,
+        kind: ProposalKind,
+        output_path: Option<&Path>,
+        export_diagram_pdfs: bool,
+    ) -> Result<ProposalPdfReport, DocError> {
+        build_proposal_pdf(
+            &self.fs,
+            &self.process,
+            &self.config.repo_root,
+            kind,
+            output_path,
+            export_diagram_pdfs,
+        )
     }
 }
 

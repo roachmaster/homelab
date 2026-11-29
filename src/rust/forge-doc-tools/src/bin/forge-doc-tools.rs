@@ -2,7 +2,7 @@
 
 use forge_core::bootstrap::Registry;
 use forge_core::provider::InstanceProvider;
-use forge_doc_tools::{register_doc_tools, DocToolsConfig, MermaidRenderOptions};
+use forge_doc_tools::{register_doc_tools, DocToolsConfig, MermaidRenderOptions, ProposalKind};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -30,7 +30,7 @@ fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         println!(
-            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]"
+            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]\n  forge-doc-tools wireframes [--output-dir DIR] [--svg-only]\n  forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]"
         );
         return Ok(());
     }
@@ -149,6 +149,101 @@ fn run() -> Result<(), String> {
             println!(
                 "Exported {} reviewed fixture captures",
                 report.captures.len()
+            );
+        }
+        "wireframes" => {
+            let mut output_dir = PathBuf::from("docs/design/forge-ide-wireframes");
+            let mut render_pngs = true;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output-dir" => {
+                        output_dir =
+                            PathBuf::from(args.get(i + 1).ok_or("--output-dir requires a value")?);
+                        i += 2;
+                    }
+                    "--svg-only" => {
+                        render_pngs = false;
+                        i += 1;
+                    }
+                    other => return Err(format!("unrecognized argument: {other}")),
+                }
+            }
+            let config = DocToolsConfig {
+                repo_root: PathBuf::from("."),
+                mermaid_renderer: "mmdr".to_string(),
+            };
+            let frozen = Registry::new()
+                .register(register_doc_tools(config).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?
+                .freeze()
+                .map_err(|e| e.to_string())?;
+            let ((), factories) = frozen.into_factories();
+            let singleton = factories
+                .service
+                .into_singleton()
+                .map_err(|e| e.to_string())?;
+            let svc = singleton.acquire().map_err(|e| e.to_string())?;
+            let records = svc
+                .build_wireframes(&output_dir, render_pngs)
+                .map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&records).map_err(|e| e.to_string())?
+            );
+        }
+        "proposal-pdf" => {
+            if args.is_empty() {
+                return Err(
+                    "usage: forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]".into(),
+                );
+            }
+            let kind = ProposalKind::from_name(&args.remove(0)).map_err(|e| e.to_string())?;
+            let mut output: Option<PathBuf> = None;
+            let mut repo_root = PathBuf::from(".");
+            let mut export_diagrams = true;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => {
+                        output = Some(PathBuf::from(
+                            args.get(i + 1).ok_or("--output requires a value")?,
+                        ));
+                        i += 2;
+                    }
+                    "--repo-root" => {
+                        repo_root =
+                            PathBuf::from(args.get(i + 1).ok_or("--repo-root requires a value")?);
+                        i += 2;
+                    }
+                    "--no-inkscape" => {
+                        export_diagrams = false;
+                        i += 1;
+                    }
+                    other => return Err(format!("unrecognized argument: {other}")),
+                }
+            }
+            let config = DocToolsConfig {
+                repo_root,
+                mermaid_renderer: "mmdr".to_string(),
+            };
+            let frozen = Registry::new()
+                .register(register_doc_tools(config).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?
+                .freeze()
+                .map_err(|e| e.to_string())?;
+            let ((), factories) = frozen.into_factories();
+            let singleton = factories
+                .service
+                .into_singleton()
+                .map_err(|e| e.to_string())?;
+            let svc = singleton.acquire().map_err(|e| e.to_string())?;
+            let report = svc
+                .build_proposal_pdf(kind, output.as_deref(), export_diagrams)
+                .map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
             );
         }
         other => return Err(format!("unknown subcommand: {other}")),

@@ -1,4 +1,4 @@
-# Repository entry point. Requires GNU Make, stable Rust + rustfmt/clippy, Python 3.
+# Repository entry point. Requires GNU Make and stable Rust + rustfmt/clippy.
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))

@@ -22,7 +22,6 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
       CARGO_TERM_COLOR: always
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
@@ -48,10 +47,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            postgresql-16 postgresql-client-16 libpq-dev python3-yaml
+            postgresql-16 postgresql-client-16 libpq-dev
           test -x /usr/lib/postgresql/16/bin/initdb
           command -v pg_config
-          python3 -B -c "import yaml"
       - name: Verify game asset cooking and pixel-art exports
         run: |
           cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-cook
@@ -68,7 +66,6 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
       CARGO_TERM_COLOR: always
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
@@ -83,11 +80,11 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo fetch --manifest-path src/rust/Cargo.toml --locked
           node --version
-      - name: Install game asset cooker and YAML prerequisites
+      - name: Install game asset cooker prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgdk-pixbuf2.0-bin librsvg2-common imagemagick python3-yaml
+            libgdk-pixbuf2.0-bin librsvg2-common imagemagick
       - name: Formatting, portal style, and DAG guard
         run: |
           make fmt-check

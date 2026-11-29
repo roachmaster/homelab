@@ -238,3 +238,33 @@ fn pr_fast_gate_uses_rust_forge_repo_without_inline_python() {
     assert!(run.contains("forge-repo -- affected-plan-check"));
     assert!(!run.contains("python3"));
 }
+
+#[test]
+fn repository_contains_zero_python_source_files() {
+    let root = repo_root();
+    let mut stack = vec![root.clone()];
+    let mut found = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let name_s = name.to_string_lossy();
+            if matches!(
+                name_s.as_ref(),
+                ".git" | "target" | "node_modules" | "__pycache__" | ".venv"
+            ) {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("py") {
+                found.push(path.strip_prefix(&root).unwrap().display().to_string());
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "Python files must not remain in the repository: {found:?}"
+    );
+}
