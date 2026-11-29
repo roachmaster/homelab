@@ -1,9 +1,6 @@
-//! Optional hosted, low-level system clients grouped by cohesive modules.
-//!
-//! The default `disk` feature preserves native filesystem access. Opt-in
-//! `node` adds local observations. Neither is a mandatory dependency of
-//! Forge's core contracts.
+//! Compatibility shim re-exporting `forge_clients::{disk, node}`.
+
 #[cfg(feature = "disk")]
-pub mod disk;
+pub use forge_clients::disk;
 #[cfg(feature = "node")]
-pub mod node;
+pub use forge_clients::node;

@@ -614,6 +614,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-clients"
+version = "0.1.0"
+dependencies = [
+ "forge-core",
+ "nix 0.31.3",
+]
+
+[[package]]
 name = "forge-core"
 version = "0.1.0"
 
@@ -849,8 +857,8 @@ dependencies = [
 name = "forge-process"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "nix 0.31.3",
 ]
 
 [[package]]
@@ -952,6 +960,7 @@ dependencies = [
 name = "forge-system"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
 ]
 

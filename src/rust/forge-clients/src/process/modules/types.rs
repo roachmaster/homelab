@@ -1,6 +1,6 @@
-//! Pure request, policy, response, and error contracts for `forge-process`.
+//! Pure request, policy, response, and error contracts for `forge-clients::process`.
 
-use crate::boot::Config;
+use super::boot::Config;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -90,7 +90,7 @@ pub enum TeardownPolicy {
 
 /// Unix process credentials (`uid` and `gid`).
 ///
-/// Supplementary groups are NOT cleared by `forge-process`:
+/// Supplementary groups are NOT cleared by `forge-clients::process`:
 /// `std::os::unix::process::CommandExt::groups` is unstable on stable Rust and
 /// `pre_exec` is disallowed under workspace `unsafe_code = "forbid"`. Callers
 /// must explicitly acknowledge this limitation by setting
@@ -374,7 +374,7 @@ impl ProcessRequest {
         if let Some(creds) = self.credentials {
             if creds.clear_supplementary_groups {
                 return Err(ProcessError::InvalidRequest(
-                    "UnixCredentials.clear_supplementary_groups must be false (forge-process does not clear supplementary groups; use forge-ci-verifier child.rs for setgroups isolation)".into(),
+                    "UnixCredentials.clear_supplementary_groups must be false (forge-clients::process does not clear supplementary groups; use forge-ci-verifier child.rs for setgroups isolation)".into(),
                 ));
             }
         }

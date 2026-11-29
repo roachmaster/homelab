@@ -6,10 +6,11 @@ publish.workspace = true
 
 [features]
 default = ["disk"]
-disk = []
-node = []
+disk = ["forge-clients/disk"]
+node = ["forge-clients/node"]
 
 [dependencies]
+forge-clients.workspace = true
 forge-core.workspace = true
 
 [[test]]

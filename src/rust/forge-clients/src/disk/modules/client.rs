@@ -7,6 +7,7 @@
 //! The configured directory is a starting location, **not a security root**.
 //! Absolute paths, `..` and symlink traversal are allowed with host-process
 //! permissions. Canonicalization is not a sandbox or race-free access check.
+
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -28,11 +29,23 @@ pub enum DiskConfig {
     Native { initial_directory: PathBuf },
 }
 
+impl DiskConfig {
+    /// Pure startup configuration check (performs zero filesystem I/O).
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let Self::Native { initial_directory } = self;
+        if !initial_directory.is_absolute() {
+            return Err(ConfigError::InitialDirectoryMustBeAbsolute);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     InitialDirectoryMustBeAbsolute,
     Registration(RegistrationError),
 }
+
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -43,6 +56,7 @@ impl fmt::Display for ConfigError {
         }
     }
 }
+
 impl Error for ConfigError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
@@ -60,10 +74,8 @@ pub struct DiskFactories {
 
 /// Stage configuration only: no filesystem calls or client creation occur here.
 pub fn register(config: DiskConfig) -> Result<PreparedGroup<DiskFactories>, ConfigError> {
+    config.validate()?;
     let DiskConfig::Native { initial_directory } = config;
-    if !initial_directory.is_absolute() {
-        return Err(ConfigError::InitialDirectoryMustBeAbsolute);
-    }
     PreparedGroup::new(
         "system.disk",
         &[CLIENT_BINDING],
@@ -81,8 +93,19 @@ pub fn register(config: DiskConfig) -> Result<PreparedGroup<DiskFactories>, Conf
 pub struct DiskClientFactory {
     initial_directory: PathBuf,
 }
+
+impl DiskClientFactory {
+    /// Construct a `DiskClientFactory` after pure config validation.
+    pub fn from_config(config: DiskConfig) -> Result<Self, ConfigError> {
+        config.validate()?;
+        let DiskConfig::Native { initial_directory } = config;
+        Ok(Self { initial_directory })
+    }
+}
+
 impl Factory<DiskClient> for DiskClientFactory {
     type Error = DiskError;
+
     fn create(&self) -> Result<DiskClient, DiskError> {
         let cwd = canonical_directory(&self.initial_directory, DiskOperation::Initialize)?;
         Ok(DiskClient {
@@ -125,6 +148,7 @@ pub enum EntryKind {
     Symlink,
     Other,
 }
+
 impl From<fs::FileType> for EntryKind {
     fn from(kind: fs::FileType) -> Self {
         if kind.is_symlink() {
@@ -148,6 +172,7 @@ pub struct PermissionInfo {
     /// Unix permission/special bits (mode & 0o7777), or None on other platforms.
     pub unix_mode: Option<u32>,
 }
+
 impl From<&fs::Metadata> for PermissionInfo {
     fn from(metadata: &fs::Metadata) -> Self {
         let permissions = metadata.permissions();
@@ -175,12 +200,14 @@ pub struct DirectoryEntry {
     pub size_bytes: u64,
     pub permissions: PermissionInfo,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryListing {
     pub directory: PathBuf,
     /// Sorted by native OsString ordering, not locale or a cross-platform collation.
     pub entries: Vec<DirectoryEntry>,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionInspection {
     /// Absolute requested path, possibly containing `..` or a symbolic link.
@@ -196,6 +223,7 @@ pub enum DiskOperation {
     ChangeDirectory,
     Permissions,
 }
+
 #[derive(Debug)]
 pub enum DiskError {
     /// Empty or ambiguous drive-relative/root-relative requests are rejected.
@@ -214,6 +242,7 @@ pub enum DiskError {
     },
     StatePoisoned,
 }
+
 impl fmt::Display for DiskError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -232,6 +261,7 @@ impl fmt::Display for DiskError {
         }
     }
 }
+
 impl Error for DiskError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
@@ -240,6 +270,7 @@ impl Error for DiskError {
         }
     }
 }
+
 fn io_error(operation: DiskOperation, path: &Path, source: io::Error) -> DiskError {
     DiskError::Io {
         operation,
@@ -247,6 +278,7 @@ fn io_error(operation: DiskOperation, path: &Path, source: io::Error) -> DiskErr
         source,
     }
 }
+
 fn canonical_directory(path: &Path, operation: DiskOperation) -> Result<PathBuf, DiskError> {
     let canonical = fs::canonicalize(path).map_err(|e| io_error(operation, path, e))?;
     let metadata = fs::metadata(&canonical).map_err(|e| io_error(operation, &canonical, e))?;
@@ -258,6 +290,7 @@ fn canonical_directory(path: &Path, operation: DiskOperation) -> Result<PathBuf,
     }
     Ok(canonical)
 }
+
 fn resolve(cwd: &Path, path: PathBuf, operation: DiskOperation) -> Result<PathBuf, DiskError> {
     if path.as_os_str().is_empty()
         || (!path.is_absolute()
@@ -283,10 +316,12 @@ fn resolve(cwd: &Path, path: PathBuf, operation: DiskOperation) -> Result<PathBu
 pub struct DiskClient {
     cwd: Mutex<PathBuf>,
 }
+
 impl IoClient for DiskClient {
     type Request = DiskRequest;
     type Response = DiskResponse;
     type Error = DiskError;
+
     fn execute(&self, request: DiskRequest) -> Result<DiskResponse, DiskError> {
         let mut cwd = self.cwd.lock().map_err(|_| DiskError::StatePoisoned)?;
         match request {

@@ -1,11 +1,11 @@
-//! Standard `boot` module for `forge-process`.
+//! Standard `boot` module for `forge-clients::process`.
 //!
 //! Exposes fixed `GROUP_ID` and `BOUNDED_BINDING` constants, pure `Config`,
 //! typed `BootError`, repeatable `BoundedProcessFactory`, `Factories`,
 //! effect-free `register` / `register_with`, and in-memory doubles under
 //! `boot::memory`.
 
-use crate::system::SystemProcessClient;
+use super::system::SystemProcessClient;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::provider::Factory;
 use std::error::Error;
@@ -15,7 +15,7 @@ use std::time::Duration;
 pub const GROUP_ID: &str = "forge.process";
 pub const BOUNDED_BINDING: &str = "forge.process.bounded";
 
-/// Pure startup configuration for `forge-process`.
+/// Pure startup configuration for `forge-clients::process`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
     /// Whether `TimeoutPolicy::Unbounded` is permitted. Defaults to `false` so
@@ -101,7 +101,7 @@ impl<C: Clone> Factory<C> for BoundedProcessFactory<C> {
     }
 }
 
-/// Factory bundle staged by `forge_process::boot::register*`.
+/// Factory bundle staged by `process::boot::register*`.
 #[derive(Clone, Debug)]
 pub struct Factories<C = SystemProcessClient> {
     pub bounded: BoundedProcessFactory<C>,
@@ -136,10 +136,10 @@ pub fn register_with<C>(
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub mod memory {
-    //! In-memory test double for `forge-process`.
+    //! In-memory test double for `forge-clients::process`.
 
+    use super::super::types::{ExitStatus, ProcessError, ProcessRequest, ProcessResponse};
     use super::{register_with, BootError, Config, Factories};
-    use crate::types::{ExitStatus, ProcessError, ProcessRequest, ProcessResponse};
     use forge_core::bootstrap::PreparedGroup;
     use forge_core::io_client::IoClient;
     use std::collections::VecDeque;
@@ -186,6 +186,11 @@ pub mod memory {
         /// Create a memory double permitting explicit `TimeoutPolicy::Unbounded`.
         pub fn allowing_unbounded() -> Self {
             Self::with_config(Config::allow_unbounded())
+        }
+
+        /// Inspect the active configuration enforced by this double.
+        pub fn config(&self) -> &Config {
+            &self.config
         }
 
         /// Enqueue a complete `ProcessResponse`.
@@ -280,7 +285,7 @@ pub mod memory {
         }
     }
 
-    /// Stage `MemoryProcessClient` through `forge_process::boot::register_with`.
+    /// Stage `MemoryProcessClient` through `process::boot::register_with`.
     pub fn register(
         config: Config,
         client: MemoryProcessClient,

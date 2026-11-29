@@ -1,13 +1,12 @@
-//! Hardened `GitClient<P>` decorator over `forge-process`.
+//! Hardened `GitClient<P>` decorator over `forge-clients::process`.
 //!
 //! Pins studio-grade git environment hygiene, capture bounds, bounded timeout,
 //! and process-group teardown as pure data so every git-calling crate shares
 //! one audited policy with Mac/Linux parity by construction.
 
-use crate::system::SystemProcessClient;
-use crate::types::{
+use crate::process::{
     EnvPolicy, ExitStatus, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
-    TeardownPolicy, TimeoutPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
 use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
@@ -132,7 +131,7 @@ impl Error for GitError {
     }
 }
 
-/// Hardened git client decorating any bounded `forge-process` `IoClient`.
+/// Hardened git client decorating any bounded `forge-clients::process` `IoClient`.
 #[derive(Clone, Debug)]
 pub struct GitClient<P = SystemProcessClient> {
     client: P,
@@ -253,7 +252,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boot::memory::MemoryProcessClient;
+    use crate::process::boot::memory::MemoryProcessClient;
 
     #[test]
     fn build_request_pins_studio_git_hygiene_and_bounds() {

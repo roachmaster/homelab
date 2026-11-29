@@ -4,6 +4,7 @@
 //! Rust compile-target constants, not hardware probes. Uptime starts when this
 //! client is constructed, not when the OS boots or the whole application becomes
 //! ready. A responding client is not a production health/readiness assessment.
+
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::command::{CommandDescriptor, DescribeCommand};
 use forge_core::io_client::IoClient;
@@ -24,19 +25,40 @@ pub enum NodeConfig {
     Local { id: String },
 }
 
+impl NodeConfig {
+    /// Pure startup configuration check (reads no clocks, environment, or files).
+    pub fn validate(&self) -> Result<(), NodeConfigError> {
+        let Self::Local { id } = self;
+        if id.is_empty()
+            || id.len() > MAX_NODE_ID_BYTES
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return Err(NodeConfigError::InvalidId);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeConfigError {
     InvalidId,
     Registration(RegistrationError),
 }
+
 impl fmt::Display for NodeConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidId => write!(f, "node id must contain 1 to {MAX_NODE_ID_BYTES} ASCII letters, digits, dots, underscores or hyphens"),
+            Self::InvalidId => write!(
+                f,
+                "node id must contain 1 to {MAX_NODE_ID_BYTES} ASCII letters, digits, dots, underscores or hyphens"
+            ),
             Self::Registration(error) => error.fmt(f),
         }
     }
 }
+
 impl Error for NodeConfigError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
@@ -54,15 +76,8 @@ pub struct NodeFactories<F = NodeClientFactory> {
 /// Validate and stage the factory, without reading clocks, environment or files.
 /// Neither a client instance nor its uptime begins during registration.
 pub fn register(config: NodeConfig) -> Result<PreparedGroup<NodeFactories>, NodeConfigError> {
+    config.validate()?;
     let NodeConfig::Local { id } = config;
-    if id.is_empty()
-        || id.len() > MAX_NODE_ID_BYTES
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        return Err(NodeConfigError::InvalidId);
-    }
     PreparedGroup::new(
         "system.node",
         &[CLIENT_BINDING],
@@ -79,8 +94,19 @@ pub fn register(config: NodeConfig) -> Result<PreparedGroup<NodeFactories>, Node
 pub struct NodeClientFactory {
     id: String,
 }
+
+impl NodeClientFactory {
+    /// Construct a `NodeClientFactory` after pure config validation.
+    pub fn from_config(config: NodeConfig) -> Result<Self, NodeConfigError> {
+        config.validate()?;
+        let NodeConfig::Local { id } = config;
+        Ok(Self { id })
+    }
+}
+
 impl Factory<NodeClient> for NodeClientFactory {
     type Error = NodeError;
+
     fn create(&self) -> Result<NodeClient, NodeError> {
         Ok(NodeClient {
             id: self.id.clone(),
@@ -139,6 +165,7 @@ pub enum NodeError {
     Unavailable(String),
     UnexpectedResponse,
 }
+
 impl fmt::Display for NodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -149,6 +176,7 @@ impl fmt::Display for NodeError {
         }
     }
 }
+
 impl Error for NodeError {}
 
 /// Local observations only: no process execution, filesystem or network probe.
@@ -157,10 +185,12 @@ pub struct NodeClient {
     id: String,
     started: Instant,
 }
+
 impl IoClient for NodeClient {
     type Request = NodeRequest;
     type Response = NodeResponse;
     type Error = NodeError;
+
     fn execute(&self, request: NodeRequest) -> Result<NodeResponse, NodeError> {
         Ok(match request {
             NodeRequest::Info => NodeResponse::Info(NodeInfo {
@@ -183,11 +213,13 @@ impl IoClient for NodeClient {
 pub struct NodeTask<C> {
     client: C,
 }
+
 impl<C> NodeTask<C> {
     pub fn new(client: C) -> Self {
         Self { client }
     }
 }
+
 impl<C> DescribeCommand for NodeTask<C> {
     fn descriptors(&self) -> &'static [CommandDescriptor] {
         &[
@@ -204,6 +236,7 @@ impl<C> DescribeCommand for NodeTask<C> {
         ]
     }
 }
+
 impl<C> Task for NodeTask<C>
 where
     C: IoClient<Request = NodeRequest, Response = NodeResponse, Error = NodeError>,
@@ -211,6 +244,7 @@ where
     type Input = NodeCommand;
     type Output = NodeResponse;
     type Error = NodeError;
+
     fn run(&self, command: NodeCommand) -> Result<NodeResponse, NodeError> {
         let request = match command {
             NodeCommand::Info => NodeRequest::Info,

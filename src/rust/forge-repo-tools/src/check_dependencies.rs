@@ -34,6 +34,8 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-studio", "forge-process", "normal"),
     ("forge-studio", "forge-process", "dev"),
     ("forge-studio", "forge-scene", "dev"),
+    ("forge-clients", "forge-core", "normal"),
+    ("forge-process", "forge-clients", "normal"),
     ("forge-process", "forge-core", "normal"),
     ("forge-mcp-db", "forge-core", "normal"),
     ("forge-ide-web", "forge-ide-ui", "normal"),
@@ -64,6 +66,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-scene", "forge-work-publication", "dev"),
     ("forge-scene", "forge-usage", "dev"),
     ("forge-scene", "forge-repo-tools", "dev"),
+    ("forge-scene", "forge-clients", "dev"),
     ("forge-scene", "forge-process", "dev"),
     ("forge-agent", "forge-core", "normal"),
     ("forge-agent", "forge-system", "normal"),
@@ -80,6 +83,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-ide", "forge-remote", "normal"),
     ("forge-template", "forge-core", "normal"),
     ("forge-template", "forge-core", "dev"),
+    ("forge-system", "forge-clients", "normal"),
     ("forge-system", "forge-core", "normal"),
     ("forge-local", "forge-jenkins", "normal"),
     ("forge-local", "forge-core", "normal"),
@@ -153,6 +157,7 @@ const WORKSPACE_MEMBERS: &[&str] = &[
     "forge-game-runtime",
     "forge-jobs",
     "forge-core",
+    "forge-clients",
     "forge-process",
     "forge-foundation",
     "forge-scene",
@@ -278,7 +283,7 @@ fn external_allowed(pkg: &str, kind: &str) -> &'static [&'static str] {
             "uuid",
         ],
         ("normal", "forge-work") => &["serde_json", "sha2", "uuid"],
-        ("normal", "forge-process") => &["nix"],
+        ("normal", "forge-clients") => &["nix"],
         ("normal", "forge-work-worker") => &["serde_json", "sha2", "uuid", "nix"],
         ("normal", "forge-work-publication") => &[
             "serde",
@@ -471,6 +476,22 @@ pub fn validate_packages(
                 "Jenkins capability dependency must remain optional".into(),
             ));
         }
+    }
+
+    let clients = &packages["forge-clients"];
+    if !feature_list(clients, "default").is_empty() {
+        return Err(RepoToolError::Violation(
+            "forge-clients default feature set must remain empty".into(),
+        ));
+    }
+    if !find_dep(clients, "nix")
+        .and_then(|d| d.get("optional"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(RepoToolError::Violation(
+            "forge-clients nix dependency must remain optional".into(),
+        ));
     }
 
     let web = &packages["forge-ide-web"];
@@ -1084,6 +1105,7 @@ where
 
     let local_expected = set_of(&[
         "forge-core",
+        "forge-clients",
         "forge-system",
         "forge-local",
         "forge-terminal",
@@ -1170,6 +1192,8 @@ where
     )?;
     if features.contains(r#"forge-system feature "disk""#)
         || features.contains(r#"forge-system feature "default""#)
+        || features.contains(r#"forge-clients feature "disk""#)
+        || features.contains(r#"forge-clients feature "process""#)
     {
         return Err(RepoToolError::Violation(
             "Node-only terminal unexpectedly includes native disk module".into(),

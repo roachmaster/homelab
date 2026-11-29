@@ -3,8 +3,8 @@
 //! This module is the single approved host OS subprocess launcher under
 //! `UNIVERSAL_ADAPTERS` in `forge-repo-tools::check_process_exec`.
 
-use crate::boot::Config;
-use crate::types::{
+use super::boot::Config;
+use super::types::{
     EnvPolicy, ExitStatus, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
     TeardownPolicy, TimeoutPolicy,
 };

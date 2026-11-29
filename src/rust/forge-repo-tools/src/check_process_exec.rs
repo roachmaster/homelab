@@ -13,9 +13,9 @@ pub type ProcessSiteEntry = (&'static str, usize, &'static str);
 
 /// Universal process-execution `IoClient` adapters.
 ///
-/// Only `forge-process`'s host adapter belongs here.
+/// Only `forge-clients`'s host process adapter belongs here.
 pub const UNIVERSAL_ADAPTERS: &[ProcessSiteEntry] = &[(
-    "forge-process/src/system.rs",
+    "forge-clients/src/process/modules/system.rs",
     1,
     "universal bounded process-exec IoClient adapter",
 )];
@@ -218,7 +218,10 @@ mod tests {
     #[test]
     fn universal_adapters_holds_only_forge_process_and_tables_are_disjoint() {
         assert_eq!(UNIVERSAL_ADAPTERS.len(), 1);
-        assert_eq!(UNIVERSAL_ADAPTERS[0].0, "forge-process/src/system.rs");
+        assert_eq!(
+            UNIVERSAL_ADAPTERS[0].0,
+            "forge-clients/src/process/modules/system.rs"
+        );
 
         let mut seen = std::collections::BTreeSet::new();
         for table in [UNIVERSAL_ADAPTERS, STREAMING_EXCEPTIONS, LEGACY_DEBT] {
