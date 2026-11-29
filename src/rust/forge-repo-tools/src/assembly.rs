@@ -1,10 +1,15 @@
 //! Effect-free `forge-core` bootstrap registrar, typed configuration, and factory
 //! assembly for `forge-repo-tools`.
 
+use crate::affected_build::{
+    check_affected_plan_deferral, run_affected, AffectedOptions, AffectedRunOutcome,
+};
+use crate::ast_graph::write_ast_graph;
 use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
 use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
 use crate::check_imports::{check_workspace_imports, ImportFinding};
 use crate::check_process_exec::{check_process_exec, ProcessExecReport};
+use crate::dead_code::{run_dead_code, DeadCodeOptions, DeadCodeOutcome};
 use crate::error::RepoToolError;
 use crate::ports::{
     RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse, SystemRepoFs,
@@ -126,6 +131,32 @@ where
 
     pub fn run_portal_style_check(&self) -> Result<PortalStyleReport, RepoToolError> {
         run_portal_style_check(&self.fs, &self.proc, &self.repo_root)
+    }
+
+    pub fn write_ast_graph(
+        &self,
+        out_path: Option<&Path>,
+    ) -> Result<(PathBuf, String), RepoToolError> {
+        write_ast_graph(&self.fs, &self.proc, &self.repo_root, out_path)
+    }
+
+    pub fn run_affected(
+        &self,
+        opts: &AffectedOptions,
+    ) -> Result<AffectedRunOutcome, RepoToolError> {
+        run_affected(&self.fs, &self.proc, &self.repo_root, opts)
+    }
+
+    pub fn check_affected_plan_deferral(
+        &self,
+        plan_path: &Path,
+        mode: &str,
+    ) -> Result<(i32, String), RepoToolError> {
+        check_affected_plan_deferral(&self.fs, plan_path, mode)
+    }
+
+    pub fn run_dead_code(&self, opts: &DeadCodeOptions) -> Result<DeadCodeOutcome, RepoToolError> {
+        run_dead_code(&self.fs, &self.proc, &self.repo_root, opts)
     }
 }
 

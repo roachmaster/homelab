@@ -107,20 +107,20 @@ fmt-check:
 portal-style-check:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- portal-style-check
 dead-code:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/dead_code.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- dead-code
 ast-yaml:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/ast_graph.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ast-yaml
 rust-ast:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT"
 check-imports:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-imports "$$FORGE_RUST_ROOT"
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers "$$FORGE_RUST_ROOT"
 build-affected:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" build
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected build
 check-affected:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected check
 test-affected:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" test
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected test
 check-deps:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-deps "$$FORGE_RUST_ROOT"
 

@@ -109,26 +109,14 @@ jobs:
           run_selective() {
             local mode="$1"
             set +e
-            python3 -B src/rust/scripts/affected_build.py "$mode"
+            cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
             local rc=$?
             set -e
             if [ "$rc" -eq 0 ]; then
               return 0
             fi
             if [ "$rc" -eq 3 ]; then
-              python3 -B - "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode" <<'PY'
-          import pathlib, sys
-          sys.path.insert(0, "src/rust/scripts")
-          import yaml_io
-          plan = yaml_io.load_yaml(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if plan.get("incomplete_graph"):
-              print(f"FAIL: {sys.argv[2]} refused due to incomplete AST graph: {plan.get('graph_incomplete_reasons')}", file=sys.stderr)
-              sys.exit(3)
-          print(
-              f"NOTICE: {sys.argv[2]} conservatively deferred to authoritative full `check` job "
-              f"(reasons={plan.get('invalidation_reasons')}, global={plan.get('global_files')}, unmapped={plan.get('unmapped_files')})."
-          )
-          PY
+              cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
               return $?
             fi
             return "$rc"

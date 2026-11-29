@@ -2,7 +2,9 @@
 
 use forge_core::bootstrap::Registry;
 use forge_core::provider::InstanceProvider;
-use forge_repo_tools::{register_repo_tools, FmtOptions, RepoToolsConfig};
+use forge_repo_tools::{
+    register_repo_tools, AffectedOptions, DeadCodeOptions, FmtOptions, RepoToolsConfig,
+};
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -211,12 +213,131 @@ fn run() -> Result<i32, String> {
             );
             Ok(0)
         }
+        "ast-yaml" => {
+            let mut out_path = env::var("AST_OUT")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            if rest.len() == 2 && rest[0] == "--out" {
+                out_path = Some(PathBuf::from(&rest[1]));
+            } else if !rest.is_empty() {
+                return Err("usage: forge-repo ast-yaml [--out PATH]".into());
+            }
+            let (written, digest) = svc
+                .write_ast_graph(out_path.as_deref())
+                .map_err(|e| e.to_string())?;
+            println!("AST_GRAPH {} sha256={digest}", written.display());
+            Ok(0)
+        }
+        "affected" => {
+            let Some(mode) = rest.first().map(String::as_str) else {
+                return Err(
+                    "usage: forge-repo affected <build|check|test|check-portal-ui> [--changed-file PATH ...]"
+                        .into(),
+                );
+            };
+            let mut explicit_files = Vec::new();
+            let mut i = 1;
+            while i < rest.len() {
+                if rest[i] == "--changed-file" && i + 1 < rest.len() {
+                    explicit_files.push(rest[i + 1].clone());
+                    i += 2;
+                } else {
+                    return Err(format!("affected: unexpected argument {:?}", rest[i]));
+                }
+            }
+            let opts = AffectedOptions {
+                mode: mode.to_string(),
+                scope: env_str("SCOPE", "all"),
+                base_ref: env_str("BASE_REF", "HEAD"),
+                include_dev: env_bool("INCLUDE_DEV")?,
+                dry_run: env_bool("DRY_RUN")?,
+                allow_global: env_bool("ALLOW_GLOBAL")?,
+                refresh_ast: env_bool_default("REFRESH_AST", true)?,
+                ast_out: env_opt_path("AST_OUT"),
+                ast_baseline: env_opt_path("AST_BASELINE"),
+                plan_out: env_opt_path("AFFECTED_PLAN_OUT"),
+                explicit_files,
+            };
+            let outcome = svc.run_affected(&opts).map_err(|e| e.to_string())?;
+            for line in outcome.stdout_lines {
+                println!("{line}");
+            }
+            for line in outcome.stderr_lines {
+                eprintln!("{line}");
+            }
+            Ok(outcome.exit_code)
+        }
+        "affected-plan-check" => {
+            if rest.len() != 2 {
+                return Err("usage: forge-repo affected-plan-check <plan.yaml> <mode>".into());
+            }
+            let (code, msg) = svc
+                .check_affected_plan_deferral(&PathBuf::from(&rest[0]), &rest[1])
+                .map_err(|e| e.to_string())?;
+            if code == 0 {
+                println!("{msg}");
+            } else {
+                eprintln!("{msg}");
+            }
+            Ok(code)
+        }
+        "dead-code" => {
+            let opts = DeadCodeOptions {
+                scope: env_str("SCOPE", "all"),
+                changed_only: env_bool("CHANGED_ONLY")?,
+                base_ref: env_str("BASE_REF", "HEAD"),
+                refresh_ast: env_bool_default("REFRESH_AST", true)?,
+                ast_out: env_opt_path("AST_OUT"),
+                report_out: env_opt_path("DEAD_CODE_OUT"),
+            };
+            let outcome = svc.run_dead_code(&opts).map_err(|e| e.to_string())?;
+            if let Some(orphans) =
+                outcome.report["layer2_rust_yaml_ast"]["advisory_orphan_candidates"].as_array()
+            {
+                for item in orphans {
+                    eprintln!(
+                        "ADVISORY orphan .rs candidate (unproven): {} (crate {})",
+                        item["file"].as_str().unwrap_or(""),
+                        item["crate"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            println!("{}", outcome.summary_line);
+            Ok(if outcome.passed { 0 } else { 1 })
+        }
         other => Err(format!("unknown subcommand `{other}`\n{}", usage())),
     }
 }
 
+fn env_str(name: &str, default: &str) -> String {
+    env::var(name)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+fn env_opt_path(name: &str) -> Option<PathBuf> {
+    env::var(name)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+fn env_bool_default(name: &str, default: bool) -> Result<bool, String> {
+    match env::var(name) {
+        Err(_) => Ok(default),
+        Ok(raw) if raw.trim() == "0" => Ok(false),
+        Ok(raw) if raw.trim() == "1" => Ok(true),
+        Ok(raw) => Err(format!("{name} must be 0 or 1, got {raw:?}")),
+    }
+}
+
 fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check> [args]".into()
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code> [args]".into()
 }
 
 fn main() -> ExitCode {
