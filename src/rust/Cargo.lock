@@ -870,7 +870,6 @@ name = "forge-repo-tools"
 version = "0.1.0"
 dependencies = [
  "forge-core",
- "forge-scene",
  "proc-macro2",
  "quote",
  "serde",
@@ -892,6 +891,7 @@ dependencies = [
  "forge-mcp",
  "forge-mcp-db",
  "forge-mcp-host",
+ "forge-repo-tools",
  "forge-system",
  "forge-template",
  "forge-usage",
