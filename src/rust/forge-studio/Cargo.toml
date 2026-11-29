@@ -5,13 +5,25 @@ edition = "2021"
 publish = false
 description = "Forge Studio: private game-project build control, signed preview listener and build worker over the forge_game schema (Rust port of deploy/mission-control/studio)."
 
+[features]
+test-doubles = []
+
 [dependencies]
+forge-core.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt"] }
 tokio-postgres = { version = "0.7", features = ["with-uuid-1"] }
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+forge-scene = { path = "../forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["test-doubles"]
 
 [[bin]]
 name = "forge-studio"
