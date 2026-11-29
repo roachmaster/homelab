@@ -3,6 +3,7 @@
 //! `PreparedGroup` bootstrap registration.
 
 pub mod assembly;
+pub mod boot;
 pub mod captures;
 pub mod mermaid;
 pub mod pdf;
