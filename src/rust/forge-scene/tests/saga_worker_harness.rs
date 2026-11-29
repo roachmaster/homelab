@@ -1220,7 +1220,16 @@ impl WorkerStorePort for SagaWorkerStore {
             let kind = EventKind::parse(outcome).ok_or_else(|| {
                 WorkerError::Protocol(format!("unsupported publish outcome: {outcome}"))
             })?;
-            let cause = default_cause_for_outcome(outcome, failure_cause, summary);
+            let deadline_exceeded = db
+                .attempts
+                .get(&lease.attempt_id)
+                .and_then(|a| a["deadline_exceeded"].as_bool())
+                .unwrap_or(false);
+            let cause = if outcome == "needs_reconcile" && deadline_exceeded {
+                Some("deadline_exceeded")
+            } else {
+                default_cause_for_outcome(outcome, failure_cause, summary)
+            };
             if kind.requires_cause() {
                 let Some(cause_str) = cause else {
                     return Err(WorkerError::Protocol(format!(
