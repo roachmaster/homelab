@@ -57,6 +57,24 @@ impl SagaDb {
     }
 }
 
+
+/// Apply a set document to a row, interpreting the SQL
+/// port's {"$incr": n} and {"$now": true} directives.
+fn apply_set(row: &mut Value, set: &Value) {
+    if let (Some(dst), Some(src)) = (row.as_object_mut(), set.as_object()) {
+        for (key, value) in src {
+            if let Some(incr) = value.get("$incr").and_then(Value::as_i64) {
+                let current = dst.get(key).and_then(Value::as_i64).unwrap_or(0);
+                dst.insert(key.clone(), json!(current + incr));
+            } else if value.get("$now").and_then(Value::as_bool) == Some(true) {
+                dst.insert(key.clone(), json!("2026-11-27T02:00:00+00:00"));
+            } else {
+                dst.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
 pub type SharedDb = Rc<RefCell<SagaDb>>;
 
 pub fn shared_db() -> SharedDb {
@@ -317,6 +335,233 @@ impl WorkflowTx for SagaTx {
                 }
                 Ok(json!({"status": "resumed", "task_id": request.task_id.to_string()}))
             }
+            forge_work::workflow_transition::WorkflowTransition::Plan {
+                request,
+                recipe,
+                authority,
+            } => {
+                // Mirror of the SQL plan_decide's observable
+                // contract: the bound authority validates, a
+                // stale revision conflicts before any mutation,
+                // the decision is recorded, the decided task
+                // completes, and the follow-up task queues in
+                // the same lineage.
+                let task = {
+                    let db = self.db.borrow();
+                    db.tasks
+                        .get(&request.task_id.to_string())
+                        .cloned()
+                        .ok_or_else(|| WorkError::rejected(404, "not_found"))?
+                };
+                authority.validate(self, &task, "plan")?;
+                if number(&task, "revision") != Some(request.expected_revision) {
+                    return Err(WorkError::rejected(409, "revision_conflict"));
+                }
+                if uuid_of(&task, "latest_attempt_id") != Some(request.plan_attempt_id) {
+                    return Err(WorkError::rejected(409, "result_mismatch"));
+                }
+                let attempt_sha = {
+                    let db = self.db.borrow();
+                    db.attempts
+                        .values()
+                        .find(|row| {
+                            text(row, "task_id") == request.task_id.to_string()
+                                && (uuid_of(row, "id") == Some(request.plan_attempt_id)
+                                    || uuid_of(row, "attempt_id")
+                                        == Some(request.plan_attempt_id))
+                        })
+                        .map(|row| text(row, "result_sha256").to_string())
+                };
+                if attempt_sha.as_deref() != Some(request.plan_sha256.as_str()) {
+                    return Err(WorkError::rejected(409, "result_mismatch"));
+                }
+                if recipe.digest != request.recipe_digest {
+                    return Err(WorkError::rejected(409, "result_mismatch"));
+                }
+                let decision = request.decision.as_str();
+                let decision_id = Uuid::new_v4();
+                let next_task_id = Uuid::new_v4();
+                let revision = request.expected_revision + 1;
+                {
+                    let mut db = self.db.borrow_mut();
+                    db.plan_decisions.insert(
+                        decision_id.to_string(),
+                        json!({
+                            "id": decision_id.to_string(),
+                            "decision_id": decision_id.to_string(),
+                            "task_id": request.task_id.to_string(),
+                            "decision": decision,
+                            "plan_attempt_id": request.plan_attempt_id.to_string(),
+                            "plan_sha256": request.plan_sha256,
+                            "note": request.note,
+                        }),
+                    );
+                    if let Some(row) = db.tasks.get_mut(&request.task_id.to_string()) {
+                        row["status"] = json!("completed");
+                        row["revision"] = json!(revision);
+                    }
+                    if decision != "cancel" {
+                        let mode = if decision == "resume" {
+                            "implement"
+                        } else {
+                            "plan"
+                        };
+                        db.tasks.insert(
+                            next_task_id.to_string(),
+                            json!({
+                                "id": next_task_id.to_string(),
+                                "workflow_id": task["workflow_id"],
+                                "root_task_id": task["root_task_id"],
+                                "parent_task_id": request.task_id.to_string(),
+                                "project_alias": request.project_alias,
+                                "mode": mode,
+                                "status": "queued",
+                                "revision": 1,
+                                "agent_profile": request.agent_profile,
+                                "pinned_recipe": recipe.to_dict(),
+                                "recipe_digest": recipe.digest,
+                                "scope_plan_decision_id": decision_id.to_string(),
+                                "prompt": task["prompt"],
+                                "acceptance_criteria": task["acceptance_criteria"],
+                                "base_revision": task["base_revision"],
+                                "created_at": "2026-11-27T02:00:00+00:00",
+                                "workflow_required": true,
+                            }),
+                        );
+                    }
+                }
+                self.insert_event(
+                    &request.project_alias,
+                    request.task_id,
+                    "checkpoint",
+                    json!({
+                        "stage": "plan_decided",
+                        "decision": decision,
+                        "plan_decision_id": decision_id.to_string(),
+                    }),
+                    &request.actor,
+                    None,
+                    None,
+                    false,
+                )?;
+                if decision != "cancel" {
+                    self.insert_event(
+                        &request.project_alias,
+                        next_task_id,
+                        "queued",
+                        json!({"project_alias": request.project_alias}),
+                        &request.actor,
+                        None,
+                        None,
+                        false,
+                    )?;
+                }
+                Ok(json!({
+                    "status": "completed",
+                    "task_id": request.task_id.to_string(),
+                    "plan_decision_id": decision_id.to_string(),
+                    "next_task_id": if decision == "cancel" {
+                        Value::Null
+                    } else {
+                        json!(next_task_id.to_string())
+                    },
+                    "revision": revision,
+                }))
+            }
+            forge_work::workflow_transition::WorkflowTransition::Review {
+                request,
+                recipe,
+                authority,
+            } => {
+                // Mirror of the SQL review_decide's observable
+                // contract: approve completes the source task;
+                // repair completes it and queues the repair task
+                // in the same lineage, linked from the review.
+                let task = {
+                    let db = self.db.borrow();
+                    db.tasks
+                        .get(&request.task_id.to_string())
+                        .cloned()
+                        .ok_or_else(|| WorkError::rejected(404, "not_found"))?
+                };
+                authority.validate(self, &task, "code")?;
+                if number(&task, "revision") != Some(request.expected_revision) {
+                    return Err(WorkError::rejected(409, "revision_conflict"));
+                }
+                if recipe.digest != request.recipe_digest.clone().unwrap_or_default() {
+                    return Err(WorkError::rejected(409, "result_mismatch"));
+                }
+                let revision = request.expected_revision + 1;
+                let repair_task_id = Uuid::new_v4();
+                let is_repair = matches!(
+                    request.decision,
+                    forge_work::decision_requests::ReviewDecision::Repair
+                );
+                {
+                    let mut db = self.db.borrow_mut();
+                    if let Some(row) = db.tasks.get_mut(&request.task_id.to_string()) {
+                        row["status"] = json!("completed");
+                        row["revision"] = json!(revision);
+                    }
+                    if let Some(review) = db.reviews.get_mut(&request.review_id.to_string()) {
+                        review["status"] = json!(if is_repair {
+                            "repair_queued"
+                        } else {
+                            "approved"
+                        });
+                        if is_repair {
+                            review["repair_task_id"] = json!(repair_task_id.to_string());
+                        }
+                    }
+                    if is_repair {
+                        db.tasks.insert(
+                            repair_task_id.to_string(),
+                            json!({
+                                "id": repair_task_id.to_string(),
+                                "workflow_id": task["workflow_id"],
+                                "root_task_id": task["root_task_id"],
+                                "parent_task_id": request.task_id.to_string(),
+                                "repair_root_task_id": task["root_task_id"],
+                                "project_alias": request.project_alias,
+                                "mode": "implement",
+                                "status": "queued",
+                                "revision": 1,
+                                "agent_profile": request.agent_profile,
+                                "pinned_recipe": recipe.to_dict(),
+                                "recipe_digest": recipe.digest,
+                                "scope_plan_decision_id": task["scope_plan_decision_id"],
+                                "prompt": task["prompt"],
+                                "acceptance_criteria": task["acceptance_criteria"],
+                                "base_revision": task["base_revision"],
+                                "created_at": "2026-11-27T02:00:00+00:00",
+                                "workflow_required": true,
+                            }),
+                        );
+                    }
+                }
+                if is_repair {
+                    self.insert_event(
+                        &request.project_alias,
+                        repair_task_id,
+                        "queued",
+                        json!({"project_alias": request.project_alias}),
+                        &request.actor,
+                        None,
+                        None,
+                        false,
+                    )?;
+                }
+                Ok(json!({
+                    "status": "completed",
+                    "task_id": request.task_id.to_string(),
+                    "repair_task_id": if is_repair {
+                        json!(repair_task_id.to_string())
+                    } else {
+                        Value::Null
+                    },
+                    "revision": revision,
+                }))
+            }
             _ => Err(WorkError::rejected(503, "unavailable")),
         }
     }
@@ -464,7 +709,18 @@ impl WorkflowTx for SagaTx {
         Ok(Some(false))
     }
     fn artifact(&mut self, task_id: Uuid, attempt_id: Uuid) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::artifact not yet live")
+        // The harness stores the artifact document on the
+        // attempt row itself (content + result_sha256).
+        let db = self.db.borrow();
+        db.attempts
+            .values()
+            .find(|row| {
+                text(row, "task_id") == task_id.to_string()
+                    && (uuid_of(row, "id") == Some(attempt_id)
+                        || uuid_of(row, "attempt_id") == Some(attempt_id))
+            })
+            .cloned()
+            .ok_or_else(|| WorkError::rejected(404, "not_found"))
     }
     fn owner_continuation_used(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
         Ok(false)
@@ -598,9 +854,7 @@ impl WorkflowTx for SagaTx {
         let mut db = self.db.borrow_mut();
         match db.workflows.get_mut(&workflow_id.to_string()) {
             Some(row) => {
-                if let (Some(dst), Some(src)) = (row.as_object_mut(), set.as_object()) {
-                    for (k, v) in src { dst.insert(k.clone(), v.clone()); }
-                }
+                apply_set(row, set);
                 Ok(1)
             }
             None => Ok(0),
@@ -611,9 +865,7 @@ impl WorkflowTx for SagaTx {
         let mut db = self.db.borrow_mut();
         match db.tasks.get_mut(&task_id.to_string()) {
             Some(row) => {
-                if let (Some(dst), Some(src)) = (row.as_object_mut(), set.as_object()) {
-                    for (k, v) in src { dst.insert(k.clone(), v.clone()); }
-                }
+                apply_set(row, set);
                 Ok(1)
             }
             None => Ok(0),
@@ -720,6 +972,8 @@ impl WorkflowTx for SagaTx {
                 let row = db.actions.get_mut(&id).expect("claimed action row");
                 row["status"] = json!("leased");
                 row["leased_by"] = json!(worker_id);
+                row["lease_token"] = json!(Uuid::new_v4().to_string());
+                row["lease_expires_at"] = json!("2026-11-27T03:00:00+00:00");
                 Ok(Some(row.clone()))
             }
             None => Ok(None),
