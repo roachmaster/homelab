@@ -36,6 +36,7 @@ pub struct SagaDb {
     pub assignments: BTreeMap<String, Value>,
     pub workflow_tasks: Vec<Value>,
     pub ext_artifacts: BTreeMap<String, Value>,
+    pub control_receipts: BTreeMap<String, Value>,
     pub scope_disabled: Vec<String>,
     pub clock: i128,
     seq: u64,
@@ -344,10 +345,14 @@ impl WorkflowTx for SagaTx {
         Ok(Vec::new())
     }
     fn queue_count(&mut self, project: &str) -> Result<i64, WorkError> {
-        Ok(self.db.borrow().tasks.values().filter(|t|
-            (t["project_alias"].as_str() == Some(project) || t["project"].as_str() == Some(project))
-            && t["status"].as_str() == Some("queued")).count() as i64)
-    
+        let db = self.db.borrow();
+        Ok(db
+            .tasks
+            .values()
+            .filter(|row| {
+                text(row, "project_alias") == project && text(row, "status") == "queued"
+            })
+            .count() as i64)
     }
     fn max_review_no(&mut self, project: &str, task_id: Uuid) -> Result<Option<i64>, WorkError> {
         unimplemented!("saga harness: WorkflowTx::max_review_no not yet live")
@@ -388,18 +393,37 @@ impl WorkflowTx for SagaTx {
     }
     fn revival_live(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
         let db = self.db.borrow();
-        let tasks_live = db.tasks.values().any(|t|
-            t["workflow_id"] == json!(workflow_id.to_string())
-            && matches!(t["status"].as_str(), Some("queued") | Some("running") | Some("cancel_requested")));
-        let actions_live = db.actions.values().any(|a|
-            a["workflow_id"] == json!(workflow_id.to_string())
-            && matches!(a["status"].as_str(), Some("pending") | Some("leased")));
-        Ok(tasks_live || actions_live)
-    
+        let task_ids: Vec<String> = db
+            .tasks
+            .values()
+            .filter(|row| text(row, "workflow_id") == workflow_id.to_string())
+            .map(|row| text(row, "id").to_string())
+            .collect();
+        Ok(db.tasks.values().any(|row| {
+            text(row, "workflow_id") == workflow_id.to_string()
+                && matches!(text(row, "status"), "queued" | "running")
+        }) || db.attempts.values().any(|row| {
+            task_ids.contains(&text(row, "task_id").to_string())
+                && row["reservation_active"].as_bool() == Some(true)
+        }) || db.actions.values().any(|row| {
+            text(row, "workflow_id") == workflow_id.to_string()
+                && matches!(text(row, "status"), "pending" | "leased")
+        }))
     }
     fn operator_cancelled(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
-        Ok(self.db.borrow().events.iter().any(|e| e["kind"].as_str() == Some("cancelled")))
-    
+        let db = self.db.borrow();
+        let task_ids: Vec<String> = db
+            .tasks
+            .values()
+            .filter(|row| text(row, "workflow_id") == workflow_id.to_string())
+            .map(|row| text(row, "id").to_string())
+            .collect();
+        Ok(db.events.iter().any(|event| {
+            task_ids.contains(&text(event, "task_id").to_string())
+                && matches!(text(event, "kind"), "cancelled" | "cancel_requested")
+                && (text(event, "actor_kind") == "operator"
+                    || text(event, "actor_id") == "owner")
+        }))
     }
     fn insert_task(&mut self, row: &Value) -> Result<(), WorkError> {
         let id = row["id"].as_str().ok_or_else(|| WorkError::rejected(400, "task row has no id"))?.to_string();
@@ -1390,18 +1414,34 @@ impl ExternalTx for ExternalSagaTx {
             .filter(|t| t["project_alias"].as_str() == Some(project) || t["project"].as_str() == Some(project)))
     
     }
-    fn update_task_row(&mut self, project: &str, task_id: Uuid, set: &Value,) -> Result<u64, WorkError> {
+    fn update_task_row(
+        &mut self,
+        project: &str,
+        task_id: Uuid,
+        set: &Value,
+    ) -> Result<u64, WorkError> {
+        // The SQL port interprets {"$now": true} and
+        // {"$incr": n} directives in the set; mirror that.
         let mut db = self.db.borrow_mut();
-        match db.tasks.get_mut(&task_id.to_string()) {
-            Some(row) => {
-                if let (Some(dst), Some(src)) = (row.as_object_mut(), set.as_object()) {
-                    for (k, v) in src { dst.insert(k.clone(), v.clone()); }
-                }
-                Ok(1)
-            }
-            None => Ok(0),
+        let Some(row) = db.tasks.get_mut(&task_id.to_string()) else {
+            return Ok(0);
+        };
+        if text(row, "project_alias") != project {
+            return Ok(0);
         }
-    
+        if let Some(set) = set.as_object() {
+            for (key, value) in set {
+                if let Some(incr) = value.get("$incr").and_then(Value::as_i64) {
+                    let current = row.get(key).and_then(Value::as_i64).unwrap_or(0);
+                    row[key] = json!(current + incr);
+                } else if value.get("$now").and_then(Value::as_bool) == Some(true) {
+                    row[key] = json!("2026-11-27T02:00:00+00:00");
+                } else {
+                    row[key] = value.clone();
+                }
+            }
+        }
+        Ok(1)
     }
     fn insert_task_row(&mut self, row: &Value) -> Result<(), WorkError> {
         let id = row["id"].as_str().ok_or_else(|| WorkError::rejected(400, "task row has no id"))?.to_string();
@@ -1454,11 +1494,44 @@ impl ExternalTx for ExternalSagaTx {
     fn cancel_receipt_exists(&mut self, task_ids: &[Uuid]) -> Result<bool, WorkError> {
         unimplemented!("saga harness: ExternalTx::cancel_receipt_exists not yet live")
     }
-    fn control_receipt(&mut self, project: &str, task_id: Uuid, idempotency_key: &str,) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::control_receipt not yet live")
+    fn control_receipt(
+        &mut self,
+        project: &str,
+        task_id: Uuid,
+        idempotency_key: &str,
+    ) -> Result<Option<Value>, WorkError> {
+        let db = self.db.borrow();
+        Ok(db
+            .control_receipts
+            .get(&format!("{project}:{task_id}:{idempotency_key}"))
+            .cloned())
     }
-    fn insert_control_receipt(&mut self, project: &str, task_id: Uuid, action: &str, idempotency_key: &str, intent_digest: &str, base_revision: i64, result_revision: i64, receipt: &Value,) -> Result<(), WorkError> {
-        unimplemented!("saga harness: ExternalTx::insert_control_receipt not yet live")
+    fn insert_control_receipt(
+        &mut self,
+        project: &str,
+        task_id: Uuid,
+        action: &str,
+        idempotency_key: &str,
+        intent_digest: &str,
+        base_revision: i64,
+        result_revision: i64,
+        receipt: &Value,
+    ) -> Result<(), WorkError> {
+        let mut db = self.db.borrow_mut();
+        db.control_receipts.insert(
+            format!("{project}:{task_id}:{idempotency_key}"),
+            json!({
+                "project_alias": project,
+                "task_id": task_id.to_string(),
+                "action": action,
+                "idempotency_key": idempotency_key,
+                "intent_digest": intent_digest,
+                "base_revision": base_revision,
+                "result_revision": result_revision,
+                "receipt_json": receipt,
+            }),
+        );
+        Ok(())
     }
     fn insert_review_row(&mut self, row: &Value) -> Result<(), WorkError> {
         unimplemented!("saga harness: ExternalTx::insert_review_row not yet live")
@@ -1485,10 +1558,34 @@ impl ExternalTx for ExternalSagaTx {
         unimplemented!("saga harness: ExternalTx::insert_action_row not yet live")
     }
     fn verify_actions(&mut self, workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::verify_actions not yet live")
+        let db = self.db.borrow();
+        Ok(db
+            .actions
+            .values()
+            .filter(|row| {
+                text(row, "workflow_id") == workflow_id.to_string()
+                    && matches!(text(row, "status"), "pending" | "leased")
+            })
+            .cloned()
+            .collect())
     }
-    fn fail_open_actions(&mut self, workflow_id: Uuid, result: &Value) -> Result<u64, WorkError> {
-        unimplemented!("saga harness: ExternalTx::fail_open_actions not yet live")
+    fn fail_open_actions(
+        &mut self,
+        workflow_id: Uuid,
+        failure: &Value,
+    ) -> Result<u64, WorkError> {
+        let mut db = self.db.borrow_mut();
+        let mut count = 0_u64;
+        for row in db.actions.values_mut() {
+            if text(row, "workflow_id") == workflow_id.to_string()
+                && matches!(text(row, "status"), "pending" | "leased")
+            {
+                row["status"] = failure["status"].clone();
+                row["finish_receipt"] = failure.clone();
+                count += 1;
+            }
+        }
+        Ok(count)
     }
     fn native_attempt(&mut self, project: &str, task_id: Uuid, attempt_id: Uuid, revision: i64,) -> Result<Option<Value>, WorkError> {
         unimplemented!("saga harness: ExternalTx::native_attempt not yet live")
