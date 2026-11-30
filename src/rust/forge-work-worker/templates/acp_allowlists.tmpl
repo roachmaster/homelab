@@ -1,0 +1,41 @@
+{{#nested_string_arrays}}
+const {{name.rust_ident()}}: &[&[&str]] = &[
+{{#entries}}
+    &[{{#items}}{{{.rust_str()}}}, {{/items}}],
+{{/entries}}
+];
+
+{{/nested_string_arrays}}
+{{#string_arrays}}
+const {{name.rust_ident()}}: &[&str] = &[
+{{#items}}
+    {{{.rust_str()}}},
+{{/items}}
+];
+
+{{/string_arrays}}
+{{#int_bounds}}
+const {{name.rust_ident()}}: &[(&str, i64, i64)] = &[
+{{#entries}}
+    ({{{key.rust_str()}}}, {{min}}, {{max}}),
+{{/entries}}
+];
+
+{{/int_bounds}}
+fn file_tool_fields(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+{{#file_tools}}
+        {{{name.rust_str()}}} => Some(&[{{#fields}}{{{.rust_str()}}}, {{/fields}}]),
+{{/file_tools}}
+        _ => None,
+    }
+}
+
+fn is_write_tool(name: &str) -> bool {
+    match name {
+{{#file_tools}}
+        {{{name.rust_str()}}} => {{write}},
+{{/file_tools}}
+        _ => false,
+    }
+}

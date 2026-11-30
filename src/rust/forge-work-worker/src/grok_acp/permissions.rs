@@ -1,9 +1,13 @@
-use std::collections::HashSet;
-
 use serde_json::{json, Value};
 
 use super::descriptors::*;
 use super::*;
+
+forge_macros::render_template!(
+    "forge-work-worker/resources/grok_acp_allowlists.yaml",
+    "forge-work-worker/templates/acp_allowlists.tmpl",
+    "forge-work-worker/resources/acp_allowlists.schema.yaml",
+);
 
 pub(super) fn valid_identity(value: &str) -> bool {
     charset(value, 1, 128, |c| {
@@ -237,16 +241,7 @@ impl Permissions {
                 return false;
             }
             let tail = &args[1..];
-            let fixed: &[&[&str]] = &[
-                &["status"],
-                &["status", "--short"],
-                &["status", "--short", "--branch"],
-                &["branch", "--show-current"],
-                &["rev-parse", "HEAD"],
-                &["worktree", "list"],
-                &["ls-files"],
-            ];
-            if fixed.iter().any(|want| tail_eq(tail, want)) {
+            if GIT_FIXED_SUBCOMMANDS.iter().any(|want| tail_eq(tail, want)) {
                 return true;
             }
             if !tail.is_empty() && tail[0] == "log" {
@@ -273,9 +268,7 @@ impl Permissions {
             if !tail.is_empty() && tail[0] == "diff" {
                 let rest = &tail[1..];
                 return rest.is_empty()
-                    || tail_eq(rest, &["--stat"])
-                    || tail_eq(rest, &["--name-only"])
-                    || tail_eq(rest, &["--check"]);
+                    || GIT_DIFF_FLAGS.iter().any(|flag| tail_eq(rest, &[*flag]));
             }
             return false;
         }
@@ -303,9 +296,9 @@ impl Permissions {
             return false;
         }
         if args[0] == "make" {
-            return tail_eq(&args[1..], &["ci-preflight"])
-                || tail_eq(&args[1..], &["ci"])
-                || tail_eq(&args[1..], &["ui-qa"]);
+            return MAKE_TARGETS
+                .iter()
+                .any(|target| tail_eq(&args[1..], &[*target]));
         }
         if args.len() >= 4 && tail_eq(&args[..4], &["python3", "-B", "-m", "unittest"]) {
             if args.len() >= 8
@@ -343,26 +336,11 @@ impl Permissions {
         // shell, package installation, network/publishing or
         // user-provided executables.
         if args[0] == "cargo" && args.len() >= 2 {
-            return matches!(
-                args[1].as_str(),
-                "check" | "build" | "test" | "clippy" | "fmt"
-            ) && args.len() <= 16
-                && args[2..].iter().all(|a| {
-                    matches!(
-                        a.as_str(),
-                        "--workspace"
-                            | "--all-targets"
-                            | "--all-features"
-                            | "--locked"
-                            | "--offline"
-                            | "--release"
-                            | "--check"
-                            | "--all"
-                            | "--"
-                            | "--nocapture"
-                            | "--exact"
-                    ) || cargo_argument(a)
-                });
+            return CARGO_SUBCOMMANDS.contains(&args[1].as_str())
+                && args.len() <= 16
+                && args[2..]
+                    .iter()
+                    .all(|a| CARGO_FLAGS.contains(&a.as_str()) || cargo_argument(a));
         }
         false
     }
@@ -392,65 +370,24 @@ impl Permissions {
             return false;
         };
         if name == "run_terminal_command" {
-            let fields: HashSet<&str> = [
-                "command",
-                "cwd",
-                "timeout_ms",
-                "max_output_chars",
-                "description",
-            ]
-            .into_iter()
-            .collect();
-            return raw.keys().all(|key| fields.contains(key.as_str()))
+            return raw
+                .keys()
+                .all(|key| TERMINAL_FIELDS.contains(&key.as_str()))
                 && self.terminal(raw.get("command"), raw.get("cwd"));
         }
-        if matches!(
-            name,
-            "read_file" | "list_dir" | "grep" | "write" | "search_replace"
-        ) {
-            let write = matches!(name, "write" | "search_replace");
+        if let Some(fields) = file_tool_fields(name) {
+            let write = is_write_tool(name);
             if write && self.mode != "implement" {
                 return false;
             }
-            let fields: &[&str] = match name {
-                "read_file" => &["target_file", "offset", "limit"],
-                "list_dir" => &["target_directory", "relative_workspace_path", "path"],
-                "grep" => &[
-                    "pattern",
-                    "path",
-                    "glob",
-                    "head_limit",
-                    "-A",
-                    "-i",
-                    "type",
-                    "multiline",
-                    "include_pattern",
-                    "exclude_pattern",
-                    "case_sensitive",
-                ],
-                "write" => &["file_path", "target_file", "path", "contents", "content"],
-                _ => &[
-                    "file_path",
-                    "target_file",
-                    "path",
-                    "old_string",
-                    "new_string",
-                    "replace_all",
-                ],
-            };
             if !raw.keys().all(|key| fields.contains(&key.as_str())) {
                 return false;
             }
-            let pathfields: Vec<&str> = [
-                "target_file",
-                "target_directory",
-                "relative_workspace_path",
-                "file_path",
-                "path",
-            ]
-            .into_iter()
-            .filter(|key| raw.contains_key(*key))
-            .collect();
+            let pathfields: Vec<&str> = PATH_FIELDS
+                .iter()
+                .copied()
+                .filter(|key| raw.contains_key(*key))
+                .collect();
             // A grep with no path (or an explicit null path) reads the
             // workspace itself; every other call names exactly one.
             let path: Value = if name == "grep"
@@ -470,14 +407,14 @@ impl Permissions {
                 {
                     return false;
                 }
-                for key in ["-i", "multiline", "case_sensitive"] {
-                    if let Some(value) = raw.get(key) {
+                for key in GREP_BOOL_FIELDS {
+                    if let Some(value) = raw.get(*key) {
                         if !value.is_boolean() {
                             return false;
                         }
                     }
                 }
-                for (key, minimum, maximum) in [("head_limit", 1i64, 10000i64), ("-A", 0, 4096)] {
+                for &(key, minimum, maximum) in GREP_INT_BOUNDS {
                     if let Some(value) = raw.get(key) {
                         if value
                             .as_i64()
@@ -505,7 +442,8 @@ impl Permissions {
                     }
                 }
             }
-            for key in ["include_pattern", "exclude_pattern", "glob"] {
+            for key in GREP_PATTERN_FIELDS {
+                let key = *key;
                 if name == "grep"
                     && key == "glob"
                     && raw.get(key).map(|v| v.is_null()).unwrap_or(false)

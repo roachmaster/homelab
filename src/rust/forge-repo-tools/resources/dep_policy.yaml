@@ -105,6 +105,7 @@ allowed_edges:
   - { source: forge-work, target: forge-core, kind: normal }
   - { source: forge-work, target: forge-macros, kind: normal }
   - { source: forge-work-worker, target: forge-core, kind: normal }
+  - { source: forge-work-worker, target: forge-macros, kind: normal }
   - { source: forge-work-worker, target: forge-process, kind: normal }
   - { source: forge-work-worker, target: forge-process, kind: dev }
   - { source: forge-work-worker, target: forge-usage, kind: normal }

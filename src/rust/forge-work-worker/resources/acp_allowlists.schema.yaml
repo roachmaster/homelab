@@ -1,0 +1,90 @@
+type: object
+allow_unknown: false
+fields:
+  nested_string_arrays:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  items:
+                    schema:
+                      type: list
+                      item: text
+                    required: true
+            required: true
+    required: false
+  string_arrays:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          items:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false
+  int_bounds:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  key:
+                    schema: text
+                    required: true
+                  min:
+                    schema: int
+                    required: true
+                  max:
+                    schema: int
+                    required: true
+            required: true
+    required: false
+  file_tools:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          write:
+            schema: bool
+            required: true
+          fields:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false

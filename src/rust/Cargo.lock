@@ -1050,6 +1050,7 @@ version = "0.1.0"
 dependencies = [
  "forge-core",
  "forge-jenkins",
+ "forge-macros",
  "forge-process",
  "forge-usage",
  "nix 0.31.3",
