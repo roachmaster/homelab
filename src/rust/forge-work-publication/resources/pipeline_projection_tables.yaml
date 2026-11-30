@@ -1,0 +1,30 @@
+plan_signatures:
+  - name: PLAN_SIGNATURES
+    entries:
+      - checks:
+          - source-preflight
+          - check
+          - in-memory-backend
+        profile: forge-sdlc-jenkins-v2
+        scope: detached
+      - checks:
+          - check
+          - real-browser
+          - backend-suites
+        profile: forge-sdlc-jenkins-v2
+        scope: main
+      - checks:
+          - check
+          - real-browser
+          - pr-fast-gate
+        profile: forge-sdlc-jenkins-v1
+        scope: detached
+string_maps:
+  - fn_name: map_terminal_observation_status
+    entries:
+      - key: success
+        value: passed
+      - key: failure
+        value: failed
+      - key: skipped
+        value: not_run

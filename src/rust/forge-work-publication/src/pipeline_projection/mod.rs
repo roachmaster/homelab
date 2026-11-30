@@ -15,7 +15,15 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::ci_contract::{CiGateContractFactory, CiGatePlan, LEGACY_PROFILE, SCOPED_PROFILE};
+use crate::ci_contract::{CiGateContractFactory, CiGatePlan};
+#[cfg(test)]
+use crate::ci_contract::{LEGACY_PROFILE, SCOPED_PROFILE};
+
+forge_macros::render_template!(
+    "forge-work-publication/resources/pipeline_projection_tables.yaml",
+    "forge-work-publication/templates/policy_tables.tmpl",
+    "forge-work-publication/resources/policy_tables.schema.yaml",
+);
 
 /// The single native Jenkins job. Only its runs carry stage
 /// events; the legacy exact job never emits them.
@@ -82,31 +90,13 @@ pub(super) fn recorded_run_start(events: &[Value], logical_names: &[String]) -> 
 pub fn identify_plan(check_names: &[String]) -> Option<CiGatePlan> {
     let set: std::collections::HashSet<&str> =
         check_names.iter().map(|name| name.as_str()).collect();
-    let selected: (&str, &str) = if set
-        == ["source-preflight", "check", "in-memory-backend"]
-            .into_iter()
-            .collect()
-    {
-        (SCOPED_PROFILE, "detached")
-    } else if set
-        == ["check", "real-browser", "backend-suites"]
-            .into_iter()
-            .collect()
-    {
-        (SCOPED_PROFILE, "main")
-    } else if set
-        == ["check", "real-browser", "pr-fast-gate"]
-            .into_iter()
-            .collect()
-    {
-        (LEGACY_PROFILE, "detached")
-    } else {
-        return None;
-    };
-    CiGateContractFactory::new(selected.0)
+    let &(_, profile, scope) = PLAN_SIGNATURES
+        .iter()
+        .find(|&&(checks, _, _)| set == checks.iter().copied().collect())?;
+    CiGateContractFactory::new(profile)
         .ok()?
         .create()
-        .plan(selected.1)
+        .plan(scope)
         .ok()
 }
 
@@ -456,12 +446,7 @@ pub fn project_pipeline_stages(params: ProjectStagesParams) -> Value {
                 .get(stage["id"].as_str().unwrap_or_default())
                 .cloned()
                 .flatten();
-            let mapped = match observed.as_deref() {
-                Some("success") => Some("passed"),
-                Some("failure") => Some("failed"),
-                Some("skipped") => Some("not_run"),
-                _ => None,
-            };
+            let mapped = map_terminal_observation_status(observed.as_deref());
             let Some(mapped) = mapped else {
                 stage["status"] = json!("unknown");
                 continue;
