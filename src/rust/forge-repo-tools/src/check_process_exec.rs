@@ -12,57 +12,11 @@ use std::path::Path;
 /// One allowlisted subprocess spawn site: `(path relative to src/rust, max_count, reason)`.
 pub type ProcessSiteEntry = (&'static str, usize, &'static str);
 
-/// Universal process-execution `IoClient` adapters.
-///
-/// Only `forge-clients`'s host process adapter belongs here.
-pub const UNIVERSAL_ADAPTERS: &[ProcessSiteEntry] = &[(
-    "forge-clients/src/process/modules/system.rs",
-    1,
-    "universal bounded process-exec IoClient adapter",
-)];
-
-/// Streaming launchers (Gen 3 targets) and permanent OS/PID-1/example outliers.
-pub const STREAMING_EXCEPTIONS: &[ProcessSiteEntry] = &[
-    (
-        "forge-work-worker/src/bin/forge-attempt-checks.rs",
-        1,
-        "permanent outlier: unprivileged PID-1 SignalFd subreaper",
-    ),
-    (
-        "forge-ci-verifier/src/child.rs",
-        2,
-        "permanent outlier: private namespace launcher and fixed executable lookup",
-    ),
-    (
-        "forge-ide-web-host/examples/loopback_fixture.rs",
-        1,
-        "permanent outlier: background example fixture",
-    ),
-    (
-        "forge-work-worker/src/runner/execute.rs",
-        1,
-        "Gen 3 streaming: coding-agent CLI launcher with process_group(0)",
-    ),
-    (
-        "forge-work-worker/src/usage_composition.rs",
-        1,
-        "Gen 3 streaming: MetadataProcessFactory streaming launcher with uid/gid",
-    ),
-    (
-        "forge-work-publication/src/publication_checks.rs",
-        1,
-        "Gen 3 streaming: verification log runner with process_group(0)",
-    ),
-    (
-        "forge-ci-verifier/src/process.rs",
-        1,
-        "Gen 3 streaming: credential-free segregated candidate supervisor with bounded dual pipes",
-    ),
-];
-
-/// Inlined bounded subprocess debt scheduled for Gen 2 migration onto `forge-process`
-/// (empty after Gen 2 migration).
-pub const LEGACY_DEBT: &[ProcessSiteEntry] = &[];
+forge_macros::render_template!(
+    "forge-repo-tools/resources/process_exec_policy.yaml",
+    "forge-repo-tools/templates/guard_tables.tmpl",
+    "forge-repo-tools/resources/guard_tables.schema.yaml",
+);
 
 /// Result of running the process-exec guard.
 #[derive(Clone, Debug, PartialEq, Eq)]
