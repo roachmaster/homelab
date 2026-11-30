@@ -749,14 +749,5 @@ fn check_unreachable_pub_r4(index: &Index<'_>) -> Vec<ImportFinding> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::boot::memory::MemoryRepoFs;
-
-    #[test]
-    fn empty_workspace_fails_as_vacuous_scan() {
-        let fs = MemoryRepoFs::new();
-        let err = check_workspace_imports(&fs, Path::new("/empty")).unwrap_err();
-        assert!(err.to_string().contains("vacuous scan"), "got: {err}");
-    }
-}
+#[path = "check_imports_test.rs"]
+mod tests;
