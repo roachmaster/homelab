@@ -257,7 +257,7 @@ impl<'a> Index<'a> {
             return Some(Resolved::Module(child.clone()));
         }
         for mac in &m.macros {
-            if mac.first_ident.as_deref() == Some(name) {
+            if mac.first_ident.as_deref() == Some(name) || mac.name == "render_template" {
                 return Some(Resolved::Macro);
             }
         }

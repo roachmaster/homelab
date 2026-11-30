@@ -29,7 +29,7 @@ procps = ["process"]
 ss = ["process"]
 gpg = ["process"]
 apt = ["process"]
-uname = ["process"]
+uname = ["process", "dep:forge-macros"]
 disk = []
 node = []
 test-doubles = []
@@ -39,6 +39,7 @@ workspace = true
 
 [dependencies]
 forge-core.workspace = true
+forge-macros = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["process", "signal"], optional = true }
@@ -73,3 +74,8 @@ required-features = [
     "uname",
     "test-doubles",
 ]
+
+[[test]]
+name = "uname_unit"
+path = "tests/uname_unit.rs"
+required-features = ["uname", "test-doubles"]

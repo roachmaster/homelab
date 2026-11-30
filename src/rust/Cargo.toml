@@ -17,6 +17,7 @@ forge-clients = { path = "forge-clients", default-features = false }
 forge-process = { path = "forge-process" }
 forge-foundation = { path = "forge-foundation" }
 forge-template = { path = "forge-template" }
+forge-macros = { path = "forge-macros" }
 forge-mcp = { path = "forge-mcp" }
 forge-postgres = { path = "forge-postgres" }
 forge-work = { path = "forge-work" }

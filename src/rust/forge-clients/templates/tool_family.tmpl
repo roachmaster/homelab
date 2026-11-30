@@ -1,0 +1,340 @@
+use crate::process::{
+    self, spy_process, BootError, DynProcessIo, EnvPolicy, ProcessError, ProcessRequest,
+    ProcessResponse, ProcessSpyIoClient, ProcessSpyRecorder, SharedProcessIo,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
+use crate::tool::{
+    build_bounded_request, default_tool_teardown, validate_program, validate_tool_bounds,
+    BoundedText, DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT,
+};
+use forge_core::bootstrap::PreparedGroup;
+use forge_core::io_client::IoClient;
+use forge_core::provider::Factory;
+use std::sync::Arc;
+
+/// Binding identifier published when the `{{{family}}}` client is enabled in `FacadeConfig`.
+pub const {{{family.upper_snake_case()}}}_BINDING: &str = "forge.clients.{{{family}}}";
+/// Registry group identifier for standalone `{{{family}}}::register`.
+pub const {{{family.upper_snake_case()}}}_GROUP_ID: &str = "forge.clients.{{{family}}}";
+
+{{#programs}}
+/// Default `{{{default}}}` executable resolved by the process host.
+pub const {{{const_name}}}: &str = "{{{default}}}";
+{{/programs}}
+
+/// Execution policy for `{{{type_prefix}}}Client` ({{{doc}}}).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct {{{type_prefix}}}Policy {
+{{#programs}}
+    pub {{{field}}}: String,
+{{/programs}}
+    pub max_stdout: usize,
+    pub max_stderr: usize,
+    pub discard_stderr: bool,
+    pub env: EnvPolicy,
+    pub teardown: TeardownPolicy,
+}
+
+impl Default for {{{type_prefix}}}Policy {
+    fn default() -> Self {
+        Self {
+{{#programs}}
+            {{{field}}}: {{{const_name}}}.to_string(),
+{{/programs}}
+            max_stdout: DEFAULT_TOOL_MAX_STDOUT,
+            max_stderr: DEFAULT_TOOL_MAX_STDERR,
+            discard_stderr: false,
+            env: EnvPolicy::Inherit,
+            teardown: default_tool_teardown(),
+        }
+    }
+}
+
+impl {{{type_prefix}}}Policy {
+{{#programs}}
+    pub fn with_{{{field}}}(mut self, program: impl Into<String>) -> Self {
+        self.{{{field}}} = program.into();
+        self
+    }
+
+{{/programs}}
+    pub fn with_max_stdout(mut self, max_stdout: usize) -> Self {
+        self.max_stdout = max_stdout;
+        self
+    }
+
+    pub fn with_max_stderr(mut self, max_stderr: usize) -> Self {
+        self.max_stderr = max_stderr;
+        self
+    }
+
+    pub fn with_env(mut self, env: EnvPolicy) -> Self {
+        self.env = env;
+        self
+    }
+
+    pub fn with_teardown(mut self, teardown: TeardownPolicy) -> Self {
+        self.teardown = teardown;
+        self
+    }
+
+    /// Pure freeze-time policy validation against `process::Config`.
+    pub fn validate(&self, proc_cfg: &process::Config) -> Result<(), String> {
+{{#programs}}
+        validate_program("{{{family}}}.policy.{{{field}}}", &self.{{{field}}})?;
+{{/programs}}
+        validate_tool_bounds(
+            "{{{family}}}",
+            proc_cfg,
+            self.max_stdout,
+            self.max_stderr,
+            self.teardown,
+        )
+    }
+}
+
+{{#ops}}
+/// Typed options for {{{doc}}}.
+#[derive(Clone, {{#options_copy}}Copy, {{/options_copy}}Debug, Default, PartialEq, Eq)]
+pub struct {{{options_type}}} {
+{{#options_fields}}
+    pub {{{name}}}: {{{rust_type}}},
+{{/options_fields}}
+}
+
+{{/ops}}
+/// Bounded `{{{family}}}` client decorating any `forge-clients::process` `IoClient`.
+#[derive(Clone, Debug)]
+pub struct {{{type_prefix}}}Client<P = SystemProcessClient> {
+    client: P,
+    policy: {{{type_prefix}}}Policy,
+}
+
+impl Default for {{{type_prefix}}}Client<SystemProcessClient> {
+    fn default() -> Self {
+        Self::new(SystemProcessClient::default(), {{{type_prefix}}}Policy::default())
+    }
+}
+
+impl {{{type_prefix}}}Client<SharedProcessIo> {
+    pub fn from_shared_io(io: Arc<DynProcessIo>, policy: {{{type_prefix}}}Policy) -> Self {
+        Self::new(SharedProcessIo::new(io), policy)
+    }
+}
+
+impl<P> {{{type_prefix}}}Client<P> {
+    pub fn new(client: P, policy: {{{type_prefix}}}Policy) -> Self {
+        Self { client, policy }
+    }
+
+    pub fn with_default_policy(client: P) -> Self {
+        Self::new(client, {{{type_prefix}}}Policy::default())
+    }
+
+    pub fn policy(&self) -> &{{{type_prefix}}}Policy {
+        &self.policy
+    }
+
+    pub fn client(&self) -> &P {
+        &self.client
+    }
+
+{{#ops}}
+    pub fn build_{{{name}}}_request(
+        &self,
+        options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
+        timeout: TimeoutPolicy,
+    ) -> Result<ProcessRequest, ProcessError> {
+{{#require_any_bool}}
+        if ![{{#fields}}options.{{{ . }}}, {{/fields}}].contains(&true) {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/require_any_bool}}
+{{#optional_value_args}}
+{{#validate_non_empty}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_arg("{{{family}}}.{{{field}}}", value)?;
+        }
+{{/validate_non_empty}}
+{{/optional_value_args}}
+{{#extra_args_field}}
+        crate::tool::validate_extra_args("{{{family}}}.{{{ . }}}", &options.{{{ . }}})?;
+{{/extra_args_field}}
+
+        let mut argv = vec![self.policy.{{{program_field}}}.clone()];
+{{#fixed_args}}
+        argv.push("{{{ . }}}".to_string());
+{{/fixed_args}}
+{{#override_flag}}
+        if options.{{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        } else {
+{{#bool_flags}}
+            if options.{{{field}}} {
+                argv.push("{{{flag}}}".to_string());
+            }
+{{/bool_flags}}
+        }
+{{/override_flag}}
+{{^override_flag}}
+{{#bool_flags}}
+        if options.{{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/bool_flags}}
+{{/override_flag}}
+{{#optional_value_args}}
+        if let Some(value) = &options.{{{field}}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.clone());
+        }
+{{/optional_value_args}}
+{{#extra_args_field}}
+        argv.extend(options.{{{ . }}}.iter().cloned());
+{{/extra_args_field}}
+
+        Ok(build_bounded_request(
+            argv,
+            None,
+            self.policy.env.clone(),
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        ))
+    }
+
+{{/ops}}
+}
+
+impl<P> {{{type_prefix}}}Client<P>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+{{#ops}}
+    pub fn {{{name}}}(
+        &self,
+        options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
+        timeout: TimeoutPolicy,
+    ) -> Result<BoundedText, ProcessError> {
+        let req = self.build_{{{name}}}_request(options, timeout)?;
+        self.client.execute(req).map(BoundedText::from)
+    }
+
+{{/ops}}
+}
+
+pub type Boxed{{{type_prefix}}}Client = {{{type_prefix}}}Client<SharedProcessIo>;
+
+/// Composed dyn-compatible ops trait for `{{{family}}}`.
+pub trait {{{type_prefix}}}Ops: Send + Sync {
+    fn policy(&self) -> &{{{type_prefix}}}Policy;
+
+{{#ops}}
+    fn {{{name}}}(
+        &self,
+        options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
+        timeout: TimeoutPolicy,
+    ) -> Result<BoundedText, ProcessError>;
+{{/ops}}
+}
+
+impl<P> {{{type_prefix}}}Ops for {{{type_prefix}}}Client<P>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + Send
+        + Sync,
+{
+    fn policy(&self) -> &{{{type_prefix}}}Policy {
+        self.policy()
+    }
+
+{{#ops}}
+    fn {{{name}}}(
+        &self,
+        options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
+        timeout: TimeoutPolicy,
+    ) -> Result<BoundedText, ProcessError> {
+        self.{{{name}}}(options, timeout)
+    }
+{{/ops}}
+}
+
+pub type {{{type_prefix}}}SpyClient<C = SystemProcessClient> =
+    {{{type_prefix}}}Client<ProcessSpyIoClient<C>>;
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub type Memory{{{type_prefix}}}Client =
+    {{{type_prefix}}}Client<crate::process::boot::memory::MemoryProcessClient>;
+
+#[derive(Clone, Debug)]
+pub struct {{{type_prefix}}}Factory<P = SystemProcessClient> {
+    client: P,
+    policy: {{{type_prefix}}}Policy,
+}
+
+impl<P> {{{type_prefix}}}Factory<P> {
+    pub fn new(client: P, policy: {{{type_prefix}}}Policy) -> Self {
+        Self { client, policy }
+    }
+}
+
+impl<P: Clone> Factory<{{{type_prefix}}}Client<P>> for {{{type_prefix}}}Factory<P> {
+    type Error = BootError;
+
+    fn create(&self) -> Result<{{{type_prefix}}}Client<P>, Self::Error> {
+        Ok({{{type_prefix}}}Client::new(
+            self.client.clone(),
+            self.policy.clone(),
+        ))
+    }
+}
+
+pub fn register(
+    process_config: process::Config,
+    policy: {{{type_prefix}}}Policy,
+) -> Result<PreparedGroup<{{{type_prefix}}}Factory<SystemProcessClient>>, BootError> {
+    process_config.validate()?;
+    let client = SystemProcessClient::new(process_config.clone());
+    register_with(process_config, client, policy)
+}
+
+pub fn register_with<P>(
+    process_config: process::Config,
+    client: P,
+    policy: {{{type_prefix}}}Policy,
+) -> Result<PreparedGroup<{{{type_prefix}}}Factory<P>>, BootError> {
+    process_config.validate()?;
+    policy
+        .validate(&process_config)
+        .map_err(BootError::Configuration)?;
+    PreparedGroup::new(
+        {{{family.upper_snake_case()}}}_GROUP_ID,
+        &[{{{family.upper_snake_case()}}}_BINDING],
+        &[],
+        {{{type_prefix}}}Factory::new(client, policy),
+    )
+    .map_err(BootError::Registration)
+}
+
+pub fn spy_{{{family}}}<C>(
+    inner: C,
+    recorder: ProcessSpyRecorder,
+    policy: {{{type_prefix}}}Policy,
+) -> {{{type_prefix}}}SpyClient<C>
+where
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    {{{type_prefix}}}Client::new(spy_process(inner, recorder), policy)
+}
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub fn memory_{{{family}}}(
+    double: crate::process::boot::memory::MemoryProcessClient,
+    policy: {{{type_prefix}}}Policy,
+) -> Memory{{{type_prefix}}}Client {
+    {{{type_prefix}}}Client::new(double, policy)
+}

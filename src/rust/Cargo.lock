@@ -618,6 +618,7 @@ name = "forge-clients"
 version = "0.1.0"
 dependencies = [
  "forge-core",
+ "forge-macros",
  "nix 0.31.3",
 ]
 
