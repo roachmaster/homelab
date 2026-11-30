@@ -73,6 +73,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-remote-https", "forge-system", "dev"),
     ("forge-remote-https", "forge-core", "dev"),
     ("forge-ide", "forge-core", "normal"),
+    ("forge-ide", "forge-macros", "normal"),
     ("forge-ide", "forge-remote", "normal"),
     ("forge-template", "forge-core", "normal"),
     ("forge-template", "forge-core", "dev"),

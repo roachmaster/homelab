@@ -685,6 +685,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "forge-core",
+ "forge-macros",
  "forge-remote",
  "nix 0.31.3",
  "proc-macro2",

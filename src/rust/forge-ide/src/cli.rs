@@ -9,9 +9,7 @@ use crate::{
 };
 use forge_core::bootstrap::Registry;
 use forge_core::bridge::{Bridge, RegistryBuilder};
-use forge_core::command::{
-    ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence,
-};
+use forge_core::command::DescribeCommand;
 use forge_core::ingress::{AdmissionDenied, Envelope, Header, Payload, RouteKey};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
@@ -27,56 +25,11 @@ const AST_GRAPH_ROUTE: &str = "ide.ast_graph";
 const HELP_ROUTE: &str = "ide.help";
 const MAX_OUTPUT: usize = 16 * 1024 * 1024;
 const MAX_AST_OUTPUT: usize = 64 * 1024 * 1024;
-pub struct Catalog;
-impl DescribeCommand for Catalog {
-    fn descriptors(&self) -> &'static [CommandDescriptor] {
-        &[
-            CommandDescriptor {
-                name: ROUTE,
-                help: "Inspect a read-only project tree and Rust declaration syntax.",
-                arguments: &[ArgumentDescriptor {
-                    name: "root",
-                    help: "Root directory; .git and target names are excluded at every depth.",
-                    data_type: DataType::Path,
-                    presence: Presence::Required,
-                }],
-            },
-            CommandDescriptor {
-                name: AST_GRAPH_ROUTE,
-                help: "Extract expanded Rust AST graph (visibility, imports, modules, attrs, refs) as YAML or JSON.",
-                arguments: &[
-                    ArgumentDescriptor {
-                        name: "root",
-                        help: "Root directory; .git, target and node_modules are excluded at every depth.",
-                        data_type: DataType::Path,
-                        presence: Presence::Required,
-                    },
-                    ArgumentDescriptor {
-                        name: "--format",
-                        help: "Output format: yaml (default) or json.",
-                        data_type: DataType::Text,
-                        presence: Presence::Optional {
-                            default: Some("yaml"),
-                        },
-                    },
-                ],
-            },
-            CommandDescriptor {
-                name: HELP_ROUTE,
-                help: "Show command usage without opening a project.",
-                arguments: &[],
-            },
-        ]
-    }
-}
-const HELP_OPTION: ArgumentDescriptor = ArgumentDescriptor {
-    name: "--help / -h",
-    help: "Show help without inspecting files.",
-    data_type: DataType::Bool,
-    presence: Presence::Optional {
-        default: Some("false"),
-    },
-};
+forge_macros::render_template!(
+    "forge-ide/resources/cli_commands.yaml",
+    "forge-core/templates/command_catalog.tmpl",
+    "forge-core/resources/command_catalog.schema.yaml",
+);
 fn help() -> String {
     let inspect = &Catalog.descriptors()[0];
     let ast = &Catalog.descriptors()[1];
