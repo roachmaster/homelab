@@ -1,0 +1,51 @@
+{{#enums}}
+{{#doc.first()}}
+{{{doc.doc_lines("/// ")}}}
+{{/doc.first()}}
+#[derive(Clone, Copy, Debug, {{#has_default}}Default, {{/has_default}}PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum {{name.rust_ident()}} {
+{{#variants}}
+{{#default}}
+    #[default]
+{{/default}}
+    {{name.rust_ident()}},
+{{/variants}}
+}
+{{#has_impl}}
+
+impl {{name.rust_ident()}} {
+{{#has_is_processing}}
+    pub fn is_processing(self) -> bool {
+        match self {
+{{#variants}}
+{{#is_processing}}
+            Self::{{name.rust_ident()}} => true,
+{{/is_processing}}
+{{/variants}}
+            _ => false,
+        }
+    }
+{{/has_is_processing}}
+{{#has_label}}
+    pub fn label(self) -> &'static str {
+        match self {
+{{#variants}}
+            Self::{{name.rust_ident()}} => {{{label.rust_str()}}},
+{{/variants}}
+        }
+    }
+{{/has_label}}
+{{#has_action}}
+    pub fn action(self) -> &'static str {
+        match self {
+{{#variants}}
+            Self::{{name.rust_ident()}} => {{{action.rust_str()}}},
+{{/variants}}
+        }
+    }
+{{/has_action}}
+}
+{{/has_impl}}
+
+{{/enums}}

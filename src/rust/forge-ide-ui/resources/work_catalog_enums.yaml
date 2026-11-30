@@ -1,0 +1,92 @@
+enums:
+  - name: WorkPublicationStatus
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: true
+    variants:
+      - { name: Pending, label: "Publication pending", is_processing: true }
+      - { name: Checking, label: "Checking changes", is_processing: true }
+      - { name: Publishing, label: "Publishing pull request", is_processing: true }
+      - { name: Published, label: "Pull request published", is_processing: false }
+      - { name: Failed, label: "Publication failed", is_processing: false }
+
+  - name: WorkBackend
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Antigravity, label: "Gemini / Antigravity" }
+      - { name: Codex, label: "Codex" }
+      - { name: Grok, label: "Grok" }
+      - { name: Muse, label: "Muse Code" }
+
+  - name: WorkEventKind
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Queued }
+      - { name: Started }
+      - { name: Checkpoint }
+      - { name: CancelRequested }
+      - { name: Cancelled }
+      - { name: AwaitingReview }
+      - { name: Completed }
+      - { name: Failed }
+      - { name: QuotaBlocked }
+      - { name: BlockedAuth }
+      - { name: BlockedPermission }
+      - { name: NeedsReconcile }
+      - { name: Resumed }
+
+  - name: WorkWorkerStatus
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Ready }
+      - { name: Offline }
+      - { name: Unknown }
+
+  - name: WorkAttemptPhase
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Starting }
+      - { name: Running }
+      - { name: Stopping }
+      - { name: Stopped }
+      - { name: Unknown }
+
+  - name: WorkTransport
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: ExternalDb }
+
+  - name: McpConnectionState
+    doc:
+      - "Authenticated MCP connection observations. These never grant execution readiness."
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Online }
+      - { name: Stale }
+      - { name: Never }

@@ -32,45 +32,11 @@ impl WorkWorkflowPolicy {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkWorkflowPhase {
-    Plan,
-    PlanReview,
-    PlanRevision,
-    Implement,
-    Checks,
-    CodeReview,
-    Repair,
-    Publishing,
-    Hosted,
-    Merging,
-    Completed,
-    Cancelled,
-    Escalated,
-}
-impl WorkWorkflowPhase {
-    pub fn is_processing(self) -> bool {
-        !matches!(self, Self::Completed | Self::Cancelled | Self::Escalated)
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Plan => "Authoring plan",
-            Self::PlanReview => "Reviewing plan",
-            Self::PlanRevision => "Revising plan",
-            Self::Implement => "Implementing",
-            Self::Checks => "Running checks",
-            Self::CodeReview => "Reviewing code",
-            Self::Repair => "Repairing",
-            Self::Publishing => "Publishing",
-            Self::Hosted => "Hosted checks pending",
-            Self::Merging => "Merging",
-            Self::Completed => "Merged",
-            Self::Cancelled => "Cancelled",
-            Self::Escalated => "Needs attention",
-        }
-    }
-}
+forge_macros::render_template!(
+    "forge-ide-ui/resources/work_workflow_enums.yaml",
+    "forge-ide-ui/templates/serde_enums.tmpl",
+    "forge-ide-ui/resources/serde_enums.schema.yaml",
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,13 +63,6 @@ pub struct WorkWorkflowSummary {
     pub candidate_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkWorkflowKind {
-    #[default]
-    Native,
-    ExternalDatabase,
 }
 impl WorkWorkflowSummary {
     pub fn is_valid(&self) -> bool {

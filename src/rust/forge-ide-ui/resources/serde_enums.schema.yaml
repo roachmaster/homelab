@@ -1,0 +1,57 @@
+type: object
+allow_unknown: false
+fields:
+  enums:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          doc:
+            schema:
+              type: list
+              item: text
+            required: false
+          has_default:
+            schema: bool
+            required: true
+          has_impl:
+            schema: bool
+            required: true
+          has_label:
+            schema: bool
+            required: true
+          has_action:
+            schema: bool
+            required: true
+          has_is_processing:
+            schema: bool
+            required: true
+          variants:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  default:
+                    schema: bool
+                    required: false
+                  label:
+                    schema: text
+                    required: false
+                  action:
+                    schema: text
+                    required: false
+                  is_processing:
+                    schema: bool
+                    required: false
+            required: true
+    required: true

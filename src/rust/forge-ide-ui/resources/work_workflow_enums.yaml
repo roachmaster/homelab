@@ -1,0 +1,31 @@
+enums:
+  - name: WorkWorkflowPhase
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: true
+    variants:
+      - { name: Plan, label: "Authoring plan", is_processing: true }
+      - { name: PlanReview, label: "Reviewing plan", is_processing: true }
+      - { name: PlanRevision, label: "Revising plan", is_processing: true }
+      - { name: Implement, label: "Implementing", is_processing: true }
+      - { name: Checks, label: "Running checks", is_processing: true }
+      - { name: CodeReview, label: "Reviewing code", is_processing: true }
+      - { name: Repair, label: "Repairing", is_processing: true }
+      - { name: Publishing, label: "Publishing", is_processing: true }
+      - { name: Hosted, label: "Hosted checks pending", is_processing: true }
+      - { name: Merging, label: "Merging", is_processing: true }
+      - { name: Completed, label: "Merged", is_processing: false }
+      - { name: Cancelled, label: "Cancelled", is_processing: false }
+      - { name: Escalated, label: "Needs attention", is_processing: false }
+
+  - name: WorkWorkflowKind
+    has_default: true
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Native, default: true }
+      - { name: ExternalDatabase }

@@ -1,45 +1,11 @@
 //! Read-only delivery projection. These values never authorize a transition.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkDeliverySource {
-    Native,
-    External,
-    Observed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkVerificationStatus {
-    Queued,
-    Running,
-    Passed,
-    Failed,
-    Superseded,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkRepairStatus {
-    None,
-    Queued,
-    Running,
-    Completed,
-    NeedsAttention,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkReleaseStatus {
-    None,
-    Queued,
-    Building,
-    Deploying,
-    Deployed,
-    Failed,
-    Superseded,
-}
+forge_macros::render_template!(
+    "forge-ide-ui/resources/work_delivery_enums.yaml",
+    "forge-ide-ui/templates/serde_enums.tmpl",
+    "forge-ide-ui/resources/serde_enums.schema.yaml",
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -2,29 +2,11 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkPublicationStatus {
-    Pending,
-    Checking,
-    Publishing,
-    Published,
-    Failed,
-}
-impl WorkPublicationStatus {
-    pub fn is_processing(self) -> bool {
-        matches!(self, Self::Pending | Self::Checking | Self::Publishing)
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Pending => "Publication pending",
-            Self::Checking => "Checking changes",
-            Self::Publishing => "Publishing pull request",
-            Self::Published => "Pull request published",
-            Self::Failed => "Publication failed",
-        }
-    }
-}
+forge_macros::render_template!(
+    "forge-ide-ui/resources/work_catalog_enums.yaml",
+    "forge-ide-ui/templates/serde_enums.tmpl",
+    "forge-ide-ui/resources/serde_enums.schema.yaml",
+);
 
 pub fn valid_work_pr_url(value: &str) -> bool {
     if value.len() > 512 {
@@ -79,24 +61,6 @@ impl WorkPublication {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkBackend {
-    Antigravity,
-    Codex,
-    Grok,
-    Muse,
-}
-impl WorkBackend {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Antigravity => "Gemini / Antigravity",
-            Self::Codex => "Codex",
-            Self::Grok => "Grok",
-            Self::Muse => "Muse Code",
-        }
-    }
-}
 forge_macros::render_template!(
     "contracts/work_api.yaml",
     "forge-ide-ui/templates/work_statuses.tmpl",
@@ -178,39 +142,6 @@ impl WorkScopeCounts {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkEventKind {
-    Queued,
-    Started,
-    Checkpoint,
-    CancelRequested,
-    Cancelled,
-    AwaitingReview,
-    Completed,
-    Failed,
-    QuotaBlocked,
-    BlockedAuth,
-    BlockedPermission,
-    NeedsReconcile,
-    Resumed,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkWorkerStatus {
-    Ready,
-    Offline,
-    Unknown,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkAttemptPhase {
-    Starting,
-    Running,
-    Stopping,
-    Stopped,
-    Unknown,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -242,11 +173,6 @@ pub struct WorkProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport: Option<WorkTransport>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkTransport {
-    ExternalDb,
-}
 impl WorkProfile {
     pub fn is_valid(&self) -> bool {
         valid_work_name(&self.alias, 64)
@@ -266,14 +192,6 @@ impl WorkProfile {
                 .len()
                 == self.modes.len()
     }
-}
-/// Authenticated MCP connection observations. These never grant execution readiness.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum McpConnectionState {
-    Online,
-    Stale,
-    Never,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
