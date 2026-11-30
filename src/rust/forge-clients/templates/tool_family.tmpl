@@ -142,6 +142,7 @@ impl {{{name}}} {
 {{/structs}}
 {{#ops}}
 {{^no_options}}
+{{^skip_options_struct}}
 {{#options_type}}
 /// Typed options for {{{doc}}}.
 #[derive(Clone, {{#options_copy}}Copy, {{/options_copy}}Debug, Default, PartialEq, Eq)]
@@ -152,6 +153,7 @@ pub struct {{{ . }}} {
 }
 
 {{/options_type}}
+{{/skip_options_struct}}
 {{/no_options}}
 {{/ops}}
 /// Bounded `{{{family}}}` client decorating any `forge-clients::process` `IoClient`.
@@ -190,7 +192,80 @@ impl<P> {{{type_prefix}}}Client<P> {
         &self.client
     }
 
+{{#builders}}
+    pub fn build_{{{name}}}_request(
+        &self,
+        {{#pre_params}}{{{name}}}: {{{rust_type}}},
+        {{/pre_params}}{{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#post_params}}{{{name}}}: {{{rust_type}}},
+        {{/post_params}}timeout: TimeoutPolicy,
+    ) -> Result<ProcessRequest, ProcessError> {
+{{#validations}}
+{{#flag_safe_token}}
+        crate::tool::validate_flag_safe_token("{{{error_field}}}", &options.{{{field}}})?;
+{{/flag_safe_token}}
+{{#optional_flag_safe_token}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_flag_safe_token("{{{error_field}}}", value)?;
+        }
+{{/optional_flag_safe_token}}
+{{#optional_non_empty_path}}
+        if let Some(path) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_path("{{{error_field}}}", path)?;
+        }
+{{/optional_non_empty_path}}
+{{#extra_args}}
+        crate::tool::validate_extra_args("{{{error_field}}}", &options.{{{field}}})?;
+{{/extra_args}}
+{{/validations}}
+
+        let mut argv = vec![self.policy.{{{program_field}}}.clone()];
+{{#argv_steps}}
+{{#literal}}
+        argv.push("{{{ . }}}".to_string());
+{{/literal}}
+{{#param_to_string}}
+        argv.push({{{ . }}}.to_string());
+{{/param_to_string}}
+{{#optional_string}}
+        if let Some(value) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.clone());
+        }
+{{/optional_string}}
+{{#required_string}}
+        argv.push(options.{{{ . }}}.clone());
+{{/required_string}}
+{{#bool_flag}}
+        if options.{{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/bool_flag}}
+{{#required_enum_str}}
+        argv.push(options.{{{field}}}.{{{method}}}().to_string());
+{{/required_enum_str}}
+{{#extend_args}}
+        argv.extend(options.{{{ . }}}.iter().cloned());
+{{/extend_args}}
+{{/argv_steps}}
+
+        Ok(build_bounded_request(
+            argv,
+            {{#cwd_field}}options.{{{ . }}}.clone(){{/cwd_field}}{{^cwd_field}}None{{/cwd_field}},
+            self.policy.env.clone(),
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        ))
+    }
+
+{{/builders}}
 {{#ops}}
+{{^delegate_builder}}
 {{#no_options}}
     pub fn build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(&self, timeout: TimeoutPolicy) -> ProcessRequest {
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -374,6 +449,9 @@ impl<P> {{{type_prefix}}}Client<P> {
             argv.push(value.{{{method}}}().to_string());
         }
 {{/optional_enum_str}}
+{{#required_enum_str}}
+        argv.push(options.{{{field}}}.{{{method}}}().to_string());
+{{/required_enum_str}}
 {{#joined_enum_list}}
         if !options.{{{field}}}.is_empty() {
             let items: Vec<&'static str> = options.{{{field}}}.iter().map(|item| item.{{{method}}}()).collect();
@@ -462,6 +540,7 @@ impl<P> {{{type_prefix}}}Client<P> {
     }
 
 {{/no_options}}
+{{/delegate_builder}}
 {{/ops}}
 }
 
@@ -479,12 +558,17 @@ where
 {{/no_options}}
         timeout: TimeoutPolicy,
     ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError> {
+{{#delegate_builder}}
+        let req = self.build_{{{fn_name}}}_request({{{call_args}}}, timeout)?;
+{{/delegate_builder}}
+{{^delegate_builder}}
 {{#no_options}}
         let req = self.build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(timeout);
 {{/no_options}}
 {{^no_options}}
         let req = self.build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request({{#options_type}}options, {{/options_type}}{{#params}}{{{name}}}, {{/params}}timeout)?;
 {{/no_options}}
+{{/delegate_builder}}
 {{#return_raw_response}}
         self.client.execute(req)
 {{/return_raw_response}}

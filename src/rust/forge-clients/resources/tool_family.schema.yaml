@@ -143,6 +143,121 @@ fields:
                     required: true
             required: false
     required: false
+  builders:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          program_field:
+            schema: text
+            required: true
+          pre_params:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: false
+          options_type:
+            schema: text
+            required: false
+          options_by_ref:
+            schema: bool
+            required: false
+          post_params:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: false
+          cwd_field:
+            schema: text
+            required: false
+          validations:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  flag_safe_token:
+                    schema: bool
+                    required: false
+                  optional_flag_safe_token:
+                    schema: bool
+                    required: false
+                  optional_non_empty_path:
+                    schema: bool
+                    required: false
+                  extra_args:
+                    schema: bool
+                    required: false
+                  field:
+                    schema: text
+                    required: false
+                  error_field:
+                    schema: text
+                    required: false
+            required: false
+          argv_steps:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  literal:
+                    schema: text
+                    required: false
+                  param_to_string:
+                    schema: text
+                    required: false
+                  optional_string:
+                    schema: text
+                    required: false
+                  required_string:
+                    schema: text
+                    required: false
+                  bool_flag:
+                    schema: bool
+                    required: false
+                  required_enum_str:
+                    schema: bool
+                    required: false
+                  extend_args:
+                    schema: text
+                    required: false
+                  field:
+                    schema: text
+                    required: false
+                  flag:
+                    schema: text
+                    required: false
+                  method:
+                    schema: text
+                    required: false
+            required: false
+    required: false
   ops:
     schema:
       type: list
@@ -173,6 +288,21 @@ fields:
             required: false
           no_options:
             schema: bool
+            required: false
+          skip_options_struct:
+            schema: bool
+            required: false
+          delegate_builder:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                fn_name:
+                  schema: text
+                  required: true
+                call_args:
+                  schema: text
+                  required: true
             required: false
           params:
             schema:
@@ -408,6 +538,9 @@ fields:
                     schema: text
                     required: false
                   optional_enum_str:
+                    schema: bool
+                    required: false
+                  required_enum_str:
                     schema: bool
                     required: false
                   joined_enum_list:
