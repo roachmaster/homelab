@@ -725,6 +725,7 @@ dependencies = [
  "forge-core",
  "forge-ide",
  "forge-ide-ui",
+ "forge-macros",
  "forge-remote",
  "forge-remote-https",
  "forge-scene",
