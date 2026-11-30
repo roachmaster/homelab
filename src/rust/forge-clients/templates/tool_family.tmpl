@@ -238,6 +238,9 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#non_empty_path}}
         crate::tool::validate_non_empty_path("{{{error_field}}}", &options.{{{field}}})?;
 {{/non_empty_path}}
+{{#flag_safe_token}}
+        crate::tool::validate_flag_safe_token("{{{error_field}}}", &options.{{{field}}})?;
+{{/flag_safe_token}}
 {{#optional_non_empty_path}}
         if let Some(path) = &options.{{{field}}} {
             crate::tool::validate_non_empty_path("{{{error_field}}}", path)?;
@@ -288,6 +291,9 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#required_path}}
         argv.push(options.{{{ . }}}.to_string_lossy().into_owned());
 {{/required_path}}
+{{#required_string}}
+        argv.push(options.{{{ . }}}.clone());
+{{/required_string}}
 {{#optional_path}}
         if let Some(path) = &options.{{{ . }}} {
 {{#flag}}
