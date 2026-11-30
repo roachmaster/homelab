@@ -301,17 +301,11 @@ impl<C: IoClient> IoClient for Ready<C> {
     }
 }
 
-/// Description is reusable without the Task execution stereotype.
-struct DiscoverCommands;
-impl DescribeCommand for DiscoverCommands {
-    fn descriptors(&self) -> &'static [CommandDescriptor] {
-        &[CommandDescriptor {
-            name: "system.commands",
-            help: "List this application's registered commands",
-            arguments: &[],
-        }]
-    }
-}
+forge_macros::render_template!(
+    "forge-local/resources/discover_commands.yaml",
+    "forge-core/templates/command_catalog.tmpl",
+    "forge-core/resources/command_catalog.schema.yaml",
+);
 
 pub(crate) fn descriptor_for(
     source: &impl DescribeCommand,

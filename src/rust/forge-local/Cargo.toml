@@ -12,6 +12,7 @@ jenkins = ["dep:forge-jenkins"]
 
 [dependencies]
 forge-core.workspace = true
+forge-macros.workspace = true
 forge-jenkins = { path = "../forge-jenkins", default-features = false, optional = true }
 forge-system = { path = "../forge-system", default-features = false, features = ["node"] }
 
