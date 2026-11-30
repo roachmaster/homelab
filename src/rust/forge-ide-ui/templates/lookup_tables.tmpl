@@ -83,6 +83,9 @@ impl {{name.rust_ident()}} {
         {{{param_type}}}::{{.rust_ident()}} => {{{expr}}},
 {{/patterns}}
 {{/arms}}
+{{#wildcard_expr}}
+        _ => {{{.}}},
+{{/wildcard_expr}}
     }
 }
 {{/match_fns}}

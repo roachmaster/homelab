@@ -213,4 +213,7 @@ fields:
                     schema: text
                     required: true
             required: true
+          wildcard_expr:
+            schema: text
+            required: false
     required: false
