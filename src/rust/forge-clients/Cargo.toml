@@ -28,7 +28,7 @@ gh = ["process"]
 procps = ["process", "dep:forge-macros"]
 ss = ["process", "dep:forge-macros"]
 gpg = ["process", "dep:forge-macros"]
-apt = ["process"]
+apt = ["process", "dep:forge-macros"]
 uname = ["process", "dep:forge-macros"]
 disk = []
 node = []
@@ -124,3 +124,8 @@ required-features = ["nodejs", "test-doubles"]
 name = "procps_unit"
 path = "tests/procps_unit.rs"
 required-features = ["procps", "test-doubles"]
+
+[[test]]
+name = "apt_unit"
+path = "tests/apt_unit.rs"
+required-features = ["apt", "test-doubles"]

@@ -1,0 +1,93 @@
+family: apt
+type_prefix: Apt
+doc: "`apt-get` and `dpkg-query` package management"
+programs:
+  - field: apt_get_program
+    const_name: DEFAULT_APT_GET_PROGRAM
+    default: apt-get
+  - field: dpkg_query_program
+    const_name: DEFAULT_DPKG_QUERY_PROGRAM
+    default: dpkg-query
+ops:
+  - name: update
+    doc: "`apt-get update`"
+    program_field: apt_get_program
+    options_type: AptUpdateOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    options_fields:
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - extra_args: true
+        field: extra_args
+        error_field: "apt.update.extra_args"
+    argv_steps:
+      - literal: "update"
+      - extend_args: extra_args
+  - name: install
+    doc: "`apt-get install`"
+    program_field: apt_get_program
+    options_type: AptInstallOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    options_fields:
+      - name: packages
+        rust_type: "Vec<String>"
+      - name: assume_yes
+        rust_type: bool
+      - name: no_install_recommends
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - non_empty_list: true
+        field: packages
+        error: "apt.install.packages must contain at least one package"
+      - list_flag_safe_tokens: true
+        field: packages
+        error_field: "apt.install.package"
+      - extra_args: true
+        field: extra_args
+        error_field: "apt.install.extra_args"
+    argv_steps:
+      - literal: "install"
+      - bool_flag: true
+        field: assume_yes
+        flag: "-y"
+      - bool_flag: true
+        field: no_install_recommends
+        flag: "--no-install-recommends"
+      - extend_args: packages
+      - extend_args: extra_args
+  - name: dpkg_query
+    doc: "`dpkg-query -W`"
+    program_field: dpkg_query_program
+    options_type: DpkgQueryOptions
+    options_copy: false
+    options_by_ref: true
+    options_fields:
+      - name: package
+        rust_type: String
+      - name: format
+        rust_type: "Option<String>"
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - flag_safe_token: true
+        field: package
+        error_field: "apt.dpkg_query.package"
+      - optional_non_empty_arg: true
+        field: format
+        error_field: "apt.dpkg_query.format"
+      - extra_args: true
+        field: extra_args
+        error_field: "apt.dpkg_query.extra_args"
+    argv_steps:
+      - literal: "-W"
+      - optional_string: format
+        flag: "-f"
+      - required_string: package
+      - extend_args: extra_args
