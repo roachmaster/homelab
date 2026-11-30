@@ -376,22 +376,11 @@ pub struct WorkDeadlineExtension {
     pub new_deadline: String,
     pub signal: WorkDeadlineSignal,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkDeadlineSignal {
-    ProgressReport,
-    Checkpoint,
-    Output,
-}
-impl WorkDeadlineSignal {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::ProgressReport => "progress report",
-            Self::Checkpoint => "checkpoint",
-            Self::Output => "agent output",
-        }
-    }
-}
+forge_macros::render_template!(
+    "forge-ide-ui/resources/work_detail_enums.yaml",
+    "forge-ide-ui/templates/serde_enums.tmpl",
+    "forge-ide-ui/resources/serde_enums.schema.yaml",
+);
 impl WorkDeadlineExtension {
     pub fn is_valid(&self) -> bool {
         fn utc_second(value: &str) -> bool {
@@ -420,28 +409,6 @@ pub struct WorkEventFailure {
     pub cause: WorkFailureCause,
     pub summary: String,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkFailureCause {
-    MalformedOutput,
-    PolicyUnavailable,
-    ContextUnavailable,
-    ResourceBound,
-    AgentInput,
-    AgentFailed,
-}
-impl WorkFailureCause {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::MalformedOutput => "malformed agent output",
-            Self::PolicyUnavailable => "execution policy unavailable",
-            Self::ContextUnavailable => "repository or context unavailable",
-            Self::ResourceBound => "resource bound exceeded",
-            Self::AgentInput => "agent input not delivered",
-            Self::AgentFailed => "agent failed",
-        }
-    }
-}
 impl WorkEventFailure {
     pub fn is_valid(&self) -> bool {
         self.summary.len() <= 512
@@ -462,38 +429,6 @@ pub struct WorkWorkflowProgress {
     /// Machine-readable escalation cause; escalated checkpoints only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalation_cause: Option<WorkEscalationCause>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkEscalationCause {
-    ReviewVerdict,
-    RetryExhausted,
-    BudgetExhausted,
-    GrantRevoked,
-    AgentStopped,
-    ReviewUnavailable,
-    VerificationFailed,
-    PublicationFailed,
-    CandidateRepeated,
-    Handoff,
-    Unclassified,
-}
-impl WorkEscalationCause {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::ReviewVerdict => "reviewer escalated",
-            Self::RetryExhausted => "retry attempts exhausted",
-            Self::BudgetExhausted => "revision budget exhausted",
-            Self::GrantRevoked => "grant revoked",
-            Self::AgentStopped => "agent stopped",
-            Self::ReviewUnavailable => "review unavailable",
-            Self::VerificationFailed => "verification failed",
-            Self::PublicationFailed => "publication failed",
-            Self::CandidateRepeated => "identical candidate returned",
-            Self::Handoff => "handed off",
-            Self::Unclassified => "unclassified",
-        }
-    }
 }
 impl WorkWorkflowProgress {
     pub fn is_valid(&self) -> bool {
@@ -527,13 +462,6 @@ impl WorkExternalProgress {
                 .chars()
                 .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkProgressStage {
-    Plan,
-    Progress,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
