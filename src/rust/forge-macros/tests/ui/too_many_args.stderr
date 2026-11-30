@@ -1,0 +1,5 @@
+error: expected exactly 3 string literal arguments (data_path, template_path, schema_path); found extra argument
+ --> tests/ui/too_many_args.rs:5:5
+  |
+5 |     "fixtures/extra.yaml"
+  |     ^^^^^^^^^^^^^^^^^^^^^

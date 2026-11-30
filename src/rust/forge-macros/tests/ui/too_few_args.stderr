@@ -1,0 +1,10 @@
+error: expected 3 string literal arguments (data_path, template_path, schema_path); found fewer than 3 arguments
+ --> tests/ui/too_few_args.rs:1:1
+  |
+1 | / forge_macros::render_template!(
+2 | |     "fixtures/data.yaml",
+3 | |     "fixtures/template.tmpl"
+4 | | );
+  | |_^
+  |
+  = note: this error originates in the macro `forge_macros::render_template` (in Nightly builds, run with -Z macro-backtrace for more info)

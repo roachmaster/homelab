@@ -1,0 +1,5 @@
+error: expected 3 string literal arguments (data_path, template_path, schema_path); argument 1 must be a string literal: expected string literal
+ --> tests/ui/non_literal_arg.rs:4:5
+  |
+4 |     DATA,
+  |     ^^^^

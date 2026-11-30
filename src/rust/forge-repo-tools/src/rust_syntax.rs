@@ -37,6 +37,7 @@ pub struct ItemDecl {
     pub line: usize,
     pub cfg: Option<String>,
     pub macro_export: bool,
+    pub proc_macro: bool,
     pub in_inline_mod: bool,
 }
 
@@ -367,6 +368,9 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     line: f.span().start().line,
                     cfg: extract_cfg(&f.attrs),
                     macro_export: false,
+                    proc_macro: has_attr(&f.attrs, "proc_macro")
+                        || has_attr(&f.attrs, "proc_macro_derive")
+                        || has_attr(&f.attrs, "proc_macro_attribute"),
                     in_inline_mod,
                 });
                 let mut collector = LocalUseCollector {
@@ -382,6 +386,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 line: s.span().start().line,
                 cfg: extract_cfg(&s.attrs),
                 macro_export: false,
+                proc_macro: false,
                 in_inline_mod,
             }),
             Item::Enum(e) => parsed.items.push(ItemDecl {
@@ -391,6 +396,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 line: e.span().start().line,
                 cfg: extract_cfg(&e.attrs),
                 macro_export: false,
+                proc_macro: false,
                 in_inline_mod,
             }),
             Item::Trait(t) => parsed.items.push(ItemDecl {
@@ -400,6 +406,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 line: t.span().start().line,
                 cfg: extract_cfg(&t.attrs),
                 macro_export: false,
+                proc_macro: false,
                 in_inline_mod,
             }),
             Item::Type(t) => parsed.items.push(ItemDecl {
@@ -409,6 +416,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 line: t.span().start().line,
                 cfg: extract_cfg(&t.attrs),
                 macro_export: false,
+                proc_macro: false,
                 in_inline_mod,
             }),
             Item::Union(u) => parsed.items.push(ItemDecl {
@@ -418,6 +426,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 line: u.span().start().line,
                 cfg: extract_cfg(&u.attrs),
                 macro_export: false,
+                proc_macro: false,
                 in_inline_mod,
             }),
             Item::Const(c) => {
@@ -430,6 +439,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         line: c.span().start().line,
                         cfg: extract_cfg(&c.attrs),
                         macro_export: false,
+                        proc_macro: false,
                         in_inline_mod,
                     });
                 }
@@ -447,6 +457,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     line: s.span().start().line,
                     cfg: extract_cfg(&s.attrs),
                     macro_export: false,
+                    proc_macro: false,
                     in_inline_mod,
                 });
                 let mut collector = LocalUseCollector {
@@ -469,6 +480,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         line: ec.span().start().line,
                         cfg: extract_cfg(&ec.attrs),
                         macro_export: false,
+                        proc_macro: false,
                         in_inline_mod,
                     });
                 }
@@ -492,6 +504,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         line,
                         cfg: extract_cfg(&m.attrs),
                         macro_export: has_attr(&m.attrs, "macro_export"),
+                        proc_macro: false,
                         in_inline_mod,
                     });
                 } else {

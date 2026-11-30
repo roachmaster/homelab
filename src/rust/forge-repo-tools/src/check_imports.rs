@@ -515,7 +515,7 @@ fn check_lib_shape_r3(index: &Index<'_>) -> Vec<ImportFinding> {
             continue;
         }
         for item in &m.items {
-            if item.in_inline_mod {
+            if item.in_inline_mod || item.proc_macro {
                 continue;
             }
             findings.push(ImportFinding::new(
