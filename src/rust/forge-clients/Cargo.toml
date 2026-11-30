@@ -31,7 +31,7 @@ gpg = ["process", "dep:forge-macros"]
 apt = ["process", "dep:forge-macros"]
 uname = ["process", "dep:forge-macros"]
 disk = []
-node = []
+node = ["dep:forge-macros"]
 test-doubles = []
 
 [lints]

@@ -6,7 +6,6 @@
 //! ready. A responding client is not a production health/readiness assessment.
 
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
-use forge_core::command::{CommandDescriptor, DescribeCommand};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_core::task::Task;
@@ -220,22 +219,11 @@ impl<C> NodeTask<C> {
     }
 }
 
-impl<C> DescribeCommand for NodeTask<C> {
-    fn descriptors(&self) -> &'static [CommandDescriptor] {
-        &[
-            CommandDescriptor {
-                name: "node.info",
-                help: "Configured node ID and compile target (not authenticated identity)",
-                arguments: &[],
-            },
-            CommandDescriptor {
-                name: "node.status",
-                help: "This node client responded; client-instance uptime, not system health",
-                arguments: &[],
-            },
-        ]
-    }
-}
+forge_macros::render_template!(
+    "forge-clients/resources/node_commands.yaml",
+    "forge-core/templates/command_catalog.tmpl",
+    "forge-core/resources/command_catalog.schema.yaml",
+);
 
 impl<C> Task for NodeTask<C>
 where
