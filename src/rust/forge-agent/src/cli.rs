@@ -1,9 +1,7 @@
 //! Thin bounded argument/output adapters. Config and response JSON never become
 //! untyped application payloads. Help invokes no factory, network or project read.
 use crate::{host, AppError};
-use forge_core::command::{
-    ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence,
-};
+use forge_core::command::DescribeCommand;
 use forge_core::io_client::IoClient;
 use forge_ide::assembly::ProjectAlias;
 use std::{
@@ -15,49 +13,11 @@ use std::{
     sync::{atomic::AtomicBool, Arc},
 };
 
-struct Catalog;
-impl DescribeCommand for Catalog {
-    fn descriptors(&self) -> &'static [CommandDescriptor] {
-        &[
-            CommandDescriptor {
-                name: "node.info",
-                help: "Read a configured remote node through admitted HTTPS.",
-                arguments: &[ArgumentDescriptor {
-                    name: "node",
-                    help: "Configured node name, not an endpoint URL.",
-                    data_type: DataType::Text,
-                    presence: Presence::Required,
-                }],
-            },
-            CommandDescriptor {
-                name: "ide.inspect",
-                help: "Inspect an authorized server-owned project alias.",
-                arguments: &[
-                    ArgumentDescriptor {
-                        name: "node",
-                        help: "Configured node name.",
-                        data_type: DataType::Text,
-                        presence: Presence::Required,
-                    },
-                    ArgumentDescriptor {
-                        name: "project",
-                        help: "Server-owned project alias, not a filesystem path.",
-                        data_type: DataType::Text,
-                        presence: Presence::Required,
-                    },
-                ],
-            },
-        ]
-    }
-}
-const HELP: ArgumentDescriptor = ArgumentDescriptor {
-    name: "--help / -h",
-    help: "Show usage without opening config or connecting.",
-    data_type: DataType::Bool,
-    presence: Presence::Optional {
-        default: Some("false"),
-    },
-};
+forge_macros::render_template!(
+    "forge-agent/resources/cli_commands.yaml",
+    "forge-core/templates/command_catalog.tmpl",
+    "forge-core/resources/command_catalog.schema.yaml",
+);
 pub(crate) fn help_text() -> String {
     let mut s=String::from("Forge agent — configured read-only remote inspection\n\nUsage:\n  forge-agent serve --config FILE [--max-connections N]\n  forge-agent node.info --config FILE --node NAME\n  forge-agent inspect --config FILE --node NAME --project ALIAS\n  forge-agent --help\n\n");
     for d in Catalog.descriptors() {

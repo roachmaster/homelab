@@ -1,0 +1,101 @@
+type: object
+allow_unknown: false
+fields:
+  owner:
+    schema:
+      type: object
+      allow_unknown: false
+      fields:
+        name:
+          schema: text
+          required: true
+        generics:
+          schema: text
+          required: false
+        declare:
+          schema: bool
+          required: false
+        visibility:
+          schema: text
+          required: false
+        doc:
+          schema:
+            type: list
+            item: text
+          required: false
+    required: true
+  commands:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: false
+          name_const:
+            schema: text
+            required: false
+          help:
+            schema: text
+            required: true
+          arguments:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  help:
+                    schema: text
+                    required: true
+                  data_type:
+                    schema: text
+                    required: false
+                  custom_data_type:
+                    schema: text
+                    required: false
+                  required:
+                    schema: bool
+                    required: true
+                  default:
+                    schema: text
+                    required: false
+            required: true
+    required: true
+  extra_arguments:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          const_name:
+            schema: text
+            required: true
+          visibility:
+            schema: text
+            required: false
+          name:
+            schema: text
+            required: true
+          help:
+            schema: text
+            required: true
+          data_type:
+            schema: text
+            required: false
+          custom_data_type:
+            schema: text
+            required: false
+          required:
+            schema: bool
+            required: true
+          default:
+            schema: text
+            required: false
+    required: false

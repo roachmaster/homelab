@@ -563,6 +563,7 @@ dependencies = [
  "ctrlc",
  "forge-core",
  "forge-ide",
+ "forge-macros",
  "forge-remote",
  "forge-remote-https",
  "forge-system",
