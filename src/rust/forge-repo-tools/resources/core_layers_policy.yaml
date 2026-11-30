@@ -1,0 +1,20 @@
+layer_dag:
+  allowed_fn: allowed_layers
+  known_fn: known_layers
+  layers:
+    - name: provider
+      allowed: []
+    - name: io_client
+      allowed: []
+    - name: command
+      allowed: []
+    - name: ingress
+      allowed: []
+    - name: bootstrap
+      allowed: []
+    - name: task
+      allowed: [io_client, provider]
+    - name: bridge
+      allowed: [ingress, io_client, provider, task]
+    - name: access
+      allowed: [ingress]
