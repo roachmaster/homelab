@@ -17,60 +17,18 @@ pub(super) fn refs(params: &Params) -> Vec<&(dyn ToSql + Sync)> {
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Ty {
-    Uuid,
-    Text,
-    Bool,
-    Int,
-    Int4,
-    Json,
-    Ts,
-}
-
-pub(super) fn is_int4_column(table: &str, column: &str) -> bool {
-    matches!(
-        (table, column),
-        (
-            "forge_external_workflow.workflows",
-            "plan_revisions" | "code_revisions"
-        ) | (
-            "forge_external_workflow.actions",
-            "generation" | "checkpoint_generation"
-        ) | (
-            "forge_external_workflow.plan_approve_overrides",
-            "prior_plan_revisions"
-        )
-    )
-}
-
-/// The workflow adapter's column discipline, duplicated for
-/// the external tables: *_id is a uuid except owner_id,
-/// *_at is a timestamp, known integer columns bind INT4, and
-/// the value's JSON type decides the rest. target_json is
-/// TEXT in reviews (a string value reads Text anyway);
-/// created_at of plan_approve_overrides binds an ISO string
-/// as timestamptz.
-pub(super) fn col_type(table: &str, column: &str, value: &Value) -> Ty {
-    if is_int4_column(table, column) {
-        return Ty::Int4;
-    }
-    if column == "owner_id" || column == "worker_id" {
-        return Ty::Text;
-    }
-    if column == "id" || column.ends_with("_id") {
-        return Ty::Uuid;
-    }
-    if column.ends_with("_at") {
-        return Ty::Ts;
-    }
-    match value {
-        Value::Bool(_) => Ty::Bool,
-        Value::Number(_) => Ty::Int,
-        Value::Object(_) | Value::Array(_) => Ty::Json,
-        _ => Ty::Text,
-    }
-}
+// The workflow adapter's column discipline, duplicated for
+// the external tables: *_id is a uuid except owner_id,
+// *_at is a timestamp, known integer columns bind INT4, and
+// the value's JSON type decides the rest. target_json is
+// TEXT in reviews (a string value reads Text anyway);
+// created_at of plan_approve_overrides binds an ISO string
+// as timestamptz.
+forge_macros::render_template!(
+    "forge-postgres/resources/external_sql_registry.yaml",
+    "forge-postgres/templates/sql_binding_registry.tmpl",
+    "forge-postgres/resources/sql_binding_registry.schema.yaml",
+);
 
 pub(super) fn bind(params: &mut Params, ty: Ty, value: &Value) -> Result<(), WorkError> {
     match (ty, value) {
@@ -101,17 +59,6 @@ pub(super) fn bind(params: &mut Params, ty: Ty, value: &Value) -> Result<(), Wor
         (_, other) => params.push(Box::new(other.to_string())),
     }
     Ok(())
-}
-
-pub(super) fn placeholder(index: usize, ty: Ty) -> String {
-    match ty {
-        Ty::Ts => format!("${index}::timestamptz"),
-        Ty::Int => format!("${index}::bigint"),
-        Ty::Int4 => format!("${index}::integer"),
-        Ty::Json => format!("${index}::jsonb"),
-        Ty::Uuid => format!("${index}::uuid"),
-        _ => format!("${index}"),
-    }
 }
 
 impl<'x, 't, 'c, 'o> ExternalTxImpl<'x, 't, 'c, 'o> {

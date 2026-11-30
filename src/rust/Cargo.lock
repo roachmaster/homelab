@@ -856,6 +856,7 @@ dependencies = [
  "chrono",
  "forge-core",
  "forge-jenkins",
+ "forge-macros",
  "forge-mcp-db",
  "forge-process",
  "forge-scene",

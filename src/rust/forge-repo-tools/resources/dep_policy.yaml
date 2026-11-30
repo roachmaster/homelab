@@ -95,6 +95,7 @@ allowed_edges:
   - { source: forge-postgres, target: forge-mcp-db, kind: dev }
   - { source: forge-postgres, target: forge-scene, kind: dev }
   - { source: forge-postgres, target: forge-core, kind: normal }
+  - { source: forge-postgres, target: forge-macros, kind: normal }
   - { source: forge-postgres, target: forge-process, kind: normal }
   - { source: forge-postgres, target: forge-process, kind: dev }
   - { source: forge-postgres, target: forge-work, kind: normal }

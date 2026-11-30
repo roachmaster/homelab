@@ -17,64 +17,11 @@ pub(super) fn refs(params: &Params) -> Vec<&(dyn ToSql + Sync)> {
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Ty {
-    Uuid,
-    Text,
-    Bool,
-    Int,
-    Int4,
-    Json,
-    Ts,
-}
-
-pub(super) fn is_int4_column(table: &str, column: &str) -> bool {
-    matches!(
-        (table, column),
-        ("coding_workflows", "plan_revisions")
-            | ("coding_workflow_reviews", "review_generation")
-            | (
-                "coding_reviews",
-                "review_no" | "round" | "stagnant_rounds" | "infrastructure_retries"
-            )
-    )
-}
-
-pub(super) fn col_type(table: &str, column: &str, value: &Value) -> Ty {
-    if is_int4_column(table, column) {
-        return Ty::Int4;
-    }
-    if matches!(
-        (table, column),
-        ("coding_tasks", "pinned_recipe" | "defect")
-            | ("coding_workflows", "snapshot")
-            | ("coding_workflow_reviews", "diagnostics")
-            | ("coding_workflow_actions", "intent" | "finish_receipt")
-            | (
-                "coding_reviews",
-                "findings" | "verified_finding_ids" | "verification" | "owner_decision"
-            )
-    ) {
-        return Ty::Json;
-    }
-    if column == "owner_id" || column == "worker_id" {
-        return Ty::Text;
-    }
-    if column == "id" || column.ends_with("_id") || matches!(column, "lease_token" | "finish_token")
-    {
-        return Ty::Uuid;
-    }
-    if column.ends_with("_at") {
-        return Ty::Ts;
-    }
-    match value {
-        Value::Bool(_) => Ty::Bool,
-        Value::Number(_) => Ty::Int,
-        Value::Object(_) | Value::Array(_) => Ty::Json,
-        Value::String(_) => Ty::Text,
-        Value::Null => Ty::Text,
-    }
-}
+forge_macros::render_template!(
+    "forge-postgres/resources/workflow_sql_registry.yaml",
+    "forge-postgres/templates/sql_binding_registry.tmpl",
+    "forge-postgres/resources/sql_binding_registry.schema.yaml",
+);
 
 pub(super) fn bind(params: &mut Params, ty: Ty, value: &Value) -> Result<(), WorkError> {
     match (ty, value) {
@@ -105,17 +52,6 @@ pub(super) fn bind(params: &mut Params, ty: Ty, value: &Value) -> Result<(), Wor
         (_, other) => params.push(Box::new(other.to_string())),
     }
     Ok(())
-}
-
-pub(super) fn placeholder(index: usize, ty: Ty) -> String {
-    match ty {
-        Ty::Ts => format!("${index}::text::timestamptz"),
-        Ty::Int => format!("${index}::bigint"),
-        Ty::Int4 => format!("${index}::integer"),
-        Ty::Json => format!("${index}::jsonb"),
-        Ty::Uuid => format!("${index}::uuid"),
-        _ => format!("${index}"),
-    }
 }
 
 impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
@@ -210,15 +146,7 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
                 assignments.push(format!("\"{column}\"={}", placeholder(params.len(), ty)));
             }
         }
-        if [
-            "coding_workflows",
-            "coding_tasks",
-            "coding_workflow_reviews",
-            "coding_workflow_actions",
-            "coding_reviews",
-        ]
-        .contains(&table)
-        {
+        if UPDATED_AT_TABLES.contains(&table) {
             assignments.push("updated_at=clock_timestamp()".to_string());
         }
         // Renumber the where placeholders after the set params.

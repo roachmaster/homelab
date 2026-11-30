@@ -1,0 +1,44 @@
+int4_columns:
+  - table: coding_workflows
+    columns: [plan_revisions]
+  - table: coding_workflow_reviews
+    columns: [review_generation]
+  - table: coding_reviews
+    columns: [review_no, round, stagnant_rounds, infrastructure_retries]
+json_columns:
+  - table: coding_tasks
+    columns: [pinned_recipe, defect]
+  - table: coding_workflows
+    columns: [snapshot]
+  - table: coding_workflow_reviews
+    columns: [diagnostics]
+  - table: coding_workflow_actions
+    columns: [intent, finish_receipt]
+  - table: coding_reviews
+    columns: [findings, verified_finding_ids, verification, owner_decision]
+text_columns:
+  - owner_id
+  - worker_id
+uuid_exact_columns:
+  - id
+  - lease_token
+  - finish_token
+casts:
+  - variant: Ts
+    cast: "::text::timestamptz"
+  - variant: Int
+    cast: "::bigint"
+  - variant: Int4
+    cast: "::integer"
+  - variant: Json
+    cast: "::jsonb"
+  - variant: Uuid
+    cast: "::uuid"
+table_lists:
+  - name: UPDATED_AT_TABLES
+    tables:
+      - coding_workflows
+      - coding_tasks
+      - coding_workflow_reviews
+      - coding_workflow_actions
+      - coding_reviews
