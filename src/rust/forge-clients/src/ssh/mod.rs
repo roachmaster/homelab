@@ -11,7 +11,8 @@ pub const SSH_GROUP_ID: &str = "forge.clients.ssh";
 pub use modules::boot::{memory_ssh, MemorySshClient};
 pub use modules::boot::{register, register_with, spy_ssh, SshFactory, SshSpyClient};
 pub use modules::client::{
-    ScpCopyFromOptions, ScpCopyToOptions, ScpRemote, SshClient, SshExecOptions, SshPolicy,
-    SshTransportOptions, StrictHostKeyChecking, DEFAULT_SCP_PROGRAM, DEFAULT_SSH_PROGRAM,
+    ScpCopyFromOptions, ScpCopyToOptions, ScpRemote, SshClient, SshExecOptions,
+    SshKeygenLookupOptions, SshPolicy, SshTransportOptions, StrictHostKeyChecking,
+    DEFAULT_SCP_PROGRAM, DEFAULT_SSH_KEYGEN_PROGRAM, DEFAULT_SSH_PROGRAM,
 };
 pub use modules::ops::{BoxedSshClient, SshOps};

@@ -51,10 +51,11 @@ impl From<ProcessResponse> for BoundedText {
 }
 
 #[allow(dead_code, clippy::too_many_arguments)]
-pub(crate) fn build_bounded_request(
+pub(crate) fn build_bounded_request_with_stdin(
     argv: Vec<String>,
     cwd: Option<PathBuf>,
     env: EnvPolicy,
+    stdin: StdinPolicy,
     max_stdout: usize,
     max_stderr: usize,
     discard_stderr: bool,
@@ -65,7 +66,7 @@ pub(crate) fn build_bounded_request(
         argv,
         cwd,
         env,
-        stdin: StdinPolicy::Null,
+        stdin,
         stdio: StdioPolicy::Capture {
             max_stdout: Some(max_stdout),
             max_stderr: Some(max_stderr),
@@ -75,6 +76,30 @@ pub(crate) fn build_bounded_request(
         teardown,
         credentials: None,
     }
+}
+
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(crate) fn build_bounded_request(
+    argv: Vec<String>,
+    cwd: Option<PathBuf>,
+    env: EnvPolicy,
+    max_stdout: usize,
+    max_stderr: usize,
+    discard_stderr: bool,
+    timeout: TimeoutPolicy,
+    teardown: TeardownPolicy,
+) -> ProcessRequest {
+    build_bounded_request_with_stdin(
+        argv,
+        cwd,
+        env,
+        StdinPolicy::Null,
+        max_stdout,
+        max_stderr,
+        discard_stderr,
+        timeout,
+        teardown,
+    )
 }
 
 #[allow(dead_code)]

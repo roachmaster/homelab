@@ -7,7 +7,7 @@ use crate::process::{
 use crate::tool::{
     build_bounded_request, default_tool_teardown, validate_extra_args, validate_flag_safe_token,
     validate_non_empty_arg, validate_non_empty_path, validate_program, validate_tool_bounds,
-    DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT,
+    BoundedText, DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT,
 };
 use forge_core::io_client::IoClient;
 use std::path::PathBuf;
@@ -15,12 +15,14 @@ use std::sync::Arc;
 
 pub const DEFAULT_SSH_PROGRAM: &str = "ssh";
 pub const DEFAULT_SCP_PROGRAM: &str = "scp";
+pub const DEFAULT_SSH_KEYGEN_PROGRAM: &str = "ssh-keygen";
 
-/// Execution policy for `SshClient` (`ssh` and `scp`).
+/// Execution policy for `SshClient` (`ssh`, `scp`, and `ssh-keygen`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshPolicy {
     pub ssh_program: String,
     pub scp_program: String,
+    pub keygen_program: String,
     pub max_stdout: usize,
     pub max_stderr: usize,
     pub discard_stderr: bool,
@@ -33,6 +35,7 @@ impl Default for SshPolicy {
         Self {
             ssh_program: DEFAULT_SSH_PROGRAM.to_string(),
             scp_program: DEFAULT_SCP_PROGRAM.to_string(),
+            keygen_program: DEFAULT_SSH_KEYGEN_PROGRAM.to_string(),
             max_stdout: DEFAULT_TOOL_MAX_STDOUT,
             max_stderr: DEFAULT_TOOL_MAX_STDERR,
             discard_stderr: false,
@@ -50,6 +53,11 @@ impl SshPolicy {
 
     pub fn with_scp_program(mut self, program: impl Into<String>) -> Self {
         self.scp_program = program.into();
+        self
+    }
+
+    pub fn with_keygen_program(mut self, program: impl Into<String>) -> Self {
+        self.keygen_program = program.into();
         self
     }
 
@@ -77,6 +85,7 @@ impl SshPolicy {
     pub fn validate(&self, proc_cfg: &process::Config) -> Result<(), String> {
         validate_program("ssh.policy.ssh_program", &self.ssh_program)?;
         validate_program("ssh.policy.scp_program", &self.scp_program)?;
+        validate_program("ssh.policy.keygen_program", &self.keygen_program)?;
         validate_tool_bounds(
             "ssh",
             proc_cfg,
@@ -163,6 +172,13 @@ pub struct ScpCopyFromOptions {
     pub destination: PathBuf,
     pub transport: SshTransportOptions,
     pub recursive: bool,
+}
+
+/// Typed options for looking up a host key entry in a `known_hosts` file via `ssh-keygen -F`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SshKeygenLookupOptions {
+    pub host: String,
+    pub known_hosts_file: PathBuf,
 }
 
 fn validate_host(host: &str) -> Result<(), ProcessError> {
@@ -405,6 +421,34 @@ impl<P> SshClient<P> {
             self.policy.teardown,
         ))
     }
+
+    pub fn build_keygen_lookup_request(
+        &self,
+        options: &SshKeygenLookupOptions,
+        timeout: TimeoutPolicy,
+    ) -> Result<ProcessRequest, ProcessError> {
+        validate_host(&options.host)?;
+        validate_non_empty_path("ssh.keygen.known_hosts_file", &options.known_hosts_file)?;
+
+        let argv = vec![
+            self.policy.keygen_program.clone(),
+            "-F".to_string(),
+            options.host.clone(),
+            "-f".to_string(),
+            options.known_hosts_file.to_string_lossy().into_owned(),
+        ];
+
+        Ok(build_bounded_request(
+            argv,
+            None,
+            self.policy.env.clone(),
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        ))
+    }
 }
 
 impl<P> SshClient<P>
@@ -437,6 +481,15 @@ where
         let req = self.build_scp_copy_from_request(options, timeout)?;
         self.client.execute(req)
     }
+
+    pub fn keygen_lookup(
+        &self,
+        options: &SshKeygenLookupOptions,
+        timeout: TimeoutPolicy,
+    ) -> Result<BoundedText, ProcessError> {
+        let req = self.build_keygen_lookup_request(options, timeout)?;
+        self.client.execute(req).map(BoundedText::from)
+    }
 }
 
 #[cfg(test)]
@@ -446,11 +499,12 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn builds_exact_ssh_and_scp_argv_with_typed_transport_options() {
+    fn builds_exact_ssh_scp_and_keygen_lookup_argv_with_typed_transport_options() {
         let mem = MemoryProcessClient::new();
         mem.push_exit(0, b"uname-ok\n", b"");
         mem.push_exit(0, b"", b"");
         mem.push_exit(0, b"", b"");
+        mem.push_exit(0, b"github.com ssh-ed25519 AAAA\n", b"");
         let client = SshClient::with_default_policy(mem.clone());
         let timeout = TimeoutPolicy::Bounded(Duration::from_secs(30));
 
@@ -512,8 +566,19 @@ mod tests {
             )
             .unwrap();
 
+        let keygen = client
+            .keygen_lookup(
+                &SshKeygenLookupOptions {
+                    host: "github.com".into(),
+                    known_hosts_file: PathBuf::from("/etc/ssh/known_hosts"),
+                },
+                timeout,
+            )
+            .unwrap();
+        assert_eq!(keygen.stdout, "github.com ssh-ed25519 AAAA\n");
+
         let reqs = mem.recorded_requests();
-        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs.len(), 4);
         assert_eq!(
             reqs[0].argv,
             vec![
@@ -580,6 +645,16 @@ mod tests {
                 "--",
                 "gpu-host.internal:/var/log/forge",
                 "/tmp/logs",
+            ]
+        );
+        assert_eq!(
+            reqs[3].argv,
+            vec![
+                "ssh-keygen",
+                "-F",
+                "github.com",
+                "-f",
+                "/etc/ssh/known_hosts",
             ]
         );
     }

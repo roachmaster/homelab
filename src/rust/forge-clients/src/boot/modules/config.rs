@@ -11,12 +11,18 @@ use crate::process::TeardownPolicy;
 #[cfg(feature = "process")]
 use crate::process::{self, ProcessSpyRecorder};
 
+#[cfg(feature = "apt")]
+use crate::apt::AptPolicy;
 #[cfg(feature = "cargo")]
 use crate::cargo::CargoPolicy;
 #[cfg(feature = "fifo")]
 use crate::fifo::FifoPolicy;
+#[cfg(feature = "gh")]
+use crate::gh::GhPolicy;
 #[cfg(feature = "git")]
 use crate::git::GitPolicy;
+#[cfg(feature = "gpg")]
+use crate::gpg::GpgPolicy;
 #[cfg(feature = "ip")]
 use crate::ip::IpPolicy;
 #[cfg(feature = "kill")]
@@ -27,18 +33,24 @@ use crate::make::MakePolicy;
 use crate::nodejs::NodeJsPolicy;
 #[cfg(feature = "pg")]
 use crate::pg::PgPolicy;
+#[cfg(feature = "procps")]
+use crate::procps::ProcpsPolicy;
 #[cfg(feature = "python")]
 use crate::python::PythonPolicy;
 #[cfg(feature = "rclone")]
 use crate::rclone::RclonePolicy;
 #[cfg(feature = "rustc")]
 use crate::rustc::RustcPolicy;
+#[cfg(feature = "ss")]
+use crate::ss::SsPolicy;
 #[cfg(feature = "ssh")]
 use crate::ssh::SshPolicy;
 #[cfg(feature = "systemd")]
 use crate::systemd::SystemdPolicy;
 #[cfg(feature = "trunk")]
 use crate::trunk::TrunkPolicy;
+#[cfg(feature = "uname")]
+use crate::uname::UnamePolicy;
 
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 use crate::disk::MemoryDiskClient;
@@ -943,6 +955,360 @@ impl Default for KillConfig {
     }
 }
 
+#[cfg(feature = "gh")]
+#[derive(Clone, Debug)]
+pub struct GhConfig {
+    pub core: ProcessCoreMode,
+    pub policy: GhPolicy,
+}
+
+#[cfg(feature = "gh")]
+impl GhConfig {
+    pub fn production(process_config: process::Config, policy: GhPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), GhPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: GhPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: GhPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: GhPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "gh")]
+impl Default for GhConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "procps")]
+#[derive(Clone, Debug)]
+pub struct ProcpsConfig {
+    pub core: ProcessCoreMode,
+    pub policy: ProcpsPolicy,
+}
+
+#[cfg(feature = "procps")]
+impl ProcpsConfig {
+    pub fn production(process_config: process::Config, policy: ProcpsPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), ProcpsPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: ProcpsPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: ProcpsPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: ProcpsPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "procps")]
+impl Default for ProcpsConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "ss")]
+#[derive(Clone, Debug)]
+pub struct SsConfig {
+    pub core: ProcessCoreMode,
+    pub policy: SsPolicy,
+}
+
+#[cfg(feature = "ss")]
+impl SsConfig {
+    pub fn production(process_config: process::Config, policy: SsPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), SsPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: SsPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: SsPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: SsPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "ss")]
+impl Default for SsConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "gpg")]
+#[derive(Clone, Debug)]
+pub struct GpgConfig {
+    pub core: ProcessCoreMode,
+    pub policy: GpgPolicy,
+}
+
+#[cfg(feature = "gpg")]
+impl GpgConfig {
+    pub fn production(process_config: process::Config, policy: GpgPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), GpgPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: GpgPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: GpgPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: GpgPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "gpg")]
+impl Default for GpgConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "apt")]
+#[derive(Clone, Debug)]
+pub struct AptConfig {
+    pub core: ProcessCoreMode,
+    pub policy: AptPolicy,
+}
+
+#[cfg(feature = "apt")]
+impl AptConfig {
+    pub fn production(process_config: process::Config, policy: AptPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), AptPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: AptPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: AptPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: AptPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "apt")]
+impl Default for AptConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "uname")]
+#[derive(Clone, Debug)]
+pub struct UnameConfig {
+    pub core: ProcessCoreMode,
+    pub policy: UnamePolicy,
+}
+
+#[cfg(feature = "uname")]
+impl UnameConfig {
+    pub fn production(process_config: process::Config, policy: UnamePolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), UnamePolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: UnamePolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: UnamePolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: UnamePolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "uname")]
+impl Default for UnameConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
 /// Core selection for the `disk` client.
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 pub type DiskCoreMode = CoreMode<DiskConfig, MemoryDiskClient, DiskSpyRecorder>;
@@ -991,6 +1357,18 @@ pub struct FacadeConfig {
     pub fifo: Option<FifoConfig>,
     #[cfg(feature = "kill")]
     pub kill: Option<KillConfig>,
+    #[cfg(feature = "gh")]
+    pub gh: Option<GhConfig>,
+    #[cfg(feature = "procps")]
+    pub procps: Option<ProcpsConfig>,
+    #[cfg(feature = "ss")]
+    pub ss: Option<SsConfig>,
+    #[cfg(feature = "gpg")]
+    pub gpg: Option<GpgConfig>,
+    #[cfg(feature = "apt")]
+    pub apt: Option<AptConfig>,
+    #[cfg(feature = "uname")]
+    pub uname: Option<UnameConfig>,
     #[cfg(feature = "disk")]
     pub disk: Option<DiskCoreMode>,
     #[cfg(feature = "node")]
@@ -1089,6 +1467,42 @@ impl FacadeConfig {
     #[cfg(feature = "kill")]
     pub fn with_kill(mut self, config: KillConfig) -> Self {
         self.kill = Some(config);
+        self
+    }
+
+    #[cfg(feature = "gh")]
+    pub fn with_gh(mut self, config: GhConfig) -> Self {
+        self.gh = Some(config);
+        self
+    }
+
+    #[cfg(feature = "procps")]
+    pub fn with_procps(mut self, config: ProcpsConfig) -> Self {
+        self.procps = Some(config);
+        self
+    }
+
+    #[cfg(feature = "ss")]
+    pub fn with_ss(mut self, config: SsConfig) -> Self {
+        self.ss = Some(config);
+        self
+    }
+
+    #[cfg(feature = "gpg")]
+    pub fn with_gpg(mut self, config: GpgConfig) -> Self {
+        self.gpg = Some(config);
+        self
+    }
+
+    #[cfg(feature = "apt")]
+    pub fn with_apt(mut self, config: AptConfig) -> Self {
+        self.apt = Some(config);
+        self
+    }
+
+    #[cfg(feature = "uname")]
+    pub fn with_uname(mut self, config: UnameConfig) -> Self {
+        self.uname = Some(config);
         self
     }
 
@@ -1195,6 +1609,40 @@ impl FacadeConfig {
             validate_tool_config("kill.process", &kill.core, |cfg| kill.policy.validate(cfg))?;
         }
 
+        #[cfg(feature = "gh")]
+        if let Some(gh) = &self.gh {
+            validate_tool_config("gh.process", &gh.core, |cfg| gh.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "procps")]
+        if let Some(procps) = &self.procps {
+            validate_tool_config("procps.process", &procps.core, |cfg| {
+                procps.policy.validate(cfg)
+            })?;
+        }
+
+        #[cfg(feature = "ss")]
+        if let Some(ss) = &self.ss {
+            validate_tool_config("ss.process", &ss.core, |cfg| ss.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "gpg")]
+        if let Some(gpg) = &self.gpg {
+            validate_tool_config("gpg.process", &gpg.core, |cfg| gpg.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "apt")]
+        if let Some(apt) = &self.apt {
+            validate_tool_config("apt.process", &apt.core, |cfg| apt.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "uname")]
+        if let Some(uname) = &self.uname {
+            validate_tool_config("uname.process", &uname.core, |cfg| {
+                uname.policy.validate(cfg)
+            })?;
+        }
+
         #[cfg(feature = "disk")]
         if let Some(mode) = &self.disk {
             validate_disk_mode(mode)?;
@@ -1252,7 +1700,13 @@ fn validate_process_mode(client_name: &str, mode: &ProcessCoreMode) -> Result<()
     feature = "rustc",
     feature = "ip",
     feature = "fifo",
-    feature = "kill"
+    feature = "kill",
+    feature = "gh",
+    feature = "procps",
+    feature = "ss",
+    feature = "gpg",
+    feature = "apt",
+    feature = "uname"
 ))]
 fn validate_tool_config(
     prefix: &str,

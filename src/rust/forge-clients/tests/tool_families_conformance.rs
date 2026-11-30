@@ -1,14 +1,19 @@
-//! Layer 2 component, spy, and boot-conformance tests for the 9 `forge-clients` tool families.
+//! Layer 2 component, spy, and boot-conformance tests for all 19 `forge-clients` tool families.
 
+use forge_clients::apt::{self, AptPolicy, AptUpdateOptions};
 use forge_clients::boot::{
-    register, CargoConfig, FacadeConfig, FacadeError, FifoConfig, IpConfig, KillConfig, MakeConfig,
-    NodeJsConfig, PgConfig, PythonConfig, RcloneConfig, RustcConfig, SshConfig, SystemdConfig,
-    TrunkConfig, CARGO_BINDING, FACADE_BINDING, FIFO_BINDING, GROUP_ID, IP_BINDING, KILL_BINDING,
-    MAKE_BINDING, NODEJS_BINDING, PG_BINDING, PYTHON_BINDING, RCLONE_BINDING, RUSTC_BINDING,
-    SSH_BINDING, SYSTEMD_BINDING, TRUNK_BINDING,
+    register, AptConfig, CargoConfig, FacadeConfig, FacadeError, FifoConfig, GhConfig, GpgConfig,
+    IpConfig, KillConfig, MakeConfig, NodeJsConfig, PgConfig, ProcpsConfig, PythonConfig,
+    RcloneConfig, RustcConfig, SsConfig, SshConfig, SystemdConfig, TrunkConfig, UnameConfig,
+    APT_BINDING, CARGO_BINDING, FACADE_BINDING, FIFO_BINDING, GH_BINDING, GPG_BINDING, GROUP_ID,
+    IP_BINDING, KILL_BINDING, MAKE_BINDING, NODEJS_BINDING, PG_BINDING, PROCPS_BINDING,
+    PYTHON_BINDING, RCLONE_BINDING, RUSTC_BINDING, SSH_BINDING, SS_BINDING, SYSTEMD_BINDING,
+    TRUNK_BINDING, UNAME_BINDING,
 };
 use forge_clients::cargo::{self, CargoOptions, CargoPackageSelection, CargoPolicy};
 use forge_clients::fifo::{self, FifoCreateOptions, FifoPolicy};
+use forge_clients::gh::{self, GhPolicy};
+use forge_clients::gpg::{self, GpgPolicy};
 use forge_clients::ip::{self, IpInterfaceFilter, IpPolicy};
 use forge_clients::kill::{self, KillPolicy, Signal};
 use forge_clients::make::{self, MakePolicy, MakeRunOptions, MakeVar};
@@ -19,22 +24,25 @@ use forge_clients::process::{
     Config as ProcessConfig, ExitStatus, ProcessResponse, ProcessSpyRecorder, StdinPolicy,
     StdioPolicy, TimeoutPolicy,
 };
+use forge_clients::procps::{self, PgrepOptions, ProcpsPolicy};
 use forge_clients::python::{self, PythonModuleOptions, PythonPolicy};
 use forge_clients::rclone::{
     self, RcloneCommonOptions, RcloneLocation, RclonePolicy, RcloneTargetOptions,
 };
 use forge_clients::rustc::{self, RustEdition, RustcCompileOptions, RustcPolicy};
+use forge_clients::ss::{self, SsListOptions, SsPolicy};
 use forge_clients::ssh::{self, SshExecOptions, SshPolicy, SshTransportOptions};
 use forge_clients::systemd::{self, JournalctlOptions, SystemctlOptions, SystemdPolicy};
 use forge_clients::tool::{DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT};
 use forge_clients::trunk::{self, TrunkBuildOptions, TrunkPolicy};
+use forge_clients::uname::{self, UnamePolicy, UnameQueryOptions};
 use forge_core::bootstrap::{PreparedGroup, Registry, ValidationError};
 use forge_core::provider::Factory;
 use std::path::PathBuf;
 use std::time::Duration;
 
 #[test]
-fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindings() {
+fn conformance_register_is_effect_free_and_publishes_all_enabled_tool_bindings() {
     let invalid_cfg = FacadeConfig::empty().with_cargo(CargoConfig::production(
         ProcessConfig::default(),
         CargoPolicy::default().with_program("   "),
@@ -70,6 +78,12 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
     let ip_mem = MemoryProcessClient::new();
     let fifo_mem = MemoryProcessClient::new();
     let kill_mem = MemoryProcessClient::new();
+    let gh_mem = MemoryProcessClient::new();
+    let procps_mem = MemoryProcessClient::new();
+    let ss_mem = MemoryProcessClient::new();
+    let gpg_mem = MemoryProcessClient::new();
+    let apt_mem = MemoryProcessClient::new();
+    let uname_mem = MemoryProcessClient::new();
 
     let cfg = FacadeConfig::empty()
         .with_cargo(CargoConfig::memory(
@@ -105,7 +119,19 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
         ))
         .with_ip(IpConfig::memory(ip_mem.clone(), IpPolicy::default()))
         .with_fifo(FifoConfig::memory(fifo_mem.clone(), FifoPolicy::default()))
-        .with_kill(KillConfig::memory(kill_mem.clone(), KillPolicy::default()));
+        .with_kill(KillConfig::memory(kill_mem.clone(), KillPolicy::default()))
+        .with_gh(GhConfig::memory(gh_mem.clone(), GhPolicy::default()))
+        .with_procps(ProcpsConfig::memory(
+            procps_mem.clone(),
+            ProcpsPolicy::default(),
+        ))
+        .with_ss(SsConfig::memory(ss_mem.clone(), SsPolicy::default()))
+        .with_gpg(GpgConfig::memory(gpg_mem.clone(), GpgPolicy::default()))
+        .with_apt(AptConfig::memory(apt_mem.clone(), AptPolicy::default()))
+        .with_uname(UnameConfig::memory(
+            uname_mem.clone(),
+            UnamePolicy::default(),
+        ));
 
     let prepared = register(cfg).unwrap();
     assert_eq!(prepared.info().id(), GROUP_ID);
@@ -126,6 +152,12 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
             IP_BINDING,
             FIFO_BINDING,
             KILL_BINDING,
+            GH_BINDING,
+            PROCPS_BINDING,
+            SS_BINDING,
+            GPG_BINDING,
+            APT_BINDING,
+            UNAME_BINDING,
         ]
     );
     assert!(prepared.info().requires().is_empty());
@@ -144,6 +176,12 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
         &ip_mem,
         &fifo_mem,
         &kill_mem,
+        &gh_mem,
+        &procps_mem,
+        &ss_mem,
+        &gpg_mem,
+        &apt_mem,
+        &uname_mem,
     ] {
         assert!(mem.recorded_requests().is_empty());
     }
@@ -165,6 +203,12 @@ fn conformance_each_omitted_tool_family_fails_freeze_and_returns_disabled_client
         ("ip", IP_BINDING),
         ("fifo", FIFO_BINDING),
         ("kill", KILL_BINDING),
+        ("gh", GH_BINDING),
+        ("procps", PROCPS_BINDING),
+        ("ss", SS_BINDING),
+        ("gpg", GPG_BINDING),
+        ("apt", APT_BINDING),
+        ("uname", UNAME_BINDING),
     ];
 
     for (name, binding) in bindings {
@@ -293,10 +337,52 @@ fn conformance_each_omitted_tool_family_fails_freeze_and_returns_disabled_client
             binding: KILL_BINDING
         })
     ));
+    assert!(matches!(
+        provider.gh(),
+        Err(FacadeError::DisabledClient {
+            client: "gh",
+            binding: GH_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.procps(),
+        Err(FacadeError::DisabledClient {
+            client: "procps",
+            binding: PROCPS_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.ss(),
+        Err(FacadeError::DisabledClient {
+            client: "ss",
+            binding: SS_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.gpg(),
+        Err(FacadeError::DisabledClient {
+            client: "gpg",
+            binding: GPG_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.apt(),
+        Err(FacadeError::DisabledClient {
+            client: "apt",
+            binding: APT_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.uname(),
+        Err(FacadeError::DisabledClient {
+            client: "uname",
+            binding: UNAME_BINDING
+        })
+    ));
 }
 
 #[test]
-fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() {
+fn conformance_facade_provider_executes_all_tool_families_over_spy_and_memory() {
     let cargo_mem = MemoryProcessClient::new();
     cargo_mem.push_exit(0, b"cargo-ok\n", b"");
     let cargo_rec = ProcessSpyRecorder::new();
@@ -348,6 +434,30 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
     let kill_mem = MemoryProcessClient::new();
     kill_mem.push_exit(0, b"", b"");
     let kill_rec = ProcessSpyRecorder::new();
+
+    let gh_mem = MemoryProcessClient::new();
+    gh_mem.push_exit(0, b"gh version 2.65\n", b"");
+    let gh_rec = ProcessSpyRecorder::new();
+
+    let procps_mem = MemoryProcessClient::new();
+    procps_mem.push_exit(0, b"4242\n", b"");
+    let procps_rec = ProcessSpyRecorder::new();
+
+    let ss_mem = MemoryProcessClient::new();
+    ss_mem.push_exit(0, b"127.0.0.1:18084\n", b"");
+    let ss_rec = ProcessSpyRecorder::new();
+
+    let gpg_mem = MemoryProcessClient::new();
+    gpg_mem.push_exit(0, b"gpg 2.4\n", b"");
+    let gpg_rec = ProcessSpyRecorder::new();
+
+    let apt_mem = MemoryProcessClient::new();
+    apt_mem.push_exit(0, b"", b"");
+    let apt_rec = ProcessSpyRecorder::new();
+
+    let uname_mem = MemoryProcessClient::new();
+    uname_mem.push_exit(0, b"Linux\n", b"");
+    let uname_rec = ProcessSpyRecorder::new();
 
     let facade_group = register(
         FacadeConfig::empty()
@@ -415,6 +525,36 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
                 kill_mem,
                 kill_rec.clone(),
                 KillPolicy::default(),
+            ))
+            .with_gh(GhConfig::spy_memory(
+                gh_mem,
+                gh_rec.clone(),
+                GhPolicy::default(),
+            ))
+            .with_procps(ProcpsConfig::spy_memory(
+                procps_mem,
+                procps_rec.clone(),
+                ProcpsPolicy::default(),
+            ))
+            .with_ss(SsConfig::spy_memory(
+                ss_mem,
+                ss_rec.clone(),
+                SsPolicy::default(),
+            ))
+            .with_gpg(GpgConfig::spy_memory(
+                gpg_mem,
+                gpg_rec.clone(),
+                GpgPolicy::default(),
+            ))
+            .with_apt(AptConfig::spy_memory(
+                apt_mem,
+                apt_rec.clone(),
+                AptPolicy::default(),
+            ))
+            .with_uname(UnameConfig::spy_memory(
+                uname_mem,
+                uname_rec.clone(),
+                UnamePolicy::default(),
             )),
     )
     .unwrap();
@@ -672,6 +812,68 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
         vec!["kill", "-0", "--", "4242"]
     );
 
+    // 14. gh
+    provider.gh().unwrap().version(timeout).unwrap();
+    assert_eq!(gh_rec.entries()[0].request.argv, vec!["gh", "--version"]);
+
+    // 15. procps
+    provider
+        .procps()
+        .unwrap()
+        .pgrep(
+            &PgrepOptions {
+                uid: Some(1000),
+                ..PgrepOptions::default()
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(
+        procps_rec.entries()[0].request.argv,
+        vec!["pgrep", "-u", "1000"]
+    );
+
+    // 16. ss
+    provider
+        .ss()
+        .unwrap()
+        .list(
+            &SsListOptions {
+                listening: true,
+                tcp: true,
+                ..SsListOptions::default()
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(ss_rec.entries()[0].request.argv, vec!["ss", "-l", "-t"]);
+
+    // 17. gpg
+    provider.gpg().unwrap().version(timeout).unwrap();
+    assert_eq!(gpg_rec.entries()[0].request.argv, vec!["gpg", "--version"]);
+
+    // 18. apt
+    provider
+        .apt()
+        .unwrap()
+        .update(&AptUpdateOptions::default(), timeout)
+        .unwrap();
+    assert_eq!(apt_rec.entries()[0].request.argv, vec!["apt-get", "update"]);
+
+    // 19. uname
+    provider
+        .uname()
+        .unwrap()
+        .query(
+            UnameQueryOptions {
+                kernel_name: true,
+                ..UnameQueryOptions::default()
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(uname_rec.entries()[0].request.argv, vec!["uname", "-s"]);
+
     for entries in [
         cargo_rec.entries(),
         make_rec.entries(),
@@ -686,6 +888,12 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
         ip_rec.entries(),
         fifo_rec.entries(),
         kill_rec.entries(),
+        gh_rec.entries(),
+        procps_rec.entries(),
+        ss_rec.entries(),
+        gpg_rec.entries(),
+        apt_rec.entries(),
+        uname_rec.entries(),
     ] {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].seq, 1);
@@ -710,7 +918,7 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
 }
 
 #[test]
-fn conformance_standalone_register_spy_and_memory_helpers_work_for_all_nine_families() {
+fn conformance_standalone_register_spy_and_memory_helpers_work_for_all_tool_families() {
     let cfg = ProcessConfig::default();
     let timeout = TimeoutPolicy::Bounded(Duration::from_secs(5));
 
@@ -776,6 +984,84 @@ fn conformance_standalone_register_spy_and_memory_helpers_work_for_all_nine_fami
         .unwrap();
     assert_eq!(kill_rec.len(), 1);
     let _ = kill::memory_kill(MemoryProcessClient::new(), KillPolicy::default());
+
+    let gh_reg = gh::register(cfg.clone(), GhPolicy::default()).unwrap();
+    assert_eq!(gh_reg.info().provides(), &[GH_BINDING]);
+    let gh_mem = MemoryProcessClient::new();
+    gh_mem.push_exit(0, b"ok\n", b"");
+    let gh_rec = ProcessSpyRecorder::new();
+    gh::spy_gh(gh_mem, gh_rec.clone(), GhPolicy::default())
+        .auth_status(timeout)
+        .unwrap();
+    assert_eq!(gh_rec.len(), 1);
+    let _ = gh::memory_gh(MemoryProcessClient::new(), GhPolicy::default());
+
+    let procps_reg = procps::register(cfg.clone(), ProcpsPolicy::default()).unwrap();
+    assert_eq!(procps_reg.info().provides(), &[PROCPS_BINDING]);
+    let procps_mem = MemoryProcessClient::new();
+    procps_mem.push_exit(0, b"123\n", b"");
+    let procps_rec = ProcessSpyRecorder::new();
+    procps::spy_procps(procps_mem, procps_rec.clone(), ProcpsPolicy::default())
+        .pgrep(
+            &PgrepOptions {
+                uid: Some(1000),
+                ..PgrepOptions::default()
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(procps_rec.len(), 1);
+    let _ = procps::memory_procps(MemoryProcessClient::new(), ProcpsPolicy::default());
+
+    let ss_reg = ss::register(cfg.clone(), SsPolicy::default()).unwrap();
+    assert_eq!(ss_reg.info().provides(), &[SS_BINDING]);
+    let ss_mem = MemoryProcessClient::new();
+    ss_mem.push_exit(0, b"LISTEN\n", b"");
+    let ss_rec = ProcessSpyRecorder::new();
+    ss::spy_ss(ss_mem, ss_rec.clone(), SsPolicy::default())
+        .list(&SsListOptions::default(), timeout)
+        .unwrap();
+    assert_eq!(ss_rec.len(), 1);
+    let _ = ss::memory_ss(MemoryProcessClient::new(), SsPolicy::default());
+
+    let gpg_reg = gpg::register(cfg.clone(), GpgPolicy::default()).unwrap();
+    assert_eq!(gpg_reg.info().provides(), &[GPG_BINDING]);
+    let gpg_mem = MemoryProcessClient::new();
+    gpg_mem.push_exit(0, b"gpg 2.4\n", b"");
+    let gpg_rec = ProcessSpyRecorder::new();
+    gpg::spy_gpg(gpg_mem, gpg_rec.clone(), GpgPolicy::default())
+        .version(timeout)
+        .unwrap();
+    assert_eq!(gpg_rec.len(), 1);
+    let _ = gpg::memory_gpg(MemoryProcessClient::new(), GpgPolicy::default());
+
+    let apt_reg = apt::register(cfg.clone(), AptPolicy::default()).unwrap();
+    assert_eq!(apt_reg.info().provides(), &[APT_BINDING]);
+    let apt_mem = MemoryProcessClient::new();
+    apt_mem.push_exit(0, b"", b"");
+    let apt_rec = ProcessSpyRecorder::new();
+    apt::spy_apt(apt_mem, apt_rec.clone(), AptPolicy::default())
+        .update(&AptUpdateOptions::default(), timeout)
+        .unwrap();
+    assert_eq!(apt_rec.len(), 1);
+    let _ = apt::memory_apt(MemoryProcessClient::new(), AptPolicy::default());
+
+    let uname_reg = uname::register(cfg.clone(), UnamePolicy::default()).unwrap();
+    assert_eq!(uname_reg.info().provides(), &[UNAME_BINDING]);
+    let uname_mem = MemoryProcessClient::new();
+    uname_mem.push_exit(0, b"Linux\n", b"");
+    let uname_rec = ProcessSpyRecorder::new();
+    uname::spy_uname(uname_mem, uname_rec.clone(), UnamePolicy::default())
+        .query(
+            UnameQueryOptions {
+                all: true,
+                ..UnameQueryOptions::default()
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(uname_rec.len(), 1);
+    let _ = uname::memory_uname(MemoryProcessClient::new(), UnamePolicy::default());
     let _ = cargo::memory_cargo(MemoryProcessClient::new(), CargoPolicy::default());
     let _ = cargo::spy_cargo(
         MemoryProcessClient::new(),

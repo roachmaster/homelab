@@ -24,7 +24,13 @@ use std::sync::Arc;
     feature = "rustc",
     feature = "ip",
     feature = "fifo",
-    feature = "kill"
+    feature = "kill",
+    feature = "gh",
+    feature = "procps",
+    feature = "ss",
+    feature = "gpg",
+    feature = "apt",
+    feature = "uname"
 ))]
 use crate::process::SharedProcessIo;
 #[cfg(feature = "process")]
@@ -38,10 +44,16 @@ use crate::git::{GitClient, GitOps, GitRepo, GIT_BINDING};
 #[cfg(feature = "git")]
 use std::path::Path;
 
+#[cfg(feature = "apt")]
+use crate::apt::{AptClient, AptOps, APT_BINDING};
 #[cfg(feature = "cargo")]
 use crate::cargo::{CargoClient, CargoOps, CARGO_BINDING};
 #[cfg(feature = "fifo")]
 use crate::fifo::{FifoClient, FifoOps, FIFO_BINDING};
+#[cfg(feature = "gh")]
+use crate::gh::{GhClient, GhOps, GH_BINDING};
+#[cfg(feature = "gpg")]
+use crate::gpg::{GpgClient, GpgOps, GPG_BINDING};
 #[cfg(feature = "ip")]
 use crate::ip::{IpClient, IpOps, IP_BINDING};
 #[cfg(feature = "kill")]
@@ -52,18 +64,24 @@ use crate::make::{MakeClient, MakeOps, MAKE_BINDING};
 use crate::nodejs::{NodeJsClient, NodeJsOps, NODEJS_BINDING};
 #[cfg(feature = "pg")]
 use crate::pg::{PgClient, PgOps, PG_BINDING};
+#[cfg(feature = "procps")]
+use crate::procps::{ProcpsClient, ProcpsOps, PROCPS_BINDING};
 #[cfg(feature = "python")]
 use crate::python::{PythonClient, PythonOps, PYTHON_BINDING};
 #[cfg(feature = "rclone")]
 use crate::rclone::{RcloneClient, RcloneOps, RCLONE_BINDING};
 #[cfg(feature = "rustc")]
 use crate::rustc::{RustcClient, RustcOps, RUSTC_BINDING};
+#[cfg(feature = "ss")]
+use crate::ss::{SsClient, SsOps, SS_BINDING};
 #[cfg(feature = "ssh")]
 use crate::ssh::{SshClient, SshOps, SSH_BINDING};
 #[cfg(feature = "systemd")]
 use crate::systemd::{SystemdClient, SystemdOps, SYSTEMD_BINDING};
 #[cfg(feature = "trunk")]
 use crate::trunk::{TrunkClient, TrunkOps, TRUNK_BINDING};
+#[cfg(feature = "uname")]
+use crate::uname::{UnameClient, UnameOps, UNAME_BINDING};
 
 #[cfg(feature = "disk")]
 use crate::disk::{spy_disk, DiskClientFactory, DiskOps, DiskService, DISK_BINDING};
@@ -110,6 +128,18 @@ pub struct Clients {
     fifo: Option<Arc<dyn FifoOps>>,
     #[cfg(feature = "kill")]
     kill: Option<Arc<dyn KillOps>>,
+    #[cfg(feature = "gh")]
+    gh: Option<Arc<dyn GhOps>>,
+    #[cfg(feature = "procps")]
+    procps: Option<Arc<dyn ProcpsOps>>,
+    #[cfg(feature = "ss")]
+    ss: Option<Arc<dyn SsOps>>,
+    #[cfg(feature = "gpg")]
+    gpg: Option<Arc<dyn GpgOps>>,
+    #[cfg(feature = "apt")]
+    apt: Option<Arc<dyn AptOps>>,
+    #[cfg(feature = "uname")]
+    uname: Option<Arc<dyn UnameOps>>,
     #[cfg(feature = "disk")]
     disk: Option<Arc<dyn DiskOps>>,
     #[cfg(feature = "node")]
@@ -149,6 +179,18 @@ impl fmt::Debug for Clients {
         s.field("fifo", &self.fifo.is_some());
         #[cfg(feature = "kill")]
         s.field("kill", &self.kill.is_some());
+        #[cfg(feature = "gh")]
+        s.field("gh", &self.gh.is_some());
+        #[cfg(feature = "procps")]
+        s.field("procps", &self.procps.is_some());
+        #[cfg(feature = "ss")]
+        s.field("ss", &self.ss.is_some());
+        #[cfg(feature = "gpg")]
+        s.field("gpg", &self.gpg.is_some());
+        #[cfg(feature = "apt")]
+        s.field("apt", &self.apt.is_some());
+        #[cfg(feature = "uname")]
+        s.field("uname", &self.uname.is_some());
         #[cfg(feature = "disk")]
         s.field("disk", &self.disk.is_some());
         #[cfg(feature = "node")]
@@ -293,6 +335,60 @@ impl Clients {
         })
     }
 
+    /// Borrow the enabled `gh` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "gh")]
+    pub fn gh(&self) -> Result<&dyn GhOps, FacadeError> {
+        self.gh.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "gh",
+            binding: GH_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `procps` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "procps")]
+    pub fn procps(&self) -> Result<&dyn ProcpsOps, FacadeError> {
+        self.procps.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "procps",
+            binding: PROCPS_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `ss` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "ss")]
+    pub fn ss(&self) -> Result<&dyn SsOps, FacadeError> {
+        self.ss.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "ss",
+            binding: SS_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `gpg` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "gpg")]
+    pub fn gpg(&self) -> Result<&dyn GpgOps, FacadeError> {
+        self.gpg.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "gpg",
+            binding: GPG_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `apt` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "apt")]
+    pub fn apt(&self) -> Result<&dyn AptOps, FacadeError> {
+        self.apt.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "apt",
+            binding: APT_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `uname` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "uname")]
+    pub fn uname(&self) -> Result<&dyn UnameOps, FacadeError> {
+        self.uname.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "uname",
+            binding: UNAME_BINDING,
+        })
+    }
+
     /// Borrow the enabled `disk` facade, or return [`FacadeError::DisabledClient`].
     #[cfg(feature = "disk")]
     pub fn disk(&self) -> Result<&dyn DiskOps, FacadeError> {
@@ -352,6 +448,12 @@ impl Factory<FacadeProvider> for FacadeFactory {
                 feature = "ip",
                 feature = "fifo",
                 feature = "kill",
+                feature = "gh",
+                feature = "procps",
+                feature = "ss",
+                feature = "gpg",
+                feature = "apt",
+                feature = "uname",
                 feature = "disk",
                 feature = "node"
             )),
@@ -484,6 +586,60 @@ impl Factory<FacadeProvider> for FacadeFactory {
         if let Some(cfg) = &self.config.kill {
             let io = build_process_io(&cfg.core);
             clients.kill = Some(Arc::new(KillClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "gh")]
+        if let Some(cfg) = &self.config.gh {
+            let io = build_process_io(&cfg.core);
+            clients.gh = Some(Arc::new(GhClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "procps")]
+        if let Some(cfg) = &self.config.procps {
+            let io = build_process_io(&cfg.core);
+            clients.procps = Some(Arc::new(ProcpsClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "ss")]
+        if let Some(cfg) = &self.config.ss {
+            let io = build_process_io(&cfg.core);
+            clients.ss = Some(Arc::new(SsClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "gpg")]
+        if let Some(cfg) = &self.config.gpg {
+            let io = build_process_io(&cfg.core);
+            clients.gpg = Some(Arc::new(GpgClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "apt")]
+        if let Some(cfg) = &self.config.apt {
+            let io = build_process_io(&cfg.core);
+            clients.apt = Some(Arc::new(AptClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "uname")]
+        if let Some(cfg) = &self.config.uname {
+            let io = build_process_io(&cfg.core);
+            clients.uname = Some(Arc::new(UnameClient::new(
                 SharedProcessIo::new(io),
                 cfg.policy.clone(),
             )));
@@ -626,6 +782,36 @@ impl FacadeProvider {
         self.clients().kill()
     }
 
+    #[cfg(feature = "gh")]
+    pub fn gh(&self) -> Result<&dyn GhOps, FacadeError> {
+        self.clients().gh()
+    }
+
+    #[cfg(feature = "procps")]
+    pub fn procps(&self) -> Result<&dyn ProcpsOps, FacadeError> {
+        self.clients().procps()
+    }
+
+    #[cfg(feature = "ss")]
+    pub fn ss(&self) -> Result<&dyn SsOps, FacadeError> {
+        self.clients().ss()
+    }
+
+    #[cfg(feature = "gpg")]
+    pub fn gpg(&self) -> Result<&dyn GpgOps, FacadeError> {
+        self.clients().gpg()
+    }
+
+    #[cfg(feature = "apt")]
+    pub fn apt(&self) -> Result<&dyn AptOps, FacadeError> {
+        self.clients().apt()
+    }
+
+    #[cfg(feature = "uname")]
+    pub fn uname(&self) -> Result<&dyn UnameOps, FacadeError> {
+        self.clients().uname()
+    }
+
     #[cfg(feature = "disk")]
     pub fn disk(&self) -> Result<&dyn DiskOps, FacadeError> {
         self.clients().disk()
@@ -736,6 +922,30 @@ pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, Fa
     #[cfg(feature = "kill")]
     if config.kill.is_some() {
         provides.push(KILL_BINDING);
+    }
+    #[cfg(feature = "gh")]
+    if config.gh.is_some() {
+        provides.push(GH_BINDING);
+    }
+    #[cfg(feature = "procps")]
+    if config.procps.is_some() {
+        provides.push(PROCPS_BINDING);
+    }
+    #[cfg(feature = "ss")]
+    if config.ss.is_some() {
+        provides.push(SS_BINDING);
+    }
+    #[cfg(feature = "gpg")]
+    if config.gpg.is_some() {
+        provides.push(GPG_BINDING);
+    }
+    #[cfg(feature = "apt")]
+    if config.apt.is_some() {
+        provides.push(APT_BINDING);
+    }
+    #[cfg(feature = "uname")]
+    if config.uname.is_some() {
+        provides.push(UNAME_BINDING);
     }
     #[cfg(feature = "disk")]
     if config.disk.is_some() {

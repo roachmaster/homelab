@@ -21,9 +21,18 @@ pub use modules::types::{
     feature = "rustc",
     feature = "ip",
     feature = "fifo",
-    feature = "kill"
+    feature = "kill",
+    feature = "gh",
+    feature = "procps",
+    feature = "ss",
+    feature = "gpg",
+    feature = "apt",
+    feature = "uname"
 ))]
 pub(crate) use modules::types::{build_bounded_request, validate_program, validate_tool_bounds};
+
+#[cfg(feature = "gh")]
+pub(crate) use modules::types::build_bounded_request_with_stdin;
 
 #[cfg(any(
     feature = "cargo",
@@ -36,7 +45,12 @@ pub(crate) use modules::types::{build_bounded_request, validate_program, validat
     feature = "trunk",
     feature = "python",
     feature = "rustc",
-    feature = "ip"
+    feature = "ip",
+    feature = "gh",
+    feature = "procps",
+    feature = "ss",
+    feature = "gpg",
+    feature = "apt"
 ))]
 pub(crate) use modules::types::validate_extra_args;
 
@@ -49,7 +63,9 @@ pub(crate) use modules::types::validate_extra_args;
     feature = "ssh",
     feature = "rclone",
     feature = "python",
-    feature = "ip"
+    feature = "ip",
+    feature = "gh",
+    feature = "apt"
 ))]
 pub(crate) use modules::types::validate_flag_safe_token;
 
@@ -63,9 +79,17 @@ pub(crate) use modules::types::validate_flag_safe_token;
     feature = "trunk",
     feature = "python",
     feature = "rustc",
-    feature = "fifo"
+    feature = "fifo",
+    feature = "gpg"
 ))]
 pub(crate) use modules::types::validate_non_empty_path;
 
-#[cfg(any(feature = "pg", feature = "ssh"))]
+#[cfg(any(
+    feature = "pg",
+    feature = "ssh",
+    feature = "gh",
+    feature = "procps",
+    feature = "ss",
+    feature = "apt"
+))]
 pub(crate) use modules::types::validate_non_empty_arg;

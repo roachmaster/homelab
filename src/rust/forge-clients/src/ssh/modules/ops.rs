@@ -1,9 +1,13 @@
 //! Composed dyn-compatible [`SshOps`] trait.
 
-use super::client::{ScpCopyFromOptions, ScpCopyToOptions, SshClient, SshExecOptions, SshPolicy};
+use super::client::{
+    ScpCopyFromOptions, ScpCopyToOptions, SshClient, SshExecOptions, SshKeygenLookupOptions,
+    SshPolicy,
+};
 use crate::process::{
     ProcessError, ProcessRequest, ProcessResponse, SharedProcessIo, TimeoutPolicy,
 };
+use crate::tool::BoundedText;
 use forge_core::io_client::IoClient;
 
 pub type BoxedSshClient = SshClient<SharedProcessIo>;
@@ -28,6 +32,12 @@ pub trait SshOps: Send + Sync {
         options: &ScpCopyFromOptions,
         timeout: TimeoutPolicy,
     ) -> Result<ProcessResponse, ProcessError>;
+
+    fn keygen_lookup(
+        &self,
+        options: &SshKeygenLookupOptions,
+        timeout: TimeoutPolicy,
+    ) -> Result<BoundedText, ProcessError>;
 }
 
 impl<P> SshOps for SshClient<P>
@@ -62,5 +72,13 @@ where
         timeout: TimeoutPolicy,
     ) -> Result<ProcessResponse, ProcessError> {
         self.scp_copy_from(options, timeout)
+    }
+
+    fn keygen_lookup(
+        &self,
+        options: &SshKeygenLookupOptions,
+        timeout: TimeoutPolicy,
+    ) -> Result<BoundedText, ProcessError> {
+        self.keygen_lookup(options, timeout)
     }
 }
