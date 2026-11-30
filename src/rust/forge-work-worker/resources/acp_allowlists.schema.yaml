@@ -35,6 +35,9 @@ fields:
           name:
             schema: text
             required: true
+          pub_super:
+            schema: bool
+            required: false
           items:
             schema:
               type: list

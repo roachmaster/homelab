@@ -74,22 +74,16 @@ pub(super) fn descriptor_path(raw: Option<&Value>, allowed_notes: &[String]) -> 
     }
 }
 
-pub(super) const NATIVE_TOOL_KEYS: [&str; 7] = [
-    "namespace",
-    "name",
-    "version",
-    "kind",
-    "label",
-    "read_only",
-    "input",
-];
+use super::permissions::{
+    DENIED_WORKSPACE_SEGMENTS, NATIVE_METADATA_REQUIRED_KEYS, NATIVE_TOOL_KEYS,
+};
 
 /// work_grok_acp._native_metadata: the frozen core of a native tool
 /// descriptor ({namespace, name, version}), or None when the block
 /// is not a well-formed v1 descriptor.
 pub(super) fn native_metadata(block: Option<&Value>) -> Option<Map<String, Value>> {
     let block = block.and_then(|v| v.as_object())?;
-    if !["namespace", "name", "version"]
+    if !NATIVE_METADATA_REQUIRED_KEYS
         .iter()
         .all(|key| block.contains_key(*key))
         || !block
@@ -469,7 +463,7 @@ impl NativePaths {
             let relative = &absolute[base.len()..];
             if relative
                 .iter()
-                .any(|p| matches!(*p, ".git" | ".grok" | ".claude" | ".cursor" | ".envrc"))
+                .any(|p| DENIED_WORKSPACE_SEGMENTS.contains(p))
             {
                 return false;
             }

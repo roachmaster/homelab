@@ -63,6 +63,38 @@ string_arrays:
       - include_pattern
       - exclude_pattern
       - glob
+  - name: STOP_REASONS
+    pub_super: true
+    items:
+      - end_turn
+      - cancelled
+      - max_tokens
+      - max_turn_requests
+      - refusal
+  - name: NATIVE_TOOL_KEYS
+    pub_super: true
+    items:
+      - namespace
+      - name
+      - version
+      - kind
+      - label
+      - read_only
+      - input
+  - name: NATIVE_METADATA_REQUIRED_KEYS
+    pub_super: true
+    items:
+      - namespace
+      - name
+      - version
+  - name: DENIED_WORKSPACE_SEGMENTS
+    pub_super: true
+    items:
+      - .git
+      - .grok
+      - .claude
+      - .cursor
+      - .envrc
 int_bounds:
   - name: GREP_INT_BOUNDS
     entries:

@@ -24,14 +24,6 @@ pub const CONFIG_SUFFIX: &str = "\n[permission]\nask = [\"Bash\", \"Read\", \"Ed
 
 pub const DIRECTION: &str = "Use native read_file/grep/list_dir in the workspace, closed read-only git commands, or the exact forge-report-progress helper. Implementation alone permits workspace edits and bounded build/test commands. Use plain report text. Do not use shell substitutions, glob/brace/tilde expansion, redirections, publishing, network or external tools.";
 
-pub(super) const STOP_REASONS: [&str; 5] = [
-    "end_turn",
-    "cancelled",
-    "max_tokens",
-    "max_turn_requests",
-    "refusal",
-];
-
 pub fn wire(value: &Value) -> Vec<u8> {
     let mut data = serde_json::to_vec(value).unwrap_or_default();
     data.push(b'\n');

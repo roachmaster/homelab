@@ -7,7 +7,7 @@ const {{name.rust_ident()}}: &[&[&str]] = &[
 
 {{/nested_string_arrays}}
 {{#string_arrays}}
-const {{name.rust_ident()}}: &[&str] = &[
+{{#pub_super}}pub(super) {{/pub_super}}const {{name.rust_ident()}}: &[&str] = &[
 {{#items}}
     {{{.rust_str()}}},
 {{/items}}
