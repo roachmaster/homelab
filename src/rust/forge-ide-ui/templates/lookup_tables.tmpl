@@ -1,0 +1,88 @@
+{{#enums}}
+#[derive({{{derives.join(", ")}}})]
+{{#visibility}}{{{.}}} {{/visibility}}enum {{name.rust_ident()}} {
+{{#variants}}
+    {{name.rust_ident()}},
+{{/variants}}
+}
+
+impl {{name.rust_ident()}} {
+{{#id_method}}
+    {{#visibility}}{{{.}}} {{/visibility}}fn {{name.rust_ident()}}(self) -> &'static str {
+        match self {
+{{#variants}}
+            Self::{{name.rust_ident()}} => {{{id.rust_str()}}},
+{{/variants}}
+        }
+    }
+{{/id_method}}
+{{#bool_methods}}
+    {{#visibility}}{{{.}}} {{/visibility}}fn {{name.rust_ident()}}(self) -> bool {
+        match self {
+{{#variants}}
+            Self::{{.rust_ident()}} => true,
+{{/variants}}
+            _ => false,
+        }
+    }
+{{/bool_methods}}
+}
+{{/enums}}
+{{#pair_maps}}
+{{#forward_fn}}
+{{#visibility}}{{{.}}} {{/visibility}}fn {{name.rust_ident()}}({{param.rust_ident()}}: {{{left_type}}}) -> {{{right_type}}} {
+    match {{param.rust_ident()}} {
+{{#pairs}}
+        {{{left_type}}}::{{left.rust_ident()}} => {{{right_type}}}::{{right.rust_ident()}},
+{{/pairs}}
+    }
+}
+{{/forward_fn}}
+{{#reverse_fn}}
+{{#visibility}}{{{.}}} {{/visibility}}fn {{name.rust_ident()}}({{param.rust_ident()}}: {{{right_type}}}) -> {{{return_type}}} {
+    let mapped = match {{param.rust_ident()}} {
+{{#pairs}}
+        {{{right_type}}}::{{right.rust_ident()}} => {{{left_type}}}::{{left.rust_ident()}},
+{{/pairs}}
+        _ => return {{{fallback_expr}}},
+    };
+    {{{map_call}}}(mapped)
+}
+{{/reverse_fn}}
+{{/pair_maps}}
+{{#badge_fns}}
+{{#visibility}}{{{.}}} {{/visibility}}fn {{name.rust_ident()}}({{param.rust_ident()}}: {{{param_type}}}) -> BadgeView {
+{{#use_param_label}}
+    badge(
+        {{param.rust_ident()}}.label(),
+        match {{param.rust_ident()}} {
+{{#arms}}
+            {{{param_type}}}::{{pattern.rust_ident()}} => BadgeTone::{{tone.rust_ident()}},
+{{/arms}}
+{{#default_tone}}
+            _ => BadgeTone::{{.rust_ident()}},
+{{/default_tone}}
+        },
+    )
+{{/use_param_label}}
+{{^use_param_label}}
+    let (label, tone) = match {{param.rust_ident()}} {
+{{#arms}}
+        {{{param_type}}}::{{pattern.rust_ident()}} => ({{{label.rust_str()}}}, BadgeTone::{{tone.rust_ident()}}),
+{{/arms}}
+    };
+    badge(label, tone)
+{{/use_param_label}}
+}
+{{/badge_fns}}
+{{#match_fns}}
+{{#visibility}}{{{.}}} {{/visibility}}fn {{name.rust_ident()}}({{param.rust_ident()}}: {{{param_type}}}) -> {{{return_type}}} {
+    match {{param.rust_ident()}} {
+{{#arms}}
+{{#patterns}}
+        {{{param_type}}}::{{.rust_ident()}} => {{{expr}}},
+{{/patterns}}
+{{/arms}}
+    }
+}
+{{/match_fns}}

@@ -9,101 +9,11 @@ pub(super) const MAX_STAGE_NODES: usize = 16;
 pub(super) const MAX_STAGE_BRANCHES: usize = 6;
 pub(super) const MAX_HOP_DETAIL_CHARS: usize = 160;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum StageKey {
-    WorkflowPlan,
-    WorkflowPlanReview,
-    WorkflowPlanRevision,
-    WorkflowImplement,
-    WorkflowChecks,
-    WorkflowCodeReview,
-    WorkflowRepair,
-    WorkflowPublishing,
-    WorkflowHosted,
-    WorkflowMerging,
-    WorkflowCompleted,
-    Queued,
-    Running,
-    ReviewAndChecks,
-    Publish,
-    ReadyForReview,
-    Accepted,
-    DeliveryVerify,
-    DeliveryRepair,
-    DeliveryDeploy,
-    Resumed,
-    NeedsReconcile,
-    CancelRequested,
-    Cancelled,
-    Escalated,
-    Failed,
-    QuotaBlocked,
-    BlockedAuth,
-    BlockedPermission,
-}
-
-impl StageKey {
-    fn id(self) -> &'static str {
-        match self {
-            Self::WorkflowPlan => "plan",
-            Self::WorkflowPlanReview => "plan_review",
-            Self::WorkflowPlanRevision => "plan_revision",
-            Self::WorkflowImplement => "implement",
-            Self::WorkflowChecks => "checks",
-            Self::WorkflowCodeReview => "code_review",
-            Self::WorkflowRepair => "repair",
-            Self::WorkflowPublishing => "publish",
-            Self::WorkflowHosted => "hosted",
-            Self::WorkflowMerging => "merge",
-            Self::WorkflowCompleted => "merged",
-            Self::Queued => "queued",
-            Self::Running => "running",
-            Self::ReviewAndChecks => "review_checks",
-            Self::Publish => "standalone_publish",
-            Self::ReadyForReview => "ready_for_review",
-            Self::Accepted => "accepted",
-            Self::DeliveryVerify => "delivery_verify",
-            Self::DeliveryRepair => "delivery_repair",
-            Self::DeliveryDeploy => "delivery_deploy",
-            Self::Resumed => "resumed",
-            Self::NeedsReconcile => "needs_reconcile",
-            Self::CancelRequested => "cancel_requested",
-            Self::Cancelled => "cancelled",
-            Self::Escalated => "escalated",
-            Self::Failed => "failed",
-            Self::QuotaBlocked => "quota_blocked",
-            Self::BlockedAuth => "blocked_auth",
-            Self::BlockedPermission => "blocked_permission",
-        }
-    }
-
-    fn is_primary_workflow(self) -> bool {
-        matches!(
-            self,
-            Self::WorkflowPlan
-                | Self::WorkflowPlanReview
-                | Self::WorkflowImplement
-                | Self::WorkflowChecks
-                | Self::WorkflowCodeReview
-                | Self::WorkflowPublishing
-                | Self::WorkflowHosted
-                | Self::WorkflowMerging
-                | Self::WorkflowCompleted
-        )
-    }
-
-    fn is_primary_standalone(self) -> bool {
-        matches!(
-            self,
-            Self::Queued
-                | Self::Running
-                | Self::ReviewAndChecks
-                | Self::Publish
-                | Self::ReadyForReview
-                | Self::Accepted
-        )
-    }
-}
+forge_macros::render_template!(
+    "forge-ide-ui/resources/stage_diagram.yaml",
+    "forge-ide-ui/templates/lookup_tables.tmpl",
+    "forge-ide-ui/resources/lookup_tables.schema.yaml",
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct StageStats {

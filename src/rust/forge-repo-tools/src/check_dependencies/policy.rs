@@ -29,6 +29,7 @@ pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     ("forge-process", "forge-clients", "normal"),
     ("forge-process", "forge-core", "normal"),
     ("forge-mcp-db", "forge-core", "normal"),
+    ("forge-ide-ui", "forge-macros", "normal"),
     ("forge-ide-web", "forge-ide-ui", "normal"),
     ("forge-ide-web", "forge-core", "normal"),
     ("forge-ide-web", "forge-template", "normal"),

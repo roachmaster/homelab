@@ -701,6 +701,7 @@ dependencies = [
 name = "forge-ide-ui"
 version = "0.1.0"
 dependencies = [
+ "forge-macros",
  "serde",
  "serde_json",
 ]
