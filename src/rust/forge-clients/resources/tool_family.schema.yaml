@@ -153,6 +153,9 @@ fields:
           name:
             schema: text
             required: true
+          builder_name:
+            schema: text
+            required: false
           doc:
             schema: text
             required: true
@@ -304,9 +307,15 @@ fields:
                   non_zero_param:
                     schema: bool
                     required: false
+                  mutually_exclusive_bools:
+                    schema: bool
+                    required: false
                   field:
                     schema: text
                     required: true
+                  other_field:
+                    schema: text
+                    required: false
                   error_field:
                     schema: text
                     required: false

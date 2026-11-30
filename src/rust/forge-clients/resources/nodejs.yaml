@@ -1,0 +1,95 @@
+family: nodejs
+type_prefix: NodeJs
+doc: "`node` and `npx` runtime execution"
+programs:
+  - field: node_program
+    const_name: DEFAULT_NODEJS_PROGRAM
+    default: node
+  - field: npx_program
+    const_name: DEFAULT_NPX_PROGRAM
+    default: npx
+ops:
+  - name: version
+    doc: "`node --version`"
+    program_field: node_program
+    no_options: true
+    return_raw_response: true
+    argv_steps:
+      - literal: "--version"
+  - name: run_script
+    doc: "`node <script> [args...]`"
+    program_field: node_program
+    options_type: NodeScriptOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    cwd_field: cwd
+    options_fields:
+      - name: script
+        rust_type: "std::path::PathBuf"
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: node_args
+        rust_type: "Vec<String>"
+      - name: args
+        rust_type: "Vec<String>"
+    validations:
+      - non_empty_path: true
+        field: script
+        error_field: "nodejs.script"
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "nodejs.cwd"
+      - extra_args: true
+        field: node_args
+        error_field: "nodejs.node_args"
+      - extra_args: true
+        field: args
+        error_field: "nodejs.args"
+    argv_steps:
+      - extend_args: node_args
+      - required_path: script
+      - extend_args: args
+  - name: npx_run
+    builder_name: npx
+    doc: "`npx <package_command> [args...]`"
+    program_field: npx_program
+    options_type: NpxOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    cwd_field: cwd
+    options_fields:
+      - name: package_command
+        rust_type: String
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: yes
+        rust_type: bool
+      - name: no_install
+        rust_type: bool
+      - name: args
+        rust_type: "Vec<String>"
+    validations:
+      - flag_safe_token: true
+        field: package_command
+        error_field: "nodejs.npx.package_command"
+      - mutually_exclusive_bools: true
+        field: yes
+        other_field: no_install
+        error: "nodejs.npx cannot set both yes=true and no_install=true"
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "nodejs.npx.cwd"
+      - extra_args: true
+        field: args
+        error_field: "nodejs.npx.args"
+    argv_steps:
+      - bool_flag: true
+        field: yes
+        flag: "--yes"
+      - bool_flag: true
+        field: no_install
+        flag: "--no-install"
+      - required_string: package_command
+      - extend_args: args

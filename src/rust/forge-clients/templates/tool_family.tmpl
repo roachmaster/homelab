@@ -192,7 +192,7 @@ impl<P> {{{type_prefix}}}Client<P> {
 
 {{#ops}}
 {{#no_options}}
-    pub fn build_{{{name}}}_request(&self, timeout: TimeoutPolicy) -> ProcessRequest {
+    pub fn build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(&self, timeout: TimeoutPolicy) -> ProcessRequest {
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
 {{#argv_steps}}
 {{#literal}}
@@ -213,7 +213,7 @@ impl<P> {{{type_prefix}}}Client<P> {
 
 {{/no_options}}
 {{^no_options}}
-    pub fn build_{{{name}}}_request(
+    pub fn build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(
         &self,
         {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
         {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
@@ -269,6 +269,11 @@ impl<P> {{{type_prefix}}}Client<P> {
             return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
         }
 {{/non_zero_param}}
+{{#mutually_exclusive_bools}}
+        if options.{{{field}}} && options.{{{other_field}}} {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/mutually_exclusive_bools}}
 {{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -385,10 +390,10 @@ where
         timeout: TimeoutPolicy,
     ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError> {
 {{#no_options}}
-        let req = self.build_{{{name}}}_request(timeout);
+        let req = self.build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(timeout);
 {{/no_options}}
 {{^no_options}}
-        let req = self.build_{{{name}}}_request({{#options_type}}options, {{/options_type}}{{#params}}{{{name}}}, {{/params}}timeout)?;
+        let req = self.build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request({{#options_type}}options, {{/options_type}}{{#params}}{{{name}}}, {{/params}}timeout)?;
 {{/no_options}}
 {{#return_raw_response}}
         self.client.execute(req)

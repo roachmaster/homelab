@@ -13,7 +13,7 @@ process = ["unix-signals"]
 git = ["process"]
 cargo = ["process"]
 make = ["process", "dep:forge-macros"]
-nodejs = ["process"]
+nodejs = ["process", "dep:forge-macros"]
 pg = ["process"]
 systemd = ["process"]
 ssh = ["process"]
@@ -114,3 +114,8 @@ required-features = ["kill", "test-doubles"]
 name = "python_unit"
 path = "tests/python_unit.rs"
 required-features = ["python", "test-doubles"]
+
+[[test]]
+name = "nodejs_unit"
+path = "tests/nodejs_unit.rs"
+required-features = ["nodejs", "test-doubles"]
