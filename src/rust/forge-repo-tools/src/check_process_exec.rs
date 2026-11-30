@@ -4,8 +4,9 @@
 
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse};
+use crate::rust_syntax::build_workspace_graph;
 use forge_core::io_client::IoClient;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// One allowlisted subprocess spawn site: `(path relative to src/rust, max_count, reason)`.
@@ -133,6 +134,83 @@ fn is_guarded_rust_file(rel_posix: &str) -> bool {
     matches!(parts.next(), Some("src" | "examples" | "build.rs"))
 }
 
+fn is_strictly_cfg_test(cfg: &str) -> bool {
+    cfg.split(" && ").any(|clause| {
+        let compact: String = clause
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace())
+            .collect();
+        if compact == "test" {
+            return true;
+        }
+        let Some(inner) = compact
+            .strip_prefix("all(")
+            .and_then(|s| s.strip_suffix(')'))
+        else {
+            return false;
+        };
+        let mut depth = 0usize;
+        let mut start = 0usize;
+        for (idx, ch) in inner.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    if &inner[start..idx] == "test" {
+                        return true;
+                    }
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        &inner[start..] == "test"
+    })
+}
+
+fn module_is_cfg_test(mod_path: &str, mod_decl_cfg: &BTreeMap<String, Option<String>>) -> bool {
+    let segments: Vec<&str> = mod_path.split("::").collect();
+    for cut in 2..=segments.len() {
+        let prefix = segments[..cut].join("::");
+        if let Some(Some(cfg)) = mod_decl_cfg.get(&prefix) {
+            if is_strictly_cfg_test(cfg) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn collect_cfg_test_only_files<F>(
+    fs: &F,
+    rust_root: &Path,
+) -> Result<BTreeSet<String>, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+{
+    let graph = build_workspace_graph(fs, rust_root)?;
+    let mut mod_decl_cfg: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for m in graph.modules.values() {
+        for decl in &m.mods {
+            mod_decl_cfg.insert(decl.declared.clone(), decl.cfg.clone());
+        }
+    }
+
+    let mut file_status: BTreeMap<String, bool> = BTreeMap::new();
+    for (mod_path, m) in &graph.modules {
+        let test_only = module_is_cfg_test(mod_path, &mod_decl_cfg);
+        file_status
+            .entry(m.file.clone())
+            .and_modify(|all_test| *all_test = *all_test && test_only)
+            .or_insert(test_only);
+    }
+
+    Ok(file_status
+        .into_iter()
+        .filter_map(|(file, all_test)| all_test.then_some(file))
+        .collect())
+}
+
 /// Scan `forge-*/{src,examples}/**/*.rs` and `forge-*/build.rs` under `rust_root`
 /// via the `IoClient` port and enforce `UNIVERSAL_ADAPTERS`, `STREAMING_EXCEPTIONS`,
 /// and `LEGACY_DEBT`.
@@ -140,6 +218,7 @@ pub fn check_process_exec<F>(fs: &F, rust_root: &Path) -> Result<ProcessExecRepo
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
 {
+    let cfg_test_only_files = collect_cfg_test_only_files(fs, rust_root)?;
     let mut allowed: BTreeMap<&str, usize> = BTreeMap::new();
     for table in [UNIVERSAL_ADAPTERS, STREAMING_EXCEPTIONS, LEGACY_DEBT] {
         for &(path, max_count, _) in table {
@@ -167,6 +246,9 @@ where
             continue;
         }
         files_scanned += 1;
+        if cfg_test_only_files.contains(&rel_posix) {
+            continue;
+        }
 
         let bytes = match fs.execute(RepoFsRequest::ReadBytes(path))? {
             RepoFsResponse::Bytes(b) => b,
@@ -245,5 +327,63 @@ mod tests {
         let report = check_process_exec(&fs, Path::new("/empty")).unwrap();
         assert_eq!(report.files_scanned, 0);
         assert!(report.errors.iter().any(|e| e.contains("vacuous scan")));
+    }
+
+    #[test]
+    fn exempts_cfg_test_companion_file_with_command_new() {
+        let fs = crate::boot::memory::MemoryRepoFs::new();
+        fs.seed(
+            "/ws/forge-demo/Cargo.toml",
+            "[package]\nname = \"forge-demo\"\nversion = \"0.1.0\"\n",
+        );
+        fs.seed("/ws/forge-demo/src/lib.rs", "mod foo;\n");
+        fs.seed(
+            "/ws/forge-demo/src/foo.rs",
+            "pub fn ok() {}\n#[cfg(test)]\n#[path = \"foo_test.rs\"]\nmod tests;\n",
+        );
+        fs.seed(
+            "/ws/forge-demo/src/foo_test.rs",
+            "#[test]\nfn spawns_in_test() { let _ = std::process::Command::new(\"git\"); }\n",
+        );
+
+        let report = check_process_exec(&fs, Path::new("/ws")).unwrap();
+        assert_eq!(report.files_scanned, 3);
+        assert!(
+            report.errors.is_empty(),
+            "unexpected errors: {:?}",
+            report.errors
+        );
+    }
+
+    #[test]
+    fn rejects_non_cfg_test_file_even_with_test_filename() {
+        let fs = crate::boot::memory::MemoryRepoFs::new();
+        fs.seed(
+            "/ws/forge-demo/Cargo.toml",
+            "[package]\nname = \"forge-demo\"\nversion = \"0.1.0\"\n",
+        );
+        fs.seed(
+            "/ws/forge-demo/src/lib.rs",
+            "mod fake_test;\n#[cfg(any(test, feature = \"test-doubles\"))]\nmod gated_test;\n",
+        );
+        fs.seed(
+            "/ws/forge-demo/src/fake_test.rs",
+            "#![cfg(test)]\npub fn sneak() { let _ = std::process::Command::new(\"sh\"); }\n",
+        );
+        fs.seed(
+            "/ws/forge-demo/src/gated_test.rs",
+            "pub fn sneak() { let _ = std::process::Command::new(\"sh\"); }\n",
+        );
+
+        let report = check_process_exec(&fs, Path::new("/ws")).unwrap();
+        assert_eq!(report.errors.len(), 2, "errors: {:?}", report.errors);
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| e.contains("forge-demo/src/fake_test.rs")));
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| e.contains("forge-demo/src/gated_test.rs")));
     }
 }
