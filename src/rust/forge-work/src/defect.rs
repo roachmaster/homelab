@@ -10,26 +10,11 @@ use uuid::Uuid;
 
 use crate::work_error::WorkError;
 
-/// The public failure reasons a defect rejection may carry
-/// (work_api.failure_reason republishes exactly these for
-/// invalid_request).
-pub const FAILURE_REASONS: [&str; 15] = [
-    "defect.task_kind",
-    "defect.task_kind_filter",
-    "defect.unexpected_payload",
-    "defect.fields",
-    "defect.summary",
-    "defect.location",
-    "defect.location.repo_path",
-    "defect.location.function",
-    "defect.location.commit",
-    "defect.observed_behavior",
-    "defect.expected_behavior",
-    "defect.severity",
-    "defect.evidence",
-    "defect.discovering_task_id",
-    "defect.discovering_workflow_id",
-];
+forge_macros::render_template!(
+    "contracts/work_api.yaml",
+    "forge-work/templates/defect_reasons.tmpl",
+    "contracts/work_api.schema.yaml",
+);
 
 pub const TRIAGE: &str = "Defect Plan triage: reproduce the malfunction, identify the root cause or remaining uncertainty, and recommend fix or defer with reasons. Use the normal review and decision process; a defer recommendation does not cancel or bypass implementation authority.";
 

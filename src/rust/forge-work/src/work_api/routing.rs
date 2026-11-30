@@ -8,49 +8,11 @@ pub(super) const RESULT_MIN_LIMIT_BYTES: i64 = 4;
 pub(super) const RESULT_MAX_LIMIT_BYTES: i64 = 16384;
 pub(super) const RESULT_DEFAULT_LIMIT_BYTES: i64 = RESULT_MAX_LIMIT_BYTES;
 
-pub(super) const CONFLICT_CODES: [&str; 7] = [
-    "idempotency_conflict",
-    "revision_conflict",
-    "not_cancellable",
-    "reconcile_required",
-    "not_reviewable",
-    "stale_reconciliation",
-    "result_mismatch",
-];
-pub(super) const SUBMIT_MISMATCH_REASONS: [&str; 6] = [
-    "base_stale",
-    "policy_stale",
-    "policy_missing",
-    "policy_not_applicable",
-    "workflow_mode",
-    "workflow_profile",
-];
-pub(super) const SUBMIT_DENIED_REASONS: [&str; 4] = [
-    "mode_not_granted",
-    "profile_not_granted",
-    "profile_disabled",
-    "profile_mode_not_allowed",
-];
-/// work_external_policy.MODES: the modes an external profile may
-/// be submitted with over the API.
-pub(super) const SUBMIT_EXTERNAL_MODES: [&str; 2] = ["plan", "review"];
-pub(super) const VALID_STATUS_FILTERS: [&str; 15] = [
-    "queued",
-    "running",
-    "cancel_requested",
-    "awaiting_review",
-    "completed",
-    "cancelled",
-    "failed",
-    "quota_blocked",
-    "blocked_auth",
-    "blocked_permission",
-    "needs_reconcile",
-    "active",
-    "attention",
-    "history",
-    "all",
-];
+forge_macros::render_template!(
+    "contracts/work_api.yaml",
+    "forge-work/templates/work_api_routing.tmpl",
+    "contracts/work_api.schema.yaml",
+);
 
 pub type Headers = [(String, String)];
 
@@ -68,69 +30,6 @@ pub(super) fn invalid_request() -> WorkError {
 
 pub(super) fn unavailable() -> WorkError {
     WorkError::rejected(503, "unavailable")
-}
-
-// ---------------------------------------------------------------------
-// Destinations and extension versions
-// ---------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkDestination {
-    Catalog,
-    Submit,
-    Get,
-    List,
-    Events,
-    Cancel,
-    Result,
-    Accept,
-    Resume,
-    PlanDecide,
-    ReviewDecide,
-    Repair,
-    PublicationRetry,
-    CicdStageLog,
-}
-
-impl WorkDestination {
-    pub fn value(self) -> &'static str {
-        match self {
-            WorkDestination::Catalog => "ide.work.catalog",
-            WorkDestination::Submit => "ide.work.submit",
-            WorkDestination::Get => "ide.work.get",
-            WorkDestination::List => "ide.work.list",
-            WorkDestination::Events => "ide.work.events",
-            WorkDestination::Cancel => "ide.work.cancel",
-            WorkDestination::Result => "ide.work.result",
-            WorkDestination::Accept => "ide.work.accept",
-            WorkDestination::Resume => "ide.work.resume",
-            WorkDestination::PlanDecide => "ide.work.plan.decide",
-            WorkDestination::ReviewDecide => "ide.work.review.decide",
-            WorkDestination::Repair => "ide.work.repair",
-            WorkDestination::PublicationRetry => "ide.work.publication.retry",
-            WorkDestination::CicdStageLog => "ide.work.cicd.stage_log",
-        }
-    }
-
-    fn parse(value: &str) -> Option<Self> {
-        Some(match value {
-            "ide.work.catalog" => WorkDestination::Catalog,
-            "ide.work.submit" => WorkDestination::Submit,
-            "ide.work.get" => WorkDestination::Get,
-            "ide.work.list" => WorkDestination::List,
-            "ide.work.events" => WorkDestination::Events,
-            "ide.work.cancel" => WorkDestination::Cancel,
-            "ide.work.result" => WorkDestination::Result,
-            "ide.work.accept" => WorkDestination::Accept,
-            "ide.work.resume" => WorkDestination::Resume,
-            "ide.work.plan.decide" => WorkDestination::PlanDecide,
-            "ide.work.review.decide" => WorkDestination::ReviewDecide,
-            "ide.work.repair" => WorkDestination::Repair,
-            "ide.work.publication.retry" => WorkDestination::PublicationRetry,
-            "ide.work.cicd.stage_log" => WorkDestination::CicdStageLog,
-            _ => return None,
-        })
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -171,19 +70,6 @@ pub fn handles(headers: &Headers) -> bool {
         .iter()
         .any(|value| value.starts_with("ide.work."))
 }
-
-const ROUTE_HEADERS: [&str; 4] = [
-    "forge-envelope-version",
-    "forge-contract-version",
-    "forge-destination",
-    "forge-request-id",
-];
-const EXTENSION_HEADERS: [&str; 4] = [
-    "forge-delivery-version",
-    "forge-retry-events-version",
-    "forge-event-attribution-version",
-    "forge-defect-metadata-version",
-];
 
 /// work_api.destination: validates the extension versions
 /// first (a malformed one rejects before any effect), then the

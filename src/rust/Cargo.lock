@@ -1021,6 +1021,7 @@ name = "forge-work"
 version = "0.1.0"
 dependencies = [
  "forge-core",
+ "forge-macros",
  "serde_json",
  "sha2 0.10.9",
  "uuid",
