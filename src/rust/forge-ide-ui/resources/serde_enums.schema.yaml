@@ -31,6 +31,15 @@ fields:
           has_is_processing:
             schema: bool
             required: true
+          has_value:
+            schema: bool
+            required: false
+          has_parse:
+            schema: bool
+            required: false
+          has_display:
+            schema: bool
+            required: false
           variants:
             schema:
               type: list
@@ -48,6 +57,9 @@ fields:
                     schema: text
                     required: false
                   action:
+                    schema: text
+                    required: false
+                  wire:
                     schema: text
                     required: false
                   is_processing:

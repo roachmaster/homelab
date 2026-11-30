@@ -1,51 +1,11 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkTaskKind {
-    #[default]
-    Feature,
-    Defect,
-}
-impl WorkTaskKind {
-    pub fn value(self) -> &'static str {
-        match self {
-            Self::Feature => "feature",
-            Self::Defect => "defect",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "feature" => Some(Self::Feature),
-            "defect" => Some(Self::Defect),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkDefectSeverity {
-    Low,
-    Medium,
-    High,
-    Critical,
-}
-impl WorkDefectSeverity {
-    pub fn value(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Critical => "critical",
-        }
-    }
-}
-impl std::fmt::Display for WorkDefectSeverity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.value())
-    }
-}
+forge_macros::render_template!(
+    "forge-ide-ui/resources/work_review_enums.yaml",
+    "forge-ide-ui/templates/serde_enums.tmpl",
+    "forge-ide-ui/resources/serde_enums.schema.yaml",
+);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkDefectLocation {
@@ -129,29 +89,6 @@ pub(super) fn valid_defect_metadata(kind: WorkTaskKind, defect: Option<&WorkDefe
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkMode {
-    Plan,
-    Review,
-    Implement,
-}
-impl WorkMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Plan => "Plan",
-            Self::Review => "Review",
-            Self::Implement => "Implement",
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkPlanDecision {
-    Resume,
-    Revise,
-    Cancel,
-}
 impl WorkPlanDecision {
     pub fn mode(self) -> WorkMode {
         if self == Self::Resume {
@@ -162,39 +99,12 @@ impl WorkPlanDecision {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkReviewDecision {
-    Approve,
-    Repair,
-    Escalate,
-    RetryInfrastructure,
-    Cancel,
-}
 impl WorkReviewDecision {
     /// Only repair starts a coding CLI. Approval and retries use trusted
     /// verification/publication providers without a model execution grant.
     pub fn begins_execution(self) -> bool {
         self == Self::Repair
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkFindingCategory {
-    Source,
-    Infrastructure,
-    Quota,
-    Authentication,
-    Permission,
-    Scope,
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkFindingStatus {
-    #[default]
-    Open,
-    Verified,
 }
 /// Review evidence is data. Reproduction text never becomes a shell command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,44 +142,6 @@ impl WorkFinding {
             && optional_text(&self.actual, 2048)
             && (self.evidence_digest.is_empty() || valid_work_hex(&self.evidence_digest, 64))
     }
-}
-
-/// One Jenkins pipeline stage's projected state. The server projection
-/// derives these from the frozen gate plan, the run's Jenkins events, and
-/// the terminal hosted observation; `unknown` means the records cannot
-/// establish the stage's state, never a guess.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PipelineStageState {
-    Waiting,
-    Running,
-    Passed,
-    Failed,
-    Skipped,
-    NotRun,
-    #[default]
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PipelineAvailability {
-    #[default]
-    NoRun,
-    StageDataUnavailable,
-    Partial,
-    Available,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PipelinePhase {
-    Preparing,
-    Running,
-    Finalizing,
-    Complete,
-    #[default]
-    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

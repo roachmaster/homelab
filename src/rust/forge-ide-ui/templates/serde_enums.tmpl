@@ -45,7 +45,34 @@ impl {{name.rust_ident()}} {
         }
     }
 {{/has_action}}
+{{#has_value}}
+    pub fn value(self) -> &'static str {
+        match self {
+{{#variants}}
+            Self::{{name.rust_ident()}} => {{{wire.rust_str()}}},
+{{/variants}}
+        }
+    }
+{{/has_value}}
+{{#has_parse}}
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+{{#variants}}
+            {{{wire.rust_str()}}} => Some(Self::{{name.rust_ident()}}),
+{{/variants}}
+            _ => None,
+        }
+    }
+{{/has_parse}}
 }
 {{/has_impl}}
+{{#has_display}}
+
+impl std::fmt::Display for {{name.rust_ident()}} {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.value())
+    }
+}
+{{/has_display}}
 
 {{/enums}}
