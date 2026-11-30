@@ -1034,6 +1034,7 @@ dependencies = [
  "base64 0.22.1",
  "forge-core",
  "forge-jenkins",
+ "forge-macros",
  "forge-process",
  "forge-work",
  "forge-work-worker",

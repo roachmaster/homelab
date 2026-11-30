@@ -20,17 +20,17 @@ use crate::verification::DEFAULT_REQUIRED_HOSTED_CHECKS;
 
 pub const CONFIG_ENV: &str = "FORGE_PUBLICATION_CONFIG";
 
+forge_macros::render_template!(
+    "forge-work-publication/resources/publication_config_tables.yaml",
+    "forge-work-publication/templates/policy_tables.tmpl",
+    "forge-work-publication/resources/policy_tables.schema.yaml",
+);
+
 pub fn default_checks() -> Vec<Vec<String>> {
-    [
-        vec!["/usr/bin/make".to_string(), "ci".to_string()],
-        vec!["/usr/bin/make".to_string(), "ui-qa".to_string()],
-        vec![
-            "/usr/bin/make".into(),
-            "backend-suites".into(),
-            "SCOPE=main".into(),
-        ],
-    ]
-    .to_vec()
+    DEFAULT_CHECKS
+        .iter()
+        .map(|args| args.iter().map(|arg| (*arg).to_string()).collect())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -218,35 +218,6 @@ fn has_control(value: &str) -> bool {
     value.chars().any(|ch| (ch as u32) < 32)
 }
 
-const ALLOWED_FIELDS: [&str; 26] = [
-    "worker_config",
-    "repositories",
-    "github_config_dir",
-    "checks",
-    "commit_name",
-    "commit_email",
-    "required_hosted_checks",
-    "merge_enabled",
-    "merge_method",
-    "hosted_provider",
-    "jenkins_delivery_config",
-    "native_delivery_mode",
-    "jenkins_verification_profile",
-    "jenkins_verification_scope",
-    "post_merge_enabled",
-    "post_merge_jenkins_delivery_config",
-    "delivery_enabled",
-    "source_observation_enabled",
-    "source_observation_interval_seconds",
-    "release_enabled",
-    "release_actor_sha256",
-    "jenkins_events",
-    "native_identity_protocol",
-    "native_identity_after",
-    "branch_policy",
-    "agent_branches",
-];
-
 pub fn parse_config(
     raw: &Value,
     worker: &WorkerConfig,
@@ -256,7 +227,7 @@ pub fn parse_config(
         return Err("Publisher requires typed worker configuration".to_string());
     };
     let keys: HashSet<&str> = object.keys().map(|key| key.as_str()).collect();
-    if !["worker_config", "repositories", "github_config_dir"]
+    if !REQUIRED_FIELDS
         .iter()
         .all(|required| keys.contains(required))
         || !keys.iter().all(|key| ALLOWED_FIELDS.contains(key))
@@ -320,13 +291,9 @@ pub fn parse_config(
         return Err("Invalid Jenkins verification scope".to_string());
     }
     if (profile == SCOPED_PROFILE || crate::ci_phases::is_event_profile(&profile))
-        && ![
-            "jenkins_verification_scope",
-            "checks",
-            "required_hosted_checks",
-        ]
-        .iter()
-        .all(|required| keys.contains(required))
+        && !SCOPED_REQUIRED_FIELDS
+            .iter()
+            .all(|required| keys.contains(required))
     {
         return Err(
             "Scoped Jenkins checks and hosted policy must be explicitly frozen".to_string(),

@@ -111,6 +111,7 @@ allowed_edges:
   - { source: forge-work-worker, target: forge-usage, kind: normal }
   - { source: forge-work-worker, target: forge-jenkins, kind: normal }
   - { source: forge-work-publication, target: forge-core, kind: normal }
+  - { source: forge-work-publication, target: forge-macros, kind: normal }
   - { source: forge-work-publication, target: forge-process, kind: normal }
   - { source: forge-work-publication, target: forge-process, kind: dev }
   - { source: forge-work-publication, target: forge-work, kind: normal }

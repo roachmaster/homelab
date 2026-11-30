@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 forge-core.workspace = true
 forge-jenkins.workspace = true
+forge-macros.workspace = true
 forge-process.workspace = true
 forge-work.workspace = true
 forge-work-worker.workspace = true
