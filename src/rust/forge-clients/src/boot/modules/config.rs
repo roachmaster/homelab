@@ -19,8 +19,16 @@ use crate::git::GitPolicy;
 use crate::make::MakePolicy;
 #[cfg(feature = "nodejs")]
 use crate::nodejs::NodeJsPolicy;
+#[cfg(feature = "pg")]
+use crate::pg::PgPolicy;
 #[cfg(feature = "python")]
 use crate::python::PythonPolicy;
+#[cfg(feature = "rclone")]
+use crate::rclone::RclonePolicy;
+#[cfg(feature = "ssh")]
+use crate::ssh::SshPolicy;
+#[cfg(feature = "systemd")]
+use crate::systemd::SystemdPolicy;
 #[cfg(feature = "trunk")]
 use crate::trunk::TrunkPolicy;
 
@@ -53,10 +61,6 @@ pub enum SpyInner<ProdCfg, Mem> {
 }
 
 /// Boot-time core selection per client capability.
-///
-/// Decides strictly at composition/boot time whether a client runs over the
-/// production OS adapter, an in-memory scripted double, or a transparent
-/// [`SpyIoClient`](crate::spy::SpyIoClient) decorator over either.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoreMode<ProdCfg, Mem, Rec> {
     Production(ProdCfg),
@@ -72,18 +76,15 @@ pub enum CoreMode<ProdCfg, Mem, Rec> {
 }
 
 impl<ProdCfg, Mem, Rec> CoreMode<ProdCfg, Mem, Rec> {
-    /// Select the production OS adapter with `config`.
     pub fn production(config: ProdCfg) -> Self {
         Self::Production(config)
     }
 
-    /// Select an in-memory double (requires `test-doubles` or `#[cfg(test)]`).
     #[cfg(any(test, feature = "test-doubles"))]
     pub fn memory(double: Mem) -> Self {
         Self::Memory(double)
     }
 
-    /// Attach `recorder` around a production OS adapter configured with `config`.
     pub fn spy_production(config: ProdCfg, recorder: Rec) -> Self {
         Self::Spy {
             inner: SpyInner::Production(config),
@@ -91,7 +92,6 @@ impl<ProdCfg, Mem, Rec> CoreMode<ProdCfg, Mem, Rec> {
         }
     }
 
-    /// Attach `recorder` around an in-memory double (requires `test-doubles` or `#[cfg(test)]`).
     #[cfg(any(test, feature = "test-doubles"))]
     pub fn spy_memory(double: Mem, recorder: Rec) -> Self {
         Self::Spy {
@@ -109,7 +109,6 @@ pub type ProcessCoreMode = CoreMode<process::Config, MemoryProcessClient, Proces
 #[cfg(all(feature = "process", not(any(test, feature = "test-doubles"))))]
 pub type ProcessCoreMode = CoreMode<process::Config, ProcessMemoryPlaceholder, ProcessSpyRecorder>;
 
-/// Boot-time configuration for the `git` client (process core mode + [`GitPolicy`]).
 #[cfg(feature = "git")]
 #[derive(Clone, Debug)]
 pub struct GitConfig {
@@ -119,7 +118,6 @@ pub struct GitConfig {
 
 #[cfg(feature = "git")]
 impl GitConfig {
-    /// Production git client over `SystemProcessClient` with the supplied [`GitPolicy`].
     pub fn production(process_config: process::Config, policy: GitPolicy) -> Self {
         Self {
             core: ProcessCoreMode::Production(process_config),
@@ -127,12 +125,10 @@ impl GitConfig {
         }
     }
 
-    /// Production git client with default process bounds and default [`GitPolicy`].
     pub fn production_default() -> Self {
         Self::production(process::Config::default(), GitPolicy::default())
     }
 
-    /// In-memory scripted git client (requires `test-doubles` or `#[cfg(test)]`).
     #[cfg(any(test, feature = "test-doubles"))]
     pub fn memory(double: MemoryProcessClient, policy: GitPolicy) -> Self {
         Self {
@@ -141,7 +137,6 @@ impl GitConfig {
         }
     }
 
-    /// Spy-wrapped production git client.
     pub fn spy_production(
         process_config: process::Config,
         recorder: ProcessSpyRecorder,
@@ -153,7 +148,6 @@ impl GitConfig {
         }
     }
 
-    /// Spy-wrapped in-memory scripted git client (requires `test-doubles` or `#[cfg(test)]`).
     #[cfg(any(test, feature = "test-doubles"))]
     pub fn spy_memory(
         double: MemoryProcessClient,
@@ -174,7 +168,6 @@ impl Default for GitConfig {
     }
 }
 
-/// Boot-time configuration for the `cargo` client.
 #[cfg(feature = "cargo")]
 #[derive(Clone, Debug)]
 pub struct CargoConfig {
@@ -234,7 +227,6 @@ impl Default for CargoConfig {
     }
 }
 
-/// Boot-time configuration for the `make` client.
 #[cfg(feature = "make")]
 #[derive(Clone, Debug)]
 pub struct MakeConfig {
@@ -294,7 +286,6 @@ impl Default for MakeConfig {
     }
 }
 
-/// Boot-time configuration for the `nodejs` client.
 #[cfg(feature = "nodejs")]
 #[derive(Clone, Debug)]
 pub struct NodeJsConfig {
@@ -354,7 +345,242 @@ impl Default for NodeJsConfig {
     }
 }
 
-/// Boot-time configuration for the `trunk` client.
+#[cfg(feature = "pg")]
+#[derive(Clone, Debug)]
+pub struct PgConfig {
+    pub core: ProcessCoreMode,
+    pub policy: PgPolicy,
+}
+
+#[cfg(feature = "pg")]
+impl PgConfig {
+    pub fn production(process_config: process::Config, policy: PgPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), PgPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: PgPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: PgPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: PgPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "pg")]
+impl Default for PgConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "systemd")]
+#[derive(Clone, Debug)]
+pub struct SystemdConfig {
+    pub core: ProcessCoreMode,
+    pub policy: SystemdPolicy,
+}
+
+#[cfg(feature = "systemd")]
+impl SystemdConfig {
+    pub fn production(process_config: process::Config, policy: SystemdPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), SystemdPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: SystemdPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: SystemdPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: SystemdPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "systemd")]
+impl Default for SystemdConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "ssh")]
+#[derive(Clone, Debug)]
+pub struct SshConfig {
+    pub core: ProcessCoreMode,
+    pub policy: SshPolicy,
+}
+
+#[cfg(feature = "ssh")]
+impl SshConfig {
+    pub fn production(process_config: process::Config, policy: SshPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), SshPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: SshPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: SshPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: SshPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "ssh")]
+impl Default for SshConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "rclone")]
+#[derive(Clone, Debug)]
+pub struct RcloneConfig {
+    pub core: ProcessCoreMode,
+    pub policy: RclonePolicy,
+}
+
+#[cfg(feature = "rclone")]
+impl RcloneConfig {
+    pub fn production(process_config: process::Config, policy: RclonePolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), RclonePolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: RclonePolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: RclonePolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: RclonePolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "rclone")]
+impl Default for RcloneConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
 #[cfg(feature = "trunk")]
 #[derive(Clone, Debug)]
 pub struct TrunkConfig {
@@ -414,7 +640,6 @@ impl Default for TrunkConfig {
     }
 }
 
-/// Boot-time configuration for the `python` client.
 #[cfg(feature = "python")]
 #[derive(Clone, Debug)]
 pub struct PythonConfig {
@@ -478,7 +703,6 @@ impl Default for PythonConfig {
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 pub type DiskCoreMode = CoreMode<DiskConfig, MemoryDiskClient, DiskSpyRecorder>;
 
-/// Core selection for the `disk` client.
 #[cfg(all(feature = "disk", not(any(test, feature = "test-doubles"))))]
 pub type DiskCoreMode = CoreMode<DiskConfig, DiskMemoryPlaceholder, DiskSpyRecorder>;
 
@@ -486,16 +710,11 @@ pub type DiskCoreMode = CoreMode<DiskConfig, DiskMemoryPlaceholder, DiskSpyRecor
 #[cfg(all(feature = "node", any(test, feature = "test-doubles")))]
 pub type NodeCoreMode = CoreMode<NodeConfig, MemoryNodeClient, NodeSpyRecorder>;
 
-/// Core selection for the `node` client.
 #[cfg(all(feature = "node", not(any(test, feature = "test-doubles"))))]
 pub type NodeCoreMode = CoreMode<NodeConfig, NodeMemoryPlaceholder, NodeSpyRecorder>;
 
 /// Boot-time configuration selecting which `forge-clients` capabilities are enabled
 /// and which core (`Production`, `Memory`, or `Spy`) backs each enabled client.
-///
-/// Leaving a client field `None` omits that client's binding from
-/// `boot::register`'s `provides` list, causing any downstream group whose
-/// `requires` names that binding to fail immediately at `Registry::freeze()`.
 #[derive(Clone, Debug, Default)]
 pub struct FacadeConfig {
     #[cfg(feature = "process")]
@@ -508,6 +727,14 @@ pub struct FacadeConfig {
     pub make: Option<MakeConfig>,
     #[cfg(feature = "nodejs")]
     pub nodejs: Option<NodeJsConfig>,
+    #[cfg(feature = "pg")]
+    pub pg: Option<PgConfig>,
+    #[cfg(feature = "systemd")]
+    pub systemd: Option<SystemdConfig>,
+    #[cfg(feature = "ssh")]
+    pub ssh: Option<SshConfig>,
+    #[cfg(feature = "rclone")]
+    pub rclone: Option<RcloneConfig>,
     #[cfg(feature = "trunk")]
     pub trunk: Option<TrunkConfig>,
     #[cfg(feature = "python")]
@@ -519,68 +746,82 @@ pub struct FacadeConfig {
 }
 
 impl FacadeConfig {
-    /// Construct an empty facade configuration with all compiled clients disabled (`None`).
     pub fn empty() -> Self {
         Self::default()
     }
 
-    /// Enable the `process` client with the given [`ProcessCoreMode`].
     #[cfg(feature = "process")]
     pub fn with_process(mut self, mode: ProcessCoreMode) -> Self {
         self.process = Some(mode);
         self
     }
 
-    /// Enable the `git` client with the given [`GitConfig`].
     #[cfg(feature = "git")]
     pub fn with_git(mut self, config: GitConfig) -> Self {
         self.git = Some(config);
         self
     }
 
-    /// Enable the `cargo` client with the given [`CargoConfig`].
     #[cfg(feature = "cargo")]
     pub fn with_cargo(mut self, config: CargoConfig) -> Self {
         self.cargo = Some(config);
         self
     }
 
-    /// Enable the `make` client with the given [`MakeConfig`].
     #[cfg(feature = "make")]
     pub fn with_make(mut self, config: MakeConfig) -> Self {
         self.make = Some(config);
         self
     }
 
-    /// Enable the `nodejs` client with the given [`NodeJsConfig`].
     #[cfg(feature = "nodejs")]
     pub fn with_nodejs(mut self, config: NodeJsConfig) -> Self {
         self.nodejs = Some(config);
         self
     }
 
-    /// Enable the `trunk` client with the given [`TrunkConfig`].
+    #[cfg(feature = "pg")]
+    pub fn with_pg(mut self, config: PgConfig) -> Self {
+        self.pg = Some(config);
+        self
+    }
+
+    #[cfg(feature = "systemd")]
+    pub fn with_systemd(mut self, config: SystemdConfig) -> Self {
+        self.systemd = Some(config);
+        self
+    }
+
+    #[cfg(feature = "ssh")]
+    pub fn with_ssh(mut self, config: SshConfig) -> Self {
+        self.ssh = Some(config);
+        self
+    }
+
+    #[cfg(feature = "rclone")]
+    pub fn with_rclone(mut self, config: RcloneConfig) -> Self {
+        self.rclone = Some(config);
+        self
+    }
+
     #[cfg(feature = "trunk")]
     pub fn with_trunk(mut self, config: TrunkConfig) -> Self {
         self.trunk = Some(config);
         self
     }
 
-    /// Enable the `python` client with the given [`PythonConfig`].
     #[cfg(feature = "python")]
     pub fn with_python(mut self, config: PythonConfig) -> Self {
         self.python = Some(config);
         self
     }
 
-    /// Enable the `disk` client with the given [`DiskCoreMode`].
     #[cfg(feature = "disk")]
     pub fn with_disk(mut self, mode: DiskCoreMode) -> Self {
         self.disk = Some(mode);
         self
     }
 
-    /// Enable the `node` client with the given [`NodeCoreMode`].
     #[cfg(feature = "node")]
     pub fn with_node(mut self, mode: NodeCoreMode) -> Self {
         self.node = Some(mode);
@@ -601,27 +842,59 @@ impl FacadeConfig {
 
         #[cfg(feature = "cargo")]
         if let Some(cargo) = &self.cargo {
-            validate_tool_config("cargo", &cargo.core, |cfg| cargo.policy.validate(cfg))?;
+            validate_tool_config("cargo.process", &cargo.core, |cfg| {
+                cargo.policy.validate(cfg)
+            })?;
         }
 
         #[cfg(feature = "make")]
         if let Some(make) = &self.make {
-            validate_tool_config("make", &make.core, |cfg| make.policy.validate(cfg))?;
+            validate_tool_config("make.process", &make.core, |cfg| make.policy.validate(cfg))?;
         }
 
         #[cfg(feature = "nodejs")]
         if let Some(nodejs) = &self.nodejs {
-            validate_tool_config("nodejs", &nodejs.core, |cfg| nodejs.policy.validate(cfg))?;
+            validate_tool_config("nodejs.process", &nodejs.core, |cfg| {
+                nodejs.policy.validate(cfg)
+            })?;
+        }
+
+        #[cfg(feature = "pg")]
+        if let Some(pg) = &self.pg {
+            validate_tool_config("pg.process", &pg.core, |cfg| pg.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "systemd")]
+        if let Some(systemd) = &self.systemd {
+            validate_tool_config("systemd.process", &systemd.core, |cfg| {
+                systemd.policy.validate(cfg)
+            })?;
+        }
+
+        #[cfg(feature = "ssh")]
+        if let Some(ssh) = &self.ssh {
+            validate_tool_config("ssh.process", &ssh.core, |cfg| ssh.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "rclone")]
+        if let Some(rclone) = &self.rclone {
+            validate_tool_config("rclone.process", &rclone.core, |cfg| {
+                rclone.policy.validate(cfg)
+            })?;
         }
 
         #[cfg(feature = "trunk")]
         if let Some(trunk) = &self.trunk {
-            validate_tool_config("trunk", &trunk.core, |cfg| trunk.policy.validate(cfg))?;
+            validate_tool_config("trunk.process", &trunk.core, |cfg| {
+                trunk.policy.validate(cfg)
+            })?;
         }
 
         #[cfg(feature = "python")]
         if let Some(python) = &self.python {
-            validate_tool_config("python", &python.core, |cfg| python.policy.validate(cfg))?;
+            validate_tool_config("python.process", &python.core, |cfg| {
+                python.policy.validate(cfg)
+            })?;
         }
 
         #[cfg(feature = "disk")]
@@ -672,25 +945,18 @@ fn validate_process_mode(client_name: &str, mode: &ProcessCoreMode) -> Result<()
     feature = "cargo",
     feature = "make",
     feature = "nodejs",
+    feature = "pg",
+    feature = "systemd",
+    feature = "ssh",
+    feature = "rclone",
     feature = "trunk",
     feature = "python"
 ))]
 fn validate_tool_config(
-    family: &str,
+    prefix: &str,
     core: &ProcessCoreMode,
     validate_policy: impl FnOnce(&process::Config) -> Result<(), String>,
 ) -> Result<(), FacadeError> {
-    let prefix = if family == "cargo" {
-        "cargo.process"
-    } else if family == "make" {
-        "make.process"
-    } else if family == "nodejs" {
-        "nodejs.process"
-    } else if family == "trunk" {
-        "trunk.process"
-    } else {
-        "python.process"
-    };
     validate_process_mode(prefix, core)?;
     let proc_cfg = extract_process_config(core);
     validate_policy(proc_cfg).map_err(FacadeError::Configuration)

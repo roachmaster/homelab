@@ -12,18 +12,40 @@ pub use modules::types::{
     feature = "cargo",
     feature = "make",
     feature = "nodejs",
+    feature = "pg",
+    feature = "systemd",
+    feature = "ssh",
+    feature = "rclone",
     feature = "trunk",
     feature = "python"
 ))]
 pub(crate) use modules::types::{
-    build_bounded_request, validate_extra_args, validate_non_empty_path, validate_program,
-    validate_tool_bounds,
+    build_bounded_request, validate_extra_args, validate_program, validate_tool_bounds,
 };
 
 #[cfg(any(
     feature = "cargo",
     feature = "make",
     feature = "nodejs",
+    feature = "pg",
+    feature = "systemd",
+    feature = "ssh",
+    feature = "rclone",
     feature = "python"
 ))]
 pub(crate) use modules::types::validate_flag_safe_token;
+
+#[cfg(any(
+    feature = "cargo",
+    feature = "make",
+    feature = "nodejs",
+    feature = "pg",
+    feature = "ssh",
+    feature = "rclone",
+    feature = "trunk",
+    feature = "python"
+))]
+pub(crate) use modules::types::validate_non_empty_path;
+
+#[cfg(any(feature = "pg", feature = "ssh"))]
+pub(crate) use modules::types::validate_non_empty_arg;

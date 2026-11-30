@@ -14,10 +14,18 @@ pub use crate::make::MAKE_BINDING;
 pub use crate::node::NODE_BINDING;
 #[cfg(feature = "nodejs")]
 pub use crate::nodejs::NODEJS_BINDING;
+#[cfg(feature = "pg")]
+pub use crate::pg::PG_BINDING;
 #[cfg(feature = "process")]
 pub use crate::process::PROCESS_BINDING;
 #[cfg(feature = "python")]
 pub use crate::python::PYTHON_BINDING;
+#[cfg(feature = "rclone")]
+pub use crate::rclone::RCLONE_BINDING;
+#[cfg(feature = "ssh")]
+pub use crate::ssh::SSH_BINDING;
+#[cfg(feature = "systemd")]
+pub use crate::systemd::SYSTEMD_BINDING;
 #[cfg(feature = "trunk")]
 pub use crate::trunk::TRUNK_BINDING;
 
@@ -33,10 +41,18 @@ pub use modules::config::MakeConfig;
 pub use modules::config::NodeCoreMode;
 #[cfg(feature = "nodejs")]
 pub use modules::config::NodeJsConfig;
+#[cfg(feature = "pg")]
+pub use modules::config::PgConfig;
 #[cfg(feature = "process")]
 pub use modules::config::ProcessCoreMode;
 #[cfg(feature = "python")]
 pub use modules::config::PythonConfig;
+#[cfg(feature = "rclone")]
+pub use modules::config::RcloneConfig;
+#[cfg(feature = "ssh")]
+pub use modules::config::SshConfig;
+#[cfg(feature = "systemd")]
+pub use modules::config::SystemdConfig;
 #[cfg(feature = "trunk")]
 pub use modules::config::TrunkConfig;
 pub use modules::config::{CoreMode, FacadeConfig, FacadeError, SpyInner};

@@ -15,6 +15,10 @@ use std::sync::Arc;
     feature = "cargo",
     feature = "make",
     feature = "nodejs",
+    feature = "pg",
+    feature = "systemd",
+    feature = "ssh",
+    feature = "rclone",
     feature = "trunk",
     feature = "python"
 ))]
@@ -36,8 +40,16 @@ use crate::cargo::{CargoClient, CargoOps, CARGO_BINDING};
 use crate::make::{MakeClient, MakeOps, MAKE_BINDING};
 #[cfg(feature = "nodejs")]
 use crate::nodejs::{NodeJsClient, NodeJsOps, NODEJS_BINDING};
+#[cfg(feature = "pg")]
+use crate::pg::{PgClient, PgOps, PG_BINDING};
 #[cfg(feature = "python")]
 use crate::python::{PythonClient, PythonOps, PYTHON_BINDING};
+#[cfg(feature = "rclone")]
+use crate::rclone::{RcloneClient, RcloneOps, RCLONE_BINDING};
+#[cfg(feature = "ssh")]
+use crate::ssh::{SshClient, SshOps, SSH_BINDING};
+#[cfg(feature = "systemd")]
+use crate::systemd::{SystemdClient, SystemdOps, SYSTEMD_BINDING};
 #[cfg(feature = "trunk")]
 use crate::trunk::{TrunkClient, TrunkOps, TRUNK_BINDING};
 
@@ -66,6 +78,14 @@ pub struct Clients {
     make: Option<Arc<dyn MakeOps>>,
     #[cfg(feature = "nodejs")]
     nodejs: Option<Arc<dyn NodeJsOps>>,
+    #[cfg(feature = "pg")]
+    pg: Option<Arc<dyn PgOps>>,
+    #[cfg(feature = "systemd")]
+    systemd: Option<Arc<dyn SystemdOps>>,
+    #[cfg(feature = "ssh")]
+    ssh: Option<Arc<dyn SshOps>>,
+    #[cfg(feature = "rclone")]
+    rclone: Option<Arc<dyn RcloneOps>>,
     #[cfg(feature = "trunk")]
     trunk: Option<Arc<dyn TrunkOps>>,
     #[cfg(feature = "python")]
@@ -89,6 +109,14 @@ impl fmt::Debug for Clients {
         s.field("make", &self.make.is_some());
         #[cfg(feature = "nodejs")]
         s.field("nodejs", &self.nodejs.is_some());
+        #[cfg(feature = "pg")]
+        s.field("pg", &self.pg.is_some());
+        #[cfg(feature = "systemd")]
+        s.field("systemd", &self.systemd.is_some());
+        #[cfg(feature = "ssh")]
+        s.field("ssh", &self.ssh.is_some());
+        #[cfg(feature = "rclone")]
+        s.field("rclone", &self.rclone.is_some());
         #[cfg(feature = "trunk")]
         s.field("trunk", &self.trunk.is_some());
         #[cfg(feature = "python")]
@@ -147,6 +175,42 @@ impl Clients {
         })
     }
 
+    /// Borrow the enabled `pg` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "pg")]
+    pub fn pg(&self) -> Result<&dyn PgOps, FacadeError> {
+        self.pg.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "pg",
+            binding: PG_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `systemd` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "systemd")]
+    pub fn systemd(&self) -> Result<&dyn SystemdOps, FacadeError> {
+        self.systemd.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "systemd",
+            binding: SYSTEMD_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `ssh` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "ssh")]
+    pub fn ssh(&self) -> Result<&dyn SshOps, FacadeError> {
+        self.ssh.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "ssh",
+            binding: SSH_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `rclone` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "rclone")]
+    pub fn rclone(&self) -> Result<&dyn RcloneOps, FacadeError> {
+        self.rclone.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "rclone",
+            binding: RCLONE_BINDING,
+        })
+    }
+
     /// Borrow the enabled `trunk` facade, or return [`FacadeError::DisabledClient`].
     #[cfg(feature = "trunk")]
     pub fn trunk(&self) -> Result<&dyn TrunkOps, FacadeError> {
@@ -196,7 +260,6 @@ impl FacadeFactory {
         Self { config }
     }
 
-    /// Inspect the validated startup configuration held by this factory.
     pub fn config(&self) -> &FacadeConfig {
         &self.config
     }
@@ -215,6 +278,10 @@ impl Factory<FacadeProvider> for FacadeFactory {
                 feature = "cargo",
                 feature = "make",
                 feature = "nodejs",
+                feature = "pg",
+                feature = "systemd",
+                feature = "ssh",
+                feature = "rclone",
                 feature = "trunk",
                 feature = "python",
                 feature = "disk",
@@ -259,6 +326,42 @@ impl Factory<FacadeProvider> for FacadeFactory {
         if let Some(cfg) = &self.config.nodejs {
             let io = build_process_io(&cfg.core);
             clients.nodejs = Some(Arc::new(NodeJsClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "pg")]
+        if let Some(cfg) = &self.config.pg {
+            let io = build_process_io(&cfg.core);
+            clients.pg = Some(Arc::new(PgClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "systemd")]
+        if let Some(cfg) = &self.config.systemd {
+            let io = build_process_io(&cfg.core);
+            clients.systemd = Some(Arc::new(SystemdClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "ssh")]
+        if let Some(cfg) = &self.config.ssh {
+            let io = build_process_io(&cfg.core);
+            clients.ssh = Some(Arc::new(SshClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "rclone")]
+        if let Some(cfg) = &self.config.rclone {
+            let io = build_process_io(&cfg.core);
+            clients.rclone = Some(Arc::new(RcloneClient::new(
                 SharedProcessIo::new(io),
                 cfg.policy.clone(),
             )));
@@ -321,14 +424,12 @@ impl Clone for FacadeProvider {
 }
 
 impl FacadeProvider {
-    /// Wrap an assembled `Arc<Clients>` into a [`FacadeProvider`].
     pub fn new(clients: Arc<Clients>) -> Self {
         Self {
             inner: Singleton::new(clients),
         }
     }
 
-    /// Borrow the underlying [`Clients`] bundle.
     pub fn clients(&self) -> &Clients {
         match self.inner.acquire() {
             Ok(clients) => clients,
@@ -336,67 +437,76 @@ impl FacadeProvider {
         }
     }
 
-    /// Acquire the enabled `process` facade.
     #[cfg(feature = "process")]
     pub fn process(&self) -> Result<&dyn ProcessOps, FacadeError> {
         self.clients().process()
     }
 
-    /// Begin building a fluent bounded subprocess call against the enabled `process` facade.
     #[cfg(feature = "process")]
     pub fn process_call(&self, program: impl Into<String>) -> Result<ProcessCall<'_>, FacadeError> {
         Ok(self.process()?.call(program))
     }
 
-    /// Acquire the enabled `git` facade.
     #[cfg(feature = "git")]
     pub fn git(&self) -> Result<&dyn GitOps, FacadeError> {
         self.clients().git()
     }
 
-    /// Bind `repo` into a fluent [`GitRepo`] handle against the enabled `git` facade.
     #[cfg(feature = "git")]
     pub fn git_repo<'a>(&'a self, repo: &'a Path) -> Result<GitRepo<'a>, FacadeError> {
         Ok(self.git()?.repo(repo))
     }
 
-    /// Acquire the enabled `cargo` facade.
     #[cfg(feature = "cargo")]
     pub fn cargo(&self) -> Result<&dyn CargoOps, FacadeError> {
         self.clients().cargo()
     }
 
-    /// Acquire the enabled `make` facade.
     #[cfg(feature = "make")]
     pub fn make(&self) -> Result<&dyn MakeOps, FacadeError> {
         self.clients().make()
     }
 
-    /// Acquire the enabled `nodejs` facade.
     #[cfg(feature = "nodejs")]
     pub fn nodejs(&self) -> Result<&dyn NodeJsOps, FacadeError> {
         self.clients().nodejs()
     }
 
-    /// Acquire the enabled `trunk` facade.
+    #[cfg(feature = "pg")]
+    pub fn pg(&self) -> Result<&dyn PgOps, FacadeError> {
+        self.clients().pg()
+    }
+
+    #[cfg(feature = "systemd")]
+    pub fn systemd(&self) -> Result<&dyn SystemdOps, FacadeError> {
+        self.clients().systemd()
+    }
+
+    #[cfg(feature = "ssh")]
+    pub fn ssh(&self) -> Result<&dyn SshOps, FacadeError> {
+        self.clients().ssh()
+    }
+
+    #[cfg(feature = "rclone")]
+    pub fn rclone(&self) -> Result<&dyn RcloneOps, FacadeError> {
+        self.clients().rclone()
+    }
+
     #[cfg(feature = "trunk")]
     pub fn trunk(&self) -> Result<&dyn TrunkOps, FacadeError> {
         self.clients().trunk()
     }
 
-    /// Acquire the enabled `python` facade.
     #[cfg(feature = "python")]
     pub fn python(&self) -> Result<&dyn PythonOps, FacadeError> {
         self.clients().python()
     }
 
-    /// Acquire the enabled `disk` facade.
     #[cfg(feature = "disk")]
     pub fn disk(&self) -> Result<&dyn DiskOps, FacadeError> {
         self.clients().disk()
     }
 
-    /// Acquire the enabled `node` facade.
     #[cfg(feature = "node")]
     pub fn node(&self) -> Result<&dyn NodeOps, FacadeError> {
         self.clients().node()
@@ -431,6 +541,10 @@ pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, Fa
             feature = "cargo",
             feature = "make",
             feature = "nodejs",
+            feature = "pg",
+            feature = "systemd",
+            feature = "ssh",
+            feature = "rclone",
             feature = "trunk",
             feature = "python",
             feature = "disk",
@@ -458,6 +572,22 @@ pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, Fa
     #[cfg(feature = "nodejs")]
     if config.nodejs.is_some() {
         provides.push(NODEJS_BINDING);
+    }
+    #[cfg(feature = "pg")]
+    if config.pg.is_some() {
+        provides.push(PG_BINDING);
+    }
+    #[cfg(feature = "systemd")]
+    if config.systemd.is_some() {
+        provides.push(SYSTEMD_BINDING);
+    }
+    #[cfg(feature = "ssh")]
+    if config.ssh.is_some() {
+        provides.push(SSH_BINDING);
+    }
+    #[cfg(feature = "rclone")]
+    if config.rclone.is_some() {
+        provides.push(RCLONE_BINDING);
     }
     #[cfg(feature = "trunk")]
     if config.trunk.is_some() {

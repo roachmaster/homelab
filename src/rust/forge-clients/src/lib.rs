@@ -13,11 +13,19 @@ pub mod make;
 pub mod node;
 #[cfg(feature = "nodejs")]
 pub mod nodejs;
+#[cfg(feature = "pg")]
+pub mod pg;
 #[cfg(feature = "process")]
 pub mod process;
 #[cfg(feature = "python")]
 pub mod python;
+#[cfg(feature = "rclone")]
+pub mod rclone;
 pub mod spy;
+#[cfg(feature = "ssh")]
+pub mod ssh;
+#[cfg(feature = "systemd")]
+pub mod systemd;
 #[cfg(feature = "process")]
 pub mod tool;
 #[cfg(feature = "trunk")]
@@ -36,11 +44,19 @@ pub use make::{MakeClient, MakeOps, MakePolicy};
 pub use node::{NodeOps, NodeService};
 #[cfg(feature = "nodejs")]
 pub use nodejs::{NodeJsClient, NodeJsOps, NodeJsPolicy};
+#[cfg(feature = "pg")]
+pub use pg::{PgClient, PgOps, PgPolicy};
 #[cfg(feature = "process")]
 pub use process::{ProcessCall, ProcessOps, ProcessService};
 #[cfg(feature = "python")]
 pub use python::{PythonClient, PythonOps, PythonPolicy};
+#[cfg(feature = "rclone")]
+pub use rclone::{RcloneClient, RcloneOps, RclonePolicy};
 pub use spy::{SpyEntry, SpyIoClient, SpyRecorder};
+#[cfg(feature = "ssh")]
+pub use ssh::{SshClient, SshOps, SshPolicy};
+#[cfg(feature = "systemd")]
+pub use systemd::{SystemdClient, SystemdOps, SystemdPolicy};
 #[cfg(feature = "process")]
 pub use tool::BoundedText;
 #[cfg(feature = "trunk")]
