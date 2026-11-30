@@ -2,7 +2,7 @@ use super::*;
 use crate::ci_contract::CiGateContractFactory;
 
 fn verifier_source() -> Vec<u8> {
-    include_bytes!("../tests/fixtures/legacy_ci_policy.txt").to_vec()
+    include_bytes!("../../tests/fixtures/legacy_ci_policy.txt").to_vec()
 }
 
 #[test]

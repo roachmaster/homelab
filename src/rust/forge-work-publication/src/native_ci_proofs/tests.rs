@@ -1,3 +1,4 @@
+use super::pass_proof::{is_hex, is_int};
 use super::*;
 
 #[test]
