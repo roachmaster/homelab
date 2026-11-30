@@ -56,12 +56,15 @@ fn consumer_tree<P>(
 where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
+    // Inspect target runtime edges only; compile-time proc-macro host crates
+    // (such as forge-macros) are governed separately by ALLOWED_EDGES and
+    // external_allowlist in validate_packages.
     let mut args = vec![
         "tree",
         "-p",
         package,
         "--edges",
-        "normal",
+        "normal,no-proc-macro",
         "--prefix",
         "none",
         "--format",

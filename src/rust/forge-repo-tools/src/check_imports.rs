@@ -357,6 +357,7 @@ impl<'a> Index<'a> {
             let found = self.resolve_in_module(&current, segment, from_module, seen)?;
             match found {
                 Resolved::Module(next_mod) => current = next_mod,
+                Resolved::Macro => return Some(Resolved::Macro),
                 _ => return None,
             }
         }
