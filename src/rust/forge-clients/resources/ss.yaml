@@ -1,0 +1,44 @@
+family: ss
+type_prefix: Ss
+doc: "`ss` socket inspection"
+programs:
+  - field: program
+    const_name: DEFAULT_SS_PROGRAM
+    default: ss
+ops:
+  - name: list
+    doc: "`ss` socket inspection"
+    program_field: program
+    options_type: SsListOptions
+    options_copy: false
+    options_by_ref: true
+    options_fields:
+      - name: no_header
+        rust_type: bool
+      - name: listening
+        rust_type: bool
+      - name: numeric
+        rust_type: bool
+      - name: tcp
+        rust_type: bool
+      - name: udp
+        rust_type: bool
+      - name: filter
+        rust_type: "Option<String>"
+      - name: extra_args
+        rust_type: "Vec<String>"
+    bool_flags:
+      - field: no_header
+        flag: "-H"
+      - field: listening
+        flag: "-l"
+      - field: numeric
+        flag: "-n"
+      - field: tcp
+        flag: "-t"
+      - field: udp
+        flag: "-u"
+    optional_value_args:
+      - field: filter
+        validate_non_empty: true
+    extra_args_field: extra_args

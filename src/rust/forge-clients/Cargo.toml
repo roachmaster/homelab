@@ -26,7 +26,7 @@ fifo = ["process", "dep:forge-macros"]
 kill = ["process"]
 gh = ["process"]
 procps = ["process"]
-ss = ["process"]
+ss = ["process", "dep:forge-macros"]
 gpg = ["process"]
 apt = ["process"]
 uname = ["process", "dep:forge-macros"]
@@ -84,3 +84,8 @@ required-features = ["uname", "test-doubles"]
 name = "fifo_unit"
 path = "tests/fifo_unit.rs"
 required-features = ["fifo", "test-doubles"]
+
+[[test]]
+name = "ss_unit"
+path = "tests/ss_unit.rs"
+required-features = ["ss", "test-doubles"]
