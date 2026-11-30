@@ -2,9 +2,20 @@ use super::*;
 use crate::catalog::WorkCatalog;
 use crate::decision_requests::{
     ExternalOverrideRequest, ExternalRecoveryRequest, HandoffAuthority, HandoffRequest,
+    PlanDecideRequest, PublicationRetryRequest, RepairRequest, ReviewDecideRequest,
 };
-use crate::work_config::parse_work_config;
-use crate::work_types::{EventPage, PolicyIdentity, ResultChunk, TaskPage};
+use crate::port_admission::WorkAdmissionPort;
+use crate::port_decision::WorkDecisionPort;
+use crate::port_read::WorkReadPort;
+use crate::work_config::{parse_work_config, rejected_reason, WorkApiConfig};
+use crate::work_error::WorkError;
+use crate::work_requests::{AcceptRequest, CancelRequest, ResumeRequest, SubmitRequest};
+use crate::work_types::{
+    ControlOutcome, EventPage, PolicyIdentity, ResultChunk, TaskPage, TaskSummary,
+};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use uuid::Uuid;
 
 #[test]
 fn catalog_author_options_requires_explicit_version_one_before_port_dispatch() {

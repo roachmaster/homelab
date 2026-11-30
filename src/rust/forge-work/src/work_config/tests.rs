@@ -1,4 +1,5 @@
 use super::*;
+use crate::canonical::{canonical_json, sha256_hex};
 
 fn sample() -> Value {
     json!({
