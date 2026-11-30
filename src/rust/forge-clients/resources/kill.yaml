@@ -1,0 +1,68 @@
+family: kill
+type_prefix: Kill
+doc: "process signal dispatch and liveness probing"
+programs:
+  - field: program
+    const_name: DEFAULT_KILL_PROGRAM
+    default: kill
+enums:
+  - name: Signal
+    doc: "Typed POSIX signal variants supported by [`KillClient`]."
+    variants:
+      - name: Term
+      - name: Kill
+      - name: Int
+      - name: Hup
+      - name: Usr1
+      - name: Usr2
+    str_method:
+      fn_name: as_name
+      arms:
+        - variant: Term
+          value: TERM
+        - variant: Kill
+          value: KILL
+        - variant: Int
+          value: INT
+        - variant: Hup
+          value: HUP
+        - variant: Usr1
+          value: USR1
+        - variant: Usr2
+          value: USR2
+ops:
+  - name: send
+    doc: "`kill -s <SIGNAL> -- <pid>`"
+    program_field: program
+    params:
+      - name: pid
+        rust_type: u32
+      - name: signal
+        rust_type: Signal
+    return_raw_response: true
+    validations:
+      - non_zero_param: true
+        field: pid
+        error: "kill.pid must be greater than zero"
+    argv_steps:
+      - literal: "-s"
+      - param_enum_str:
+          field: signal
+          method: as_name
+      - literal: "--"
+      - param_display: pid
+  - name: probe
+    doc: "Probe whether `pid` is alive via signal `0` (`kill -0 -- <pid>`)."
+    program_field: program
+    params:
+      - name: pid
+        rust_type: u32
+    return_success_bool: true
+    validations:
+      - non_zero_param: true
+        field: pid
+        error: "kill.pid must be greater than zero"
+    argv_steps:
+      - literal: "-0"
+      - literal: "--"
+      - param_display: pid

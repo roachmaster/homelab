@@ -27,6 +27,60 @@ fields:
             schema: text
             required: true
     required: true
+  enums:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          doc:
+            schema: text
+            required: true
+          derive_default:
+            schema: bool
+            required: false
+          variants:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  default:
+                    schema: bool
+                    required: false
+            required: true
+          str_method:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                fn_name:
+                  schema: text
+                  required: true
+                arms:
+                  schema:
+                    type: list
+                    item:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        variant:
+                          schema: text
+                          required: true
+                        value:
+                          schema: text
+                          required: true
+                  required: true
+            required: false
+    required: false
   structs:
     schema:
       type: list
@@ -117,6 +171,20 @@ fields:
           no_options:
             schema: bool
             required: false
+          params:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: false
           options_fields:
             schema:
               type: list
@@ -199,6 +267,9 @@ fields:
           return_raw_response:
             schema: bool
             required: false
+          return_success_bool:
+            schema: bool
+            required: false
           cwd_field:
             schema: text
             required: false
@@ -225,6 +296,9 @@ fields:
                     schema: bool
                     required: false
                   list_kv_assignments:
+                    schema: bool
+                    required: false
+                  non_zero_param:
                     schema: bool
                     required: false
                   field:
@@ -269,6 +343,21 @@ fields:
                     schema: text
                     required: false
                   kv_assignments:
+                    schema: text
+                    required: false
+                  param_enum_str:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        method:
+                          schema: text
+                          required: true
+                    required: false
+                  param_display:
                     schema: text
                     required: false
                   field:

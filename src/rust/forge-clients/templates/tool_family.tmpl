@@ -93,6 +93,31 @@ impl {{{type_prefix}}}Policy {
     }
 }
 
+{{#enums}}
+/// {{{doc}}}
+#[derive(Clone, Copy, Debug, {{#derive_default}}Default, {{/derive_default}}PartialEq, Eq)]
+pub enum {{{name}}} {
+{{#variants}}
+{{#default}}
+    #[default]
+{{/default}}
+    {{{name}}},
+{{/variants}}
+}
+
+{{#str_method}}
+impl {{{name}}} {
+    pub const fn {{{fn_name}}}(self) -> &'static str {
+        match self {
+{{#arms}}
+            Self::{{{variant}}} => "{{{value}}}",
+{{/arms}}
+        }
+    }
+}
+{{/str_method}}
+
+{{/enums}}
 {{#structs}}
 /// {{{doc}}}
 #[derive(Clone, {{#copy}}Copy, {{/copy}}Debug, {{#derive_default}}Default, {{/derive_default}}PartialEq, Eq)]
@@ -190,8 +215,9 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{^no_options}}
     pub fn build_{{{name}}}_request(
         &self,
-        options: {{#options_type}}{{#options_by_ref}}&{{/options_by_ref}}{{{ . }}}{{/options_type}},
-        timeout: TimeoutPolicy,
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}timeout: TimeoutPolicy,
     ) -> Result<ProcessRequest, ProcessError> {
 {{#require_any_bool}}
         if ![{{#fields}}options.{{{ . }}}, {{/fields}}].contains(&true) {
@@ -235,6 +261,11 @@ impl<P> {{{type_prefix}}}Client<P> {
             crate::tool::validate_kv_assignment("{{{error_field}}}", &item.{{{key_field}}}, &item.{{{value_field}}})?;
         }
 {{/list_kv_assignments}}
+{{#non_zero_param}}
+        if {{{field}}} == 0 {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/non_zero_param}}
 {{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -277,6 +308,12 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#extend_args}}
         argv.extend(options.{{{ . }}}.iter().cloned());
 {{/extend_args}}
+{{#param_enum_str}}
+        argv.push({{{field}}}.{{{method}}}().to_string());
+{{/param_enum_str}}
+{{#param_display}}
+        argv.push({{{ . }}}.to_string());
+{{/param_display}}
 {{/argv_steps}}
 {{#fixed_args}}
         argv.push("{{{ . }}}".to_string());
@@ -335,21 +372,28 @@ where
     pub fn {{{name}}}(
         &self,
 {{^no_options}}
-        options: {{#options_type}}{{#options_by_ref}}&{{/options_by_ref}}{{{ . }}}{{/options_type}},
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}
 {{/no_options}}
         timeout: TimeoutPolicy,
-    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{^return_raw_response}}crate::tool::BoundedText{{/return_raw_response}}, ProcessError> {
+    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError> {
 {{#no_options}}
         let req = self.build_{{{name}}}_request(timeout);
 {{/no_options}}
 {{^no_options}}
-        let req = self.build_{{{name}}}_request(options, timeout)?;
+        let req = self.build_{{{name}}}_request({{#options_type}}options, {{/options_type}}{{#params}}{{{name}}}, {{/params}}timeout)?;
 {{/no_options}}
 {{#return_raw_response}}
         self.client.execute(req)
 {{/return_raw_response}}
+{{#return_success_bool}}
+        self.client.execute(req).map(|response| response.status.success())
+{{/return_success_bool}}
 {{^return_raw_response}}
+{{^return_success_bool}}
         self.client.execute(req).map(crate::tool::BoundedText::from)
+{{/return_success_bool}}
 {{/return_raw_response}}
     }
 
@@ -366,10 +410,12 @@ pub trait {{{type_prefix}}}Ops: Send + Sync {
     fn {{{name}}}(
         &self,
 {{^no_options}}
-        options: {{#options_type}}{{#options_by_ref}}&{{/options_by_ref}}{{{ . }}}{{/options_type}},
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}
 {{/no_options}}
         timeout: TimeoutPolicy,
-    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{^return_raw_response}}crate::tool::BoundedText{{/return_raw_response}}, ProcessError>;
+    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError>;
 {{/ops}}
 }
 
@@ -387,15 +433,17 @@ where
     fn {{{name}}}(
         &self,
 {{^no_options}}
-        options: {{#options_type}}{{#options_by_ref}}&{{/options_by_ref}}{{{ . }}}{{/options_type}},
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}
 {{/no_options}}
         timeout: TimeoutPolicy,
-    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{^return_raw_response}}crate::tool::BoundedText{{/return_raw_response}}, ProcessError> {
+    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError> {
 {{#no_options}}
         self.{{{name}}}(timeout)
 {{/no_options}}
 {{^no_options}}
-        self.{{{name}}}(options, timeout)
+        self.{{{name}}}({{#options_type}}options, {{/options_type}}{{#params}}{{{name}}}, {{/params}}timeout)
 {{/no_options}}
     }
 {{/ops}}
