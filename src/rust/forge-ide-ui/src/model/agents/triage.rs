@@ -2,6 +2,12 @@
 //! and existing action guards; this module only explains their accepted state.
 use super::*;
 
+forge_macros::render_template!(
+    "forge-ide-ui/resources/triage_tables.yaml",
+    "forge-ide-ui/templates/lookup_tables.tmpl",
+    "forge-ide-ui/resources/lookup_tables.schema.yaml",
+);
+
 pub(super) fn task_title(title: Option<&str>, task_id: &str) -> String {
     title.map_or_else(
         || format!("Task {}", &task_id[..8]),
@@ -53,12 +59,7 @@ pub(super) fn retry_budget(event: &WorkRetryEvent) -> String {
         event.kind.label(),
         event.used,
         event.limit,
-        match event.status {
-            WorkRetryStatus::Open => "Open",
-            WorkRetryStatus::Resolved => "Resolved",
-            WorkRetryStatus::Exhausted => "Exhausted",
-            WorkRetryStatus::Cancelled => "Cancelled",
-        }
+        retry_status_label(event.status)
     )
 }
 
@@ -298,19 +299,7 @@ impl Agents {
                 format!("The accepted task list reports this workflow disabled in {}.", workflow.phase.label().to_lowercase()),
                 "Review the workflow evidence with its operator. Refresh to confirm recovery; no automatic continuation is assumed.");
         }
-        let (kind, why, next) = match workflow.phase {
-            Phase::Plan => ("Automatic", "The workflow is in its authoring stage.", "The saved plan must pass independent review before implementation."),
-            Phase::PlanReview => ("Review", "The saved plan is with the independent reviewer.", "The review decides whether the author revises the plan or proceeds to implementation."),
-            Phase::PlanRevision => ("Review / revision", "The workflow is revising the plan after review.", "The revised plan returns to independent review before implementation."),
-            Phase::Implement => ("Automatic", "The workflow is implementing its reviewed plan.", "The candidate must pass the configured checks and independent code review."),
-            Phase::Checks => ("Automatic", "The workflow reports candidate checks in progress or queued.", "The configured checks must complete before later publication and merge gates can proceed."),
-            Phase::CodeReview => ("Review", "The candidate is with the independent code reviewer.", "The review can require repair; publication and merge retain their required gates."),
-            Phase::Repair => ("Review / revision", "The workflow is repairing the candidate after checks or review.", "The changed candidate returns through the configured verification and review gates."),
-            Phase::Publishing => ("Automatic", "The workflow is preparing or publishing the verified candidate.", "Required hosted checks must establish their result before trusted merge."),
-            Phase::Hosted => ("Automatic", "The workflow is waiting for required hosted checks.", "Trusted merge can proceed only after the required checks and reviews succeed."),
-            Phase::Merging => ("Automatic", "The trusted merger is processing the verified candidate.", "Wait for a recorded merge. Main verification and release remain separate stages."),
-            Phase::Completed | Phase::Cancelled | Phase::Escalated => unreachable!("terminal phases returned above"),
-        };
+        let (kind, why, next) = workflow_phase_triage(workflow.phase);
         let mut summary = Summary::new(workflow.phase.label(), kind, BadgeTone::Accent, why, next);
         if let Some(event) =
             task_retry_event(task).filter(|event| event.status == WorkRetryStatus::Open)
@@ -441,19 +430,7 @@ impl Agents {
                 "Muse returned an external artifact. It does not establish source verification, approval or merge.",
                 "Read the Muse result and its evidence. Native Accept and Resume actions are unavailable for this artifact.");
         }
-        let (kind, why, next) = match task.status {
-            WorkStatus::Queued => ("Waiting", "The task is queued; execution has not been confirmed.", "Wait for the owning worker to report an attempt. Worker readiness is a separate signal."),
-            WorkStatus::Running => ("Automatic", "The owning worker reports this task running.", "Wait for its result and required review. Progress events do not establish completion."),
-            WorkStatus::CancelRequested => ("Waiting", "Cancellation was requested, but stopping has not been confirmed.", "Wait for an authoritative stopped state; the task may still be running."),
-            WorkStatus::AwaitingReview => ("Review", "The task is awaiting review, but no final action is currently admitted.", "Read the result and available evidence. Refresh to check the required review state."),
-            WorkStatus::Completed => ("Complete", "The task is recorded complete.", "Its saved evidence remains available. Completion alone does not establish merge or deployment."),
-            WorkStatus::Cancelled => ("Stopped", "The task is recorded cancelled.", "No automatic continuation is reported; its history is retained."),
-            WorkStatus::QuotaBlocked => ("Your action", "The owning agent is blocked by its reported quota state.", "Review the agent and task evidence with the operator. No quota reset or retry is implied."),
-            WorkStatus::BlockedAuth => ("Your action", "The owning agent requires authentication.", "Have the operator restore the agent's authentication, then refresh its task state."),
-            WorkStatus::BlockedPermission => ("Your action", "The task is blocked by its current permissions.", "Review the permission failure with the operator. This screen cannot bypass admission."),
-            WorkStatus::NeedsReconcile => ("Your action", "The previous attempt must be reconciled before another execution.", "Review the attempt evidence with the operator. Resume remains unavailable until reconciliation is confirmed."),
-            WorkStatus::Failed => ("Your action", "The task reports a failure; no successful result is established.", "Review its evidence and event history. Use only the recovery actions admitted for this task."),
-        };
+        let (kind, why, next) = manual_status_triage(task.status);
         Summary::new(
             task.status.label(),
             kind,
