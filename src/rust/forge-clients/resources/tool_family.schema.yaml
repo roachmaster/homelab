@@ -310,10 +310,27 @@ fields:
                   mutually_exclusive_bools:
                     schema: bool
                     required: false
+                  require_any_option:
+                    schema: bool
+                    required: false
+                  reject_option_value:
+                    schema: bool
+                    required: false
+                  optional_non_empty_arg:
+                    schema: bool
+                    required: false
                   field:
                     schema: text
-                    required: true
+                    required: false
+                  fields:
+                    schema:
+                      type: list
+                      item: text
+                    required: false
                   other_field:
+                    schema: text
+                    required: false
+                  literal_value:
                     schema: text
                     required: false
                   error_field:
@@ -373,6 +390,18 @@ fields:
                           required: true
                     required: false
                   param_display:
+                    schema: text
+                    required: false
+                  optional_display:
+                    schema: text
+                    required: false
+                  optional_string:
+                    schema: text
+                    required: false
+                  optional_enum_str:
+                    schema: bool
+                    required: false
+                  method:
                     schema: text
                     required: false
                   field:

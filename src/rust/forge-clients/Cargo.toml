@@ -25,7 +25,7 @@ ip = ["process"]
 fifo = ["process", "dep:forge-macros"]
 kill = ["process", "dep:forge-macros"]
 gh = ["process"]
-procps = ["process"]
+procps = ["process", "dep:forge-macros"]
 ss = ["process", "dep:forge-macros"]
 gpg = ["process", "dep:forge-macros"]
 apt = ["process"]
@@ -119,3 +119,8 @@ required-features = ["python", "test-doubles"]
 name = "nodejs_unit"
 path = "tests/nodejs_unit.rs"
 required-features = ["nodejs", "test-doubles"]
+
+[[test]]
+name = "procps_unit"
+path = "tests/procps_unit.rs"
+required-features = ["procps", "test-doubles"]

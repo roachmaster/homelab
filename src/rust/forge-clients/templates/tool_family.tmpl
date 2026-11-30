@@ -274,6 +274,21 @@ impl<P> {{{type_prefix}}}Client<P> {
             return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
         }
 {{/mutually_exclusive_bools}}
+{{#require_any_option}}
+        if ![{{#fields}}options.{{{ . }}}.is_some(), {{/fields}}].contains(&true) {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/require_any_option}}
+{{#reject_option_value}}
+        if options.{{{field}}} == Some({{{literal_value}}}) {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/reject_option_value}}
+{{#optional_non_empty_arg}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_arg("{{{error_field}}}", value)?;
+        }
+{{/optional_non_empty_arg}}
 {{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -325,6 +340,30 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#param_display}}
         argv.push({{{ . }}}.to_string());
 {{/param_display}}
+{{#optional_display}}
+        if let Some(value) = options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.to_string());
+        }
+{{/optional_display}}
+{{#optional_string}}
+        if let Some(value) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.clone());
+        }
+{{/optional_string}}
+{{#optional_enum_str}}
+        if let Some(value) = options.{{{field}}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.{{{method}}}().to_string());
+        }
+{{/optional_enum_str}}
 {{/argv_steps}}
 {{#fixed_args}}
         argv.push("{{{ . }}}".to_string());
