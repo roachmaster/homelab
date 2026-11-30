@@ -27,4 +27,4 @@ workspace = true
 
 [[bin]]
 name = "forge-repo"
-path = "src/bin/forge-repo.rs"
+path = "src/bin/forge-repo/main.rs"
