@@ -1,0 +1,107 @@
+family: rclone
+type_prefix: Rclone
+doc: "`rclone` remote synchronization and inspection"
+programs:
+  - field: program
+    const_name: DEFAULT_RCLONE_PROGRAM
+    default: rclone
+structs:
+  - name: RcloneCommonOptions
+    doc: "Shared typed options for `rclone` commands."
+    derive_default: true
+    fields:
+      - name: config_path
+        rust_type: "Option<std::path::PathBuf>"
+      - name: drive_root_folder_id
+        rust_type: "Option<String>"
+      - name: dry_run
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: RcloneTransferOptions
+    doc: "Typed options for two-operand `rclone` commands (`copy`, `sync`, `check`)."
+    fields:
+      - name: source
+        rust_type: RcloneLocation
+      - name: destination
+        rust_type: RcloneLocation
+      - name: common
+        rust_type: RcloneCommonOptions
+  - name: RcloneTargetOptions
+    doc: "Typed options for single-target `rclone` commands (`ls`, `size`)."
+    fields:
+      - name: target
+        rust_type: RcloneLocation
+      - name: common
+        rust_type: RcloneCommonOptions
+builders:
+  - name: transfer
+    program_field: program
+    pre_params:
+      - name: verb
+        rust_type: "&str"
+    options_type: RcloneTransferOptions
+    options_by_ref: true
+    argv_steps:
+      - param_to_string: verb
+      - helper_argv_fn: push_transfer_args
+  - name: target
+    program_field: program
+    pre_params:
+      - name: verb
+        rust_type: "&str"
+    options_type: RcloneTargetOptions
+    options_by_ref: true
+    argv_steps:
+      - param_to_string: verb
+      - helper_argv_fn: push_target_args
+ops:
+  - name: copy
+    doc: "`rclone copy`"
+    program_field: program
+    options_type: RcloneTransferOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: transfer
+      call_args: "\"copy\", options"
+  - name: sync
+    doc: "`rclone sync`"
+    program_field: program
+    options_type: RcloneTransferOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: transfer
+      call_args: "\"sync\", options"
+  - name: ls
+    doc: "`rclone ls`"
+    program_field: program
+    options_type: RcloneTargetOptions
+    options_by_ref: true
+    skip_options_struct: true
+    delegate_builder:
+      fn_name: target
+      call_args: "\"ls\", options"
+  - name: size
+    doc: "`rclone size`"
+    program_field: program
+    options_type: RcloneTargetOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: target
+      call_args: "\"size\", options"
+  - name: check
+    doc: "`rclone check`"
+    program_field: program
+    options_type: RcloneTransferOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: transfer
+      call_args: "\"check\", options"

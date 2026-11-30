@@ -264,6 +264,9 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#extend_args}}
         argv.extend(options.{{{ . }}}.iter().cloned());
 {{/extend_args}}
+{{#helper_argv_fn}}
+        helpers::{{{ . }}}(&mut argv, options)?;
+{{/helper_argv_fn}}
 {{/argv_steps}}
 
         Ok(build_bounded_request(
@@ -394,6 +397,9 @@ impl<P> {{{type_prefix}}}Client<P> {
             return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
         }
 {{/non_zero_field}}
+{{#helper_validate_fn}}
+        helpers::{{{ . }}}(options)?;
+{{/helper_validate_fn}}
 {{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -442,6 +448,9 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#extend_args}}
         argv.extend(options.{{{ . }}}.iter().cloned());
 {{/extend_args}}
+{{#helper_argv_fn}}
+        helpers::{{{ . }}}(&mut argv, options)?;
+{{/helper_argv_fn}}
 {{#param_enum_str}}
         argv.push({{{field}}}.{{{method}}}().to_string());
 {{/param_enum_str}}

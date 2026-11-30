@@ -288,6 +288,9 @@ fields:
                   extend_args:
                     schema: text
                     required: false
+                  helper_argv_fn:
+                    schema: text
+                    required: false
                   field:
                     schema: text
                     required: false
@@ -502,6 +505,9 @@ fields:
                   non_zero_field:
                     schema: bool
                     required: false
+                  helper_validate_fn:
+                    schema: text
+                    required: false
                   field:
                     schema: text
                     required: false
@@ -555,6 +561,9 @@ fields:
                     schema: text
                     required: false
                   extend_args:
+                    schema: text
+                    required: false
+                  helper_argv_fn:
                     schema: text
                     required: false
                   kv_assignments:

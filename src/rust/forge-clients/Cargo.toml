@@ -17,7 +17,7 @@ nodejs = ["process", "dep:forge-macros"]
 pg = ["process"]
 systemd = ["process", "dep:forge-macros"]
 ssh = ["process"]
-rclone = ["process"]
+rclone = ["process", "dep:forge-macros"]
 trunk = ["process", "dep:forge-macros"]
 python = ["process", "dep:forge-macros"]
 rustc = ["process", "dep:forge-macros"]
@@ -149,3 +149,8 @@ required-features = ["ip", "test-doubles"]
 name = "systemd_unit"
 path = "tests/systemd_unit.rs"
 required-features = ["systemd", "test-doubles"]
+
+[[test]]
+name = "rclone_unit"
+path = "tests/rclone_unit.rs"
+required-features = ["rclone", "test-doubles"]
