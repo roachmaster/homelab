@@ -11,8 +11,18 @@ use crate::process::TeardownPolicy;
 #[cfg(feature = "process")]
 use crate::process::{self, ProcessSpyRecorder};
 
+#[cfg(feature = "cargo")]
+use crate::cargo::CargoPolicy;
 #[cfg(feature = "git")]
 use crate::git::GitPolicy;
+#[cfg(feature = "make")]
+use crate::make::MakePolicy;
+#[cfg(feature = "nodejs")]
+use crate::nodejs::NodeJsPolicy;
+#[cfg(feature = "python")]
+use crate::python::PythonPolicy;
+#[cfg(feature = "trunk")]
+use crate::trunk::TrunkPolicy;
 
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 use crate::disk::MemoryDiskClient;
@@ -164,6 +174,306 @@ impl Default for GitConfig {
     }
 }
 
+/// Boot-time configuration for the `cargo` client.
+#[cfg(feature = "cargo")]
+#[derive(Clone, Debug)]
+pub struct CargoConfig {
+    pub core: ProcessCoreMode,
+    pub policy: CargoPolicy,
+}
+
+#[cfg(feature = "cargo")]
+impl CargoConfig {
+    pub fn production(process_config: process::Config, policy: CargoPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), CargoPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: CargoPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: CargoPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: CargoPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "cargo")]
+impl Default for CargoConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+/// Boot-time configuration for the `make` client.
+#[cfg(feature = "make")]
+#[derive(Clone, Debug)]
+pub struct MakeConfig {
+    pub core: ProcessCoreMode,
+    pub policy: MakePolicy,
+}
+
+#[cfg(feature = "make")]
+impl MakeConfig {
+    pub fn production(process_config: process::Config, policy: MakePolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), MakePolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: MakePolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: MakePolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: MakePolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "make")]
+impl Default for MakeConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+/// Boot-time configuration for the `nodejs` client.
+#[cfg(feature = "nodejs")]
+#[derive(Clone, Debug)]
+pub struct NodeJsConfig {
+    pub core: ProcessCoreMode,
+    pub policy: NodeJsPolicy,
+}
+
+#[cfg(feature = "nodejs")]
+impl NodeJsConfig {
+    pub fn production(process_config: process::Config, policy: NodeJsPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), NodeJsPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: NodeJsPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: NodeJsPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: NodeJsPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "nodejs")]
+impl Default for NodeJsConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+/// Boot-time configuration for the `trunk` client.
+#[cfg(feature = "trunk")]
+#[derive(Clone, Debug)]
+pub struct TrunkConfig {
+    pub core: ProcessCoreMode,
+    pub policy: TrunkPolicy,
+}
+
+#[cfg(feature = "trunk")]
+impl TrunkConfig {
+    pub fn production(process_config: process::Config, policy: TrunkPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), TrunkPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: TrunkPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: TrunkPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: TrunkPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "trunk")]
+impl Default for TrunkConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+/// Boot-time configuration for the `python` client.
+#[cfg(feature = "python")]
+#[derive(Clone, Debug)]
+pub struct PythonConfig {
+    pub core: ProcessCoreMode,
+    pub policy: PythonPolicy,
+}
+
+#[cfg(feature = "python")]
+impl PythonConfig {
+    pub fn production(process_config: process::Config, policy: PythonPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), PythonPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: PythonPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: PythonPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: PythonPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "python")]
+impl Default for PythonConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
 /// Core selection for the `disk` client.
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 pub type DiskCoreMode = CoreMode<DiskConfig, MemoryDiskClient, DiskSpyRecorder>;
@@ -192,6 +502,16 @@ pub struct FacadeConfig {
     pub process: Option<ProcessCoreMode>,
     #[cfg(feature = "git")]
     pub git: Option<GitConfig>,
+    #[cfg(feature = "cargo")]
+    pub cargo: Option<CargoConfig>,
+    #[cfg(feature = "make")]
+    pub make: Option<MakeConfig>,
+    #[cfg(feature = "nodejs")]
+    pub nodejs: Option<NodeJsConfig>,
+    #[cfg(feature = "trunk")]
+    pub trunk: Option<TrunkConfig>,
+    #[cfg(feature = "python")]
+    pub python: Option<PythonConfig>,
     #[cfg(feature = "disk")]
     pub disk: Option<DiskCoreMode>,
     #[cfg(feature = "node")]
@@ -215,6 +535,41 @@ impl FacadeConfig {
     #[cfg(feature = "git")]
     pub fn with_git(mut self, config: GitConfig) -> Self {
         self.git = Some(config);
+        self
+    }
+
+    /// Enable the `cargo` client with the given [`CargoConfig`].
+    #[cfg(feature = "cargo")]
+    pub fn with_cargo(mut self, config: CargoConfig) -> Self {
+        self.cargo = Some(config);
+        self
+    }
+
+    /// Enable the `make` client with the given [`MakeConfig`].
+    #[cfg(feature = "make")]
+    pub fn with_make(mut self, config: MakeConfig) -> Self {
+        self.make = Some(config);
+        self
+    }
+
+    /// Enable the `nodejs` client with the given [`NodeJsConfig`].
+    #[cfg(feature = "nodejs")]
+    pub fn with_nodejs(mut self, config: NodeJsConfig) -> Self {
+        self.nodejs = Some(config);
+        self
+    }
+
+    /// Enable the `trunk` client with the given [`TrunkConfig`].
+    #[cfg(feature = "trunk")]
+    pub fn with_trunk(mut self, config: TrunkConfig) -> Self {
+        self.trunk = Some(config);
+        self
+    }
+
+    /// Enable the `python` client with the given [`PythonConfig`].
+    #[cfg(feature = "python")]
+    pub fn with_python(mut self, config: PythonConfig) -> Self {
+        self.python = Some(config);
         self
     }
 
@@ -242,6 +597,31 @@ impl FacadeConfig {
         #[cfg(feature = "git")]
         if let Some(git) = &self.git {
             validate_git_config(git)?;
+        }
+
+        #[cfg(feature = "cargo")]
+        if let Some(cargo) = &self.cargo {
+            validate_tool_config("cargo", &cargo.core, |cfg| cargo.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "make")]
+        if let Some(make) = &self.make {
+            validate_tool_config("make", &make.core, |cfg| make.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "nodejs")]
+        if let Some(nodejs) = &self.nodejs {
+            validate_tool_config("nodejs", &nodejs.core, |cfg| nodejs.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "trunk")]
+        if let Some(trunk) = &self.trunk {
+            validate_tool_config("trunk", &trunk.core, |cfg| trunk.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "python")]
+        if let Some(python) = &self.python {
+            validate_tool_config("python", &python.core, |cfg| python.policy.validate(cfg))?;
         }
 
         #[cfg(feature = "disk")]
@@ -286,6 +666,34 @@ fn validate_process_mode(client_name: &str, mode: &ProcessCoreMode) -> Result<()
     extract_process_config(mode)
         .validate()
         .map_err(|err| FacadeError::Configuration(format!("{client_name} config invalid: {err}")))
+}
+
+#[cfg(any(
+    feature = "cargo",
+    feature = "make",
+    feature = "nodejs",
+    feature = "trunk",
+    feature = "python"
+))]
+fn validate_tool_config(
+    family: &str,
+    core: &ProcessCoreMode,
+    validate_policy: impl FnOnce(&process::Config) -> Result<(), String>,
+) -> Result<(), FacadeError> {
+    let prefix = if family == "cargo" {
+        "cargo.process"
+    } else if family == "make" {
+        "make.process"
+    } else if family == "nodejs" {
+        "nodejs.process"
+    } else if family == "trunk" {
+        "trunk.process"
+    } else {
+        "python.process"
+    };
+    validate_process_mode(prefix, core)?;
+    let proc_cfg = extract_process_config(core);
+    validate_policy(proc_cfg).map_err(FacadeError::Configuration)
 }
 
 #[cfg(feature = "git")]

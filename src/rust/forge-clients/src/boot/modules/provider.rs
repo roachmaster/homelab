@@ -10,7 +10,14 @@ use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
 
-#[cfg(feature = "git")]
+#[cfg(any(
+    feature = "git",
+    feature = "cargo",
+    feature = "make",
+    feature = "nodejs",
+    feature = "trunk",
+    feature = "python"
+))]
 use crate::process::SharedProcessIo;
 #[cfg(feature = "process")]
 use crate::process::{
@@ -22,6 +29,17 @@ use crate::process::{
 use crate::git::{GitClient, GitOps, GitRepo, GIT_BINDING};
 #[cfg(feature = "git")]
 use std::path::Path;
+
+#[cfg(feature = "cargo")]
+use crate::cargo::{CargoClient, CargoOps, CARGO_BINDING};
+#[cfg(feature = "make")]
+use crate::make::{MakeClient, MakeOps, MAKE_BINDING};
+#[cfg(feature = "nodejs")]
+use crate::nodejs::{NodeJsClient, NodeJsOps, NODEJS_BINDING};
+#[cfg(feature = "python")]
+use crate::python::{PythonClient, PythonOps, PYTHON_BINDING};
+#[cfg(feature = "trunk")]
+use crate::trunk::{TrunkClient, TrunkOps, TRUNK_BINDING};
 
 #[cfg(feature = "disk")]
 use crate::disk::{spy_disk, DiskClientFactory, DiskOps, DiskService, DISK_BINDING};
@@ -42,6 +60,16 @@ pub struct Clients {
     process: Option<Arc<dyn ProcessOps>>,
     #[cfg(feature = "git")]
     git: Option<Arc<dyn GitOps>>,
+    #[cfg(feature = "cargo")]
+    cargo: Option<Arc<dyn CargoOps>>,
+    #[cfg(feature = "make")]
+    make: Option<Arc<dyn MakeOps>>,
+    #[cfg(feature = "nodejs")]
+    nodejs: Option<Arc<dyn NodeJsOps>>,
+    #[cfg(feature = "trunk")]
+    trunk: Option<Arc<dyn TrunkOps>>,
+    #[cfg(feature = "python")]
+    python: Option<Arc<dyn PythonOps>>,
     #[cfg(feature = "disk")]
     disk: Option<Arc<dyn DiskOps>>,
     #[cfg(feature = "node")]
@@ -55,6 +83,16 @@ impl fmt::Debug for Clients {
         s.field("process", &self.process.is_some());
         #[cfg(feature = "git")]
         s.field("git", &self.git.is_some());
+        #[cfg(feature = "cargo")]
+        s.field("cargo", &self.cargo.is_some());
+        #[cfg(feature = "make")]
+        s.field("make", &self.make.is_some());
+        #[cfg(feature = "nodejs")]
+        s.field("nodejs", &self.nodejs.is_some());
+        #[cfg(feature = "trunk")]
+        s.field("trunk", &self.trunk.is_some());
+        #[cfg(feature = "python")]
+        s.field("python", &self.python.is_some());
         #[cfg(feature = "disk")]
         s.field("disk", &self.disk.is_some());
         #[cfg(feature = "node")]
@@ -79,6 +117,51 @@ impl Clients {
         self.git.as_deref().ok_or(FacadeError::DisabledClient {
             client: "git",
             binding: GIT_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `cargo` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "cargo")]
+    pub fn cargo(&self) -> Result<&dyn CargoOps, FacadeError> {
+        self.cargo.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "cargo",
+            binding: CARGO_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `make` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "make")]
+    pub fn make(&self) -> Result<&dyn MakeOps, FacadeError> {
+        self.make.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "make",
+            binding: MAKE_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `nodejs` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "nodejs")]
+    pub fn nodejs(&self) -> Result<&dyn NodeJsOps, FacadeError> {
+        self.nodejs.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "nodejs",
+            binding: NODEJS_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `trunk` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "trunk")]
+    pub fn trunk(&self) -> Result<&dyn TrunkOps, FacadeError> {
+        self.trunk.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "trunk",
+            binding: TRUNK_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `python` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "python")]
+    pub fn python(&self) -> Result<&dyn PythonOps, FacadeError> {
+        self.python.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "python",
+            binding: PYTHON_BINDING,
         })
     }
 
@@ -129,6 +212,11 @@ impl Factory<FacadeProvider> for FacadeFactory {
             not(any(
                 feature = "process",
                 feature = "git",
+                feature = "cargo",
+                feature = "make",
+                feature = "nodejs",
+                feature = "trunk",
+                feature = "python",
                 feature = "disk",
                 feature = "node"
             )),
@@ -149,6 +237,51 @@ impl Factory<FacadeProvider> for FacadeFactory {
             clients.git = Some(Arc::new(git));
         }
 
+        #[cfg(feature = "cargo")]
+        if let Some(cfg) = &self.config.cargo {
+            let io = build_process_io(&cfg.core);
+            clients.cargo = Some(Arc::new(CargoClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "make")]
+        if let Some(cfg) = &self.config.make {
+            let io = build_process_io(&cfg.core);
+            clients.make = Some(Arc::new(MakeClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "nodejs")]
+        if let Some(cfg) = &self.config.nodejs {
+            let io = build_process_io(&cfg.core);
+            clients.nodejs = Some(Arc::new(NodeJsClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "trunk")]
+        if let Some(cfg) = &self.config.trunk {
+            let io = build_process_io(&cfg.core);
+            clients.trunk = Some(Arc::new(TrunkClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "python")]
+        if let Some(cfg) = &self.config.python {
+            let io = build_process_io(&cfg.core);
+            clients.python = Some(Arc::new(PythonClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
         #[cfg(feature = "disk")]
         if let Some(mode) = &self.config.disk {
             let io = build_disk_io(mode)?;
@@ -166,9 +299,6 @@ impl Factory<FacadeProvider> for FacadeFactory {
 }
 
 /// Shareable singleton provider injected into services that declare client binding requirements.
-///
-/// Wraps `Singleton<Arc<Clients>>` and implements `InstanceProvider<Arc<Clients>>` plus
-/// direct accessors (`process()`, `process_call()`, `git()`, `git_repo()`, `disk()`, `node()`).
 pub struct FacadeProvider {
     inner: Singleton<Arc<Clients>>,
 }
@@ -230,6 +360,36 @@ impl FacadeProvider {
         Ok(self.git()?.repo(repo))
     }
 
+    /// Acquire the enabled `cargo` facade.
+    #[cfg(feature = "cargo")]
+    pub fn cargo(&self) -> Result<&dyn CargoOps, FacadeError> {
+        self.clients().cargo()
+    }
+
+    /// Acquire the enabled `make` facade.
+    #[cfg(feature = "make")]
+    pub fn make(&self) -> Result<&dyn MakeOps, FacadeError> {
+        self.clients().make()
+    }
+
+    /// Acquire the enabled `nodejs` facade.
+    #[cfg(feature = "nodejs")]
+    pub fn nodejs(&self) -> Result<&dyn NodeJsOps, FacadeError> {
+        self.clients().nodejs()
+    }
+
+    /// Acquire the enabled `trunk` facade.
+    #[cfg(feature = "trunk")]
+    pub fn trunk(&self) -> Result<&dyn TrunkOps, FacadeError> {
+        self.clients().trunk()
+    }
+
+    /// Acquire the enabled `python` facade.
+    #[cfg(feature = "python")]
+    pub fn python(&self) -> Result<&dyn PythonOps, FacadeError> {
+        self.clients().python()
+    }
+
     /// Acquire the enabled `disk` facade.
     #[cfg(feature = "disk")]
     pub fn disk(&self) -> Result<&dyn DiskOps, FacadeError> {
@@ -261,10 +421,6 @@ impl InstanceProvider<Arc<Clients>> for FacadeProvider {
 
 /// Effect-free registrar validating `config` and dynamically publishing
 /// [`FACADE_BINDING`] plus ONLY the bindings enabled in `config`.
-///
-/// If a client is `None` in `config`, its binding is omitted from `provides` so
-/// any service declaring it in `requires` fails deterministically at
-/// `Registry::freeze()` with `ValidationError::MissingRequirement`.
 pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, FacadeError> {
     config.validate()?;
 
@@ -272,6 +428,11 @@ pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, Fa
         not(any(
             feature = "process",
             feature = "git",
+            feature = "cargo",
+            feature = "make",
+            feature = "nodejs",
+            feature = "trunk",
+            feature = "python",
             feature = "disk",
             feature = "node"
         )),
@@ -285,6 +446,26 @@ pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, Fa
     #[cfg(feature = "git")]
     if config.git.is_some() {
         provides.push(GIT_BINDING);
+    }
+    #[cfg(feature = "cargo")]
+    if config.cargo.is_some() {
+        provides.push(CARGO_BINDING);
+    }
+    #[cfg(feature = "make")]
+    if config.make.is_some() {
+        provides.push(MAKE_BINDING);
+    }
+    #[cfg(feature = "nodejs")]
+    if config.nodejs.is_some() {
+        provides.push(NODEJS_BINDING);
+    }
+    #[cfg(feature = "trunk")]
+    if config.trunk.is_some() {
+        provides.push(TRUNK_BINDING);
+    }
+    #[cfg(feature = "python")]
+    if config.python.is_some() {
+        provides.push(PYTHON_BINDING);
     }
     #[cfg(feature = "disk")]
     if config.disk.is_some() {

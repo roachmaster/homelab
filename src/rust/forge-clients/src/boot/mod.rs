@@ -2,23 +2,43 @@
 
 mod modules;
 
+#[cfg(feature = "cargo")]
+pub use crate::cargo::CARGO_BINDING;
 #[cfg(feature = "disk")]
 pub use crate::disk::DISK_BINDING;
 #[cfg(feature = "git")]
 pub use crate::git::GIT_BINDING;
+#[cfg(feature = "make")]
+pub use crate::make::MAKE_BINDING;
 #[cfg(feature = "node")]
 pub use crate::node::NODE_BINDING;
+#[cfg(feature = "nodejs")]
+pub use crate::nodejs::NODEJS_BINDING;
 #[cfg(feature = "process")]
 pub use crate::process::PROCESS_BINDING;
+#[cfg(feature = "python")]
+pub use crate::python::PYTHON_BINDING;
+#[cfg(feature = "trunk")]
+pub use crate::trunk::TRUNK_BINDING;
 
+#[cfg(feature = "cargo")]
+pub use modules::config::CargoConfig;
 #[cfg(feature = "disk")]
 pub use modules::config::DiskCoreMode;
 #[cfg(feature = "git")]
 pub use modules::config::GitConfig;
+#[cfg(feature = "make")]
+pub use modules::config::MakeConfig;
 #[cfg(feature = "node")]
 pub use modules::config::NodeCoreMode;
+#[cfg(feature = "nodejs")]
+pub use modules::config::NodeJsConfig;
 #[cfg(feature = "process")]
 pub use modules::config::ProcessCoreMode;
+#[cfg(feature = "python")]
+pub use modules::config::PythonConfig;
+#[cfg(feature = "trunk")]
+pub use modules::config::TrunkConfig;
 pub use modules::config::{CoreMode, FacadeConfig, FacadeError, SpyInner};
 pub use modules::provider::{
     register, Clients, FacadeFactory, FacadeProvider, FACADE_BINDING, GROUP_ID,
