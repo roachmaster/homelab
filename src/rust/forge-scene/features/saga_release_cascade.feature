@@ -9,20 +9,25 @@
 # by design, and the standing rule it produced is: never
 # release() to skip a claimed task; let the lease lapse instead.
 #
-# Executable owning-layer regression pin (Saga Track B):
-# - I-2 SQL release() (< 3 queued, >= 3 failed) + both 11-sibling coordinator cascades
-#   (`ExternalWorkflowStore::run_once` `cancel_children` and native `WorkflowStore::claim` /
-#   `recover_tx` `escalate_workflow_tasks` over one DisposablePostgresCluster):
-#   src/rust/forge-postgres/src/runner_incident_pins_pg_tests.rs
-#   (`i2_external_release_and_both_coordinator_11_sibling_cascades`)
+# Executable owning-layer pinpoint regression pins (Track B + pinpoint-scenarios):
+# - I-2(a) External gen-3 failed task cascades across 11 queued siblings:
+#   src/rust/forge-scene/tests/pinpoint_incidents.rs
+#   (`i2a_external_gen3_failed_task_cascades_across_11_queued_siblings`)
+# - I-2(b) External gen-1 release re-queues without cascading 11 siblings:
+#   src/rust/forge-scene/tests/pinpoint_incidents.rs
+#   (`i2b_external_gen1_released_task_does_not_cascade_siblings`)
+# - I-2(c) Native WorkflowStore::recover_tx failed task cascades across 11 queued siblings:
+#   src/rust/forge-scene/tests/pinpoint_incidents.rs
+#   (`i2c_native_recover_tx_failed_task_cascades_across_11_queued_siblings`)
 #
 # Observed production nuance vs "same transition" shorthand:
 # - `forge_external_agent_api.release(p_id, p_gen, p_token)` checks `generation >= 3`:
-#   generation 1 re-queues (`resumed`); generation 3 marks the claimed task/assignment
-#   `failed` (`actor = {kind: "agent", id: profile}`) while leaving all 11 siblings queued.
-#   The subsequent coordinator tick (`cancel_children` / `escalate_workflow_tasks`)
-#   transitions the workflow to `escalated` (`enabled = false`) and cancels all 11 open
-#   siblings (`cancelled_at IS NOT NULL`, `cause = 'workflow_cancelled'`, `actor.kind = 'coordinator'`).
+#   generation 1 re-queues to `queued` (`resumed`); generation 3 marks the claimed task and
+#   assignment `failed` (`actor = {kind: "agent", id: profile}`) while leaving siblings queued.
+#   The subsequent coordinator step (`ExternalWorkflowStore::run_once` -> `cancel_children`,
+#   or native `WorkflowStore::recover_tx` -> `escalate_workflow_tasks`) transitions the workflow
+#   to `escalated` (`enabled = false`) and cancels all 11 open siblings (`cancelled_at` set,
+#   `cause = 'workflow_cancelled'`, `actor.kind = 'coordinator'`).
 
 Feature: Failing one claimed task cancels the workflow's open tasks in the same transition
   The cascade is pinned as asserted behavior at the layer

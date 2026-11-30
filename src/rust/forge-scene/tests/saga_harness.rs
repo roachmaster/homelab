@@ -1526,13 +1526,22 @@ impl WorkflowTx for SagaTx {
     }
     fn escalate_workflow_tasks(&mut self, workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
         let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let now = db.now_iso();
         let mut before = Vec::new();
         for t in db.tasks.values_mut() {
             if t["workflow_id"] == json!(workflow_id.to_string())
                 && matches!(t["status"].as_str(), Some("queued") | Some("running"))
             {
                 before.push(t.clone());
-                t["status"] = json!("failed");
+                let current_rev = t["revision"].as_i64().unwrap_or(1);
+                if t["status"].as_str() == Some("queued") {
+                    t["status"] = json!("cancelled");
+                    t["cancelled_at"] = json!(now);
+                } else {
+                    t["status"] = json!("cancel_requested");
+                    t["cancelled_at"] = Value::Null;
+                }
+                t["revision"] = json!(current_rev + 1);
             }
         }
         Ok(before)
@@ -2615,8 +2624,21 @@ impl RetryEvents for ExternalSagaTx {
     ) -> Result<Value, WorkError> {
         unimplemented!("saga harness: ExternalTx RetryEvents::resolve_verified not yet live")
     }
-    fn resolve_open_scope(&mut self, _scope: &RetryScope) -> Result<i64, WorkError> {
-        unimplemented!("saga harness: ExternalTx RetryEvents::resolve_open_scope not yet live")
+    fn resolve_open_scope(&mut self, scope: &RetryScope) -> Result<i64, WorkError> {
+        let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let mut count = 0_i64;
+        for row in db.retry_events.values_mut() {
+            if text(row, "owner_id") == scope.owner_id
+                && text(row, "project_alias") == scope.project_alias
+                && text(row, "scope_kind") == scope.scope_kind
+                && text(row, "scope_id") == scope.scope_id.to_string()
+                && matches!(text(row, "status"), "open" | "reserved")
+            {
+                row["status"] = json!("resolved");
+                count += 1;
+            }
+        }
+        Ok(count)
     }
     fn adopt_legacy(
         &mut self,
@@ -3036,6 +3058,20 @@ impl ExternalTx for ExternalSagaTx {
             .iter()
             .filter(|l| l["workflow_id"] == json!(workflow_id.to_string()))
             .filter_map(|l| db.tasks.get(l["task_id"].as_str().unwrap_or("")).cloned())
+            .filter(|t| {
+                matches!(
+                    t["status"].as_str(),
+                    Some(
+                        "queued"
+                            | "running"
+                            | "awaiting_review"
+                            | "needs_reconcile"
+                            | "blocked_auth"
+                            | "blocked_permission"
+                            | "quota_blocked"
+                    )
+                )
+            })
             .collect())
     }
     fn task_attempt_active(&mut self, task_id: Uuid) -> Result<bool, WorkError> {

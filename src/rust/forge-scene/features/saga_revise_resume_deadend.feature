@@ -12,27 +12,30 @@
 # submit a fresh workflow task; never rely on the in-workflow
 # revision round for externally authored plans.
 #
-# Executable owning-layer regression pins (Saga Track B):
+# Executable owning-layer pinpoint regression pins (Track B + pinpoint-scenarios):
 # - I-1(a) workspace digest mismatch -> needs_reconcile:
 #   src/rust/forge-work-worker/src/workspace_provider.rs
 #   (`tests::i1a_acquire_with_stale_resume_workspace_digest_returns_needs_reconcile`)
 # - I-1(a) worker loop FlowError::Other -> supervisor.stop + record_stop("scope_stopped"):
 #   src/rust/forge-work-worker/src/worker.rs
 #   (`tests::i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publishing`)
-# - I-1(a) SQL record_stop("scope_stopped") -> needs_reconcile + coordinator escalation preserving prior plan artifact:
-#   src/rust/forge-postgres/src/runner_incident_pins_pg_tests.rs
-#   (`i1a_record_stop_and_coordinator_escalation_preserves_plan_artifact`)
-# - I-1(b) cancelled-task resume surface (current behavior pinned as-is):
-#   src/rust/forge-postgres/src/runner_incident_pins_pg_tests.rs
-#   (`i1b_cancelled_task_resume_surface_pins_all_three_branches`)
+# - I-1(a) coordinator escalation on needs_reconcile preserving prior plan artifact:
+#   src/rust/forge-scene/tests/pinpoint_incidents.rs
+#   (`i1a_coordinator_escalation_on_needs_reconcile_preserves_plan_artifact`)
+# - I-1(b) cancelled-task resume surface over MemoryResumePort (Option A pinned as-is):
+#   src/rust/forge-postgres/src/work_admission_resume.rs
+#   (`tests::i1b_cancelled_workflow_task_resume_rejected_not_reviewable`,
+#    `tests::i1b_cancelled_standalone_task_without_attempt_rejected_reconcile_required`,
+#    `tests::i1b_cancelled_standalone_task_with_stopped_attempt_and_receipt_resumes_to_queued`)
 #
 # Observed production divergences from the historical scenario prose:
 # - I-1(a): `CodingWorker::process` routes workspace `needs_reconcile` through
-#   `FlowError::Other` -> `store.record_stop(..., "scope_stopped")` (not `publish_attempt`),
-#   which `forge_coding_worker_api.record_stop` records as `status = 'needs_reconcile'`
-#   (`reason = 'stopped_without_publication'`, `cause = 'scope_stopped'`,
-#   `actor.kind = 'worker'`) before `WorkflowStore` escalates with `"Agent stopped: needs_reconcile"`.
-# - I-1(b): `work_admission_resume.rs` leaves `"cancelled"` outside `NON_RESUMABLE`
+#   `FlowError::Other` (`worker.rs:1018-1038`) -> `store.record_stop(..., "scope_stopped")`
+#   (not `publish_attempt`), which `forge_coding_worker_api.record_stop` records as
+#   `status = 'needs_reconcile'` (`reason = 'stopped_without_publication'`,
+#   `cause = 'scope_stopped'`, `actor.kind = 'worker'`) before `WorkflowStore::recover_tx`
+#   escalates with `"Agent stopped: needs_reconcile"` while preserving the prior plan artifact.
+# - I-1(b) (Option A): `work_admission_resume.rs` leaves `"cancelled"` outside `NON_RESUMABLE`
 #   and clears `cancelled_at = NULL`, so workflow-bound cancelled tasks reject with 409
 #   `not_reviewable`, non-workflow cancelled tasks without an attempt reject with 409
 #   `reconcile_required`, and non-workflow cancelled tasks with a stopped attempt plus

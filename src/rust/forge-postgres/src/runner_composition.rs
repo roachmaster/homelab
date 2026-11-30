@@ -1635,7 +1635,3 @@ mod runner_workflow_transition_pg_tests;
 #[cfg(all(test, feature = "test-support"))]
 #[path = "runner_author_options_pg_tests.rs"]
 mod runner_author_options_pg_tests;
-
-#[cfg(all(test, feature = "test-support"))]
-#[path = "runner_incident_pins_pg_tests.rs"]
-mod runner_incident_pins_pg_tests;
