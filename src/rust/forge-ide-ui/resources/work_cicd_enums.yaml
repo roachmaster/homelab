@@ -1,0 +1,90 @@
+enums:
+  - name: AgentBranchSyncStatus
+    has_default: true
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: SyncedWithMain
+        label: Synced with main
+      - name: BehindMain
+        label: Behind main
+      - name: Rebasing
+        label: Rebasing onto main
+      - name: Conflict
+        label: Rebase conflict
+      - name: Unknown
+        default: true
+        label: Sync unknown
+  - name: AgentBranchCacheStatus
+    has_default: true
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: HitBranch
+        label: Branch cache hit
+      - name: HitMain
+        label: Main cache seed
+      - name: Miss
+        label: Cache miss
+      - name: Disabled
+        label: Cache disabled
+      - name: Unknown
+        default: true
+        label: Cache unknown
+  - name: AgentBranchReservationStatus
+    has_default: true
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Idle
+        default: true
+      - name: Active
+  - name: AgentBranchScopeKind
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: NativeWorkflow
+      - name: StandaloneTask
+      - name: ExternalWorkflow
+  - name: AgentBranchBlocker
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: OpenPrAwaitingClosure
+  - name: WorkCicdScope
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Branch
+        label: Branch CI
+      - name: Main
+        label: Main CI
+  - name: WorkCicdStageView
+    has_default: true
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Errors
+        default: true
+        label: Errors
+      - name: Tests
+        label: Tests
+      - name: Console
+        label: Console
