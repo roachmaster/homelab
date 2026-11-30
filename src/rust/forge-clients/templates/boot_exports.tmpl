@@ -1,0 +1,6 @@
+{{#clients}}
+#[cfg(feature = {{{feature.rust_str()}}})]
+pub use crate::{{feature.rust_ident()}}::{{binding.rust_ident()}};
+#[cfg(feature = {{{feature.rust_str()}}})]
+pub use modules::config::{{config_type.rust_ident()}};
+{{/clients}}

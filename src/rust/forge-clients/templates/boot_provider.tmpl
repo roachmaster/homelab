@@ -1,0 +1,125 @@
+#[cfg(any(
+{{#clients}}
+{{#is_wrapper}}
+    feature = {{{feature.rust_str()}}},
+{{/is_wrapper}}
+{{/clients}}
+))]
+use crate::process::SharedProcessIo;
+
+{{#clients}}
+{{#is_wrapper}}
+#[cfg(feature = {{{feature.rust_str()}}})]
+use crate::{{feature.rust_ident()}}::{ {{pascal.rust_ident()}}Client, {{ops.rust_ident()}}, {{binding.rust_ident()}} };
+{{/is_wrapper}}
+{{/clients}}
+
+/// Boot-assembled collection of enabled `forge-clients` trait facades.
+#[derive(Default)]
+pub struct Clients {
+{{#clients}}
+    #[cfg(feature = {{{feature.rust_str()}}})]
+    pub(super) {{feature.rust_ident()}}: Option<Arc<dyn {{ops.rust_ident()}}>>,
+{{/clients}}
+}
+
+impl fmt::Debug for Clients {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Clients");
+{{#clients}}
+        #[cfg(feature = {{{feature.rust_str()}}})]
+        s.field({{{feature.rust_str()}}}, &self.{{feature.rust_ident()}}.is_some());
+{{/clients}}
+        s.finish()
+    }
+}
+
+impl Clients {
+{{#clients}}
+    /// Borrow the enabled `{{feature.rust_ident()}}` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = {{{feature.rust_str()}}})]
+    pub fn {{feature.rust_ident()}}(&self) -> Result<&dyn {{ops.rust_ident()}}, FacadeError> {
+        self.{{feature.rust_ident()}}.as_deref().ok_or(FacadeError::DisabledClient {
+            client: {{{feature.rust_str()}}},
+            binding: {{binding.rust_ident()}},
+        })
+    }
+
+{{/clients}}
+}
+
+impl Factory<FacadeProvider> for FacadeFactory {
+    type Error = FacadeError;
+
+    fn create(&self) -> Result<FacadeProvider, Self::Error> {
+        self.config.validate()?;
+
+        #[cfg_attr(
+            not(any(
+{{#clients}}
+                feature = {{{feature.rust_str()}}},
+{{/clients}}
+            )),
+            allow(unused_mut)
+        )]
+        let mut clients = Clients::default();
+
+{{#clients}}
+{{#is_service}}
+        #[cfg(feature = {{{feature.rust_str()}}})]
+        if let Some(mode) = &self.config.{{feature.rust_ident()}} {
+            let io = {{io_builder.rust_ident()}}(mode){{#io_fallible}}?{{/io_fallible}};
+            clients.{{feature.rust_ident()}} = Some(Arc::new({{service_type.rust_ident()}}::new(io)));
+        }
+
+{{/is_service}}
+{{#is_wrapper}}
+        #[cfg(feature = {{{feature.rust_str()}}})]
+        if let Some(cfg) = &self.config.{{feature.rust_ident()}} {
+            let io = build_process_io(&cfg.core);
+            clients.{{feature.rust_ident()}} = Some(Arc::new({{pascal.rust_ident()}}Client::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+{{/is_wrapper}}
+{{/clients}}
+        Ok(FacadeProvider::new(Arc::new(clients)))
+    }
+}
+
+impl FacadeProvider {
+{{#clients}}
+    #[cfg(feature = {{{feature.rust_str()}}})]
+    pub fn {{feature.rust_ident()}}(&self) -> Result<&dyn {{ops.rust_ident()}}, FacadeError> {
+        self.clients().{{feature.rust_ident()}}()
+    }
+
+{{/clients}}
+}
+
+/// Effect-free registrar validating `config` and dynamically publishing
+/// [`FACADE_BINDING`] plus ONLY the bindings enabled in `config`.
+pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, FacadeError> {
+    config.validate()?;
+
+    #[cfg_attr(
+        not(any(
+{{#clients}}
+            feature = {{{feature.rust_str()}}},
+{{/clients}}
+        )),
+        allow(unused_mut)
+    )]
+    let mut provides = vec![FACADE_BINDING];
+{{#clients}}
+    #[cfg(feature = {{{feature.rust_str()}}})]
+    if config.{{feature.rust_ident()}}.is_some() {
+        provides.push({{binding.rust_ident()}});
+    }
+{{/clients}}
+
+    PreparedGroup::new(GROUP_ID, &provides, &[], FacadeFactory::new(config))
+        .map_err(FacadeError::Registration)
+}

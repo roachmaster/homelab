@@ -1,0 +1,47 @@
+type: object
+allow_unknown: false
+fields:
+  clients:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          feature:
+            schema: text
+            required: true
+          pascal:
+            schema: text
+            required: true
+          binding:
+            schema: text
+            required: true
+          ops:
+            schema: text
+            required: true
+          config_type:
+            schema: text
+            required: true
+          is_service:
+            schema: bool
+            required: true
+          is_wrapper:
+            schema: bool
+            required: true
+          is_tool:
+            schema: bool
+            required: true
+          service_type:
+            schema: text
+            required: false
+          io_builder:
+            schema: text
+            required: false
+          io_fallible:
+            schema: bool
+            required: false
+          validate_expr:
+            schema: text
+            required: false
+    required: true
