@@ -1,0 +1,9 @@
+#[derive({{{derives.join(", ")}}})]
+pub enum {{enum_name.rust_ident()}} {
+{{#variants}}
+{{#feature}}
+    #[cfg(feature = {{{.rust_str()}}})]
+{{/feature}}
+    {{name.rust_ident()}},
+{{/variants}}
+}

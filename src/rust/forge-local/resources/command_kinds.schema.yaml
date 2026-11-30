@@ -1,0 +1,25 @@
+type: object
+allow_unknown: false
+fields:
+  enum_name:
+    schema: text
+    required: true
+  derives:
+    schema:
+      type: list
+      item: text
+    required: true
+  variants:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          feature:
+            schema: text
+            required: false
+    required: true

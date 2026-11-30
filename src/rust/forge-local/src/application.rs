@@ -34,50 +34,11 @@ impl Default for LocalConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandKind {
-    Commands,
-    NodeInfo,
-    NodeStatus,
-    #[cfg(feature = "jenkins")]
-    JenkinsStatus,
-    #[cfg(feature = "jenkins")]
-    JenkinsJobs,
-    #[cfg(feature = "jenkins")]
-    JenkinsQueueList,
-    #[cfg(feature = "jenkins")]
-    JenkinsRecentBuilds,
-    #[cfg(feature = "jenkins")]
-    JenkinsBuildPage,
-    #[cfg(feature = "jenkins")]
-    JenkinsStopBuild,
-    #[cfg(feature = "jenkins")]
-    JenkinsBuild,
-    #[cfg(feature = "jenkins")]
-    JenkinsQueue,
-    #[cfg(feature = "jenkins")]
-    JenkinsBuildStatus,
-    #[cfg(feature = "jenkins")]
-    JenkinsCancel,
-    #[cfg(feature = "jobs")]
-    JobSubmit,
-    #[cfg(feature = "jobs")]
-    JobInspect,
-    #[cfg(feature = "jobs")]
-    JobList,
-    #[cfg(feature = "jobs")]
-    JobStep,
-    #[cfg(feature = "jobs")]
-    JobCancel,
-    #[cfg(feature = "disk")]
-    DiskPwd,
-    #[cfg(feature = "disk")]
-    DiskList,
-    #[cfg(feature = "disk")]
-    DiskCd,
-    #[cfg(feature = "disk")]
-    DiskPermissions,
-}
+forge_macros::render_template!(
+    "forge-local/resources/command_kinds.yaml",
+    "forge-local/templates/command_kinds.tmpl",
+    "forge-local/resources/command_kinds.schema.yaml",
+);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Commands,
