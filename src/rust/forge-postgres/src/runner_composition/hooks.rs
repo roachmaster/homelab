@@ -95,8 +95,8 @@ impl forge_work_publication::delivery_repair::RepairSnapshotsPort for RepairSnap
 }
 
 pub(super) struct RepairSubmit {
-    service: Arc<WorkApiService>,
-    pg: PgConfig,
+    pub(super) service: Arc<WorkApiService>,
+    pub(super) pg: PgConfig,
 }
 
 impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit {
@@ -198,7 +198,7 @@ pub(super) fn build_delivery_repair(
 // ---------------------------------------------------------------------
 
 pub(super) struct ExternalMaintenance {
-    factory: PgExternalTxFactory,
+    pub(super) factory: PgExternalTxFactory,
 }
 
 impl RunOnceHook for ExternalMaintenance {
@@ -213,7 +213,7 @@ impl RunOnceHook for ExternalMaintenance {
 }
 
 pub(super) struct ExternalPass {
-    store: Rc<ExternalWorkflowStore>,
+    pub(super) store: Rc<ExternalWorkflowStore>,
 }
 
 impl ExternalWorkflowHook for ExternalPass {
@@ -223,7 +223,7 @@ impl ExternalWorkflowHook for ExternalPass {
 }
 
 pub(super) struct RepairPass {
-    consumer: Mutex<forge_work_publication::delivery_repair::DeliveryRepairConsumer>,
+    pub(super) consumer: Mutex<forge_work_publication::delivery_repair::DeliveryRepairConsumer>,
 }
 
 impl ExternalWorkflowHook for RepairPass {
@@ -240,9 +240,9 @@ impl ExternalWorkflowHook for RepairPass {
 /// API service exists (the delivery-repair submit port calls
 /// back into it).
 pub struct WorkflowThreadStart {
-    config: WorkApiConfig,
-    pg: PgConfig,
-    receiver: std::sync::mpsc::Receiver<ControlRequest>,
+    pub(super) config: WorkApiConfig,
+    pub(super) pg: PgConfig,
+    pub(super) receiver: std::sync::mpsc::Receiver<ControlRequest>,
 }
 
 impl WorkflowThreadStart {
