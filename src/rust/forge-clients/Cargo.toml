@@ -12,7 +12,7 @@ unix-signals = ["dep:nix"]
 process = ["unix-signals"]
 git = ["process"]
 cargo = ["process"]
-make = ["process"]
+make = ["process", "dep:forge-macros"]
 nodejs = ["process"]
 pg = ["process"]
 systemd = ["process"]
@@ -99,3 +99,8 @@ required-features = ["gpg", "test-doubles"]
 name = "trunk_unit"
 path = "tests/trunk_unit.rs"
 required-features = ["trunk", "test-doubles"]
+
+[[test]]
+name = "make_unit"
+path = "tests/make_unit.rs"
+required-features = ["make", "test-doubles"]

@@ -1,0 +1,72 @@
+family: make
+type_prefix: Make
+doc: "Makefile execution"
+programs:
+  - field: program
+    const_name: DEFAULT_MAKE_PROGRAM
+    default: make
+structs:
+  - name: MakeVar
+    doc: "Typed `NAME=VALUE` variable override."
+    fields:
+      - name: name
+        rust_type: String
+      - name: value
+        rust_type: String
+    constructors:
+      - fn_name: new
+        params:
+          - name: name
+            rust_type: "impl Into<String>"
+            init_expr: "name.into()"
+          - name: value
+            rust_type: "impl Into<String>"
+            init_expr: "value.into()"
+ops:
+  - name: run
+    doc: "target execution"
+    program_field: program
+    options_type: MakeRunOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    options_fields:
+      - name: targets
+        rust_type: "Vec<String>"
+      - name: vars
+        rust_type: "Vec<MakeVar>"
+      - name: working_dir
+        rust_type: "Option<std::path::PathBuf>"
+      - name: dry_run
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - non_empty_list: true
+        field: targets
+        error: "make.targets must contain at least one target"
+      - list_flag_safe_tokens: true
+        field: targets
+        error_field: "make.target"
+      - optional_non_empty_path: true
+        field: working_dir
+        error_field: "make.working_dir"
+      - extra_args: true
+        field: extra_args
+        error_field: "make.extra_args"
+      - list_kv_assignments: true
+        field: vars
+        key_field: name
+        value_field: value
+        error_field: "make.var"
+    argv_steps:
+      - optional_path: working_dir
+        flag: "-C"
+      - bool_flag: true
+        field: dry_run
+        flag: "-n"
+      - extend_args: targets
+      - kv_assignments: vars
+        key_field: name
+        value_field: value
+      - extend_args: extra_args

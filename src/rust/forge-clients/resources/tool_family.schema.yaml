@@ -27,6 +27,68 @@ fields:
             schema: text
             required: true
     required: true
+  structs:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          doc:
+            schema: text
+            required: true
+          copy:
+            schema: bool
+            required: false
+          derive_default:
+            schema: bool
+            required: false
+          fields:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: true
+          constructors:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  fn_name:
+                    schema: text
+                    required: true
+                  params:
+                    schema:
+                      type: list
+                      item:
+                        type: object
+                        allow_unknown: false
+                        fields:
+                          name:
+                            schema: text
+                            required: true
+                          rust_type:
+                            schema: text
+                            required: true
+                          init_expr:
+                            schema: text
+                            required: true
+                    required: true
+            required: false
+    required: false
   ops:
     schema:
       type: list
@@ -156,12 +218,30 @@ fields:
                   extra_args:
                     schema: bool
                     required: false
+                  non_empty_list:
+                    schema: bool
+                    required: false
+                  list_flag_safe_tokens:
+                    schema: bool
+                    required: false
+                  list_kv_assignments:
+                    schema: bool
+                    required: false
                   field:
                     schema: text
                     required: true
                   error_field:
                     schema: text
-                    required: true
+                    required: false
+                  error:
+                    schema: text
+                    required: false
+                  key_field:
+                    schema: text
+                    required: false
+                  value_field:
+                    schema: text
+                    required: false
             required: false
           argv_steps:
             schema:
@@ -188,6 +268,9 @@ fields:
                   extend_args:
                     schema: text
                     required: false
+                  kv_assignments:
+                    schema: text
+                    required: false
                   field:
                     schema: text
                     required: false
@@ -195,6 +278,12 @@ fields:
                     schema: text
                     required: false
                   error_field:
+                    schema: text
+                    required: false
+                  key_field:
+                    schema: text
+                    required: false
+                  value_field:
                     schema: text
                     required: false
             required: false

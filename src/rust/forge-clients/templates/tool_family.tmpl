@@ -93,6 +93,28 @@ impl {{{type_prefix}}}Policy {
     }
 }
 
+{{#structs}}
+/// {{{doc}}}
+#[derive(Clone, {{#copy}}Copy, {{/copy}}Debug, {{#derive_default}}Default, {{/derive_default}}PartialEq, Eq)]
+pub struct {{{name}}} {
+{{#fields}}
+    pub {{{name}}}: {{{rust_type}}},
+{{/fields}}
+}
+
+{{#constructors}}
+impl {{{name}}} {
+    pub fn {{{fn_name}}}({{#params}}{{{name}}}: {{{rust_type}}}, {{/params}}) -> Self {
+        Self {
+{{#params}}
+            {{{name}}}: {{{init_expr}}},
+{{/params}}
+        }
+    }
+}
+{{/constructors}}
+
+{{/structs}}
 {{#ops}}
 {{^no_options}}
 {{#options_type}}
@@ -198,6 +220,21 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#extra_args}}
         crate::tool::validate_extra_args("{{{error_field}}}", &options.{{{field}}})?;
 {{/extra_args}}
+{{#non_empty_list}}
+        if options.{{{field}}}.is_empty() {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/non_empty_list}}
+{{#list_flag_safe_tokens}}
+        for item in &options.{{{field}}} {
+            crate::tool::validate_flag_safe_token("{{{error_field}}}", item)?;
+        }
+{{/list_flag_safe_tokens}}
+{{#list_kv_assignments}}
+        for item in &options.{{{field}}} {
+            crate::tool::validate_kv_assignment("{{{error_field}}}", &item.{{{key_field}}}, &item.{{{value_field}}})?;
+        }
+{{/list_kv_assignments}}
 {{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -228,6 +265,15 @@ impl<P> {{{type_prefix}}}Client<P> {
             argv.push(path.to_string_lossy().into_owned());
         }
 {{/optional_path}}
+{{#kv_assignments}}
+        for item in &options.{{{ . }}} {
+            let mut assignment = String::with_capacity(item.{{{key_field}}}.len() + 1 + item.{{{value_field}}}.len());
+            assignment.push_str(&item.{{{key_field}}});
+            assignment.push('=');
+            assignment.push_str(&item.{{{value_field}}});
+            argv.push(assignment);
+        }
+{{/kv_assignments}}
 {{#extend_args}}
         argv.extend(options.{{{ . }}}.iter().cloned());
 {{/extend_args}}

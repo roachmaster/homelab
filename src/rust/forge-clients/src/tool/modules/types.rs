@@ -223,6 +223,26 @@ pub(crate) fn format_octal_mode(field: &str, mode: u32) -> Result<String, Proces
     Ok(String::from_utf8(vec![d3, d2, d1, d0]).unwrap_or_default())
 }
 
+#[allow(dead_code)]
+pub(crate) fn validate_kv_assignment(
+    prefix: &str,
+    name: &str,
+    value: &str,
+) -> Result<(), ProcessError> {
+    validate_flag_safe_token(&format!("{prefix}.name"), name)?;
+    if name.contains('=') {
+        return Err(ProcessError::InvalidRequest(format!(
+            "{prefix}.name must not contain '='"
+        )));
+    }
+    if value.contains('\0') {
+        return Err(ProcessError::InvalidRequest(format!(
+            "{prefix}.value must not contain NUL bytes"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "types_test.rs"]
 mod tests;
