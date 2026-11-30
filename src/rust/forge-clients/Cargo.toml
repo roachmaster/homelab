@@ -27,7 +27,7 @@ kill = ["process"]
 gh = ["process"]
 procps = ["process"]
 ss = ["process", "dep:forge-macros"]
-gpg = ["process"]
+gpg = ["process", "dep:forge-macros"]
 apt = ["process"]
 uname = ["process", "dep:forge-macros"]
 disk = []
@@ -89,3 +89,8 @@ required-features = ["fifo", "test-doubles"]
 name = "ss_unit"
 path = "tests/ss_unit.rs"
 required-features = ["ss", "test-doubles"]
+
+[[test]]
+name = "gpg_unit"
+path = "tests/gpg_unit.rs"
+required-features = ["gpg", "test-doubles"]

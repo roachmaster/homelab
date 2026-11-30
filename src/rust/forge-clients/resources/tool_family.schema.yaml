@@ -45,13 +45,16 @@ fields:
             required: true
           options_type:
             schema: text
-            required: true
+            required: false
           options_copy:
             schema: bool
-            required: true
+            required: false
           options_by_ref:
             schema: bool
-            required: true
+            required: false
+          no_options:
+            schema: bool
+            required: false
           options_fields:
             schema:
               type: list
@@ -65,7 +68,7 @@ fields:
                   rust_type:
                     schema: text
                     required: true
-            required: true
+            required: false
           fixed_args:
             schema:
               type: list
@@ -144,6 +147,9 @@ fields:
                   non_empty_path:
                     schema: bool
                     required: false
+                  extra_args:
+                    schema: bool
+                    required: false
                   field:
                     schema: text
                     required: true
@@ -161,10 +167,16 @@ fields:
                   literal:
                     schema: text
                     required: false
+                  bool_flag:
+                    schema: bool
+                    required: false
                   optional_octal_mode:
                     schema: bool
                     required: false
                   required_path:
+                    schema: text
+                    required: false
+                  extend_args:
                     schema: text
                     required: false
                   field:
