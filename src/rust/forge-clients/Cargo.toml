@@ -11,7 +11,7 @@ default = []
 unix-signals = ["dep:nix"]
 process = ["unix-signals"]
 git = ["process"]
-cargo = ["process"]
+cargo = ["process", "dep:forge-macros"]
 make = ["process", "dep:forge-macros"]
 nodejs = ["process", "dep:forge-macros"]
 pg = ["process"]
@@ -154,3 +154,8 @@ required-features = ["systemd", "test-doubles"]
 name = "rclone_unit"
 path = "tests/rclone_unit.rs"
 required-features = ["rclone", "test-doubles"]
+
+[[test]]
+name = "cargo_unit"
+path = "tests/cargo_unit.rs"
+required-features = ["cargo", "test-doubles"]

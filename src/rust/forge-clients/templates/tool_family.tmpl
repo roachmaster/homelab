@@ -243,6 +243,14 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#required_string}}
         argv.push(options.{{{ . }}}.clone());
 {{/required_string}}
+{{#optional_path}}
+        if let Some(path) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(path.to_string_lossy().into_owned());
+        }
+{{/optional_path}}
 {{#bool_flag}}
         if options.{{{field}}} {
             argv.push("{{{flag}}}".to_string());

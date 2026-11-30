@@ -249,6 +249,9 @@ fields:
                   optional_string:
                     schema: text
                     required: false
+                  optional_path:
+                    schema: text
+                    required: false
                   required_string:
                     schema: text
                     required: false
