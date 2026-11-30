@@ -1,0 +1,180 @@
+/// The v3 event profile (mirrored in forge-work's external DTOs).
+pub const NATIVE_PROFILE: &str = {{{profile.rust_str()}}};
+
+/// The closed set of failure kinds a phase plan can report
+/// (the Python frozenset has twelve members).
+pub const FAILURE_KINDS: [&str; 12] = [
+{{#failure_kinds}}
+    {{{.rust_str()}}},
+{{/failure_kinds}}
+];
+
+pub const ALL_FEATURES: [&str; 4] = [
+{{#all_features_flags}}
+    {{{.rust_str()}}},
+{{/all_features_flags}}
+];
+
+pub const FEATURE_VARIANTS: [(&str, &str, &str, bool); 10] = [
+{{#feature_variants}}
+    ({{{identity.rust_str()}}}, {{{package.rust_str()}}}, {{{features.rust_str()}}}, {{lint}}),
+{{/feature_variants}}
+];
+
+/// Policy/runner/verifier authority is protected as source, not by inferred labels.
+pub const NATIVE_PROTECTED_PATHS: &[&str] = &[
+{{#protected_paths}}
+    {{{.rust_str()}}},
+{{/protected_paths}}
+];
+
+pub const NATIVE_PROTECTED_PREFIXES: &[&str] = &[
+{{#protected_prefixes}}
+    {{{.rust_str()}}},
+{{/protected_prefixes}}
+];
+
+pub const NATIVE_PROTECTED_SUBSTRINGS: &[&str] = &[
+{{#protected_substrings}}
+    {{{.rust_str()}}},
+{{/protected_substrings}}
+];
+
+pub const NATIVE_PROTECTED_NAME_PREFIXES: &[&str] = &[
+{{#protected_name_prefixes}}
+    {{{.rust_str()}}},
+{{/protected_name_prefixes}}
+];
+
+pub const NATIVE_PROTECTED_BASENAMES: &[&str] = &[
+{{#protected_basenames}}
+    {{{.rust_str()}}},
+{{/protected_basenames}}
+];
+
+/// Preserve the complete v2 feature matrix, with a test-build
+/// barrier. `branch_scope` is 'main' for the main pipeline; any
+/// other value is the branch pipeline.
+fn phases_for_scope(branch_scope: &str) -> Vec<NativeCiPhase> {
+    let all: Vec<String> = ALL_FEATURES.iter().map(|item| item.to_string()).collect();
+    let mut phases = vec![
+{{#pre_compile_phases}}
+        phase(
+            {{{phase_id.rust_str()}}},
+            {{{kind.rust_str()}}},
+            &[
+{{#argv}}
+                {{{.rust_str()}}},
+{{/argv}}
+            ],
+            if branch_scope == "main" {
+                {{{main_gate.rust_str()}}}
+            } else {
+                {{{branch_gate.rust_str()}}}
+            },
+        ),
+{{/pre_compile_phases}}
+    ];
+    for target in [
+{{#all_features_compile_targets}}
+        {{{.rust_str()}}},
+{{/all_features_compile_targets}}
+    ] {
+        phases.push(make_phase(
+            &format!("all-features-{target}"),
+            "compilation",
+            target,
+            &all,
+        ));
+    }
+    for (identity, package, features, _lint) in FEATURE_VARIANTS {
+        let flags = variant_flags(package, features);
+        phases.push(make_phase(
+            &format!("{identity}-test-compile"),
+            "compilation",
+            "test-compile",
+            &flags,
+        ));
+    }
+{{#post_compile_phases}}
+    phases.push(phase(
+        {{{phase_id.rust_str()}}},
+        {{{kind.rust_str()}}},
+        &[
+{{#argv}}
+            {{{.rust_str()}}},
+{{/argv}}
+        ],
+        {{{logical_gate.rust_str()}}},
+    ));
+{{/post_compile_phases}}
+    for (target, kind) in [
+{{#all_features_verify_targets}}
+        ({{{target.rust_str()}}}, {{{kind.rust_str()}}}),
+{{/all_features_verify_targets}}
+    ] {
+        phases.push(make_phase(
+            &format!("all-features-{target}"),
+            kind,
+            target,
+            &all,
+        ));
+    }
+    for (identity, package, features, lint) in FEATURE_VARIANTS {
+        let flags = variant_flags(package, features);
+        phases.push(make_phase(
+            &format!("{identity}-tests"),
+            "tests",
+            "test",
+            &flags,
+        ));
+        if lint {
+            phases.push(make_phase(
+                &format!("{identity}-lint"),
+                "lint",
+                "lint",
+                &flags,
+            ));
+        }
+    }
+{{#post_variant_phases}}
+    phases.push(phase(
+        {{{phase_id.rust_str()}}},
+        {{{kind.rust_str()}}},
+        &[
+{{#argv}}
+            {{{.rust_str()}}},
+{{/argv}}
+        ],
+        {{{logical_gate.rust_str()}}},
+    ));
+{{/post_variant_phases}}
+    if branch_scope == "main" {
+{{#main_tail_phases}}
+        phases.push(phase(
+            {{{phase_id.rust_str()}}},
+            {{{kind.rust_str()}}},
+            &[
+{{#argv}}
+                {{{.rust_str()}}},
+{{/argv}}
+            ],
+            {{{logical_gate.rust_str()}}},
+        ));
+{{/main_tail_phases}}
+    } else {
+{{#branch_tail_phases}}
+        phases.push(phase(
+            {{{phase_id.rust_str()}}},
+            {{{kind.rust_str()}}},
+            &[
+{{#argv}}
+                {{{.rust_str()}}},
+{{/argv}}
+            ],
+            {{{logical_gate.rust_str()}}},
+        ));
+{{/branch_tail_phases}}
+    }
+    phases
+}
