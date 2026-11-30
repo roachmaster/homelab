@@ -644,7 +644,7 @@ mod tests {
     impl MemoryResumePort {
         fn new_cancelled(workflow_required: bool, latest_attempt_id: Option<Uuid>) -> Self {
             let task_id = Uuid::from_u128(101);
-            let workflow_id = workflow_required.then(|| Uuid::from_u128(202));
+            let workflow_id = workflow_required.then_some(Uuid::from_u128(202));
             let recipe_digest = "c".repeat(64);
             Self {
                 owner: "incident-i1b".to_string(),
