@@ -1,0 +1,31 @@
+family: fifo
+type_prefix: Fifo
+doc: "`mkfifo` invocation"
+programs:
+  - field: program
+    const_name: DEFAULT_FIFO_PROGRAM
+    default: mkfifo
+ops:
+  - name: create
+    doc: "`mkfifo`"
+    program_field: program
+    options_type: FifoCreateOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    options_fields:
+      - name: path
+        rust_type: "std::path::PathBuf"
+      - name: mode
+        rust_type: "Option<u32>"
+    validations:
+      - non_empty_path: true
+        field: path
+        error_field: "fifo.path"
+    argv_steps:
+      - optional_octal_mode: true
+        field: mode
+        flag: "-m"
+        error_field: "fifo.mode"
+      - literal: "--"
+      - required_path: path

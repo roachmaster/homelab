@@ -208,6 +208,21 @@ pub(crate) fn validate_extra_args(field: &str, args: &[String]) -> Result<(), Pr
     Ok(())
 }
 
+#[allow(dead_code)]
+pub(crate) fn format_octal_mode(field: &str, mode: u32) -> Result<String, ProcessError> {
+    if mode > 0o7777 {
+        return Err(ProcessError::InvalidRequest(format!(
+            "{field} must not exceed 0o7777"
+        )));
+    }
+    const DIGITS: [u8; 8] = *b"01234567";
+    let d3 = DIGITS[((mode >> 9) & 7) as usize];
+    let d2 = DIGITS[((mode >> 6) & 7) as usize];
+    let d1 = DIGITS[((mode >> 3) & 7) as usize];
+    let d0 = DIGITS[(mode & 7) as usize];
+    Ok(String::from_utf8(vec![d3, d2, d1, d0]).unwrap_or_default())
+}
+
 #[cfg(test)]
 #[path = "types_test.rs"]
 mod tests;

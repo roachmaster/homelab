@@ -93,3 +93,6 @@ pub(crate) use modules::types::validate_non_empty_path;
     feature = "apt"
 ))]
 pub(crate) use modules::types::validate_non_empty_arg;
+
+#[cfg(feature = "fifo")]
+pub(crate) use modules::types::format_octal_mode;

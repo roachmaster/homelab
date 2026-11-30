@@ -131,4 +131,50 @@ fields:
           extra_args_field:
             schema: text
             required: false
+          return_raw_response:
+            schema: bool
+            required: false
+          validations:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  non_empty_path:
+                    schema: bool
+                    required: false
+                  field:
+                    schema: text
+                    required: true
+                  error_field:
+                    schema: text
+                    required: true
+            required: false
+          argv_steps:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  literal:
+                    schema: text
+                    required: false
+                  optional_octal_mode:
+                    schema: bool
+                    required: false
+                  required_path:
+                    schema: text
+                    required: false
+                  field:
+                    schema: text
+                    required: false
+                  flag:
+                    schema: text
+                    required: false
+                  error_field:
+                    schema: text
+                    required: false
+            required: false
     required: true

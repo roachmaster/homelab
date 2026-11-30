@@ -22,7 +22,7 @@ trunk = ["process"]
 python = ["process"]
 rustc = ["process"]
 ip = ["process"]
-fifo = ["process"]
+fifo = ["process", "dep:forge-macros"]
 kill = ["process"]
 gh = ["process"]
 procps = ["process"]
@@ -79,3 +79,8 @@ required-features = [
 name = "uname_unit"
 path = "tests/uname_unit.rs"
 required-features = ["uname", "test-doubles"]
+
+[[test]]
+name = "fifo_unit"
+path = "tests/fifo_unit.rs"
+required-features = ["fifo", "test-doubles"]

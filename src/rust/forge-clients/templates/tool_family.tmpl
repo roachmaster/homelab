@@ -5,7 +5,7 @@ use crate::process::{
 };
 use crate::tool::{
     build_bounded_request, default_tool_teardown, validate_program, validate_tool_bounds,
-    BoundedText, DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT,
+    DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT,
 };
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
@@ -160,8 +160,28 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#extra_args_field}}
         crate::tool::validate_extra_args("{{{family}}}.{{{ . }}}", &options.{{{ . }}})?;
 {{/extra_args_field}}
+{{#validations}}
+{{#non_empty_path}}
+        crate::tool::validate_non_empty_path("{{{error_field}}}", &options.{{{field}}})?;
+{{/non_empty_path}}
+{{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
+{{#argv_steps}}
+{{#literal}}
+        argv.push("{{{ . }}}".to_string());
+{{/literal}}
+{{#optional_octal_mode}}
+        if let Some(mode) = options.{{{field}}} {
+            let formatted = crate::tool::format_octal_mode("{{{error_field}}}", mode)?;
+            argv.push("{{{flag}}}".to_string());
+            argv.push(formatted);
+        }
+{{/optional_octal_mode}}
+{{#required_path}}
+        argv.push(options.{{{ . }}}.to_string_lossy().into_owned());
+{{/required_path}}
+{{/argv_steps}}
 {{#fixed_args}}
         argv.push("{{{ . }}}".to_string());
 {{/fixed_args}}
@@ -215,14 +235,26 @@ where
     P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
 {
 {{#ops}}
+{{#return_raw_response}}
     pub fn {{{name}}}(
         &self,
         options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
         timeout: TimeoutPolicy,
-    ) -> Result<BoundedText, ProcessError> {
+    ) -> Result<ProcessResponse, ProcessError> {
         let req = self.build_{{{name}}}_request(options, timeout)?;
-        self.client.execute(req).map(BoundedText::from)
+        self.client.execute(req)
     }
+{{/return_raw_response}}
+{{^return_raw_response}}
+    pub fn {{{name}}}(
+        &self,
+        options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
+        timeout: TimeoutPolicy,
+    ) -> Result<crate::tool::BoundedText, ProcessError> {
+        let req = self.build_{{{name}}}_request(options, timeout)?;
+        self.client.execute(req).map(crate::tool::BoundedText::from)
+    }
+{{/return_raw_response}}
 
 {{/ops}}
 }
@@ -234,11 +266,20 @@ pub trait {{{type_prefix}}}Ops: Send + Sync {
     fn policy(&self) -> &{{{type_prefix}}}Policy;
 
 {{#ops}}
+{{#return_raw_response}}
     fn {{{name}}}(
         &self,
         options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
         timeout: TimeoutPolicy,
-    ) -> Result<BoundedText, ProcessError>;
+    ) -> Result<ProcessResponse, ProcessError>;
+{{/return_raw_response}}
+{{^return_raw_response}}
+    fn {{{name}}}(
+        &self,
+        options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
+        timeout: TimeoutPolicy,
+    ) -> Result<crate::tool::BoundedText, ProcessError>;
+{{/return_raw_response}}
 {{/ops}}
 }
 
@@ -257,7 +298,7 @@ where
         &self,
         options: {{#options_by_ref}}&{{/options_by_ref}}{{{options_type}}},
         timeout: TimeoutPolicy,
-    ) -> Result<BoundedText, ProcessError> {
+    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{^return_raw_response}}crate::tool::BoundedText{{/return_raw_response}}, ProcessError> {
         self.{{{name}}}(options, timeout)
     }
 {{/ops}}
