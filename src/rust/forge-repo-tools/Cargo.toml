@@ -10,6 +10,7 @@ test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
+forge-macros.workspace = true
 forge-process.workspace = true
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"

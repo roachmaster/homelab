@@ -1,0 +1,31 @@
+/// Local crate-to-crate dependency allowlist: `(source, target, kind)`.
+pub const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
+{{#allowed_edges}}
+    ({{{source.rust_str()}}}, {{{target.rust_str()}}}, {{{kind.rust_str()}}}),
+{{/allowed_edges}}
+];
+
+pub(super) const WORKSPACE_MEMBERS: &[&str] = &[
+{{#workspace_members}}
+    {{{.rust_str()}}},
+{{/workspace_members}}
+];
+
+pub(super) fn external_allowed(pkg: &str, kind: &str) -> &'static [&'static str] {
+    match (kind, pkg) {
+{{#external_allowed}}
+        ({{{kind.rust_str()}}}, {{{package.rust_str()}}}) => &[
+{{#crates}}
+            {{{.rust_str()}}},
+{{/crates}}
+        ],
+{{/external_allowed}}
+        _ => &[],
+    }
+}
+
+pub(super) const WASM_PLAYTEST_PROFILE: &[&str] = &[
+{{#wasm_playtest_profile}}
+    {{{.rust_str()}}},
+{{/wasm_playtest_profile}}
+];

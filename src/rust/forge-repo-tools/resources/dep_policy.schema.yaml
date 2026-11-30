@@ -1,0 +1,49 @@
+type: object
+allow_unknown: false
+fields:
+  allowed_edges:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          source:
+            schema: text
+            required: true
+          target:
+            schema: text
+            required: true
+          kind:
+            schema: text
+            required: true
+    required: true
+  workspace_members:
+    schema:
+      type: list
+      item: text
+    required: true
+  external_allowed:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          kind:
+            schema: text
+            required: true
+          package:
+            schema: text
+            required: true
+          crates:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: true
+  wasm_playtest_profile:
+    schema:
+      type: list
+      item: text
+    required: true
