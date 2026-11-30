@@ -1,9 +1,6 @@
 //! Disk use-case preparation is outside the concrete filesystem client.
 use super::{BootstrapError, Command, CommandKind, Output, RunError};
 use crate::application::{descriptor_for, Bindings};
-use forge_core::command::{
-    ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence,
-};
 use forge_core::io_client::IoClient;
 use forge_core::task::Task;
 use forge_system::disk::{DiskError, DiskRequest, DiskResponse};
@@ -36,57 +33,13 @@ impl DiskCommand {
 struct DiskTask<C> {
     client: C,
 }
-impl<C> DescribeCommand for DiskTask<C> {
-    fn descriptors(&self) -> &'static [CommandDescriptor] {
-        &[
-            CommandDescriptor {
-                name: "disk.pwd",
-                help: "Current client-local directory",
-                arguments: &[],
-            },
-            CommandDescriptor {
-                name: "disk.list",
-                help: "List native entries in deterministic native-name order",
-                arguments: &[ArgumentDescriptor {
-                    name: "path",
-                    help: "Directory to inspect, relative to the client-local cwd or absolute",
-                    data_type: DataType::Path,
-                    presence: Presence::Optional { default: Some(".") },
-                }],
-            },
-            CommandDescriptor {
-                name: "disk.cd",
-                help: "Change this application session's directory, not process cwd",
-                arguments: &[ArgumentDescriptor {
-                    name: "path",
-                    help: "Directory to select, relative to the client-local cwd or absolute",
-                    data_type: DataType::Path,
-                    presence: Presence::Required,
-                }],
-            },
-            CommandDescriptor {
-                name: "disk.permissions",
-                help: "Read permission metadata, not effective access",
-                arguments: &[
-                    ArgumentDescriptor {
-                        name: "path",
-                        help: "Native entry to inspect",
-                        data_type: DataType::Path,
-                        presence: Presence::Required,
-                    },
-                    ArgumentDescriptor {
-                        name: "follow_symlinks",
-                        help: "Inspect the target rather than the link itself",
-                        data_type: DataType::Bool,
-                        presence: Presence::Optional {
-                            default: Some("true"),
-                        },
-                    },
-                ],
-            },
-        ]
-    }
-}
+
+forge_macros::render_template!(
+    "forge-local/resources/disk_commands.yaml",
+    "forge-core/templates/command_catalog.tmpl",
+    "forge-core/resources/command_catalog.schema.yaml",
+);
+
 impl<C: IoClient<Request = DiskRequest, Response = DiskResponse, Error = DiskError>> Task
     for DiskTask<C>
 {
