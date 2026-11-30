@@ -289,6 +289,16 @@ impl<P> {{{type_prefix}}}Client<P> {
             crate::tool::validate_non_empty_arg("{{{error_field}}}", value)?;
         }
 {{/optional_non_empty_arg}}
+{{#optional_flag_safe_token}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_flag_safe_token("{{{error_field}}}", value)?;
+        }
+{{/optional_flag_safe_token}}
+{{#list_non_empty_args}}
+        for item in &options.{{{field}}} {
+            crate::tool::validate_non_empty_arg("{{{error_field}}}", item)?;
+        }
+{{/list_non_empty_args}}
 {{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -364,6 +374,21 @@ impl<P> {{{type_prefix}}}Client<P> {
             argv.push(value.{{{method}}}().to_string());
         }
 {{/optional_enum_str}}
+{{#repeated_string}}
+        for item in &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(item.clone());
+        }
+{{/repeated_string}}
+{{#if_some_literals}}
+        if options.{{{field}}}.is_some() {
+{{#literals}}
+            argv.push("{{{ . }}}".to_string());
+{{/literals}}
+        }
+{{/if_some_literals}}
 {{/argv_steps}}
 {{#fixed_args}}
         argv.push("{{{ . }}}".to_string());
@@ -398,6 +423,24 @@ impl<P> {{{type_prefix}}}Client<P> {
         argv.extend(options.{{{ . }}}.iter().cloned());
 {{/extra_args_field}}
 
+{{#stdin_bytes_field}}
+        let stdin = match &options.{{{ . }}} {
+            Some(body) => crate::process::StdinPolicy::Bytes(body.clone()),
+            None => crate::process::StdinPolicy::Null,
+        };
+        Ok(crate::tool::build_bounded_request_with_stdin(
+            argv,
+            {{#cwd_field}}options.{{{ . }}}.clone(){{/cwd_field}}{{^cwd_field}}None{{/cwd_field}},
+            self.policy.env.clone(),
+            stdin,
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        ))
+{{/stdin_bytes_field}}
+{{^stdin_bytes_field}}
         Ok(build_bounded_request(
             argv,
             {{#cwd_field}}options.{{{ . }}}.clone(){{/cwd_field}}{{^cwd_field}}None{{/cwd_field}},
@@ -408,6 +451,7 @@ impl<P> {{{type_prefix}}}Client<P> {
             timeout,
             self.policy.teardown,
         ))
+{{/stdin_bytes_field}}
     }
 
 {{/no_options}}

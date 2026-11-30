@@ -24,7 +24,7 @@ rustc = ["process"]
 ip = ["process"]
 fifo = ["process", "dep:forge-macros"]
 kill = ["process", "dep:forge-macros"]
-gh = ["process"]
+gh = ["process", "dep:forge-macros"]
 procps = ["process", "dep:forge-macros"]
 ss = ["process", "dep:forge-macros"]
 gpg = ["process", "dep:forge-macros"]
@@ -129,3 +129,8 @@ required-features = ["procps", "test-doubles"]
 name = "apt_unit"
 path = "tests/apt_unit.rs"
 required-features = ["apt", "test-doubles"]
+
+[[test]]
+name = "gh_unit"
+path = "tests/gh_unit.rs"
+required-features = ["gh", "test-doubles"]

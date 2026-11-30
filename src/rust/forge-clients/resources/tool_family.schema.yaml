@@ -276,6 +276,9 @@ fields:
           cwd_field:
             schema: text
             required: false
+          stdin_bytes_field:
+            schema: text
+            required: false
           validations:
             schema:
               type: list
@@ -317,6 +320,12 @@ fields:
                     schema: bool
                     required: false
                   optional_non_empty_arg:
+                    schema: bool
+                    required: false
+                  optional_flag_safe_token:
+                    schema: bool
+                    required: false
+                  list_non_empty_args:
                     schema: bool
                     required: false
                   field:
@@ -400,6 +409,23 @@ fields:
                     required: false
                   optional_enum_str:
                     schema: bool
+                    required: false
+                  repeated_string:
+                    schema: text
+                    required: false
+                  if_some_literals:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        literals:
+                          schema:
+                            type: list
+                            item: text
+                          required: true
                     required: false
                   method:
                     schema: text
