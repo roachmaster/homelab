@@ -82,7 +82,8 @@ pub use ports::{
 pub use process::SystemRepoProcess;
 pub use qa_driver::SystemQaDriver;
 pub use rust_syntax::{
-    build_workspace_graph, parse_rust_source, ParsedFile, WorkspaceGraph, STD_ROOTS,
+    build_workspace_graph, parse_rust_source, ImplDecl, ImplMethodDecl, ItemDecl, ParsedFile,
+    WorkspaceGraph, STD_ROOTS,
 };
 pub use style_check::{
     check_yaml_and_json_files, run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport,

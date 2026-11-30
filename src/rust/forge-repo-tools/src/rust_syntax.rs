@@ -35,10 +35,28 @@ pub struct ItemDecl {
     pub name: String,
     pub visibility: String,
     pub line: usize,
+    pub end_line: usize,
     pub cfg: Option<String>,
     pub macro_export: bool,
     pub proc_macro: bool,
     pub in_inline_mod: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImplMethodDecl {
+    pub name: String,
+    pub visibility: String,
+    pub line: usize,
+    pub end_line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImplDecl {
+    pub target: String,
+    pub trait_name: Option<String>,
+    pub line: usize,
+    pub end_line: usize,
+    pub methods: Vec<ImplMethodDecl>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -79,7 +97,9 @@ pub struct MissingModuleInfo {
 #[derive(Clone, Debug, Default)]
 pub struct ParsedFile {
     pub file: String,
+    pub line_count: usize,
     pub items: Vec<ItemDecl>,
+    pub impls: Vec<ImplDecl>,
     pub imports: Vec<ImportDecl>,
     pub mods: Vec<ModDeclInfo>,
     pub macros: Vec<MacroCallInfo>,
@@ -94,6 +114,7 @@ pub struct InlineModuleParsed {
     pub name: String,
     pub visibility: String,
     pub line: usize,
+    pub end_line: usize,
     pub cfg: Option<String>,
     pub path_override: Option<String>,
     pub body: ParsedFile,
@@ -106,7 +127,9 @@ pub struct ModuleInfo {
     pub crate_name: String,
     pub root: String,
     pub file: String,
+    pub line_count: usize,
     pub items: Vec<ItemDecl>,
+    pub impls: Vec<ImplDecl>,
     pub imports: Vec<ImportDecl>,
     pub mods: Vec<ModDeclInfo>,
     pub macros: Vec<MacroCallInfo>,
@@ -117,6 +140,7 @@ pub struct ModuleInfo {
 pub struct WorkspaceGraph {
     pub crates: Vec<String>,
     pub modules: BTreeMap<String, ModuleInfo>,
+    pub file_lines: BTreeMap<String, usize>,
     pub missing_modules: Vec<MissingModuleInfo>,
     pub orphans: Vec<String>,
     pub errors: Vec<ParseErrorInfo>,
@@ -354,6 +378,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         name,
                         visibility: vis,
                         line,
+                        end_line: m.span().end().line,
                         cfg,
                         path_override,
                         body,
@@ -361,11 +386,13 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 }
             }
             Item::Fn(f) => {
+                let sp = f.span();
                 parsed.items.push(ItemDecl {
                     kind: "fn".into(),
                     name: f.sig.ident.to_string(),
                     visibility: vis_string(&f.vis),
-                    line: f.span().start().line,
+                    line: sp.start().line,
+                    end_line: sp.end().line,
                     cfg: extract_cfg(&f.attrs),
                     macro_export: false,
                     proc_macro: has_attr(&f.attrs, "proc_macro")
@@ -379,64 +406,86 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 };
                 collector.visit_block(&f.block);
             }
-            Item::Struct(s) => parsed.items.push(ItemDecl {
-                kind: "struct".into(),
-                name: s.ident.to_string(),
-                visibility: vis_string(&s.vis),
-                line: s.span().start().line,
-                cfg: extract_cfg(&s.attrs),
-                macro_export: false,
-                proc_macro: false,
-                in_inline_mod,
-            }),
-            Item::Enum(e) => parsed.items.push(ItemDecl {
-                kind: "enum".into(),
-                name: e.ident.to_string(),
-                visibility: vis_string(&e.vis),
-                line: e.span().start().line,
-                cfg: extract_cfg(&e.attrs),
-                macro_export: false,
-                proc_macro: false,
-                in_inline_mod,
-            }),
-            Item::Trait(t) => parsed.items.push(ItemDecl {
-                kind: "trait".into(),
-                name: t.ident.to_string(),
-                visibility: vis_string(&t.vis),
-                line: t.span().start().line,
-                cfg: extract_cfg(&t.attrs),
-                macro_export: false,
-                proc_macro: false,
-                in_inline_mod,
-            }),
-            Item::Type(t) => parsed.items.push(ItemDecl {
-                kind: "type".into(),
-                name: t.ident.to_string(),
-                visibility: vis_string(&t.vis),
-                line: t.span().start().line,
-                cfg: extract_cfg(&t.attrs),
-                macro_export: false,
-                proc_macro: false,
-                in_inline_mod,
-            }),
-            Item::Union(u) => parsed.items.push(ItemDecl {
-                kind: "union".into(),
-                name: u.ident.to_string(),
-                visibility: vis_string(&u.vis),
-                line: u.span().start().line,
-                cfg: extract_cfg(&u.attrs),
-                macro_export: false,
-                proc_macro: false,
-                in_inline_mod,
-            }),
+            Item::Struct(s) => {
+                let sp = s.span();
+                parsed.items.push(ItemDecl {
+                    kind: "struct".into(),
+                    name: s.ident.to_string(),
+                    visibility: vis_string(&s.vis),
+                    line: sp.start().line,
+                    end_line: sp.end().line,
+                    cfg: extract_cfg(&s.attrs),
+                    macro_export: false,
+                    proc_macro: false,
+                    in_inline_mod,
+                });
+            }
+            Item::Enum(e) => {
+                let sp = e.span();
+                parsed.items.push(ItemDecl {
+                    kind: "enum".into(),
+                    name: e.ident.to_string(),
+                    visibility: vis_string(&e.vis),
+                    line: sp.start().line,
+                    end_line: sp.end().line,
+                    cfg: extract_cfg(&e.attrs),
+                    macro_export: false,
+                    proc_macro: false,
+                    in_inline_mod,
+                });
+            }
+            Item::Trait(t) => {
+                let sp = t.span();
+                parsed.items.push(ItemDecl {
+                    kind: "trait".into(),
+                    name: t.ident.to_string(),
+                    visibility: vis_string(&t.vis),
+                    line: sp.start().line,
+                    end_line: sp.end().line,
+                    cfg: extract_cfg(&t.attrs),
+                    macro_export: false,
+                    proc_macro: false,
+                    in_inline_mod,
+                });
+            }
+            Item::Type(t) => {
+                let sp = t.span();
+                parsed.items.push(ItemDecl {
+                    kind: "type".into(),
+                    name: t.ident.to_string(),
+                    visibility: vis_string(&t.vis),
+                    line: sp.start().line,
+                    end_line: sp.end().line,
+                    cfg: extract_cfg(&t.attrs),
+                    macro_export: false,
+                    proc_macro: false,
+                    in_inline_mod,
+                });
+            }
+            Item::Union(u) => {
+                let sp = u.span();
+                parsed.items.push(ItemDecl {
+                    kind: "union".into(),
+                    name: u.ident.to_string(),
+                    visibility: vis_string(&u.vis),
+                    line: sp.start().line,
+                    end_line: sp.end().line,
+                    cfg: extract_cfg(&u.attrs),
+                    macro_export: false,
+                    proc_macro: false,
+                    in_inline_mod,
+                });
+            }
             Item::Const(c) => {
+                let sp = c.span();
                 let name = c.ident.to_string();
                 if name != "_" {
                     parsed.items.push(ItemDecl {
                         kind: "const".into(),
                         name,
                         visibility: vis_string(&c.vis),
-                        line: c.span().start().line,
+                        line: sp.start().line,
+                        end_line: sp.end().line,
                         cfg: extract_cfg(&c.attrs),
                         macro_export: false,
                         proc_macro: false,
@@ -450,11 +499,13 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 collector.visit_expr(&c.expr);
             }
             Item::Static(s) => {
+                let sp = s.span();
                 parsed.items.push(ItemDecl {
                     kind: "static".into(),
                     name: s.ident.to_string(),
                     visibility: vis_string(&s.vis),
-                    line: s.span().start().line,
+                    line: sp.start().line,
+                    end_line: sp.end().line,
                     cfg: extract_cfg(&s.attrs),
                     macro_export: false,
                     proc_macro: false,
@@ -467,6 +518,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 collector.visit_expr(&s.expr);
             }
             Item::ExternCrate(ec) => {
+                let sp = ec.span();
                 let name = ec
                     .rename
                     .as_ref()
@@ -477,7 +529,8 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         kind: "extern_crate".into(),
                         name,
                         visibility: vis_string(&ec.vis),
-                        line: ec.span().start().line,
+                        line: sp.start().line,
+                        end_line: sp.end().line,
                         cfg: extract_cfg(&ec.attrs),
                         macro_export: false,
                         proc_macro: false,
@@ -486,22 +539,47 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                 }
             }
             Item::Impl(imp) => {
+                let sp = imp.span();
+                let target = imp.self_ty.to_token_stream().to_string();
+                let trait_name = imp
+                    .trait_
+                    .as_ref()
+                    .map(|(_, path, _)| path.to_token_stream().to_string());
+                let mut methods = Vec::new();
                 let mut collector = LocalUseCollector {
                     out: &mut parsed.imports,
                     includes: &mut parsed.includes,
                 };
                 for ii in &imp.items {
                     collector.visit_impl_item(ii);
+                    if let syn::ImplItem::Fn(func) = ii {
+                        let fsp = func.span();
+                        methods.push(ImplMethodDecl {
+                            name: func.sig.ident.to_string(),
+                            visibility: vis_string(&func.vis),
+                            line: fsp.start().line,
+                            end_line: fsp.end().line,
+                        });
+                    }
                 }
+                parsed.impls.push(ImplDecl {
+                    target,
+                    trait_name,
+                    line: sp.start().line,
+                    end_line: sp.end().line,
+                    methods,
+                });
             }
             Item::Macro(m) => {
-                let line = m.span().start().line;
+                let sp = m.span();
+                let line = sp.start().line;
                 if let Some(ident) = &m.ident {
                     parsed.items.push(ItemDecl {
                         kind: "macro".into(),
                         name: ident.to_string(),
                         visibility: String::new(),
                         line,
+                        end_line: sp.end().line,
                         cfg: extract_cfg(&m.attrs),
                         macro_export: has_attr(&m.attrs, "macro_export"),
                         proc_macro: false,
@@ -537,10 +615,16 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
 
 /// Parse one Rust source file with `syn::parse_file`.
 pub fn parse_rust_source(source: &str, file: &str) -> ParsedFile {
+    let line_count = source.lines().count();
     match syn::parse_file(source) {
-        Ok(ast) => parse_items(&ast.items, file, false),
+        Ok(ast) => {
+            let mut parsed = parse_items(&ast.items, file, false);
+            parsed.line_count = line_count;
+            parsed
+        }
         Err(err) => ParsedFile {
             file: file.to_string(),
+            line_count,
             errors: vec![ParseErrorInfo {
                 file: file.to_string(),
                 line: err.span().start().line,
@@ -828,6 +912,10 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
 {
     graph.errors.append(&mut parsed.errors);
+    graph
+        .file_lines
+        .entry(rel_file.to_string())
+        .or_insert(parsed.line_count);
 
     for inc in &parsed.includes {
         visited_files.insert(normalize_path(&file_dir.join(inc)));
@@ -847,7 +935,9 @@ where
             crate_name: crate_name.to_string(),
             root: root_mod.to_string(),
             file: rel_file.to_string(),
+            line_count: parsed.line_count,
             items: parsed.items,
+            impls: parsed.impls,
             imports: parsed.imports,
             mods: parsed.mods,
             macros: parsed.macros,
@@ -1038,3 +1128,7 @@ where
         _ => Err(RepoToolError::Io("unexpected ListDir response".into())),
     }
 }
+
+#[cfg(test)]
+#[path = "rust_syntax_test.rs"]
+mod tests;
