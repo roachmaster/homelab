@@ -1,0 +1,29 @@
+impl WorkRequest {
+    pub fn destination(&self) -> &'static str {
+        match self {
+{{#destinations}}
+            Self::{{request_variant.rust_ident()}} { .. } => {{{wire.rust_str()}}},
+{{/destinations}}
+        }
+    }
+
+    pub fn is_destination(value: &str) -> bool {
+        match value {
+{{#destinations}}
+            {{{wire.rust_str()}}} => true,
+{{/destinations}}
+            _ => false,
+        }
+    }
+
+    pub fn is_mutation(&self) -> bool {
+        match self {
+{{#destinations}}
+{{#is_mutation}}
+            Self::{{request_variant.rust_ident()}} { .. } => true,
+{{/is_mutation}}
+{{/destinations}}
+            _ => false,
+        }
+    }
+}

@@ -5,6 +5,12 @@ use super::review_schema::{
 use super::*;
 use serde::{Deserialize, Serialize};
 
+forge_macros::render_template!(
+    "contracts/work_api.yaml",
+    "forge-ide-ui/templates/work_request_routes.tmpl",
+    "contracts/work_api.schema.yaml",
+);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkRequest {
@@ -252,56 +258,6 @@ impl WorkRequest {
             | Self::WorkCicdStageLog { task_id, .. } => Some(task_id),
             _ => None,
         }
-    }
-    pub fn destination(&self) -> &'static str {
-        match self {
-            Self::WorkCatalog { .. } => "ide.work.catalog",
-            Self::WorkSubmit { .. } => "ide.work.submit",
-            Self::WorkGet { .. } => "ide.work.get",
-            Self::WorkList { .. } => "ide.work.list",
-            Self::WorkEvents { .. } => "ide.work.events",
-            Self::WorkCancel { .. } => "ide.work.cancel",
-            Self::WorkResult { .. } => "ide.work.result",
-            Self::WorkAccept { .. } => "ide.work.accept",
-            Self::WorkResume { .. } => "ide.work.resume",
-            Self::WorkPlanDecide { .. } => "ide.work.plan.decide",
-            Self::WorkReviewDecide { .. } => "ide.work.review.decide",
-            Self::WorkRepair { .. } => "ide.work.repair",
-            Self::WorkPublicationRetry { .. } => "ide.work.publication.retry",
-            Self::WorkCicdStageLog { .. } => "ide.work.cicd.stage_log",
-        }
-    }
-    pub fn is_destination(value: &str) -> bool {
-        matches!(
-            value,
-            "ide.work.catalog"
-                | "ide.work.submit"
-                | "ide.work.get"
-                | "ide.work.list"
-                | "ide.work.events"
-                | "ide.work.cancel"
-                | "ide.work.result"
-                | "ide.work.accept"
-                | "ide.work.resume"
-                | "ide.work.plan.decide"
-                | "ide.work.review.decide"
-                | "ide.work.repair"
-                | "ide.work.publication.retry"
-                | "ide.work.cicd.stage_log"
-        )
-    }
-    pub fn is_mutation(&self) -> bool {
-        matches!(
-            self,
-            Self::WorkSubmit { .. }
-                | Self::WorkCancel { .. }
-                | Self::WorkAccept { .. }
-                | Self::WorkResume { .. }
-                | Self::WorkPlanDecide { .. }
-                | Self::WorkReviewDecide { .. }
-                | Self::WorkRepair { .. }
-                | Self::WorkPublicationRetry { .. }
-        )
     }
     pub fn defect_metadata_version(&self) -> Option<u8> {
         match self {

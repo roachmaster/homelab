@@ -97,58 +97,13 @@ impl WorkBackend {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkStatus {
-    Queued,
-    Running,
-    CancelRequested,
-    AwaitingReview,
-    Completed,
-    Cancelled,
-    Failed,
-    QuotaBlocked,
-    BlockedAuth,
-    BlockedPermission,
-    NeedsReconcile,
-}
+forge_macros::render_template!(
+    "contracts/work_api.yaml",
+    "forge-ide-ui/templates/work_statuses.tmpl",
+    "contracts/work_api.schema.yaml",
+);
 
-/// Server-side task organization, separate from immutable raw task statuses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkListScope {
-    #[default]
-    Active,
-    Attention,
-    History,
-    All,
-}
 impl WorkListScope {
-    pub fn value(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Attention => "attention",
-            Self::History => "history",
-            Self::All => "all",
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Active => "Active",
-            Self::Attention => "Needs attention",
-            Self::History => "History",
-            Self::All => "All assignments",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "active" => Some(Self::Active),
-            "attention" => Some(Self::Attention),
-            "history" => Some(Self::History),
-            "all" => Some(Self::All),
-            _ => None,
-        }
-    }
     pub fn accepts(self, task: &WorkTaskSummary) -> bool {
         let group = if let Some(phase) = task.workflow_phase {
             match phase {
@@ -221,26 +176,6 @@ impl WorkScopeCounts {
             WorkListScope::History => self.history,
             WorkListScope::All => self.all,
         }
-    }
-}
-impl WorkStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Queued => "Queued",
-            Self::Running => "Running",
-            Self::CancelRequested => "Stopping",
-            Self::AwaitingReview => "Ready for review",
-            Self::Completed => "Accepted",
-            Self::Cancelled => "Cancelled",
-            Self::Failed => "Failed",
-            Self::QuotaBlocked => "Quota blocked",
-            Self::BlockedAuth => "Sign-in required",
-            Self::BlockedPermission => "Permission blocked",
-            Self::NeedsReconcile => "Reconciliation required",
-        }
-    }
-    pub fn is_processing(self) -> bool {
-        matches!(self, Self::Queued | Self::Running | Self::CancelRequested)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
