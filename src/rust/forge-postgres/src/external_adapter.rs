@@ -188,17 +188,38 @@ enum Ty {
     Text,
     Bool,
     Int,
+    Int4,
     Json,
     Ts,
 }
 
+fn is_int4_column(table: &str, column: &str) -> bool {
+    matches!(
+        (table, column),
+        (
+            "forge_external_workflow.workflows",
+            "plan_revisions" | "code_revisions"
+        ) | (
+            "forge_external_workflow.actions",
+            "generation" | "checkpoint_generation"
+        ) | (
+            "forge_external_workflow.plan_approve_overrides",
+            "prior_plan_revisions"
+        )
+    )
+}
+
 /// The workflow adapter's column discipline, duplicated for
 /// the external tables: *_id is a uuid except owner_id,
-/// *_at is a timestamp, the value's JSON type decides the
-/// rest. target_json is TEXT in reviews (a string value
-/// reads Text anyway); created_at of plan_approve_overrides
-/// binds an ISO string as timestamptz.
-fn col_type(column: &str, value: &Value) -> Ty {
+/// *_at is a timestamp, known integer columns bind INT4, and
+/// the value's JSON type decides the rest. target_json is
+/// TEXT in reviews (a string value reads Text anyway);
+/// created_at of plan_approve_overrides binds an ISO string
+/// as timestamptz.
+fn col_type(table: &str, column: &str, value: &Value) -> Ty {
+    if is_int4_column(table, column) {
+        return Ty::Int4;
+    }
     if column == "owner_id" || column == "worker_id" {
         return Ty::Text;
     }
@@ -216,12 +237,13 @@ fn col_type(column: &str, value: &Value) -> Ty {
     }
 }
 
-fn bind(params: &mut Params, ty: Ty, value: &Value) {
+fn bind(params: &mut Params, ty: Ty, value: &Value) -> Result<(), WorkError> {
     match (ty, value) {
         (_, Value::Null) => match ty {
             Ty::Uuid => params.push(Box::new(Option::<Uuid>::None)),
             Ty::Bool => params.push(Box::new(Option::<bool>::None)),
             Ty::Int => params.push(Box::new(Option::<i64>::None)),
+            Ty::Int4 => params.push(Box::new(Option::<i32>::None)),
             Ty::Json => params.push(Box::new(Option::<Value>::None)),
             _ => params.push(Box::new(Option::<String>::None)),
         },
@@ -232,15 +254,25 @@ fn bind(params: &mut Params, ty: Ty, value: &Value) {
         (Ty::Int, Value::Number(number)) => {
             params.push(Box::new(number.as_i64().unwrap_or_default()))
         }
+        (Ty::Int4, Value::Number(number)) => {
+            let value = number
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| WorkError::store("INT4 parameter out of range"))?;
+            params.push(Box::new(value));
+        }
         (Ty::Json, other) => params.push(Box::new(other.clone())),
         (_, Value::String(text)) => params.push(Box::new(text.clone())),
         (_, other) => params.push(Box::new(other.to_string())),
     }
+    Ok(())
 }
 
 fn placeholder(index: usize, ty: Ty) -> String {
     match ty {
         Ty::Ts => format!("${index}::timestamptz"),
+        Ty::Int => format!("${index}::bigint"),
+        Ty::Int4 => format!("${index}::integer"),
         Ty::Json => format!("${index}::jsonb"),
         Ty::Uuid => format!("${index}::uuid"),
         _ => format!("${index}"),
@@ -264,29 +296,29 @@ impl<'x, 't, 'c, 'o> ExternalTxImpl<'x, 't, 'c, 'o> {
         self.tx.execute_count(sql, &refs(params)).map_err(work_err)
     }
 
-    fn insert_sql(&self, table: &str, row: &Value) -> (String, Params) {
+    fn insert_sql(&self, table: &str, row: &Value) -> Result<(String, Params), WorkError> {
         let object = row.as_object().cloned().unwrap_or_default();
         let mut columns = Vec::new();
         let mut places = Vec::new();
         let mut params: Params = Vec::new();
         for (index, (column, value)) in object.iter().enumerate() {
-            let ty = col_type(column, value);
+            let ty = col_type(table, column, value);
             columns.push(format!("\"{column}\""));
             places.push(placeholder(index + 1, ty));
-            bind(&mut params, ty, value);
+            bind(&mut params, ty, value)?;
         }
-        (
+        Ok((
             format!(
                 "INSERT INTO {table}({}) VALUES({})",
                 columns.join(","),
                 places.join(",")
             ),
             params,
-        )
+        ))
     }
 
     fn insert_row(&mut self, table: &str, row: &Value) -> Result<(), WorkError> {
-        let (sql, params) = self.insert_sql(table, row);
+        let (sql, params) = self.insert_sql(table, row)?;
         self.exec(&sql, &params).map(|_| ())
     }
 
@@ -305,13 +337,26 @@ impl<'x, 't, 'c, 'o> ExternalTxImpl<'x, 't, 'c, 'o> {
         let mut params: Params = Vec::new();
         for (column, value) in object.iter() {
             if let Some(incr) = value.get("$incr").and_then(Value::as_i64) {
-                params.push(Box::new(incr));
-                assignments.push(format!("\"{column}\"=\"{column}\"+${}", params.len()));
+                if is_int4_column(table, column) {
+                    let incr = i32::try_from(incr)
+                        .map_err(|_| WorkError::store("INT4 increment out of range"))?;
+                    params.push(Box::new(incr));
+                    assignments.push(format!(
+                        "\"{column}\"=\"{column}\"+${}::integer",
+                        params.len()
+                    ));
+                } else {
+                    params.push(Box::new(incr));
+                    assignments.push(format!(
+                        "\"{column}\"=\"{column}\"+${}::bigint",
+                        params.len()
+                    ));
+                }
             } else if value.get("$now").and_then(Value::as_bool) == Some(true) {
                 assignments.push(format!("\"{column}\"=clock_timestamp()"));
             } else {
-                let ty = col_type(column, value);
-                bind(&mut params, ty, value);
+                let ty = col_type(table, column, value);
+                bind(&mut params, ty, value)?;
                 assignments.push(format!("\"{column}\"={}", placeholder(params.len(), ty)));
             }
         }
@@ -576,7 +621,7 @@ impl ExternalTx for ExternalTxImpl<'_, '_, '_, '_> {
     }
 
     fn create_workflow(&mut self, row: &Value) -> Result<(Value, bool), WorkError> {
-        let (sql, params) = self.insert_sql("forge_external_workflow.workflows", row);
+        let (sql, params) = self.insert_sql("forge_external_workflow.workflows", row)?;
         let sql = format!(
             "WITH ins AS ({sql} ON CONFLICT(owner_id,project_alias,root_task_id) DO NOTHING RETURNING *) SELECT to_jsonb(ins) FROM ins"
         );
@@ -608,14 +653,24 @@ impl ExternalTx for ExternalTxImpl<'_, '_, '_, '_> {
     }
 
     fn save_workflow(&mut self, w: &Value) -> Result<Option<i64>, WorkError> {
+        let plan_revisions: i32 = match w["plan_revisions"].as_i64() {
+            Some(value) => i32::try_from(value)
+                .map_err(|_| WorkError::store("plan_revisions out of INT4 range"))?,
+            None => 0,
+        };
+        let code_revisions: i32 = match w["code_revisions"].as_i64() {
+            Some(value) => i32::try_from(value)
+                .map_err(|_| WorkError::store("code_revisions out of INT4 range"))?,
+            None => 0,
+        };
         let params: &[&(dyn ToSql + Sync)] = &[
             &w["active_task_id"]
                 .as_str()
                 .and_then(|text| Uuid::parse_str(text).ok())
                 .unwrap_or_default(),
             &w["phase"].as_str().unwrap_or_default(),
-            &w["plan_revisions"].as_i64().unwrap_or_default(),
-            &w["code_revisions"].as_i64().unwrap_or_default(),
+            &plan_revisions,
+            &code_revisions,
             &w["enabled"].as_bool().unwrap_or_default(),
             &w["state"],
             &w["workflow_id"]
@@ -963,7 +1018,7 @@ impl ExternalTx for ExternalTxImpl<'_, '_, '_, '_> {
     }
 
     fn insert_action_row(&mut self, row: &Value) -> Result<Value, WorkError> {
-        let (sql, params) = self.insert_sql("forge_external_workflow.actions", row);
+        let (sql, params) = self.insert_sql("forge_external_workflow.actions", row)?;
         let sql = format!("WITH ins AS ({sql} RETURNING *) SELECT to_jsonb(ins) FROM ins");
         self.one(&sql, &params)?
             .ok_or_else(|| WorkError::store("External action insert vanished"))
@@ -1252,6 +1307,8 @@ impl RetryEvents for ExternalTxImpl<'_, '_, '_, '_> {
             return Err(invalid("Invalid retained event count".to_string()));
         }
         validate_proof("planning", source_id, digest).map_err(invalid)?;
+        let used =
+            i32::try_from(used).map_err(|_| invalid("Invalid retained event count".to_string()))?;
         let params: &[&(dyn ToSql + Sync)] = &[&event_id, &used, &source_id, &digest];
         self.tx
             .call_json(
@@ -1422,5 +1479,76 @@ impl PgExternalWorkflow {
             Ok(Value::Null)
         })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn external_column_types_and_placeholders_handle_int4_and_bigint() {
+        for (table, column, value) in [
+            (
+                "forge_external_workflow.workflows",
+                "plan_revisions",
+                json!(0),
+            ),
+            (
+                "forge_external_workflow.workflows",
+                "code_revisions",
+                json!(3),
+            ),
+            ("forge_external_workflow.actions", "generation", json!(1)),
+            (
+                "forge_external_workflow.actions",
+                "checkpoint_generation",
+                Value::Null,
+            ),
+            (
+                "forge_external_workflow.plan_approve_overrides",
+                "prior_plan_revisions",
+                json!(2),
+            ),
+        ] {
+            assert_eq!(
+                col_type(table, column, &value),
+                Ty::Int4,
+                "{table}.{column}"
+            );
+        }
+        for (table, column) in [
+            ("forge_external_workflow.workflows", "revision"),
+            ("forge_external_workflow.actions", "workflow_revision"),
+            (
+                "forge_external_workflow.plan_approve_overrides",
+                "prior_workflow_revision",
+            ),
+            (
+                "forge_external_workflow.plan_approve_overrides",
+                "prior_root_revision",
+            ),
+        ] {
+            assert_eq!(
+                col_type(table, column, &json!(1)),
+                Ty::Int,
+                "{table}.{column}"
+            );
+        }
+        assert_eq!(placeholder(3, Ty::Int4), "$3::integer");
+        assert_eq!(placeholder(8, Ty::Int), "$8::bigint");
+    }
+
+    #[test]
+    fn bind_int4_enforces_i32_bounds_and_preserves_bigint() {
+        let mut params: Params = Vec::new();
+        bind(&mut params, Ty::Int4, &json!(42)).unwrap();
+        bind(&mut params, Ty::Int4, &Value::Null).unwrap();
+        bind(&mut params, Ty::Int, &json!(i64::MAX)).unwrap();
+        assert_eq!(params.len(), 3);
+
+        let mut overflow: Params = Vec::new();
+        assert!(bind(&mut overflow, Ty::Int4, &json!(i64::MAX)).is_err());
     }
 }

@@ -349,11 +349,27 @@ enum Ty {
     Text,
     Bool,
     Int,
+    Int4,
     Json,
     Ts,
 }
 
+fn is_int4_column(table: &str, column: &str) -> bool {
+    matches!(
+        (table, column),
+        ("coding_workflows", "plan_revisions")
+            | ("coding_workflow_reviews", "review_generation")
+            | (
+                "coding_reviews",
+                "review_no" | "round" | "stagnant_rounds" | "infrastructure_retries"
+            )
+    )
+}
+
 fn col_type(table: &str, column: &str, value: &Value) -> Ty {
+    if is_int4_column(table, column) {
+        return Ty::Int4;
+    }
     if matches!(
         (table, column),
         ("coding_tasks", "pinned_recipe" | "defect")
@@ -386,12 +402,13 @@ fn col_type(table: &str, column: &str, value: &Value) -> Ty {
     }
 }
 
-fn bind(params: &mut Params, ty: Ty, value: &Value) {
+fn bind(params: &mut Params, ty: Ty, value: &Value) -> Result<(), WorkError> {
     match (ty, value) {
         (_, Value::Null) => match ty {
             Ty::Uuid => params.push(Box::new(Option::<Uuid>::None)),
             Ty::Bool => params.push(Box::new(Option::<bool>::None)),
             Ty::Int => params.push(Box::new(Option::<i64>::None)),
+            Ty::Int4 => params.push(Box::new(Option::<i32>::None)),
             Ty::Json => params.push(Box::new(Option::<Value>::None)),
             _ => params.push(Box::new(Option::<String>::None)),
         },
@@ -402,16 +419,25 @@ fn bind(params: &mut Params, ty: Ty, value: &Value) {
         (Ty::Int, Value::Number(number)) => {
             params.push(Box::new(number.as_i64().unwrap_or_default()))
         }
+        (Ty::Int4, Value::Number(number)) => {
+            let value = number
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| WorkError::store("INT4 parameter out of range"))?;
+            params.push(Box::new(value));
+        }
         (Ty::Json, other) => params.push(Box::new(other.clone())),
         (_, Value::String(text)) => params.push(Box::new(text.clone())),
         (_, other) => params.push(Box::new(other.to_string())),
     }
+    Ok(())
 }
 
 fn placeholder(index: usize, ty: Ty) -> String {
     match ty {
         Ty::Ts => format!("${index}::text::timestamptz"),
         Ty::Int => format!("${index}::bigint"),
+        Ty::Int4 => format!("${index}::integer"),
         Ty::Json => format!("${index}::jsonb"),
         Ty::Uuid => format!("${index}::uuid"),
         _ => format!("${index}"),
@@ -435,7 +461,7 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
         self.tx.execute_count(sql, &refs(params)).map_err(work_err)
     }
 
-    fn insert_sql(&self, table: &str, row: &Value) -> (String, Params) {
+    fn insert_sql(&self, table: &str, row: &Value) -> Result<(String, Params), WorkError> {
         let object = row.as_object().cloned().unwrap_or_default();
         let mut columns = Vec::new();
         let mut places = Vec::new();
@@ -444,16 +470,16 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
             let ty = col_type(table, column, value);
             columns.push(format!("\"{column}\""));
             places.push(placeholder(index + 1, ty));
-            bind(&mut params, ty, value);
+            bind(&mut params, ty, value)?;
         }
-        (
+        Ok((
             format!(
                 "INSERT INTO forge_agent.{table}({}) VALUES({})",
                 columns.join(","),
                 places.join(",")
             ),
             params,
-        )
+        ))
     }
 
     fn insert_row(
@@ -462,7 +488,7 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
         row: &Value,
         suffix: &str,
     ) -> Result<Option<Value>, WorkError> {
-        let (sql, params) = self.insert_sql(table, row);
+        let (sql, params) = self.insert_sql(table, row)?;
         let sql = format!("{sql} {suffix}");
         if suffix.contains("RETURNING") {
             self.one(&sql, &params)
@@ -483,16 +509,26 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
         let mut params: Params = Vec::new();
         for (column, value) in object.iter() {
             if let Some(incr) = value.get("$incr").and_then(Value::as_i64) {
-                params.push(Box::new(incr));
-                assignments.push(format!(
-                    "\"{column}\"=\"{column}\"+${}::bigint",
-                    params.len()
-                ));
+                if is_int4_column(table, column) {
+                    let incr = i32::try_from(incr)
+                        .map_err(|_| WorkError::store("INT4 increment out of range"))?;
+                    params.push(Box::new(incr));
+                    assignments.push(format!(
+                        "\"{column}\"=\"{column}\"+${}::integer",
+                        params.len()
+                    ));
+                } else {
+                    params.push(Box::new(incr));
+                    assignments.push(format!(
+                        "\"{column}\"=\"{column}\"+${}::bigint",
+                        params.len()
+                    ));
+                }
             } else if value.get("$now").and_then(Value::as_bool) == Some(true) {
                 assignments.push(format!("\"{column}\"=clock_timestamp()"));
             } else {
                 let ty = col_type(table, column, value);
-                bind(&mut params, ty, value);
+                bind(&mut params, ty, value)?;
                 assignments.push(format!("\"{column}\"={}", placeholder(params.len(), ty)));
             }
         }
@@ -1085,7 +1121,7 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
     }
 
     fn queue_workflow_review(&mut self, row: &Value) -> Result<Option<Uuid>, WorkError> {
-        let (sql, params) = self.insert_sql("coding_workflow_reviews", row);
+        let (sql, params) = self.insert_sql("coding_workflow_reviews", row)?;
         let sql = format!("{sql} ON CONFLICT DO NOTHING RETURNING workflow_review_id");
         let rows = self.tx.query_rows(&sql, &refs(&params)).map_err(work_err)?;
         Ok(rows
@@ -1094,7 +1130,7 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
     }
 
     fn insert_action(&mut self, row: &Value) -> Result<Uuid, WorkError> {
-        let (sql, params) = self.insert_sql("coding_workflow_actions", row);
+        let (sql, params) = self.insert_sql("coding_workflow_actions", row)?;
         let sql = format!("{sql} RETURNING action_id");
         let rows = self.tx.query_rows(&sql, &refs(&params)).map_err(work_err)?;
         rows.first()
@@ -1585,7 +1621,7 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
     }
 
     fn insert_workflow_review(&mut self, row: &Value) -> Result<Uuid, WorkError> {
-        let (sql, params) = self.insert_sql("coding_workflow_reviews", row);
+        let (sql, params) = self.insert_sql("coding_workflow_reviews", row)?;
         let sql = format!("{sql} RETURNING workflow_review_id");
         let rows = self.tx.query_rows(&sql, &refs(&params)).map_err(work_err)?;
         rows.first()
@@ -2168,7 +2204,7 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
     }
 
     fn insert_action_returning(&mut self, row: &Value) -> Result<Option<Uuid>, WorkError> {
-        let (sql, params) = self.insert_sql("coding_workflow_actions", row);
+        let (sql, params) = self.insert_sql("coding_workflow_actions", row)?;
         let sql = format!("{sql} ON CONFLICT DO NOTHING RETURNING action_id");
         let rows = self.tx.query_rows(&sql, &refs(&params)).map_err(work_err)?;
         Ok(rows
@@ -2529,6 +2565,9 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
         task_id: Uuid,
         attempt_no: i64,
     ) -> Result<Option<Uuid>, WorkError> {
+        let Ok(attempt_no) = i32::try_from(attempt_no) else {
+            return Ok(None);
+        };
         let params: Params = vec![
             Box::new(self.owner.to_string()),
             Box::new(project.to_string()),
@@ -3017,6 +3056,8 @@ impl RetryEvents for WorkflowTxImpl<'_, '_, '_, '_> {
             return Err(invalid("Invalid retained event count".to_string()));
         }
         validate_proof("planning", source_id, digest).map_err(invalid)?;
+        let used =
+            i32::try_from(used).map_err(|_| invalid("Invalid retained event count".to_string()))?;
         let params: &[&(dyn ToSql + Sync)] = &[&event_id, &used, &source_id, &digest];
         self.tx
             .call_json(
@@ -3096,6 +3137,30 @@ mod tests {
         assert_eq!(col_type("coding_tasks", "id", &json!("x")), Ty::Uuid);
         assert_eq!(col_type("coding_tasks", "created_at", &json!("x")), Ty::Ts);
         assert_eq!(col_type("coding_tasks", "revision", &json!(3)), Ty::Int);
+        assert_eq!(
+            col_type("coding_workflows", "plan_revisions", &json!(1)),
+            Ty::Int4
+        );
+        assert_eq!(
+            col_type("coding_workflow_reviews", "review_generation", &json!(0)),
+            Ty::Int4
+        );
+        for column in [
+            "review_no",
+            "round",
+            "stagnant_rounds",
+            "infrastructure_retries",
+        ] {
+            assert_eq!(
+                col_type("coding_reviews", column, &json!(0)),
+                Ty::Int4,
+                "coding_reviews.{column}"
+            );
+        }
+        assert_eq!(
+            col_type("coding_workflows", "plan_revisions", &Value::Null),
+            Ty::Int4
+        );
         assert_eq!(col_type("coding_tasks", "enabled", &json!(true)), Ty::Bool);
         assert_eq!(col_type("coding_tasks", "snapshot", &json!({})), Ty::Json);
         assert_eq!(col_type("coding_tasks", "title", &json!("t")), Ty::Text);
@@ -3114,9 +3179,22 @@ mod tests {
     fn placeholders_carry_the_casts() {
         assert_eq!(placeholder(2, Ty::Ts), "$2::text::timestamptz");
         assert_eq!(placeholder(4, Ty::Int), "$4::bigint");
+        assert_eq!(placeholder(5, Ty::Int4), "$5::integer");
         assert_eq!(placeholder(3, Ty::Json), "$3::jsonb");
         assert_eq!(placeholder(1, Ty::Uuid), "$1::uuid");
         assert_eq!(placeholder(4, Ty::Text), "$4");
+    }
+
+    #[test]
+    fn bind_int4_enforces_i32_bounds_and_preserves_bigint() {
+        let mut params: Params = Vec::new();
+        bind(&mut params, Ty::Int4, &json!(2)).unwrap();
+        bind(&mut params, Ty::Int4, &Value::Null).unwrap();
+        bind(&mut params, Ty::Int, &json!(i64::MAX)).unwrap();
+        assert_eq!(params.len(), 3);
+
+        let mut overflow: Params = Vec::new();
+        assert!(bind(&mut overflow, Ty::Int4, &json!(i64::MAX)).is_err());
     }
 
     #[test]
