@@ -39,7 +39,7 @@ pub const STREAMING_EXCEPTIONS: &[ProcessSiteEntry] = &[
         "permanent outlier: background example fixture",
     ),
     (
-        "forge-work-worker/src/runner.rs",
+        "forge-work-worker/src/runner/execute.rs",
         1,
         "Gen 3 streaming: coding-agent CLI launcher with process_group(0)",
     ),
