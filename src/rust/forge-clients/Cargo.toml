@@ -15,7 +15,7 @@ cargo = ["process"]
 make = ["process", "dep:forge-macros"]
 nodejs = ["process", "dep:forge-macros"]
 pg = ["process"]
-systemd = ["process"]
+systemd = ["process", "dep:forge-macros"]
 ssh = ["process"]
 rclone = ["process"]
 trunk = ["process", "dep:forge-macros"]
@@ -144,3 +144,8 @@ required-features = ["rustc", "test-doubles"]
 name = "ip_unit"
 path = "tests/ip_unit.rs"
 required-features = ["ip", "test-doubles"]
+
+[[test]]
+name = "systemd_unit"
+path = "tests/systemd_unit.rs"
+required-features = ["systemd", "test-doubles"]

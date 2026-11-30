@@ -131,9 +131,14 @@ pub struct {{{name}}} {
 impl {{{name}}} {
     pub fn {{{fn_name}}}({{#params}}{{{name}}}: {{{rust_type}}}, {{/params}}) -> Self {
         Self {
+{{#field_inits}}
+            {{{name}}}: {{{expr}}},
+{{/field_inits}}
+{{^field_inits}}
 {{#params}}
-            {{{name}}}: {{{init_expr}}},
+            {{{name}}}: {{#init_expr}}{{{ . }}}{{/init_expr}},
 {{/params}}
+{{/field_inits}}
         }
     }
 }
@@ -246,6 +251,16 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#required_enum_str}}
         argv.push(options.{{{field}}}.{{{method}}}().to_string());
 {{/required_enum_str}}
+{{#enum_variant_flag}}
+        if matches!(options.{{{field}}}, {{{pattern}}}) {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/enum_variant_flag}}
+{{#param_bool_flag}}
+        if {{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/param_bool_flag}}
 {{#extend_args}}
         argv.extend(options.{{{ . }}}.iter().cloned());
 {{/extend_args}}
@@ -374,6 +389,11 @@ impl<P> {{{type_prefix}}}Client<P> {
             crate::tool::validate_non_empty_arg("{{{error_field}}}", item)?;
         }
 {{/list_non_empty_args}}
+{{#non_zero_field}}
+        if options.{{{field}}} == 0 {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/non_zero_field}}
 {{/validations}}
 
         let mut argv = vec![self.policy.{{{program_field}}}.clone()];
@@ -399,6 +419,9 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#required_string}}
         argv.push(options.{{{ . }}}.clone());
 {{/required_string}}
+{{#required_display}}
+        argv.push(options.{{{ . }}}.to_string());
+{{/required_display}}
 {{#optional_path}}
         if let Some(path) = &options.{{{ . }}} {
 {{#flag}}
@@ -452,6 +475,11 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#required_enum_str}}
         argv.push(options.{{{field}}}.{{{method}}}().to_string());
 {{/required_enum_str}}
+{{#enum_variant_flag}}
+        if matches!(options.{{{field}}}, {{{pattern}}}) {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/enum_variant_flag}}
 {{#joined_enum_list}}
         if !options.{{{field}}}.is_empty() {
             let items: Vec<&'static str> = options.{{{field}}}.iter().map(|item| item.{{{method}}}()).collect();

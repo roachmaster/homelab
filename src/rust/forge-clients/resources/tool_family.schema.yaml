@@ -139,8 +139,22 @@ fields:
                             required: true
                           init_expr:
                             schema: text
-                            required: true
+                            required: false
                     required: true
+                  field_inits:
+                    schema:
+                      type: list
+                      item:
+                        type: object
+                        allow_unknown: false
+                        fields:
+                          name:
+                            schema: text
+                            required: true
+                          expr:
+                            schema: text
+                            required: true
+                    required: false
             required: false
     required: false
   builders:
@@ -243,6 +257,33 @@ fields:
                     required: false
                   required_enum_str:
                     schema: bool
+                    required: false
+                  enum_variant_flag:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        pattern:
+                          schema: text
+                          required: true
+                        flag:
+                          schema: text
+                          required: true
+                    required: false
+                  param_bool_flag:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        flag:
+                          schema: text
+                          required: true
                     required: false
                   extend_args:
                     schema: text
@@ -458,6 +499,9 @@ fields:
                   list_non_empty_args:
                     schema: bool
                     required: false
+                  non_zero_field:
+                    schema: bool
+                    required: false
                   field:
                     schema: text
                     required: false
@@ -542,6 +586,24 @@ fields:
                     required: false
                   required_enum_str:
                     schema: bool
+                    required: false
+                  enum_variant_flag:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        pattern:
+                          schema: text
+                          required: true
+                        flag:
+                          schema: text
+                          required: true
+                    required: false
+                  required_display:
+                    schema: text
                     required: false
                   joined_enum_list:
                     schema: bool
