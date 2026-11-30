@@ -956,7 +956,7 @@ impl ExternalTx for ExternalTxImpl<'_, '_, '_, '_> {
         let params: &[&(dyn ToSql + Sync)] = &[&expired, &action_id];
         self.tx
             .call_json(
-                "WITH upd AS (UPDATE forge_external_workflow.actions SET status='failed',lease_token=<redacted>,lease_role=NULL,lease_until=NULL,result=$1::jsonb,updated_at=clock_timestamp() WHERE action_id=$2 AND status IN('queued','leased') AND(deadline_at<=clock_timestamp() OR generation>=10000) RETURNING *) SELECT to_jsonb(upd) FROM upd",
+                "WITH upd AS (UPDATE forge_external_workflow.actions SET status='failed',lease_token=NULL,lease_role=NULL,lease_until=NULL,result=$1::jsonb,updated_at=clock_timestamp() WHERE action_id=$2 AND status IN('queued','leased') AND(deadline_at<=clock_timestamp() OR generation>=10000) RETURNING *) SELECT to_jsonb(upd) FROM upd",
                 params,
             )
             .map_err(work_err)
@@ -995,7 +995,7 @@ impl ExternalTx for ExternalTxImpl<'_, '_, '_, '_> {
         let params: &[&(dyn ToSql + Sync)] = &[&result, &workflow_id];
         self.tx
             .execute_count(
-                "UPDATE forge_external_workflow.actions SET status='failed',result=$1::jsonb,lease_token=<redacted>,lease_role=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE workflow_id=$2 AND status IN('queued','leased')",
+                "UPDATE forge_external_workflow.actions SET status='failed',result=$1::jsonb,lease_token=NULL,lease_role=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE workflow_id=$2 AND status IN('queued','leased')",
                 params,
             )
             .map_err(work_err)
@@ -1232,12 +1232,12 @@ impl RetryEvents for ExternalTxImpl<'_, '_, '_, '_> {
         }
         let params: &[&(dyn ToSql + Sync)] = &[&project, &scope_kind, &scope_id];
         self.tx
-            .call_scalar(
+            .call_scalar::<i32>(
                 "SELECT forge_agent.retry_event_resolve_open_scope($1,$2,$3) AS resolved",
                 params,
             )
             .map_err(work_err)
-            .map(|value: Option<i64>| value.unwrap_or(0))
+            .map(|value: Option<i32>| value.map(i64::from).unwrap_or(0))
     }
 
     fn adopt_legacy(

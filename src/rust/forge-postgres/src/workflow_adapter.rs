@@ -2998,12 +2998,12 @@ impl RetryEvents for WorkflowTxImpl<'_, '_, '_, '_> {
         }
         let params: &[&(dyn ToSql + Sync)] = &[&project, &scope_kind, &scope_id];
         self.tx
-            .call_scalar(
+            .call_scalar::<i32>(
                 "SELECT forge_agent.retry_event_resolve_open_scope($1,$2,$3) AS resolved",
                 params,
             )
             .map_err(work_err)
-            .map(|value: Option<i64>| value.unwrap_or(0))
+            .map(|value: Option<i32>| value.map(i64::from).unwrap_or(0))
     }
 
     fn adopt_legacy(
