@@ -44,4 +44,12 @@ fields:
           validate_expr:
             schema: text
             required: false
+          has_lib_exports:
+            schema: bool
+            required: false
+          lib_exports:
+            schema:
+              type: list
+              item: text
+            required: false
     required: true

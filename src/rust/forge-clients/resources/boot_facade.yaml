@@ -11,6 +11,8 @@ clients:
     io_builder: build_process_io
     io_fallible: false
     validate_expr: 'validate_process_mode("process", cfg)?;'
+    has_lib_exports: true
+    lib_exports: [ProcessCall, ProcessOps, ProcessService]
   - feature: git
     pascal: Git
     binding: GIT_BINDING
@@ -20,6 +22,8 @@ clients:
     is_wrapper: true
     is_tool: false
     validate_expr: 'validate_git_config(cfg)?;'
+    has_lib_exports: true
+    lib_exports: [GitClient, GitError, GitOps, GitPolicy, GitRepo]
   - feature: cargo
     pascal: Cargo
     binding: CARGO_BINDING
@@ -124,6 +128,8 @@ clients:
     is_service: false
     is_wrapper: true
     is_tool: true
+    has_lib_exports: true
+    lib_exports: [KillClient, KillOps, KillPolicy, Signal]
   - feature: gh
     pascal: Gh
     binding: GH_BINDING
@@ -184,6 +190,8 @@ clients:
     io_builder: build_disk_io
     io_fallible: true
     validate_expr: 'validate_disk_mode(cfg)?;'
+    has_lib_exports: true
+    lib_exports: [DiskOps, DiskService]
   - feature: node
     pascal: Node
     binding: NODE_BINDING
@@ -196,3 +204,5 @@ clients:
     io_builder: build_node_io
     io_fallible: true
     validate_expr: 'validate_node_mode(cfg)?;'
+    has_lib_exports: true
+    lib_exports: [NodeOps, NodeService]

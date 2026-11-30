@@ -51,53 +51,13 @@ pub mod trunk;
 #[cfg(feature = "uname")]
 pub mod uname;
 
-#[cfg(feature = "apt")]
-pub use apt::{AptClient, AptOps, AptPolicy};
 pub use boot::{register, Clients, FacadeConfig, FacadeError, FacadeFactory, FacadeProvider};
-#[cfg(feature = "cargo")]
-pub use cargo::{CargoClient, CargoOps, CargoPolicy};
-#[cfg(feature = "disk")]
-pub use disk::{DiskOps, DiskService};
-#[cfg(feature = "fifo")]
-pub use fifo::{FifoClient, FifoOps, FifoPolicy};
-#[cfg(feature = "gh")]
-pub use gh::{GhClient, GhOps, GhPolicy};
-#[cfg(feature = "git")]
-pub use git::{GitClient, GitError, GitOps, GitPolicy, GitRepo};
-#[cfg(feature = "gpg")]
-pub use gpg::{GpgClient, GpgOps, GpgPolicy};
-#[cfg(feature = "ip")]
-pub use ip::{IpClient, IpOps, IpPolicy};
-#[cfg(feature = "kill")]
-pub use kill::{KillClient, KillOps, KillPolicy, Signal};
-#[cfg(feature = "make")]
-pub use make::{MakeClient, MakeOps, MakePolicy};
-#[cfg(feature = "node")]
-pub use node::{NodeOps, NodeService};
-#[cfg(feature = "nodejs")]
-pub use nodejs::{NodeJsClient, NodeJsOps, NodeJsPolicy};
-#[cfg(feature = "pg")]
-pub use pg::{PgClient, PgOps, PgPolicy};
-#[cfg(feature = "process")]
-pub use process::{ProcessCall, ProcessOps, ProcessService};
-#[cfg(feature = "procps")]
-pub use procps::{ProcpsClient, ProcpsOps, ProcpsPolicy};
-#[cfg(feature = "python")]
-pub use python::{PythonClient, PythonOps, PythonPolicy};
-#[cfg(feature = "rclone")]
-pub use rclone::{RcloneClient, RcloneOps, RclonePolicy};
-#[cfg(feature = "rustc")]
-pub use rustc::{RustcClient, RustcOps, RustcPolicy};
 pub use spy::{SpyEntry, SpyIoClient, SpyRecorder};
-#[cfg(feature = "ss")]
-pub use ss::{SsClient, SsOps, SsPolicy};
-#[cfg(feature = "ssh")]
-pub use ssh::{SshClient, SshOps, SshPolicy};
-#[cfg(feature = "systemd")]
-pub use systemd::{SystemdClient, SystemdOps, SystemdPolicy};
 #[cfg(feature = "process")]
 pub use tool::BoundedText;
-#[cfg(feature = "trunk")]
-pub use trunk::{TrunkClient, TrunkOps, TrunkPolicy};
-#[cfg(feature = "uname")]
-pub use uname::{UnameClient, UnameOps, UnamePolicy};
+
+forge_macros::render_template!(
+    "forge-clients/resources/boot_facade.yaml",
+    "forge-clients/templates/lib_exports.tmpl",
+    "forge-clients/resources/boot_facade.schema.yaml",
+);
