@@ -1,4 +1,4 @@
-//! Bounded `cargo` and version-only `cargo::rustc` client facade over [`crate::process`].
+//! Bounded `cargo` client facade over [`crate::process`].
 
 mod modules;
 
@@ -12,16 +12,6 @@ pub use modules::boot::{memory_cargo, MemoryCargoClient};
 pub use modules::boot::{register, register_with, spy_cargo, CargoFactory, CargoSpyClient};
 pub use modules::client::{
     CargoClient, CargoFeatures, CargoFmtMode, CargoFmtOptions, CargoMetadataOptions, CargoOptions,
-    CargoPackageSelection, CargoPolicy, DEFAULT_CARGO_PROGRAM, DEFAULT_RUSTC_PROGRAM,
+    CargoPackageSelection, CargoPolicy, DEFAULT_CARGO_PROGRAM,
 };
 pub use modules::ops::{BoxedCargoClient, CargoOps};
-
-pub mod rustc {
-    //! Narrow `rustc` surface strictly limited to version queries (`--version`, `-Vv`).
-
-    #[cfg(any(test, feature = "test-doubles"))]
-    pub use super::modules::rustc::{memory_rustc, MemoryRustcVersionClient};
-    pub use super::modules::rustc::{
-        spy_rustc, BoxedRustcVersionClient, RustcSpyClient, RustcVersionClient, RustcVersionOps,
-    };
-}

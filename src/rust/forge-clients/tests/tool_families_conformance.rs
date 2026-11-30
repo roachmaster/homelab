@@ -1,12 +1,16 @@
 //! Layer 2 component, spy, and boot-conformance tests for the 9 `forge-clients` tool families.
 
 use forge_clients::boot::{
-    register, CargoConfig, FacadeConfig, FacadeError, MakeConfig, NodeJsConfig, PgConfig,
-    PythonConfig, RcloneConfig, SshConfig, SystemdConfig, TrunkConfig, CARGO_BINDING,
-    FACADE_BINDING, GROUP_ID, MAKE_BINDING, NODEJS_BINDING, PG_BINDING, PYTHON_BINDING,
-    RCLONE_BINDING, SSH_BINDING, SYSTEMD_BINDING, TRUNK_BINDING,
+    register, CargoConfig, FacadeConfig, FacadeError, FifoConfig, IpConfig, KillConfig, MakeConfig,
+    NodeJsConfig, PgConfig, PythonConfig, RcloneConfig, RustcConfig, SshConfig, SystemdConfig,
+    TrunkConfig, CARGO_BINDING, FACADE_BINDING, FIFO_BINDING, GROUP_ID, IP_BINDING, KILL_BINDING,
+    MAKE_BINDING, NODEJS_BINDING, PG_BINDING, PYTHON_BINDING, RCLONE_BINDING, RUSTC_BINDING,
+    SSH_BINDING, SYSTEMD_BINDING, TRUNK_BINDING,
 };
 use forge_clients::cargo::{self, CargoOptions, CargoPackageSelection, CargoPolicy};
+use forge_clients::fifo::{self, FifoCreateOptions, FifoPolicy};
+use forge_clients::ip::{self, IpInterfaceFilter, IpPolicy};
+use forge_clients::kill::{self, KillPolicy, Signal};
 use forge_clients::make::{self, MakePolicy, MakeRunOptions, MakeVar};
 use forge_clients::nodejs::{self, NodeJsPolicy, NodeScriptOptions};
 use forge_clients::pg::{self, PgConnection, PgPolicy, PsqlOptions};
@@ -19,6 +23,7 @@ use forge_clients::python::{self, PythonModuleOptions, PythonPolicy};
 use forge_clients::rclone::{
     self, RcloneCommonOptions, RcloneLocation, RclonePolicy, RcloneTargetOptions,
 };
+use forge_clients::rustc::{self, RustEdition, RustcCompileOptions, RustcPolicy};
 use forge_clients::ssh::{self, SshExecOptions, SshPolicy, SshTransportOptions};
 use forge_clients::systemd::{self, JournalctlOptions, SystemctlOptions, SystemdPolicy};
 use forge_clients::tool::{DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT};
@@ -61,6 +66,10 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
     let rclone_mem = MemoryProcessClient::new();
     let trunk_mem = MemoryProcessClient::new();
     let python_mem = MemoryProcessClient::new();
+    let rustc_mem = MemoryProcessClient::new();
+    let ip_mem = MemoryProcessClient::new();
+    let fifo_mem = MemoryProcessClient::new();
+    let kill_mem = MemoryProcessClient::new();
 
     let cfg = FacadeConfig::empty()
         .with_cargo(CargoConfig::memory(
@@ -89,7 +98,14 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
         .with_python(PythonConfig::memory(
             python_mem.clone(),
             PythonPolicy::default(),
-        ));
+        ))
+        .with_rustc(RustcConfig::memory(
+            rustc_mem.clone(),
+            RustcPolicy::default(),
+        ))
+        .with_ip(IpConfig::memory(ip_mem.clone(), IpPolicy::default()))
+        .with_fifo(FifoConfig::memory(fifo_mem.clone(), FifoPolicy::default()))
+        .with_kill(KillConfig::memory(kill_mem.clone(), KillPolicy::default()));
 
     let prepared = register(cfg).unwrap();
     assert_eq!(prepared.info().id(), GROUP_ID);
@@ -106,6 +122,10 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
             RCLONE_BINDING,
             TRUNK_BINDING,
             PYTHON_BINDING,
+            RUSTC_BINDING,
+            IP_BINDING,
+            FIFO_BINDING,
+            KILL_BINDING,
         ]
     );
     assert!(prepared.info().requires().is_empty());
@@ -120,6 +140,10 @@ fn conformance_register_is_effect_free_and_publishes_all_nine_enabled_tool_bindi
         &rclone_mem,
         &trunk_mem,
         &python_mem,
+        &rustc_mem,
+        &ip_mem,
+        &fifo_mem,
+        &kill_mem,
     ] {
         assert!(mem.recorded_requests().is_empty());
     }
@@ -137,6 +161,10 @@ fn conformance_each_omitted_tool_family_fails_freeze_and_returns_disabled_client
         ("rclone", RCLONE_BINDING),
         ("trunk", TRUNK_BINDING),
         ("python", PYTHON_BINDING),
+        ("rustc", RUSTC_BINDING),
+        ("ip", IP_BINDING),
+        ("fifo", FIFO_BINDING),
+        ("kill", KILL_BINDING),
     ];
 
     for (name, binding) in bindings {
@@ -237,6 +265,34 @@ fn conformance_each_omitted_tool_family_fails_freeze_and_returns_disabled_client
             binding: PYTHON_BINDING
         })
     ));
+    assert!(matches!(
+        provider.rustc(),
+        Err(FacadeError::DisabledClient {
+            client: "rustc",
+            binding: RUSTC_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.ip(),
+        Err(FacadeError::DisabledClient {
+            client: "ip",
+            binding: IP_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.fifo(),
+        Err(FacadeError::DisabledClient {
+            client: "fifo",
+            binding: FIFO_BINDING
+        })
+    ));
+    assert!(matches!(
+        provider.kill(),
+        Err(FacadeError::DisabledClient {
+            client: "kill",
+            binding: KILL_BINDING
+        })
+    ));
 }
 
 #[test]
@@ -276,6 +332,22 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
     let python_mem = MemoryProcessClient::new();
     python_mem.push_exit(0, b"python-ok\n", b"");
     let python_rec = ProcessSpyRecorder::new();
+
+    let rustc_mem = MemoryProcessClient::new();
+    rustc_mem.push_exit(0, b"", b"");
+    let rustc_rec = ProcessSpyRecorder::new();
+
+    let ip_mem = MemoryProcessClient::new();
+    ip_mem.push_exit(0, b"lo\n", b"");
+    let ip_rec = ProcessSpyRecorder::new();
+
+    let fifo_mem = MemoryProcessClient::new();
+    fifo_mem.push_exit(0, b"", b"");
+    let fifo_rec = ProcessSpyRecorder::new();
+
+    let kill_mem = MemoryProcessClient::new();
+    kill_mem.push_exit(0, b"", b"");
+    let kill_rec = ProcessSpyRecorder::new();
 
     let facade_group = register(
         FacadeConfig::empty()
@@ -323,6 +395,26 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
                 python_mem,
                 python_rec.clone(),
                 PythonPolicy::default(),
+            ))
+            .with_rustc(RustcConfig::spy_memory(
+                rustc_mem,
+                rustc_rec.clone(),
+                RustcPolicy::default(),
+            ))
+            .with_ip(IpConfig::spy_memory(
+                ip_mem,
+                ip_rec.clone(),
+                IpPolicy::default(),
+            ))
+            .with_fifo(FifoConfig::spy_memory(
+                fifo_mem,
+                fifo_rec.clone(),
+                FifoPolicy::default(),
+            ))
+            .with_kill(KillConfig::spy_memory(
+                kill_mem,
+                kill_rec.clone(),
+                KillPolicy::default(),
             )),
     )
     .unwrap();
@@ -521,6 +613,65 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
         vec!["python3", "-m", "pytest", "-q"]
     );
 
+    // 10. rustc
+    provider
+        .rustc()
+        .unwrap()
+        .compile(
+            &RustcCompileOptions {
+                source: PathBuf::from("src/probe.rs"),
+                edition: Some(RustEdition::Edition2024),
+                ..RustcCompileOptions::default()
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(
+        rustc_rec.entries()[0].request.argv,
+        vec!["rustc", "--edition", "2024", "src/probe.rs"]
+    );
+
+    // 11. ip
+    provider
+        .ip()
+        .unwrap()
+        .addr_show(
+            &IpInterfaceFilter {
+                interface: Some("lo".into()),
+                extra_args: Vec::new(),
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(
+        ip_rec.entries()[0].request.argv,
+        vec!["ip", "addr", "show", "dev", "lo"]
+    );
+
+    // 12. fifo
+    provider
+        .fifo()
+        .unwrap()
+        .create(
+            &FifoCreateOptions {
+                path: PathBuf::from("/tmp/forge.pipe"),
+                mode: Some(0o600),
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(
+        fifo_rec.entries()[0].request.argv,
+        vec!["mkfifo", "-m", "0600", "--", "/tmp/forge.pipe"]
+    );
+
+    // 13. kill
+    assert!(provider.kill().unwrap().probe(4242, timeout).unwrap());
+    assert_eq!(
+        kill_rec.entries()[0].request.argv,
+        vec!["kill", "-0", "--", "4242"]
+    );
+
     for entries in [
         cargo_rec.entries(),
         make_rec.entries(),
@@ -531,6 +682,10 @@ fn conformance_facade_provider_executes_all_nine_families_over_spy_and_memory() 
         rclone_rec.entries(),
         trunk_rec.entries(),
         python_rec.entries(),
+        rustc_rec.entries(),
+        ip_rec.entries(),
+        fifo_rec.entries(),
+        kill_rec.entries(),
     ] {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].seq, 1);
@@ -562,21 +717,65 @@ fn conformance_standalone_register_spy_and_memory_helpers_work_for_all_nine_fami
     // Effect-free standalone registers + Spy/Memory helpers
     let cargo_reg = cargo::register(cfg.clone(), CargoPolicy::default()).unwrap();
     assert_eq!(cargo_reg.info().provides(), &[CARGO_BINDING]);
-    let cargo_mem = MemoryProcessClient::new();
-    cargo_mem.push_exit(0, b"1.97.1\n", b"");
+    let _ = cargo::memory_cargo(MemoryProcessClient::new(), CargoPolicy::default());
+    let _ = cargo::spy_cargo(
+        MemoryProcessClient::new(),
+        ProcessSpyRecorder::new(),
+        CargoPolicy::default(),
+    );
+
+    let rustc_reg = rustc::register(cfg.clone(), RustcPolicy::default()).unwrap();
+    assert_eq!(rustc_reg.info().provides(), &[RUSTC_BINDING]);
+    let rustc_mem = MemoryProcessClient::new();
+    rustc_mem.push_exit(0, b"rustc 1.97.1\n", b"");
     let rustc_rec = ProcessSpyRecorder::new();
-    let rustc_spy = cargo::rustc::spy_rustc(cargo_mem, rustc_rec.clone(), CargoPolicy::default());
-    rustc_spy.version(timeout).unwrap();
+    rustc::spy_rustc(rustc_mem, rustc_rec.clone(), RustcPolicy::default())
+        .version(timeout)
+        .unwrap();
     assert_eq!(
         rustc_rec.entries()[0].request.argv,
         vec!["rustc", "--version"]
     );
-    assert_eq!(
-        cargo::rustc::memory_rustc(MemoryProcessClient::new(), CargoPolicy::default())
-            .policy()
-            .rustc_program,
-        "rustc"
-    );
+    let _ = rustc::memory_rustc(MemoryProcessClient::new(), RustcPolicy::default());
+
+    let ip_reg = ip::register(cfg.clone(), IpPolicy::default()).unwrap();
+    assert_eq!(ip_reg.info().provides(), &[IP_BINDING]);
+    let ip_mem = MemoryProcessClient::new();
+    ip_mem.push_exit(0, b"", b"");
+    let ip_rec = ProcessSpyRecorder::new();
+    ip::spy_ip(ip_mem, ip_rec.clone(), IpPolicy::default())
+        .route_show(&IpInterfaceFilter::default(), timeout)
+        .unwrap();
+    assert_eq!(ip_rec.len(), 1);
+    let _ = ip::memory_ip(MemoryProcessClient::new(), IpPolicy::default());
+
+    let fifo_reg = fifo::register(cfg.clone(), FifoPolicy::default()).unwrap();
+    assert_eq!(fifo_reg.info().provides(), &[FIFO_BINDING]);
+    let fifo_mem = MemoryProcessClient::new();
+    fifo_mem.push_exit(0, b"", b"");
+    let fifo_rec = ProcessSpyRecorder::new();
+    fifo::spy_fifo(fifo_mem, fifo_rec.clone(), FifoPolicy::default())
+        .create(
+            &FifoCreateOptions {
+                path: PathBuf::from("/tmp/p"),
+                mode: None,
+            },
+            timeout,
+        )
+        .unwrap();
+    assert_eq!(fifo_rec.len(), 1);
+    let _ = fifo::memory_fifo(MemoryProcessClient::new(), FifoPolicy::default());
+
+    let kill_reg = kill::register(cfg.clone(), KillPolicy::default()).unwrap();
+    assert_eq!(kill_reg.info().provides(), &[KILL_BINDING]);
+    let kill_mem = MemoryProcessClient::new();
+    kill_mem.push_exit(0, b"", b"");
+    let kill_rec = ProcessSpyRecorder::new();
+    kill::spy_kill(kill_mem, kill_rec.clone(), KillPolicy::default())
+        .send(1234, Signal::Term, timeout)
+        .unwrap();
+    assert_eq!(kill_rec.len(), 1);
+    let _ = kill::memory_kill(MemoryProcessClient::new(), KillPolicy::default());
     let _ = cargo::memory_cargo(MemoryProcessClient::new(), CargoPolicy::default());
     let _ = cargo::spy_cargo(
         MemoryProcessClient::new(),

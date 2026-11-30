@@ -50,13 +50,6 @@ pub trait CargoOps: Send + Sync {
         options: &CargoMetadataOptions,
         timeout: TimeoutPolicy,
     ) -> Result<ProcessResponse, ProcessError>;
-
-    fn rustc_version(&self, timeout: TimeoutPolicy) -> Result<ProcessResponse, ProcessError>;
-
-    fn rustc_version_verbose(
-        &self,
-        timeout: TimeoutPolicy,
-    ) -> Result<ProcessResponse, ProcessError>;
 }
 
 impl<P> CargoOps for CargoClient<P>
@@ -115,16 +108,5 @@ where
         timeout: TimeoutPolicy,
     ) -> Result<ProcessResponse, ProcessError> {
         self.metadata(options, timeout)
-    }
-
-    fn rustc_version(&self, timeout: TimeoutPolicy) -> Result<ProcessResponse, ProcessError> {
-        self.rustc_version(timeout)
-    }
-
-    fn rustc_version_verbose(
-        &self,
-        timeout: TimeoutPolicy,
-    ) -> Result<ProcessResponse, ProcessError> {
-        self.rustc_version_verbose(timeout)
     }
 }

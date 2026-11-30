@@ -20,7 +20,11 @@ use std::sync::Arc;
     feature = "ssh",
     feature = "rclone",
     feature = "trunk",
-    feature = "python"
+    feature = "python",
+    feature = "rustc",
+    feature = "ip",
+    feature = "fifo",
+    feature = "kill"
 ))]
 use crate::process::SharedProcessIo;
 #[cfg(feature = "process")]
@@ -36,6 +40,12 @@ use std::path::Path;
 
 #[cfg(feature = "cargo")]
 use crate::cargo::{CargoClient, CargoOps, CARGO_BINDING};
+#[cfg(feature = "fifo")]
+use crate::fifo::{FifoClient, FifoOps, FIFO_BINDING};
+#[cfg(feature = "ip")]
+use crate::ip::{IpClient, IpOps, IP_BINDING};
+#[cfg(feature = "kill")]
+use crate::kill::{KillClient, KillOps, KILL_BINDING};
 #[cfg(feature = "make")]
 use crate::make::{MakeClient, MakeOps, MAKE_BINDING};
 #[cfg(feature = "nodejs")]
@@ -46,6 +56,8 @@ use crate::pg::{PgClient, PgOps, PG_BINDING};
 use crate::python::{PythonClient, PythonOps, PYTHON_BINDING};
 #[cfg(feature = "rclone")]
 use crate::rclone::{RcloneClient, RcloneOps, RCLONE_BINDING};
+#[cfg(feature = "rustc")]
+use crate::rustc::{RustcClient, RustcOps, RUSTC_BINDING};
 #[cfg(feature = "ssh")]
 use crate::ssh::{SshClient, SshOps, SSH_BINDING};
 #[cfg(feature = "systemd")]
@@ -90,6 +102,14 @@ pub struct Clients {
     trunk: Option<Arc<dyn TrunkOps>>,
     #[cfg(feature = "python")]
     python: Option<Arc<dyn PythonOps>>,
+    #[cfg(feature = "rustc")]
+    rustc: Option<Arc<dyn RustcOps>>,
+    #[cfg(feature = "ip")]
+    ip: Option<Arc<dyn IpOps>>,
+    #[cfg(feature = "fifo")]
+    fifo: Option<Arc<dyn FifoOps>>,
+    #[cfg(feature = "kill")]
+    kill: Option<Arc<dyn KillOps>>,
     #[cfg(feature = "disk")]
     disk: Option<Arc<dyn DiskOps>>,
     #[cfg(feature = "node")]
@@ -121,6 +141,14 @@ impl fmt::Debug for Clients {
         s.field("trunk", &self.trunk.is_some());
         #[cfg(feature = "python")]
         s.field("python", &self.python.is_some());
+        #[cfg(feature = "rustc")]
+        s.field("rustc", &self.rustc.is_some());
+        #[cfg(feature = "ip")]
+        s.field("ip", &self.ip.is_some());
+        #[cfg(feature = "fifo")]
+        s.field("fifo", &self.fifo.is_some());
+        #[cfg(feature = "kill")]
+        s.field("kill", &self.kill.is_some());
         #[cfg(feature = "disk")]
         s.field("disk", &self.disk.is_some());
         #[cfg(feature = "node")]
@@ -229,6 +257,42 @@ impl Clients {
         })
     }
 
+    /// Borrow the enabled `rustc` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "rustc")]
+    pub fn rustc(&self) -> Result<&dyn RustcOps, FacadeError> {
+        self.rustc.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "rustc",
+            binding: RUSTC_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `ip` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "ip")]
+    pub fn ip(&self) -> Result<&dyn IpOps, FacadeError> {
+        self.ip.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "ip",
+            binding: IP_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `fifo` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "fifo")]
+    pub fn fifo(&self) -> Result<&dyn FifoOps, FacadeError> {
+        self.fifo.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "fifo",
+            binding: FIFO_BINDING,
+        })
+    }
+
+    /// Borrow the enabled `kill` facade, or return [`FacadeError::DisabledClient`].
+    #[cfg(feature = "kill")]
+    pub fn kill(&self) -> Result<&dyn KillOps, FacadeError> {
+        self.kill.as_deref().ok_or(FacadeError::DisabledClient {
+            client: "kill",
+            binding: KILL_BINDING,
+        })
+    }
+
     /// Borrow the enabled `disk` facade, or return [`FacadeError::DisabledClient`].
     #[cfg(feature = "disk")]
     pub fn disk(&self) -> Result<&dyn DiskOps, FacadeError> {
@@ -284,6 +348,10 @@ impl Factory<FacadeProvider> for FacadeFactory {
                 feature = "rclone",
                 feature = "trunk",
                 feature = "python",
+                feature = "rustc",
+                feature = "ip",
+                feature = "fifo",
+                feature = "kill",
                 feature = "disk",
                 feature = "node"
             )),
@@ -380,6 +448,42 @@ impl Factory<FacadeProvider> for FacadeFactory {
         if let Some(cfg) = &self.config.python {
             let io = build_process_io(&cfg.core);
             clients.python = Some(Arc::new(PythonClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "rustc")]
+        if let Some(cfg) = &self.config.rustc {
+            let io = build_process_io(&cfg.core);
+            clients.rustc = Some(Arc::new(RustcClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "ip")]
+        if let Some(cfg) = &self.config.ip {
+            let io = build_process_io(&cfg.core);
+            clients.ip = Some(Arc::new(IpClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "fifo")]
+        if let Some(cfg) = &self.config.fifo {
+            let io = build_process_io(&cfg.core);
+            clients.fifo = Some(Arc::new(FifoClient::new(
+                SharedProcessIo::new(io),
+                cfg.policy.clone(),
+            )));
+        }
+
+        #[cfg(feature = "kill")]
+        if let Some(cfg) = &self.config.kill {
+            let io = build_process_io(&cfg.core);
+            clients.kill = Some(Arc::new(KillClient::new(
                 SharedProcessIo::new(io),
                 cfg.policy.clone(),
             )));
@@ -502,6 +606,26 @@ impl FacadeProvider {
         self.clients().python()
     }
 
+    #[cfg(feature = "rustc")]
+    pub fn rustc(&self) -> Result<&dyn RustcOps, FacadeError> {
+        self.clients().rustc()
+    }
+
+    #[cfg(feature = "ip")]
+    pub fn ip(&self) -> Result<&dyn IpOps, FacadeError> {
+        self.clients().ip()
+    }
+
+    #[cfg(feature = "fifo")]
+    pub fn fifo(&self) -> Result<&dyn FifoOps, FacadeError> {
+        self.clients().fifo()
+    }
+
+    #[cfg(feature = "kill")]
+    pub fn kill(&self) -> Result<&dyn KillOps, FacadeError> {
+        self.clients().kill()
+    }
+
     #[cfg(feature = "disk")]
     pub fn disk(&self) -> Result<&dyn DiskOps, FacadeError> {
         self.clients().disk()
@@ -596,6 +720,22 @@ pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, Fa
     #[cfg(feature = "python")]
     if config.python.is_some() {
         provides.push(PYTHON_BINDING);
+    }
+    #[cfg(feature = "rustc")]
+    if config.rustc.is_some() {
+        provides.push(RUSTC_BINDING);
+    }
+    #[cfg(feature = "ip")]
+    if config.ip.is_some() {
+        provides.push(IP_BINDING);
+    }
+    #[cfg(feature = "fifo")]
+    if config.fifo.is_some() {
+        provides.push(FIFO_BINDING);
+    }
+    #[cfg(feature = "kill")]
+    if config.kill.is_some() {
+        provides.push(KILL_BINDING);
     }
     #[cfg(feature = "disk")]
     if config.disk.is_some() {

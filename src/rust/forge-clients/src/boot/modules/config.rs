@@ -13,8 +13,14 @@ use crate::process::{self, ProcessSpyRecorder};
 
 #[cfg(feature = "cargo")]
 use crate::cargo::CargoPolicy;
+#[cfg(feature = "fifo")]
+use crate::fifo::FifoPolicy;
 #[cfg(feature = "git")]
 use crate::git::GitPolicy;
+#[cfg(feature = "ip")]
+use crate::ip::IpPolicy;
+#[cfg(feature = "kill")]
+use crate::kill::KillPolicy;
 #[cfg(feature = "make")]
 use crate::make::MakePolicy;
 #[cfg(feature = "nodejs")]
@@ -25,6 +31,8 @@ use crate::pg::PgPolicy;
 use crate::python::PythonPolicy;
 #[cfg(feature = "rclone")]
 use crate::rclone::RclonePolicy;
+#[cfg(feature = "rustc")]
+use crate::rustc::RustcPolicy;
 #[cfg(feature = "ssh")]
 use crate::ssh::SshPolicy;
 #[cfg(feature = "systemd")]
@@ -699,6 +707,242 @@ impl Default for PythonConfig {
     }
 }
 
+#[cfg(feature = "rustc")]
+#[derive(Clone, Debug)]
+pub struct RustcConfig {
+    pub core: ProcessCoreMode,
+    pub policy: RustcPolicy,
+}
+
+#[cfg(feature = "rustc")]
+impl RustcConfig {
+    pub fn production(process_config: process::Config, policy: RustcPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), RustcPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: RustcPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: RustcPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: RustcPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "rustc")]
+impl Default for RustcConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "ip")]
+#[derive(Clone, Debug)]
+pub struct IpConfig {
+    pub core: ProcessCoreMode,
+    pub policy: IpPolicy,
+}
+
+#[cfg(feature = "ip")]
+impl IpConfig {
+    pub fn production(process_config: process::Config, policy: IpPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), IpPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: IpPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: IpPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: IpPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "ip")]
+impl Default for IpConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "fifo")]
+#[derive(Clone, Debug)]
+pub struct FifoConfig {
+    pub core: ProcessCoreMode,
+    pub policy: FifoPolicy,
+}
+
+#[cfg(feature = "fifo")]
+impl FifoConfig {
+    pub fn production(process_config: process::Config, policy: FifoPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), FifoPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: FifoPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: FifoPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: FifoPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "fifo")]
+impl Default for FifoConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
+#[cfg(feature = "kill")]
+#[derive(Clone, Debug)]
+pub struct KillConfig {
+    pub core: ProcessCoreMode,
+    pub policy: KillPolicy,
+}
+
+#[cfg(feature = "kill")]
+impl KillConfig {
+    pub fn production(process_config: process::Config, policy: KillPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), KillPolicy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: KillPolicy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: KillPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: KillPolicy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = "kill")]
+impl Default for KillConfig {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+
 /// Core selection for the `disk` client.
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 pub type DiskCoreMode = CoreMode<DiskConfig, MemoryDiskClient, DiskSpyRecorder>;
@@ -739,6 +983,14 @@ pub struct FacadeConfig {
     pub trunk: Option<TrunkConfig>,
     #[cfg(feature = "python")]
     pub python: Option<PythonConfig>,
+    #[cfg(feature = "rustc")]
+    pub rustc: Option<RustcConfig>,
+    #[cfg(feature = "ip")]
+    pub ip: Option<IpConfig>,
+    #[cfg(feature = "fifo")]
+    pub fifo: Option<FifoConfig>,
+    #[cfg(feature = "kill")]
+    pub kill: Option<KillConfig>,
     #[cfg(feature = "disk")]
     pub disk: Option<DiskCoreMode>,
     #[cfg(feature = "node")]
@@ -813,6 +1065,30 @@ impl FacadeConfig {
     #[cfg(feature = "python")]
     pub fn with_python(mut self, config: PythonConfig) -> Self {
         self.python = Some(config);
+        self
+    }
+
+    #[cfg(feature = "rustc")]
+    pub fn with_rustc(mut self, config: RustcConfig) -> Self {
+        self.rustc = Some(config);
+        self
+    }
+
+    #[cfg(feature = "ip")]
+    pub fn with_ip(mut self, config: IpConfig) -> Self {
+        self.ip = Some(config);
+        self
+    }
+
+    #[cfg(feature = "fifo")]
+    pub fn with_fifo(mut self, config: FifoConfig) -> Self {
+        self.fifo = Some(config);
+        self
+    }
+
+    #[cfg(feature = "kill")]
+    pub fn with_kill(mut self, config: KillConfig) -> Self {
+        self.kill = Some(config);
         self
     }
 
@@ -897,6 +1173,28 @@ impl FacadeConfig {
             })?;
         }
 
+        #[cfg(feature = "rustc")]
+        if let Some(rustc) = &self.rustc {
+            validate_tool_config("rustc.process", &rustc.core, |cfg| {
+                rustc.policy.validate(cfg)
+            })?;
+        }
+
+        #[cfg(feature = "ip")]
+        if let Some(ip) = &self.ip {
+            validate_tool_config("ip.process", &ip.core, |cfg| ip.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "fifo")]
+        if let Some(fifo) = &self.fifo {
+            validate_tool_config("fifo.process", &fifo.core, |cfg| fifo.policy.validate(cfg))?;
+        }
+
+        #[cfg(feature = "kill")]
+        if let Some(kill) = &self.kill {
+            validate_tool_config("kill.process", &kill.core, |cfg| kill.policy.validate(cfg))?;
+        }
+
         #[cfg(feature = "disk")]
         if let Some(mode) = &self.disk {
             validate_disk_mode(mode)?;
@@ -950,7 +1248,11 @@ fn validate_process_mode(client_name: &str, mode: &ProcessCoreMode) -> Result<()
     feature = "ssh",
     feature = "rclone",
     feature = "trunk",
-    feature = "python"
+    feature = "python",
+    feature = "rustc",
+    feature = "ip",
+    feature = "fifo",
+    feature = "kill"
 ))]
 fn validate_tool_config(
     prefix: &str,

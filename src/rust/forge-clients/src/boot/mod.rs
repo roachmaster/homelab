@@ -6,8 +6,14 @@ mod modules;
 pub use crate::cargo::CARGO_BINDING;
 #[cfg(feature = "disk")]
 pub use crate::disk::DISK_BINDING;
+#[cfg(feature = "fifo")]
+pub use crate::fifo::FIFO_BINDING;
 #[cfg(feature = "git")]
 pub use crate::git::GIT_BINDING;
+#[cfg(feature = "ip")]
+pub use crate::ip::IP_BINDING;
+#[cfg(feature = "kill")]
+pub use crate::kill::KILL_BINDING;
 #[cfg(feature = "make")]
 pub use crate::make::MAKE_BINDING;
 #[cfg(feature = "node")]
@@ -22,6 +28,8 @@ pub use crate::process::PROCESS_BINDING;
 pub use crate::python::PYTHON_BINDING;
 #[cfg(feature = "rclone")]
 pub use crate::rclone::RCLONE_BINDING;
+#[cfg(feature = "rustc")]
+pub use crate::rustc::RUSTC_BINDING;
 #[cfg(feature = "ssh")]
 pub use crate::ssh::SSH_BINDING;
 #[cfg(feature = "systemd")]
@@ -33,8 +41,14 @@ pub use crate::trunk::TRUNK_BINDING;
 pub use modules::config::CargoConfig;
 #[cfg(feature = "disk")]
 pub use modules::config::DiskCoreMode;
+#[cfg(feature = "fifo")]
+pub use modules::config::FifoConfig;
 #[cfg(feature = "git")]
 pub use modules::config::GitConfig;
+#[cfg(feature = "ip")]
+pub use modules::config::IpConfig;
+#[cfg(feature = "kill")]
+pub use modules::config::KillConfig;
 #[cfg(feature = "make")]
 pub use modules::config::MakeConfig;
 #[cfg(feature = "node")]
@@ -49,6 +63,8 @@ pub use modules::config::ProcessCoreMode;
 pub use modules::config::PythonConfig;
 #[cfg(feature = "rclone")]
 pub use modules::config::RcloneConfig;
+#[cfg(feature = "rustc")]
+pub use modules::config::RustcConfig;
 #[cfg(feature = "ssh")]
 pub use modules::config::SshConfig;
 #[cfg(feature = "systemd")]

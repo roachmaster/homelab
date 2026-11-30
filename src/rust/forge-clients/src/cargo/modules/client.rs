@@ -15,14 +15,11 @@ use std::sync::Arc;
 
 /// Default `cargo` executable name resolved by the process host.
 pub const DEFAULT_CARGO_PROGRAM: &str = "cargo";
-/// Default `rustc` executable name resolved for version queries.
-pub const DEFAULT_RUSTC_PROGRAM: &str = "rustc";
 
-/// Execution policy for `CargoClient` and `RustcVersionClient`.
+/// Execution policy for `CargoClient`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CargoPolicy {
     pub program: String,
-    pub rustc_program: String,
     pub max_stdout: usize,
     pub max_stderr: usize,
     pub discard_stderr: bool,
@@ -34,7 +31,6 @@ impl Default for CargoPolicy {
     fn default() -> Self {
         Self {
             program: DEFAULT_CARGO_PROGRAM.to_string(),
-            rustc_program: DEFAULT_RUSTC_PROGRAM.to_string(),
             max_stdout: DEFAULT_TOOL_MAX_STDOUT,
             max_stderr: DEFAULT_TOOL_MAX_STDERR,
             discard_stderr: false,
@@ -48,12 +44,6 @@ impl CargoPolicy {
     /// Override the `cargo` executable path or program name.
     pub fn with_program(mut self, program: impl Into<String>) -> Self {
         self.program = program.into();
-        self
-    }
-
-    /// Override the `rustc` executable path or program name used for version queries.
-    pub fn with_rustc_program(mut self, rustc_program: impl Into<String>) -> Self {
-        self.rustc_program = rustc_program.into();
         self
     }
 
@@ -84,7 +74,6 @@ impl CargoPolicy {
     /// Pure freeze-time policy validation against the underlying `process::Config`.
     pub fn validate(&self, proc_cfg: &process::Config) -> Result<(), String> {
         validate_program("cargo.policy.program", &self.program)?;
-        validate_program("cargo.policy.rustc_program", &self.rustc_program)?;
         validate_tool_bounds(
             "cargo",
             proc_cfg,
@@ -352,25 +341,6 @@ impl<P> CargoClient<P> {
             self.policy.teardown,
         ))
     }
-
-    /// Build a version-only `rustc` query request (`--version` or `-Vv`).
-    pub(crate) fn build_rustc_version_request(
-        &self,
-        verbose: bool,
-        timeout: TimeoutPolicy,
-    ) -> ProcessRequest {
-        let flag = if verbose { "-Vv" } else { "--version" };
-        build_bounded_request(
-            vec![self.policy.rustc_program.clone(), flag.to_string()],
-            None,
-            self.policy.env.clone(),
-            self.policy.max_stdout,
-            self.policy.max_stderr,
-            self.policy.discard_stderr,
-            timeout,
-            self.policy.teardown,
-        )
-    }
 }
 
 impl<P> CargoClient<P>
@@ -428,19 +398,6 @@ where
         timeout: TimeoutPolicy,
     ) -> Result<ProcessResponse, ProcessError> {
         let req = self.build_metadata_request(options, timeout)?;
-        self.client.execute(req)
-    }
-
-    pub fn rustc_version(&self, timeout: TimeoutPolicy) -> Result<ProcessResponse, ProcessError> {
-        let req = self.build_rustc_version_request(false, timeout);
-        self.client.execute(req)
-    }
-
-    pub fn rustc_version_verbose(
-        &self,
-        timeout: TimeoutPolicy,
-    ) -> Result<ProcessResponse, ProcessError> {
-        let req = self.build_rustc_version_request(true, timeout);
         self.client.execute(req)
     }
 }
