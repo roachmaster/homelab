@@ -374,6 +374,13 @@ impl<P> {{{type_prefix}}}Client<P> {
             argv.push(value.{{{method}}}().to_string());
         }
 {{/optional_enum_str}}
+{{#joined_enum_list}}
+        if !options.{{{field}}}.is_empty() {
+            let items: Vec<&'static str> = options.{{{field}}}.iter().map(|item| item.{{{method}}}()).collect();
+            argv.push("{{{flag}}}".to_string());
+            argv.push(items.join("{{{sep}}}"));
+        }
+{{/joined_enum_list}}
 {{#repeated_string}}
         for item in &options.{{{ . }}} {
 {{#flag}}

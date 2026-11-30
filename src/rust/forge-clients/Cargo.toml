@@ -20,7 +20,7 @@ ssh = ["process"]
 rclone = ["process"]
 trunk = ["process", "dep:forge-macros"]
 python = ["process", "dep:forge-macros"]
-rustc = ["process"]
+rustc = ["process", "dep:forge-macros"]
 ip = ["process"]
 fifo = ["process", "dep:forge-macros"]
 kill = ["process", "dep:forge-macros"]
@@ -134,3 +134,8 @@ required-features = ["apt", "test-doubles"]
 name = "gh_unit"
 path = "tests/gh_unit.rs"
 required-features = ["gh", "test-doubles"]
+
+[[test]]
+name = "rustc_unit"
+path = "tests/rustc_unit.rs"
+required-features = ["rustc", "test-doubles"]
