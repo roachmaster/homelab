@@ -1,7 +1,7 @@
 use super::*;
 
 impl Agents {
-    pub(in crate::model) fn dispatch(
+    pub fn dispatch(
         &mut self,
         event: UiEvent,
         id: String,

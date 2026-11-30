@@ -389,7 +389,7 @@ pub struct NativePaths {
 }
 
 impl NativePaths {
-    pub(super) fn new(
+    pub fn new(
         workspace: PathBuf,
         notes: Vec<(String, PathBuf)>,
         git_configs: Vec<PathBuf>,
@@ -401,7 +401,7 @@ impl NativePaths {
         }
     }
 
-    pub(super) fn directory_chain(path: &Path) -> bool {
+    pub fn directory_chain(path: &Path) -> bool {
         if !path.is_absolute() {
             return false;
         }
@@ -412,7 +412,7 @@ impl NativePaths {
         })
     }
 
-    pub(super) fn git_allows(&self) -> bool {
+    pub fn git_allows(&self) -> bool {
         // Reads of built-ins can execute configured fsmonitor/diff
         // helpers. No Git subprocess is launched to prove a command
         // safe.
@@ -443,7 +443,7 @@ impl NativePaths {
         true
     }
 
-    pub(super) fn allows(&self, value: &Value, write: bool) -> bool {
+    pub fn allows(&self, value: &Value, write: bool) -> bool {
         let Some(value) = value.as_str() else {
             return false;
         };

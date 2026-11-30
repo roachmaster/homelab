@@ -1,23 +1,23 @@
 use super::*;
 
 impl Agents {
-    pub(in crate::model) fn locked(&self) -> bool {
+    pub fn locked(&self) -> bool {
         self.retry.is_some() || self.pending.as_ref().is_some_and(WorkRequest::is_mutation)
     }
-    pub(in crate::model) fn has_draft(&self) -> bool {
+    pub fn has_draft(&self) -> bool {
         !self.prompt.is_empty()
             || !self.criteria.is_empty()
             || !self.review_note.is_empty()
             || self.auto_repair
             || self.locked()
     }
-    pub(in crate::model) fn has_work(&self) -> bool {
+    pub fn has_work(&self) -> bool {
         self.active || self.has_draft()
     }
     pub(in crate::model) fn has_workspace_work(&self) -> bool {
         self.has_draft() || self.selected.is_some()
     }
-    pub(in crate::model) fn snapshot(&self) -> Option<AgentsNavigationSnapshot> {
+    pub fn snapshot(&self) -> Option<AgentsNavigationSnapshot> {
         self.has_work().then(|| AgentsNavigationSnapshot {
             active: self.active,
             project_alias: self.project.clone(),
@@ -34,7 +34,7 @@ impl Agents {
                 .or_else(|| self.pending.as_ref().filter(|r| r.is_mutation()).cloned()),
         })
     }
-    pub(in crate::model) fn close(&mut self) {
+    pub fn close(&mut self) {
         self.active = false;
         if self.presence_refresh_id.take().is_some() {
             self.pending = None;
@@ -43,7 +43,7 @@ impl Agents {
         self.clock_watch = None;
         self.cicd.clear();
     }
-    pub(in crate::model) fn open(
+    pub fn open(
         &mut self,
         project: &str,
         work: bool,
@@ -83,7 +83,7 @@ impl Agents {
             self.usage_overview(aux, effects);
         }
     }
-    pub(in crate::model) fn restore(
+    pub fn restore(
         &mut self,
         snapshot: AgentsNavigationSnapshot,
         work: bool,
@@ -299,12 +299,7 @@ impl Agents {
                                 .is_some_and(WorkWorkflowPhase::is_processing)
                     }))
     }
-    pub(in crate::model) fn network_failed(
-        &mut self,
-        id: &str,
-        watch: String,
-        effects: &mut Vec<UiEffect>,
-    ) {
+    pub fn network_failed(&mut self, id: &str, watch: String, effects: &mut Vec<UiEffect>) {
         if self.presence_refresh_id.as_deref() == Some(id) {
             self.presence_refresh_id = None;
             if self.pending.as_ref().is_some_and(|r| r.request_id() == id) {

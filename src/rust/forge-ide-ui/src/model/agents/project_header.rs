@@ -1,13 +1,7 @@
 use super::*;
 
 impl Agents {
-    pub(in crate::model) fn project(
-        &self,
-        view: &mut ViewModel,
-        connected: bool,
-        work: bool,
-        usage: bool,
-    ) {
+    pub fn project(&self, view: &mut ViewModel, connected: bool, work: bool, usage: bool) {
         let active = connected && self.active;
         view.visibility.push(visible("open-agents", connected));
         view.buttons.push(ButtonBinding {
