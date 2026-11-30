@@ -51,6 +51,19 @@ impl Default for {{{type_prefix}}}Policy {
 }
 
 impl {{{type_prefix}}}Policy {
+{{#policy_bin_dir}}
+    /// Point managed executables at binaries inside `bin_dir`.
+    pub fn with_bin_dir(mut self, bin_dir: &std::path::Path) -> Self {
+{{#programs}}
+        self.{{{field}}} = bin_dir
+            .join({{{const_name}}})
+            .to_string_lossy()
+            .into_owned();
+{{/programs}}
+        self
+    }
+
+{{/policy_bin_dir}}
 {{#programs}}
     pub fn with_{{{field}}}(mut self, program: impl Into<String>) -> Self {
         self.{{{field}}} = program.into();
@@ -420,6 +433,13 @@ impl<P> {{{type_prefix}}}Client<P> {
             argv.push("{{{flag}}}".to_string());
         }
 {{/bool_flag}}
+{{#bool_literals}}
+        if options.{{{field}}} {
+{{#literals}}
+            argv.push("{{{ . }}}".to_string());
+{{/literals}}
+        }
+{{/bool_literals}}
 {{#optional_octal_mode}}
         if let Some(mode) = options.{{{field}}} {
             let formatted = crate::tool::format_octal_mode("{{{error_field}}}", mode)?;

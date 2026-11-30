@@ -10,6 +10,9 @@ fields:
   doc:
     schema: text
     required: true
+  policy_bin_dir:
+    schema: bool
+    required: false
   programs:
     schema:
       type: list
@@ -627,6 +630,20 @@ fields:
                     schema: text
                     required: false
                   if_some_literals:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        literals:
+                          schema:
+                            type: list
+                            item: text
+                          required: true
+                    required: false
+                  bool_literals:
                     schema:
                       type: object
                       allow_unknown: false

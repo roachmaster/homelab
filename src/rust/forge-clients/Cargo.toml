@@ -14,7 +14,7 @@ git = ["process"]
 cargo = ["process", "dep:forge-macros"]
 make = ["process", "dep:forge-macros"]
 nodejs = ["process", "dep:forge-macros"]
-pg = ["process"]
+pg = ["process", "dep:forge-macros"]
 systemd = ["process", "dep:forge-macros"]
 ssh = ["process", "dep:forge-macros"]
 rclone = ["process", "dep:forge-macros"]
@@ -164,3 +164,8 @@ required-features = ["cargo", "test-doubles"]
 name = "ssh_unit"
 path = "tests/ssh_unit.rs"
 required-features = ["ssh", "test-doubles"]
+
+[[test]]
+name = "pg_unit"
+path = "tests/pg_unit.rs"
+required-features = ["pg", "test-doubles"]
