@@ -29,3 +29,49 @@ pub(super) const WASM_PLAYTEST_PROFILE: &[&str] = &[
     {{{.rust_str()}}},
 {{/wasm_playtest_profile}}
 ];
+
+pub(super) enum ProfileCheckKind {
+    Exact,
+    ExactForgeSubset,
+    RequireAll,
+    ForbidAny,
+}
+
+pub(super) struct ProfileCheck {
+    pub kind: ProfileCheckKind,
+    pub crates: &'static [&'static str],
+    pub message: &'static str,
+}
+
+pub(super) struct ConsumerProfile {
+    pub package: &'static str,
+    pub extra_args: &'static [&'static str],
+    pub checks: &'static [ProfileCheck],
+}
+
+pub(super) const CONSUMER_PROFILES: &[ConsumerProfile] = &[
+{{#consumer_profiles}}
+    ConsumerProfile {
+        package: {{{package.rust_str()}}},
+        extra_args: &[{{#extra_args}}{{{.rust_str()}}}, {{/extra_args}}],
+        checks: &[
+{{#checks}}
+            ProfileCheck {
+                kind: ProfileCheckKind::{{kind.rust_ident()}},
+                crates: &[{{#crates}}{{{.rust_str()}}}, {{/crates}}],
+                message: {{{message.rust_str()}}},
+            },
+{{/checks}}
+        ],
+    },
+{{/consumer_profiles}}
+];
+
+pub(super) const LOCAL_FEATURE_PROFILES: &[(&[&str], &[&str])] = &[
+{{#local_feature_profiles}}
+    (
+        &[{{#extra_args}}{{{.rust_str()}}}, {{/extra_args}}],
+        &[{{#expected_features}}{{{.rust_str()}}}, {{/expected_features}}],
+    ),
+{{/local_feature_profiles}}
+];

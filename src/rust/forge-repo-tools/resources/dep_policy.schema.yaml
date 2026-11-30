@@ -47,3 +47,56 @@ fields:
       type: list
       item: text
     required: true
+  consumer_profiles:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          package:
+            schema: text
+            required: true
+          extra_args:
+            schema:
+              type: list
+              item: text
+            required: true
+          checks:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  kind:
+                    schema: text
+                    required: true
+                  crates:
+                    schema:
+                      type: list
+                      item: text
+                    required: true
+                  message:
+                    schema: text
+                    required: true
+            required: true
+    required: true
+  local_feature_profiles:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          extra_args:
+            schema:
+              type: list
+              item: text
+            required: true
+          expected_features:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: true

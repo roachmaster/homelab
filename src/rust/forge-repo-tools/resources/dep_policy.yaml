@@ -305,3 +305,124 @@ wasm_playtest_profile:
   - generic-array
   - typenum
   - crypto-common
+
+consumer_profiles:
+  - package: forge-template
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-template, forge-core]
+        message: Renderer public assembly must depend only on the forge-core contracts
+  - package: forge-template
+    extra_args: [--features, cli]
+    checks:
+      - kind: Exact
+        crates: [forge-template, forge-core]
+        message: Template CLI must add no crate beyond the core contracts
+  - package: forge-ide
+    extra_args: []
+    checks:
+      - kind: ForbidAny
+        crates: [serde, serde_yaml_ng]
+        message: IDE default library includes presentation
+      - kind: RequireAll
+        crates: [syn, cap-std, cap-fs-ext]
+        message: IDE lacks real parser/rooted native boundary
+      - kind: ExactForgeSubset
+        crates: [forge-ide, forge-core]
+        message: IDE default has unexpected Forge dependencies
+  - package: forge-ide
+    extra_args: [--features, cli]
+    checks:
+      - kind: RequireAll
+        crates: [serde_yaml_ng]
+        message: IDE CLI lacks required YAML contract
+  - package: forge-remote
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-remote, forge-core]
+        message: Remote conversation port includes a transport/codec or implementation
+  - package: forge-remote-https
+    extra_args: []
+    checks:
+      - kind: RequireAll
+        crates: [rustls, hyper, tokio, serde_json]
+        message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
+      - kind: ForbidAny
+        crates: [rcgen, forge-system, forge-ide, forge-agent]
+        message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
+  - package: forge-ide
+    extra_args: [--features, remote]
+    checks:
+      - kind: RequireAll
+        crates: [forge-remote]
+        message: IDE remote contract must remain transport and presentation free
+      - kind: ForbidAny
+        crates: [serde_json, rustls, hyper, forge-agent, serde_yaml_ng]
+        message: IDE remote contract must remain transport and presentation free
+  - package: forge-agent
+    extra_args: []
+    checks:
+      - kind: RequireAll
+        crates: [forge-ide, forge-remote-https, ctrlc]
+        message: Agent must explicitly select its capabilities
+  - package: forge-terminal
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal]
+        message: Local terminal consumer has unexpected package dependencies
+  - package: forge-terminal
+    extra_args: [--features, disk]
+    checks:
+      - kind: Exact
+        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal]
+        message: Local terminal consumer has unexpected package dependencies
+  - package: forge-terminal
+    extra_args: [--features, jobs]
+    checks:
+      - kind: Exact
+        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal]
+        message: Local terminal consumer has unexpected package dependencies
+  - package: forge-terminal
+    extra_args: [--features, durable-jobs]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal, forge-jobs]
+        message: Durable jobs terminal consumer has unexpected Forge dependencies
+      - kind: RequireAll
+        crates: [ctrlc, nix]
+        message: Durable terminal must select native operator and worker shutdown adapters
+  - package: forge-terminal
+    extra_args: [--all-features]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal, forge-jobs, forge-jenkins]
+        message: Durable jobs terminal consumer has unexpected Forge dependencies
+      - kind: RequireAll
+        crates: [ctrlc, nix]
+        message: Durable terminal must select native operator and worker shutdown adapters
+  - package: forge-jenkins
+    extra_args: []
+    checks:
+      - kind: ForbidAny
+        crates: [ureq]
+        message: Jenkins default library unexpectedly requires native HTTP
+  - package: forge-terminal
+    extra_args: [--features, jenkins]
+    checks:
+      - kind: RequireAll
+        crates: [forge-jenkins, ureq]
+        message: Selected Jenkins terminal must include its chosen HTTP adapter
+      - kind: ExactForgeSubset
+        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal, forge-jenkins]
+        message: Jenkins terminal changed unrelated Forge dependency edges
+
+local_feature_profiles:
+  - extra_args: []
+    expected_features: []
+  - extra_args: [--features, jobs]
+    expected_features: [jobs]
+  - extra_args: [--features, disk]
+    expected_features: [disk]

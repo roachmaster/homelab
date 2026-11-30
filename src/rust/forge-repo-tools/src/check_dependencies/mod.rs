@@ -12,7 +12,7 @@ use crate::error::RepoToolError;
 use crate::ports::{RepoProcRequest, RepoProcResponse};
 use fixtures::verify_negative_fixtures;
 use forge_core::io_client::IoClient;
-use policy::WASM_PLAYTEST_PROFILE;
+use policy::{ProfileCheckKind, CONSUMER_PROFILES, LOCAL_FEATURE_PROFILES, WASM_PLAYTEST_PROFILE};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -134,83 +134,26 @@ where
     validate_packages(&packages, rust_root)?;
     let rejected = verify_negative_fixtures(&packages, rust_root)?;
 
-    if consumer_tree(proc, rust_root, "forge-template", &[])?
-        != set_of(&["forge-template", "forge-core"])
+    for profile in CONSUMER_PROFILES {
+        let tree = consumer_tree(proc, rust_root, profile.package, profile.extra_args)?;
+        for check in profile.checks {
+            let ok = match check.kind {
+                ProfileCheckKind::Exact => tree == set_of(check.crates),
+                ProfileCheckKind::ExactForgeSubset => forge_subset(&tree) == set_of(check.crates),
+                ProfileCheckKind::RequireAll => contains_all(&tree, check.crates),
+                ProfileCheckKind::ForbidAny => !intersects(&tree, check.crates),
+            };
+            if !ok {
+                return Err(RepoToolError::Violation(check.message.into()));
+            }
+        }
+    }
+
+    if feature_list(&packages["forge-terminal"], "durable-jobs")
+        != vec!["dep:forge-jobs", "dep:ctrlc", "dep:nix"]
     {
         return Err(RepoToolError::Violation(
-            "Renderer public assembly must depend only on the forge-core contracts".into(),
-        ));
-    }
-    if consumer_tree(proc, rust_root, "forge-template", &["--features", "cli"])?
-        != set_of(&["forge-template", "forge-core"])
-    {
-        return Err(RepoToolError::Violation(
-            "Template CLI must add no crate beyond the core contracts".into(),
-        ));
-    }
-
-    let ide_default = consumer_tree(proc, rust_root, "forge-ide", &[])?;
-    let ide_cli = consumer_tree(proc, rust_root, "forge-ide", &["--features", "cli"])?;
-    if intersects(&ide_default, &["serde", "serde_yaml_ng"]) {
-        return Err(RepoToolError::Violation(
-            "IDE default library includes presentation".into(),
-        ));
-    }
-    if !contains_all(&ide_default, &["syn", "cap-std", "cap-fs-ext"]) {
-        return Err(RepoToolError::Violation(
-            "IDE lacks real parser/rooted native boundary".into(),
-        ));
-    }
-    if !ide_cli.contains("serde_yaml_ng") {
-        return Err(RepoToolError::Violation(
-            "IDE CLI lacks required YAML contract".into(),
-        ));
-    }
-    if forge_subset(&ide_default) != set_of(&["forge-ide", "forge-core"]) {
-        return Err(RepoToolError::Violation(
-            "IDE default has unexpected Forge dependencies".into(),
-        ));
-    }
-
-    let remote = consumer_tree(proc, rust_root, "forge-remote", &[])?;
-    if remote != set_of(&["forge-remote", "forge-core"]) {
-        return Err(RepoToolError::Violation(
-            "Remote conversation port includes a transport/codec or implementation".into(),
-        ));
-    }
-
-    let https = consumer_tree(proc, rust_root, "forge-remote-https", &[])?;
-    if !contains_all(&https, &["rustls", "hyper", "tokio", "serde_json"])
-        || https.contains("rcgen")
-        || intersects(&https, &["forge-system", "forge-ide", "forge-agent"])
-    {
-        return Err(RepoToolError::Violation(
-            "HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only".into(),
-        ));
-    }
-
-    let ide_remote = consumer_tree(proc, rust_root, "forge-ide", &["--features", "remote"])?;
-    if !ide_remote.contains("forge-remote")
-        || intersects(
-            &ide_remote,
-            &[
-                "serde_json",
-                "rustls",
-                "hyper",
-                "forge-agent",
-                "serde_yaml_ng",
-            ],
-        )
-    {
-        return Err(RepoToolError::Violation(
-            "IDE remote contract must remain transport and presentation free".into(),
-        ));
-    }
-
-    let agent = consumer_tree(proc, rust_root, "forge-agent", &[])?;
-    if !contains_all(&agent, &["forge-ide", "forge-remote-https", "ctrlc"]) {
-        return Err(RepoToolError::Violation(
-            "Agent must explicitly select its capabilities".into(),
+            "Durable jobs must remain a separate explicit terminal feature".into(),
         ));
     }
 
@@ -245,79 +188,6 @@ where
         ));
     }
 
-    let local_expected = set_of(&[
-        "forge-core",
-        "forge-clients",
-        "forge-system",
-        "forge-local",
-        "forge-terminal",
-    ]);
-    for extra in [
-        &[][..],
-        &["--features", "disk"][..],
-        &["--features", "jobs"][..],
-    ] {
-        if consumer_tree(proc, rust_root, "forge-terminal", extra)? != local_expected {
-            return Err(RepoToolError::Violation(
-                "Local terminal consumer has unexpected package dependencies".into(),
-            ));
-        }
-    }
-
-    if feature_list(&packages["forge-terminal"], "durable-jobs")
-        != vec!["dep:forge-jobs", "dep:ctrlc", "dep:nix"]
-    {
-        return Err(RepoToolError::Violation(
-            "Durable jobs must remain a separate explicit terminal feature".into(),
-        ));
-    }
-
-    for (is_all, extra) in [
-        (false, &["--features", "durable-jobs"][..]),
-        (true, &["--all-features"][..]),
-    ] {
-        let tree = consumer_tree(proc, rust_root, "forge-terminal", extra)?;
-        let mut expected_forge = local_expected.clone();
-        expected_forge.insert("forge-jobs".into());
-        if is_all {
-            expected_forge.insert("forge-jenkins".into());
-        }
-        if forge_subset(&tree) != expected_forge {
-            return Err(RepoToolError::Violation(
-                "Durable jobs terminal consumer has unexpected Forge dependencies".into(),
-            ));
-        }
-        if !contains_all(&tree, &["ctrlc", "nix"]) {
-            return Err(RepoToolError::Violation(
-                "Durable terminal must select native operator and worker shutdown adapters".into(),
-            ));
-        }
-    }
-
-    if consumer_tree(proc, rust_root, "forge-jenkins", &[])?.contains("ureq") {
-        return Err(RepoToolError::Violation(
-            "Jenkins default library unexpectedly requires native HTTP".into(),
-        ));
-    }
-    let jenkins_tree = consumer_tree(
-        proc,
-        rust_root,
-        "forge-terminal",
-        &["--features", "jenkins"],
-    )?;
-    if !contains_all(&jenkins_tree, &["forge-jenkins", "ureq"]) {
-        return Err(RepoToolError::Violation(
-            "Selected Jenkins terminal must include its chosen HTTP adapter".into(),
-        ));
-    }
-    let mut expected_jenkins_forge = local_expected.clone();
-    expected_jenkins_forge.insert("forge-jenkins".into());
-    if forge_subset(&jenkins_tree) != expected_jenkins_forge {
-        return Err(RepoToolError::Violation(
-            "Jenkins terminal changed unrelated Forge dependency edges".into(),
-        ));
-    }
-
     let features = run_cargo(
         proc,
         rust_root,
@@ -347,11 +217,7 @@ where
         ));
     }
 
-    for (extra, expected) in [
-        (&[][..], set_of(&[])),
-        (&["--features", "jobs"][..], set_of(&["jobs"])),
-        (&["--features", "disk"][..], set_of(&["disk"])),
-    ] {
+    for (extra, expected) in LOCAL_FEATURE_PROFILES {
         let mut args = vec!["tree", "-p", "forge-terminal", "--no-default-features"];
         args.extend_from_slice(extra);
         args.extend_from_slice(&[
@@ -373,9 +239,10 @@ where
                     .collect()
             })
             .unwrap_or_default();
-        if actual != expected {
+        let expected_set = set_of(expected);
+        if actual != expected_set {
             return Err(RepoToolError::Violation(format!(
-                "Application feature mismatch: {actual:?} != {expected:?}"
+                "Application feature mismatch: {actual:?} != {expected_set:?}"
             )));
         }
     }
