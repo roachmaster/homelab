@@ -190,6 +190,11 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#non_empty_path}}
         crate::tool::validate_non_empty_path("{{{error_field}}}", &options.{{{field}}})?;
 {{/non_empty_path}}
+{{#optional_non_empty_path}}
+        if let Some(path) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_path("{{{error_field}}}", path)?;
+        }
+{{/optional_non_empty_path}}
 {{#extra_args}}
         crate::tool::validate_extra_args("{{{error_field}}}", &options.{{{field}}})?;
 {{/extra_args}}
@@ -215,6 +220,14 @@ impl<P> {{{type_prefix}}}Client<P> {
 {{#required_path}}
         argv.push(options.{{{ . }}}.to_string_lossy().into_owned());
 {{/required_path}}
+{{#optional_path}}
+        if let Some(path) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(path.to_string_lossy().into_owned());
+        }
+{{/optional_path}}
 {{#extend_args}}
         argv.extend(options.{{{ . }}}.iter().cloned());
 {{/extend_args}}
@@ -254,7 +267,7 @@ impl<P> {{{type_prefix}}}Client<P> {
 
         Ok(build_bounded_request(
             argv,
-            None,
+            {{#cwd_field}}options.{{{ . }}}.clone(){{/cwd_field}}{{^cwd_field}}None{{/cwd_field}},
             self.policy.env.clone(),
             self.policy.max_stdout,
             self.policy.max_stderr,

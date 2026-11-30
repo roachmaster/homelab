@@ -18,7 +18,7 @@ pg = ["process"]
 systemd = ["process"]
 ssh = ["process"]
 rclone = ["process"]
-trunk = ["process"]
+trunk = ["process", "dep:forge-macros"]
 python = ["process"]
 rustc = ["process"]
 ip = ["process"]
@@ -94,3 +94,8 @@ required-features = ["ss", "test-doubles"]
 name = "gpg_unit"
 path = "tests/gpg_unit.rs"
 required-features = ["gpg", "test-doubles"]
+
+[[test]]
+name = "trunk_unit"
+path = "tests/trunk_unit.rs"
+required-features = ["trunk", "test-doubles"]
