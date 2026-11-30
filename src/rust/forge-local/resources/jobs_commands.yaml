@@ -1,0 +1,44 @@
+owner:
+  name: JobsHandle
+  declare: false
+
+commands:
+  - name: jobs.submit
+    help: Accept a bounded volatile pure counter; no work until explicit step
+    arguments:
+      - name: key
+        help: Owner-scoped intent key; ASCII identifier, at most 64 bytes
+        data_type: Text
+        required: true
+      - name: total
+        help: Positive counter target within configured work bounds
+        data_type: U64
+        required: true
+
+  - name: jobs.inspect
+    help: Inspect this owner's retained job without executing work
+    arguments:
+      - name: id
+        help: "Local incarnation:sequence job ID returned by submit"
+        custom_data_type: job-id
+        required: true
+
+  - name: jobs.list
+    help: List this owner's bounded retained jobs
+    arguments: []
+
+  - name: jobs.step
+    help: Execute at most one cooperative quantum; terminal jobs never restart
+    arguments:
+      - name: id
+        help: "Local incarnation:sequence job ID returned by submit"
+        custom_data_type: job-id
+        required: true
+
+  - name: jobs.cancel
+    help: Cancel queued work or request cooperative stop; not force-kill
+    arguments:
+      - name: id
+        help: "Local incarnation:sequence job ID returned by submit"
+        custom_data_type: job-id
+        required: true
