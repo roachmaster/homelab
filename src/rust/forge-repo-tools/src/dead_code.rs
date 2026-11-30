@@ -16,36 +16,11 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
-pub const DEAD_CODE_CLIPPY_ARGS: &[&str] = &[
-    "--",
-    "-A",
-    "clippy::all",
-    "-D",
-    "dead_code",
-    "-D",
-    "unused_imports",
-    "-D",
-    "unused_variables",
-    "-D",
-    "unused_mut",
-];
-
-const INTERNAL_PORTAL_PUB_CRATES: &[&str] = &[
-    "forge-ide-ui",
-    "forge-ide-web",
-    "forge-ide-web-host",
-    "forge-remote",
-    "forge-ide",
-];
-
-const MINIMAL_NO_DEFAULT_PROFILES: &[(&str, &[&str])] = &[
-    ("forge-ide", &[]),
-    ("forge-ide", &["--features", "remote"]),
-    ("forge-remote-https", &[]),
-    ("forge-ide-web", &[]),
-    ("forge-template", &[]),
-    ("forge-terminal", &[]),
-];
+forge_macros::render_template!(
+    "forge-repo-tools/resources/dead_code_policy.yaml",
+    "forge-repo-tools/templates/guard_tables.tmpl",
+    "forge-repo-tools/resources/guard_tables.schema.yaml",
+);
 
 /// Default output location for `dead-code-report.yaml`.
 pub fn default_report_path(repo_root: &Path) -> PathBuf {
