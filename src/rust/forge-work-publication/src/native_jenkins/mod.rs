@@ -234,11 +234,22 @@ impl NativeJenkinsVerification {
 
     pub(super) fn transport_digest(&self) -> Result<String, PublicationError> {
         let selected = &self.delivery.config;
-        let raw = read_private(&selected.jenkins_config, 65_536, None)
-            .map_err(|message| PublicationError::new(&message))?;
+        let (binary_sha256, config_sha256) = if let Some(ci_service) = &selected.ci_service {
+            let token = ci_service
+                .read_token()
+                .map_err(|error| PublicationError::new(&error.to_string()))?;
+            (
+                sha256_hex(ci_service.endpoint.as_bytes()),
+                sha256_hex(token.as_bytes()),
+            )
+        } else {
+            let raw = read_private(&selected.jenkins_config, 65_536, None)
+                .map_err(|message| PublicationError::new(&message))?;
+            (selected.jenkins_binary_sha256.clone(), sha256_hex(&raw))
+        };
         let mut identity = json!({
-            "binary_sha256": selected.jenkins_binary_sha256,
-            "config_sha256": sha256_hex(&raw),
+            "binary_sha256": binary_sha256,
+            "config_sha256": config_sha256,
             "job": selected.jenkins_job,
             "spool": selected.spool_root.to_string_lossy(),
             "results": selected.results_root.to_string_lossy(),

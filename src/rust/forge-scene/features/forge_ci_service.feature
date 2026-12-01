@@ -26,3 +26,13 @@ Feature: Loopback CI verifier microservice replaces Jenkins safely
     When callers report both a matching Jenkins success build and a diverging build result
     Then the matched comparison stays recorded alongside the original run summary
     And any Jenkins result or scope difference captures an explicit divergence list
+
+  Scenario: Publisher dispatches a branch verification through the loopback service and carries run identity
+    Given composition can wire the publication Jenkins port to a live loopback verifier service
+    When the publisher submits and polls a branch scope build through the client port
+    Then lifecycle event tracking records queue and build completion against the run number
+
+  Scenario: Publisher main build fails closed when the verifier receipt is missing
+    Given composition needs to leave the main verifier receipt absent when the script exits zero
+    When the publisher submits and polls the main build against the verifier service
+    Then the port reports a failed build result without accepting an unreceipted pass

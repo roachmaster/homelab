@@ -125,13 +125,22 @@ impl PostMergeVerificationProvider {
 
     fn transport_digest(&self) -> Result<String, ProviderError> {
         let selected = &self.delivery.config;
-        let config_sha256 = format!(
-            "{:x}",
-            Sha256::digest(
-                read_private(&selected.jenkins_config, 65536, Some(effective_uid()))
-                    .map_err(ProviderError::Other)?
+        let (binary_sha256, config_sha256) = if let Some(ci_service) = &selected.ci_service {
+            let token = ci_service.read_token().map_err(provider_error)?;
+            (
+                format!("{:x}", Sha256::digest(ci_service.endpoint.as_bytes())),
+                format!("{:x}", Sha256::digest(token.as_bytes())),
             )
-        );
+        } else {
+            let cfg_sha = format!(
+                "{:x}",
+                Sha256::digest(
+                    read_private(&selected.jenkins_config, 65536, Some(effective_uid()))
+                        .map_err(ProviderError::Other)?
+                )
+            );
+            (selected.jenkins_binary_sha256.clone(), cfg_sha)
+        };
         let verifier_sha256 = format!(
             "{:x}",
             Sha256::digest(
@@ -146,7 +155,7 @@ impl PostMergeVerificationProvider {
         let body = json!({
             "profile": selected.verification_profile,
             "scope": "main",
-            "binary_sha256": selected.jenkins_binary_sha256,
+            "binary_sha256": binary_sha256,
             "config_sha256": config_sha256,
             "job": selected.jenkins_job,
             "spool": selected.spool_root.to_string_lossy(),

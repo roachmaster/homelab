@@ -39,6 +39,8 @@ pub struct DeliveryConfig {
     /// The Jenkins instance alias this delivery client
     /// submits to, journaled at submit time (fix 3).
     pub jenkins_instance: Option<String>,
+    /// Optional loopback `forge-ci-service` configuration replacing legacy Jenkins CLI.
+    pub ci_service: Option<CiServiceConfig>,
 }
 
 fn is_identifier_64(value: &str) -> bool {
@@ -64,7 +66,11 @@ impl DeliveryConfig {
         let object = raw
             .as_object()
             .ok_or_else(|| invalid("Invalid delivery configuration fields"))?;
-        let required = [
+        let ci_service = match raw.get("ci_service") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(CiServiceConfig::parse(value)?),
+        };
+        let mut required = vec![
             "owner",
             "worker_id",
             "database",
@@ -73,19 +79,22 @@ impl DeliveryConfig {
             "spool_root",
             "results_root",
             "github_config_dir",
-            "jenkins_binary",
-            "jenkins_binary_sha256",
-            "jenkins_config",
             "verifier",
         ];
-        let optional = [
+        let mut optional = vec![
             "jenkins_job",
             "verification_profile",
             "jenkins_instance",
             "policy_path",
             "policy_sha256",
             "verifier_sha256",
+            "ci_service",
         ];
+        if ci_service.is_none() {
+            required.extend(["jenkins_binary", "jenkins_binary_sha256", "jenkins_config"]);
+        } else {
+            optional.extend(["jenkins_binary", "jenkins_binary_sha256", "jenkins_config"]);
+        }
         if !required.iter().all(|key| object.contains_key(*key))
             || !object
                 .keys()
@@ -163,7 +172,17 @@ impl DeliveryConfig {
             absolute_path(&raw[key])
                 .ok_or_else(|| invalid("Delivery paths must be explicit absolute paths"))
         };
-        digest(raw["jenkins_binary_sha256"].as_str().unwrap_or_default())?;
+        let jenkins_binary_sha256 = if ci_service.is_none()
+            || raw
+                .get("jenkins_binary_sha256")
+                .is_some_and(|v| !v.is_null())
+        {
+            let text = raw["jenkins_binary_sha256"].as_str().unwrap_or_default();
+            digest(text)?;
+            text.to_string()
+        } else {
+            String::new()
+        };
         let job = raw["jenkins_job"]
             .as_str()
             .unwrap_or("forge-exact-candidate");
@@ -211,6 +230,18 @@ impl DeliveryConfig {
         } else {
             None
         };
+        let jenkins_binary =
+            if ci_service.is_none() || raw.get("jenkins_binary").is_some_and(|v| !v.is_null()) {
+                path_field("jenkins_binary")?
+            } else {
+                PathBuf::new()
+            };
+        let jenkins_config =
+            if ci_service.is_none() || raw.get("jenkins_config").is_some_and(|v| !v.is_null()) {
+                path_field("jenkins_config")?
+            } else {
+                PathBuf::new()
+            };
         Ok(DeliveryConfig {
             owner: owner.to_string(),
             worker_id: worker_id.to_string(),
@@ -220,12 +251,9 @@ impl DeliveryConfig {
             spool_root: path_field("spool_root")?,
             results_root: path_field("results_root")?,
             github_config_dir: path_field("github_config_dir")?,
-            jenkins_binary: path_field("jenkins_binary")?,
-            jenkins_binary_sha256: raw["jenkins_binary_sha256"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            jenkins_config: path_field("jenkins_config")?,
+            jenkins_binary,
+            jenkins_binary_sha256,
+            jenkins_config,
             verifier: path_field("verifier")?,
             policy_path,
             policy_sha256,
@@ -233,6 +261,7 @@ impl DeliveryConfig {
             jenkins_job: job.to_string(),
             verification_profile: profile,
             jenkins_instance: instance,
+            ci_service,
         })
     }
 }
@@ -368,6 +397,10 @@ impl ForgeJenkinsPort {
                     )
                 });
         }
+        if let Some(ci_service) = &self.config.ci_service {
+            return CiServiceClient::new(ci_service.clone())
+                .find(&self.config.jenkins_job, expected);
+        }
         let (queue, builds) = (|| -> DeliveryResult<(Value, Value)> {
             let queue = self.call("queue-list", &[], true)?;
             let builds = self.call(
@@ -451,6 +484,9 @@ impl ForgeJenkinsPort {
     }
 
     pub fn submit(&mut self, parameters: &Value) -> DeliveryResult<i64> {
+        if let Some(ci_service) = &self.config.ci_service {
+            return CiServiceClient::new(ci_service.clone()).submit(parameters);
+        }
         let mut pairs: Vec<String> = parameters
             .as_object()
             .cloned()
@@ -487,6 +523,9 @@ impl ForgeJenkinsPort {
     }
 
     pub fn stop(&mut self, queue: Option<i64>, build: Option<i64>) -> DeliveryResult<Value> {
+        if let Some(ci_service) = &self.config.ci_service {
+            return CiServiceClient::new(ci_service.clone()).stop(queue, build);
+        }
         if let Some(build) = build {
             return self.call(
                 "stop-build",
@@ -498,6 +537,20 @@ impl ForgeJenkinsPort {
             return self.call("cancel", &[queue.to_string()], false);
         }
         Ok(Value::Null)
+    }
+
+    pub fn queue_cancelled_without_build(&mut self, queue_text: &str) -> DeliveryResult<bool> {
+        if let Some(ci_service) = &self.config.ci_service {
+            let queue_id = queue_text.parse::<i64>().map_err(|_| {
+                DeliveryError::value("Invalid forge-ci-service queue ID".to_string())
+            })?;
+            return CiServiceClient::new(ci_service.clone())
+                .queue_cancelled_without_build(queue_id);
+        }
+        let observation = self.call("queue", &[queue_text.to_string()], false)?;
+        Ok(observation["queue_id"].as_str() == Some(queue_text)
+            && observation["cancelled"].as_str() == Some("true")
+            && observation["build_number"].as_str() == Some("not_reported"))
     }
 }
 

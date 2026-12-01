@@ -515,8 +515,10 @@ pub fn contract_for_config(config: &DeliveryConfig) -> DeliveryResult<CiGateCont
         .map_err(DeliveryError::value)
 }
 
+mod ci_service_client;
 mod config_and_ports;
 
+pub use ci_service_client::{CiServiceClient, CiServiceConfig};
 pub use config_and_ports::{
     owner_uid, verifier_maximum, DeliveryConfig, DeliveryProject, ForgeJenkinsPort,
     JenkinsObserverPort,

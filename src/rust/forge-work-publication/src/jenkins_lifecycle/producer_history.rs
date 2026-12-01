@@ -301,7 +301,11 @@ pub fn create_lifecycle_producer(
     let origin = jenkins_config.instance_origin(&instance).ok_or_else(|| {
         format!("lifecycle producer Jenkins instance is not admitted: {instance}")
     })?;
-    let endpoint = read_jenkins_cli_endpoint(&delivery_config.jenkins_config);
+    let endpoint = delivery_config
+        .ci_service
+        .as_ref()
+        .map(|svc| svc.endpoint.clone())
+        .or_else(|| read_jenkins_cli_endpoint(&delivery_config.jenkins_config));
     let endpoint_ok = endpoint
         .as_deref()
         .and_then(|value| validate_origin(value).ok())

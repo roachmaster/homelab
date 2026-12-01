@@ -238,6 +238,7 @@ fn delivery_config(root: &Path) -> DeliveryConfig {
         jenkins_job: "forge-native-candidate".to_string(),
         verification_profile: "exact-candidate".to_string(),
         jenkins_instance: Some("primary".to_string()),
+        ci_service: None,
     }
 }
 

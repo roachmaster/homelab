@@ -246,6 +246,10 @@ impl TrustedDeliveryPort {
         let mut receipt = record.clone();
         receipt["provider"] = json!("jenkins");
         receipt["job"] = json!(self.config.jenkins_job);
+        if let Some(ci_service) = &self.config.ci_service {
+            receipt["runner"] = json!("forge-ci-service");
+            receipt["service_endpoint"] = json!(ci_service.endpoint);
+        }
         let found = match self.jenkins.find(&parameters) {
             Ok(found) => found,
             Err(DeliveryError::Unavailable(_)) => {
@@ -300,6 +304,9 @@ impl TrustedDeliveryPort {
         }
         receipt["build_number"] = value["number"].clone();
         receipt["queue_id"] = value["queue_id"].clone();
+        if self.config.ci_service.is_some() {
+            receipt["run_number"] = value["number"].clone();
+        }
         // First build observation for the action: the
         // journaled build number becomes the trusted binding.
         // Later observations must equal it; the producer
@@ -709,13 +716,7 @@ impl TrustedDeliveryPort {
                         Value::String(text) => text.clone(),
                         other => other.to_string(),
                     };
-                    let observation =
-                        self.jenkins
-                            .call("queue", std::slice::from_ref(&queue_text), false)?;
-                    if observation["queue_id"].as_str() == Some(queue_text.as_str())
-                        && observation["cancelled"].as_str() == Some("true")
-                        && observation["build_number"].as_str() == Some("not_reported")
-                    {
+                    if self.jenkins.queue_cancelled_without_build(&queue_text)? {
                         let mut cancelled = receipt.clone();
                         cancelled["queue_id"] = queue_id;
                         cancelled["process_started"] = json!(false);

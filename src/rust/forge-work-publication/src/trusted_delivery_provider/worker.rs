@@ -30,31 +30,37 @@ impl DeliveryProviderFactory {
         execute: Box<dyn CommandExecutor>,
         git_port: std::sync::Arc<dyn crate::artifact_source::GitArtifactGitPort + Send + Sync>,
     ) -> DeliveryResult<TrustedDeliveryPort> {
-        let selected = parse_json(&read_private(
-            &self.config.jenkins_config,
-            65536,
-            Some(effective_uid()),
-        )?)?;
-        let parameters: Vec<Value> = PARAMETERS.iter().map(|item| json!(item)).collect();
-        if selected["endpoint"].as_str() != Some("http://127.0.0.1:18084/")
-            || selected["allow_mutations"] != Value::Bool(true)
-            || selected["observed_parameters"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                != parameters
-        {
-            return value_error(
-                "Jenkins must explicitly expose the complete public correlation contract",
-            );
-        }
-        if sha256_hex(&read_private(
-            &self.config.jenkins_binary,
-            64 * 1024 * 1024,
-            None,
-        )?) != self.config.jenkins_binary_sha256
-        {
-            return value_error("Pinned Jenkins executable changed");
+        let mut expected_endpoint = "http://127.0.0.1:18084/".to_string();
+        if let Some(ci_service) = &self.config.ci_service {
+            let _ = ci_service.read_token()?;
+            expected_endpoint = ci_service.endpoint.clone();
+        } else {
+            let selected = parse_json(&read_private(
+                &self.config.jenkins_config,
+                65536,
+                Some(effective_uid()),
+            )?)?;
+            let parameters: Vec<Value> = PARAMETERS.iter().map(|item| json!(item)).collect();
+            if selected["endpoint"].as_str() != Some("http://127.0.0.1:18084/")
+                || selected["allow_mutations"] != Value::Bool(true)
+                || selected["observed_parameters"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    != parameters
+            {
+                return value_error(
+                    "Jenkins must explicitly expose the complete public correlation contract",
+                );
+            }
+            if sha256_hex(&read_private(
+                &self.config.jenkins_binary,
+                64 * 1024 * 1024,
+                None,
+            )?) != self.config.jenkins_binary_sha256
+            {
+                return value_error("Pinned Jenkins executable changed");
+            }
         }
         let contract = contract_for_config(&self.config)?;
         let verifier_exists = self.config.verifier.exists()
@@ -101,7 +107,7 @@ impl DeliveryProviderFactory {
             observer
                 .assert_scope(
                     &self.config.jenkins_job,
-                    selected["endpoint"].as_str().unwrap_or_default(),
+                    &expected_endpoint,
                     &PARAMETERS
                         .iter()
                         .map(|item| item.to_string())
