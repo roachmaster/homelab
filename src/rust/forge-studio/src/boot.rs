@@ -7,6 +7,8 @@
 
 use crate::artifact::path_ok;
 use crate::store::{BuildRow, Store, StoreError};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -318,6 +320,43 @@ where
         GenericFactories {
             store: InjectedFactory { value: store },
             artifact: InjectedFactory { value: artifact },
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone)]
+pub struct FacadeFactories {
+    pub store: StoreFactory,
+    pub artifact: ArtifactFactory,
+}
+
+impl FacadeFactories {
+    pub fn build_preview(
+        &self,
+        facade: &FacadeProvider,
+        repository: &std::path::Path,
+        revision: &str,
+        directory: &str,
+    ) -> Result<Vec<u8>, String> {
+        crate::artifact::build_with_facade(facade, repository, revision, directory)
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config.validate()?;
+    PreparedGroup::new(
+        GROUP_ID,
+        &[STORE_BINDING, ARTIFACT_BINDING],
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        FacadeFactories {
+            store: StoreFactory { dsn: config.dsn },
+            artifact: ArtifactFactory {
+                artifact_root: config.artifact_root,
+            },
         },
     )
     .map_err(BootError::Registration)

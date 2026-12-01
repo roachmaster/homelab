@@ -21,8 +21,8 @@ allowed_edges:
   - { source: forge-services, target: forge-clients, kind: dev }
   - { source: forge-services, target: forge-scene, kind: dev }
   - { source: forge-studio, target: forge-core, kind: normal }
-  - { source: forge-studio, target: forge-process, kind: normal }
-  - { source: forge-studio, target: forge-process, kind: dev }
+  - { source: forge-studio, target: forge-clients, kind: normal }
+  - { source: forge-studio, target: forge-clients, kind: dev }
   - { source: forge-studio, target: forge-scene, kind: dev }
   - { source: forge-clients, target: forge-core, kind: normal }
   - { source: forge-clients, target: forge-macros, kind: normal }

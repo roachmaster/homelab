@@ -967,8 +967,8 @@ dependencies = [
 name = "forge-studio"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
  "forge-scene",
  "serde",
  "serde_json",

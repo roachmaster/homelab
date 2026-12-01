@@ -9,11 +9,12 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use sha2::{Digest, Sha256};
 
 pub const MAX_ARTIFACT: usize = 16 * 1024 * 1024;
@@ -141,7 +142,7 @@ pub fn archive_request(repository: &Path, revision: &str, directory: &str) -> Pr
     }
 }
 
-/// Read a bounded `git archive` through any universal `forge-process` `IoClient`.
+/// Read a bounded `git archive` through any universal process `IoClient`.
 pub fn read_archive_with<C>(
     client: &C,
     repository: &Path,
@@ -149,7 +150,8 @@ pub fn read_archive_with<C>(
     directory: &str,
 ) -> Result<Vec<u8>, String>
 where
-    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let response = client
         .execute(archive_request(repository, revision, directory))
@@ -164,6 +166,17 @@ where
         return Err("git archive exceeds limit".to_string());
     }
     Ok(response.stdout)
+}
+
+/// Read a bounded `git archive` through the core process facade.
+pub fn read_archive_with_facade(
+    facade: &FacadeProvider,
+    repository: &Path,
+    revision: &str,
+    directory: &str,
+) -> Result<Vec<u8>, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    read_archive_with(client.raw().as_ref(), repository, revision, directory)
 }
 
 fn read_archive(repository: &Path, revision: &str, directory: &str) -> Result<Vec<u8>, String> {
@@ -388,9 +401,8 @@ fn zip_read(content: &[u8], wanted: &str) -> Option<Vec<u8>> {
 
 // --- artifact operations ----------------------------------------
 
-pub fn build(repository: &Path, revision: &str, directory: &str) -> Result<Vec<u8>, String> {
-    let archive = read_archive(repository, revision, directory)?;
-    let entries = parse_tar(&archive)?;
+fn build_from_archive(archive: &[u8], directory: &str) -> Result<Vec<u8>, String> {
+    let entries = parse_tar(archive)?;
     let prefix = format!("{directory}/");
     let mut total = 0usize;
     let mut seen: Vec<String> = Vec::new();
@@ -427,6 +439,21 @@ pub fn build(repository: &Path, revision: &str, directory: &str) -> Result<Vec<u
         return Err("preview index missing or artifact exceeds limit".to_string());
     }
     Ok(output)
+}
+
+pub fn build(repository: &Path, revision: &str, directory: &str) -> Result<Vec<u8>, String> {
+    let archive = read_archive(repository, revision, directory)?;
+    build_from_archive(&archive, directory)
+}
+
+pub fn build_with_facade(
+    facade: &FacadeProvider,
+    repository: &Path,
+    revision: &str,
+    directory: &str,
+) -> Result<Vec<u8>, String> {
+    let archive = read_archive_with_facade(facade, repository, revision, directory)?;
+    build_from_archive(&archive, directory)
 }
 
 pub fn publish(directory: &Path, content: &[u8]) -> Result<(String, i64), String> {

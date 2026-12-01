@@ -51,10 +51,10 @@ fn signature_window() {
 
 #[test]
 fn read_archive_with_pins_git_hygiene_cap_and_timeout() {
-    let double = forge_process::boot::memory::MemoryProcessClient::new();
+    let double = forge_clients::process::boot::memory::MemoryProcessClient::new();
     double.push_exit(0, b"tar-bytes", b"");
     double.push_truncated(
-        forge_process::ExitStatus::Exited(0),
+        forge_clients::process::ExitStatus::Exited(0),
         vec![0u8; 16],
         Vec::new(),
         true,
