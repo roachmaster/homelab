@@ -135,8 +135,8 @@ allowed_edges:
   - { source: forge-doc-tools, target: forge-clients, kind: dev }
   - { source: forge-doc-tools, target: forge-scene, kind: dev }
   - { source: forge-asset-cook, target: forge-core, kind: normal }
-  - { source: forge-asset-cook, target: forge-process, kind: normal }
-  - { source: forge-asset-cook, target: forge-process, kind: dev }
+  - { source: forge-asset-cook, target: forge-clients, kind: normal }
+  - { source: forge-asset-cook, target: forge-clients, kind: dev }
   - { source: forge-asset-cook, target: forge-scene, kind: dev }
   - { source: forge-repo-tools, target: forge-core, kind: normal }
   - { source: forge-repo-tools, target: forge-macros, kind: normal }

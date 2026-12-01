@@ -38,7 +38,7 @@ pub use png::{canonical_png, encode_rgba_png, parse_png_dimensions, PNG_MAGIC};
 pub use ports::{
     AssetFsRequest, AssetFsResponse, RasterProcRequest, RasterProcResponse, SystemAssetFs,
 };
-pub use process::SystemRasterProcess;
+pub use process::{FacadeRasterProcess, SystemRasterProcess};
 pub use raster::{export_sprites, export_steps, Atlas, Raster, SpriteExport, StepsExport};
 pub use recipe::{
     frame_hitboxes, frame_poses, parse_recipe_json, part_poses, visible_layers, Canvas, DrawOp,
