@@ -20,7 +20,8 @@ use forge_k8s::error::K8sError;
 use forge_k8s::helm::tasks::{HelmStatusInput, HelmUpgradeInstallInput, HelmUpgradeInstallTask};
 use forge_k8s::k3s::tasks::K3sNamespacesInput;
 use forge_k8s::port::{CliHelmClient, CliK3sClient, MemoryHttpProbeClient};
-use forge_k8s::verify::smoke::{LiveK3sSmokeInput, LiveK3sSmokeTask};
+use forge_k8s::recorded::RecordedLiveSmokeCluster;
+use forge_k8s::verify::smoke::{LiveK3sSmokeInput, LiveK3sSmokeReport, LiveK3sSmokeTask};
 use forge_scene::bdd::{ensure, verify, Steps};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -108,6 +109,8 @@ struct K8sWorld {
     denied_mutation: bool,
     preflight_err: bool,
     smoke_cleanup_failed_err: bool,
+    recorded_cluster: RecordedLiveSmokeCluster,
+    recorded_report: Option<LiveK3sSmokeReport>,
 }
 
 fn steps() -> Steps<K8sWorld> {
@@ -369,6 +372,79 @@ fn steps() -> Steps<K8sWorld> {
                 ensure(
                     w.smoke_cleanup_failed_err && w.mem_proc.recorded_requests().len() == 9,
                     "uninstall and delete namespace must both execute and fail closed",
+                )
+            },
+        )
+        .given(
+            "a recorded cluster fixture can emulate Mission Control without external tooling",
+            |w, _| {
+                let raw_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join("..")
+                    .join("..");
+                let repo = std::fs::canonicalize(&raw_repo)
+                    .map_err(|e| format!("canonicalize repo root: {e}"))?;
+                w.config = K8sConfig::default();
+                w.config.helm.chart_root = repo.join("deploy/k8s/charts");
+                w.recorded_cluster = RecordedLiveSmokeCluster::new();
+                w.recorded_report = None;
+                Ok(())
+            },
+        )
+        .when(
+            "the smoke workflow deploys the chart and verifies live service endpoints",
+            |w, _| {
+                let fs_ops: Arc<dyn forge_clients::fs::FsOps> =
+                    Arc::new(FsService::from_io(MemoryFsClient::new()));
+                let task = LiveK3sSmokeTask::new(
+                    w.config.helm.clone(),
+                    w.recorded_cluster.k3s(),
+                    w.recorded_cluster.helm(),
+                    w.recorded_cluster.http(),
+                    fs_ops,
+                );
+                let report = task
+                    .run(LiveK3sSmokeInput {
+                        opt_in_live_cluster: true,
+                        release: "bdd-recorded-hello".into(),
+                        namespace: "forge-hello-smoke-bdd-recorded".into(),
+                        chart_dir: PathBuf::from("forge-hello"),
+                        values_files: Vec::new(),
+                        set_values: BTreeMap::new(),
+                        set_string_values: BTreeMap::new(),
+                        probe_host: "127.0.0.1".into(),
+                        probe_port: 18080,
+                        probe_timeout_ms: 5_000,
+                        wait_timeout_secs: 120,
+                        require_pinned_digest: true,
+                        require_network_policy: true,
+                        keep_namespace: false,
+                        receipt_output_path: None,
+                    })
+                    .map_err(|e| e.to_string())?;
+                w.recorded_report = Some(report);
+                Ok(())
+            },
+        )
+        .then(
+            "the report confirms healthy pods, service contracts, and clean teardown",
+            |w, _| {
+                let Some(report) = w.recorded_report.as_ref() else {
+                    return ensure(false, "recorded smoke report must be present");
+                };
+                ensure(
+                    report.cleanup_confirmed
+                        && report.hello_service == "forge-hello-service"
+                        && report.hello_status == "ok"
+                        && report.health_report.health.status == "healthy"
+                        && !report.health_report.pods.is_empty()
+                        && report.health_report.pods.iter().all(|p| p.healthy)
+                        && !report.health_report.service_contracts.is_empty()
+                        && !w
+                            .recorded_cluster
+                            .namespaces()
+                            .contains(&"forge-hello-smoke-bdd-recorded".to_string()),
+                    "recorded smoke report must confirm healthy workloads and clean teardown",
                 )
             },
         )

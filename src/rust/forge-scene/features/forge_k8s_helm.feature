@@ -23,3 +23,8 @@ Feature: Kubernetes and Helm capability operates safely over typed clients
     Given live smoke workflows need explicit opt-in, contract validation, and cleanup
     When an opted-in smoke run checks health probes and encounters a late failure
     Then Helm uninstall and namespace deletion still execute and fail closed if cleanup fails
+
+  Scenario: Recorded cluster fixture drives the end-to-end smoke workflow in memory
+    Given a recorded cluster fixture can emulate Mission Control without external tooling
+    When the smoke workflow deploys the chart and verifies live service endpoints
+    Then the report confirms healthy pods, service contracts, and clean teardown

@@ -13,6 +13,7 @@ pub mod error;
 pub mod helm;
 pub mod k3s;
 pub mod port;
+pub mod recorded;
 pub mod validation;
 pub mod verify;
 
@@ -32,4 +33,7 @@ pub use port::{
     CliHelmClient, CliK3sClient, HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse,
     K3sRequest, K3sResponse, KubectlOutput, MemoryHttpProbeClient, NoopSleeper, Sleeper,
     StdSleeper, TcpHttpProbeClient,
+};
+pub use recorded::{
+    RecordedHelmClient, RecordedHttpProbeClient, RecordedK3sClient, RecordedLiveSmokeCluster,
 };
