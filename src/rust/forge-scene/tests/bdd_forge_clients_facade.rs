@@ -10,9 +10,10 @@
 //!    `ValidationError::MissingRequirement`.
 
 use forge_clients::boot::{
-    register, CoreMode, FacadeConfig, FacadeProvider, GitConfig, FACADE_BINDING, GIT_BINDING,
-    PROCESS_BINDING,
+    register, CoreMode, FacadeConfig, FacadeProvider, GitConfig, FACADE_BINDING, FS_BINDING,
+    GIT_BINDING, PROCESS_BINDING,
 };
+use forge_clients::fs::{FsRequest, FsSpyRecorder, MemoryFsClient};
 use forge_clients::git::{GitOps, GitPolicy};
 use forge_clients::process::boot::memory::MemoryProcessClient;
 use forge_clients::process::{
@@ -64,9 +65,11 @@ impl DownstreamRevisionService {
 struct World {
     git_double: Option<MemoryProcessClient>,
     proc_spy: Option<ProcessSpyRecorder>,
+    fs_spy: Option<FsSpyRecorder>,
     service: Option<DownstreamRevisionService>,
     resolved_revision: Option<String>,
     process_response: Option<ProcessResponse>,
+    fs_contents: Option<Vec<u8>>,
     omitted_git_config: Option<FacadeConfig>,
     freeze_validation_error: Option<ValidationError>,
 }
@@ -162,6 +165,42 @@ fn forge_clients_facade_feature() {
                 Ok(())
             },
         )
+        .given(
+            "composition can attach a spy core around a memory filesystem double",
+            |w, _| {
+                let mem = MemoryFsClient::new();
+                mem.seed_file("/etc/forge/policy.yaml", b"mode: safe\n");
+                let recorder = FsSpyRecorder::new();
+
+                let facade_group = register(
+                    FacadeConfig::empty().with_fs(CoreMode::spy_memory(mem, recorder.clone())),
+                )
+                .map_err(|e| e.to_string())?;
+                let consumer_group = PreparedGroup::new(
+                    "bdd.fs_service",
+                    &["bdd.fs_service.api"],
+                    &[FACADE_BINDING, FS_BINDING],
+                    (),
+                )
+                .map_err(|e| format!("consumer prepare failed: {e}"))?;
+
+                let frozen = Registry::new()
+                    .register(facade_group)
+                    .map_err(|e| format!("facade register failed: {:?}", e.reason()))?
+                    .register(consumer_group)
+                    .map_err(|e| format!("consumer register failed: {:?}", e.reason()))?
+                    .freeze()
+                    .map_err(|e| format!("freeze failed: {:?}", e.reason()))?;
+                let (((), facade_factory), ()) = frozen.into_factories();
+                let facade = facade_factory
+                    .create()
+                    .map_err(|e| format!("facade create failed: {e}"))?;
+
+                w.fs_spy = Some(recorder);
+                w.service = Some(DownstreamRevisionService { facade });
+                Ok(())
+            },
+        )
         .when(
             "a downstream service acquires the git client to resolve a repository revision",
             |w, _| {
@@ -199,6 +238,24 @@ fn forge_clients_facade_feature() {
                     .freeze()
                     .expect_err("freeze must reject missing GIT_BINDING");
                 w.freeze_validation_error = Some(err.reason().clone());
+                Ok(())
+            },
+        )
+        .when(
+            "the downstream service reads and writes a configuration file through the facade filesystem client",
+            |w, _| {
+                let svc = w.service.as_ref().ok_or("service not wired")?;
+                let fs = svc.facade.fs().map_err(|e| e.to_string())?;
+                let mut contents = fs
+                    .read_bytes("/etc/forge/policy.yaml".into())
+                    .map_err(|e| e.to_string())?;
+                contents.extend_from_slice(b"updated: true\n");
+                fs.write_bytes("/etc/forge/policy.yaml".into(), contents)
+                    .map_err(|e| e.to_string())?;
+                w.fs_contents = Some(
+                    fs.read_bytes("/etc/forge/policy.yaml".into())
+                        .map_err(|e| e.to_string())?,
+                );
                 Ok(())
             },
         )
@@ -299,6 +356,29 @@ fn forge_clients_facade_feature() {
                         "expected MissingRequirement on {GIT_BINDING}, got {:?}",
                         w.freeze_validation_error
                     ),
+                )
+            },
+        )
+        .then(
+            "the downstream service sees the updated file contents in memory",
+            |w, _| {
+                ensure(
+                    w.fs_contents.as_deref() == Some(b"mode: safe\nupdated: true\n"),
+                    format!("unexpected fs contents: {:?}", w.fs_contents),
+                )
+            },
+        )
+        .then(
+            "the filesystem spy recorder preserves the recorded read and write entries",
+            |w, _| {
+                let recorder = w.fs_spy.as_ref().ok_or("fs spy missing")?;
+                let entries = recorder.entries();
+                ensure(
+                    entries.len() == 3
+                        && matches!(entries[0].request, FsRequest::ReadBytes(_))
+                        && matches!(entries[1].request, FsRequest::WriteBytes { .. })
+                        && matches!(entries[2].request, FsRequest::ReadBytes(_)),
+                    format!("unexpected fs spy entries: {entries:?}"),
                 )
             },
         );

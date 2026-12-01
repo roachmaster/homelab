@@ -31,6 +31,7 @@ gpg = ["process"]
 apt = ["process"]
 uname = ["process"]
 disk = []
+fs = []
 node = []
 test-doubles = []
 
@@ -47,7 +48,7 @@ nix = { version = "0.31", features = ["process", "signal"], optional = true }
 [[test]]
 name = "boot_conformance"
 path = "tests/boot_conformance.rs"
-required-features = ["process", "git", "disk", "node", "test-doubles"]
+required-features = ["process", "git", "disk", "fs", "node", "test-doubles"]
 
 [[test]]
 name = "tool_families_conformance"

@@ -2,12 +2,13 @@
 
 use forge_clients::boot::{
     register, CoreMode, FacadeConfig, FacadeError, GitConfig, DISK_BINDING, FACADE_BINDING,
-    GIT_BINDING, GROUP_ID, NODE_BINDING, PROCESS_BINDING,
+    FS_BINDING, GIT_BINDING, GROUP_ID, NODE_BINDING, PROCESS_BINDING,
 };
 use forge_clients::disk::{
     DiskConfig, DiskError, DiskOperation, DiskRequest, DiskResponse, DiskSpyRecorder,
     MemoryDiskClient, RecordedDiskError,
 };
+use forge_clients::fs::{FsRequest, FsSpyRecorder, MemoryFsClient};
 use forge_clients::git::{GitError, GitPolicy};
 use forge_clients::node::{
     MemoryNodeClient, NodeConfig, NodeError, NodeInfo, NodeRequest, NodeResponse, NodeSpyRecorder,
@@ -329,4 +330,64 @@ fn conformance_facade_provider_executes_all_clients_over_memory_and_spy_cores() 
     let _ = ProcessError::Io(String::new());
     let _ = NodeError::UnexpectedResponse;
     let _ = NodeConfig::Local { id: "x".into() };
+}
+
+#[test]
+fn conformance_fs_facade_enforces_binding_and_executes_through_spy_memory() {
+    let fs_consumer = || {
+        PreparedGroup::new(
+            "forge.clients.test_fs_consumer",
+            &["forge.clients.test_fs_consumer.svc"],
+            &[FACADE_BINDING, FS_BINDING],
+            (),
+        )
+        .unwrap()
+    };
+
+    let missing = Registry::new()
+        .register(register(FacadeConfig::empty()).unwrap())
+        .unwrap()
+        .register(fs_consumer())
+        .unwrap()
+        .freeze()
+        .expect_err("omitted fs client must fail freeze");
+    assert_eq!(
+        missing.reason(),
+        &ValidationError::MissingRequirement {
+            group: "forge.clients.test_fs_consumer".into(),
+            binding: FS_BINDING.into(),
+        }
+    );
+
+    let mem = MemoryFsClient::new();
+    mem.seed_file("/cfg/policy.yaml", b"v: 1\n");
+    let rec = FsSpyRecorder::new();
+    let cfg = FacadeConfig::empty().with_fs(CoreMode::spy_memory(mem, rec.clone()));
+    let frozen = Registry::new()
+        .register(register(cfg).unwrap())
+        .unwrap()
+        .register(fs_consumer())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let (((), f), ()) = frozen.into_factories();
+    let facade = f.create().unwrap();
+
+    assert_eq!(
+        facade
+            .fs()
+            .unwrap()
+            .read_bytes(PathBuf::from("/cfg/policy.yaml"))
+            .unwrap(),
+        b"v: 1\n"
+    );
+    facade
+        .fs()
+        .unwrap()
+        .write_bytes(PathBuf::from("/cfg/out.txt"), b"ok".to_vec())
+        .unwrap();
+    let entries = rec.entries();
+    assert_eq!(entries.len(), 2);
+    assert!(matches!(entries[0].request, FsRequest::ReadBytes(_)));
+    assert!(matches!(entries[1].request, FsRequest::WriteBytes { .. }));
 }

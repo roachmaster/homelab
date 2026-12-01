@@ -4,7 +4,12 @@
 #[cfg(test)]
 #[allow(unused_imports)]
 use super::config::CoreMode as _;
-#[cfg(any(feature = "process", feature = "disk", feature = "node"))]
+#[cfg(any(
+    feature = "process",
+    feature = "disk",
+    feature = "fs",
+    feature = "node"
+))]
 use super::config::{CoreMode, SpyInner};
 use super::config::{FacadeConfig, FacadeError};
 use forge_core::bootstrap::PreparedGroup;
@@ -15,6 +20,8 @@ use std::sync::Arc;
 
 #[cfg(feature = "disk")]
 use crate::disk::{spy_disk, DiskClientFactory, DiskOps, DiskService, DISK_BINDING};
+#[cfg(feature = "fs")]
+use crate::fs::{spy_fs, DynFsIo, FsOps, FsService, SystemFsClient, FS_BINDING};
 #[cfg(feature = "git")]
 use crate::git::GitRepo;
 #[cfg(feature = "node")]
@@ -164,6 +171,26 @@ fn build_disk_io(
             }
             #[cfg(any(test, feature = "test-doubles"))]
             SpyInner::Memory(mem) => Ok(Arc::new(spy_disk(mem.clone(), recorder.clone()))),
+            #[cfg(not(any(test, feature = "test-doubles")))]
+            SpyInner::_MemoryDisabled(never, _) => match *never {},
+        },
+        #[cfg(not(any(test, feature = "test-doubles")))]
+        CoreMode::_MemoryDisabled(never, _) => match *never {},
+    }
+}
+
+#[cfg(feature = "fs")]
+fn build_fs_io(mode: &super::config::FsCoreMode) -> Arc<DynFsIo> {
+    match mode {
+        CoreMode::Production(cfg) => Arc::new(SystemFsClient::new(cfg.clone())),
+        #[cfg(any(test, feature = "test-doubles"))]
+        CoreMode::Memory(mem) => Arc::new(mem.clone()),
+        CoreMode::Spy { inner, recorder } => match inner {
+            SpyInner::Production(cfg) => {
+                Arc::new(spy_fs(SystemFsClient::new(cfg.clone()), recorder.clone()))
+            }
+            #[cfg(any(test, feature = "test-doubles"))]
+            SpyInner::Memory(mem) => Arc::new(spy_fs(mem.clone(), recorder.clone())),
             #[cfg(not(any(test, feature = "test-doubles")))]
             SpyInner::_MemoryDisabled(never, _) => match *never {},
         },

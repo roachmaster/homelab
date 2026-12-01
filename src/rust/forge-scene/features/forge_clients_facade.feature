@@ -18,3 +18,9 @@ Feature: Boot-selected client facades isolate callers from underlying cores
     Given composition needs to stage a facade configuration that omits the git client
     When a service requiring the git binding registers and freezes the startup registry
     Then registration freeze rejects the graph before runtime creation with a missing requirement error
+
+  Scenario: A service uses FsOps over a spy-wrapped memory double without touching disk
+    Given composition can attach a spy core around a memory filesystem double
+    When the downstream service reads and writes a configuration file through the facade filesystem client
+    Then the downstream service sees the updated file contents in memory
+    And the filesystem spy recorder preserves the recorded read and write entries

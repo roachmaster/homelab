@@ -192,6 +192,20 @@ clients:
     validate_expr: 'validate_disk_mode(cfg)?;'
     has_lib_exports: true
     lib_exports: [DiskOps, DiskService]
+  - feature: fs
+    pascal: Fs
+    binding: FS_BINDING
+    ops: FsOps
+    config_type: FsCoreMode
+    is_service: true
+    is_wrapper: false
+    is_tool: false
+    service_type: FsService
+    io_builder: build_fs_io
+    io_fallible: false
+    validate_expr: 'validate_fs_mode(cfg)?;'
+    has_lib_exports: true
+    lib_exports: [FsOps, FsService]
   - feature: node
     pascal: Node
     binding: NODE_BINDING

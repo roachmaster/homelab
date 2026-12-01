@@ -9,6 +9,8 @@ pub mod cargo;
 pub mod disk;
 #[cfg(feature = "fifo")]
 pub mod fifo;
+#[cfg(feature = "fs")]
+pub mod fs;
 #[cfg(feature = "gh")]
 pub mod gh;
 #[cfg(feature = "git")]

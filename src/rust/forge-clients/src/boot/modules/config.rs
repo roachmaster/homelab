@@ -16,6 +16,11 @@ use crate::disk::MemoryDiskClient;
 #[cfg(feature = "disk")]
 use crate::disk::{DiskConfig, DiskSpyRecorder};
 
+#[cfg(all(feature = "fs", any(test, feature = "test-doubles")))]
+use crate::fs::MemoryFsClient;
+#[cfg(feature = "fs")]
+use crate::fs::{FsConfig, FsSpyRecorder};
+
 #[cfg(all(feature = "node", any(test, feature = "test-doubles")))]
 use crate::node::MemoryNodeClient;
 #[cfg(feature = "node")]
@@ -25,6 +30,8 @@ use crate::node::{NodeConfig, NodeSpyRecorder};
 type ProcessMemoryPlaceholder = std::convert::Infallible;
 #[cfg(all(feature = "disk", not(any(test, feature = "test-doubles"))))]
 type DiskMemoryPlaceholder = std::convert::Infallible;
+#[cfg(all(feature = "fs", not(any(test, feature = "test-doubles"))))]
+type FsMemoryPlaceholder = std::convert::Infallible;
 #[cfg(all(feature = "node", not(any(test, feature = "test-doubles"))))]
 type NodeMemoryPlaceholder = std::convert::Infallible;
 
@@ -94,6 +101,13 @@ pub type DiskCoreMode = CoreMode<DiskConfig, MemoryDiskClient, DiskSpyRecorder>;
 
 #[cfg(all(feature = "disk", not(any(test, feature = "test-doubles"))))]
 pub type DiskCoreMode = CoreMode<DiskConfig, DiskMemoryPlaceholder, DiskSpyRecorder>;
+
+/// Core selection for the `fs` client.
+#[cfg(all(feature = "fs", any(test, feature = "test-doubles")))]
+pub type FsCoreMode = CoreMode<FsConfig, MemoryFsClient, FsSpyRecorder>;
+
+#[cfg(all(feature = "fs", not(any(test, feature = "test-doubles"))))]
+pub type FsCoreMode = CoreMode<FsConfig, FsMemoryPlaceholder, FsSpyRecorder>;
 
 /// Core selection for the `node` client.
 #[cfg(all(feature = "node", any(test, feature = "test-doubles")))]
@@ -204,6 +218,31 @@ fn validate_disk_mode(mode: &DiskCoreMode) -> Result<(), FacadeError> {
         } => cfg
             .validate()
             .map_err(|err| FacadeError::Configuration(format!("disk config invalid: {err}"))),
+        #[cfg(any(test, feature = "test-doubles"))]
+        CoreMode::Memory(_)
+        | CoreMode::Spy {
+            inner: SpyInner::Memory(_),
+            ..
+        } => Ok(()),
+        #[cfg(not(any(test, feature = "test-doubles")))]
+        CoreMode::_MemoryDisabled(never, _)
+        | CoreMode::Spy {
+            inner: SpyInner::_MemoryDisabled(never, _),
+            ..
+        } => match *never {},
+    }
+}
+
+#[cfg(feature = "fs")]
+fn validate_fs_mode(mode: &FsCoreMode) -> Result<(), FacadeError> {
+    match mode {
+        CoreMode::Production(cfg)
+        | CoreMode::Spy {
+            inner: SpyInner::Production(cfg),
+            ..
+        } => cfg
+            .validate()
+            .map_err(|err| FacadeError::Configuration(format!("fs config invalid: {err}"))),
         #[cfg(any(test, feature = "test-doubles"))]
         CoreMode::Memory(_)
         | CoreMode::Spy {

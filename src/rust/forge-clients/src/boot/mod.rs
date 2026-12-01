@@ -4,6 +4,8 @@ mod modules;
 
 #[cfg(feature = "disk")]
 pub use modules::config::DiskCoreMode;
+#[cfg(feature = "fs")]
+pub use modules::config::FsCoreMode;
 #[cfg(feature = "node")]
 pub use modules::config::NodeCoreMode;
 #[cfg(feature = "process")]

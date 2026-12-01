@@ -1,0 +1,118 @@
+//! Pure filesystem request, response, configuration, and error contracts for `forge-clients::fs`.
+
+use std::error::Error;
+use std::fmt;
+use std::path::{Component, PathBuf};
+
+/// Boot-time configuration for [`super::system::SystemFsClient`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FsConfig {
+    pub root: Option<PathBuf>,
+}
+
+impl FsConfig {
+    pub fn with_root(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: Some(root.into()),
+        }
+    }
+
+    /// Pure configuration validation without filesystem I/O.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(root) = &self.root {
+            if !root.is_absolute()
+                || root.as_os_str().is_empty()
+                || root.components().any(|c| c == Component::ParentDir)
+            {
+                return Err(format!(
+                    "fs.root {:?} must be an absolute path without parent segments",
+                    root
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Prepared general-purpose filesystem operation over `forge-clients::fs`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FsRequest {
+    ReadBytes(PathBuf),
+    WriteBytes {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    },
+    AppendBytes {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    },
+    CopyFile {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    CreateDirAll(PathBuf),
+    RemoveDir(PathBuf),
+    RemoveDirAll(PathBuf),
+    IsFile(PathBuf),
+    IsDir(PathBuf),
+    IsSymlink(PathBuf),
+    Exists(PathBuf),
+    ReadLink(PathBuf),
+    SymlinkDir {
+        target: PathBuf,
+        link: PathBuf,
+    },
+    FileLen(PathBuf),
+    ListDir(PathBuf),
+    WalkFiles {
+        root: PathBuf,
+        skip_dirs: Vec<String>,
+    },
+    CreateTempDir {
+        parent: Option<PathBuf>,
+        prefix: String,
+    },
+    CopyTreeFollowRoot {
+        from: PathBuf,
+        to: PathBuf,
+        skip_names: Vec<String>,
+    },
+    FindExecutable(String),
+}
+
+/// Typed response from an `FsRequest`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FsResponse {
+    Bytes(Vec<u8>),
+    Bool(bool),
+    Len(u64),
+    Path(PathBuf),
+    OptPath(Option<PathBuf>),
+    Entries(Vec<String>),
+    Paths(Vec<PathBuf>),
+    Unit,
+}
+
+/// Typed failure returned by `forge-clients::fs` implementations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FsError {
+    Io(String),
+    Configuration(String),
+    NotFound(String),
+}
+
+impl fmt::Display for FsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(msg) => write!(f, "fs I/O error: {msg}"),
+            Self::Configuration(msg) => write!(f, "fs configuration error: {msg}"),
+            Self::NotFound(msg) => write!(f, "fs path not found: {msg}"),
+        }
+    }
+}
+
+impl Error for FsError {}
