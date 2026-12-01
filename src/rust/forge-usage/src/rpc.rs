@@ -544,10 +544,7 @@ impl CodexMetadataRPC {
             let mut result = Map::new();
             result.insert("account".into(), account);
             result.insert("quota".into(), quota);
-            result.insert(
-                "activity".into(),
-                activity.map_or(Value::Null, |value| value),
-            );
+            result.insert("activity".into(), activity.unwrap_or(Value::Null));
             result.insert("quota_after".into(), quota_after);
             Ok(Value::Object(result))
         })();
