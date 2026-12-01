@@ -217,3 +217,69 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
         PublicationFsResponse::Bytes(_)
     ));
 }
+
+#[test]
+fn facade_registration_requires_process_binding_and_runs_over_spy_memory() {
+    use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
+    use forge_clients::process::boot::memory::MemoryProcessClient;
+    use forge_clients::process::ProcessSpyRecorder;
+
+    let missing_facade = Registry::new()
+        .register(memory::register(MemorySeed::default()).unwrap())
+        .unwrap()
+        .register(register_with_facade(Config::default()).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("missing facade binding must fail publication freeze");
+    assert!(matches!(
+        missing_facade.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == FACADE_BINDING
+    ));
+
+    let missing_proc = Registry::new()
+        .register(memory::register(MemorySeed::default()).unwrap())
+        .unwrap()
+        .register(register_clients(FacadeConfig::empty()).unwrap())
+        .unwrap()
+        .register(register_with_facade(Config::default()).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("disabled process client must fail publication freeze");
+    assert!(matches!(
+        missing_proc.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == CLIENT_PROCESS_BINDING
+    ));
+
+    let double = MemoryProcessClient::new();
+    double.push_exit(0, b"pub-facade-ok\n", b"");
+    let recorder = ProcessSpyRecorder::default();
+    let cfg = FacadeConfig::empty().with_process(CoreMode::spy_memory(double, recorder.clone()));
+
+    let frozen = Registry::new()
+        .register(memory::register(MemorySeed::default()).unwrap())
+        .unwrap()
+        .register(register_clients(cfg).unwrap())
+        .unwrap()
+        .register(register_with_facade(Config::default()).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((((), _up), facade_factory), _pub_factories) = frozen.into_factories();
+    let facade = facade_factory.create().unwrap();
+    let mut exec = facade_command_executor(facade);
+    let out = exec
+        .execute(
+            &["/usr/bin/git".into(), "status".into()],
+            &[],
+            None,
+            None,
+            10.0,
+        )
+        .unwrap();
+    assert_eq!(out, b"pub-facade-ok\n");
+    assert_eq!(recorder.entries().len(), 1);
+    assert_eq!(
+        recorder.entries()[0].request.argv,
+        vec!["/usr/bin/git", "status"]
+    );
+}

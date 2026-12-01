@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
     StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
 use sha2::Digest as _;
 
@@ -118,7 +119,7 @@ pub fn actor_command_request(
     }
 }
 
-/// Drain bounded stdout while writing stdin over any universal `forge-process`
+/// Drain bounded stdout while writing stdin over any universal process
 /// `IoClient`; never retain actor diagnostics.
 pub fn actor_command_with<P>(
     client: &P,
@@ -128,7 +129,8 @@ pub fn actor_command_with<P>(
     timeout: f64,
 ) -> Result<Vec<u8>, PublicationError>
 where
-    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let req = actor_command_request(argv, env, data, timeout);
     let response = client.execute(req).map_err(|err| match err {
@@ -155,6 +157,20 @@ where
         return Err(PublicationError::new("release_actor_failed"));
     }
     Ok(response.stdout)
+}
+
+/// Drain bounded stdout while writing stdin through the core process facade.
+pub fn actor_command_with_facade(
+    facade: &FacadeProvider,
+    argv: &[String],
+    env: &[(String, String)],
+    data: &[u8],
+    timeout: f64,
+) -> Result<Vec<u8>, PublicationError> {
+    let client = facade
+        .process()
+        .map_err(|_| PublicationError::new("release_actor_unavailable"))?;
+    actor_command_with(client.raw().as_ref(), argv, env, data, timeout)
 }
 
 /// Drain bounded stdout while writing stdin; never retain actor

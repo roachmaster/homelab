@@ -118,10 +118,10 @@ fn command_runner_bounds_output_and_status() {
 
 #[test]
 fn command_executor_maps_truncation_and_unconfirmed_cleanup_over_memory_client() {
-    let double = forge_process::boot::memory::MemoryProcessClient::new();
+    let double = forge_clients::process::boot::memory::MemoryProcessClient::new();
     double.push_exit(0, b"git-ok\n", b"");
     double.push_truncated(
-        forge_process::ExitStatus::Exited(0),
+        forge_clients::process::ExitStatus::Exited(0),
         vec![b'x'; 32],
         Vec::new(),
         true,
@@ -130,7 +130,7 @@ fn command_executor_maps_truncation_and_unconfirmed_cleanup_over_memory_client()
     double.push_timeout(Duration::from_secs(10), true);
     double.push_timeout(Duration::from_secs(10), false);
     double.push_response(ProcessResponse {
-        status: forge_process::ExitStatus::Exited(0),
+        status: forge_clients::process::ExitStatus::Exited(0),
         stdout: Vec::new(),
         stderr: Vec::new(),
         timed_out: false,

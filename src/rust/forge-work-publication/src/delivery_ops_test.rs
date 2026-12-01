@@ -103,10 +103,10 @@ fn plan_digest_binds_the_unsigned_plan() {
 
 #[test]
 fn actor_command_with_enforces_cleared_env_cap_group_teardown_and_truncation() {
-    let double = forge_process::boot::memory::MemoryProcessClient::new();
+    let double = forge_clients::process::boot::memory::MemoryProcessClient::new();
     double.push_exit(0, b"{\"ok\":true}", b"");
     double.push_truncated(
-        forge_process::ExitStatus::Exited(0),
+        forge_clients::process::ExitStatus::Exited(0),
         vec![b'a'; 128],
         Vec::new(),
         true,
@@ -163,4 +163,37 @@ fn actor_command_with_enforces_cleared_env_cap_group_teardown_and_truncation() {
     );
     assert_eq!(recorded[0].stdin, StdinPolicy::Bytes(b"{}".to_vec()));
     assert!(matches!(recorded[0].env, EnvPolicy::Cleared { .. }));
+}
+
+#[test]
+fn actor_command_with_facade_routes_through_spy_memory() {
+    use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
+    use forge_clients::process::boot::memory::MemoryProcessClient;
+    use forge_clients::process::ProcessSpyRecorder;
+    use forge_core::bootstrap::Registry;
+    use forge_core::provider::Factory;
+
+    let double = MemoryProcessClient::new();
+    double.push_exit(0, b"{\"actor\":\"ok\"}", b"");
+    let recorder = ProcessSpyRecorder::default();
+    let cfg = FacadeConfig::empty().with_process(CoreMode::spy_memory(double, recorder.clone()));
+    let frozen = Registry::new()
+        .register(register_clients(cfg).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((), facade_factory) = frozen.into_factories();
+    let facade = facade_factory.create().unwrap();
+
+    let out = actor_command_with_facade(
+        &facade,
+        &[ACTOR.to_string(), "--action".into(), "ping".into()],
+        &[],
+        b"{}",
+        5.0,
+    )
+    .unwrap();
+    assert_eq!(out, b"{\"actor\":\"ok\"}");
+    assert_eq!(recorder.entries().len(), 1);
+    assert_eq!(recorder.entries()[0].request.argv[0], ACTOR);
 }

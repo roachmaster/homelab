@@ -13,11 +13,12 @@
 //! this port - failures surface only as PublicationError codes.
 
 use crate::publication_config::PublicationConfig;
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
     StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use forge_work_worker::review_ports::{ReviewError, SourceIntegrationConflict};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -428,6 +429,55 @@ impl<P> ProcessCommandExecutor<P> {
     }
 }
 
+fn execute_process_request<P>(
+    client: &P,
+    argv: &[String],
+    env: &[(String, String)],
+    cwd: Option<&Path>,
+    data: Option<&[u8]>,
+    timeout_seconds: f64,
+) -> PublicationResult<Vec<u8>>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
+{
+    let req = ProcessCommandExecutor::<SystemProcessClient>::build_request(
+        argv,
+        env,
+        cwd,
+        data,
+        timeout_seconds,
+    );
+    let response = match client.execute(req) {
+        Ok(resp) => resp,
+        Err(
+            ProcessError::CleanupUnconfirmed(_)
+            | ProcessError::TimedOut {
+                cleanup_confirmed: false,
+                ..
+            },
+        ) => return failed("publication_launcher_uncertain"),
+        Err(ProcessError::TimedOut {
+            cleanup_confirmed: true,
+            ..
+        }) => return failed("publication_command_timeout"),
+        Err(_) => return failed("publication_command_unavailable"),
+    };
+    if !response.cleanup_confirmed {
+        return failed("publication_launcher_uncertain");
+    }
+    if response.stdout_truncated
+        || response.stderr_truncated
+        || response.stdout.len().saturating_add(response.stderr.len()) > MAX_COMMAND_OUTPUT
+    {
+        return failed("publication_command_output_limit");
+    }
+    if !response.status.success() {
+        return failed("publication_command_failed");
+    }
+    Ok(response.stdout)
+}
+
 impl<P> CommandExecutor for ProcessCommandExecutor<P>
 where
     P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError> + Send,
@@ -440,35 +490,34 @@ where
         data: Option<&[u8]>,
         timeout_seconds: f64,
     ) -> PublicationResult<Vec<u8>> {
-        let req = Self::build_request(argv, env, cwd, data, timeout_seconds);
-        let response = match self.client.execute(req) {
-            Ok(resp) => resp,
-            Err(
-                ProcessError::CleanupUnconfirmed(_)
-                | ProcessError::TimedOut {
-                    cleanup_confirmed: false,
-                    ..
-                },
-            ) => return failed("publication_launcher_uncertain"),
-            Err(ProcessError::TimedOut {
-                cleanup_confirmed: true,
-                ..
-            }) => return failed("publication_command_timeout"),
-            Err(_) => return failed("publication_command_unavailable"),
-        };
-        if !response.cleanup_confirmed {
-            return failed("publication_launcher_uncertain");
-        }
-        if response.stdout_truncated
-            || response.stderr_truncated
-            || response.stdout.len().saturating_add(response.stderr.len()) > MAX_COMMAND_OUTPUT
-        {
-            return failed("publication_command_output_limit");
-        }
-        if !response.status.success() {
-            return failed("publication_command_failed");
-        }
-        Ok(response.stdout)
+        execute_process_request(&self.client, argv, env, cwd, data, timeout_seconds)
+    }
+}
+
+/// Facade-backed `CommandExecutor` delegating to the core process facade.
+#[derive(Clone, Debug)]
+pub struct FacadeCommandExecutor(FacadeProvider);
+
+impl FacadeCommandExecutor {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self(facade)
+    }
+}
+
+impl CommandExecutor for FacadeCommandExecutor {
+    fn execute(
+        &mut self,
+        argv: &[String],
+        env: &[(String, String)],
+        cwd: Option<&Path>,
+        data: Option<&[u8]>,
+        timeout_seconds: f64,
+    ) -> PublicationResult<Vec<u8>> {
+        let client = self
+            .0
+            .process()
+            .map_err(|_| PublicationError::new("publication_command_unavailable"))?;
+        execute_process_request(client.raw().as_ref(), argv, env, cwd, data, timeout_seconds)
     }
 }
 

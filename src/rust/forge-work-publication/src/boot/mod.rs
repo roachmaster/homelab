@@ -17,8 +17,12 @@ use crate::artifact_source::SourceLimits;
 use crate::delivery_stores::{DeliveryStorePort, DeliveryVerificationStore, MergeStorePort};
 use crate::identity_store::MAX_SNAPSHOT_BYTES;
 use crate::jenkins_observer::IoClientObserverExecute;
-use crate::publication_clients::{CommandExecutor, PublicationError, PublicationResult};
+use crate::publication_clients::{
+    CommandExecutor, FacadeCommandExecutor, PublicationError, PublicationResult,
+};
 use crate::verifier_parity::RustAstPort;
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -496,6 +500,52 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
         },
     )
     .map_err(BootError::Registration)
+}
+
+/// Effect-free facade registrar extending [`register`] with `forge.clients.facade` and
+/// `forge.clients.process` requirements at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
+    config.validate()?;
+    PreparedGroup::new(
+        GROUP_ID,
+        &[
+            OBSERVER_EXEC_BINDING,
+            AST_PORT_BINDING,
+            FS_BINDING,
+            DELIVERY_BINDING,
+            MERGE_BINDING,
+        ],
+        &[
+            PROCESS_EXEC_BINDING,
+            STORE_BINDING,
+            JENKINS_CLIENT_BINDING,
+            FACADE_BINDING,
+            CLIENT_PROCESS_BINDING,
+        ],
+        Factories {
+            observer_exec: ObserverExecRecipe {
+                timeout_secs: config.observer_timeout_secs,
+            },
+            ast_port: AstPortFactory,
+            fs: FsFactory {
+                state_root: config.state_root.clone(),
+                max_snapshot_bytes: config.max_snapshot_bytes,
+            },
+            delivery: DeliveryRecipe {
+                state_root: config.state_root.clone(),
+                source_limits: config.source_limits,
+            },
+            merge: MergeRecipe {
+                state_root: config.state_root,
+            },
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Bind a facade-backed publication `CommandExecutor` from a resolved [`FacadeProvider`].
+pub fn facade_command_executor(facade: FacadeProvider) -> FacadeCommandExecutor {
+    FacadeCommandExecutor::new(facade)
 }
 
 /// Single-crate component registrar accepting injected `IoClient` and store doubles
