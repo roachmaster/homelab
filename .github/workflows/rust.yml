@@ -20,14 +20,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      RUSTUP_TOOLCHAIN: stable
+      RUSTUP_TOOLCHAIN: 1.97.1
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
           persist-credentials: false
-      - name: Select stable Rust and check components
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Select pinned Rust toolchain and check components
+        run: rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
       - name: Add the browser WASM target and check Node
         run: |
           rustup target add wasm32-unknown-unknown
@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      RUSTUP_TOOLCHAIN: stable
+      RUSTUP_TOOLCHAIN: 1.97.1
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
@@ -74,9 +74,9 @@ jobs:
       - name: Configure external build output
         run: |
           printf 'CARGO_TARGET_DIR=%s/forge-pr-fast-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Select stable Rust and check components
+      - name: Select pinned Rust toolchain and check components
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
           rustup target add wasm32-unknown-unknown
           cargo fetch --manifest-path src/rust/Cargo.toml --locked
           node --version

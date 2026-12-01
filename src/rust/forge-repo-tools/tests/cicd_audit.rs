@@ -337,3 +337,53 @@ fn check_imports_runs_in_strict_mode() {
         "Makefile check-imports target must pass --strict"
     );
 }
+
+#[test]
+fn toolchain_is_pinned_and_default_and_minimal_lints_are_wired() {
+    let toolchain = fs::read_to_string(repo_root().join("rust-toolchain.toml"))
+        .expect("rust-toolchain.toml must exist");
+    assert!(
+        toolchain.contains("channel = \"1.97.1\""),
+        "rust-toolchain.toml must pin exact Rust version"
+    );
+    assert!(
+        !toolchain.contains("channel = \"stable\""),
+        "rust-toolchain.toml must not use unpinned stable"
+    );
+    assert!(forge_repo_tools::GLOBAL_TRACKED_FILES.contains(&"rust-toolchain.toml"));
+    assert!(forge_repo_tools::GLOBAL_INVALIDATION_FILES.contains(&"rust-toolchain.toml"));
+
+    for rel in [
+        ".github/workflows/rust.yml",
+        ".github/workflows/ide-ui-browser.yml",
+    ] {
+        let wf = fs::read_to_string(repo_root().join(rel)).unwrap();
+        assert!(
+            !wf.contains("RUSTUP_TOOLCHAIN: stable") && !wf.contains("toolchain install stable"),
+            "{rel} must not use unpinned stable toolchain"
+        );
+    }
+
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let ci_section = makefile
+        .split("\nci:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nbackend-suites:").next())
+        .expect("Makefile ci: section exists");
+    assert!(
+        ci_section.contains("lint PACKAGE= FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=0"),
+        "make ci must run default-features workspace lint"
+    );
+    assert!(
+        ci_section.contains(
+            "test lint PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1"
+        ),
+        "make ci must run clippy on forge-local bare"
+    );
+    assert!(
+        ci_section.contains(
+            "test lint PACKAGE=forge-system FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1"
+        ),
+        "make ci must run clippy on forge-system node"
+    );
+}

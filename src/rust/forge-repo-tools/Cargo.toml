@@ -29,3 +29,7 @@ workspace = true
 [[bin]]
 name = "forge-repo"
 path = "src/bin/forge-repo/main.rs"
+
+[[test]]
+name = "pin_refresh_and_orchestrate_component"
+required-features = ["test-doubles"]

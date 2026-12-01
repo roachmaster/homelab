@@ -104,13 +104,16 @@ fn fake_app(counts: Counts, fail_call: bool) -> Application {
     })
     .unwrap()
 }
+#[allow(clippy::field_reassign_with_default)]
+fn config_with_node_id(node_id: &str) -> LocalConfig {
+    let mut cfg = LocalConfig::default();
+    cfg.node_id = node_id.into();
+    cfg
+}
+
 #[test]
 fn native_node_reports_configured_identity_and_its_own_observation() {
-    let app = Application::bootstrap(LocalConfig {
-        node_id: "office-1".into(),
-        ..LocalConfig::default()
-    })
-    .unwrap();
+    let app = Application::bootstrap(config_with_node_id("office-1")).unwrap();
     let Output::Node(NodeResponse::Info(info)) = app
         .invoke(route("node.info"), Command::Node(NodeCommand::Info))
         .unwrap()
@@ -254,12 +257,9 @@ fn validation_precedes_factory_effects() {
     });
     assert!(matches!(result, Err(BootstrapError::Validation(_))));
     assert_eq!(counts.creates.get(), 0);
-    assert!(Application::bootstrap(LocalConfig {
-        node_id: "bad id".into(),
-        ..LocalConfig::default()
-    })
-    .unwrap_err()
-    .is_configuration());
+    assert!(Application::bootstrap(config_with_node_id("bad id"))
+        .unwrap_err()
+        .is_configuration());
 }
 #[test]
 fn omitted_disk_is_not_advertised_or_routable() {
@@ -556,12 +556,9 @@ fn bootstrap_error_classifies_configuration_failures() {
     })
     .unwrap_err();
     assert!(!bad.is_configuration());
-    assert!(Application::bootstrap(LocalConfig {
-        node_id: "bad id".into(),
-        ..LocalConfig::default()
-    })
-    .unwrap_err()
-    .is_configuration());
+    assert!(Application::bootstrap(config_with_node_id("bad id"))
+        .unwrap_err()
+        .is_configuration());
 }
 
 #[cfg(feature = "jobs")]

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 pub const GLOBAL_INVALIDATION_FILES: &[&str] = &[
     "Makefile",
+    "rust-toolchain.toml",
     "src/rust/Cargo.toml",
     "src/rust/Cargo.lock",
     "src/rust/rustfmt.toml",
