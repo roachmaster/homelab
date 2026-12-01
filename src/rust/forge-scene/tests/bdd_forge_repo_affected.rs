@@ -267,16 +267,43 @@ fn steps() -> Steps<World> {
             },
         )
         .then(
-            "the deferral check allows global invalidation and refuses the incomplete graph",
+            "the deferral check requires full fallback for global invalidation and refuses the incomplete graph",
             |w, _| {
-                if w.defer_global == 0 && w.defer_incomplete == 3 {
+                if w.defer_global == 4 && w.defer_incomplete == 3 {
                     Ok(())
                 } else {
                     Err(format!(
-                        "expected (0, 3), got ({}, {})",
+                        "expected (4, 3), got ({}, {})",
                         w.defer_global, w.defer_incomplete
                     ))
                 }
+            },
+        )
+        .given(
+            "a caller can supply an incomplete workspace graph with an unparsed file",
+            |w, _| {
+                w.graph = json!({
+                    "format_version": 1,
+                    "complete": false,
+                    "modules": [{
+                        "id": "crate:forge-core",
+                        "kind": "rust_crate",
+                        "path": "src/rust/forge-core",
+                        "portal_member": false,
+                        "target_src_paths": ["src/rust/forge-core/src/lib.rs"],
+                        "files": [{
+                            "path": "src/rust/forge-core/src/lib.rs",
+                            "status": "parse_error",
+                            "modules": [],
+                            "includes": [],
+                            "imports": [],
+                            "file_references": [],
+                            "declarations": []
+                        }]
+                    }],
+                    "edges": []
+                });
+                Ok(())
             },
         )
         .given(
@@ -338,17 +365,24 @@ fn steps() -> Steps<World> {
                     .as_array()
                     .map(Vec::len)
                     .unwrap_or(0);
-                if orphans == 1 && census == 1 {
+                if orphans == 1 && census == 1 && w.dead_code_layer2["passed"] == json!(true) {
                     Ok(())
                 } else {
                     Err(format!("unexpected layer2: {}", w.dead_code_layer2))
                 }
             },
         )
+        .then("the dead-code layer refuses to report a pass", |w, _| {
+            if w.dead_code_layer2["passed"] == json!(false) {
+                Ok(())
+            } else {
+                Err(format!("expected failed layer2: {}", w.dead_code_layer2))
+            }
+        })
 }
 
 #[test]
 fn bdd_forge_repo_affected() {
     let report = verify(FEATURE, &steps()).expect("forge_repo_affected.feature must pass");
-    assert_eq!(report.scenarios, 4);
+    assert_eq!(report.scenarios, 5);
 }

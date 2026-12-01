@@ -236,6 +236,10 @@ fn pr_fast_gate_uses_rust_forge_repo_without_inline_python() {
     let run = selective["run"].as_str().unwrap();
     assert!(run.contains("forge-repo -- affected"));
     assert!(run.contains("forge-repo -- affected-plan-check"));
+    assert!(
+        run.contains("check_rc\" -eq 4") && run.contains("make ci"),
+        "pr-fast-gate must fall back to full make ci on invalidation exit 4"
+    );
     assert!(!run.contains("python3"));
 }
 

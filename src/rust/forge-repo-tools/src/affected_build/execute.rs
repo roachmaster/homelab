@@ -267,7 +267,8 @@ where
 }
 
 /// Inspect a written `affected-plan.yaml` after exit code 3 in CI (`pr-fast-gate`):
-/// returns exit code `3` if `incomplete_graph` is true, or `0` if conservatively deferred.
+/// returns `3` on incomplete AST graphs, `4` when global or unmapped invalidation
+/// requires running the full branch pipeline, and `0` only when no invalidation applies.
 pub fn check_affected_plan_deferral<F>(
     fs: &F,
     plan_path: &Path,
@@ -297,10 +298,75 @@ where
         .unwrap_or(Value::Null);
     let globals = plan.get("global_files").cloned().unwrap_or(Value::Null);
     let unmapped = plan.get("unmapped_files").cloned().unwrap_or(Value::Null);
+    let non_empty_list = |v: &Value| v.as_array().is_some_and(|arr| !arr.is_empty());
+    let needs_full_fallback = plan.get("global_invalidation").and_then(Value::as_bool)
+        == Some(true)
+        || plan.get("unmapped_invalidation").and_then(Value::as_bool) == Some(true)
+        || non_empty_list(&reasons)
+        || non_empty_list(&globals)
+        || non_empty_list(&unmapped);
+    if needs_full_fallback {
+        return Ok((
+            4,
+            format!(
+                "FALLBACK: {mode} requires full branch pipeline (reasons={reasons}, global={globals}, unmapped={unmapped})."
+            ),
+        ));
+    }
     Ok((
         0,
-        format!(
-            "NOTICE: {mode} conservatively deferred to authoritative full `check` job (reasons={reasons}, global={globals}, unmapped={unmapped})."
-        ),
+        format!("OK: {mode} plan has no graph incompleteness or invalidation."),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boot::memory::MemoryRepoFs;
+
+    #[test]
+    fn affected_plan_deferral_distinguishes_clean_fallback_and_incomplete() {
+        let fs = MemoryRepoFs::new();
+        fs.seed(
+            "/p/global.yaml",
+            "incomplete_graph: false\nglobal_invalidation: true\nglobal_files: [Makefile]\n",
+        );
+        fs.seed(
+            "/p/unmapped.yaml",
+            "incomplete_graph: false\nunmapped_invalidation: true\nunmapped_files: [.github/workflows/rust.yml]\n",
+        );
+        fs.seed(
+            "/p/incomplete.yaml",
+            "incomplete_graph: true\ngraph_incomplete_reasons: [parse_error]\n",
+        );
+        fs.seed(
+            "/p/clean.yaml",
+            "incomplete_graph: false\nglobal_invalidation: false\nunmapped_invalidation: false\n",
+        );
+
+        assert_eq!(
+            check_affected_plan_deferral(&fs, Path::new("/p/global.yaml"), "build")
+                .unwrap()
+                .0,
+            4
+        );
+        assert_eq!(
+            check_affected_plan_deferral(&fs, Path::new("/p/unmapped.yaml"), "test")
+                .unwrap()
+                .0,
+            4
+        );
+        assert_eq!(
+            check_affected_plan_deferral(&fs, Path::new("/p/incomplete.yaml"), "build")
+                .unwrap()
+                .0,
+            3
+        );
+        assert_eq!(
+            check_affected_plan_deferral(&fs, Path::new("/p/clean.yaml"), "build")
+                .unwrap()
+                .0,
+            0
+        );
+    }
 }

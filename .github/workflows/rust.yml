@@ -104,8 +104,12 @@ jobs:
           BASE_REF: origin/${{ github.base_ref }}...HEAD
           REFRESH_AST: "0"
         run: |
+          full_fallback=0
           run_selective() {
             local mode="$1"
+            if [ "$full_fallback" -eq 1 ]; then
+              return 0
+            fi
             set +e
             cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
             local rc=$?
@@ -114,8 +118,17 @@ jobs:
               return 0
             fi
             if [ "$rc" -eq 3 ]; then
+              set +e
               cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
-              return $?
+              local check_rc=$?
+              set -e
+              if [ "$check_rc" -eq 4 ]; then
+                full_fallback=1
+                make ci
+                make backend-suites SCOPE=branch
+                return $?
+              fi
+              return "$check_rc"
             fi
             return "$rc"
           }
