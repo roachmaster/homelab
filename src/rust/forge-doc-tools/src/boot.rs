@@ -9,7 +9,9 @@ use crate::assembly::{DocToolsConfig, DocToolsFactory, DocToolsService};
 use crate::ports::{
     DocError, DocFsRequest, DocFsResponse, DocProcRequest, DocProcResponse, SystemDocFs,
 };
-use crate::process::SystemDocProcess;
+use crate::process::{FacadeDocProcess, SystemDocProcess};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -196,6 +198,57 @@ where
                 value: process.clone(),
             },
             service: ServiceFactory::new(config, fs, process),
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone, Debug)]
+pub struct FacadeFactories {
+    pub config: Config,
+    pub fs: FsFactory,
+}
+
+impl FacadeFactories {
+    pub fn bind_service(
+        &self,
+        facade: FacadeProvider,
+    ) -> Result<DocToolsService<SystemDocFs, FacadeDocProcess>, BootError> {
+        let fs = self.fs.create()?;
+        Ok(DocToolsService::new(
+            self.config.clone(),
+            fs,
+            FacadeDocProcess::new(facade),
+        ))
+    }
+
+    pub fn bind_service_with<F>(
+        &self,
+        fs: F,
+        facade: FacadeProvider,
+    ) -> DocToolsService<F, FacadeDocProcess>
+    where
+        F: IoClient<Request = DocFsRequest, Response = DocFsResponse, Error = DocError>,
+    {
+        DocToolsService::new(self.config.clone(), fs, FacadeDocProcess::new(facade))
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config
+        .validate()
+        .map_err(|err| BootError::Configuration(err.to_string()))?;
+    let repo_root = config.repo_root.clone();
+    PreparedGroup::new(
+        GROUP_ID,
+        &[FS_BINDING, PROCESS_BINDING, SERVICE_BINDING],
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        FacadeFactories {
+            config,
+            fs: FsFactory { repo_root },
         },
     )
     .map_err(BootError::Registration)

@@ -10,13 +10,13 @@ test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
-forge-process.workspace = true
+forge-clients = { path = "../forge-clients", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
-forge-process = { path = "../forge-process", features = ["test-doubles"] }
+forge-clients = { path = "../forge-clients", features = ["process", "test-doubles"] }
 forge-scene = { path = "../forge-scene" }
 
 [[test]]
