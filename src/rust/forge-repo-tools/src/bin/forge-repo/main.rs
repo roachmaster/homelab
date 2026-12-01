@@ -66,6 +66,9 @@ fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
         "check-core-layers" => "usage: forge-repo check-core-layers [--root <PATH> | <PATH>]",
         "check-deps" => "usage: forge-repo check-deps [--root <PATH> | <PATH>]",
         "check-process-exec" => "usage: forge-repo check-process-exec [--root <PATH> | <PATH>]",
+        "check-test-summary" => {
+            "usage: forge-repo check-test-summary [--file <PATH>] [--min-passed <N>] [--max-ignored <M>]"
+        }
         "fmt" => "usage: forge-repo fmt",
         "fmt-check" => "usage: forge-repo fmt-check",
         "portal-style-check" => "usage: forge-repo portal-style-check",
@@ -336,7 +339,7 @@ fn run() -> Result<i32, CliError> {
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate> [args]".into()
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate> [args]".into()
 }
 
 fn main() -> ExitCode {

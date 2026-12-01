@@ -20,7 +20,6 @@ struct Fixture {
 impl Fixture {
     fn start() -> Option<Self> {
         if !pg16_available() {
-            assert!(std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"));
             return None;
         }
         let cluster = DisposablePostgresCluster::start().unwrap();

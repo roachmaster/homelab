@@ -10,7 +10,6 @@ use serde_json::json;
 #[test]
 fn external_delivery_claim_renew_checkpoint_and_replay_use_scoped_role() {
     if !pg16_available() {
-        assert!(std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"));
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();

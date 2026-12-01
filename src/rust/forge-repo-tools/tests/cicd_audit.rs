@@ -387,3 +387,45 @@ fn toolchain_is_pinned_and_default_and_minimal_lints_are_wired() {
         "make ci must run clippy on forge-system node"
     );
 }
+
+#[test]
+fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_env() {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let section = makefile
+        .split("\nbackend-suites:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nci-preflight:").next())
+        .expect("Makefile backend-suites: section exists");
+    assert!(
+        section.contains("check-test-summary")
+            && section.contains("--min-passed 1")
+            && section.contains("--max-ignored 0"),
+        "Makefile backend-suites must enforce non-zero passed and zero ignored tests"
+    );
+
+    let pg_root = repo_root().join("src/rust/forge-postgres");
+    for subdir in ["src", "tests"] {
+        let mut stack = vec![pg_root.join(subdir)];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && !matches!(
+                        path.file_name().and_then(|n| n.to_str()),
+                        Some("pg_fixture.rs" | "pg_fixture_test.rs")
+                    )
+                {
+                    let text = fs::read_to_string(&path).unwrap();
+                    assert!(
+                        !text.contains("FORGE_REQUIRE_DISPOSABLE_POSTGRES"),
+                        "redundant per-test FORGE_REQUIRE_DISPOSABLE_POSTGRES check in {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+}

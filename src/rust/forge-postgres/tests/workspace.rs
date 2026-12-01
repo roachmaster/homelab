@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 #[test]
 fn existing_tabs_round_trip_with_lease_rotation_and_shared_history_isolation() {
     if !pg16_available() {
-        assert!(std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"));
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();

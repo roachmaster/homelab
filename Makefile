@@ -161,10 +161,20 @@ backend-suites:
 	  main|all) export FORGE_REQUIRE_DISPOSABLE_POSTGRES=1; set -- --all-features ;; \
 	  *) echo 'backend-suites requires SCOPE=branch or SCOPE=main' >&2; exit 2 ;; \
 	esac; \
+	log=$$(mktemp "$${TMPDIR:-/tmp}/forge-backend-suites.XXXXXX"); \
+	trap 'rm -f "$$log"' EXIT; \
+	set +e; \
 	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
 		-p forge-host -p forge-work -p forge-work-worker -p forge-work-publication -p forge-postgres \
 		-p forge-portal-release-actor -p forge-jenkins -p forge-usage -p forge-agent-driver \
-		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier
+		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier >"$$log" 2>&1; \
+	rc=$$?; \
+	set -e; \
+	cat "$$log"; \
+	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
+	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+	fi
 
 ci-preflight:
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \

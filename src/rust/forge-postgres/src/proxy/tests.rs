@@ -143,10 +143,6 @@ fn actual_postgres_atomic_audit_scoped_reads_notifications_and_http() {
     use crate::pg_fixture::{pg16_available, DisposablePostgresCluster};
     use std::sync::Arc;
     if !pg16_available() {
-        assert_ne!(
-            std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref(),
-            Ok("1")
-        );
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();

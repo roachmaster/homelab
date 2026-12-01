@@ -1,9 +1,9 @@
 use super::{env_bool, usage};
 use forge_repo_tools::{
-    split_shell_words, AffectedOptions, CargoHelperOptions, CiReconciliationSignal,
-    ConflictScanInput, DeadCodeOptions, FmtOptions, GateSpec, GeneratorRule, MainTipSource,
-    MergeOrchestrateInput, PinCheckInput, PinContext, PinRefreshActor, PinRefreshInput,
-    SystemQaDriver,
+    parse_and_check_test_summary, split_shell_words, AffectedOptions, CargoHelperOptions,
+    CiReconciliationSignal, ConflictScanInput, DeadCodeOptions, FmtOptions, GateSpec,
+    GeneratorRule, MainTipSource, MergeOrchestrateInput, PinCheckInput, PinContext,
+    PinRefreshActor, PinRefreshInput, SystemQaDriver,
 };
 use std::env;
 use std::path::PathBuf;
@@ -638,6 +638,53 @@ pub(super) fn run_other_subcmd(
                 );
             }
             Ok(report.exit_code())
+        }
+        "check-test-summary" => {
+            let mut file: Option<PathBuf> = None;
+            let mut min_passed = 1usize;
+            let mut max_ignored = 0usize;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--file" if i + 1 < rest.len() => {
+                        file = Some(PathBuf::from(&rest[i + 1]));
+                        i += 2;
+                    }
+                    "--min-passed" if i + 1 < rest.len() => {
+                        min_passed = rest[i + 1]
+                            .parse::<usize>()
+                            .map_err(|_| format!("invalid --min-passed value {:?}", rest[i + 1]))?;
+                        i += 2;
+                    }
+                    "--max-ignored" if i + 1 < rest.len() => {
+                        max_ignored = rest[i + 1].parse::<usize>().map_err(|_| {
+                            format!("invalid --max-ignored value {:?}", rest[i + 1])
+                        })?;
+                        i += 2;
+                    }
+                    other => {
+                        return Err(format!(
+                            "check-test-summary: unexpected argument {other:?}\nusage: forge-repo check-test-summary [--file <PATH>] [--min-passed <N>] [--max-ignored <M>]"
+                        ));
+                    }
+                }
+            }
+            let summary = match file {
+                Some(path) => svc
+                    .check_test_summary_file(&path, min_passed, max_ignored)
+                    .map_err(|e| e.to_string())?,
+                None => {
+                    let stdin_text = std::io::read_to_string(std::io::stdin())
+                        .map_err(|e| format!("failed to read stdin: {e}"))?;
+                    parse_and_check_test_summary(&stdin_text, min_passed, max_ignored)
+                        .map_err(|e| e.to_string())?
+                }
+            };
+            println!(
+                "Test summary OK: {} suite(s), {} passed, {} failed, {} ignored",
+                summary.suites, summary.passed, summary.failed, summary.ignored
+            );
+            Ok(0)
         }
         other => Err(format!("unknown subcommand `{other}`\n{}", usage())),
     }

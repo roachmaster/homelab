@@ -56,10 +56,6 @@ fn evidence(profile: &str) -> (Value, Value) {
 #[test]
 fn native_v4_and_historical_main_receipts_require_their_actual_closed_commands() {
     if !pg16_available() {
-        assert!(
-            std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"),
-            "Main requires actual PostgreSQL"
-        );
         return;
     }
     tokio::runtime::Builder::new_multi_thread()
@@ -160,10 +156,6 @@ fn native_v4_and_historical_main_receipts_require_their_actual_closed_commands()
 #[test]
 fn hosted_cleanup_confirmed_enforced_by_m58() {
     if !pg16_available() {
-        assert!(
-            std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"),
-            "Main requires actual PostgreSQL"
-        );
         return;
     }
     tokio::runtime::Builder::new_multi_thread()

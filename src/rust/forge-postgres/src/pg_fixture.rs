@@ -31,11 +31,46 @@ pub fn sql_dir() -> PathBuf {
     repo_root().join("deploy/mission-control/sql")
 }
 
-/// The Python module's PG16_AVAILABLE gate.
+/// Check disposable PostgreSQL 16 availability, panicking fail-closed if
+/// `FORGE_REQUIRE_DISPOSABLE_POSTGRES == "1"` and PG16 is disabled, running as
+/// root, or missing `initdb` under `bin_dir`.
+pub fn pg16_available_with(
+    bin_dir: &Path,
+    require_env: Option<&str>,
+    disable_env: Option<&str>,
+    is_root: bool,
+) -> bool {
+    let required = require_env == Some("1");
+    let disabled = disable_env == Some("1");
+    let has_initdb = bin_dir.join("initdb").is_file();
+    if required {
+        assert!(
+            !disabled,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 conflicts with FORGE_DISABLE_DISPOSABLE_POSTGRES=1"
+        );
+        assert!(
+            !is_root,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 cannot run disposable PostgreSQL as root"
+        );
+        assert!(
+            has_initdb,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 requires PostgreSQL 16 initdb under {}",
+            bin_dir.display()
+        );
+    }
+    !disabled && !is_root && has_initdb
+}
+
+/// The Python module's PG16_AVAILABLE gate (fail-closed when required).
 pub fn pg16_available() -> bool {
-    std::env::var("FORGE_DISABLE_DISPOSABLE_POSTGRES").as_deref() != Ok("1")
-        && nix::unistd::geteuid().as_raw() != 0
-        && Path::new(POSTGRES_BIN).join("initdb").is_file()
+    let required = std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").ok();
+    let disabled = std::env::var("FORGE_DISABLE_DISPOSABLE_POSTGRES").ok();
+    pg16_available_with(
+        Path::new(POSTGRES_BIN),
+        required.as_deref(),
+        disabled.as_deref(),
+        nix::unistd::geteuid().as_raw() == 0,
+    )
 }
 
 fn outside_repo_tempdir() -> Result<PathBuf, String> {

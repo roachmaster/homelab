@@ -4,7 +4,7 @@ use forge_core::provider::InstanceProvider;
 use forge_repo_tools::{
     register_repo_tools_with, validate_packages, CoreLayerFinding, ImportFinding,
     PortalStyleReport, ProcessExecReport, RepoFsRequest, RepoFsResponse, RepoProcRequest,
-    RepoProcResponse, RepoToolError, RepoToolsConfig, RepoToolsService,
+    RepoProcResponse, RepoToolError, RepoToolsConfig, RepoToolsService, TestSummary,
 };
 use forge_scene::bdd::{verify, Steps};
 use serde_json::{json, Value};
@@ -125,6 +125,9 @@ struct World {
     style_report: Option<PortalStyleReport>,
     metadata_pkgs: BTreeMap<String, Value>,
     dep_result: Option<Result<(), RepoToolError>>,
+    summary_zero_err: bool,
+    summary_ignored_err: bool,
+    summary_clean: Option<TestSummary>,
 }
 
 fn steps() -> Steps<World> {
@@ -389,10 +392,60 @@ fn steps() -> Steps<World> {
                 other => Err(format!("expected Err, got {other:?}")),
             }
         })
+        .given(
+            "a caller can supply cargo test logs with zero executed or ignored cases",
+            |w, _| {
+                w.fs.insert(
+                    "/repo/zero.log",
+                    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+                );
+                w.fs.insert(
+                    "/repo/ignored.log",
+                    "test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out\n",
+                );
+                w.fs.insert(
+                    "/repo/clean.log",
+                    "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+                );
+                Ok(())
+            },
+        )
+        .when("the caller runs the test summary guard", |w, _| {
+            let svc = make_svc(w.fs.clone())?;
+            w.summary_zero_err = svc
+                .check_test_summary_file(Path::new("/repo/zero.log"), 1, 0)
+                .is_err();
+            w.summary_ignored_err = svc
+                .check_test_summary_file(Path::new("/repo/ignored.log"), 1, 0)
+                .is_err();
+            w.summary_clean = Some(
+                svc.check_test_summary_file(Path::new("/repo/clean.log"), 1, 0)
+                    .map_err(|e| e.to_string())?,
+            );
+            Ok(())
+        })
+        .then(
+            "the summary guard refuses silent skips while accepting clean runs",
+            |w, _| {
+                let clean = w
+                    .summary_clean
+                    .as_ref()
+                    .filter(|s| s.passed == 4 && s.ignored == 0)
+                    .is_some();
+                if w.summary_zero_err && w.summary_ignored_err && clean {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "unexpected summary results: zero={} ignored={} clean={:?}",
+                        w.summary_zero_err, w.summary_ignored_err, w.summary_clean
+                    ))
+                }
+            },
+        )
 }
 
 #[test]
 fn bdd_forge_repo_guards() {
     let report = verify(FEATURE, &steps()).expect("forge_repo_guards.feature must pass");
-    assert_eq!(report.scenarios, 7);
+    assert_eq!(report.scenarios, 8);
 }

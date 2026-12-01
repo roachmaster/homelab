@@ -10,6 +10,7 @@ use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
 use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
 use crate::check_imports::{check_workspace_imports, ImportFinding};
 use crate::check_process_exec::{check_process_exec, ProcessExecReport};
+use crate::check_test_summary::{check_test_summary_file, TestSummary};
 use crate::conflict_scan::{run_conflict_scan, ConflictContext, ConflictScanInput};
 use crate::dead_code::{run_dead_code, DeadCodeOptions, DeadCodeOutcome};
 use crate::error::RepoToolError;
@@ -147,6 +148,15 @@ where
         root: Option<&Path>,
     ) -> Result<ProcessExecReport, RepoToolError> {
         check_process_exec(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn check_test_summary_file(
+        &self,
+        path: &Path,
+        min_passed: usize,
+        max_ignored: usize,
+    ) -> Result<TestSummary, RepoToolError> {
+        check_test_summary_file(&self.fs, path, min_passed, max_ignored)
     }
 
     /// Read-only pin freshness check over a validated `PinCheckInput`.

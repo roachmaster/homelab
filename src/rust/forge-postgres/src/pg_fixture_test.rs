@@ -43,3 +43,40 @@ fn pg_fixture_routes_bin_and_psql_requests_through_forge_process() {
     assert_eq!(recorded[2].env, EnvPolicy::Inherit);
     assert_eq!(recorded[2].stdin, StdinPolicy::Null);
 }
+
+#[test]
+fn pg16_available_with_returns_false_when_optional_and_missing() {
+    assert!(!pg16_available_with(
+        Path::new("/nonexistent/pg16/bin"),
+        None,
+        None,
+        false,
+    ));
+}
+
+#[test]
+#[should_panic(expected = "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 requires PostgreSQL 16 initdb")]
+fn pg16_available_with_panics_when_required_and_initdb_missing() {
+    let _ = pg16_available_with(Path::new("/nonexistent/pg16/bin"), Some("1"), None, false);
+}
+
+#[test]
+#[should_panic(
+    expected = "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 conflicts with FORGE_DISABLE_DISPOSABLE_POSTGRES=1"
+)]
+fn pg16_available_with_panics_when_required_and_disabled() {
+    let _ = pg16_available_with(
+        Path::new("/nonexistent/pg16/bin"),
+        Some("1"),
+        Some("1"),
+        false,
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 cannot run disposable PostgreSQL as root"
+)]
+fn pg16_available_with_panics_when_required_and_root() {
+    let _ = pg16_available_with(Path::new("/nonexistent/pg16/bin"), Some("1"), None, true);
+}

@@ -11,10 +11,6 @@ use std::sync::Arc;
 #[test]
 fn mcp_reader_keeps_exact_values_across_pages_and_database_denies_writes() {
     if !pg16_available() {
-        assert!(
-            std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"),
-            "Main requires the disposable PostgreSQL reader"
-        );
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();

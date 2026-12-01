@@ -26,7 +26,6 @@ fn lease_generation_matches_positive_sql_integer_without_truncation() {
 fn terminal_merge_retry_settlement_decodes_integer_in_its_transaction() {
     use crate::pg_fixture::{pg16_available, DisposablePostgresCluster};
     if !pg16_available() {
-        assert!(std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"));
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();

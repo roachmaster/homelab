@@ -34,3 +34,8 @@ Feature: Forge repository architecture and syntax guards
     Given a caller can supply workspace metadata containing a core to system dependency
     When the caller validates the package dependency graph
     Then the dependency validator refuses the forbidden edge
+
+  Scenario: Test summary guard rejects zero executed tests and ignored counts
+    Given a caller can supply cargo test logs with zero executed or ignored cases
+    When the caller runs the test summary guard
+    Then the summary guard refuses silent skips while accepting clean runs

@@ -24,10 +24,6 @@ pub(super) fn config() -> WorkApiConfig {
 #[test]
 fn opted_catalog_registers_distinct_author_ids_and_normal_admission_fences_them() {
     if !pg16_available() {
-        assert_ne!(
-            std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref(),
-            Ok("1")
-        );
         return;
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()

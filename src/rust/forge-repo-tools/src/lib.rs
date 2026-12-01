@@ -12,6 +12,7 @@ pub mod check_core_layers;
 pub mod check_dependencies;
 pub mod check_imports;
 pub mod check_process_exec;
+pub mod check_test_summary;
 pub mod conflict_scan;
 pub mod dead_code;
 pub mod error;
@@ -52,6 +53,7 @@ pub use check_process_exec::{
     check_process_exec, ProcessExecReport, ProcessSiteEntry, LEGACY_DEBT, STREAMING_EXCEPTIONS,
     UNIVERSAL_ADAPTERS,
 };
+pub use check_test_summary::{check_test_summary_file, parse_and_check_test_summary, TestSummary};
 pub use conflict_scan::{
     classify_conflicts, default_generated_rules, run_conflict_scan, ClassifiedConflict,
     ConflictAction, ConflictClass, ConflictContext, ConflictEvidence, ConflictFacts,
