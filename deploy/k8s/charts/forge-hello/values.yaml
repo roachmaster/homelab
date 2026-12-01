@@ -1,0 +1,70 @@
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+release:
+  id: "00000000-0000-4000-8000-000000000001"
+
+image:
+  repository: ghcr.io/homelab-forge/forge-hello-service
+  # Immutable SHA-256 digest placeholder; replace with built image digest before deploy. Never use :latest.
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  name: ""
+  automountServiceAccountToken: false
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+contract:
+  schemaVersion: "forge-hello-service/v1"
+  owner: "homelab-forge"
+  livenessPath: "/healthz"
+  readinessPath: "/readyz"
+
+probes:
+  port: 8080
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 2
+    periodSeconds: 5
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+networkPolicy:
+  enabled: true
+  allowSameNamespaceIngress: true
