@@ -268,3 +268,54 @@ fn repository_contains_zero_python_source_files() {
         "Python files must not remain in the repository: {found:?}"
     );
 }
+
+#[test]
+fn process_exec_guard_is_wired_and_ci_runs_hygiene_before_compile() {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let ci_section = makefile
+        .split("\nci:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nbackend-suites:").next())
+        .expect("Makefile ci: section exists");
+    let hy_pos = ci_section
+        .find("$(MAKE) check-process-exec")
+        .expect("check-process-exec must run in make ci");
+    let build_pos = ci_section
+        .find("$(MAKE) build")
+        .expect("make ci must invoke build");
+    assert!(
+        hy_pos < build_pos,
+        "check-process-exec must run before workspace build in make ci"
+    );
+
+    let verified_section = makefile
+        .split("\nci-verified:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nci-main:").next())
+        .expect("Makefile ci-verified: section exists");
+    let ci_pos = verified_section
+        .find("$(MAKE) ci")
+        .expect("ci-verified must run ci");
+    let pre_pos = verified_section
+        .find("$(MAKE) ci-preflight")
+        .expect("ci-verified must run ci-preflight");
+    assert!(
+        ci_pos < pre_pos,
+        "ci-verified must run static hygiene and ci before ci-preflight"
+    );
+
+    let wf_text = fs::read_to_string(repo_root().join(".github/workflows/rust.yml")).unwrap();
+    let wf = load_yaml_strict(&wf_text).unwrap();
+    let steps = wf["jobs"]["pr-fast-gate"]["steps"].as_array().unwrap();
+    let hygiene = steps
+        .iter()
+        .find(|s| s["name"] == "Formatting, portal style, and DAG guard")
+        .expect("hygiene step exists");
+    assert!(
+        hygiene["run"]
+            .as_str()
+            .unwrap()
+            .contains("make check-process-exec"),
+        "pr-fast-gate must invoke make check-process-exec"
+    );
+}

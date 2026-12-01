@@ -1,9 +1,39 @@
 use super::*;
 
 #[test]
-fn counts_word_bounded_command_new_and_alt_apis_before_cfg_test() {
-    let src = "fn f() { Command::new(\"git\"); MyCommand::new(\"x\"); Command::new_ex(); tokio::process::Command::new(\"ls\"); libc::posix_spawn(); }\n#[cfg(test)]\nmod t { fn g() { Command::new(\"ls\"); } }";
-    assert_eq!(count_raw_spawns(production_slice(src)), 3);
+fn counts_word_bounded_command_new_and_alt_apis_across_cfg_test_boundaries() {
+    let src = r#"
+fn f() {
+    let _ = Command::new("git");
+    let _ = MyCommand::new("x");
+    let _ = Command::new_ex();
+    let _ = tokio::process::Command::new("ls");
+    let _ = libc::posix_spawn();
+}
+#[cfg(test)]
+mod t {
+    fn g() { let _ = Command::new("ls"); }
+}
+fn after_test_block() {
+    let _ = std::process::Command :: new("sh");
+}
+"#;
+    assert_eq!(count_raw_spawns_ast(src).unwrap(), 4);
+}
+
+#[test]
+fn detects_aliased_imports_spaced_paths_macros_and_syntax_errors() {
+    let src = r#"
+use std::process::Command as Cmd;
+use nix::unistd::fork as my_fork;
+fn sneak() {
+    let _ = Cmd::new("id");
+    let _ = my_fork();
+    let _ = vec![Cmd :: new("uname")];
+}
+"#;
+    assert_eq!(count_raw_spawns_ast(src).unwrap(), 3);
+    assert!(count_raw_spawns_ast("fn broken(").is_err());
 }
 
 #[test]

@@ -6,8 +6,11 @@ use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse};
 use crate::rust_syntax::build_workspace_graph;
 use forge_core::io_client::IoClient;
+use proc_macro2::{TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use syn::visit::{self, Visit};
+use syn::{Attribute, Expr, ImplItem, Item, TraitItem, UseTree};
 
 /// One allowlisted subprocess spawn site: `(path relative to src/rust, max_count, reason)`.
 pub type ProcessSiteEntry = (&'static str, usize, &'static str);
@@ -32,51 +35,386 @@ impl ProcessExecReport {
     }
 }
 
-/// Return the production slice of a Rust source file (everything before the first `#[cfg(test)]`).
-pub fn production_slice(text: &str) -> &str {
-    text.split_once("#[cfg(test)]")
-        .map(|(head, _)| head)
-        .unwrap_or(text)
+#[derive(Clone, Debug, Default)]
+struct AliasScope {
+    cmd_types: BTreeSet<String>,
+    cmd_new_fns: BTreeSet<String>,
+    unistd_mods: BTreeSet<String>,
+    libc_mods: BTreeSet<String>,
+    alt_fns: BTreeSet<String>,
 }
 
-fn count_word_bounded(text: &str, needle: &str) -> usize {
-    let bytes = text.as_bytes();
-    let mut count = 0usize;
-    let mut pos = 0usize;
-    while let Some(idx) = text[pos..].find(needle) {
-        let start = pos + idx;
-        let end = start + needle.len();
-        let before_ok = start == 0 || !is_word_byte(bytes[start - 1]);
-        let after_ok = end == bytes.len() || !is_word_byte(bytes[end]);
-        if before_ok && after_ok {
-            count += 1;
+impl AliasScope {
+    fn record_use_tree(&mut self, prefix: &mut Vec<String>, tree: &UseTree) {
+        match tree {
+            UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                self.record_use_tree(prefix, &p.tree);
+                prefix.pop();
+            }
+            UseTree::Name(n) => {
+                let mut full = prefix.clone();
+                full.push(n.ident.to_string());
+                self.classify_import(&full, &n.ident.to_string());
+            }
+            UseTree::Rename(r) => {
+                let mut full = prefix.clone();
+                full.push(r.ident.to_string());
+                self.classify_import(&full, &r.rename.to_string());
+            }
+            UseTree::Glob(_) => {
+                let joined: Vec<&str> = prefix.iter().map(String::as_str).collect();
+                if matches!(joined.as_slice(), [.., "process"]) {
+                    self.cmd_types.insert("Command".to_string());
+                } else if matches!(joined.as_slice(), [.., "nix", "unistd"]) {
+                    for fn_name in ["fork", "execv", "execve", "execvp", "execvpe", "fexecve"] {
+                        self.alt_fns.insert(fn_name.to_string());
+                    }
+                } else if matches!(joined.as_slice(), [.., "libc"]) {
+                    for fn_name in ["posix_spawn", "posix_spawnp"] {
+                        self.alt_fns.insert(fn_name.to_string());
+                    }
+                }
+            }
+            UseTree::Group(g) => {
+                for item in &g.items {
+                    self.record_use_tree(prefix, item);
+                }
+            }
         }
-        pos = end;
     }
-    count
+
+    fn classify_import(&mut self, full: &[String], local: &str) {
+        let segs: Vec<&str> = full.iter().map(String::as_str).collect();
+        if matches!(segs.as_slice(), [.., "Command"]) {
+            self.cmd_types.insert(local.to_string());
+        } else if matches!(segs.as_slice(), [.., "Command", "new"]) {
+            self.cmd_new_fns.insert(local.to_string());
+        } else if matches!(segs.as_slice(), [.., "nix", "unistd"]) {
+            self.unistd_mods.insert(local.to_string());
+        } else if matches!(
+            segs.as_slice(),
+            [
+                ..,
+                "nix",
+                "unistd",
+                "fork" | "execv" | "execve" | "execvp" | "execvpe" | "fexecve"
+            ]
+        ) {
+            self.alt_fns.insert(local.to_string());
+        } else if matches!(segs.as_slice(), [.., "libc"]) {
+            self.libc_mods.insert(local.to_string());
+        } else if matches!(
+            segs.as_slice(),
+            [.., "libc", "posix_spawn" | "posix_spawnp"]
+        ) {
+            self.alt_fns.insert(local.to_string());
+        }
+    }
+
+    fn matches_path(&self, segs: &[String]) -> bool {
+        let s: Vec<&str> = segs.iter().map(String::as_str).collect();
+        if s.len() == 1 {
+            return self.cmd_new_fns.contains(s[0]) || self.alt_fns.contains(s[0]);
+        }
+        let last = s[s.len() - 1];
+        let prev = s[s.len() - 2];
+        if last == "new" && (prev == "Command" || self.cmd_types.contains(prev)) {
+            return true;
+        }
+        if matches!(
+            s.as_slice(),
+            [
+                ..,
+                "nix",
+                "unistd",
+                "fork" | "execv" | "execve" | "execvp" | "execvpe" | "fexecve"
+            ] | [.., "libc", "posix_spawn" | "posix_spawnp"]
+        ) {
+            return true;
+        }
+        if s.len() == 2 {
+            if self.unistd_mods.contains(prev)
+                && matches!(
+                    last,
+                    "fork" | "execv" | "execve" | "execvp" | "execvpe" | "fexecve"
+                )
+            {
+                return true;
+            }
+            if self.libc_mods.contains(prev) && matches!(last, "posix_spawn" | "posix_spawnp") {
+                return true;
+            }
+        }
+        false
+    }
 }
 
-fn count_raw_spawns(text: &str) -> usize {
-    let command_new = ["Command", "::", "new"].concat();
-    let alt_needles = [
-        ["nix", "::", "unistd", "::", "fork"].concat(),
-        ["nix", "::", "unistd", "::", "execv"].concat(),
-        ["nix", "::", "unistd", "::", "execve"].concat(),
-        ["nix", "::", "unistd", "::", "execvp"].concat(),
-        ["nix", "::", "unistd", "::", "execvpe"].concat(),
-        ["nix", "::", "unistd", "::", "fexecve"].concat(),
-        ["libc", "::", "posix_spawn"].concat(),
-        ["libc", "::", "posix_spawnp"].concat(),
-    ];
-    let mut total = count_word_bounded(text, command_new.as_str());
-    for needle in &alt_needles {
-        total += count_word_bounded(text, needle.as_str());
-    }
-    total
+fn attrs_have_cfg_test(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .meta
+                .require_list()
+                .ok()
+                .is_some_and(|list| is_strictly_cfg_test(&list.tokens.to_string()))
+    })
 }
 
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+fn item_attrs(item: &Item) -> &[Attribute] {
+    match item {
+        Item::Const(i) => &i.attrs,
+        Item::Enum(i) => &i.attrs,
+        Item::ExternCrate(i) => &i.attrs,
+        Item::Fn(i) => &i.attrs,
+        Item::ForeignMod(i) => &i.attrs,
+        Item::Impl(i) => &i.attrs,
+        Item::Macro(i) => &i.attrs,
+        Item::Mod(i) => &i.attrs,
+        Item::Static(i) => &i.attrs,
+        Item::Struct(i) => &i.attrs,
+        Item::Trait(i) => &i.attrs,
+        Item::TraitAlias(i) => &i.attrs,
+        Item::Type(i) => &i.attrs,
+        Item::Union(i) => &i.attrs,
+        Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+fn impl_item_attrs(item: &ImplItem) -> &[Attribute] {
+    match item {
+        ImplItem::Const(i) => &i.attrs,
+        ImplItem::Fn(i) => &i.attrs,
+        ImplItem::Type(i) => &i.attrs,
+        ImplItem::Macro(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
+    match item {
+        TraitItem::Const(i) => &i.attrs,
+        TraitItem::Fn(i) => &i.attrs,
+        TraitItem::Type(i) => &i.attrs,
+        TraitItem::Macro(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+fn expr_attrs(expr: &Expr) -> &[Attribute] {
+    match expr {
+        Expr::Array(e) => &e.attrs,
+        Expr::Assign(e) => &e.attrs,
+        Expr::Async(e) => &e.attrs,
+        Expr::Await(e) => &e.attrs,
+        Expr::Binary(e) => &e.attrs,
+        Expr::Block(e) => &e.attrs,
+        Expr::Break(e) => &e.attrs,
+        Expr::Call(e) => &e.attrs,
+        Expr::Cast(e) => &e.attrs,
+        Expr::Closure(e) => &e.attrs,
+        Expr::Const(e) => &e.attrs,
+        Expr::Continue(e) => &e.attrs,
+        Expr::Field(e) => &e.attrs,
+        Expr::ForLoop(e) => &e.attrs,
+        Expr::Group(e) => &e.attrs,
+        Expr::If(e) => &e.attrs,
+        Expr::Index(e) => &e.attrs,
+        Expr::Let(e) => &e.attrs,
+        Expr::Lit(e) => &e.attrs,
+        Expr::Loop(e) => &e.attrs,
+        Expr::Macro(e) => &e.attrs,
+        Expr::Match(e) => &e.attrs,
+        Expr::MethodCall(e) => &e.attrs,
+        Expr::Paren(e) => &e.attrs,
+        Expr::Path(e) => &e.attrs,
+        Expr::Range(e) => &e.attrs,
+        Expr::Reference(e) => &e.attrs,
+        Expr::Repeat(e) => &e.attrs,
+        Expr::Return(e) => &e.attrs,
+        Expr::Struct(e) => &e.attrs,
+        Expr::Try(e) => &e.attrs,
+        Expr::TryBlock(e) => &e.attrs,
+        Expr::Tuple(e) => &e.attrs,
+        Expr::Unary(e) => &e.attrs,
+        Expr::Unsafe(e) => &e.attrs,
+        Expr::While(e) => &e.attrs,
+        Expr::Yield(e) => &e.attrs,
+        _ => &[],
+    }
+}
+
+struct SpawnVisitor {
+    scopes: Vec<AliasScope>,
+    count: usize,
+}
+
+impl SpawnVisitor {
+    fn new() -> Self {
+        Self {
+            scopes: vec![AliasScope::default()],
+            count: 0,
+        }
+    }
+
+    fn current_scope(&self) -> &AliasScope {
+        self.scopes.last().expect("at least root scope exists")
+    }
+
+    fn collect_uses_in_items<'ast>(&mut self, items: impl Iterator<Item = &'ast Item>) {
+        let mut scope = self.current_scope().clone();
+        for item in items {
+            if let Item::Use(u) = item {
+                if !attrs_have_cfg_test(&u.attrs) {
+                    let mut prefix = Vec::new();
+                    scope.record_use_tree(&mut prefix, &u.tree);
+                }
+            }
+        }
+        self.scopes.push(scope);
+    }
+
+    fn scan_macro_tokens(&mut self, tokens: TokenStream) {
+        let list: Vec<TokenTree> = tokens.into_iter().collect();
+        let mut idx = 0usize;
+        while idx < list.len() {
+            match &list[idx] {
+                TokenTree::Group(g) => {
+                    self.scan_macro_tokens(g.stream());
+                    idx += 1;
+                }
+                TokenTree::Ident(first) => {
+                    let mut segs = vec![first.to_string()];
+                    let mut cur = idx + 1;
+                    while cur + 2 < list.len() {
+                        if let (
+                            TokenTree::Punct(p1),
+                            TokenTree::Punct(p2),
+                            TokenTree::Ident(next_id),
+                        ) = (&list[cur], &list[cur + 1], &list[cur + 2])
+                        {
+                            if p1.as_char() == ':' && p2.as_char() == ':' {
+                                segs.push(next_id.to_string());
+                                cur += 3;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    if self.current_scope().matches_path(&segs) {
+                        self.count += 1;
+                    }
+                    idx = cur;
+                }
+                _ => idx += 1,
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for SpawnVisitor {
+    fn visit_file(&mut self, file: &'ast syn::File) {
+        self.collect_uses_in_items(file.items.iter());
+        visit::visit_file(self, file);
+        self.scopes.pop();
+    }
+
+    fn visit_item(&mut self, item: &'ast Item) {
+        if attrs_have_cfg_test(item_attrs(item)) {
+            return;
+        }
+        visit::visit_item(self, item);
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if attrs_have_cfg_test(&node.attrs) {
+            return;
+        }
+        if let Some((_, items)) = &node.content {
+            self.collect_uses_in_items(items.iter());
+            visit::visit_item_mod(self, node);
+            self.scopes.pop();
+        } else {
+            visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        let mut scope = self.current_scope().clone();
+        for stmt in &block.stmts {
+            if let syn::Stmt::Item(Item::Use(u)) = stmt {
+                if !attrs_have_cfg_test(&u.attrs) {
+                    let mut prefix = Vec::new();
+                    scope.record_use_tree(&mut prefix, &u.tree);
+                }
+            }
+        }
+        self.scopes.push(scope);
+        visit::visit_block(self, block);
+        self.scopes.pop();
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast ImplItem) {
+        if attrs_have_cfg_test(impl_item_attrs(item)) {
+            return;
+        }
+        visit::visit_impl_item(self, item);
+    }
+
+    fn visit_trait_item(&mut self, item: &'ast TraitItem) {
+        if attrs_have_cfg_test(trait_item_attrs(item)) {
+            return;
+        }
+        visit::visit_trait_item(self, item);
+    }
+
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        let skip = match stmt {
+            syn::Stmt::Local(l) => attrs_have_cfg_test(&l.attrs),
+            syn::Stmt::Item(i) => attrs_have_cfg_test(item_attrs(i)),
+            syn::Stmt::Expr(e, _) => attrs_have_cfg_test(expr_attrs(e)),
+            syn::Stmt::Macro(m) => attrs_have_cfg_test(&m.attrs),
+        };
+        if skip {
+            return;
+        }
+        visit::visit_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        if attrs_have_cfg_test(expr_attrs(expr)) {
+            return;
+        }
+        visit::visit_expr(self, expr);
+    }
+
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        let segs: Vec<String> = node
+            .path
+            .segments
+            .iter()
+            .map(|seg| seg.ident.to_string())
+            .collect();
+        if self.current_scope().matches_path(&segs) {
+            self.count += 1;
+        }
+        visit::visit_expr_path(self, node);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.scan_macro_tokens(mac.tokens.clone());
+        visit::visit_macro(self, mac);
+    }
+}
+
+/// Count unexempted raw subprocess spawns in production Rust items using `syn` AST inspection.
+/// Fails closed on syntax errors rather than silently skipping unparseable files.
+pub fn count_raw_spawns_ast(text: &str) -> Result<usize, String> {
+    let syntax = syn::parse_file(text).map_err(|err| err.to_string())?;
+    let mut visitor = SpawnVisitor::new();
+    visitor.visit_file(&syntax);
+    Ok(visitor.count)
 }
 
 fn is_guarded_rust_file(rel_posix: &str) -> bool {
@@ -88,7 +426,7 @@ fn is_guarded_rust_file(rel_posix: &str) -> bool {
     matches!(parts.next(), Some("src" | "examples" | "build.rs"))
 }
 
-fn is_strictly_cfg_test(cfg: &str) -> bool {
+pub(crate) fn is_strictly_cfg_test(cfg: &str) -> bool {
     cfg.split(" && ").any(|clause| {
         let compact: String = clause
             .chars()
@@ -209,7 +547,15 @@ where
             _ => return Err(RepoToolError::Io("unexpected ReadBytes response".into())),
         };
         let text = String::from_utf8_lossy(&bytes);
-        let count = count_raw_spawns(production_slice(&text));
+        let count = match count_raw_spawns_ast(&text) {
+            Ok(count) => count,
+            Err(err) => {
+                errors.push(format!(
+                    "Syntax error scanning {rel_posix} for raw subprocess spawns: {err}"
+                ));
+                continue;
+            }
+        };
         if count == 0 {
             continue;
         }

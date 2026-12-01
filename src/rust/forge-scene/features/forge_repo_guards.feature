@@ -15,6 +15,11 @@ Feature: Forge repository architecture and syntax guards
     When the caller runs the process exec guard
     Then the process exec report rejects the unapproved subprocess site
 
+  Scenario: Process exec guard catches aliased spaced and post-test spawns and parse errors
+    Given a caller can supply an in-memory crate with an aliased spawn after cfg test and a broken file
+    When the caller runs the process exec guard
+    Then the process exec report flags both the aliased spawn and the syntax error
+
   Scenario: Portal style check rejects duplicate YAML keys and CRLF line endings
     Given a caller can supply an in-memory portal YAML file with duplicate keys and CRLF endings
     When the caller runs the portal style check

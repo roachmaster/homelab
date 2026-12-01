@@ -90,6 +90,7 @@ jobs:
           make fmt-check
           make portal-style-check
           make check-deps
+          make check-process-exec
       - name: Generate YAML AST graph and run selective dead-code analysis
         env:
           BASE_REF: origin/${{ github.base_ref }}...HEAD

@@ -23,7 +23,7 @@ export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines build-affected check-affected test-affected lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -36,6 +36,7 @@ help:
 	  '  make rust-ast          Parse all Rust sources (syn) and report parse notes' \
 	  '  make check-imports     Imports / pub use + forge-core layer DAG check' \
 	  '  make check-file-lines  Reject any Rust source file >= 1,000 lines' \
+	  '  make check-process-exec Reject unapproved raw subprocess spawns' \
 	  '  make build-affected    Rebuild changed + strictly 1-hop direct dependents (no transitive)' \
 	  '  make check-affected    Type-check changed + strictly 1-hop direct dependents' \
 	  '  make test-affected     Test changed + strictly 1-hop direct dependents (includes dev edges)' \
@@ -126,6 +127,8 @@ check-deps:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-deps "$$FORGE_RUST_ROOT"
 check-file-lines:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
+check-process-exec:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec "$$FORGE_RUST_ROOT"
 
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:
@@ -134,6 +137,7 @@ ci:
 	$(MAKE) check-imports
 	$(MAKE) check-deps
 	$(MAKE) check-file-lines
+	$(MAKE) check-process-exec
 	$(MAKE) build check lint test test-release doc PACKAGE= FEATURES= ALL_FEATURES=1 NO_DEFAULT_FEATURES=0
 	$(MAKE) test lint PACKAGE=forge-remote-https FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-ide FEATURES=remote ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
@@ -166,8 +170,8 @@ ci-preflight:
 		-p forge-work-publication -p forge-work-worker -p forge-jenkins -p forge-portal-release-actor -p forge-ci-verifier
 
 ci-verified:
-	$(MAKE) ci-preflight
 	$(MAKE) ci
+	$(MAKE) ci-preflight
 
 ci-main:
 	$(MAKE) ci-verified

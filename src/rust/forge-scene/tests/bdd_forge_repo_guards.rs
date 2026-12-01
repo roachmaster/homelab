@@ -225,6 +225,24 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
+        .given(
+            "a caller can supply an in-memory crate with an aliased spawn after cfg test and a broken file",
+            |w, _| {
+                w.fs.insert(
+                    "/repo/src/rust/forge-sample/src/lib.rs",
+                    "pub mod sneaky;\npub mod broken;\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/forge-sample/src/sneaky.rs",
+                    "use std::process::Command as Cmd;\n#[cfg(test)]\nmod tests { fn ok() { let _ = std::process::Command::new(\"ls\"); } }\npub fn bad() { let _ = Cmd :: new(\"id\"); }\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/forge-sample/src/broken.rs",
+                    "pub fn unclosed(\n",
+                );
+                Ok(())
+            },
+        )
         .when("the caller runs the process exec guard", |w, _| {
             let svc = make_svc(w.fs.clone())?;
             w.process_report = Some(svc.check_process_exec(None).map_err(|e| e.to_string())?);
@@ -242,6 +260,28 @@ fn steps() -> Steps<World> {
                     Ok(())
                 } else {
                     Err(format!("expected unapproved error, got {:?}", rep.errors))
+                }
+            },
+        )
+        .then(
+            "the process exec report flags both the aliased spawn and the syntax error",
+            |w, _| {
+                let rep = w.process_report.as_ref().ok_or("missing report")?;
+                let has_alias = rep
+                    .errors
+                    .iter()
+                    .any(|e| e.contains("forge-sample/src/sneaky.rs"));
+                let has_syntax = rep
+                    .errors
+                    .iter()
+                    .any(|e| e.contains("Syntax error scanning forge-sample/src/broken.rs"));
+                if has_alias && has_syntax {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "expected sneaky + broken syntax error, got {:?}",
+                        rep.errors
+                    ))
                 }
             },
         )
@@ -314,5 +354,5 @@ fn steps() -> Steps<World> {
 #[test]
 fn bdd_forge_repo_guards() {
     let report = verify(FEATURE, &steps()).expect("forge_repo_guards.feature must pass");
-    assert_eq!(report.scenarios, 5);
+    assert_eq!(report.scenarios, 6);
 }
