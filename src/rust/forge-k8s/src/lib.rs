@@ -30,8 +30,6 @@ pub use describe::K8sCommandCatalog;
 pub use error::K8sError;
 pub use port::{
     CliHelmClient, CliK3sClient, HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse,
-    K3sRequest, K3sResponse, KubectlOutput, Sleeper, StdSleeper, TcpHttpProbeClient,
+    K3sRequest, K3sResponse, KubectlOutput, MemoryHttpProbeClient, NoopSleeper, Sleeper,
+    StdSleeper, TcpHttpProbeClient,
 };
-
-#[cfg(any(test, feature = "test-doubles"))]
-pub use port::{MemoryHttpProbeClient, NoopSleeper};

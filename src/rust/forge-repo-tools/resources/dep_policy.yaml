@@ -52,6 +52,7 @@ allowed_edges:
   - { source: forge-foundation, target: forge-core, kind: normal }
   - { source: forge-scene, target: forge-template, kind: normal }
   - { source: forge-scene, target: forge-ci-service, kind: dev }
+  - { source: forge-scene, target: forge-k8s, kind: dev }
   - { source: forge-scene, target: forge-mcp-db, kind: dev }
   - { source: forge-scene, target: forge-core, kind: dev }
   - { source: forge-scene, target: forge-foundation, kind: dev }

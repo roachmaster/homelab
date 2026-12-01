@@ -960,6 +960,7 @@ dependencies = [
  "forge-foundation",
  "forge-jenkins",
  "forge-jobs",
+ "forge-k8s",
  "forge-local",
  "forge-mcp",
  "forge-mcp-db",

@@ -199,11 +199,9 @@ impl Sleeper for StdSleeper {
 }
 
 /// Zero-wait sleeper for deterministic offline component tests.
-#[cfg(any(test, feature = "test-doubles"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoopSleeper;
 
-#[cfg(any(test, feature = "test-doubles"))]
 impl Sleeper for NoopSleeper {
     fn sleep(&self, _duration: Duration) {}
 }
@@ -396,20 +394,17 @@ impl IoClient for TcpHttpProbeClient {
 }
 
 /// Scripted in-memory `HttpProbeRequest` double for Tier 2 smoke tests.
-#[cfg(any(test, feature = "test-doubles"))]
 #[derive(Clone, Default, Debug)]
 pub struct MemoryHttpProbeClient {
     state: Arc<std::sync::Mutex<MemoryHttpState>>,
 }
 
-#[cfg(any(test, feature = "test-doubles"))]
 #[derive(Default, Debug)]
 struct MemoryHttpState {
     queue: std::collections::VecDeque<Result<HttpProbeResponse, K8sError>>,
     recorded: Vec<HttpProbeRequest>,
 }
 
-#[cfg(any(test, feature = "test-doubles"))]
 impl MemoryHttpProbeClient {
     pub fn new() -> Self {
         Self::default()
@@ -443,7 +438,6 @@ impl MemoryHttpProbeClient {
     }
 }
 
-#[cfg(any(test, feature = "test-doubles"))]
 impl IoClient for MemoryHttpProbeClient {
     type Request = HttpProbeRequest;
     type Response = HttpProbeResponse;

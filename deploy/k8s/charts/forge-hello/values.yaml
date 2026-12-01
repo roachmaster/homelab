@@ -8,7 +8,7 @@ release:
 
 image:
   repository: ghcr.io/homelab-forge/forge-hello-service
-  # Immutable SHA-256 digest placeholder; replace with built image digest before deploy. Never use :latest.
+  # Immutable SHA-256 digest placeholder; replace with built image digest before deploy. Never use mutable tags.
   digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
   pullPolicy: IfNotPresent
 
