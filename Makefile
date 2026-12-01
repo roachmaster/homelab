@@ -174,6 +174,15 @@ backend-suites:
 	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
 	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
 		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+	fi; \
+	if [ "$$SCOPE" = branch ]; then \
+		set +e; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-postgres --features test-doubles --test bdd_boot >"$$log" 2>&1; \
+		rc=$$?; \
+		set -e; \
+		cat "$$log"; \
+		if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
 	fi
 
 ci-preflight:
