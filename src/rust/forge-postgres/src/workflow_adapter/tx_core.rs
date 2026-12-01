@@ -11,6 +11,17 @@ use super::sql_binding::Params;
 use super::transition;
 use super::WorkflowTxImpl;
 
+pub(super) struct InsertEventParams<'a> {
+    pub project: &'a str,
+    pub task_id: Uuid,
+    pub kind: &'a str,
+    pub payload: Value,
+    pub actor: &'a Actor,
+    pub cause: Option<&'a str>,
+    pub cause_detail: Option<&'a str>,
+    pub first: bool,
+}
+
 impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
     pub(super) fn tx_core_transition(
         &mut self,
@@ -56,21 +67,14 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
     }
     pub(super) fn tx_core_insert_event(
         &mut self,
-        project: &str,
-        task_id: Uuid,
-        kind: &str,
-        payload: Value,
-        actor: &Actor,
-        cause: Option<&str>,
-        cause_detail: Option<&str>,
-        first: bool,
+        params: InsertEventParams<'_>,
     ) -> Result<(), WorkError> {
-        let mut merged = payload;
+        let mut merged = params.payload;
         if let Some(object) = merged.as_object_mut() {
-            object.insert("actor".to_string(), actor_json(actor));
-            if let Some(cause) = cause {
+            object.insert("actor".to_string(), actor_json(params.actor));
+            if let Some(cause) = params.cause {
                 object.insert("cause".to_string(), Value::String(cause.to_string()));
-                if let Some(detail) = cause_detail {
+                if let Some(detail) = params.cause_detail {
                     object.insert(
                         "cause_detail".to_string(),
                         Value::String(detail.to_string()),
@@ -79,7 +83,13 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
             }
         }
         crate::work_rows::insert_event_raw(
-            self.tx, self.owner, project, task_id, kind, merged, first,
+            self.tx,
+            self.owner,
+            params.project,
+            params.task_id,
+            params.kind,
+            merged,
+            params.first,
         )
     }
     pub(super) fn tx_core_workflow(

@@ -792,7 +792,3 @@ impl ExternalTx for ExternalTxImpl<'_, '_, '_, '_> {
         self.insert_row("forge_external_workflow.plan_approve_overrides", row)
     }
 }
-
-fn invalid(message: String) -> WorkError {
-    WorkError::store(message)
-}

@@ -57,7 +57,7 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
         cause_detail: Option<&str>,
         first: bool,
     ) -> R<()> {
-        self.tx_core_insert_event(
+        self.tx_core_insert_event(super::tx_core::InsertEventParams {
             project,
             task_id,
             kind,
@@ -66,7 +66,7 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
             cause,
             cause_detail,
             first,
-        )
+        })
     }
 
     fn workflow(&mut self, workflow_id: Uuid, for_update: bool) -> R<OptVal> {
@@ -873,14 +873,16 @@ impl WorkflowTx for WorkflowTxImpl<'_, '_, '_, '_> {
         receipt: &Value,
     ) -> R<()> {
         self.tx_feedback_followup_insert_control_receipt(
-            project,
-            task_id,
-            action,
-            idempotency_key,
-            intent_digest,
-            base_revision,
-            result_revision,
-            receipt,
+            super::tx_feedback_followup::ControlReceiptParams {
+                project,
+                task_id,
+                action,
+                idempotency_key,
+                intent_digest,
+                base_revision,
+                result_revision,
+                receipt,
+            },
         )
     }
 

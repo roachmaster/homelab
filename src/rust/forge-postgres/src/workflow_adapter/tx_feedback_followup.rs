@@ -8,6 +8,17 @@ use crate::work_common::work_err;
 use super::sql_binding::{refs, Params};
 use super::WorkflowTxImpl;
 
+pub(super) struct ControlReceiptParams<'a> {
+    pub project: &'a str,
+    pub task_id: Uuid,
+    pub action: &'a str,
+    pub idempotency_key: &'a str,
+    pub intent_digest: &'a str,
+    pub base_revision: i64,
+    pub result_revision: i64,
+    pub receipt: &'a Value,
+}
+
 impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
     pub(super) fn tx_feedback_followup_other_actions_busy(
         &mut self,
@@ -402,25 +413,18 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
     }
     pub(super) fn tx_feedback_followup_insert_control_receipt(
         &mut self,
-        project: &str,
-        task_id: Uuid,
-        action: &str,
-        idempotency_key: &str,
-        intent_digest: &str,
-        base_revision: i64,
-        result_revision: i64,
-        receipt: &Value,
+        receipt_params: ControlReceiptParams<'_>,
     ) -> Result<(), WorkError> {
         let params: Params = vec![
             Box::new(self.owner.to_string()),
-            Box::new(project.to_string()),
-            Box::new(task_id),
-            Box::new(action.to_string()),
-            Box::new(idempotency_key.to_string()),
-            Box::new(intent_digest.to_string()),
-            Box::new(base_revision),
-            Box::new(result_revision),
-            Box::new(receipt.clone()),
+            Box::new(receipt_params.project.to_string()),
+            Box::new(receipt_params.task_id),
+            Box::new(receipt_params.action.to_string()),
+            Box::new(receipt_params.idempotency_key.to_string()),
+            Box::new(receipt_params.intent_digest.to_string()),
+            Box::new(receipt_params.base_revision),
+            Box::new(receipt_params.result_revision),
+            Box::new(receipt_params.receipt.clone()),
         ];
         self.exec(
             "INSERT INTO forge_agent.coding_control_receipts (owner_id, project_alias, task_id, action, idempotency_key, intent_digest, base_revision, result_revision, receipt_json) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)",
