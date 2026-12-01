@@ -1,5 +1,5 @@
 [workspace]
-members = ["forge-ci-verifier", "forge-jenkins", "forge-foundation", "forge-scene", "forge-ide-ui", "forge-ide-web", "forge-ide-web-host", "forge-game-runtime", "forge-agent", "forge-remote", "forge-remote-https", "forge-ide", "forge-template", "forge-macros", "forge-core", "forge-clients", "forge-process", "forge-system", "forge-local", "forge-terminal", "forge-jobs", "forge-mcp", "forge-mcp-host", "forge-postgres", "forge-work", "forge-work-worker", "forge-work-publication", "forge-usage", "forge-agent-driver", "forge-services", "forge-portal-release-actor", "forge-studio", "forge-host", "forge-mcp-db", "forge-design-forge", "forge-doc-tools", "forge-asset-cook", "forge-repo-tools"]
+members = ["forge-ci-verifier", "forge-jenkins", "forge-foundation", "forge-scene", "forge-ide-ui", "forge-ide-web", "forge-ide-web-host", "forge-game-runtime", "forge-agent", "forge-remote", "forge-remote-https", "forge-ide", "forge-template", "forge-macros", "forge-core", "forge-clients", "forge-system", "forge-local", "forge-terminal", "forge-jobs", "forge-mcp", "forge-mcp-host", "forge-postgres", "forge-work", "forge-work-worker", "forge-work-publication", "forge-usage", "forge-agent-driver", "forge-services", "forge-portal-release-actor", "forge-studio", "forge-host", "forge-mcp-db", "forge-design-forge", "forge-doc-tools", "forge-asset-cook", "forge-repo-tools"]
 resolver = "2"
 
 [workspace.package]
@@ -14,7 +14,6 @@ unsafe_code = "forbid"
 forge-jenkins = { path = "forge-jenkins", default-features = false }
 forge-core = { path = "forge-core" }
 forge-clients = { path = "forge-clients", default-features = false }
-forge-process = { path = "forge-process" }
 forge-foundation = { path = "forge-foundation" }
 forge-template = { path = "forge-template" }
 forge-macros = { path = "forge-macros" }

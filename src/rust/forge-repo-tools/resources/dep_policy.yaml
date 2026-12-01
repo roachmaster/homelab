@@ -26,8 +26,6 @@ allowed_edges:
   - { source: forge-studio, target: forge-scene, kind: dev }
   - { source: forge-clients, target: forge-core, kind: normal }
   - { source: forge-clients, target: forge-macros, kind: normal }
-  - { source: forge-process, target: forge-clients, kind: normal }
-  - { source: forge-process, target: forge-core, kind: normal }
   - { source: forge-mcp-db, target: forge-core, kind: normal }
   - { source: forge-ide-ui, target: forge-macros, kind: normal }
   - { source: forge-ide-web, target: forge-ide-ui, kind: normal }
@@ -157,7 +155,6 @@ workspace_members:
   - forge-jobs
   - forge-core
   - forge-clients
-  - forge-process
   - forge-foundation
   - forge-scene
   - forge-agent
