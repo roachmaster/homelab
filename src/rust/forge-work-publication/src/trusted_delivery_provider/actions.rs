@@ -512,6 +512,7 @@ impl TrustedDeliveryPort {
             || verification["candidate_commit"].as_str() != Some(candidate.as_str())
             || verification["candidate_tree"].as_str() != Some(tree.as_str())
             || verification["gate_manifest_sha256"] != request["gate_manifest_sha256"]
+            || verification["cleanup_confirmed"].as_bool() != Some(true)
         {
             return value_error("Merge lacks an exact-source successful verification");
         }
@@ -786,3 +787,7 @@ impl TrustedDeliveryPort {
         }))
     }
 }
+
+#[cfg(test)]
+#[path = "actions_test.rs"]
+mod tests;

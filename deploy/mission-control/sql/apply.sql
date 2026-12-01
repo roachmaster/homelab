@@ -446,4 +446,10 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=57) A
 \ir migrations/0057_pg_proxy_chat_date.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(57,'pg_proxy_chat_date');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=58) AS apply_0058
+\gset
+\if :apply_0058
+\ir migrations/0058_hosted_cleanup_confirmed.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(58,'hosted_cleanup_confirmed');
+\endif
 COMMIT;

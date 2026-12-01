@@ -13,11 +13,62 @@ use forge_work_publication::boot::{
     register, register_with, BootError, Config, PublicationFsRequest, PublicationFsResponse,
 };
 use forge_work_publication::jenkins_observer::ObserverExecute;
+use forge_work_publication::publication_clients::{
+    CommandExecutor, PublicationError, PublicationResult,
+};
+use forge_work_publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use forge_work_publication::trusted_delivery_provider::TrustedDeliveryPort;
 use forge_work_publication::verifier_parity::VerifierAstPort;
 use forge_work_worker::WorkerError;
 use serde_json::{json, Value};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+struct MergeExec {
+    head_sha: String,
+    push_calls: Arc<Mutex<usize>>,
+}
+
+impl CommandExecutor for MergeExec {
+    fn execute(
+        &mut self,
+        argv: &[String],
+        _env: &[(String, String)],
+        _cwd: Option<&Path>,
+        _data: Option<&[u8]>,
+        _timeout_seconds: f64,
+    ) -> PublicationResult<Vec<u8>> {
+        if argv.iter().any(|arg| arg == "push") {
+            *self.push_calls.lock().unwrap() += 1;
+        }
+        if argv.iter().any(|arg| arg == "api") {
+            return Ok(serde_json::to_vec(&json!({
+                "ref": "refs/heads/main",
+                "object": {"type": "commit", "sha": self.head_sha},
+            }))
+            .unwrap());
+        }
+        if argv.iter().any(|arg| arg == "rev-parse") {
+            return Ok(self.head_sha.as_bytes().to_vec());
+        }
+        Err(PublicationError::new("unexpected_call"))
+    }
+}
+
+struct NoopMergeExec;
+
+impl CommandExecutor for NoopMergeExec {
+    fn execute(
+        &mut self,
+        _argv: &[String],
+        _env: &[(String, String)],
+        _cwd: Option<&Path>,
+        _data: Option<&[u8]>,
+        _timeout_seconds: f64,
+    ) -> PublicationResult<Vec<u8>> {
+        Ok(Vec::new())
+    }
+}
 
 #[derive(Default)]
 struct World {
@@ -31,6 +82,8 @@ struct World {
     executor_calls: usize,
     ast_value: Option<Value>,
     ast_error: Option<String>,
+    merge_error: Option<String>,
+    merge_push_calls: usize,
 }
 
 fn steps() -> Steps<World> {
@@ -53,6 +106,10 @@ fn steps() -> Steps<World> {
         )
         .given(
             "the historical verifier factory can parse policy source",
+            |_, _| Ok(()),
+        )
+        .given(
+            "the trusted delivery merge port can read the current main head",
             |_, _| Ok(()),
         )
         .when("publication is staged alone and frozen", |w, _| {
@@ -262,6 +319,67 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
+        .when(
+            "merge is attempted with verification missing cleanup confirmation",
+            |w, _| {
+                let head = "b".repeat(40);
+                let commit = "a".repeat(40);
+                let tree = "c".repeat(40);
+                let gate = "e".repeat(64);
+                let config = DeliveryConfig::parse(&json!({
+                    "owner": "owner-1",
+                    "worker_id": "worker-1",
+                    "database": {
+                        "host": "/var/run/postgresql",
+                        "port": 5432,
+                        "name": "forge_agent",
+                        "user": "forge_coding_reconciler"
+                    },
+                    "projects": {
+                        "homelab": {
+                            "repository": "lrocha/homelab",
+                            "canonical_repo": "/tmp/homelab"
+                        }
+                    },
+                    "state_root": "/tmp/state",
+                    "spool_root": "/tmp/spool",
+                    "results_root": "/tmp/results",
+                    "github_config_dir": "/tmp/gh",
+                    "jenkins_binary": "/usr/bin/jenkins",
+                    "jenkins_binary_sha256": "a".repeat(64),
+                    "jenkins_config": "/tmp/jenkins.json",
+                    "verifier": "/tmp/verify.py"
+                }))
+                .map_err(|e| e.to_string())?;
+                let push_calls = Arc::new(Mutex::new(0usize));
+                let jenkins = ForgeJenkinsPort::new(config.clone(), Box::new(NoopMergeExec), None);
+                let exec = Box::new(MergeExec {
+                    head_sha: head.clone(),
+                    push_calls: Arc::clone(&push_calls),
+                });
+                let mut port = TrustedDeliveryPort::new(config, jenkins, exec, None);
+                let request = json!({
+                    "project_alias": "homelab",
+                    "workflow_id": "11111111-1111-4111-8111-111111111111",
+                    "candidate_commit": commit,
+                    "candidate_tree": tree,
+                    "integration_base": head,
+                    "gate_manifest_sha256": gate,
+                    "verification": {
+                        "result": "SUCCESS",
+                        "candidate_commit": commit,
+                        "candidate_tree": tree,
+                        "gate_manifest_sha256": gate,
+                    },
+                });
+                w.merge_error = port
+                    .merge(&request, &|| Ok(()))
+                    .err()
+                    .map(|e| e.to_string());
+                w.merge_push_calls = *push_calls.lock().unwrap();
+                Ok(())
+            },
+        )
         .then(
             "freeze fails because an upstream binding is missing",
             |w, _| {
@@ -341,6 +459,23 @@ fn steps() -> Steps<World> {
                 )
             },
         )
+        .then(
+            "the merge port refuses the verification with zero pushes",
+            |w, _| {
+                let err = w
+                    .merge_error
+                    .as_ref()
+                    .ok_or("merge succeeded without cleanup_confirmed")?;
+                ensure(
+                    err.contains("Merge lacks an exact-source successful verification"),
+                    format!("unexpected merge error: {err}"),
+                )?;
+                ensure(
+                    w.merge_push_calls == 0,
+                    format!("expected 0 pushes, saw {}", w.merge_push_calls),
+                )
+            },
+        )
 }
 
 #[test]
@@ -350,5 +485,5 @@ fn forge_work_publication_feature() {
         &steps(),
     )
     .unwrap_or_else(|errors| panic!("forge_work_publication.feature failed:\n{errors}"));
-    assert_eq!(report.scenarios, 7);
+    assert_eq!(report.scenarios, 8);
 }

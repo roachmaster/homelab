@@ -302,6 +302,17 @@ impl ExternalWorkflowStore {
             }
         }
         if text(&a, "status") == "failed" {
+            if receipt["cleanup_confirmed"].as_bool() != Some(true) {
+                self.cleanup_action(tx, w, &a)?;
+                self.escalate(
+                    tx,
+                    w,
+                    "Trusted verification failed without confirmed process cleanup; no repair attempt was admitted.",
+                    true,
+                    None,
+                )?;
+                return Ok(true);
+            }
             if let Some(observation) = &observation {
                 if observation["failure_kind"].is_null() {
                     let scope = self.retry_scope(w)?;
@@ -374,6 +385,7 @@ impl ExternalWorkflowStore {
         .iter()
         .any(|key| receipt[*key] != candidate[*key])
             || receipt["result"].as_str() != Some("SUCCESS")
+            || receipt["cleanup_confirmed"].as_bool() != Some(true)
         {
             return Err(WorkError::store(
                 "Jenkins receipt is not bound to the approved exact source",

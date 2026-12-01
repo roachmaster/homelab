@@ -35,3 +35,15 @@ Feature: An external workflow travels its phases to a verified merge
     Then the workflow is completed
     And the root task is completed
     And the merge receipt names the candidate commit
+
+  Scenario: Completed verification without confirmed cleanup refuses the merge
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the external workflow can admit a plan task
+    When verification completes without confirmed process cleanup
+    Then the workflow escalates without entering merging
+
+  Scenario: Failed verification without confirmed cleanup escalates without repair
+    Given the saga harness can assemble an in-memory Forge from boot memory doubles
+    And the external workflow can admit a plan task
+    When verification fails without confirmed process cleanup
+    Then the workflow escalates without admitting a repair task

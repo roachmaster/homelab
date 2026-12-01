@@ -42,3 +42,8 @@ Feature: Publication boot module and process-backed ports honor contracts
     Given the historical verifier factory can parse policy source
     When the historical policy parser reads valid source and then encounters invalid syntax
     Then the first call yields the parsed module and the second returns the parser error
+
+  Scenario: Trusted merge refuses verification receipts without confirmed cleanup
+    Given the trusted delivery merge port can read the current main head
+    When merge is attempted with verification missing cleanup confirmation
+    Then the merge port refuses the verification with zero pushes

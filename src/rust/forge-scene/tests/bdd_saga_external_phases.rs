@@ -108,6 +108,7 @@ struct World {
     db: Option<SharedDb>,
     root_task: Option<Uuid>,
     workflow_id: Option<Uuid>,
+    verify_error: Option<String>,
 }
 
 impl World {
@@ -181,9 +182,9 @@ impl World {
         Ok(())
     }
 
-    /// The delivery daemon completes the pending action of
-    /// `kind` with the scripted result.
-    fn complete_action(&self, kind: &str, result: Value) {
+    /// The delivery daemon finishes the pending action of
+    /// `kind` with the scripted terminal status and result.
+    fn finish_action(&self, kind: &str, status: &str, result: Value) {
         let db = self.db();
         let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
         let action = db
@@ -191,8 +192,14 @@ impl World {
             .values_mut()
             .find(|row| row["kind"] == json!(kind) && row["status"] == json!("queued"))
             .expect("a queued action of the kind exists");
-        action["status"] = json!("completed");
+        action["status"] = json!(status);
         action["result"] = result;
+    }
+
+    /// The delivery daemon completes the pending action of
+    /// `kind` with the scripted result.
+    fn complete_action(&self, kind: &str, result: Value) {
+        self.finish_action(kind, "completed", result);
     }
 
     fn publish_artifact(&self, task_id: Uuid, content: &str) {
@@ -307,7 +314,7 @@ impl World {
         Ok(())
     }
 
-    fn full_saga(&mut self) -> Result<(), String> {
+    fn run_to_verify_queued(&mut self) -> Result<(), String> {
         self.plan_leg()?;
         self.publish_verdict("approve");
         self.tick()?; // consume plan review -> implement queued
@@ -386,6 +393,11 @@ impl World {
         self.publish_verdict("approve");
         self.tick()?; // consume code review -> checks
         self.tick()?; // verify action queued
+        Ok(())
+    }
+
+    fn full_saga(&mut self) -> Result<(), String> {
+        self.run_to_verify_queued()?;
         self.complete_action(
             "verify",
             json!({"receipt": {
@@ -394,6 +406,7 @@ impl World {
                 "gate_manifest_sha256": "f".repeat(64),
                 "branch_scope": "detached",
                 "result": "SUCCESS",
+                "cleanup_confirmed": true,
             }}),
         );
         self.tick()?; // verification consumed -> merging
@@ -410,6 +423,28 @@ impl World {
             }),
         );
         self.tick()?; // merge consumed -> completed
+        Ok(())
+    }
+
+    fn verify_with_cleanup(
+        &mut self,
+        status: &str,
+        result: &str,
+        cleanup_confirmed: Option<bool>,
+    ) -> Result<(), String> {
+        self.run_to_verify_queued()?;
+        let mut receipt = json!({
+            "candidate_commit": CANDIDATE_COMMIT,
+            "candidate_tree": CANDIDATE_TREE,
+            "gate_manifest_sha256": "f".repeat(64),
+            "branch_scope": "detached",
+            "result": result,
+        });
+        if let Some(confirmed) = cleanup_confirmed {
+            receipt["cleanup_confirmed"] = json!(confirmed);
+        }
+        self.finish_action("verify", status, json!({"receipt": receipt}));
+        self.verify_error = self.tick().err();
         Ok(())
     }
 }
@@ -442,6 +477,14 @@ fn steps() -> Steps<World> {
         .when(
             "the saga runs through plan approval, preparation, code approval, checks, and merge",
             |w: &mut World, _| w.full_saga(),
+        )
+        .when(
+            "verification completes without confirmed process cleanup",
+            |w: &mut World, _| w.verify_with_cleanup("completed", "SUCCESS", Some(false)),
+        )
+        .when(
+            "verification fails without confirmed process cleanup",
+            |w: &mut World, _| w.verify_with_cleanup("failed", "FAILURE", Some(false)),
         )
         .then("the workflow is in phase implement", |w: &mut World, _| {
             ensure(
@@ -518,6 +561,81 @@ fn steps() -> Steps<World> {
                 )
             },
         )
+        .then(
+            "the workflow escalates without entering merging",
+            |w: &mut World, _| {
+                ensure(
+                    w.verify_error.is_none(),
+                    format!("unexpected tick error: {:?}", w.verify_error),
+                )?;
+                let workflow = w.workflow();
+                let reason = workflow["state"]["escalation_reason"]
+                    .as_str()
+                    .unwrap_or_default();
+                ensure(
+                    workflow["phase"] == json!("escalated")
+                        && workflow["enabled"] == json!(false)
+                        && reason.contains("Workflow input could not be verified"),
+                    format!(
+                        "expected unbound verification escalation, got phase={} reason={reason}",
+                        workflow["phase"]
+                    ),
+                )?;
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                let merge_actions = db
+                    .actions
+                    .values()
+                    .filter(|row| row["kind"] == json!("merge"))
+                    .count();
+                ensure(
+                    merge_actions == 0,
+                    format!("expected 0 merge actions, saw {merge_actions}"),
+                )
+            },
+        )
+        .then(
+            "the workflow escalates without admitting a repair task",
+            |w: &mut World, _| {
+                ensure(
+                    w.verify_error.is_none(),
+                    format!("unexpected verify tick error: {:?}", w.verify_error),
+                )?;
+                let workflow = w.workflow();
+                let reason = workflow["state"]["escalation_reason"]
+                    .as_str()
+                    .unwrap_or_default();
+                ensure(
+                    workflow["phase"] == json!("escalated")
+                        && workflow["enabled"] == json!(false)
+                        && reason.contains("without confirmed process cleanup"),
+                    format!(
+                        "expected escalated workflow, got phase={} reason={reason}",
+                        workflow["phase"]
+                    ),
+                )?;
+                let db = w.db();
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                let implement_tasks = db
+                    .tasks
+                    .values()
+                    .filter(|row| row["mode"] == json!("implement"))
+                    .count();
+                ensure(
+                    implement_tasks == 1,
+                    format!("expected only the initial implement task, saw {implement_tasks}"),
+                )?;
+                let cancel_actions = db
+                    .actions
+                    .values()
+                    .filter(|row| row["kind"] == json!("cancel"))
+                    .count();
+                ensure(
+                    cancel_actions == 1,
+                    format!("expected cleanup cancel action, saw {cancel_actions}"),
+                )
+            },
+        )
 }
 
 #[test]
@@ -527,7 +645,7 @@ fn saga_external_phases_feature() {
         &steps(),
     )
     .unwrap_or_else(|errors| panic!("saga_external_phases.feature failed:\n{errors}"));
-    assert_eq!(report.scenarios, 3);
+    assert_eq!(report.scenarios, 5);
 }
 
 // Keep the canonical helper referenced for future scenarios.
