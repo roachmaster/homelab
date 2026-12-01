@@ -1,5 +1,5 @@
 use super::*;
-use forge_process::boot::memory::MemoryProcessClient;
+use forge_clients::process::boot::memory::MemoryProcessClient;
 
 #[test]
 fn run_env_with_routes_through_forge_process_without_raw_spawn() {
@@ -61,4 +61,38 @@ fn jenkins_cleared_request_retires_env_i_and_sets_uid_gid_credentials() {
         }
         other => panic!("expected cleared env, got {other:?}"),
     }
+}
+
+#[test]
+fn run_env_with_facade_routes_through_spy_memory() {
+    use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
+    use forge_clients::process::ProcessSpyRecorder;
+    use forge_core::bootstrap::Registry;
+    use forge_core::provider::Factory;
+
+    let double = MemoryProcessClient::new();
+    double.push_exit(0, b"facade-jenkins-ok\n", b"");
+    let recorder = ProcessSpyRecorder::default();
+    let cfg = FacadeConfig::empty().with_process(CoreMode::spy_memory(double, recorder.clone()));
+    let frozen = Registry::new()
+        .register(register_clients(cfg).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((), facade_factory) = frozen.into_factories();
+    let facade = facade_factory.create().unwrap();
+
+    let out = run_env_with_facade(
+        &facade,
+        &["/usr/bin/systemctl".into(), "status".into()],
+        5,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(out, "facade-jenkins-ok\n");
+    assert_eq!(recorder.entries().len(), 1);
+    assert_eq!(
+        recorder.entries()[0].request.argv,
+        vec!["/usr/bin/systemctl", "status"]
+    );
 }

@@ -121,7 +121,7 @@ pub fn validate_packages(
             "Jenkins HTTP transport must remain optional".into(),
         ));
     }
-    if !find_dep(jenkins, "forge-process")
+    if !find_dep(jenkins, "forge-clients")
         .and_then(|d| d.get("optional"))
         .and_then(Value::as_bool)
         .unwrap_or(false)

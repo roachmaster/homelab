@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use base64::Engine;
-use forge_core::io_client::IoClient;
-use forge_jenkins::provisioning::{jenkins_cleared_request, run, run_cleared_with, sha256_hex};
-use forge_process::{
+use forge_clients::process::{
     Config as ProcessConfig, EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
 };
+use forge_core::io_client::IoClient;
+use forge_jenkins::provisioning::{jenkins_cleared_request, run, run_cleared_with, sha256_hex};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 

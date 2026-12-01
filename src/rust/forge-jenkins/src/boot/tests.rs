@@ -144,3 +144,42 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
         .unwrap();
     assert!(matches!(bytes, JenkinsFsResponse::Bytes(b) if !b.is_empty()));
 }
+
+#[cfg(feature = "provisioning")]
+#[test]
+fn provisioning_facade_registration_requires_process_binding_and_freezes() {
+    use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
+    use forge_clients::process::boot::memory::MemoryProcessClient;
+
+    let missing_facade = Registry::new()
+        .register(register_provisioning_with_facade(sample_config()).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("missing facade binding must fail provisioning freeze");
+    assert!(matches!(
+        missing_facade.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == FACADE_BINDING
+    ));
+
+    let missing_proc = Registry::new()
+        .register(register_clients(FacadeConfig::empty()).unwrap())
+        .unwrap()
+        .register(register_provisioning_with_facade(sample_config()).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("disabled process client must fail provisioning freeze");
+    assert!(matches!(
+        missing_proc.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == CLIENT_PROCESS_BINDING
+    ));
+
+    let cfg = FacadeConfig::empty().with_process(CoreMode::memory(MemoryProcessClient::default()));
+    let frozen = Registry::new()
+        .register(register_clients(cfg).unwrap())
+        .unwrap()
+        .register(register_provisioning_with_facade(sample_config()).unwrap())
+        .unwrap()
+        .freeze()
+        .expect("enabled process core satisfies provisioning facade freeze");
+    assert_eq!(frozen.group_count(), 2);
+}

@@ -20,6 +20,10 @@ use crate::emitter::{
 };
 #[cfg(feature = "http")]
 use crate::http::{HttpClientFactory, HttpFactory, HttpTransport};
+#[cfg(feature = "provisioning")]
+use forge_clients::boot::FACADE_BINDING;
+#[cfg(feature = "provisioning")]
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -369,6 +373,50 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
                 config_path: config.config_path,
             },
             #[cfg(feature = "http")]
+            http,
+            limits,
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Effect-free provisioning facade registrar requiring `forge.clients.facade` and
+/// `forge.clients.process` (plus `forge.jenkins.store` when `config.require_store` is true)
+/// at `Registry::freeze()`.
+#[cfg(feature = "provisioning")]
+pub fn register_provisioning_with_facade(
+    config: Config,
+) -> Result<PreparedGroup<Factories>, BootError> {
+    config.validate()?;
+    let limits = config.client.limits();
+    let http = HttpFactory::new(limits).map_err(|e| BootError::Configuration(e.to_string()))?;
+    let requires: &[&str] = if config.require_store {
+        &[STORE_BINDING, FACADE_BINDING, CLIENT_PROCESS_BINDING]
+    } else {
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING]
+    };
+    PreparedGroup::new(
+        GROUP_ID,
+        &[
+            HTTP_BINDING,
+            CLIENT_BINDING,
+            EMITTER_BINDING,
+            PROVISIONING_BINDING,
+        ],
+        requires,
+        Factories {
+            client: ClientRecipe {
+                config: config.client,
+                credentials: config.credentials,
+            },
+            emitter: EmitterFactory {
+                host: config.emitter_host,
+                port: config.emitter_port,
+                timeout: config.emitter_timeout,
+            },
+            provisioning: ProvisioningFsFactory {
+                config_path: config.config_path,
+            },
             http,
             limits,
         },

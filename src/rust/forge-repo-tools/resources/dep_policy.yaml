@@ -4,8 +4,8 @@ allowed_edges:
   - { source: forge-ci-verifier, target: forge-scene, kind: dev }
   - { source: forge-jenkins, target: forge-core, kind: normal }
   - { source: forge-jenkins, target: forge-macros, kind: normal }
-  - { source: forge-jenkins, target: forge-process, kind: normal }
-  - { source: forge-jenkins, target: forge-process, kind: dev }
+  - { source: forge-jenkins, target: forge-clients, kind: normal }
+  - { source: forge-jenkins, target: forge-clients, kind: dev }
   - { source: forge-usage, target: forge-core, kind: normal }
   - { source: forge-portal-release-actor, target: forge-core, kind: normal }
   - { source: forge-portal-release-actor, target: forge-jenkins, kind: normal }

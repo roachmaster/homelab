@@ -10,11 +10,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine;
-use forge_core::io_client::IoClient;
-use forge_process::{
-    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
-    SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
 };
+use forge_core::io_client::IoClient;
 use sha2::{Digest, Sha256};
 
 pub const MAX_PROVISIONING_OUTPUT: usize = 4 * 1024 * 1024;
@@ -91,7 +92,8 @@ pub fn run_env_with<P>(
     extra_env: &[(String, String)],
 ) -> Result<String, String>
 where
-    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let req = run_env_request(argv, timeout_seconds, extra_env);
     let program = argv.first().map(String::as_str).unwrap_or("");
@@ -116,13 +118,24 @@ where
     }
 }
 
+/// Execute `run_env` via the core process facade.
+pub fn run_env_with_facade(
+    facade: &FacadeProvider,
+    argv: &[String],
+    timeout_seconds: u64,
+    extra_env: &[(String, String)],
+) -> Result<String, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    run_env_with(client.raw().as_ref(), argv, timeout_seconds, extra_env)
+}
+
 pub fn run_env(
     argv: &[String],
     timeout_seconds: u64,
     extra_env: &[(String, String)],
 ) -> Result<String, String> {
     run_env_with(
-        &SystemProcessClient::new(forge_process::Config::default()),
+        &SystemProcessClient::new(ProcessConfig::default()),
         argv,
         timeout_seconds,
         extra_env,
@@ -163,7 +176,7 @@ pub fn jenkins_cleared_request(
     }
 }
 
-/// Execute a prepared cleared-environment Jenkins request via any `forge-process`
+/// Execute a prepared cleared-environment Jenkins request via any process
 /// `IoClient`, checking `expected_codes` and combining stdout + stderr.
 pub fn run_cleared_with<P>(
     client: &P,
@@ -171,7 +184,8 @@ pub fn run_cleared_with<P>(
     expected_codes: &[i32],
 ) -> Result<String, String>
 where
-    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let argv_label = request.argv.join(" ");
     let resp = client.execute(request).map_err(|err| err.to_string())?;
@@ -191,6 +205,16 @@ where
         ));
     }
     Ok(String::from_utf8_lossy(&combined).into_owned())
+}
+
+/// Execute a prepared cleared-environment Jenkins request via the core process facade.
+pub fn run_cleared_with_facade(
+    facade: &FacadeProvider,
+    request: ProcessRequest,
+    expected_codes: &[i32],
+) -> Result<String, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    run_cleared_with(client.raw().as_ref(), request, expected_codes)
 }
 
 /// Read a private owned file with the scripts' fstat discipline
