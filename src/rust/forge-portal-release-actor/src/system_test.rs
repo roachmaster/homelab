@@ -1,5 +1,5 @@
 use super::*;
-use forge_process::boot::memory::MemoryProcessClient;
+use forge_clients::process::boot::memory::MemoryProcessClient;
 
 #[test]
 fn run_command_with_pins_root_cwd_cleared_env_and_timeout() {

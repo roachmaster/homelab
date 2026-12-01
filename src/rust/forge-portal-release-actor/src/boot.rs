@@ -5,7 +5,9 @@
 //! `Factory` impls, declares `requires: [forge.jenkins.client]`, and exports
 //! `boot::memory::FakeSystem` and `MemoryProbe`.
 
-use crate::system::{SubprocessSystem, SystemPort};
+use crate::system::{FacadeSubprocessSystem, SubprocessSystem, SystemPort};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -41,6 +43,23 @@ pub enum SystemResponse {
     Unit,
 }
 
+fn execute_system_request(
+    sys: &dyn SystemPort,
+    request: SystemRequest,
+) -> Result<SystemResponse, String> {
+    match request {
+        SystemRequest::Show(key) => sys.show(&key).map(SystemResponse::Property),
+        SystemRequest::Current => sys.current().map(SystemResponse::Current),
+        SystemRequest::Reload => sys.reload().map(|()| SystemResponse::Unit),
+        SystemRequest::Restart => sys.restart().map(|()| SystemResponse::Unit),
+        SystemRequest::RestartPending => sys.restart_pending().map(SystemResponse::Flag),
+        SystemRequest::EnsureEntryBridge => {
+            sys.ensure_entry_bridge().map(|()| SystemResponse::Unit)
+        }
+        SystemRequest::CandidateStop(id) => sys.candidate_stop(&id).map(|()| SystemResponse::Unit),
+    }
+}
+
 /// Production `IoClient` delegating to `SubprocessSystem`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemIoClient;
@@ -51,20 +70,31 @@ impl IoClient for SystemIoClient {
     type Error = String;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        let sys = SubprocessSystem;
-        match request {
-            SystemRequest::Show(key) => sys.show(&key).map(SystemResponse::Property),
-            SystemRequest::Current => sys.current().map(SystemResponse::Current),
-            SystemRequest::Reload => sys.reload().map(|()| SystemResponse::Unit),
-            SystemRequest::Restart => sys.restart().map(|()| SystemResponse::Unit),
-            SystemRequest::RestartPending => sys.restart_pending().map(SystemResponse::Flag),
-            SystemRequest::EnsureEntryBridge => {
-                sys.ensure_entry_bridge().map(|()| SystemResponse::Unit)
-            }
-            SystemRequest::CandidateStop(id) => {
-                sys.candidate_stop(&id).map(|()| SystemResponse::Unit)
-            }
+        execute_system_request(&SubprocessSystem, request)
+    }
+}
+
+/// Facade-backed `SystemRequest` `IoClient` delegating to `FacadeSubprocessSystem`.
+#[derive(Clone, Debug)]
+pub struct FacadeSystemIoClient {
+    system: FacadeSubprocessSystem,
+}
+
+impl FacadeSystemIoClient {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self {
+            system: FacadeSubprocessSystem::new(facade),
         }
+    }
+}
+
+impl IoClient for FacadeSystemIoClient {
+    type Request = SystemRequest;
+    type Response = SystemResponse;
+    type Error = String;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        execute_system_request(&self.system, request)
     }
 }
 
@@ -367,6 +397,54 @@ where
                 release_root: config.release_root,
                 system,
                 probe,
+            },
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone, Debug)]
+pub struct FacadeFactories {
+    pub release_root: PathBuf,
+    pub probe: ProbeFactory,
+    pub actor: ActorRecipe,
+}
+
+impl FacadeFactories {
+    pub fn bind_system(&self, facade: FacadeProvider) -> Result<FacadeSystemIoClient, BootError> {
+        SystemFactory {
+            release_root: self.release_root.clone(),
+        }
+        .create()?;
+        Ok(FacadeSystemIoClient::new(facade))
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// (plus `forge.jenkins.client` when `config.require_jenkins_client` is true) at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config.validate()?;
+    let requires: &[&str] = if config.require_jenkins_client {
+        &[
+            JENKINS_CLIENT_BINDING,
+            FACADE_BINDING,
+            CLIENT_PROCESS_BINDING,
+        ]
+    } else {
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING]
+    };
+    PreparedGroup::new(
+        GROUP_ID,
+        &[SYSTEM_BINDING, PROBE_BINDING, ACTOR_BINDING],
+        requires,
+        FacadeFactories {
+            release_root: config.release_root.clone(),
+            probe: ProbeFactory {
+                timeout_secs: config.probe_timeout_secs,
+            },
+            actor: ActorRecipe {
+                release_root: config.release_root,
             },
         },
     )

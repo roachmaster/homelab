@@ -9,8 +9,8 @@ allowed_edges:
   - { source: forge-usage, target: forge-core, kind: normal }
   - { source: forge-portal-release-actor, target: forge-core, kind: normal }
   - { source: forge-portal-release-actor, target: forge-jenkins, kind: normal }
-  - { source: forge-portal-release-actor, target: forge-process, kind: normal }
-  - { source: forge-portal-release-actor, target: forge-process, kind: dev }
+  - { source: forge-portal-release-actor, target: forge-clients, kind: normal }
+  - { source: forge-portal-release-actor, target: forge-clients, kind: dev }
   - { source: forge-portal-release-actor, target: forge-scene, kind: dev }
   - { source: forge-agent-driver, target: forge-core, kind: normal }
   - { source: forge-agent-driver, target: forge-clients, kind: normal }
