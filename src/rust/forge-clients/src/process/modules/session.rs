@@ -7,6 +7,7 @@
 
 use super::system::{apply_env_policy, convert_status, teardown_timed_out_child};
 use super::types::{EnvPolicy, ExitStatus, ProcessError, TeardownPolicy, UnixCredentials};
+#[cfg(any(test, feature = "test-doubles"))]
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::PathBuf;
