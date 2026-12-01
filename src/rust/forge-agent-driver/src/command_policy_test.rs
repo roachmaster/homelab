@@ -69,7 +69,7 @@ fn execute_runs_pipeline() {
 
 #[test]
 fn execute_with_translates_pipeline_and_credentials_over_memory_client() {
-    let double = forge_process::boot::memory::MemoryProcessClient::new();
+    let double = forge_clients::process::boot::memory::MemoryProcessClient::new();
     double.push_exit(0, b"alpha\nbeta\nbeta\n", b"");
     double.push_exit(0, b"alpha\nbeta\n", b"");
     double.push_timeout(Duration::from_secs(5), true);

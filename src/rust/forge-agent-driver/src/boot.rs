@@ -7,6 +7,8 @@
 
 use crate::benchmark::{self, Case, Forge};
 use crate::command_policy::{self, ExecuteError};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -325,6 +327,75 @@ where
             benchmark: InjectedFactory { value: benchmark },
             command_policy: InjectedFactory {
                 value: command_policy,
+            },
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Facade-backed `CommandPolicyRequest` `IoClient`.
+#[derive(Clone, Debug)]
+pub struct FacadeCommandPolicyClient {
+    facade: FacadeProvider,
+}
+
+impl FacadeCommandPolicyClient {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self { facade }
+    }
+}
+
+impl IoClient for FacadeCommandPolicyClient {
+    type Request = CommandPolicyRequest;
+    type Response = CommandPolicyResponse;
+    type Error = BootError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let pipeline = command_policy::parse_command(&request.command, &request.files)
+            .map_err(|err| BootError::Configuration(err.to_string()))?;
+        let (exit_code, stdout, stderr) = command_policy::execute_with_facade(
+            &self.facade,
+            &pipeline,
+            &request.directory,
+            request.uid,
+            request.gid,
+        )
+        .map_err(|err| match err {
+            ExecuteError::Timeout => BootError::Construction("command timed out".into()),
+            ExecuteError::Io(io) => BootError::Construction(io.to_string()),
+        })?;
+        Ok(CommandPolicyResponse {
+            exit_code,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone, Debug)]
+pub struct FacadeFactories {
+    pub benchmark: BenchmarkFactory,
+}
+
+impl FacadeFactories {
+    pub fn bind_command_policy(&self, facade: FacadeProvider) -> FacadeCommandPolicyClient {
+        FacadeCommandPolicyClient::new(facade)
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config.validate()?;
+    PreparedGroup::new(
+        GROUP_ID,
+        &[BENCHMARK_BINDING, COMMAND_POLICY_BINDING],
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        FacadeFactories {
+            benchmark: BenchmarkFactory {
+                token_path: config.token_path,
+                results_root: config.results_root,
             },
         },
     )

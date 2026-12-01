@@ -578,8 +578,8 @@ dependencies = [
 name = "forge-agent-driver"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
  "forge-scene",
  "nix 0.30.1",
  "serde",

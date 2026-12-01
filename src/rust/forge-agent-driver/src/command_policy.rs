@@ -6,11 +6,12 @@
 //! lexing, exactly as upstream, so the lexer's escape paths are
 //! unreachable in practice.
 
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
 };
+use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -249,7 +250,7 @@ pub fn stage_request(
     }
 }
 
-/// Execute the argv pipeline through any universal `forge-process` `IoClient`.
+/// Execute the argv pipeline through any universal process `IoClient`.
 pub fn execute_with<C>(
     client: &C,
     commands: &[Vec<String>],
@@ -258,7 +259,8 @@ pub fn execute_with<C>(
     gid: u32,
 ) -> Result<(i32, String, String), ExecuteError>
 where
-    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let mut previous: Vec<u8> = Vec::new();
     for argv in commands {
@@ -282,6 +284,20 @@ where
         String::from_utf8_lossy(&previous).into_owned(),
         String::new(),
     ))
+}
+
+/// Execute the argv pipeline through the core process facade.
+pub fn execute_with_facade(
+    facade: &FacadeProvider,
+    commands: &[Vec<String>],
+    directory: &Path,
+    uid: u32,
+    gid: u32,
+) -> Result<(i32, String, String), ExecuteError> {
+    let client = facade
+        .process()
+        .map_err(|err| ExecuteError::Io(std::io::Error::other(err.to_string())))?;
+    execute_with(client.raw().as_ref(), commands, directory, uid, gid)
 }
 
 /// Run the argv pipeline as (uid, gid) in directory, feeding each
