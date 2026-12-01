@@ -8,13 +8,15 @@
 //! registrar for host composition.
 
 use crate::error::WorkerError;
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::{
+    EnvPolicy as UniversalEnvPolicy, ProcessError, ProcessRequest as UniversalProcessRequest,
+    ProcessResponse, StdinPolicy, StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+    PROCESS_BINDING as CLIENT_PROCESS_BINDING,
+};
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_process::{
-    EnvPolicy as UniversalEnvPolicy, ProcessError, ProcessRequest as UniversalProcessRequest,
-    ProcessResponse, StdinPolicy, StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
-};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -86,7 +88,7 @@ pub struct ProcessOutput {
     pub stderr: Vec<u8>,
 }
 
-/// Translate a worker `ProcessRequest` into a universal `forge_process::ProcessRequest`.
+/// Translate a worker `ProcessRequest` into a universal `forge_clients::process::ProcessRequest`.
 pub fn to_universal_request(request: ProcessRequest) -> UniversalProcessRequest {
     let env = match request.env {
         EnvPolicy::Inherit => UniversalEnvPolicy::Inherit,
@@ -115,14 +117,14 @@ pub fn to_universal_request(request: ProcessRequest) -> UniversalProcessRequest 
     }
 }
 
-/// Execute a worker `ProcessRequest` through any universal `forge-process` `IoClient`.
+/// Execute a worker `ProcessRequest` through any universal process `IoClient`.
 pub fn execute_with<C>(client: &C, request: ProcessRequest) -> Result<ProcessOutput, WorkerError>
 where
     C: IoClient<
-        Request = UniversalProcessRequest,
-        Response = ProcessResponse,
-        Error = ProcessError,
-    >,
+            Request = UniversalProcessRequest,
+            Response = ProcessResponse,
+            Error = ProcessError,
+        > + ?Sized,
 {
     if request.argv.first().is_none_or(|arg| arg.trim().is_empty()) {
         return Err(WorkerError::Protocol(
@@ -147,7 +149,41 @@ where
     })
 }
 
-/// Concrete `IoClient` that executes bounded subprocesses through `forge-process`.
+/// Facade-backed worker subprocess `IoClient` delegating to a `FacadeProvider`.
+#[derive(Debug, Clone)]
+pub struct FacadeProcessExec(FacadeProvider);
+
+impl FacadeProcessExec {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self(facade)
+    }
+}
+
+impl IoClient for FacadeProcessExec {
+    type Request = ProcessRequest;
+    type Response = ProcessOutput;
+    type Error = WorkerError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let client = self
+            .0
+            .process()
+            .map_err(|err| WorkerError::Protocol(err.to_string()))?;
+        execute_with(client.raw().as_ref(), request)
+    }
+}
+
+/// Recipe for binding a [`FacadeProcessExec`] from a resolved [`FacadeProvider`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FacadeProcessExecRecipe;
+
+impl FacadeProcessExecRecipe {
+    pub fn bind(&self, facade: FacadeProvider) -> FacadeProcessExec {
+        FacadeProcessExec::new(facade)
+    }
+}
+
+/// Concrete `IoClient` that executes bounded subprocesses through `forge-clients`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemProcessExec;
 
@@ -182,6 +218,19 @@ pub fn register_process_exec() -> Result<PreparedGroup<ProcessExecFactory>, Work
         ProcessExecFactory,
     )
     .expect("fixed process-exec group identifiers are valid"))
+}
+
+/// Stage the worker's facade-bound process-exec recipe requiring `forge.clients.facade`
+/// and `forge.clients.process` at `Registry::freeze()`.
+pub fn register_process_exec_with_facade(
+) -> Result<PreparedGroup<FacadeProcessExecRecipe>, WorkerError> {
+    Ok(PreparedGroup::new(
+        PROCESS_EXEC_GROUP,
+        &[PROCESS_EXEC_BINDING],
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        FacadeProcessExecRecipe,
+    )
+    .expect("fixed process-exec facade group identifiers are valid"))
 }
 
 #[cfg(test)]
