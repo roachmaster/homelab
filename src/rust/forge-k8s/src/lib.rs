@@ -1,0 +1,37 @@
+//! Forge Kubernetes (`k3s`) and `Helm` capability crate.
+//!
+//! All operations execute over narrow typed `IoClient` ports backed by bounded
+//! CLI process execution (explicit `argv`, explicit timeouts, zero shells),
+//! synchronous `Task` units with `DescribeCommand` metadata, effect-free
+//! `PreparedGroup` bootstrap registration, and header-routed `Bridge` admission.
+
+pub mod assembly;
+pub mod bridge;
+pub mod config;
+pub mod describe;
+pub mod error;
+pub mod helm;
+pub mod k3s;
+pub mod port;
+pub mod validation;
+pub mod verify;
+
+pub use assembly::{
+    register, HelmClientFactory, HelmClientRecipe, K3sClientFactory, K3sClientRecipe, K8sFactories,
+    GROUP_ID, HELM_CLIENT_BINDING, K3S_CLIENT_BINDING,
+};
+pub use bridge::{
+    build_bridge, BridgeBuildError, K8sAdmissionPolicy, K8sBridge, K8sBridgeContext,
+    K8sBridgeState, K8sCallerContext, K8sKind, K8sPayload, K8sResponse, CONTRACT_VERSION,
+    EPHEMERAL_SMOKE_PREFIX,
+};
+pub use config::{HelmConfig, K3sConfig, K8sConfig};
+pub use describe::K8sCommandCatalog;
+pub use error::K8sError;
+pub use port::{
+    CliHelmClient, CliK3sClient, HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse,
+    K3sRequest, K3sResponse, KubectlOutput, Sleeper, StdSleeper, TcpHttpProbeClient,
+};
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub use port::{MemoryHttpProbeClient, NoopSleeper};

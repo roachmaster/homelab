@@ -7,6 +7,9 @@ allowed_edges:
   - { source: forge-ci-service, target: forge-clients, kind: dev }
   - { source: forge-ci-service, target: forge-jenkins, kind: normal }
   - { source: forge-ci-service, target: forge-scene, kind: dev }
+  - { source: forge-k8s, target: forge-core, kind: normal }
+  - { source: forge-k8s, target: forge-clients, kind: normal }
+  - { source: forge-k8s, target: forge-clients, kind: dev }
   - { source: forge-jenkins, target: forge-core, kind: normal }
   - { source: forge-jenkins, target: forge-macros, kind: normal }
   - { source: forge-jenkins, target: forge-clients, kind: normal }
@@ -148,6 +151,7 @@ allowed_edges:
 workspace_members:
   - forge-ci-verifier
   - forge-ci-service
+  - forge-k8s
   - forge-jenkins
   - forge-usage
   - forge-agent-driver
@@ -192,6 +196,9 @@ external_allowed:
   - kind: normal
     package: forge-ci-service
     crates: [serde, serde_json, sha2, uuid, ctrlc]
+  - kind: normal
+    package: forge-k8s
+    crates: [serde, serde_json, serde_yaml_ng, sha2]
   - kind: normal
     package: forge-jenkins
     crates: [serde, serde_json, sha2, url, base64, ureq, nix, serde_yaml_ng]

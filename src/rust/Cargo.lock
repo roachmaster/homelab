@@ -787,6 +787,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-k8s"
+version = "0.1.0"
+dependencies = [
+ "forge-clients",
+ "forge-core",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "forge-local"
 version = "0.1.0"
 dependencies = [
