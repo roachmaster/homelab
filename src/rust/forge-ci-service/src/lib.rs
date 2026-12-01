@@ -5,6 +5,7 @@
 pub mod config;
 pub mod ledger;
 pub mod manifest;
+pub mod supervisor;
 
 pub use config::{ConfigError, ServiceConfig};
 pub use ledger::{
@@ -15,3 +16,4 @@ pub use manifest::{
     build_manifest_contract, canonical_json_bytes, sha256_hex, validate_manifest_hash,
     ManifestContract, ManifestError,
 };
+pub use supervisor::{now_ms, EngineStats, SupervisorEngine};
