@@ -10,6 +10,8 @@ pub use modules::config::FsCoreMode;
 pub use modules::config::NodeCoreMode;
 #[cfg(feature = "process")]
 pub use modules::config::ProcessCoreMode;
+#[cfg(feature = "process-streaming")]
+pub use modules::config::ProcessSessionCoreMode;
 pub use modules::config::{CoreMode, FacadeConfig, FacadeError, SpyInner};
 pub use modules::provider::{
     register, Clients, FacadeFactory, FacadeProvider, FACADE_BINDING, GROUP_ID,

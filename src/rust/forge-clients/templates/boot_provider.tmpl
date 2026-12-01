@@ -19,7 +19,7 @@ use crate::{{feature.rust_ident()}}::{ {{pascal.rust_ident()}}Client, {{ops.rust
 pub struct Clients {
 {{#clients}}
     #[cfg(feature = {{{feature.rust_str()}}})]
-    pub(super) {{feature.rust_ident()}}: Option<Arc<dyn {{ops.rust_ident()}}>>,
+    pub(super) {{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}: Option<Arc<dyn {{ops.rust_ident()}}>>,
 {{/clients}}
 }
 
@@ -28,7 +28,7 @@ impl fmt::Debug for Clients {
         let mut s = f.debug_struct("Clients");
 {{#clients}}
         #[cfg(feature = {{{feature.rust_str()}}})]
-        s.field({{{feature.rust_str()}}}, &self.{{feature.rust_ident()}}.is_some());
+        s.field({{{feature.rust_str()}}}, &self.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}.is_some());
 {{/clients}}
         s.finish()
     }
@@ -36,10 +36,10 @@ impl fmt::Debug for Clients {
 
 impl Clients {
 {{#clients}}
-    /// Borrow the enabled `{{feature.rust_ident()}}` facade, or return [`FacadeError::DisabledClient`].
+    /// Borrow the enabled `{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}` facade, or return [`FacadeError::DisabledClient`].
     #[cfg(feature = {{{feature.rust_str()}}})]
-    pub fn {{feature.rust_ident()}}(&self) -> Result<&dyn {{ops.rust_ident()}}, FacadeError> {
-        self.{{feature.rust_ident()}}.as_deref().ok_or(FacadeError::DisabledClient {
+    pub fn {{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}(&self) -> Result<&dyn {{ops.rust_ident()}}, FacadeError> {
+        self.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}.as_deref().ok_or(FacadeError::DisabledClient {
             client: {{{feature.rust_str()}}},
             binding: {{binding.rust_ident()}},
         })
@@ -67,17 +67,17 @@ impl Factory<FacadeProvider> for FacadeFactory {
 {{#clients}}
 {{#is_service}}
         #[cfg(feature = {{{feature.rust_str()}}})]
-        if let Some(mode) = &self.config.{{feature.rust_ident()}} {
+        if let Some(mode) = &self.config.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} {
             let io = {{io_builder.rust_ident()}}(mode){{#io_fallible}}?{{/io_fallible}};
-            clients.{{feature.rust_ident()}} = Some(Arc::new({{service_type.rust_ident()}}::new(io)));
+            clients.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} = Some(Arc::new({{service_type.rust_ident()}}::new(io)));
         }
 
 {{/is_service}}
 {{#is_wrapper}}
         #[cfg(feature = {{{feature.rust_str()}}})]
-        if let Some(cfg) = &self.config.{{feature.rust_ident()}} {
+        if let Some(cfg) = &self.config.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} {
             let io = build_process_io(&cfg.core);
-            clients.{{feature.rust_ident()}} = Some(Arc::new({{pascal.rust_ident()}}Client::new(
+            clients.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} = Some(Arc::new({{pascal.rust_ident()}}Client::new(
                 SharedProcessIo::new(io),
                 cfg.policy.clone(),
             )));
@@ -92,8 +92,8 @@ impl Factory<FacadeProvider> for FacadeFactory {
 impl FacadeProvider {
 {{#clients}}
     #[cfg(feature = {{{feature.rust_str()}}})]
-    pub fn {{feature.rust_ident()}}(&self) -> Result<&dyn {{ops.rust_ident()}}, FacadeError> {
-        self.clients().{{feature.rust_ident()}}()
+    pub fn {{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}(&self) -> Result<&dyn {{ops.rust_ident()}}, FacadeError> {
+        self.clients().{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}()
     }
 
 {{/clients}}
@@ -115,7 +115,7 @@ pub fn register(config: FacadeConfig) -> Result<PreparedGroup<FacadeFactory>, Fa
     let mut provides = vec![FACADE_BINDING];
 {{#clients}}
     #[cfg(feature = {{{feature.rust_str()}}})]
-    if config.{{feature.rust_ident()}}.is_some() {
+    if config.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}.is_some() {
         provides.push({{binding.rust_ident()}});
     }
 {{/clients}}

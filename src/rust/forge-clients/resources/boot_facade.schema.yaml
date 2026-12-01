@@ -11,6 +11,12 @@ fields:
           feature:
             schema: text
             required: true
+          module:
+            schema: text
+            required: false
+          ident:
+            schema: text
+            required: false
           pascal:
             schema: text
             required: true

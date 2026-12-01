@@ -6,6 +6,7 @@
 use super::config::CoreMode as _;
 #[cfg(any(
     feature = "process",
+    feature = "process-streaming",
     feature = "disk",
     feature = "fs",
     feature = "node"
@@ -30,6 +31,11 @@ use crate::node::{spy_node, NodeClientFactory, NodeOps, NodeService, NODE_BINDIN
 use crate::process::{
     spy_process, DynProcessIo, ProcessCall, ProcessOps, ProcessService, SystemProcessClient,
     PROCESS_BINDING,
+};
+#[cfg(feature = "process-streaming")]
+use crate::process::{
+    ProcessSessionOps, ProcessSessionService, SpyProcessSession, SystemProcessSession,
+    PROCESS_STREAMING_BINDING,
 };
 #[cfg(feature = "git")]
 use std::path::Path;
@@ -139,6 +145,32 @@ fn build_process_io(mode: &super::config::ProcessCoreMode) -> Arc<DynProcessIo> 
             )),
             #[cfg(any(test, feature = "test-doubles"))]
             SpyInner::Memory(mem) => Arc::new(spy_process(mem.clone(), recorder.clone())),
+            #[cfg(not(any(test, feature = "test-doubles")))]
+            SpyInner::_MemoryDisabled(never, _) => match *never {},
+        },
+        #[cfg(not(any(test, feature = "test-doubles")))]
+        CoreMode::_MemoryDisabled(never, _) => match *never {},
+    }
+}
+
+#[cfg(feature = "process-streaming")]
+fn build_process_session_ops(
+    mode: &super::config::ProcessSessionCoreMode,
+) -> Arc<dyn ProcessSessionOps> {
+    match mode {
+        CoreMode::Production(cfg) => Arc::new(SystemProcessSession::new(cfg.clone())),
+        #[cfg(any(test, feature = "test-doubles"))]
+        CoreMode::Memory(mem) => Arc::new(mem.clone()),
+        CoreMode::Spy { inner, recorder } => match inner {
+            SpyInner::Production(cfg) => Arc::new(SpyProcessSession::new(
+                Arc::new(SystemProcessSession::new(cfg.clone())),
+                recorder.clone(),
+            )),
+            #[cfg(any(test, feature = "test-doubles"))]
+            SpyInner::Memory(mem) => Arc::new(SpyProcessSession::new(
+                Arc::new(mem.clone()),
+                recorder.clone(),
+            )),
             #[cfg(not(any(test, feature = "test-doubles")))]
             SpyInner::_MemoryDisabled(never, _) => match *never {},
         },

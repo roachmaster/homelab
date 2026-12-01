@@ -6,10 +6,14 @@ use std::fmt;
 
 #[cfg(all(feature = "process", any(test, feature = "test-doubles")))]
 use crate::process::boot::memory::MemoryProcessClient;
+#[cfg(all(feature = "process-streaming", any(test, feature = "test-doubles")))]
+use crate::process::MemoryProcessSession;
 #[cfg(feature = "git")]
 use crate::process::TeardownPolicy;
 #[cfg(feature = "process")]
 use crate::process::{self, ProcessSpyRecorder};
+#[cfg(feature = "process-streaming")]
+use crate::process::{ProcessSessionConfig, SessionSpyRecorder};
 
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 use crate::disk::MemoryDiskClient;
@@ -28,6 +32,11 @@ use crate::node::{NodeConfig, NodeSpyRecorder};
 
 #[cfg(all(feature = "process", not(any(test, feature = "test-doubles"))))]
 type ProcessMemoryPlaceholder = std::convert::Infallible;
+#[cfg(all(
+    feature = "process-streaming",
+    not(any(test, feature = "test-doubles"))
+))]
+type ProcessSessionMemoryPlaceholder = std::convert::Infallible;
 #[cfg(all(feature = "disk", not(any(test, feature = "test-doubles"))))]
 type DiskMemoryPlaceholder = std::convert::Infallible;
 #[cfg(all(feature = "fs", not(any(test, feature = "test-doubles"))))]
@@ -95,6 +104,19 @@ pub type ProcessCoreMode = CoreMode<process::Config, MemoryProcessClient, Proces
 #[cfg(all(feature = "process", not(any(test, feature = "test-doubles"))))]
 pub type ProcessCoreMode = CoreMode<process::Config, ProcessMemoryPlaceholder, ProcessSpyRecorder>;
 
+/// Core selection for the `process-streaming` session client.
+#[cfg(all(feature = "process-streaming", any(test, feature = "test-doubles")))]
+pub type ProcessSessionCoreMode =
+    CoreMode<ProcessSessionConfig, MemoryProcessSession, SessionSpyRecorder>;
+
+/// Core selection for the `process-streaming` session client.
+#[cfg(all(
+    feature = "process-streaming",
+    not(any(test, feature = "test-doubles"))
+))]
+pub type ProcessSessionCoreMode =
+    CoreMode<ProcessSessionConfig, ProcessSessionMemoryPlaceholder, SessionSpyRecorder>;
+
 /// Core selection for the `disk` client.
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 pub type DiskCoreMode = CoreMode<DiskConfig, MemoryDiskClient, DiskSpyRecorder>;
@@ -150,6 +172,29 @@ fn validate_process_mode(client_name: &str, mode: &ProcessCoreMode) -> Result<()
     extract_process_config(mode)
         .validate()
         .map_err(|err| FacadeError::Configuration(format!("{client_name} config invalid: {err}")))
+}
+
+#[cfg(feature = "process-streaming")]
+fn validate_process_session_mode(mode: &ProcessSessionCoreMode) -> Result<(), FacadeError> {
+    match mode {
+        CoreMode::Production(_)
+        | CoreMode::Spy {
+            inner: SpyInner::Production(_),
+            ..
+        } => Ok(()),
+        #[cfg(any(test, feature = "test-doubles"))]
+        CoreMode::Memory(_)
+        | CoreMode::Spy {
+            inner: SpyInner::Memory(_),
+            ..
+        } => Ok(()),
+        #[cfg(not(any(test, feature = "test-doubles")))]
+        CoreMode::_MemoryDisabled(never, _)
+        | CoreMode::Spy {
+            inner: SpyInner::_MemoryDisabled(never, _),
+            ..
+        } => match *never {},
+    }
 }
 
 #[cfg(feature = "git")]

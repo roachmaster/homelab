@@ -1,9 +1,9 @@
 {{#clients}}
 #[cfg(feature = {{{feature.rust_str()}}})]
 {{#has_lib_exports}}
-pub use {{feature.rust_ident()}}::{ {{#lib_exports}}{{.rust_ident()}}, {{/lib_exports}} };
+pub use {{#module}}{{module.rust_ident()}}{{/module}}{{^module}}{{feature.rust_ident()}}{{/module}}::{ {{#lib_exports}}{{.rust_ident()}}, {{/lib_exports}} };
 {{/has_lib_exports}}
 {{^has_lib_exports}}
-pub use {{feature.rust_ident()}}::{ {{pascal.rust_ident()}}Client, {{pascal.rust_ident()}}Ops, {{pascal.rust_ident()}}Policy };
+pub use {{#module}}{{module.rust_ident()}}{{/module}}{{^module}}{{feature.rust_ident()}}{{/module}}::{ {{pascal.rust_ident()}}Client, {{pascal.rust_ident()}}Ops, {{pascal.rust_ident()}}Policy };
 {{/has_lib_exports}}
 {{/clients}}

@@ -13,6 +13,22 @@ clients:
     validate_expr: 'validate_process_mode("process", cfg)?;'
     has_lib_exports: true
     lib_exports: [ProcessCall, ProcessOps, ProcessService]
+  - feature: process-streaming
+    module: process
+    ident: process_session
+    pascal: ProcessSession
+    binding: PROCESS_STREAMING_BINDING
+    ops: ProcessSessionOps
+    config_type: ProcessSessionCoreMode
+    is_service: true
+    is_wrapper: false
+    is_tool: false
+    service_type: ProcessSessionService
+    io_builder: build_process_session_ops
+    io_fallible: false
+    validate_expr: 'validate_process_session_mode(cfg)?;'
+    has_lib_exports: true
+    lib_exports: [ProcessHandle, ProcessSessionOps, ProcessSessionService, StreamEvent, StreamKind, StreamSpawnRequest]
   - feature: git
     pascal: Git
     binding: GIT_BINDING

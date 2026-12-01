@@ -24,3 +24,9 @@ Feature: Boot-selected client facades isolate callers from underlying cores
     When the downstream service reads and writes a configuration file through the facade filesystem client
     Then the downstream service sees the updated file contents in memory
     And the filesystem spy recorder preserves the recorded read and write entries
+
+  Scenario: A service streams process output over a spy-wrapped memory session double
+    Given composition can attach a spy core around a memory streaming process double
+    When the downstream service spawns a streaming step and exchanges standard streams
+    Then the downstream service receives the streamed stdout chunk and exit status
+    And the session spy recorder captures the streaming spawn call

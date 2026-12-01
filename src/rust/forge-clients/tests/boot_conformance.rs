@@ -2,7 +2,7 @@
 
 use forge_clients::boot::{
     register, CoreMode, FacadeConfig, FacadeError, GitConfig, DISK_BINDING, FACADE_BINDING,
-    FS_BINDING, GIT_BINDING, GROUP_ID, NODE_BINDING, PROCESS_BINDING,
+    FS_BINDING, GIT_BINDING, GROUP_ID, NODE_BINDING, PROCESS_BINDING, PROCESS_STREAMING_BINDING,
 };
 use forge_clients::disk::{
     DiskConfig, DiskError, DiskOperation, DiskRequest, DiskResponse, DiskSpyRecorder,
@@ -15,8 +15,9 @@ use forge_clients::node::{
 };
 use forge_clients::process::boot::memory::MemoryProcessClient;
 use forge_clients::process::{
-    Config as ProcessConfig, EnvPolicy, ExitStatus, ProcessError, ProcessResponse,
-    ProcessSpyRecorder, StdinPolicy, TimeoutPolicy,
+    Config as ProcessConfig, EnvPolicy, ExitStatus, MemoryProcessSession, ProcessError,
+    ProcessResponse, ProcessSpyRecorder, SessionSpyRecorder, StdinPolicy, StreamEvent, StreamKind,
+    StreamSpawnRequest, TimeoutPolicy,
 };
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{Factory, InstanceProvider};
@@ -390,4 +391,88 @@ fn conformance_fs_facade_enforces_binding_and_executes_through_spy_memory() {
     assert_eq!(entries.len(), 2);
     assert!(matches!(entries[0].request, FsRequest::ReadBytes(_)));
     assert!(matches!(entries[1].request, FsRequest::WriteBytes { .. }));
+}
+
+#[test]
+fn conformance_process_streaming_facade_enforces_binding_and_runs_over_spy_memory() {
+    let consumer = || {
+        PreparedGroup::new(
+            "forge.clients.test_streaming_consumer",
+            &["forge.clients.test_streaming_consumer.svc"],
+            &[FACADE_BINDING, PROCESS_STREAMING_BINDING],
+            (),
+        )
+        .unwrap()
+    };
+
+    let missing = Registry::new()
+        .register(register(FacadeConfig::empty()).unwrap())
+        .unwrap()
+        .register(consumer())
+        .unwrap()
+        .freeze()
+        .expect_err("omitted process-streaming client must fail freeze");
+    assert_eq!(
+        missing.reason(),
+        &ValidationError::MissingRequirement {
+            group: "forge.clients.test_streaming_consumer".into(),
+            binding: PROCESS_STREAMING_BINDING.into(),
+        }
+    );
+
+    let mem = MemoryProcessSession::new();
+    mem.push_session(
+        vec![
+            (
+                StreamKind::Stdout,
+                StreamEvent::Chunk(b"chunk-1\n".to_vec()),
+            ),
+            (StreamKind::Stdout, StreamEvent::Eof),
+        ],
+        ExitStatus::Exited(0),
+    );
+    let rec = SessionSpyRecorder::new();
+    let cfg = FacadeConfig::empty().with_process_session(CoreMode::spy_memory(mem, rec.clone()));
+    let frozen = Registry::new()
+        .register(register(cfg).unwrap())
+        .unwrap()
+        .register(consumer())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let (((), f), ()) = frozen.into_factories();
+    let facade = f.create().unwrap();
+
+    let mut handle = facade
+        .process_session()
+        .unwrap()
+        .spawn(StreamSpawnRequest {
+            argv: vec!["worker-step".into()],
+            cwd: None,
+            env: EnvPolicy::Inherit,
+            piped_stdin: true,
+            credentials: None,
+        })
+        .unwrap();
+    handle.write_stdin(b"ping\n").unwrap();
+    handle.close_stdin();
+    assert_eq!(
+        handle.recv_timeout(Duration::from_millis(10)),
+        Some((
+            StreamKind::Stdout,
+            StreamEvent::Chunk(b"chunk-1\n".to_vec())
+        ))
+    );
+    assert_eq!(
+        handle.recv_timeout(Duration::from_millis(10)),
+        Some((StreamKind::Stdout, StreamEvent::Eof))
+    );
+    assert_eq!(
+        handle.wait_timeout(Duration::from_millis(10)).unwrap(),
+        ExitStatus::Exited(0)
+    );
+    let entries = rec.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].request.argv, vec!["worker-step"]);
+    assert!(entries[0].outcome.is_ok());
 }

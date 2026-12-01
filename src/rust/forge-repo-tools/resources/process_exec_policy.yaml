@@ -10,6 +10,9 @@ site_tables:
       - path: forge-clients/src/process/modules/system.rs
         max_count: 1
         reason: universal bounded process-exec IoClient adapter
+      - path: forge-clients/src/process/modules/session.rs
+        max_count: 1
+        reason: universal streaming process-session IoClient adapter
 
   - visibility: pub
     name: STREAMING_EXCEPTIONS

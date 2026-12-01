@@ -70,7 +70,7 @@ impl Default for {{config_type.rust_ident()}} {
 pub struct FacadeConfig {
 {{#clients}}
     #[cfg(feature = {{{feature.rust_str()}}})]
-    pub {{feature.rust_ident()}}: Option<{{config_type.rust_ident()}}>,
+    pub {{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}: Option<{{config_type.rust_ident()}}>,
 {{/clients}}
 }
 
@@ -81,8 +81,8 @@ impl FacadeConfig {
 
 {{#clients}}
     #[cfg(feature = {{{feature.rust_str()}}})]
-    pub fn with_{{feature.rust_ident()}}(mut self, config: {{config_type.rust_ident()}}) -> Self {
-        self.{{feature.rust_ident()}} = Some(config);
+    pub fn with_{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}(mut self, config: {{config_type.rust_ident()}}) -> Self {
+        self.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} = Some(config);
         self
     }
 
@@ -91,7 +91,7 @@ impl FacadeConfig {
     pub fn validate(&self) -> Result<(), FacadeError> {
 {{#clients}}
         #[cfg(feature = {{{feature.rust_str()}}})]
-        if let Some(cfg) = &self.{{feature.rust_ident()}} {
+        if let Some(cfg) = &self.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} {
 {{#validate_expr}}
             {{{validate_expr}}}
 {{/validate_expr}}

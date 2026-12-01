@@ -33,6 +33,6 @@ forge-usage = { path = "../forge-usage", features = ["test-doubles"] }
 forge-mcp = { path = "../forge-mcp", features = ["test-doubles"] }
 forge-mcp-host = { path = "../forge-mcp-host", features = ["test-doubles"] }
 forge-repo-tools = { path = "../forge-repo-tools", features = ["test-doubles"] }
-forge-clients = { path = "../forge-clients", features = ["process", "git", "disk", "fs", "node", "test-doubles"] }
+forge-clients = { path = "../forge-clients", features = ["process", "process-streaming", "git", "disk", "fs", "node", "test-doubles"] }
 tokio = { version = "1", features = ["rt"] }
 uuid = { version = "1", features = ["v4", "v5"] }

@@ -10,6 +10,7 @@ description = "Unified IoClient facade crate for Forge providing feature-gated p
 default = []
 unix-signals = ["dep:nix"]
 process = ["unix-signals"]
+process-streaming = ["process"]
 git = ["process"]
 cargo = ["process"]
 make = ["process"]
@@ -48,7 +49,7 @@ nix = { version = "0.31", features = ["process", "signal"], optional = true }
 [[test]]
 name = "boot_conformance"
 path = "tests/boot_conformance.rs"
-required-features = ["process", "git", "disk", "fs", "node", "test-doubles"]
+required-features = ["process", "process-streaming", "git", "disk", "fs", "node", "test-doubles"]
 
 [[test]]
 name = "tool_families_conformance"

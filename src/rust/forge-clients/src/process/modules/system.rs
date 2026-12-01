@@ -78,7 +78,7 @@ fn read_bounded<R: Read>(mut reader: R, cap: Option<usize>) -> (Vec<u8>, bool) {
     (collected, truncated)
 }
 
-fn convert_status(status: std::process::ExitStatus) -> ExitStatus {
+pub(super) fn convert_status(status: std::process::ExitStatus) -> ExitStatus {
     if let Some(code) = status.code() {
         return ExitStatus::Exited(code);
     }
@@ -92,7 +92,29 @@ fn convert_status(status: std::process::ExitStatus) -> ExitStatus {
     ExitStatus::Exited(-1)
 }
 
-fn wait_reap_child(child: &mut Child, max_wait: Duration) -> bool {
+pub(super) fn apply_env_policy(cmd: &mut Command, env: &EnvPolicy) {
+    match env {
+        EnvPolicy::Inherit => {}
+        EnvPolicy::InheritWith(map) => {
+            for (key, value) in map {
+                cmd.env(key, value);
+            }
+        }
+        EnvPolicy::Cleared { retain, set } => {
+            cmd.env_clear();
+            for (key, value) in std::env::vars() {
+                if retain.iter().any(|allowed| allowed == &key) {
+                    cmd.env(key, value);
+                }
+            }
+            for (key, value) in set {
+                cmd.env(key, value);
+            }
+        }
+    }
+}
+
+pub(super) fn wait_reap_child(child: &mut Child, max_wait: Duration) -> bool {
     let deadline = Instant::now() + max_wait;
     loop {
         match child.try_wait() {
@@ -108,7 +130,7 @@ fn wait_reap_child(child: &mut Child, max_wait: Duration) -> bool {
     }
 }
 
-fn teardown_timed_out_child(child: &mut Child, teardown: TeardownPolicy) -> bool {
+pub(super) fn teardown_timed_out_child(child: &mut Child, teardown: TeardownPolicy) -> bool {
     match teardown {
         TeardownPolicy::KillChild => {
             if matches!(child.try_wait(), Ok(Some(_))) {
@@ -187,25 +209,7 @@ impl IoClient for SystemProcessClient {
             cmd.current_dir(cwd);
         }
 
-        match &request.env {
-            EnvPolicy::Inherit => {}
-            EnvPolicy::InheritWith(map) => {
-                for (key, value) in map {
-                    cmd.env(key, value);
-                }
-            }
-            EnvPolicy::Cleared { retain, set } => {
-                cmd.env_clear();
-                for (key, value) in std::env::vars() {
-                    if retain.iter().any(|allowed| allowed == &key) {
-                        cmd.env(key, value);
-                    }
-                }
-                for (key, value) in set {
-                    cmd.env(key, value);
-                }
-            }
-        }
+        apply_env_policy(&mut cmd, &request.env);
 
         match &request.stdin {
             StdinPolicy::Null => {

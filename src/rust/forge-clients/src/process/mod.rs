@@ -38,12 +38,33 @@ pub mod types {
     };
 }
 
+#[cfg(feature = "process-streaming")]
+pub mod session {
+    //! Streaming child-session core for `forge-clients::process`.
+    pub use super::modules::session::{
+        ProcessHandle, ProcessSessionConfig, ProcessSessionOps, ProcessSessionService,
+        SessionSpyEntry, SessionSpyRecorder, SpyProcessSession, StreamEvent, StreamKind,
+        StreamSpawnRequest, SystemProcessSession, PROCESS_STREAMING_BINDING,
+    };
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub use super::modules::session::MemoryProcessSession;
+}
+
 pub use boot::{
     register, register_with, BootError, BoundedProcessFactory, Config, Factories, BOUNDED_BINDING,
     GROUP_ID,
 };
 pub use modules::ops::{DynProcessIo, ProcessCall, ProcessOps, ProcessService, SharedProcessIo};
 pub use modules::spy::{spy_process, ProcessSpyEntry, ProcessSpyIoClient, ProcessSpyRecorder};
+#[cfg(all(feature = "process-streaming", any(test, feature = "test-doubles")))]
+pub use session::MemoryProcessSession;
+#[cfg(feature = "process-streaming")]
+pub use session::{
+    ProcessHandle, ProcessSessionConfig, ProcessSessionOps, ProcessSessionService, SessionSpyEntry,
+    SessionSpyRecorder, SpyProcessSession, StreamEvent, StreamKind, StreamSpawnRequest,
+    SystemProcessSession, PROCESS_STREAMING_BINDING,
+};
 pub use system::SystemProcessClient;
 pub use types::{
     EnvPolicy, ExitStatus, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
