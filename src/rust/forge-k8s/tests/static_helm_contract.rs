@@ -15,10 +15,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
-        .join("..")
+        .join("..");
+    std::fs::canonicalize(&raw).expect("canonicalize repo root")
 }
 
 #[test]
@@ -210,6 +211,33 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
     assert!(
         matches!(err, K8sError::ContractViolation(v) if v.iter().any(|s| s.contains("ConfigMap")))
     );
+}
+
+#[test]
+fn canonical_chart_root_passes_validation_and_parent_dir_fails_closed() {
+    let chart_root = repo_root().join("deploy/k8s/charts");
+    let resolved = forge_k8s::validation::validate_chart_path(
+        &chart_root,
+        std::path::Path::new("forge-hello"),
+    )
+    .expect("canonicalized chart_root must pass validate_chart_path");
+    assert!(
+        resolved.join("Chart.yaml").is_file(),
+        "resolved chart path {} must contain Chart.yaml",
+        resolved.display()
+    );
+
+    let uncanonicalized_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("deploy/k8s/charts");
+    let err = forge_k8s::validation::validate_chart_path(
+        &uncanonicalized_root,
+        std::path::Path::new("forge-hello"),
+    )
+    .unwrap_err();
+    assert!(matches!(err, K8sError::Validation(msg) if msg.contains("`..`")));
 }
 
 #[test]

@@ -25,10 +25,11 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let raw_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
         .join("..");
+    let repo = std::fs::canonicalize(&raw_repo).expect("canonicalize repo root");
     let mut cfg = K8sConfig::default();
     cfg.helm.chart_root = repo.join("deploy/k8s/charts");
 

@@ -43,10 +43,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
-        .join("..")
+        .join("..");
+    std::fs::canonicalize(&raw).expect("canonicalize repo root")
 }
 
 #[test]
