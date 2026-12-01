@@ -6,13 +6,12 @@
 //! 2. `forge_repo_tools::check_process_exec` rejects a vacuous 0-file scan over
 //!    an empty `MemoryRepoFs` directory.
 
+use forge_clients::git::{GitClient, GitPolicy};
+use forge_clients::process::boot::memory::MemoryProcessClient;
+use forge_clients::process::boot::{register_with, Config as ProcessConfig};
+use forge_clients::process::{EnvPolicy, StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy};
 use forge_core::bootstrap::Registry;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
-use forge_process::boot::memory::MemoryProcessClient;
-use forge_process::boot::{register_with, Config as ProcessConfig};
-use forge_process::{
-    EnvPolicy, GitClient, GitPolicy, StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy,
-};
 use forge_repo_tools::boot::memory::MemoryRepoFs;
 use forge_repo_tools::{check_process_exec, ProcessExecReport};
 use forge_scene::bdd::{ensure, verify, Steps};

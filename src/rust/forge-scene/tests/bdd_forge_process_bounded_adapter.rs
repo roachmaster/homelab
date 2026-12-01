@@ -1,11 +1,11 @@
 //! Layer 3 BDD scenario proving a ported bounded adapter (`forge_repo_tools::qa_driver`)
 //! end to end over `forge_process::boot::register_with` and `MemoryProcessClient`.
 
+use forge_clients::process::boot::memory::MemoryProcessClient;
+use forge_clients::process::boot::{register_with, Config as ProcessConfig};
+use forge_clients::process::{StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy};
 use forge_core::bootstrap::Registry;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
-use forge_process::boot::memory::MemoryProcessClient;
-use forge_process::boot::{register_with, Config as ProcessConfig};
-use forge_process::{StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy};
 use forge_repo_tools::ports::{QaDriverOutcome, QaDriverRequest};
 use forge_repo_tools::qa_driver::{execute_with, GRACE_SECS, KILL_WAIT_SECS};
 use forge_scene::bdd::{ensure, verify, Steps};

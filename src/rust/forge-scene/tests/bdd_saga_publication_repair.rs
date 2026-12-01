@@ -3,9 +3,9 @@
 //! `ProcessCommandExecutor<MemoryProcessClient>`, `WorkflowStore`, and `WorkflowCoordinator`,
 //! sharing `saga_harness::SagaDb`.
 
+use forge_clients::process::boot::memory::MemoryProcessClient;
+use forge_clients::process::{ExitStatus, ProcessError, ProcessRequest, ProcessResponse};
 use forge_core::io_client::IoClient;
-use forge_process::boot::memory::MemoryProcessClient;
-use forge_process::{ExitStatus, ProcessError, ProcessRequest, ProcessResponse};
 use forge_scene::bdd::{check_voice, ensure, parse, verify, Steps};
 use forge_work::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
 use forge_work::execution_policy::sha256_canonical;
