@@ -20,6 +20,7 @@ pub mod merge_orchestrate;
 pub mod pin_check;
 pub mod pin_refresh;
 pub mod ports;
+pub mod pre_ci_gate;
 pub mod process;
 pub mod qa_driver;
 pub mod rust_syntax;
@@ -80,6 +81,13 @@ pub use pin_refresh::{
 pub use ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
+};
+pub use pre_ci_gate::{
+    area_for_path, evaluate_deploy_contract_checklist, evaluate_diff_size, parse_git_numstat,
+    plan_focused_packages, resolve_under_repo, run_pre_ci_gate, ChecklistFinding,
+    DeployChecklistInput, DeployChecklistReport, DiffFileStat, DiffReviewPlan, PreCiGateInput,
+    PreCiGateReport, PreCiGateVerdict, ReviewSizeBudget, ReviewSlice,
+    DEFAULT_REVIEW_MAX_CHANGED_LINES, DEFAULT_REVIEW_MAX_FILES, MAX_STARTUP_GRACE_SECONDS,
 };
 pub use process::SystemRepoProcess;
 pub use qa_driver::SystemQaDriver;

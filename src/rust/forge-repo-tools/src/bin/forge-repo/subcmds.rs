@@ -1,4 +1,4 @@
-use super::{env_bool, usage};
+use super::{delivery_subcmds::run_delivery_subcmd, env_bool, usage};
 use forge_repo_tools::{
     parse_and_check_test_summary, split_shell_words, AffectedOptions, CargoHelperOptions,
     CiReconciliationSignal, ConflictScanInput, DeadCodeOptions, FmtOptions, GateSpec,
@@ -686,7 +686,10 @@ pub(super) fn run_other_subcmd(
             );
             Ok(0)
         }
-        other => Err(format!("unknown subcommand `{other}`\n{}", usage())),
+        other => match run_delivery_subcmd(svc, other, rest)? {
+            Some(code) => Ok(code),
+            None => Err(format!("unknown subcommand `{other}`\n{}", usage())),
+        },
     }
 }
 

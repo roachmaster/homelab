@@ -23,6 +23,7 @@ use crate::ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
 };
+use crate::pre_ci_gate::{run_pre_ci_gate, PreCiGateInput, PreCiGateReport};
 use crate::process::SystemRepoProcess;
 use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
@@ -157,6 +158,13 @@ where
         max_ignored: usize,
     ) -> Result<TestSummary, RepoToolError> {
         check_test_summary_file(&self.fs, path, min_passed, max_ignored)
+    }
+
+    pub fn run_pre_ci_gate(
+        &self,
+        input: &PreCiGateInput,
+    ) -> Result<PreCiGateReport, RepoToolError> {
+        run_pre_ci_gate(&self.fs, &self.proc, &self.repo_root, None, input)
     }
 
     /// Read-only pin freshness check over a validated `PinCheckInput`.

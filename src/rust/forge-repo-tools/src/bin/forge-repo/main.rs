@@ -1,5 +1,6 @@
 //! Thin CLI entrypoint for `forge-repo` (composition root over `forge-repo-tools`).
 
+mod delivery_subcmds;
 mod rust_ast;
 mod subcmds;
 
@@ -83,6 +84,7 @@ fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
         "conflict-scan" => "usage: forge-repo conflict-scan --base <ref> --candidate <ref> [--task-id <id>] [--task-owned <path>]... [--generated-rule <pattern>=<cmd>]... [--human-author <name>]... [--format json|text]",
         "pin-refresh" => "usage: forge-repo pin-refresh --task-base <sha> (--main-tip <sha> | --main-ref <ref>) --candidate <ref> --workflow-digest <sha256> --recipe-digest <sha256> --actor-id <id> [--actor-kind <kind>] [--generation <n>] [--gate <name>=<cmd>]... [--format json|text]",
         "merge-orchestrate" => "usage: forge-repo merge-orchestrate --base <ref> --candidate <ref> [--ci-signal reconciliation-needed|passed|failed] [--task-id <id>] [--task-owned <path>]... [--generated-rule <pattern>=<cmd>]... [--human-author <name>]... [--format json|text]",
+        "pre-ci-gate" => "usage: forge-repo pre-ci-gate [--base <ref>] [--candidate <ref>] [--max-files <n>] [--max-lines <n>] [--checklist <json>] [--run-tests] [--format json|text]",
         _ => return None,
     })
 }
@@ -339,7 +341,7 @@ fn run() -> Result<i32, CliError> {
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate> [args]".into()
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate> [args]".into()
 }
 
 fn main() -> ExitCode {
