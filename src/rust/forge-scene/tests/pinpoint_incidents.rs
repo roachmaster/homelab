@@ -4,7 +4,6 @@
 //! - When: single stimulus (recover_tx or ExternalWorkflowStore::run_once)
 //! - Then: transition-only assertions over workflow, tasks, artifacts, and events.
 
-#[allow(dead_code, unused_variables)]
 #[path = "saga_harness.rs"]
 mod saga_harness;
 

@@ -48,12 +48,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-#[allow(
-    dead_code,
-    unused_variables,
-    clippy::map_entry,
-    clippy::needless_question_mark
-)]
 #[path = "saga_harness.rs"]
 mod saga_harness;
 use saga_harness::{record_event, shared_db, SharedDb};
