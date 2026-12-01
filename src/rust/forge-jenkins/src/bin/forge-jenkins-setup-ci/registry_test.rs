@@ -91,16 +91,40 @@ fn real_config_input_selects_both_scopes_without_changing_other_fields() {
             super::super::configure_pipeline(before.clone(), "fixture", native, Some(&selection))
                 .unwrap();
         assert_eq!(selected["cargo_registry"], serde_json::json!(f.path));
-        for key in [
-            "timeout_seconds",
-            "cargo_cache",
-            "work_root",
-            "portal_artifact_export",
-        ] {
+        for key in ["timeout_seconds", "cargo_cache", "work_root"] {
             assert_eq!(selected[key], before[key]);
         }
+        assert_eq!(
+            selected["portal_artifact_export"],
+            serde_json::json!(native)
+        );
+        assert_eq!(default["portal_artifact_export"], serde_json::json!(native));
         assert_eq!(selected["version"], default["version"]);
     }
+}
+
+#[test]
+fn native_setup_upgrades_stale_disabled_portal_artifact_export() {
+    let f = Fixture::new();
+    let selection = f.load().unwrap();
+    let stale_false = serde_json::json!({"version":1,"build_user":"forge_ci","submitter_user":"fixture","projects":["homelab"],"portal_artifact_export":false});
+    let omitted = serde_json::json!({"version":1,"build_user":"forge_ci","submitter_user":"fixture","projects":["homelab"]});
+    for input in [&stale_false, &omitted] {
+        let native_cfg =
+            super::super::configure_pipeline(input.clone(), "fixture", true, Some(&selection))
+                .unwrap();
+        assert_eq!(
+            native_cfg["portal_artifact_export"],
+            serde_json::json!(true),
+            "native pipeline must enforce portal_artifact_export=true"
+        );
+    }
+    let non_native =
+        super::super::configure_pipeline(omitted, "fixture", false, Some(&selection)).unwrap();
+    assert_eq!(
+        non_native["portal_artifact_export"],
+        serde_json::json!(false)
+    );
 }
 #[test]
 fn sealed_path_owner_group_and_content_are_required() {

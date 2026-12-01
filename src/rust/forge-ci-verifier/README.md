@@ -22,7 +22,7 @@ fields are `verification_profile`, `verifier_sha256`, `child_sha256`,
 `policy_sha256`, `policy_path`, `projects`, `build_user`, `submitter_user`,
 `spool_root`, `results_root`, `work_root`, `toolchain`, `cargo_registry`,
 `node_modules` and `timeout_seconds`. Optional `jenkins_instance` defaults to `ci-primary`. Optional operator booleans are
-`require_main_ancestor` (defaulttrue) and `portal_artifact_export` (defaultfalse).
+`require_main_ancestor` (defaulttrue) and `portal_artifact_export` (defaultfalse; required `true` for `main` scope).
 `policy_path` is `/opt/forge-ci/{native-verifier-|verifier-}<binary-digest16>/policy.json`.
 The descriptor is compared with the compiled policy and independently pinned.
 

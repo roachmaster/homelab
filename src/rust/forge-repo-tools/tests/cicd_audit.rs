@@ -555,3 +555,73 @@ fn branch_backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
         "backend-suites must validate both main and branch bdd_boot test summaries"
     );
 }
+
+fn verify_push_triggers_unfiltered_without_retired_python(
+    workflow: &Value,
+    raw: &str,
+) -> Result<(), String> {
+    if raw.contains("src/python/") {
+        return Err("workflow still references retired src/python/ paths".into());
+    }
+    let events = workflow
+        .get("on")
+        .or_else(|| workflow.get("true"))
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "workflow missing `on` mapping".to_string())?;
+    let push = events
+        .get("push")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "workflow missing `on.push` mapping".to_string())?;
+    if push.contains_key("paths") || push.contains_key("paths-ignore") {
+        return Err("on.push must not filter paths on main CI workflows".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
+    let root = repo_root();
+    for rel in [
+        ".github/workflows/rust.yml",
+        ".github/workflows/ide-ui-browser.yml",
+    ] {
+        let raw = fs::read_to_string(root.join(rel)).unwrap();
+        let workflow = load_yaml_strict(&raw).unwrap();
+        verify_push_triggers_unfiltered_without_retired_python(&workflow, &raw)
+            .unwrap_or_else(|e| panic!("{rel} failed check: {e}"));
+    }
+
+    // Proof of failure: push path filter or retired src/python/** reference must be rejected.
+    let stale_paths_wf = load_yaml_strict(
+        "name: stale\non:\n  push:\n    branches: [main]\n    paths: ['src/rust/**']\njobs:\n  check:\n    runs-on: ubuntu-24.04\n",
+    )
+    .unwrap();
+    assert!(verify_push_triggers_unfiltered_without_retired_python(&stale_paths_wf, "").is_err());
+    let retired_python_wf =
+        "name: py\non:\n  push:\n    branches: [main]\n# src/python/game-assets/**\n";
+    let retired_yaml = load_yaml_strict(retired_python_wf).unwrap();
+    assert!(verify_push_triggers_unfiltered_without_retired_python(
+        &retired_yaml,
+        retired_python_wf
+    )
+    .is_err());
+
+    let admission =
+        fs::read_to_string(root.join("src/rust/forge-ci-verifier/src/admission.rs")).unwrap();
+    assert!(
+        admission.contains("portal_artifact_export_required_on_main"),
+        "verifier admission must fail closed when main omits portal_artifact_export"
+    );
+    let host = fs::read_to_string(root.join("src/rust/forge-ci-verifier/src/host.rs")).unwrap();
+    assert!(
+        host.contains("portal_artifact_export_required_on_main"),
+        "verifier host must enforce portal_artifact_export on main"
+    );
+    let setup =
+        fs::read_to_string(root.join("src/rust/forge-jenkins/src/bin/forge-jenkins-setup-ci.rs"))
+            .unwrap();
+    assert!(
+        setup.contains("config[\"portal_artifact_export\"] = json!(true);"),
+        "forge-jenkins-setup-ci must unconditionally enable portal_artifact_export for native main"
+    );
+}

@@ -325,7 +325,15 @@ fn normal_producer_wire_envelopes_are_accepted_and_db_inputs_are_not_spool_reque
     for case in cases {
         let spool = &case["native_v4_public_spool"];
         let request: ActionRequest = serde_json::from_value(spool.clone()).unwrap();
-        request.validate(&request.action_id, &config()).unwrap();
+        let mut cfg = config();
+        if case["scope"] == "main" {
+            assert_eq!(
+                request.validate(&request.action_id, &cfg).unwrap_err(),
+                "portal_artifact_export_required_on_main"
+            );
+            cfg.portal_artifact_export = true;
+        }
+        request.validate(&request.action_id, &cfg).unwrap();
         assert_eq!(spool.as_object().unwrap().len(), 12);
         assert_eq!(
             request.expected_main,

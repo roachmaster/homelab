@@ -207,6 +207,9 @@ impl ActionRequest {
         if self.branch_scope == "main" && self.candidate_commit != self.expected_main {
             return Err("invalid_main_scope".into());
         }
+        if self.branch_scope == "main" && !config.portal_artifact_export {
+            return Err("portal_artifact_export_required_on_main".into());
+        }
         if self.branch_scope != "main" && self.candidate_commit == self.expected_main {
             return Err("invalid_branch_scope".into());
         }

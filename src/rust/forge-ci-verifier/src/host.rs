@@ -556,10 +556,10 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             }
             let mut artifact_commands = Vec::new();
             let mut asset_path = None;
-            if self.config.portal_artifact_export
-                && request.branch_scope == "main"
-                && failure.is_none()
-            {
+            if request.branch_scope == "main" && failure.is_none() {
+                if !self.config.portal_artifact_export {
+                    return Err("portal_artifact_export_required_on_main".into());
+                }
                 // The Rust UI compiler prints exactly one ASSETS path. It is a
                 // location hint only; sealing validates containment and content.
                 let commands = vec![
