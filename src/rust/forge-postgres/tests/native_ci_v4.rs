@@ -89,6 +89,7 @@ fn native_v4_and_historical_main_receipts_require_their_actual_closed_commands()
             let (request, receipt) = evidence("forge-sdlc-jenkins-v4");
             for mutation in [
                 "legacy_argv",
+                "legacy_script_tests",
                 "wrong_version",
                 "legacy_coverage",
                 "partial",
@@ -103,6 +104,18 @@ fn native_v4_and_historical_main_receipts_require_their_actual_closed_commands()
                             "deploy/mission-control/backend-suites.py",
                             "--scope",
                             "main"
+                        ])
+                    }
+                    "legacy_script_tests" => {
+                        changed["checks"][1]["argv"] = json!([
+                            "/usr/bin/python3",
+                            "-B",
+                            "-m",
+                            "unittest",
+                            "discover",
+                            "-s",
+                            "src/rust/scripts/tests",
+                            "-v"
                         ])
                     }
                     "wrong_version" => changed["result_version"] = json!(3),
@@ -131,7 +144,7 @@ fn native_v4_and_historical_main_receipts_require_their_actual_closed_commands()
             assert!(!row.get::<_, bool>(0));
             cluster.apply_and_verify().unwrap();
             // The strict M56 verifier must reject even a semantically harmless body change.
-            let signature = "forge_agent._native_ci_v4_main_receipt_valid(jsonb,jsonb,text)";
+            let signature = "forge_agent.delivery_main_receipt_valid(jsonb,jsonb,text)";
             let row = client
                 .query_one("SELECT pg_get_functiondef($1::text::regprocedure)", &[&signature])
                 .await
@@ -148,6 +161,29 @@ fn native_v4_and_historical_main_receipts_require_their_actual_closed_commands()
             assert_ne!(status, 0);
             assert!(err.contains("Native v4 source/security drift"));
             client.batch_execute(&definition).await.unwrap();
+            cluster.apply_and_verify().unwrap();
+
+            // The strict M59 verifier must reject even a semantically harmless body change on v4.
+            let m59_signature = "forge_agent._native_ci_v4_main_receipt_valid(jsonb,jsonb,text)";
+            let row = client
+                .query_one(
+                    "SELECT pg_get_functiondef($1::text::regprocedure)",
+                    &[&m59_signature],
+                )
+                .await
+                .unwrap();
+            let m59_definition: String = row.get(0);
+            let m59_changed = m59_definition.replacen(" SELECT", " -- m59-drift\n SELECT", 1);
+            client.batch_execute(&m59_changed).await.unwrap();
+            let (status, _out, err) = cluster
+                .run_sql_script(
+                    &sql_dir().join("management/verify-native-ci-v4-script-tests.sql"),
+                    "postgres",
+                )
+                .unwrap();
+            assert_ne!(status, 0);
+            assert!(err.contains("M59 source/security drift"));
+            client.batch_execute(&m59_definition).await.unwrap();
             cluster.apply_and_verify().unwrap();
             cluster.stop();
         });
