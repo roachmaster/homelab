@@ -5,7 +5,9 @@
 //! repeatable `ManagerFactory`, effect-free `register` / `register_with`, and
 //! `boot::memory` in-memory doubles.
 
-use crate::manager::{load_inventory, subprocess_run, ServiceManager};
+use crate::manager::{load_inventory, subprocess_run, subprocess_run_with_facade, ServiceManager};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -249,6 +251,50 @@ where
         &[],
         GenericFactories {
             manager: InjectedFactory { value: manager },
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone, Debug)]
+pub struct FacadeFactories {
+    pub unit_root: PathBuf,
+}
+
+impl FacadeFactories {
+    pub fn bind_manager(&self, facade: FacadeProvider) -> Result<SystemManagerClient, BootError> {
+        let meta = std::fs::symlink_metadata(&self.unit_root).map_err(|err| {
+            BootError::Construction(format!(
+                "unit_root {} unavailable: {err}",
+                self.unit_root.display()
+            ))
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(BootError::Construction(format!(
+                "unit_root {} must be a real directory",
+                self.unit_root.display()
+            )));
+        }
+        Ok(SystemManagerClient::new(ServiceManager {
+            unit_root: self.unit_root.clone(),
+            run: Arc::new(move |argv| subprocess_run_with_facade(&facade, argv)),
+            sleep: Arc::new(std::thread::sleep),
+            now: Arc::new(Instant::now),
+        }))
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config.validate()?;
+    PreparedGroup::new(
+        GROUP_ID,
+        &[MANAGER_BINDING],
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        FacadeFactories {
+            unit_root: config.unit_root,
         },
     )
     .map_err(BootError::Registration)

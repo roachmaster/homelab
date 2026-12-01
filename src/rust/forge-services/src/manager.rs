@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use serde_yaml_ng::Value as Yaml;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,10 +53,11 @@ pub fn subprocess_request(argv: &[String]) -> ProcessRequest {
     }
 }
 
-/// Run a `forge-services` subprocess through any universal `forge-process` `IoClient`.
+/// Run a `forge-services` subprocess through any universal process `IoClient`.
 pub fn subprocess_run_with<C>(client: &C, argv: &[String]) -> Result<String, ServiceError>
 where
-    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let response = client
         .execute(subprocess_request(argv))
@@ -68,6 +70,15 @@ where
         )));
     }
     Ok(String::from_utf8_lossy(&response.stdout).into_owned())
+}
+
+/// Run a `forge-services` subprocess through the core process facade.
+pub fn subprocess_run_with_facade(
+    facade: &FacadeProvider,
+    argv: &[String],
+) -> Result<String, ServiceError> {
+    let client = facade.process().map_err(|err| error(err.to_string()))?;
+    subprocess_run_with(client.raw().as_ref(), argv)
 }
 
 pub fn subprocess_run(argv: &[String]) -> Result<String, ServiceError> {

@@ -48,7 +48,7 @@ fn service_from_component_validates() {
 
 #[test]
 fn subprocess_run_with_translates_request_and_checks_exit() {
-    let double = forge_process::boot::memory::MemoryProcessClient::allowing_unbounded();
+    let double = forge_clients::process::boot::memory::MemoryProcessClient::allowing_unbounded();
     double.push_exit(0, b"ActiveState=active\n", b"");
     double.push_exit(3, b"", b"failed");
 
