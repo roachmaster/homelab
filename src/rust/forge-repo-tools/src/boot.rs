@@ -11,8 +11,10 @@ use crate::ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
 };
-use crate::process::SystemRepoProcess;
-use crate::qa_driver::SystemQaDriver;
+use crate::process::{FacadeRepoProcess, SystemRepoProcess};
+use crate::qa_driver::{FacadeQaDriver, SystemQaDriver};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -232,6 +234,72 @@ where
             },
             qa_driver: InjectedFactory { value: qa_driver },
             service: ServiceFactory::new(config, fs, proc),
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone, Debug)]
+pub struct FacadeFactories {
+    pub config: Config,
+    pub fs: FsFactory,
+}
+
+impl FacadeFactories {
+    pub fn bind_service(
+        &self,
+        facade: FacadeProvider,
+    ) -> Result<RepoToolsService<SystemRepoFs, FacadeRepoProcess>, BootError> {
+        let fs = self.fs.create()?;
+        Ok(RepoToolsService::new(
+            self.config.repo_root.clone(),
+            self.config.rust_root.clone(),
+            fs,
+            FacadeRepoProcess::new(facade),
+        ))
+    }
+
+    pub fn bind_service_with<F>(
+        &self,
+        fs: F,
+        facade: FacadeProvider,
+    ) -> RepoToolsService<F, FacadeRepoProcess>
+    where
+        F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    {
+        RepoToolsService::new(
+            self.config.repo_root.clone(),
+            self.config.rust_root.clone(),
+            fs,
+            FacadeRepoProcess::new(facade),
+        )
+    }
+
+    pub fn bind_qa_driver(&self, facade: FacadeProvider) -> FacadeQaDriver {
+        FacadeQaDriver::new(facade)
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config
+        .validate()
+        .map_err(|err| BootError::Configuration(err.to_string()))?;
+    let repo_root = config.repo_root.clone();
+    PreparedGroup::new(
+        GROUP_ID,
+        &[
+            FS_BINDING,
+            PROCESS_BINDING,
+            QA_DRIVER_BINDING,
+            SERVICE_BINDING,
+        ],
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        FacadeFactories {
+            config,
+            fs: FsFactory { repo_root },
         },
     )
     .map_err(BootError::Registration)

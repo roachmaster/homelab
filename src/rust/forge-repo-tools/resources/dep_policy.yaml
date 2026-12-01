@@ -140,8 +140,8 @@ allowed_edges:
   - { source: forge-asset-cook, target: forge-scene, kind: dev }
   - { source: forge-repo-tools, target: forge-core, kind: normal }
   - { source: forge-repo-tools, target: forge-macros, kind: normal }
-  - { source: forge-repo-tools, target: forge-process, kind: normal }
-  - { source: forge-repo-tools, target: forge-process, kind: dev }
+  - { source: forge-repo-tools, target: forge-clients, kind: normal }
+  - { source: forge-repo-tools, target: forge-clients, kind: dev }
 
 workspace_members:
   - forge-ci-verifier

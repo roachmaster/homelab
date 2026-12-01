@@ -1,5 +1,5 @@
 use super::*;
-use forge_process::boot::memory::MemoryProcessClient;
+use forge_clients::process::boot::memory::MemoryProcessClient;
 use std::path::PathBuf;
 
 #[test]

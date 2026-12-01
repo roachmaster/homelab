@@ -911,9 +911,9 @@ dependencies = [
 name = "forge-repo-tools"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
  "forge-macros",
- "forge-process",
  "proc-macro2",
  "quote",
  "serde",

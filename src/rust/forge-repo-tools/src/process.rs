@@ -1,15 +1,16 @@
 //! Bounded subprocess `IoClient` adapter for `forge-repo-tools`, delegating
-//! execution to `forge-process`.
+//! execution to `forge-clients`.
 
 use crate::error::RepoToolError;
 use crate::ports::{RepoProcRequest, RepoProcResponse};
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 
-/// Translate a `RepoProcRequest` into a universal `forge_process::ProcessRequest`.
+/// Translate a `RepoProcRequest` into a universal `forge_clients::process::ProcessRequest`.
 pub fn to_universal_request(request: RepoProcRequest) -> ProcessRequest {
     let mut argv = Vec::with_capacity(1 + request.args.len());
     argv.push(request.program);
@@ -46,13 +47,14 @@ pub fn to_universal_request(request: RepoProcRequest) -> ProcessRequest {
     }
 }
 
-/// Execute a `RepoProcRequest` through any universal `forge-process` `IoClient`.
+/// Execute a `RepoProcRequest` through any universal process `IoClient`.
 pub fn execute_with<C>(
     client: &C,
     request: RepoProcRequest,
 ) -> Result<RepoProcResponse, RepoToolError>
 where
-    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     if request.program.trim().is_empty() {
         return Err(RepoToolError::Process("empty program name".into()));
@@ -77,7 +79,31 @@ where
     })
 }
 
-/// Production bounded subprocess adapter implementing `IoClient` over `forge-process`.
+/// Facade-backed bounded subprocess adapter implementing `IoClient` over `FacadeProvider`.
+#[derive(Clone, Debug)]
+pub struct FacadeRepoProcess(FacadeProvider);
+
+impl FacadeRepoProcess {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self(facade)
+    }
+}
+
+impl IoClient for FacadeRepoProcess {
+    type Request = RepoProcRequest;
+    type Response = RepoProcResponse;
+    type Error = RepoToolError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let client = self
+            .0
+            .process()
+            .map_err(|err| RepoToolError::Process(err.to_string()))?;
+        execute_with(client.raw().as_ref(), request)
+    }
+}
+
+/// Production bounded subprocess adapter implementing `IoClient` over `forge-clients`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemRepoProcess;
 

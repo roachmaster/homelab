@@ -1,20 +1,21 @@
 //! Headless browser QA driver `IoClient` adapter delegating bounded timeout
 //! and graceful `SIGTERM` -> grace -> `SIGKILL` process-group teardown to
-//! `forge-process` as `TeardownPolicy` data (no spawned `kill` binary).
+//! `forge-clients::process` as `TeardownPolicy` data (no spawned `kill` binary).
 
 use crate::error::RepoToolError;
 use crate::ports::{QaDriverOutcome, QaDriverRequest};
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use std::time::Duration;
 
 pub const GRACE_SECS: u64 = 60;
 pub const KILL_WAIT_SECS: u64 = 10;
 
-/// Translate a `QaDriverRequest` into a universal `forge_process::ProcessRequest`
+/// Translate a `QaDriverRequest` into a universal `forge_clients::process::ProcessRequest`
 /// with explicit `TeardownPolicy::ProcessGroup` data.
 pub fn to_universal_request(request: &QaDriverRequest) -> ProcessRequest {
     let env = if request.env_overrides.is_empty() {
@@ -44,13 +45,14 @@ pub fn to_universal_request(request: &QaDriverRequest) -> ProcessRequest {
     }
 }
 
-/// Execute a `QaDriverRequest` through any universal `forge-process` `IoClient`.
+/// Execute a `QaDriverRequest` through any universal process `IoClient`.
 pub fn execute_with<C>(
     client: &C,
     request: QaDriverRequest,
 ) -> Result<QaDriverOutcome, RepoToolError>
 where
-    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     match client.execute(to_universal_request(&request)) {
         Ok(resp) => Ok(if resp.status.success() {
@@ -70,7 +72,31 @@ where
     }
 }
 
-/// Production browser QA driver adapter implementing `IoClient` over `forge-process`.
+/// Facade-backed browser QA driver adapter implementing `IoClient` over `FacadeProvider`.
+#[derive(Clone, Debug)]
+pub struct FacadeQaDriver(FacadeProvider);
+
+impl FacadeQaDriver {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self(facade)
+    }
+}
+
+impl IoClient for FacadeQaDriver {
+    type Request = QaDriverRequest;
+    type Response = QaDriverOutcome;
+    type Error = RepoToolError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let client = self
+            .0
+            .process()
+            .map_err(|err| RepoToolError::Process(err.to_string()))?;
+        execute_with(client.raw().as_ref(), request)
+    }
+}
+
+/// Production browser QA driver adapter implementing `IoClient` over `forge-clients`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemQaDriver;
 

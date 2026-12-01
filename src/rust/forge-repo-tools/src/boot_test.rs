@@ -138,3 +138,74 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
         .unwrap();
     assert_eq!(mem_frozen.group_count(), 1);
 }
+
+#[test]
+fn facade_registration_requires_process_binding_and_runs_over_spy_memory() {
+    use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
+    use forge_clients::process::boot::memory::MemoryProcessClient;
+    use forge_clients::process::ProcessSpyRecorder;
+
+    let missing_facade = Registry::new()
+        .register(register_with_facade(Config::for_repo_root("/repo")).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("missing facade binding must fail repo-tools freeze");
+    assert!(matches!(
+        missing_facade.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == FACADE_BINDING
+    ));
+
+    let missing_proc = Registry::new()
+        .register(register_clients(FacadeConfig::empty()).unwrap())
+        .unwrap()
+        .register(register_with_facade(Config::for_repo_root("/repo")).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("disabled process client must fail repo-tools freeze");
+    assert!(matches!(
+        missing_proc.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == CLIENT_PROCESS_BINDING
+    ));
+
+    let double = MemoryProcessClient::allowing_unbounded();
+    double.push_exit(0, b"clean\n", b"");
+    double.push_exit(0, b"", b"");
+    let recorder = ProcessSpyRecorder::default();
+    let cfg = FacadeConfig::empty().with_process(CoreMode::spy_memory(double, recorder.clone()));
+
+    let frozen = Registry::new()
+        .register(register_clients(cfg).unwrap())
+        .unwrap()
+        .register(register_with_facade(Config::for_repo_root("/repo")).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let (((), facade_factory), repo_factories) = frozen.into_factories();
+    let facade = facade_factory.create().unwrap();
+
+    let proc_client = FacadeRepoProcess::new(facade.clone());
+    let out = proc_client
+        .execute(RepoProcRequest::captured("git", vec!["status".into()]))
+        .unwrap();
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, b"clean\n");
+
+    let qa_client = repo_factories.bind_qa_driver(facade.clone());
+    let outcome = qa_client
+        .execute(QaDriverRequest {
+            script: PathBuf::from("/repo/qa.mjs"),
+            assets: PathBuf::from("/repo/assets"),
+            agent: PathBuf::from("/repo/agent"),
+            fixture: PathBuf::from("/repo/fixture"),
+            browser_output: PathBuf::from("/tmp/out"),
+            env_overrides: BTreeMap::new(),
+            timeout_secs: 30,
+        })
+        .unwrap();
+    assert_eq!(outcome, QaDriverOutcome::Passed);
+
+    let _svc = repo_factories.bind_service_with(MemoryRepoFs::new(), facade);
+    assert_eq!(recorder.entries().len(), 2);
+    assert_eq!(recorder.entries()[0].request.argv, vec!["git", "status"]);
+    assert_eq!(recorder.entries()[1].request.argv[0], "node");
+}
