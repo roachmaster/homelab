@@ -101,6 +101,8 @@ where
         _ => return Err(RepoToolError::Io("unexpected WalkFiles response".into())),
     };
 
+    let all_normalized_files: BTreeSet<PathBuf> =
+        all_files.iter().map(|p| normalize_path(p)).collect();
     let mut crate_dirs: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut all_rs_files: BTreeSet<PathBuf> = BTreeSet::new();
     for path in &all_files {
@@ -194,15 +196,24 @@ where
         }
     }
 
-    // Identify orphan .rs files (files not belonging to any visited module tree, excluding nested crate subtrees).
+    // Identify orphan .rs files (files not belonging to any visited module tree, excluding nested crate subtrees
+    // and generic trybuild compiler UI fixture files paired with .stderr/.stdout snapshots under tests/<subdir>/).
     let crate_root_dirs: Vec<&PathBuf> = crate_dirs.values().collect();
     for rs_file in &all_rs_files {
         if visited_files.contains(rs_file) {
             continue;
         }
         // Only report files inside known crate directories (matching rust_ast.py).
-        let in_some_crate = crate_root_dirs.iter().any(|cd| rs_file.starts_with(cd));
-        if !in_some_crate {
+        let Some(owner_crate_dir) = crate_root_dirs.iter().find(|cd| rs_file.starts_with(cd))
+        else {
+            continue;
+        };
+        let tests_root = owner_crate_dir.join("tests");
+        let is_trybuild_fixture = rs_file.starts_with(&tests_root)
+            && rs_file.parent() != Some(tests_root.as_path())
+            && (all_normalized_files.contains(&rs_file.with_extension("stderr"))
+                || all_normalized_files.contains(&rs_file.with_extension("stdout")));
+        if is_trybuild_fixture {
             continue;
         }
         let rel = rs_file

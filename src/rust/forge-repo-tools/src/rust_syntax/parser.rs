@@ -259,6 +259,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     proc_macro: has_attr(&f.attrs, "proc_macro")
                         || has_attr(&f.attrs, "proc_macro_derive")
                         || has_attr(&f.attrs, "proc_macro_attribute"),
+                    no_mangle: has_attr(&f.attrs, "no_mangle") || has_attr(&f.attrs, "export_name"),
                     in_inline_mod,
                 });
                 let mut collector = LocalUseCollector {
@@ -278,6 +279,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     cfg: extract_cfg(&s.attrs),
                     macro_export: false,
                     proc_macro: false,
+                    no_mangle: false,
                     in_inline_mod,
                 });
             }
@@ -292,6 +294,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     cfg: extract_cfg(&e.attrs),
                     macro_export: false,
                     proc_macro: false,
+                    no_mangle: false,
                     in_inline_mod,
                 });
             }
@@ -306,6 +309,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     cfg: extract_cfg(&t.attrs),
                     macro_export: false,
                     proc_macro: false,
+                    no_mangle: false,
                     in_inline_mod,
                 });
             }
@@ -320,6 +324,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     cfg: extract_cfg(&t.attrs),
                     macro_export: false,
                     proc_macro: false,
+                    no_mangle: false,
                     in_inline_mod,
                 });
             }
@@ -334,6 +339,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     cfg: extract_cfg(&u.attrs),
                     macro_export: false,
                     proc_macro: false,
+                    no_mangle: false,
                     in_inline_mod,
                 });
             }
@@ -350,6 +356,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         cfg: extract_cfg(&c.attrs),
                         macro_export: false,
                         proc_macro: false,
+                        no_mangle: false,
                         in_inline_mod,
                     });
                 }
@@ -370,6 +377,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                     cfg: extract_cfg(&s.attrs),
                     macro_export: false,
                     proc_macro: false,
+                    no_mangle: has_attr(&s.attrs, "no_mangle") || has_attr(&s.attrs, "export_name"),
                     in_inline_mod,
                 });
                 let mut collector = LocalUseCollector {
@@ -395,6 +403,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         cfg: extract_cfg(&ec.attrs),
                         macro_export: false,
                         proc_macro: false,
+                        no_mangle: false,
                         in_inline_mod,
                     });
                 }
@@ -444,6 +453,7 @@ fn parse_items(items: &[Item], file: &str, in_inline_mod: bool) -> ParsedFile {
                         cfg: extract_cfg(&m.attrs),
                         macro_export: has_attr(&m.attrs, "macro_export"),
                         proc_macro: false,
+                        no_mangle: false,
                         in_inline_mod,
                     });
                 } else {

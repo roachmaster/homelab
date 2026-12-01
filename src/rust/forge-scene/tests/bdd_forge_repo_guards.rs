@@ -148,6 +148,25 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
+        .given(
+            "a caller can supply an in-memory crate with broken syntax and a feature-gated unreachable pub",
+            |w, _| {
+                w.fs.insert(
+                    "/repo/src/rust/demo/Cargo.toml",
+                    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/demo/src/lib.rs",
+                    "#[cfg(feature = \"opt\")]\nmod gated;\nmod syntax_err;\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/demo/src/gated.rs",
+                    "pub fn hidden_pub() {}\n",
+                );
+                w.fs.insert("/repo/src/rust/demo/src/syntax_err.rs", "fn bad(\n");
+                Ok(())
+            },
+        )
         .when("the caller runs the workspace import checker", |w, _| {
             let svc = make_svc(w.fs.clone())?;
             w.import_findings = svc.check_imports(None).map_err(|e| e.to_string())?;
@@ -163,6 +182,27 @@ fn steps() -> Steps<World> {
                 } else {
                     Err(format!(
                         "expected R1 and R2 findings, got {:?}",
+                        w.import_findings
+                    ))
+                }
+            },
+        )
+        .then(
+            "the import report records an R0 parse failure and an R4 reachability warning",
+            |w, _| {
+                let has_r0 = w
+                    .import_findings
+                    .iter()
+                    .any(|f| f.rule == "R0" && f.level == "error");
+                let has_r4 = w
+                    .import_findings
+                    .iter()
+                    .any(|f| f.rule == "R4" && f.message.contains("hidden_pub"));
+                if has_r0 && has_r4 {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "expected R0 and R4 findings, got {:?}",
                         w.import_findings
                     ))
                 }
@@ -354,5 +394,5 @@ fn steps() -> Steps<World> {
 #[test]
 fn bdd_forge_repo_guards() {
     let report = verify(FEATURE, &steps()).expect("forge_repo_guards.feature must pass");
-    assert_eq!(report.scenarios, 6);
+    assert_eq!(report.scenarios, 7);
 }

@@ -319,3 +319,17 @@ fn process_exec_guard_is_wired_and_ci_runs_hygiene_before_compile() {
         "pr-fast-gate must invoke make check-process-exec"
     );
 }
+
+#[test]
+fn check_imports_runs_in_strict_mode() {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let section = makefile
+        .split("\ncheck-imports:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nbuild-affected:").next())
+        .expect("Makefile check-imports: target exists");
+    assert!(
+        section.contains("check-imports --strict"),
+        "Makefile check-imports target must pass --strict"
+    );
+}

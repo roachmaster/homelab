@@ -37,6 +37,8 @@ pub struct ItemDecl {
     pub cfg: Option<String>,
     pub macro_export: bool,
     pub proc_macro: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mangle: bool,
     pub in_inline_mod: bool,
 }
 

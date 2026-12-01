@@ -2,6 +2,12 @@
 
 mod modules;
 
+#[cfg(feature = "disk")]
+pub use modules::config::DiskCoreMode;
+#[cfg(feature = "node")]
+pub use modules::config::NodeCoreMode;
+#[cfg(feature = "process")]
+pub use modules::config::ProcessCoreMode;
 pub use modules::config::{CoreMode, FacadeConfig, FacadeError, SpyInner};
 pub use modules::provider::{
     register, Clients, FacadeFactory, FacadeProvider, FACADE_BINDING, GROUP_ID,

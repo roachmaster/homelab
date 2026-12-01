@@ -5,6 +5,11 @@ Feature: Forge repository architecture and syntax guards
     When the caller runs the workspace import checker
     Then the import report records an R1 unresolved error and an R2 visibility violation
 
+  Scenario: Workspace import checker fails on syntax errors and feature-gated unreachable pub
+    Given a caller can supply an in-memory crate with broken syntax and a feature-gated unreachable pub
+    When the caller runs the workspace import checker
+    Then the import report records an R0 parse failure and an R4 reachability warning
+
   Scenario: Core layer guard rejects forbidden upward layer dependencies
     Given a caller can supply an in-memory forge-core tree where provider imports task
     When the caller runs the core layer check
