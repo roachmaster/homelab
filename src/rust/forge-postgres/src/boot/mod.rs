@@ -20,6 +20,9 @@ use crate::publication_store_adapter::PgPublicationStore;
 use crate::review_store::PgReviewStore;
 use crate::usage_store_adapter::PgUsageStore;
 use crate::work_store::{PgWorkStore, ReviewPolicy};
+use forge_clients::boot::FACADE_BINDING;
+use forge_clients::git::GIT_BINDING as CLIENT_GIT_BINDING;
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -415,6 +418,22 @@ pub struct GenericFactories<F> {
 /// Declares all PostgreSQL session, proxy, FS, and upstream domain store
 /// bindings with `requires: &[]`. Performs zero network or filesystem I/O.
 pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
+    register_with_requires(config, &[])
+}
+
+/// Effect-free facade registrar extending [`register`] with `forge.clients.facade`,
+/// `forge.clients.process`, and `forge.clients.git` requirements at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
+    register_with_requires(
+        config,
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING, CLIENT_GIT_BINDING],
+    )
+}
+
+fn register_with_requires(
+    config: Config,
+    requires: &[&str],
+) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
     let jenkins_store = config.jenkins.map(|jenkins| JenkinsStoreFactory {
         jenkins,
@@ -435,7 +454,7 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
             JENKINS_STORE_BINDING,
             USAGE_STORE_BINDING,
         ],
-        &[],
+        requires,
         Factories {
             worker_session: SessionFactory {
                 config: config.worker,

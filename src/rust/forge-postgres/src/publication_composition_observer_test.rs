@@ -54,7 +54,7 @@ fn selected_observer_is_preserved_for_each_delivery_consumer() {
 
 #[test]
 fn git_bytes_timeout_with_pins_studio_git_policy_and_clamped_timeout() {
-    let double = forge_process::boot::memory::MemoryProcessClient::new();
+    let double = forge_clients::process::boot::memory::MemoryProcessClient::new();
     double.push_exit(0, b"tree-sha\n", b"");
     double.push_timeout(Duration::from_millis(100), true);
 
@@ -69,10 +69,10 @@ fn git_bytes_timeout_with_pins_studio_git_policy_and_clamped_timeout() {
     assert_eq!(recorded.len(), 2);
     assert_eq!(
         recorded[0].timeout,
-        forge_process::TimeoutPolicy::Bounded(Duration::from_secs_f64(12.5))
+        forge_clients::process::TimeoutPolicy::Bounded(Duration::from_secs_f64(12.5))
     );
     assert_eq!(
         recorded[1].timeout,
-        forge_process::TimeoutPolicy::Bounded(Duration::from_millis(100))
+        forge_clients::process::TimeoutPolicy::Bounded(Duration::from_millis(100))
     );
 }

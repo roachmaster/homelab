@@ -1,5 +1,5 @@
 use super::*;
-use forge_process::boot::memory::MemoryProcessClient;
+use forge_clients::process::boot::memory::MemoryProcessClient;
 
 #[test]
 fn pg_fixture_routes_bin_and_psql_requests_through_forge_process() {

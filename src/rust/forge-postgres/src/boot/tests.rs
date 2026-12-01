@@ -118,3 +118,53 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
         .unwrap();
     assert_eq!(mem_frozen.group_count(), 1);
 }
+
+#[test]
+fn facade_registration_requires_process_and_git_bindings() {
+    use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig, GitConfig};
+    use forge_clients::git::GitPolicy;
+    use forge_clients::process::boot::memory::MemoryProcessClient;
+
+    let missing_facade = Registry::new()
+        .register(register_with_facade(Config::new("leonardo")).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("missing facade binding must fail forge-postgres freeze");
+    assert!(matches!(
+        missing_facade.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == FACADE_BINDING
+    ));
+
+    let missing_git = Registry::new()
+        .register(
+            register_clients(
+                FacadeConfig::empty()
+                    .with_process(CoreMode::memory(MemoryProcessClient::default())),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .register(register_with_facade(Config::new("leonardo")).unwrap())
+        .unwrap()
+        .freeze()
+        .expect_err("disabled git binding must fail forge-postgres freeze");
+    assert!(matches!(
+        missing_git.reason(),
+        ValidationError::MissingRequirement { binding, .. } if binding == CLIENT_GIT_BINDING
+    ));
+
+    let cfg = FacadeConfig::empty()
+        .with_process(CoreMode::memory(MemoryProcessClient::default()))
+        .with_git(GitConfig::memory(
+            MemoryProcessClient::default(),
+            GitPolicy::default(),
+        ));
+    let frozen = Registry::new()
+        .register(register_clients(cfg).unwrap())
+        .unwrap()
+        .register(register_with_facade(Config::new("leonardo")).unwrap())
+        .unwrap()
+        .freeze()
+        .expect("process + git cores satisfy forge-postgres facade freeze");
+    assert_eq!(frozen.group_count(), 2);
+}

@@ -8,11 +8,12 @@
 //! root (FORGE_SQL_DIR overrides it), mirroring the Python module's
 //! location-relative lookup.
 
-use forge_core::io_client::IoClient;
-use forge_process::{
-    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
-    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -121,7 +122,8 @@ pub fn run_with<P>(
     timeout_seconds: u64,
 ) -> Result<String, String>
 where
-    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let req = pg_request(
         Path::new(POSTGRES_BIN).join(binary),
@@ -143,9 +145,20 @@ where
     }
 }
 
+/// Run a PostgreSQL fixture binary via the core process facade.
+pub fn run_with_facade(
+    facade: &FacadeProvider,
+    binary: &str,
+    args: &[String],
+    timeout_seconds: u64,
+) -> Result<String, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    run_with(client.raw().as_ref(), binary, args, timeout_seconds)
+}
+
 fn run(binary: &str, args: &[String], timeout_seconds: u64) -> Result<String, String> {
     run_with(
-        &SystemProcessClient::new(forge_process::Config::default()),
+        &SystemProcessClient::new(ProcessConfig::default()),
         binary,
         args,
         timeout_seconds,
@@ -333,7 +346,8 @@ impl DisposablePostgresCluster {
         user: &str,
     ) -> Result<(i32, String, String), String>
     where
-        P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+        P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+            + ?Sized,
     {
         let args = vec![
             "-h".to_string(),
@@ -363,7 +377,7 @@ impl DisposablePostgresCluster {
         user: &str,
     ) -> Result<(i32, String, String), String> {
         self.run_sql_script_with(
-            &SystemProcessClient::new(forge_process::Config::default()),
+            &SystemProcessClient::new(ProcessConfig::default()),
             script_path,
             user,
         )

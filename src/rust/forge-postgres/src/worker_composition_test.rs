@@ -1,6 +1,6 @@
 use super::*;
-use forge_process::boot::memory::MemoryProcessClient;
-use forge_process::{EnvPolicy, ExitStatus, StdioPolicy, TeardownPolicy, TimeoutPolicy};
+use forge_clients::process::boot::memory::MemoryProcessClient;
+use forge_clients::process::{EnvPolicy, ExitStatus, StdioPolicy, TeardownPolicy, TimeoutPolicy};
 
 #[test]
 fn workspace_git_pins_studio_git_policy_and_maps_outcomes() {

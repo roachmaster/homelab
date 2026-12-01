@@ -156,7 +156,7 @@ fn supervisor(worker: &WorkerConfig) -> FactoryResult<Box<dyn SupervisorPort + S
     ))))
 }
 
-/// Execute a bounded git query through any `forge-process` `IoClient` using
+/// Execute a bounded git query through any universal process `IoClient` using
 /// studio-grade `GitPolicy` and an explicit caller timeout bound.
 pub fn git_bytes_timeout_with<P>(
     client: &P,
@@ -166,9 +166,9 @@ pub fn git_bytes_timeout_with<P>(
 ) -> Result<Vec<u8>, String>
 where
     P: forge_core::io_client::IoClient<
-            Request = forge_process::ProcessRequest,
-            Response = forge_process::ProcessResponse,
-            Error = forge_process::ProcessError,
+            Request = forge_clients::process::ProcessRequest,
+            Response = forge_clients::process::ProcessResponse,
+            Error = forge_clients::process::ProcessError,
         > + Clone,
 {
     let secs = if timeout_seconds.is_finite() {
@@ -176,24 +176,37 @@ where
     } else {
         0.1
     };
-    let git = forge_process::GitClient::with_default_policy(client.clone());
+    let git = forge_clients::git::GitClient::with_default_policy(client.clone());
     git.run_bytes_with_timeout(repo, args, Duration::from_secs_f64(secs))
         .map_err(|err| match err {
-            forge_process::GitError::Process(forge_process::ProcessError::TimedOut { .. }) => {
-                "git timed out".to_string()
-            }
-            forge_process::GitError::NonZero { status, stderr, .. } => {
+            forge_clients::git::GitError::Process(
+                forge_clients::process::ProcessError::TimedOut { .. },
+            ) => "git timed out".to_string(),
+            forge_clients::git::GitError::NonZero { status, stderr, .. } => {
                 format!("git exited with {status}: {stderr}")
             }
             other => other.to_string(),
         })
 }
 
+/// Execute a bounded git query through the core process facade using
+/// studio-grade `GitPolicy` and an explicit caller timeout bound.
+pub fn git_bytes_timeout_with_facade(
+    facade: &forge_clients::boot::FacadeProvider,
+    repo: &Path,
+    args: &[&str],
+    timeout_seconds: f64,
+) -> Result<Vec<u8>, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    let shared = forge_clients::process::SharedProcessIo::new(Arc::clone(client.raw()));
+    git_bytes_timeout_with(&shared, repo, args, timeout_seconds)
+}
+
 /// Bounded git for the artifact/delivery ports (the host's
-/// _git with an explicit timeout) via `forge_process::GitClient`.
+/// _git with an explicit timeout) via `forge_clients::git::GitClient`.
 fn git_bytes_timeout(repo: &Path, args: &[&str], timeout_seconds: f64) -> Result<Vec<u8>, String> {
     git_bytes_timeout_with(
-        &forge_process::SystemProcessClient::new(forge_process::Config::default()),
+        &forge_clients::process::SystemProcessClient::new(forge_clients::process::Config::default()),
         repo,
         args,
         timeout_seconds,

@@ -854,11 +854,11 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chrono",
+ "forge-clients",
  "forge-core",
  "forge-jenkins",
  "forge-macros",
  "forge-mcp-db",
- "forge-process",
  "forge-scene",
  "forge-usage",
  "forge-work",
