@@ -63,7 +63,7 @@ allowed_edges:
   - { source: forge-scene, target: forge-process, kind: dev }
   - { source: forge-agent, target: forge-core, kind: normal }
   - { source: forge-agent, target: forge-macros, kind: normal }
-  - { source: forge-agent, target: forge-system, kind: normal }
+  - { source: forge-agent, target: forge-clients, kind: normal }
   - { source: forge-agent, target: forge-ide, kind: normal }
   - { source: forge-agent, target: forge-remote, kind: normal }
   - { source: forge-agent, target: forge-remote-https, kind: normal }

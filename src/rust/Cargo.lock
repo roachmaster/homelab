@@ -561,12 +561,12 @@ name = "forge-agent"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-clients",
  "forge-core",
  "forge-ide",
  "forge-macros",
  "forge-remote",
  "forge-remote-https",
- "forge-system",
  "nix 0.31.3",
  "rcgen",
  "rustls",
