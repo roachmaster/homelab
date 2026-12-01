@@ -600,6 +600,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-ci-service"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "forge-clients",
+ "forge-core",
+ "forge-jenkins",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+]
+
+[[package]]
 name = "forge-ci-verifier"
 version = "0.1.0"
 dependencies = [

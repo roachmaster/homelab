@@ -2,6 +2,11 @@ allowed_edges:
   - { source: forge-ci-verifier, target: forge-core, kind: normal }
   - { source: forge-ci-verifier, target: forge-jenkins, kind: normal }
   - { source: forge-ci-verifier, target: forge-scene, kind: dev }
+  - { source: forge-ci-service, target: forge-core, kind: normal }
+  - { source: forge-ci-service, target: forge-clients, kind: normal }
+  - { source: forge-ci-service, target: forge-clients, kind: dev }
+  - { source: forge-ci-service, target: forge-jenkins, kind: normal }
+  - { source: forge-ci-service, target: forge-scene, kind: dev }
   - { source: forge-jenkins, target: forge-core, kind: normal }
   - { source: forge-jenkins, target: forge-macros, kind: normal }
   - { source: forge-jenkins, target: forge-clients, kind: normal }
@@ -43,6 +48,7 @@ allowed_edges:
   - { source: forge-jobs, target: forge-core, kind: normal }
   - { source: forge-foundation, target: forge-core, kind: normal }
   - { source: forge-scene, target: forge-template, kind: normal }
+  - { source: forge-scene, target: forge-ci-service, kind: dev }
   - { source: forge-scene, target: forge-mcp-db, kind: dev }
   - { source: forge-scene, target: forge-core, kind: dev }
   - { source: forge-scene, target: forge-foundation, kind: dev }
@@ -141,6 +147,7 @@ allowed_edges:
 
 workspace_members:
   - forge-ci-verifier
+  - forge-ci-service
   - forge-jenkins
   - forge-usage
   - forge-agent-driver
@@ -182,6 +189,9 @@ external_allowed:
   - kind: normal
     package: forge-ci-verifier
     crates: [serde, serde_json, sha2, uuid, nix, ctrlc]
+  - kind: normal
+    package: forge-ci-service
+    crates: [serde, serde_json, sha2, uuid, ctrlc]
   - kind: normal
     package: forge-jenkins
     crates: [serde, serde_json, sha2, url, base64, ureq, nix, serde_yaml_ng]
