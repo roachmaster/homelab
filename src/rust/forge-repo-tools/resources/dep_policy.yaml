@@ -71,7 +71,7 @@ allowed_edges:
   - { source: forge-remote-https, target: forge-remote, kind: normal }
   - { source: forge-remote-https, target: forge-core, kind: normal }
   - { source: forge-remote-https, target: forge-ide, kind: normal }
-  - { source: forge-remote-https, target: forge-system, kind: dev }
+  - { source: forge-remote-https, target: forge-clients, kind: dev }
   - { source: forge-remote-https, target: forge-core, kind: dev }
   - { source: forge-ide, target: forge-core, kind: normal }
   - { source: forge-ide, target: forge-macros, kind: normal }
@@ -350,7 +350,7 @@ consumer_profiles:
         crates: [rustls, hyper, tokio, serde_json]
         message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
       - kind: ForbidAny
-        crates: [rcgen, forge-system, forge-ide, forge-agent]
+        crates: [rcgen, forge-clients, forge-system, forge-ide, forge-agent]
         message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
   - package: forge-ide
     extra_args: [--features, remote]
