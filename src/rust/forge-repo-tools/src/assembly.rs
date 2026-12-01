@@ -28,6 +28,7 @@ use crate::process::SystemRepoProcess;
 use crate::release_procedure::{run_release_procedure, ReleaseMode, ReleaseProcedureReport};
 use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
+use crate::takeover::{record_takeover_in_checkpoint, TakeoverRecord, TakeoverRequest};
 use crate::ui_qa::{run_qa, QaRunOutcome};
 use crate::ui_tools::{build_ui_assets, check_ui_assets, serve_ui};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
@@ -182,6 +183,14 @@ where
             record_out,
             mode,
         )
+    }
+
+    pub fn record_takeover(
+        &self,
+        checkpoint_path: &Path,
+        request: &TakeoverRequest,
+    ) -> Result<TakeoverRecord, RepoToolError> {
+        record_takeover_in_checkpoint(&self.fs, &self.repo_root, checkpoint_path, request)
     }
 
     /// Read-only pin freshness check over a validated `PinCheckInput`.

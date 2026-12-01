@@ -26,6 +26,7 @@ pub mod qa_driver;
 pub mod release_procedure;
 pub mod rust_syntax;
 pub mod style_check;
+pub mod takeover;
 pub mod ui_qa;
 pub mod ui_tools;
 pub mod yaml_io;
@@ -102,6 +103,11 @@ pub use rust_syntax::{
 };
 pub use style_check::{
     check_yaml_and_json_files, run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport,
+};
+pub use takeover::{
+    evaluate_muse_wait_action, record_takeover_in_checkpoint, validate_and_build_takeover,
+    MuseWaitAction, MuseWaitInput, TakeoverActorRole, TakeoverRecord, TakeoverRequest,
+    TakeoverRoute, TakeoverTrigger, WorkflowStateAfter,
 };
 pub use ui_qa::{
     fingerprint_source, run_qa, save_qa_report, QaReport, QaRunOutcome, QaStageRecord,

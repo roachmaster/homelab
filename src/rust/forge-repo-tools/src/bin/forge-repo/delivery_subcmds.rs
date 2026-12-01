@@ -1,7 +1,7 @@
 use forge_repo_tools::{
     DeployChecklistInput, PreCiGateInput, PreCiGateVerdict, ReleaseMode, RepoToolsService,
-    ReviewSizeBudget, SystemRepoFs, SystemRepoProcess, DEFAULT_REVIEW_MAX_CHANGED_LINES,
-    DEFAULT_REVIEW_MAX_FILES,
+    ReviewSizeBudget, SystemRepoFs, SystemRepoProcess, TakeoverRequest,
+    DEFAULT_REVIEW_MAX_CHANGED_LINES, DEFAULT_REVIEW_MAX_FILES,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -14,8 +14,81 @@ pub(super) fn run_delivery_subcmd(
     match subcmd {
         "pre-ci-gate" => run_pre_ci_gate_subcmd(svc, rest).map(Some),
         "release-procedure" => run_release_procedure_subcmd(svc, rest).map(Some),
+        "record-takeover" => run_record_takeover_subcmd(svc, rest).map(Some),
         _ => Ok(None),
     }
+}
+
+fn run_record_takeover_subcmd(
+    svc: &RepoToolsService<SystemRepoFs, SystemRepoProcess>,
+    rest: &[String],
+) -> Result<i32, String> {
+    let mut checkpoint: Option<PathBuf> = None;
+    let mut request: Option<PathBuf> = None;
+    let mut format = "text".to_string();
+
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--checkpoint" if i + 1 < rest.len() => {
+                checkpoint = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--request" if i + 1 < rest.len() => {
+                request = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--format" if i + 1 < rest.len() => {
+                let val = rest[i + 1].as_str();
+                if !matches!(val, "json" | "text") {
+                    return Err(format!("--format must be json or text, got {val:?}"));
+                }
+                format = val.to_string();
+                i += 2;
+            }
+            other => {
+                return Err(format!(
+                    "record-takeover: unexpected argument {other:?}\nusage: forge-repo record-takeover --checkpoint <path> --request <path.json> [--format json|text]"
+                ));
+            }
+        }
+    }
+
+    let checkpoint_path =
+        checkpoint.ok_or_else(|| "record-takeover requires --checkpoint <path>".to_string())?;
+    let request_path =
+        request.ok_or_else(|| "record-takeover requires --request <path.json>".to_string())?;
+    let raw = fs::read_to_string(&request_path).map_err(|e| {
+        format!(
+            "failed to read takeover request {}: {e}",
+            request_path.display()
+        )
+    })?;
+    let req: TakeoverRequest = serde_json::from_str(&raw).map_err(|e| {
+        format!(
+            "invalid takeover request JSON {}: {e}",
+            request_path.display()
+        )
+    })?;
+
+    let record = svc
+        .record_takeover(&checkpoint_path, &req)
+        .map_err(|e| e.to_string())?;
+    if format == "json" {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "record-takeover: actor={} state={:?} frozen={} sha256={}",
+            record.actor_id,
+            record.workflow_state_after,
+            record.automation_frozen,
+            record.record_sha256
+        );
+    }
+    Ok(0)
 }
 
 fn run_release_procedure_subcmd(
