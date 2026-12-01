@@ -23,6 +23,7 @@ pub mod ports;
 pub mod pre_ci_gate;
 pub mod process;
 pub mod qa_driver;
+pub mod release_procedure;
 pub mod rust_syntax;
 pub mod style_check;
 pub mod ui_qa;
@@ -91,6 +92,10 @@ pub use pre_ci_gate::{
 };
 pub use process::SystemRepoProcess;
 pub use qa_driver::SystemQaDriver;
+pub use release_procedure::{
+    build_release_plan, run_release_procedure, validate_delivery_checkpoint, DeliveryCheckpoint,
+    ReleaseMode, ReleaseProcedureReport, ReleaseStepKind, ReleaseStepRecord,
+};
 pub use rust_syntax::{
     build_workspace_graph, parse_rust_source, ImplDecl, ImplMethodDecl, ItemDecl, ParsedFile,
     WorkspaceGraph, STD_ROOTS,

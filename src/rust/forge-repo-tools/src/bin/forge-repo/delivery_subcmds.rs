@@ -1,6 +1,7 @@
 use forge_repo_tools::{
-    DeployChecklistInput, PreCiGateInput, PreCiGateVerdict, RepoToolsService, ReviewSizeBudget,
-    SystemRepoFs, SystemRepoProcess, DEFAULT_REVIEW_MAX_CHANGED_LINES, DEFAULT_REVIEW_MAX_FILES,
+    DeployChecklistInput, PreCiGateInput, PreCiGateVerdict, ReleaseMode, RepoToolsService,
+    ReviewSizeBudget, SystemRepoFs, SystemRepoProcess, DEFAULT_REVIEW_MAX_CHANGED_LINES,
+    DEFAULT_REVIEW_MAX_FILES,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -12,8 +13,85 @@ pub(super) fn run_delivery_subcmd(
 ) -> Result<Option<i32>, String> {
     match subcmd {
         "pre-ci-gate" => run_pre_ci_gate_subcmd(svc, rest).map(Some),
+        "release-procedure" => run_release_procedure_subcmd(svc, rest).map(Some),
         _ => Ok(None),
     }
+}
+
+fn run_release_procedure_subcmd(
+    svc: &RepoToolsService<SystemRepoFs, SystemRepoProcess>,
+    rest: &[String],
+) -> Result<i32, String> {
+    let mut checkpoint: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut mode = ReleaseMode::DryRun;
+    let mut saw_mode = false;
+    let mut format = "text".to_string();
+
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--checkpoint" if i + 1 < rest.len() => {
+                checkpoint = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--out" if i + 1 < rest.len() => {
+                out = Some(PathBuf::from(&rest[i + 1]));
+                i += 2;
+            }
+            "--dry-run" => {
+                if saw_mode && mode != ReleaseMode::DryRun {
+                    return Err("pass either --dry-run or --execute, not both".into());
+                }
+                mode = ReleaseMode::DryRun;
+                saw_mode = true;
+                i += 1;
+            }
+            "--execute" => {
+                if saw_mode && mode != ReleaseMode::Execute {
+                    return Err("pass either --dry-run or --execute, not both".into());
+                }
+                mode = ReleaseMode::Execute;
+                saw_mode = true;
+                i += 1;
+            }
+            "--format" if i + 1 < rest.len() => {
+                let val = rest[i + 1].as_str();
+                if !matches!(val, "json" | "text") {
+                    return Err(format!("--format must be json or text, got {val:?}"));
+                }
+                format = val.to_string();
+                i += 2;
+            }
+            other => {
+                return Err(format!(
+                    "release-procedure: unexpected argument {other:?}\nusage: forge-repo release-procedure --checkpoint <path> [--out <path>] [--dry-run | --execute] [--format json|text]"
+                ));
+            }
+        }
+    }
+
+    let checkpoint_path =
+        checkpoint.ok_or_else(|| "release-procedure requires --checkpoint <path>".to_string())?;
+    let report = svc
+        .run_release_procedure(&checkpoint_path, out.as_deref(), mode)
+        .map_err(|e| e.to_string())?;
+
+    if format == "json" {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "release-procedure: mode={:?} succeeded={} steps={} restarts={}",
+            report.mode,
+            report.succeeded,
+            report.steps.len(),
+            report.restarts_recorded.join(",")
+        );
+    }
+    Ok(if report.succeeded { 0 } else { 1 })
 }
 
 fn run_pre_ci_gate_subcmd(

@@ -25,6 +25,7 @@ use crate::ports::{
 };
 use crate::pre_ci_gate::{run_pre_ci_gate, PreCiGateInput, PreCiGateReport};
 use crate::process::SystemRepoProcess;
+use crate::release_procedure::{run_release_procedure, ReleaseMode, ReleaseProcedureReport};
 use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
 use crate::ui_qa::{run_qa, QaRunOutcome};
@@ -165,6 +166,22 @@ where
         input: &PreCiGateInput,
     ) -> Result<PreCiGateReport, RepoToolError> {
         run_pre_ci_gate(&self.fs, &self.proc, &self.repo_root, None, input)
+    }
+
+    pub fn run_release_procedure(
+        &self,
+        checkpoint_path: &Path,
+        record_out: Option<&Path>,
+        mode: ReleaseMode,
+    ) -> Result<ReleaseProcedureReport, RepoToolError> {
+        run_release_procedure(
+            &self.fs,
+            &self.proc,
+            &self.repo_root,
+            checkpoint_path,
+            record_out,
+            mode,
+        )
     }
 
     /// Read-only pin freshness check over a validated `PinCheckInput`.
