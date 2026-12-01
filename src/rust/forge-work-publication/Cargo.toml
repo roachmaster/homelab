@@ -15,7 +15,8 @@ workspace = true
 [dependencies]
 forge-core.workspace = true
 forge-jenkins.workspace = true
-forge-process.workspace = true
+forge-macros.workspace = true
+forge-clients = { path = "../forge-clients", features = ["process", "process-streaming"] }
 forge-work.workspace = true
 forge-work-worker.workspace = true
 base64 = "0.22"
@@ -26,4 +27,4 @@ uuid = { version = "1", features = ["v4", "v5"] }
 rustpython-parser = { version = "=0.4.0", default-features = false, features = ["num-bigint"] }
 
 [dev-dependencies]
-forge-process = { path = "../forge-process", features = ["test-doubles"] }
+forge-clients = { path = "../forge-clients", features = ["process", "test-doubles"] }

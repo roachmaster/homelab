@@ -1,0 +1,11 @@
+owner:
+  name: NodeTask
+  generics: C
+
+commands:
+  - name: "node.info"
+    help: "Configured node ID and compile target (not authenticated identity)"
+    arguments: []
+  - name: "node.status"
+    help: "This node client responded; client-instance uptime, not system health"
+    arguments: []

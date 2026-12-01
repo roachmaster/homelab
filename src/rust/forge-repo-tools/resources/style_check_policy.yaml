@@ -1,0 +1,9 @@
+string_lists:
+  - visibility: pub
+    name: YAML_PORTAL_FILES
+    doc:
+      - "Portal YAML declarations validated by `portal-style-check`."
+    items:
+      - src/rust/forge-ide-web/ui/theme.yaml
+      - src/rust/forge-ide-web/ui/styles.yaml
+      - docs/architecture/forge-ide-system-inventory.yaml

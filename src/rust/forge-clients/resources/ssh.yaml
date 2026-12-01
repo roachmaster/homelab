@@ -1,0 +1,98 @@
+family: ssh
+type_prefix: Ssh
+doc: "`ssh`, `scp`, and `ssh-keygen` remote transport and host-key verification"
+programs:
+  - field: ssh_program
+    const_name: DEFAULT_SSH_PROGRAM
+    default: ssh
+  - field: scp_program
+    const_name: DEFAULT_SCP_PROGRAM
+    default: scp
+  - field: keygen_program
+    const_name: DEFAULT_SSH_KEYGEN_PROGRAM
+    default: ssh-keygen
+structs:
+  - name: SshExecOptions
+    doc: "Typed options for remote command execution via `ssh`."
+    derive_default: true
+    fields:
+      - name: host
+        rust_type: String
+      - name: user
+        rust_type: "Option<String>"
+      - name: transport
+        rust_type: SshTransportOptions
+      - name: extra_ssh_options
+        rust_type: "Vec<String>"
+      - name: argv
+        rust_type: "Vec<String>"
+  - name: ScpCopyToOptions
+    doc: "Typed options for copying a local file/directory to a remote host via `scp`."
+    fields:
+      - name: source
+        rust_type: "std::path::PathBuf"
+      - name: destination
+        rust_type: ScpRemote
+      - name: transport
+        rust_type: SshTransportOptions
+      - name: recursive
+        rust_type: bool
+  - name: ScpCopyFromOptions
+    doc: "Typed options for copying a remote file/directory to a local path via `scp`."
+    fields:
+      - name: source
+        rust_type: ScpRemote
+      - name: destination
+        rust_type: "std::path::PathBuf"
+      - name: transport
+        rust_type: SshTransportOptions
+      - name: recursive
+        rust_type: bool
+  - name: SshKeygenLookupOptions
+    doc: "Typed options for looking up a host key entry in a `known_hosts` file via `ssh-keygen -F`."
+    fields:
+      - name: host
+        rust_type: String
+      - name: known_hosts_file
+        rust_type: "std::path::PathBuf"
+ops:
+  - name: exec
+    doc: "`ssh` remote command execution"
+    program_field: ssh_program
+    options_type: SshExecOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    argv_steps:
+      - helper_argv_fn: push_exec_args
+  - name: scp_copy_to
+    doc: "`scp` upload to remote host"
+    program_field: scp_program
+    options_type: ScpCopyToOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    argv_steps:
+      - helper_argv_fn: push_scp_copy_to_args
+  - name: scp_copy_from
+    doc: "`scp` download from remote host"
+    program_field: scp_program
+    options_type: ScpCopyFromOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    argv_steps:
+      - helper_argv_fn: push_scp_copy_from_args
+  - name: keygen_lookup
+    doc: "`ssh-keygen -F` known_hosts lookup"
+    program_field: keygen_program
+    options_type: SshKeygenLookupOptions
+    options_by_ref: true
+    skip_options_struct: true
+    validations:
+      - helper_validate_fn: validate_keygen_lookup
+    argv_steps:
+      - literal: "-F"
+      - required_string: host
+      - literal: "-f"
+      - required_path: known_hosts_file

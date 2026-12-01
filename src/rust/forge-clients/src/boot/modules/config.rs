@@ -6,18 +6,24 @@ use std::fmt;
 
 #[cfg(all(feature = "process", any(test, feature = "test-doubles")))]
 use crate::process::boot::memory::MemoryProcessClient;
+#[cfg(all(feature = "process-streaming", any(test, feature = "test-doubles")))]
+use crate::process::MemoryProcessSession;
 #[cfg(feature = "git")]
 use crate::process::TeardownPolicy;
 #[cfg(feature = "process")]
 use crate::process::{self, ProcessSpyRecorder};
-
-#[cfg(feature = "git")]
-use crate::git::GitPolicy;
+#[cfg(feature = "process-streaming")]
+use crate::process::{ProcessSessionConfig, SessionSpyRecorder};
 
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 use crate::disk::MemoryDiskClient;
 #[cfg(feature = "disk")]
 use crate::disk::{DiskConfig, DiskSpyRecorder};
+
+#[cfg(all(feature = "fs", any(test, feature = "test-doubles")))]
+use crate::fs::MemoryFsClient;
+#[cfg(feature = "fs")]
+use crate::fs::{FsConfig, FsSpyRecorder};
 
 #[cfg(all(feature = "node", any(test, feature = "test-doubles")))]
 use crate::node::MemoryNodeClient;
@@ -26,8 +32,15 @@ use crate::node::{NodeConfig, NodeSpyRecorder};
 
 #[cfg(all(feature = "process", not(any(test, feature = "test-doubles"))))]
 type ProcessMemoryPlaceholder = std::convert::Infallible;
+#[cfg(all(
+    feature = "process-streaming",
+    not(any(test, feature = "test-doubles"))
+))]
+type ProcessSessionMemoryPlaceholder = std::convert::Infallible;
 #[cfg(all(feature = "disk", not(any(test, feature = "test-doubles"))))]
 type DiskMemoryPlaceholder = std::convert::Infallible;
+#[cfg(all(feature = "fs", not(any(test, feature = "test-doubles"))))]
+type FsMemoryPlaceholder = std::convert::Infallible;
 #[cfg(all(feature = "node", not(any(test, feature = "test-doubles"))))]
 type NodeMemoryPlaceholder = std::convert::Infallible;
 
@@ -43,10 +56,6 @@ pub enum SpyInner<ProdCfg, Mem> {
 }
 
 /// Boot-time core selection per client capability.
-///
-/// Decides strictly at composition/boot time whether a client runs over the
-/// production OS adapter, an in-memory scripted double, or a transparent
-/// [`SpyIoClient`](crate::spy::SpyIoClient) decorator over either.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoreMode<ProdCfg, Mem, Rec> {
     Production(ProdCfg),
@@ -62,18 +71,15 @@ pub enum CoreMode<ProdCfg, Mem, Rec> {
 }
 
 impl<ProdCfg, Mem, Rec> CoreMode<ProdCfg, Mem, Rec> {
-    /// Select the production OS adapter with `config`.
     pub fn production(config: ProdCfg) -> Self {
         Self::Production(config)
     }
 
-    /// Select an in-memory double (requires `test-doubles` or `#[cfg(test)]`).
     #[cfg(any(test, feature = "test-doubles"))]
     pub fn memory(double: Mem) -> Self {
         Self::Memory(double)
     }
 
-    /// Attach `recorder` around a production OS adapter configured with `config`.
     pub fn spy_production(config: ProdCfg, recorder: Rec) -> Self {
         Self::Spy {
             inner: SpyInner::Production(config),
@@ -81,7 +87,6 @@ impl<ProdCfg, Mem, Rec> CoreMode<ProdCfg, Mem, Rec> {
         }
     }
 
-    /// Attach `recorder` around an in-memory double (requires `test-doubles` or `#[cfg(test)]`).
     #[cfg(any(test, feature = "test-doubles"))]
     pub fn spy_memory(double: Mem, recorder: Rec) -> Self {
         Self::Spy {
@@ -99,164 +104,45 @@ pub type ProcessCoreMode = CoreMode<process::Config, MemoryProcessClient, Proces
 #[cfg(all(feature = "process", not(any(test, feature = "test-doubles"))))]
 pub type ProcessCoreMode = CoreMode<process::Config, ProcessMemoryPlaceholder, ProcessSpyRecorder>;
 
-/// Boot-time configuration for the `git` client (process core mode + [`GitPolicy`]).
-#[cfg(feature = "git")]
-#[derive(Clone, Debug)]
-pub struct GitConfig {
-    pub core: ProcessCoreMode,
-    pub policy: GitPolicy,
-}
+/// Core selection for the `process-streaming` session client.
+#[cfg(all(feature = "process-streaming", any(test, feature = "test-doubles")))]
+pub type ProcessSessionCoreMode =
+    CoreMode<ProcessSessionConfig, MemoryProcessSession, SessionSpyRecorder>;
 
-#[cfg(feature = "git")]
-impl GitConfig {
-    /// Production git client over `SystemProcessClient` with the supplied [`GitPolicy`].
-    pub fn production(process_config: process::Config, policy: GitPolicy) -> Self {
-        Self {
-            core: ProcessCoreMode::Production(process_config),
-            policy,
-        }
-    }
-
-    /// Production git client with default process bounds and default [`GitPolicy`].
-    pub fn production_default() -> Self {
-        Self::production(process::Config::default(), GitPolicy::default())
-    }
-
-    /// In-memory scripted git client (requires `test-doubles` or `#[cfg(test)]`).
-    #[cfg(any(test, feature = "test-doubles"))]
-    pub fn memory(double: MemoryProcessClient, policy: GitPolicy) -> Self {
-        Self {
-            core: ProcessCoreMode::Memory(double),
-            policy,
-        }
-    }
-
-    /// Spy-wrapped production git client.
-    pub fn spy_production(
-        process_config: process::Config,
-        recorder: ProcessSpyRecorder,
-        policy: GitPolicy,
-    ) -> Self {
-        Self {
-            core: ProcessCoreMode::spy_production(process_config, recorder),
-            policy,
-        }
-    }
-
-    /// Spy-wrapped in-memory scripted git client (requires `test-doubles` or `#[cfg(test)]`).
-    #[cfg(any(test, feature = "test-doubles"))]
-    pub fn spy_memory(
-        double: MemoryProcessClient,
-        recorder: ProcessSpyRecorder,
-        policy: GitPolicy,
-    ) -> Self {
-        Self {
-            core: ProcessCoreMode::spy_memory(double, recorder),
-            policy,
-        }
-    }
-}
-
-#[cfg(feature = "git")]
-impl Default for GitConfig {
-    fn default() -> Self {
-        Self::production_default()
-    }
-}
+/// Core selection for the `process-streaming` session client.
+#[cfg(all(
+    feature = "process-streaming",
+    not(any(test, feature = "test-doubles"))
+))]
+pub type ProcessSessionCoreMode =
+    CoreMode<ProcessSessionConfig, ProcessSessionMemoryPlaceholder, SessionSpyRecorder>;
 
 /// Core selection for the `disk` client.
 #[cfg(all(feature = "disk", any(test, feature = "test-doubles")))]
 pub type DiskCoreMode = CoreMode<DiskConfig, MemoryDiskClient, DiskSpyRecorder>;
 
-/// Core selection for the `disk` client.
 #[cfg(all(feature = "disk", not(any(test, feature = "test-doubles"))))]
 pub type DiskCoreMode = CoreMode<DiskConfig, DiskMemoryPlaceholder, DiskSpyRecorder>;
+
+/// Core selection for the `fs` client.
+#[cfg(all(feature = "fs", any(test, feature = "test-doubles")))]
+pub type FsCoreMode = CoreMode<FsConfig, MemoryFsClient, FsSpyRecorder>;
+
+#[cfg(all(feature = "fs", not(any(test, feature = "test-doubles"))))]
+pub type FsCoreMode = CoreMode<FsConfig, FsMemoryPlaceholder, FsSpyRecorder>;
 
 /// Core selection for the `node` client.
 #[cfg(all(feature = "node", any(test, feature = "test-doubles")))]
 pub type NodeCoreMode = CoreMode<NodeConfig, MemoryNodeClient, NodeSpyRecorder>;
 
-/// Core selection for the `node` client.
 #[cfg(all(feature = "node", not(any(test, feature = "test-doubles"))))]
 pub type NodeCoreMode = CoreMode<NodeConfig, NodeMemoryPlaceholder, NodeSpyRecorder>;
 
-/// Boot-time configuration selecting which `forge-clients` capabilities are enabled
-/// and which core (`Production`, `Memory`, or `Spy`) backs each enabled client.
-///
-/// Leaving a client field `None` omits that client's binding from
-/// `boot::register`'s `provides` list, causing any downstream group whose
-/// `requires` names that binding to fail immediately at `Registry::freeze()`.
-#[derive(Clone, Debug, Default)]
-pub struct FacadeConfig {
-    #[cfg(feature = "process")]
-    pub process: Option<ProcessCoreMode>,
-    #[cfg(feature = "git")]
-    pub git: Option<GitConfig>,
-    #[cfg(feature = "disk")]
-    pub disk: Option<DiskCoreMode>,
-    #[cfg(feature = "node")]
-    pub node: Option<NodeCoreMode>,
-}
-
-impl FacadeConfig {
-    /// Construct an empty facade configuration with all compiled clients disabled (`None`).
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
-    /// Enable the `process` client with the given [`ProcessCoreMode`].
-    #[cfg(feature = "process")]
-    pub fn with_process(mut self, mode: ProcessCoreMode) -> Self {
-        self.process = Some(mode);
-        self
-    }
-
-    /// Enable the `git` client with the given [`GitConfig`].
-    #[cfg(feature = "git")]
-    pub fn with_git(mut self, config: GitConfig) -> Self {
-        self.git = Some(config);
-        self
-    }
-
-    /// Enable the `disk` client with the given [`DiskCoreMode`].
-    #[cfg(feature = "disk")]
-    pub fn with_disk(mut self, mode: DiskCoreMode) -> Self {
-        self.disk = Some(mode);
-        self
-    }
-
-    /// Enable the `node` client with the given [`NodeCoreMode`].
-    #[cfg(feature = "node")]
-    pub fn with_node(mut self, mode: NodeCoreMode) -> Self {
-        self.node = Some(mode);
-        self
-    }
-
-    /// Pure freeze-time validation across all enabled clients. Performs zero I/O.
-    pub fn validate(&self) -> Result<(), FacadeError> {
-        #[cfg(feature = "process")]
-        if let Some(mode) = &self.process {
-            validate_process_mode("process", mode)?;
-        }
-
-        #[cfg(feature = "git")]
-        if let Some(git) = &self.git {
-            validate_git_config(git)?;
-        }
-
-        #[cfg(feature = "disk")]
-        if let Some(mode) = &self.disk {
-            validate_disk_mode(mode)?;
-        }
-
-        #[cfg(feature = "node")]
-        if let Some(mode) = &self.node {
-            validate_node_mode(mode)?;
-        }
-
-        Ok(())
-    }
-}
+forge_macros::render_template!(
+    "forge-clients/resources/boot_facade.yaml",
+    "forge-clients/templates/boot_config.tmpl",
+    "forge-clients/resources/boot_facade.schema.yaml",
+);
 
 #[cfg(feature = "process")]
 fn extract_process_config(mode: &ProcessCoreMode) -> &process::Config {
@@ -286,6 +172,29 @@ fn validate_process_mode(client_name: &str, mode: &ProcessCoreMode) -> Result<()
     extract_process_config(mode)
         .validate()
         .map_err(|err| FacadeError::Configuration(format!("{client_name} config invalid: {err}")))
+}
+
+#[cfg(feature = "process-streaming")]
+fn validate_process_session_mode(mode: &ProcessSessionCoreMode) -> Result<(), FacadeError> {
+    match mode {
+        CoreMode::Production(_)
+        | CoreMode::Spy {
+            inner: SpyInner::Production(_),
+            ..
+        } => Ok(()),
+        #[cfg(any(test, feature = "test-doubles"))]
+        CoreMode::Memory(_)
+        | CoreMode::Spy {
+            inner: SpyInner::Memory(_),
+            ..
+        } => Ok(()),
+        #[cfg(not(any(test, feature = "test-doubles")))]
+        CoreMode::_MemoryDisabled(never, _)
+        | CoreMode::Spy {
+            inner: SpyInner::_MemoryDisabled(never, _),
+            ..
+        } => match *never {},
+    }
 }
 
 #[cfg(feature = "git")]
@@ -354,6 +263,31 @@ fn validate_disk_mode(mode: &DiskCoreMode) -> Result<(), FacadeError> {
         } => cfg
             .validate()
             .map_err(|err| FacadeError::Configuration(format!("disk config invalid: {err}"))),
+        #[cfg(any(test, feature = "test-doubles"))]
+        CoreMode::Memory(_)
+        | CoreMode::Spy {
+            inner: SpyInner::Memory(_),
+            ..
+        } => Ok(()),
+        #[cfg(not(any(test, feature = "test-doubles")))]
+        CoreMode::_MemoryDisabled(never, _)
+        | CoreMode::Spy {
+            inner: SpyInner::_MemoryDisabled(never, _),
+            ..
+        } => match *never {},
+    }
+}
+
+#[cfg(feature = "fs")]
+fn validate_fs_mode(mode: &FsCoreMode) -> Result<(), FacadeError> {
+    match mode {
+        CoreMode::Production(cfg)
+        | CoreMode::Spy {
+            inner: SpyInner::Production(cfg),
+            ..
+        } => cfg
+            .validate()
+            .map_err(|err| FacadeError::Configuration(format!("fs config invalid: {err}"))),
         #[cfg(any(test, feature = "test-doubles"))]
         CoreMode::Memory(_)
         | CoreMode::Spy {

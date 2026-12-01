@@ -10,11 +10,12 @@ remote = ["dep:forge-remote"]
 yaml = ["dep:serde", "dep:serde_yaml_ng"]
 write-contract = ["dep:serde"]
 managed-writes = ["write-contract", "dep:nix", "dep:serde_json"]
-cli = ["yaml", "dep:serde_json"]
+cli = ["yaml", "dep:serde_json", "dep:forge-macros"]
 
 [dependencies]
 forge-remote = { path = "../forge-remote", optional = true }
 forge-core.workspace = true
+forge-macros = { workspace = true, optional = true }
 sha2 = "=0.10.9"
 cap-std = "=4.0.3"
 cap-fs-ext = "=4.0.3"

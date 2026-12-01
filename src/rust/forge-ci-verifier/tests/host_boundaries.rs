@@ -19,7 +19,10 @@ use std::time::{Duration, Instant};
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!("forge-verifier-{}", uuid::Uuid::new_v4()));
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let p = base.join(format!("forge-verifier-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&p).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
         Self(p)
@@ -150,6 +153,14 @@ fn native_executor_bounds_output_deadline_and_cancellation() {
     };
     assert!(NativeProcess.execute(p).is_err());
 }
+fn test_build_uid() -> u32 {
+    let euid = nix::unistd::geteuid().as_raw();
+    if euid == 0 {
+        65534
+    } else {
+        euid
+    }
+}
 fn fixture() -> (Temp, PathBuf, PathBuf, PathBuf, ArtifactIdentity) {
     let t = Temp::new();
     let target = t.0.join("target");
@@ -173,19 +184,24 @@ fn fixture() -> (Temp, PathBuf, PathBuf, PathBuf, ArtifactIdentity) {
         b"actual host fixture",
     )
     .unwrap();
-    fn modes(path: &Path) {
+    let euid = nix::unistd::geteuid().as_raw();
+    let build_uid = test_build_uid();
+    fn modes(path: &Path, owner: Option<u32>) {
         let m = path.symlink_metadata().unwrap();
         if m.is_dir() {
             fs::set_permissions(path, fs::Permissions::from_mode(0o750)).unwrap();
             for e in fs::read_dir(path).unwrap() {
-                modes(&e.unwrap().path())
+                modes(&e.unwrap().path(), owner)
             }
         } else {
             fs::set_permissions(path, fs::Permissions::from_mode(0o640)).unwrap()
         }
+        if let Some(uid) = owner {
+            nix::unistd::chown(path, Some(nix::unistd::Uid::from_raw(uid)), None).unwrap();
+        }
     }
-    modes(&target);
-    modes(&results);
+    modes(&target, (euid == 0).then_some(build_uid));
+    modes(&results, None);
     let id = ArtifactIdentity {
         action_id: uuid::Uuid::new_v4().to_string(),
         source_commit: "a".repeat(40),
@@ -205,7 +221,7 @@ fn seal(
         target,
         assets,
         commands: &[json!({"argv":["fixed-fixture-build"],"returncode":0})],
-        build_uid: nix::unistd::geteuid().as_raw(),
+        build_uid: test_build_uid(),
         results,
         reader_group: nix::unistd::getegid().as_raw(),
         cancelled: &AtomicBool::new(false),
@@ -231,14 +247,37 @@ fn artifact_capture_is_real_bound_and_replay_checks_every_byte() {
 #[test]
 fn artifact_capture_rejects_escape_symlink_missing_and_unexplained_links() {
     let (_t, target, assets, results, id) = fixture();
+    assert_eq!(
+        seal_portal_artifacts(ArtifactSealRequest {
+            identity: &id,
+            target: &target,
+            assets: &assets,
+            commands: &[],
+            build_uid: 0,
+            results: &results,
+            reader_group: nix::unistd::getegid().as_raw(),
+            cancelled: &AtomicBool::new(false),
+        })
+        .unwrap_err(),
+        "invalid_artifact_identity"
+    );
     let external = results.join("assets");
     fs::create_dir(&external).unwrap();
-    assert!(seal(&id, &target, &external, &results).is_err());
+    assert_eq!(
+        seal(&id, &target, &external, &results).unwrap_err(),
+        "artifact_assets_escaped"
+    );
     fs::remove_file(assets.join("app.wasm")).unwrap();
     symlink("/etc/passwd", assets.join("app.wasm")).unwrap();
-    assert!(seal(&id, &target, &assets, &results).is_err());
+    assert_eq!(
+        seal(&id, &target, &assets, &results).unwrap_err(),
+        "artifact_nonregular"
+    );
     fs::remove_file(assets.join("app.wasm")).unwrap();
-    assert!(seal(&id, &target, &assets, &results).is_err());
+    assert_eq!(
+        seal(&id, &target, &assets, &results).unwrap_err(),
+        "artifact_assets_incomplete"
+    );
 }
 #[test]
 fn cargo_host_accepts_only_exact_owned_alias_and_cancel_never_publishes() {
@@ -266,7 +305,7 @@ fn cargo_host_accepts_only_exact_owned_alias_and_cancel_never_publishes() {
         target: &target,
         assets: &assets,
         commands: &[],
-        build_uid: nix::unistd::geteuid().as_raw(),
+        build_uid: test_build_uid(),
         results: &results,
         reader_group: nix::unistd::getegid().as_raw(),
         cancelled: &AtomicBool::new(true)
@@ -325,7 +364,15 @@ fn normal_producer_wire_envelopes_are_accepted_and_db_inputs_are_not_spool_reque
     for case in cases {
         let spool = &case["native_v4_public_spool"];
         let request: ActionRequest = serde_json::from_value(spool.clone()).unwrap();
-        request.validate(&request.action_id, &config()).unwrap();
+        let mut cfg = config();
+        if case["scope"] == "main" {
+            assert_eq!(
+                request.validate(&request.action_id, &cfg).unwrap_err(),
+                "portal_artifact_export_required_on_main"
+            );
+            cfg.portal_artifact_export = true;
+        }
+        request.validate(&request.action_id, &cfg).unwrap();
         assert_eq!(spool.as_object().unwrap().len(), 12);
         assert_eq!(
             request.expected_main,

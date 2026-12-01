@@ -79,16 +79,16 @@ impl ValidatedTransition {
             .and_then(|(review, attempt)| review.map(|review| (review, attempt)))
     }
 }
-pub(crate) fn require(
-    tx: &Tx<'_, '_>,
-    store: &PgWorkStore,
+pub(crate) fn require_in_scope(
+    tx_scope_id: u64,
+    owner: &str,
     target: Target<'_>,
     operation: Operation,
     permit: Option<&ValidatedTransition>,
 ) -> Result<(), WorkError> {
     if let Some(permit) = permit {
-        if permit.transaction != tx.scope_id()
-            || permit.owner != store.owner
+        if permit.transaction != tx_scope_id
+            || permit.owner != owner
             || permit.project != target.project
             || permit.task != target.task
             || permit.revision != target.revision
@@ -100,4 +100,13 @@ pub(crate) fn require(
         return Err(WorkError::rejected(409, "not_reviewable"));
     }
     Ok(())
+}
+pub(crate) fn require(
+    tx: &Tx<'_, '_>,
+    store: &PgWorkStore,
+    target: Target<'_>,
+    operation: Operation,
+    permit: Option<&ValidatedTransition>,
+) -> Result<(), WorkError> {
+    require_in_scope(tx.scope_id(), &store.owner, target, operation, permit)
 }

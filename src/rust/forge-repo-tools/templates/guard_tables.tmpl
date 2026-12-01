@@ -1,0 +1,62 @@
+{{#site_tables}}
+{{#doc.first()}}
+{{{doc.doc_lines("/// ")}}}
+{{/doc.first()}}
+{{#visibility}}{{{.}}} {{/visibility}}const {{name.rust_ident()}}: &[{{entry_type.rust_ident()}}] = &[
+{{#entries}}
+    ({{{path.rust_str()}}}, {{max_count}}, {{{reason.rust_str()}}}),
+{{/entries}}
+];
+
+{{/site_tables}}
+{{#layer_dag}}
+fn {{allowed_fn.rust_ident()}}(layer: &str) -> Option<&'static [&'static str]> {
+    match layer {
+{{#layers}}
+        {{{name.rust_str()}}} => Some(&[
+{{#allowed}}
+            {{{.rust_str()}}},
+{{/allowed}}
+        ]),
+{{/layers}}
+        _ => None,
+    }
+}
+
+fn {{known_fn.rust_ident()}}() -> BTreeSet<&'static str> {
+    [
+{{#layers}}
+        {{{name.rust_str()}}},
+{{/layers}}
+    ]
+    .into_iter()
+    .collect()
+}
+
+{{/layer_dag}}
+{{#string_lists}}
+{{#doc.first()}}
+{{{doc.doc_lines("/// ")}}}
+{{/doc.first()}}
+{{#visibility}}{{{.}}} {{/visibility}}const {{name.rust_ident()}}: &[&str] = &[
+{{#items}}
+    {{{.rust_str()}}},
+{{/items}}
+];
+
+{{/string_lists}}
+{{#profile_tables}}
+{{#doc.first()}}
+{{{doc.doc_lines("/// ")}}}
+{{/doc.first()}}
+{{#visibility}}{{{.}}} {{/visibility}}const {{name.rust_ident()}}: &[(&str, &[&str])] = &[
+{{#entries}}
+    ({{{package.rust_str()}}}, &[
+{{#args}}
+        {{{.rust_str()}}},
+{{/args}}
+    ]),
+{{/entries}}
+];
+
+{{/profile_tables}}

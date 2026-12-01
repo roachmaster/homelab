@@ -1,0 +1,111 @@
+family: gh
+type_prefix: Gh
+doc: "GitHub CLI (`gh`) API, auth, and version queries"
+programs:
+  - field: program
+    const_name: DEFAULT_GH_PROGRAM
+    default: gh
+enums:
+  - name: GhHttpMethod
+    doc: "HTTP method passed to `gh api --method`."
+    variants:
+      - name: Get
+      - name: Post
+      - name: Patch
+      - name: Put
+      - name: Delete
+    str_method:
+      fn_name: as_flag
+      arms:
+        - variant: Get
+          value: GET
+        - variant: Post
+          value: POST
+        - variant: Patch
+          value: PATCH
+        - variant: Put
+          value: PUT
+        - variant: Delete
+          value: DELETE
+ops:
+  - name: api
+    doc: "`gh api`"
+    program_field: program
+    options_type: GhApiOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    stdin_bytes_field: stdin_body
+    options_fields:
+      - name: endpoint
+        rust_type: String
+      - name: hostname
+        rust_type: "Option<String>"
+      - name: method
+        rust_type: "Option<GhHttpMethod>"
+      - name: headers
+        rust_type: "Vec<String>"
+      - name: jq
+        rust_type: "Option<String>"
+      - name: stdin_body
+        rust_type: "Option<Vec<u8>>"
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - flag_safe_token: true
+        field: endpoint
+        error_field: "gh.api.endpoint"
+      - optional_flag_safe_token: true
+        field: hostname
+        error_field: "gh.api.hostname"
+      - list_non_empty_args: true
+        field: headers
+        error_field: "gh.api.headers"
+      - optional_non_empty_arg: true
+        field: jq
+        error_field: "gh.api.jq"
+      - extra_args: true
+        field: extra_args
+        error_field: "gh.api.extra_args"
+    argv_steps:
+      - literal: "api"
+      - optional_string: hostname
+        flag: "--hostname"
+      - optional_enum_str: true
+        field: method
+        method: as_flag
+        flag: "--method"
+      - repeated_string: headers
+        flag: "--header"
+      - optional_string: jq
+        flag: "--jq"
+      - required_string: endpoint
+      - if_some_literals:
+          field: stdin_body
+          literals:
+            - "--input"
+            - "-"
+      - extend_args: extra_args
+  - name: auth_setup_git
+    doc: "`gh auth setup-git`"
+    program_field: program
+    no_options: true
+    return_raw_response: true
+    argv_steps:
+      - literal: "auth"
+      - literal: "setup-git"
+  - name: auth_status
+    doc: "`gh auth status`"
+    program_field: program
+    no_options: true
+    return_raw_response: true
+    argv_steps:
+      - literal: "auth"
+      - literal: "status"
+  - name: version
+    doc: "`gh --version`"
+    program_field: program
+    no_options: true
+    return_raw_response: true
+    argv_steps:
+      - literal: "--version"

@@ -118,9 +118,9 @@ fn configure_pipeline(
     if native {
         config["require_main_ancestor"] = json!(true);
         config["results_root"] = json!(NATIVE_RESULTS);
-    }
-    if config.get("portal_artifact_export").is_none() {
-        config["portal_artifact_export"] = json!(native);
+        config["portal_artifact_export"] = json!(true);
+    } else if config.get("portal_artifact_export").is_none() {
+        config["portal_artifact_export"] = json!(false);
     }
     if let Some(selection) = registry {
         selection.apply(&mut config)?;

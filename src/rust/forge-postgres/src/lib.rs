@@ -86,3 +86,7 @@ pub use worker_context::NativeDeliveryContext;
 mod work_receipt_replay;
 
 mod work_transition;
+
+#[cfg(test)]
+#[path = "lib_sql_redacted_guard_test.rs"]
+mod sql_redacted_guard_tests;

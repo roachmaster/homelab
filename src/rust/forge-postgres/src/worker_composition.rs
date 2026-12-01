@@ -162,21 +162,21 @@ pub fn coding_peer_contexts(config: &WorkerConfig) -> Option<Box<dyn PeerContext
 
 /// Bounded workspace git for the external context (work_worker.py's
 /// _workspace_git with the default_external_context_factory's 40s
-/// bound) over `forge-process`'s hardened `GitClient`.
-pub struct WorkspaceGit<P = forge_process::SystemProcessClient> {
-    git: forge_process::GitClient<P>,
+/// bound) over `forge-clients`' hardened `GitClient`.
+pub struct WorkspaceGit<P = forge_clients::process::SystemProcessClient> {
+    git: forge_clients::git::GitClient<P>,
 }
 
-impl Default for WorkspaceGit<forge_process::SystemProcessClient> {
+impl Default for WorkspaceGit<forge_clients::process::SystemProcessClient> {
     fn default() -> Self {
-        Self::new(forge_process::SystemProcessClient::default())
+        Self::new(forge_clients::process::SystemProcessClient::default())
     }
 }
 
 impl<P> WorkspaceGit<P> {
     pub fn new(client: P) -> Self {
         Self {
-            git: forge_process::GitClient::with_default_policy(client),
+            git: forge_clients::git::GitClient::with_default_policy(client),
         }
     }
 }
@@ -184,18 +184,18 @@ impl<P> WorkspaceGit<P> {
 impl<P> ExternalGitPort for WorkspaceGit<P>
 where
     P: forge_core::io_client::IoClient<
-            Request = forge_process::ProcessRequest,
-            Response = forge_process::ProcessResponse,
-            Error = forge_process::ProcessError,
+            Request = forge_clients::process::ProcessRequest,
+            Response = forge_clients::process::ProcessResponse,
+            Error = forge_clients::process::ProcessError,
         > + Send
         + Sync,
 {
     fn git_bytes(&mut self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, WorkerError> {
         self.git.run_bytes(repo, args).map_err(|err| match err {
-            forge_process::GitError::Process(forge_process::ProcessError::TimedOut { .. }) => {
-                WorkerError::protocol("git timed out".to_string())
-            }
-            forge_process::GitError::NonZero { status, stderr, .. } => {
+            forge_clients::git::GitError::Process(
+                forge_clients::process::ProcessError::TimedOut { .. },
+            ) => WorkerError::protocol("git timed out".to_string()),
+            forge_clients::git::GitError::NonZero { status, stderr, .. } => {
                 WorkerError::protocol(format!("git exited with {status}: {stderr}"))
             }
             other => WorkerError::protocol(other.to_string()),
@@ -223,61 +223,5 @@ pub fn coding_usage_poll_store(config: &WorkerConfig) -> Arc<dyn UsagePollStore>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use forge_process::boot::memory::MemoryProcessClient;
-    use forge_process::{EnvPolicy, ExitStatus, StdioPolicy, TeardownPolicy, TimeoutPolicy};
-
-    #[test]
-    fn workspace_git_pins_studio_git_policy_and_maps_outcomes() {
-        let double = MemoryProcessClient::new();
-        double.push_exit(0, b"blob-bytes", b"");
-        double.push_exit(128, b"", b"fatal: bad revision");
-        double.push_timeout(Duration::from_secs(40), true);
-
-        let mut git = WorkspaceGit::new(double.clone());
-        let ok = git
-            .git_bytes(Path::new("/repo"), &["cat-file", "-p", "HEAD"])
-            .unwrap();
-        assert_eq!(ok, b"blob-bytes");
-
-        let nz = git.git_bytes(Path::new("/repo"), &["status"]).unwrap_err();
-        assert!(nz.to_string().contains("exited with"));
-
-        let timed = git.git_bytes(Path::new("/repo"), &["log"]).unwrap_err();
-        assert!(timed.to_string().contains("git timed out"));
-
-        let recorded = double.recorded_requests();
-        assert_eq!(recorded.len(), 3);
-        assert_eq!(
-            recorded[0].timeout,
-            TimeoutPolicy::Bounded(Duration::from_secs(40))
-        );
-        assert_eq!(
-            recorded[0].teardown,
-            TeardownPolicy::ProcessGroup {
-                grace: Duration::from_secs(2),
-                kill_wait: Duration::from_secs(2),
-            }
-        );
-        assert!(matches!(
-            recorded[0].stdio,
-            StdioPolicy::Capture {
-                max_stdout: Some(16_777_216),
-                max_stderr: Some(1_048_576),
-                discard_stderr: false,
-            }
-        ));
-        match &recorded[0].env {
-            EnvPolicy::Cleared { set, .. } => {
-                assert_eq!(set.get("PATH").map(String::as_str), Some("/usr/bin"));
-                assert_eq!(
-                    set.get("GIT_TERMINAL_PROMPT").map(String::as_str),
-                    Some("0")
-                );
-            }
-            other => panic!("expected cleared env, got {other:?}"),
-        }
-        let _ = ExitStatus::Exited(0);
-    }
-}
+#[path = "worker_composition_test.rs"]
+mod tests;

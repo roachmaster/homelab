@@ -10,6 +10,7 @@
 //! - R7 (`missing-module`): `mod foo;` has no backing file (warn if `#[cfg]`-gated)
 //! - R8 (`orphan-file`, warn): `.rs` file not reached from any crate root
 
+use crate::check_process_exec::is_strictly_cfg_test;
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse};
 use crate::rust_syntax::{
@@ -75,6 +76,10 @@ fn is_descendant(module: &str, ancestor: &str) -> bool {
         || (module.len() > ancestor.len()
             && module.starts_with(ancestor)
             && module.as_bytes()[ancestor.len()..].starts_with(b"::"))
+}
+
+fn cfg_is_test_only(cfg: Option<&str>) -> bool {
+    cfg.is_some_and(is_strictly_cfg_test)
 }
 
 fn parent_module(module: &str) -> &str {
@@ -180,12 +185,12 @@ impl<'a> Index<'a> {
         self.root_of(module) == self.crate_of(module)
     }
 
-    fn is_conditional(&self, module: &str) -> bool {
+    fn is_cfg_test(&self, module: &str) -> bool {
         let segments: Vec<&str> = module.split("::").collect();
         for cut in 2..=segments.len() {
             let prefix = segments[..cut].join("::");
             if let Some(decl) = self.mod_decl.get(&prefix) {
-                if decl.cfg.is_some() {
+                if cfg_is_test_only(decl.cfg.as_deref()) {
                     return true;
                 }
             }
@@ -257,7 +262,7 @@ impl<'a> Index<'a> {
             return Some(Resolved::Module(child.clone()));
         }
         for mac in &m.macros {
-            if mac.first_ident.as_deref() == Some(name) {
+            if mac.first_ident.as_deref() == Some(name) || mac.name == "render_template" {
                 return Some(Resolved::Macro);
             }
         }
@@ -357,6 +362,7 @@ impl<'a> Index<'a> {
             let found = self.resolve_in_module(&current, segment, from_module, seen)?;
             match found {
                 Resolved::Module(next_mod) => current = next_mod,
+                Resolved::Macro => return Some(Resolved::Macro),
                 _ => return None,
             }
         }
@@ -390,6 +396,16 @@ where
 pub fn check_graph_imports(graph: &WorkspaceGraph) -> Vec<ImportFinding> {
     let index = Index::new(graph);
     let mut findings = Vec::new();
+    for err in &graph.errors {
+        findings.push(ImportFinding::new(
+            "R0",
+            "error",
+            &err.file,
+            err.line,
+            "",
+            format!("parse error prevented full import check: {}", err.message),
+        ));
+    }
     findings.extend(check_imports_r1_r2(&index));
     findings.extend(check_lib_shape_r3(&index));
     findings.extend(check_collisions_r5(&index));
@@ -515,7 +531,7 @@ fn check_lib_shape_r3(index: &Index<'_>) -> Vec<ImportFinding> {
             continue;
         }
         for item in &m.items {
-            if item.in_inline_mod {
+            if item.in_inline_mod || item.proc_macro {
                 continue;
             }
             findings.push(ImportFinding::new(
@@ -668,17 +684,17 @@ fn public_surface(index: &Index<'_>, root: &str) -> BTreeSet<(String, String)> {
             continue;
         };
         for item in &m.items {
-            if item.visibility == "pub" && item.cfg.is_none() {
+            if item.visibility == "pub" && !cfg_is_test_only(item.cfg.as_deref()) {
                 surface.insert((module.clone(), item.name.clone()));
             }
         }
         for decl in &m.mods {
-            if decl.visibility == "pub" && decl.cfg.is_none() {
+            if decl.visibility == "pub" && !cfg_is_test_only(decl.cfg.as_deref()) {
                 queue.push_back(decl.declared.clone());
             }
         }
         for imp in &m.imports {
-            if !imp.visibility.starts_with("pub") || imp.cfg.is_some() {
+            if !imp.visibility.starts_with("pub") || cfg_is_test_only(imp.cfg.as_deref()) {
                 continue;
             }
             if imp.glob {
@@ -719,7 +735,7 @@ fn check_unreachable_pub_r4(index: &Index<'_>) -> Vec<ImportFinding> {
         if module.split("::").any(|seg| seg == "tests") {
             continue;
         }
-        if index.is_conditional(module) {
+        if index.is_cfg_test(module) {
             continue;
         }
         let root = index.root_of(module);
@@ -727,7 +743,7 @@ fn check_unreachable_pub_r4(index: &Index<'_>) -> Vec<ImportFinding> {
             continue;
         };
         for item in &m.items {
-            if item.visibility != "pub" || item.cfg.is_some() {
+            if item.visibility != "pub" || item.no_mangle || cfg_is_test_only(item.cfg.as_deref()) {
                 continue;
             }
             if !surface.contains(&(module.clone(), item.name.clone())) {
@@ -749,14 +765,5 @@ fn check_unreachable_pub_r4(index: &Index<'_>) -> Vec<ImportFinding> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::boot::memory::MemoryRepoFs;
-
-    #[test]
-    fn empty_workspace_fails_as_vacuous_scan() {
-        let fs = MemoryRepoFs::new();
-        let err = check_workspace_imports(&fs, Path::new("/empty")).unwrap_err();
-        assert!(err.to_string().contains("vacuous scan"), "got: {err}");
-    }
-}
+#[path = "check_imports_test.rs"]
+mod tests;

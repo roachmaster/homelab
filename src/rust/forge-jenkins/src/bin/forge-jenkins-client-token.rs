@@ -7,12 +7,12 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use forge_core::io_client::IoClient;
-use forge_jenkins::provisioning::{read_owned, utc_now_string, JenkinsHttp};
-use forge_process::{
+use forge_clients::process::{
     Config as ProcessConfig, EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
 };
+use forge_core::io_client::IoClient;
+use forge_jenkins::provisioning::{read_owned, utc_now_string, JenkinsHttp};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 

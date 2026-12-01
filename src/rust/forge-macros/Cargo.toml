@@ -1,0 +1,22 @@
+[package]
+name = "forge-macros"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+forge-template.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+serde_yaml_ng.workspace = true
+syn.workspace = true
+
+[dev-dependencies]
+trybuild.workspace = true
+
+[lints]
+workspace = true

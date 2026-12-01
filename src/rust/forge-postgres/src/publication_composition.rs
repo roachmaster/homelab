@@ -156,7 +156,7 @@ fn supervisor(worker: &WorkerConfig) -> FactoryResult<Box<dyn SupervisorPort + S
     ))))
 }
 
-/// Execute a bounded git query through any `forge-process` `IoClient` using
+/// Execute a bounded git query through any universal process `IoClient` using
 /// studio-grade `GitPolicy` and an explicit caller timeout bound.
 pub fn git_bytes_timeout_with<P>(
     client: &P,
@@ -166,9 +166,9 @@ pub fn git_bytes_timeout_with<P>(
 ) -> Result<Vec<u8>, String>
 where
     P: forge_core::io_client::IoClient<
-            Request = forge_process::ProcessRequest,
-            Response = forge_process::ProcessResponse,
-            Error = forge_process::ProcessError,
+            Request = forge_clients::process::ProcessRequest,
+            Response = forge_clients::process::ProcessResponse,
+            Error = forge_clients::process::ProcessError,
         > + Clone,
 {
     let secs = if timeout_seconds.is_finite() {
@@ -176,24 +176,37 @@ where
     } else {
         0.1
     };
-    let git = forge_process::GitClient::with_default_policy(client.clone());
+    let git = forge_clients::git::GitClient::with_default_policy(client.clone());
     git.run_bytes_with_timeout(repo, args, Duration::from_secs_f64(secs))
         .map_err(|err| match err {
-            forge_process::GitError::Process(forge_process::ProcessError::TimedOut { .. }) => {
-                "git timed out".to_string()
-            }
-            forge_process::GitError::NonZero { status, stderr, .. } => {
+            forge_clients::git::GitError::Process(
+                forge_clients::process::ProcessError::TimedOut { .. },
+            ) => "git timed out".to_string(),
+            forge_clients::git::GitError::NonZero { status, stderr, .. } => {
                 format!("git exited with {status}: {stderr}")
             }
             other => other.to_string(),
         })
 }
 
+/// Execute a bounded git query through the core process facade using
+/// studio-grade `GitPolicy` and an explicit caller timeout bound.
+pub fn git_bytes_timeout_with_facade(
+    facade: &forge_clients::boot::FacadeProvider,
+    repo: &Path,
+    args: &[&str],
+    timeout_seconds: f64,
+) -> Result<Vec<u8>, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    let shared = forge_clients::process::SharedProcessIo::new(Arc::clone(client.raw()));
+    git_bytes_timeout_with(&shared, repo, args, timeout_seconds)
+}
+
 /// Bounded git for the artifact/delivery ports (the host's
-/// _git with an explicit timeout) via `forge_process::GitClient`.
+/// _git with an explicit timeout) via `forge_clients::git::GitClient`.
 fn git_bytes_timeout(repo: &Path, args: &[&str], timeout_seconds: f64) -> Result<Vec<u8>, String> {
     git_bytes_timeout_with(
-        &forge_process::SystemProcessClient::new(forge_process::Config::default()),
+        &forge_clients::process::SystemProcessClient::new(forge_clients::process::Config::default()),
         repo,
         args,
         timeout_seconds,
@@ -897,84 +910,5 @@ pub fn external_delivery_worker(
 }
 
 #[cfg(test)]
-mod observer_tests {
-    use super::*;
-    use forge_work_publication::jenkins_observer::JenkinsObserverError;
-    struct Observer(Arc<Mutex<Vec<String>>>);
-    impl JenkinsObserverPort for Observer {
-        fn find(
-            &mut self,
-            job: &str,
-            expected: &Value,
-        ) -> Result<Option<(String, Value)>, JenkinsObserverError> {
-            self.0
-                .lock()
-                .unwrap()
-                .push(format!("{job}:{}", expected["action_id"].as_str().unwrap()));
-            Ok(None)
-        }
-        fn assert_scope(
-            &mut self,
-            job: &str,
-            endpoint: &str,
-            parameters: &[String],
-        ) -> Result<(), JenkinsObserverError> {
-            assert_eq!(endpoint, "https://ci.invalid");
-            assert_eq!(parameters, ["ACTION_ID"]);
-            self.0.lock().unwrap().push(format!("scope:{job}"));
-            Ok(())
-        }
-    }
-    #[test]
-    fn selected_observer_is_preserved_for_each_delivery_consumer() {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let shared: Arc<Mutex<Box<dyn JenkinsObserverPort>>> =
-            Arc::new(Mutex::new(Box::new(Observer(calls.clone()))));
-        for consumer in ["native", "main", "source"] {
-            let mut port = SharedJenkinsObserver(shared.clone());
-            port.assert_scope(consumer, "https://ci.invalid", &["ACTION_ID".into()])
-                .unwrap();
-            assert!(port
-                .find(consumer, &json!({"action_id":consumer}))
-                .unwrap()
-                .is_none());
-        }
-        assert_eq!(
-            *calls.lock().unwrap(),
-            [
-                "scope:native",
-                "native:native",
-                "scope:main",
-                "main:main",
-                "scope:source",
-                "source:source"
-            ]
-        );
-    }
-
-    #[test]
-    fn git_bytes_timeout_with_pins_studio_git_policy_and_clamped_timeout() {
-        let double = forge_process::boot::memory::MemoryProcessClient::new();
-        double.push_exit(0, b"tree-sha\n", b"");
-        double.push_timeout(Duration::from_millis(100), true);
-
-        let ok = git_bytes_timeout_with(&double, Path::new("/repo"), &["rev-parse", "HEAD"], 12.5)
-            .unwrap();
-        assert_eq!(ok, b"tree-sha\n");
-
-        let timed =
-            git_bytes_timeout_with(&double, Path::new("/repo"), &["status"], 0.0).unwrap_err();
-        assert_eq!(timed, "git timed out");
-
-        let recorded = double.recorded_requests();
-        assert_eq!(recorded.len(), 2);
-        assert_eq!(
-            recorded[0].timeout,
-            forge_process::TimeoutPolicy::Bounded(Duration::from_secs_f64(12.5))
-        );
-        assert_eq!(
-            recorded[1].timeout,
-            forge_process::TimeoutPolicy::Bounded(Duration::from_millis(100))
-        );
-    }
-}
+#[path = "publication_composition_observer_test.rs"]
+mod observer_tests;

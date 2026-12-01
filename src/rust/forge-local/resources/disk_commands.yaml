@@ -1,0 +1,39 @@
+owner:
+  name: DiskTask
+  generics: C
+  declare: false
+
+commands:
+  - name: disk.pwd
+    help: Current client-local directory
+    arguments: []
+
+  - name: disk.list
+    help: List native entries in deterministic native-name order
+    arguments:
+      - name: path
+        help: Directory to inspect, relative to the client-local cwd or absolute
+        data_type: Path
+        required: false
+        default: "."
+
+  - name: disk.cd
+    help: Change this application session's directory, not process cwd
+    arguments:
+      - name: path
+        help: Directory to select, relative to the client-local cwd or absolute
+        data_type: Path
+        required: true
+
+  - name: disk.permissions
+    help: Read permission metadata, not effective access
+    arguments:
+      - name: path
+        help: Native entry to inspect
+        data_type: Path
+        required: true
+      - name: follow_symlinks
+        help: Inspect the target rather than the link itself
+        data_type: Bool
+        required: false
+        default: "true"

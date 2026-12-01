@@ -1,0 +1,510 @@
+//! Header-routed `Bridge`, typed `Payload`, and namespace/mutation `AdmissionPolicy`.
+
+use crate::config::K8sConfig;
+use crate::error::K8sError;
+use crate::helm::parse::HelmReleaseStatus;
+use crate::helm::tasks::{
+    HelmStatusInput, HelmStatusTask, HelmTemplateInput, HelmTemplateReport, HelmTemplateTask,
+    HelmUninstallInput, HelmUninstallReport, HelmUninstallTask, HelmUpgradeInstallInput,
+    HelmUpgradeInstallReport, HelmUpgradeInstallTask,
+};
+use crate::k3s::tasks::{
+    HelmInstallCliInput, HelmInstallCliReport, HelmInstallCliTask, K3sInstallInput,
+    K3sInstallReport, K3sInstallTask, K3sKubeconfigInput, K3sKubeconfigReport, K3sKubeconfigTask,
+    K3sNamespacesInput, K3sNamespacesReport, K3sNamespacesTask, K3sResourcesReport,
+    K3sResourcesTask, K3sStatusReport, K3sStatusTask, BASELINE_NAMESPACES,
+};
+use crate::port::{
+    HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse, K3sRequest, Sleeper, StdSleeper,
+};
+use crate::verify::contract::{HelmContractCheckInput, HelmContractCheckTask, HelmContractReport};
+use crate::verify::health::{
+    HelmServiceHealthInput, HelmServiceHealthReport, HelmServiceHealthTask,
+};
+use crate::verify::smoke::{LiveK3sSmokeInput, LiveK3sSmokeReport, LiveK3sSmokeTask};
+use forge_clients::fs::FsOps;
+use forge_core::bridge::{Bridge, DuplicateRoute, RegistryBuilder};
+use forge_core::ingress::{
+    AdmissionDenied, AdmissionPolicy, Header, HeaderError, Payload, RouteKey,
+};
+use forge_core::io_client::IoClient;
+use forge_core::task::Task;
+use serde::{Deserialize, Serialize};
+use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+
+pub const CONTRACT_VERSION: u16 = 1;
+pub const EPHEMERAL_SMOKE_PREFIX: &str = "forge-hello-smoke-";
+
+pub const ROUTE_K3S_STATUS: &str = "k3s.status";
+pub const ROUTE_K3S_RESOURCES: &str = "k3s.resources";
+pub const ROUTE_K3S_NAMESPACES: &str = "k3s.namespaces";
+pub const ROUTE_K3S_KUBECONFIG: &str = "k3s.kubeconfig";
+pub const ROUTE_K3S_INSTALL: &str = "k3s.install";
+pub const ROUTE_HELM_INSTALL_CLI: &str = "helm.install_cli";
+pub const ROUTE_HELM_TEMPLATE: &str = "helm.template";
+pub const ROUTE_HELM_UPGRADE_INSTALL: &str = "helm.upgrade_install";
+pub const ROUTE_HELM_UNINSTALL: &str = "helm.uninstall";
+pub const ROUTE_HELM_STATUS: &str = "helm.status";
+pub const ROUTE_HELM_CONTRACT_CHECK: &str = "helm.contract_check";
+pub const ROUTE_K3S_SERVICE_HEALTH: &str = "k3s.service_health";
+pub const ROUTE_K3S_LIVE_SMOKE: &str = "k3s.live_smoke";
+
+/// Finite variant tag verified against the registered [`RouteKey`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum K8sKind {
+    K3sStatus,
+    K3sResources,
+    K3sNamespaces,
+    K3sKubeconfig,
+    K3sInstall,
+    HelmInstallCli,
+    HelmTemplate,
+    HelmUpgradeInstall,
+    HelmUninstall,
+    HelmStatus,
+    HelmContractCheck,
+    K3sServiceHealth,
+    K3sLiveSmoke,
+}
+
+/// Typed dispatch payload routed across the `forge-k8s` [`Bridge`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum K8sPayload {
+    K3sStatus,
+    K3sResources,
+    K3sNamespaces(K3sNamespacesInput),
+    K3sKubeconfig(K3sKubeconfigInput),
+    K3sInstall(K3sInstallInput),
+    HelmInstallCli(HelmInstallCliInput),
+    HelmTemplate(HelmTemplateInput),
+    HelmUpgradeInstall(HelmUpgradeInstallInput),
+    HelmUninstall(HelmUninstallInput),
+    HelmStatus(HelmStatusInput),
+    HelmContractCheck(HelmContractCheckInput),
+    K3sServiceHealth(HelmServiceHealthInput),
+    K3sLiveSmoke(LiveK3sSmokeInput),
+}
+
+impl Payload for K8sPayload {
+    type Kind = K8sKind;
+
+    fn kind(&self) -> Self::Kind {
+        match self {
+            Self::K3sStatus => K8sKind::K3sStatus,
+            Self::K3sResources => K8sKind::K3sResources,
+            Self::K3sNamespaces(_) => K8sKind::K3sNamespaces,
+            Self::K3sKubeconfig(_) => K8sKind::K3sKubeconfig,
+            Self::K3sInstall(_) => K8sKind::K3sInstall,
+            Self::HelmInstallCli(_) => K8sKind::HelmInstallCli,
+            Self::HelmTemplate(_) => K8sKind::HelmTemplate,
+            Self::HelmUpgradeInstall(_) => K8sKind::HelmUpgradeInstall,
+            Self::HelmUninstall(_) => K8sKind::HelmUninstall,
+            Self::HelmStatus(_) => K8sKind::HelmStatus,
+            Self::HelmContractCheck(_) => K8sKind::HelmContractCheck,
+            Self::K3sServiceHealth(_) => K8sKind::K3sServiceHealth,
+            Self::K3sLiveSmoke(_) => K8sKind::K3sLiveSmoke,
+        }
+    }
+}
+
+/// Unified typed response returned from a dispatched `forge-k8s` route.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum K8sResponse {
+    K3sStatus(K3sStatusReport),
+    K3sResources(K3sResourcesReport),
+    K3sNamespaces(K3sNamespacesReport),
+    K3sKubeconfig(K3sKubeconfigReport),
+    K3sInstall(K3sInstallReport),
+    HelmInstallCli(HelmInstallCliReport),
+    HelmTemplate(HelmTemplateReport),
+    HelmUpgradeInstall(HelmUpgradeInstallReport),
+    HelmUninstall(HelmUninstallReport),
+    HelmStatus(HelmReleaseStatus),
+    HelmContractCheck(HelmContractReport),
+    K3sServiceHealth(HelmServiceHealthReport),
+    K3sLiveSmoke(LiveK3sSmokeReport),
+}
+
+/// Host-verified authorization context checked independently by [`K8sAdmissionPolicy`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct K8sCallerContext {
+    pub authenticated: bool,
+    pub target_namespace: Option<String>,
+    pub allow_mutation: bool,
+    pub allow_dry_run_only: bool,
+    pub allow_ephemeral_smoke_namespace: bool,
+}
+
+impl K8sCallerContext {
+    pub fn read_only() -> Self {
+        Self {
+            authenticated: true,
+            target_namespace: None,
+            allow_mutation: false,
+            allow_dry_run_only: true,
+            allow_ephemeral_smoke_namespace: false,
+        }
+    }
+
+    pub fn mutating_namespace(namespace: impl Into<String>) -> Self {
+        Self {
+            authenticated: true,
+            target_namespace: Some(namespace.into()),
+            allow_mutation: true,
+            allow_dry_run_only: false,
+            allow_ephemeral_smoke_namespace: false,
+        }
+    }
+}
+
+/// Bound collaborators injected into the header-routed `forge-k8s` [`Bridge`].
+#[derive(Clone)]
+pub struct K8sBridgeState<K, H, P> {
+    pub config: K8sConfig,
+    pub k3s: K,
+    pub helm: H,
+    pub http: P,
+    pub fs: Arc<dyn FsOps>,
+    pub sleeper: Arc<dyn Sleeper>,
+}
+
+impl<K, H, P> K8sBridgeState<K, H, P> {
+    pub fn new(config: K8sConfig, k3s: K, helm: H, http: P, fs: Arc<dyn FsOps>) -> Self {
+        Self {
+            config,
+            k3s,
+            helm,
+            http,
+            fs,
+            sleeper: Arc::new(StdSleeper),
+        }
+    }
+}
+
+/// Combined dispatch context carrying both verified caller policy metadata and collaborators.
+#[derive(Clone)]
+pub struct K8sBridgeContext<K, H, P> {
+    pub caller: K8sCallerContext,
+    pub state: K8sBridgeState<K, H, P>,
+}
+
+/// Admission policy enforcing authentication, namespace allowlist, and mutation authority
+/// before any [`IoClient::execute`] call occurs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct K8sAdmissionPolicy {
+    pub allowed_namespaces: Vec<String>,
+}
+
+impl K8sAdmissionPolicy {
+    pub fn from_config(config: &K8sConfig) -> Self {
+        Self {
+            allowed_namespaces: config.helm.allowed_namespaces.clone(),
+        }
+    }
+
+    fn namespace_permitted(&self, ns: &str, context: &K8sCallerContext, route: &str) -> bool {
+        if route == ROUTE_K3S_LIVE_SMOKE
+            && context.allow_ephemeral_smoke_namespace
+            && ns.starts_with(EPHEMERAL_SMOKE_PREFIX)
+        {
+            return true;
+        }
+        self.allowed_namespaces.iter().any(|allowed| allowed == ns)
+    }
+}
+
+impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy {
+    fn admit(
+        &self,
+        header: &Header,
+        context: &K8sBridgeContext<K, H, P>,
+    ) -> Result<(), AdmissionDenied> {
+        let caller = &context.caller;
+        if !caller.authenticated {
+            return Err(AdmissionDenied);
+        }
+        let dest = header.route().destination();
+        let is_mutating = matches!(
+            dest,
+            ROUTE_K3S_NAMESPACES
+                | ROUTE_K3S_INSTALL
+                | ROUTE_HELM_INSTALL_CLI
+                | ROUTE_HELM_UPGRADE_INSTALL
+                | ROUTE_HELM_UNINSTALL
+                | ROUTE_K3S_LIVE_SMOKE
+        );
+        if is_mutating
+            && !caller.allow_mutation
+            && !(dest == ROUTE_HELM_UPGRADE_INSTALL && caller.allow_dry_run_only)
+        {
+            return Err(AdmissionDenied);
+        }
+        if let Some(ns) = &caller.target_namespace {
+            if !self.namespace_permitted(ns, caller, dest) {
+                return Err(AdmissionDenied);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Error returned while registering routes onto the `forge-k8s` [`Bridge`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BridgeBuildError {
+    Header(HeaderError),
+    Duplicate(DuplicateRoute),
+}
+
+impl fmt::Display for BridgeBuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Header(e) => write!(f, "invalid k8s route header: {e}"),
+            Self::Duplicate(e) => write!(f, "duplicate k8s route: {e}"),
+        }
+    }
+}
+
+impl Error for BridgeBuildError {}
+
+impl From<HeaderError> for BridgeBuildError {
+    fn from(value: HeaderError) -> Self {
+        Self::Header(value)
+    }
+}
+
+impl From<DuplicateRoute> for BridgeBuildError {
+    fn from(value: DuplicateRoute) -> Self {
+        Self::Duplicate(value)
+    }
+}
+
+fn check_allowed_namespace(allowed: &[String], ns: &str) -> Result<(), K8sError> {
+    if allowed.iter().any(|a| a == ns) {
+        Ok(())
+    } else {
+        Err(K8sError::Admission(format!(
+            "namespace `{ns}` is outside configured allowed_namespaces"
+        )))
+    }
+}
+
+pub type K8sBridge<'a, K, H, P> =
+    Bridge<'a, K8sPayload, K8sBridgeContext<K, H, P>, K8sResponse, K8sError, K8sAdmissionPolicy>;
+
+/// Construct and freeze the header-routed `forge-k8s` [`Bridge`].
+pub fn build_bridge<'a, K, H, P>(
+    config: &K8sConfig,
+) -> Result<K8sBridge<'a, K, H, P>, BridgeBuildError>
+where
+    K: IoClient<Request = K3sRequest, Response = crate::port::K3sResponse, Error = K8sError>
+        + Clone
+        + 'a,
+    H: IoClient<Request = HelmRequest, Response = HelmResponse, Error = K8sError> + Clone + 'a,
+    P: IoClient<Request = HttpProbeRequest, Response = HttpProbeResponse, Error = K8sError>
+        + Clone
+        + 'a,
+{
+    let mut builder: RegistryBuilder<
+        'a,
+        K8sPayload,
+        K8sBridgeContext<K, H, P>,
+        K8sResponse,
+        K8sError,
+    > = RegistryBuilder::new();
+
+    builder.register(
+        RouteKey::new(ROUTE_K3S_STATUS, CONTRACT_VERSION)?,
+        K8sKind::K3sStatus,
+        |payload, ctx| match payload {
+            K8sPayload::K3sStatus => K3sStatusTask::new(ctx.state.k3s.clone())
+                .run(())
+                .map(K8sResponse::K3sStatus),
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_K3S_RESOURCES, CONTRACT_VERSION)?,
+        K8sKind::K3sResources,
+        |payload, ctx| match payload {
+            K8sPayload::K3sResources => K3sResourcesTask::new(ctx.state.k3s.clone())
+                .run(())
+                .map(K8sResponse::K3sResources),
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_K3S_NAMESPACES, CONTRACT_VERSION)?,
+        K8sKind::K3sNamespaces,
+        |payload, ctx| match payload {
+            K8sPayload::K3sNamespaces(input) => {
+                let check_list: Vec<&str> = if input.namespaces.is_empty() {
+                    BASELINE_NAMESPACES.to_vec()
+                } else {
+                    input.namespaces.iter().map(String::as_str).collect()
+                };
+                for ns in check_list {
+                    check_allowed_namespace(&ctx.state.config.k3s.allowed_namespaces, ns)?;
+                }
+                K3sNamespacesTask::new(ctx.state.k3s.clone())
+                    .run(input)
+                    .map(K8sResponse::K3sNamespaces)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_K3S_KUBECONFIG, CONTRACT_VERSION)?,
+        K8sKind::K3sKubeconfig,
+        |payload, ctx| match payload {
+            K8sPayload::K3sKubeconfig(input) => {
+                K3sKubeconfigTask::new(ctx.state.k3s.clone(), Arc::clone(&ctx.state.fs))
+                    .run(input)
+                    .map(K8sResponse::K3sKubeconfig)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_K3S_INSTALL, CONTRACT_VERSION)?,
+        K8sKind::K3sInstall,
+        |payload, ctx| match payload {
+            K8sPayload::K3sInstall(input) => K3sInstallTask::with_sleeper(
+                ctx.state.config.k3s.clone(),
+                ctx.state.k3s.clone(),
+                Arc::clone(&ctx.state.fs),
+                Arc::clone(&ctx.state.sleeper),
+            )
+            .run(input)
+            .map(K8sResponse::K3sInstall),
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_HELM_INSTALL_CLI, CONTRACT_VERSION)?,
+        K8sKind::HelmInstallCli,
+        |payload, ctx| match payload {
+            K8sPayload::HelmInstallCli(input) => {
+                HelmInstallCliTask::new(ctx.state.k3s.clone(), ctx.state.helm.clone())
+                    .run(input)
+                    .map(K8sResponse::HelmInstallCli)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_HELM_TEMPLATE, CONTRACT_VERSION)?,
+        K8sKind::HelmTemplate,
+        |payload, ctx| match payload {
+            K8sPayload::HelmTemplate(input) => {
+                check_allowed_namespace(
+                    &ctx.state.config.helm.allowed_namespaces,
+                    &input.namespace,
+                )?;
+                HelmTemplateTask::new(ctx.state.config.helm.clone(), ctx.state.helm.clone())
+                    .run(input)
+                    .map(K8sResponse::HelmTemplate)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_HELM_UPGRADE_INSTALL, CONTRACT_VERSION)?,
+        K8sKind::HelmUpgradeInstall,
+        |payload, ctx| match payload {
+            K8sPayload::HelmUpgradeInstall(input) => {
+                check_allowed_namespace(
+                    &ctx.state.config.helm.allowed_namespaces,
+                    &input.namespace,
+                )?;
+                if !input.dry_run && !ctx.caller.allow_mutation {
+                    return Err(K8sError::Admission(
+                        "mutating helm.upgrade_install requires allow_mutation = true".into(),
+                    ));
+                }
+                HelmUpgradeInstallTask::new(ctx.state.config.helm.clone(), ctx.state.helm.clone())
+                    .run(input)
+                    .map(K8sResponse::HelmUpgradeInstall)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_HELM_UNINSTALL, CONTRACT_VERSION)?,
+        K8sKind::HelmUninstall,
+        |payload, ctx| match payload {
+            K8sPayload::HelmUninstall(input) => {
+                check_allowed_namespace(
+                    &ctx.state.config.helm.allowed_namespaces,
+                    &input.namespace,
+                )?;
+                HelmUninstallTask::new(ctx.state.helm.clone())
+                    .run(input)
+                    .map(K8sResponse::HelmUninstall)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_HELM_STATUS, CONTRACT_VERSION)?,
+        K8sKind::HelmStatus,
+        |payload, ctx| match payload {
+            K8sPayload::HelmStatus(input) => {
+                check_allowed_namespace(
+                    &ctx.state.config.helm.allowed_namespaces,
+                    &input.namespace,
+                )?;
+                HelmStatusTask::new(ctx.state.helm.clone())
+                    .run(input)
+                    .map(K8sResponse::HelmStatus)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_HELM_CONTRACT_CHECK, CONTRACT_VERSION)?,
+        K8sKind::HelmContractCheck,
+        |payload, ctx| match payload {
+            K8sPayload::HelmContractCheck(input) => {
+                HelmContractCheckTask::new(ctx.state.config.helm.clone(), ctx.state.helm.clone())
+                    .run(input)
+                    .map(K8sResponse::HelmContractCheck)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_K3S_SERVICE_HEALTH, CONTRACT_VERSION)?,
+        K8sKind::K3sServiceHealth,
+        |payload, ctx| match payload {
+            K8sPayload::K3sServiceHealth(input) => {
+                HelmServiceHealthTask::new(ctx.state.helm.clone(), ctx.state.k3s.clone())
+                    .run(input)
+                    .map(K8sResponse::K3sServiceHealth)
+            }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_K3S_LIVE_SMOKE, CONTRACT_VERSION)?,
+        K8sKind::K3sLiveSmoke,
+        |payload, ctx| match payload {
+            K8sPayload::K3sLiveSmoke(input) => LiveK3sSmokeTask::new(
+                ctx.state.config.helm.clone(),
+                ctx.state.k3s.clone(),
+                ctx.state.helm.clone(),
+                ctx.state.http.clone(),
+                Arc::clone(&ctx.state.fs),
+            )
+            .run(input)
+            .map(K8sResponse::K3sLiveSmoke),
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+
+    Ok(Bridge::new(
+        builder.freeze(),
+        K8sAdmissionPolicy::from_config(config),
+    ))
+}

@@ -23,7 +23,7 @@ export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports build-affected check-affected test-affected lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -35,9 +35,12 @@ help:
 	  '  make ast-yaml          Generate deterministic workspace YAML AST + dependency graph' \
 	  '  make rust-ast          Parse all Rust sources (syn) and report parse notes' \
 	  '  make check-imports     Imports / pub use + forge-core layer DAG check' \
+	  '  make check-file-lines  Reject any Rust source file >= 1,000 lines' \
+	  '  make check-process-exec Reject unapproved raw subprocess spawns' \
 	  '  make build-affected    Rebuild changed + strictly 1-hop direct dependents (no transitive)' \
 	  '  make check-affected    Type-check changed + strictly 1-hop direct dependents' \
 	  '  make test-affected     Test changed + strictly 1-hop direct dependents (includes dev edges)' \
+	  '  make pre-ci-gate       Run diff-size split check, focused test plan, and deploy checklist' \
 	  '  make lint              Clippy with warnings denied' \
 	  '  make test              Debug tests (including doctests)' \
 	  '  make test-release      Release tests (including doctests)' \
@@ -113,7 +116,7 @@ ast-yaml:
 rust-ast:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT"
 check-imports:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-imports "$$FORGE_RUST_ROOT"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-imports --strict "$$FORGE_RUST_ROOT"
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers "$$FORGE_RUST_ROOT"
 build-affected:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected build
@@ -121,8 +124,14 @@ check-affected:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected check
 test-affected:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected test
+pre-ci-gate:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- pre-ci-gate --base origin/main --candidate HEAD
 check-deps:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-deps "$$FORGE_RUST_ROOT"
+check-file-lines:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
+check-process-exec:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec "$$FORGE_RUST_ROOT"
 
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:
@@ -130,16 +139,19 @@ ci:
 	$(MAKE) fmt-check PACKAGE= CHANGED_ONLY=0
 	$(MAKE) check-imports
 	$(MAKE) check-deps
+	$(MAKE) check-file-lines
+	$(MAKE) check-process-exec
 	$(MAKE) build check lint test test-release doc PACKAGE= FEATURES= ALL_FEATURES=1 NO_DEFAULT_FEATURES=0
+	$(MAKE) lint PACKAGE= FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=0
 	$(MAKE) test lint PACKAGE=forge-remote-https FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-ide FEATURES=remote ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-ide FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-template FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
+	$(MAKE) test lint PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=jobs ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=disk ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test PACKAGE=forge-system FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
+	$(MAKE) test lint PACKAGE=forge-system FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-ide-web FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) ui-check
 	$(MAKE) ui-qa-check
@@ -152,18 +164,37 @@ backend-suites:
 	  main|all) export FORGE_REQUIRE_DISPOSABLE_POSTGRES=1; set -- --all-features ;; \
 	  *) echo 'backend-suites requires SCOPE=branch or SCOPE=main' >&2; exit 2 ;; \
 	esac; \
+	log=$$(mktemp "$${TMPDIR:-/tmp}/forge-backend-suites.XXXXXX"); \
+	trap 'rm -f "$$log"' EXIT; \
+	set +e; \
 	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
 		-p forge-host -p forge-work -p forge-work-worker -p forge-work-publication -p forge-postgres \
 		-p forge-portal-release-actor -p forge-jenkins -p forge-usage -p forge-agent-driver \
-		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier
+		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier >"$$log" 2>&1; \
+	rc=$$?; \
+	set -e; \
+	cat "$$log"; \
+	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
+	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+	fi; \
+	if [ "$$SCOPE" = branch ]; then \
+		set +e; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-postgres --features test-doubles --test bdd_boot >"$$log" 2>&1; \
+		rc=$$?; \
+		set -e; \
+		cat "$$log"; \
+		if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+	fi
 
 ci-preflight:
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
 		-p forge-work-publication -p forge-work-worker -p forge-jenkins -p forge-portal-release-actor -p forge-ci-verifier
 
 ci-verified:
-	$(MAKE) ci-preflight
 	$(MAKE) ci
+	$(MAKE) ci-preflight
 
 ci-main:
 	$(MAKE) ci-verified

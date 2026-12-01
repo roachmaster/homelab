@@ -4,7 +4,7 @@ use forge_core::provider::InstanceProvider;
 use forge_repo_tools::{
     register_repo_tools_with, validate_packages, CoreLayerFinding, ImportFinding,
     PortalStyleReport, ProcessExecReport, RepoFsRequest, RepoFsResponse, RepoProcRequest,
-    RepoProcResponse, RepoToolError, RepoToolsConfig, RepoToolsService,
+    RepoProcResponse, RepoToolError, RepoToolsConfig, RepoToolsService, TestSummary,
 };
 use forge_scene::bdd::{verify, Steps};
 use serde_json::{json, Value};
@@ -125,6 +125,9 @@ struct World {
     style_report: Option<PortalStyleReport>,
     metadata_pkgs: BTreeMap<String, Value>,
     dep_result: Option<Result<(), RepoToolError>>,
+    summary_zero_err: bool,
+    summary_ignored_err: bool,
+    summary_clean: Option<TestSummary>,
 }
 
 fn steps() -> Steps<World> {
@@ -148,6 +151,25 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
+        .given(
+            "a caller can supply an in-memory crate with broken syntax and a feature-gated unreachable pub",
+            |w, _| {
+                w.fs.insert(
+                    "/repo/src/rust/demo/Cargo.toml",
+                    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/demo/src/lib.rs",
+                    "#[cfg(feature = \"opt\")]\nmod gated;\nmod syntax_err;\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/demo/src/gated.rs",
+                    "pub fn hidden_pub() {}\n",
+                );
+                w.fs.insert("/repo/src/rust/demo/src/syntax_err.rs", "fn bad(\n");
+                Ok(())
+            },
+        )
         .when("the caller runs the workspace import checker", |w, _| {
             let svc = make_svc(w.fs.clone())?;
             w.import_findings = svc.check_imports(None).map_err(|e| e.to_string())?;
@@ -163,6 +185,27 @@ fn steps() -> Steps<World> {
                 } else {
                     Err(format!(
                         "expected R1 and R2 findings, got {:?}",
+                        w.import_findings
+                    ))
+                }
+            },
+        )
+        .then(
+            "the import report records an R0 parse failure and an R4 reachability warning",
+            |w, _| {
+                let has_r0 = w
+                    .import_findings
+                    .iter()
+                    .any(|f| f.rule == "R0" && f.level == "error");
+                let has_r4 = w
+                    .import_findings
+                    .iter()
+                    .any(|f| f.rule == "R4" && f.message.contains("hidden_pub"));
+                if has_r0 && has_r4 {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "expected R0 and R4 findings, got {:?}",
                         w.import_findings
                     ))
                 }
@@ -225,6 +268,24 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
+        .given(
+            "a caller can supply an in-memory crate with an aliased spawn after cfg test and a broken file",
+            |w, _| {
+                w.fs.insert(
+                    "/repo/src/rust/forge-sample/src/lib.rs",
+                    "pub mod sneaky;\npub mod broken;\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/forge-sample/src/sneaky.rs",
+                    "use std::process::Command as Cmd;\n#[cfg(test)]\nmod tests { fn ok() { let _ = std::process::Command::new(\"ls\"); } }\npub fn bad() { let _ = Cmd :: new(\"id\"); }\n",
+                );
+                w.fs.insert(
+                    "/repo/src/rust/forge-sample/src/broken.rs",
+                    "pub fn unclosed(\n",
+                );
+                Ok(())
+            },
+        )
         .when("the caller runs the process exec guard", |w, _| {
             let svc = make_svc(w.fs.clone())?;
             w.process_report = Some(svc.check_process_exec(None).map_err(|e| e.to_string())?);
@@ -242,6 +303,28 @@ fn steps() -> Steps<World> {
                     Ok(())
                 } else {
                     Err(format!("expected unapproved error, got {:?}", rep.errors))
+                }
+            },
+        )
+        .then(
+            "the process exec report flags both the aliased spawn and the syntax error",
+            |w, _| {
+                let rep = w.process_report.as_ref().ok_or("missing report")?;
+                let has_alias = rep
+                    .errors
+                    .iter()
+                    .any(|e| e.contains("forge-sample/src/sneaky.rs"));
+                let has_syntax = rep
+                    .errors
+                    .iter()
+                    .any(|e| e.contains("Syntax error scanning forge-sample/src/broken.rs"));
+                if has_alias && has_syntax {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "expected sneaky + broken syntax error, got {:?}",
+                        rep.errors
+                    ))
                 }
             },
         )
@@ -309,10 +392,60 @@ fn steps() -> Steps<World> {
                 other => Err(format!("expected Err, got {other:?}")),
             }
         })
+        .given(
+            "a caller can supply cargo test logs with zero executed or ignored cases",
+            |w, _| {
+                w.fs.insert(
+                    "/repo/zero.log",
+                    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+                );
+                w.fs.insert(
+                    "/repo/ignored.log",
+                    "test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out\n",
+                );
+                w.fs.insert(
+                    "/repo/clean.log",
+                    "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+                );
+                Ok(())
+            },
+        )
+        .when("the caller runs the test summary guard", |w, _| {
+            let svc = make_svc(w.fs.clone())?;
+            w.summary_zero_err = svc
+                .check_test_summary_file(Path::new("/repo/zero.log"), 1, 0)
+                .is_err();
+            w.summary_ignored_err = svc
+                .check_test_summary_file(Path::new("/repo/ignored.log"), 1, 0)
+                .is_err();
+            w.summary_clean = Some(
+                svc.check_test_summary_file(Path::new("/repo/clean.log"), 1, 0)
+                    .map_err(|e| e.to_string())?,
+            );
+            Ok(())
+        })
+        .then(
+            "the summary guard refuses silent skips while accepting clean runs",
+            |w, _| {
+                let clean = w
+                    .summary_clean
+                    .as_ref()
+                    .filter(|s| s.passed == 4 && s.ignored == 0)
+                    .is_some();
+                if w.summary_zero_err && w.summary_ignored_err && clean {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "unexpected summary results: zero={} ignored={} clean={:?}",
+                        w.summary_zero_err, w.summary_ignored_err, w.summary_clean
+                    ))
+                }
+            },
+        )
 }
 
 #[test]
 fn bdd_forge_repo_guards() {
     let report = verify(FEATURE, &steps()).expect("forge_repo_guards.feature must pass");
-    assert_eq!(report.scenarios, 5);
+    assert_eq!(report.scenarios, 8);
 }

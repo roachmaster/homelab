@@ -1,0 +1,98 @@
+type: object
+allow_unknown: false
+fields:
+  argv_lists:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          items:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  args:
+                    schema:
+                      type: list
+                      item: text
+                    required: true
+            required: true
+    required: false
+  string_arrays:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          items:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false
+  plan_signatures:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  checks:
+                    schema:
+                      type: list
+                      item: text
+                    required: true
+                  profile:
+                    schema: text
+                    required: true
+                  scope:
+                    schema: text
+                    required: true
+            required: true
+    required: false
+  string_maps:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          fn_name:
+            schema: text
+            required: true
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  key:
+                    schema: text
+                    required: true
+                  value:
+                    schema: text
+                    required: true
+            required: true
+    required: false

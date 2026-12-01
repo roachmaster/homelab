@@ -125,13 +125,22 @@ impl PostMergeVerificationProvider {
 
     fn transport_digest(&self) -> Result<String, ProviderError> {
         let selected = &self.delivery.config;
-        let config_sha256 = format!(
-            "{:x}",
-            Sha256::digest(
-                read_private(&selected.jenkins_config, 65536, Some(effective_uid()))
-                    .map_err(ProviderError::Other)?
+        let (binary_sha256, config_sha256) = if let Some(ci_service) = &selected.ci_service {
+            let token = ci_service.read_token().map_err(provider_error)?;
+            (
+                format!("{:x}", Sha256::digest(ci_service.endpoint.as_bytes())),
+                format!("{:x}", Sha256::digest(token.as_bytes())),
             )
-        );
+        } else {
+            let cfg_sha = format!(
+                "{:x}",
+                Sha256::digest(
+                    read_private(&selected.jenkins_config, 65536, Some(effective_uid()))
+                        .map_err(ProviderError::Other)?
+                )
+            );
+            (selected.jenkins_binary_sha256.clone(), cfg_sha)
+        };
         let verifier_sha256 = format!(
             "{:x}",
             Sha256::digest(
@@ -146,7 +155,7 @@ impl PostMergeVerificationProvider {
         let body = json!({
             "profile": selected.verification_profile,
             "scope": "main",
-            "binary_sha256": selected.jenkins_binary_sha256,
+            "binary_sha256": binary_sha256,
             "config_sha256": config_sha256,
             "job": selected.jenkins_job,
             "spool": selected.spool_root.to_string_lossy(),
@@ -470,24 +479,5 @@ impl PostMergeProviderFactory {
 }
 
 #[cfg(test)]
-mod source_error_tests {
-    use super::*;
-    #[test]
-    fn source_preparation_keeps_typed_rejection_across_the_normal_provider_boundary() {
-        let source = crate::trusted_delivery::SourceArtifactRejected::new(
-            &"a".repeat(40),
-            &"b".repeat(40),
-            &"b".repeat(40),
-            vec![(
-                "cache/fixture.pyc".into(),
-                "private_or_generated_artifact".into(),
-            )],
-            1,
-        )
-        .unwrap();
-        match provider_error(DeliveryError::Artifacts(Box::new(source.clone()))) {
-            ProviderError::SourceArtifacts(actual) => assert_eq!(*actual, source),
-            _ => panic!("source rejection must not become a transient text error"),
-        }
-    }
-}
+#[path = "post_merge_provider_source_error_test.rs"]
+mod source_error_tests;

@@ -12,6 +12,7 @@ pub mod check_core_layers;
 pub mod check_dependencies;
 pub mod check_imports;
 pub mod check_process_exec;
+pub mod check_test_summary;
 pub mod conflict_scan;
 pub mod dead_code;
 pub mod error;
@@ -19,10 +20,13 @@ pub mod merge_orchestrate;
 pub mod pin_check;
 pub mod pin_refresh;
 pub mod ports;
+pub mod pre_ci_gate;
 pub mod process;
 pub mod qa_driver;
+pub mod release_procedure;
 pub mod rust_syntax;
 pub mod style_check;
+pub mod takeover;
 pub mod ui_qa;
 pub mod ui_tools;
 pub mod yaml_io;
@@ -49,9 +53,10 @@ pub use check_dependencies::{
 };
 pub use check_imports::{check_workspace_imports, ImportFinding};
 pub use check_process_exec::{
-    check_process_exec, production_slice, ProcessExecReport, ProcessSiteEntry, LEGACY_DEBT,
-    STREAMING_EXCEPTIONS, UNIVERSAL_ADAPTERS,
+    check_process_exec, ProcessExecReport, ProcessSiteEntry, LEGACY_DEBT, STREAMING_EXCEPTIONS,
+    UNIVERSAL_ADAPTERS,
 };
+pub use check_test_summary::{check_test_summary_file, parse_and_check_test_summary, TestSummary};
 pub use conflict_scan::{
     classify_conflicts, default_generated_rules, run_conflict_scan, ClassifiedConflict,
     ConflictAction, ConflictClass, ConflictContext, ConflictEvidence, ConflictFacts,
@@ -79,13 +84,30 @@ pub use ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
 };
+pub use pre_ci_gate::{
+    area_for_path, evaluate_deploy_contract_checklist, evaluate_diff_size, parse_git_numstat,
+    plan_focused_packages, resolve_under_repo, run_pre_ci_gate, ChecklistFinding,
+    DeployChecklistInput, DeployChecklistReport, DiffFileStat, DiffReviewPlan, PreCiGateInput,
+    PreCiGateReport, PreCiGateVerdict, ReviewSizeBudget, ReviewSlice,
+    DEFAULT_REVIEW_MAX_CHANGED_LINES, DEFAULT_REVIEW_MAX_FILES, MAX_STARTUP_GRACE_SECONDS,
+};
 pub use process::SystemRepoProcess;
 pub use qa_driver::SystemQaDriver;
+pub use release_procedure::{
+    build_release_plan, run_release_procedure, validate_delivery_checkpoint, DeliveryCheckpoint,
+    ReleaseMode, ReleaseProcedureReport, ReleaseStepKind, ReleaseStepRecord,
+};
 pub use rust_syntax::{
-    build_workspace_graph, parse_rust_source, ParsedFile, WorkspaceGraph, STD_ROOTS,
+    build_workspace_graph, parse_rust_source, ImplDecl, ImplMethodDecl, ItemDecl, ParsedFile,
+    WorkspaceGraph, STD_ROOTS,
 };
 pub use style_check::{
     check_yaml_and_json_files, run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport,
+};
+pub use takeover::{
+    evaluate_muse_wait_action, record_takeover_in_checkpoint, validate_and_build_takeover,
+    MuseWaitAction, MuseWaitInput, TakeoverActorRole, TakeoverRecord, TakeoverRequest,
+    TakeoverRoute, TakeoverTrigger, WorkflowStateAfter,
 };
 pub use ui_qa::{
     fingerprint_source, run_qa, save_qa_report, QaReport, QaRunOutcome, QaStageRecord,

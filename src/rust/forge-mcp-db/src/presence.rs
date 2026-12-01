@@ -183,23 +183,8 @@ pub fn validate_config(raw: Option<&Value>) -> Result<PresenceConfig, PresenceEr
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn defaults_and_validation() {
-        assert_eq!(validate_config(None).unwrap(), PresenceConfig::default());
-        let bad = serde_json::json!({"subjects": {"bogus": {"agent_id": "a", "label": "A"}}});
-        assert!(validate_config(Some(&bad)).is_err());
-        let good = serde_json::json!({
-            "enabled": true,
-            "subjects": {"static:0123456789ab": {"agent_id": "claude", "label": "Claude"}}
-        });
-        let config = validate_config(Some(&good)).unwrap();
-        assert!(config.enabled);
-        assert_eq!(config.subjects.len(), 1);
-    }
-}
+#[path = "presence_test.rs"]
+mod tests;
 
 // --- Provider (PresenceProvider / SqlitePresenceStore /
 // ReaderTokenAuth in mcp_presence.py) -----------------------------
@@ -558,16 +543,5 @@ pub fn create_provider(config: &PresenceConfig) -> Result<Option<PresenceProvide
 }
 
 #[cfg(test)]
-mod provider_tests {
-    use super::*;
-
-    #[test]
-    fn subject_and_agent_patterns() {
-        assert!(is_subject("static:0123456789ab"));
-        assert!(is_subject("oauth:hmcpc_0123456789abcdef"));
-        assert!(!is_subject("static:xyz"));
-        assert!(is_agent_id("claude-1"));
-        assert!(!is_agent_id("Claude"));
-        assert!(!is_agent_id(""));
-    }
-}
+#[path = "presence_provider_test.rs"]
+mod provider_tests;

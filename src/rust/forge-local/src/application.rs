@@ -1,5 +1,15 @@
 #[cfg(feature = "disk")]
 use crate::disk::DiskCommand;
+use forge_clients::boot::{register as register_facade, CoreMode, FacadeConfig, FacadeError};
+#[cfg(feature = "disk")]
+use forge_clients::disk::{
+    ConfigError as DiskConfigError, DiskClient, DiskConfig, DiskError, DiskRequest, DiskResponse,
+    DynDiskIo,
+};
+use forge_clients::node::{
+    DynNodeIo, NodeCommand, NodeConfig, NodeConfigError, NodeError, NodeFactories, NodeRequest,
+    NodeResponse, NodeTask,
+};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::bridge::{Bridge, DispatchError, DuplicateRoute, RegistryBuilder};
 use forge_core::command::{
@@ -11,13 +21,7 @@ use forge_core::ingress::{
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_core::task::Task;
-#[cfg(feature = "disk")]
-use forge_system::disk::{DiskError, DiskResponse};
-use forge_system::node::{
-    self, NodeCommand, NodeConfig, NodeConfigError, NodeError, NodeFactories, NodeRequest,
-    NodeResponse, NodeTask,
-};
-use std::{cell::Cell, error::Error, fmt, rc::Rc};
+use std::{cell::Cell, error::Error, fmt, rc::Rc, sync::Arc};
 
 pub struct LocalConfig {
     pub node_id: String,
@@ -34,50 +38,11 @@ impl Default for LocalConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandKind {
-    Commands,
-    NodeInfo,
-    NodeStatus,
-    #[cfg(feature = "jenkins")]
-    JenkinsStatus,
-    #[cfg(feature = "jenkins")]
-    JenkinsJobs,
-    #[cfg(feature = "jenkins")]
-    JenkinsQueueList,
-    #[cfg(feature = "jenkins")]
-    JenkinsRecentBuilds,
-    #[cfg(feature = "jenkins")]
-    JenkinsBuildPage,
-    #[cfg(feature = "jenkins")]
-    JenkinsStopBuild,
-    #[cfg(feature = "jenkins")]
-    JenkinsBuild,
-    #[cfg(feature = "jenkins")]
-    JenkinsQueue,
-    #[cfg(feature = "jenkins")]
-    JenkinsBuildStatus,
-    #[cfg(feature = "jenkins")]
-    JenkinsCancel,
-    #[cfg(feature = "jobs")]
-    JobSubmit,
-    #[cfg(feature = "jobs")]
-    JobInspect,
-    #[cfg(feature = "jobs")]
-    JobList,
-    #[cfg(feature = "jobs")]
-    JobStep,
-    #[cfg(feature = "jobs")]
-    JobCancel,
-    #[cfg(feature = "disk")]
-    DiskPwd,
-    #[cfg(feature = "disk")]
-    DiskList,
-    #[cfg(feature = "disk")]
-    DiskCd,
-    #[cfg(feature = "disk")]
-    DiskPermissions,
-}
+forge_macros::render_template!(
+    "forge-local/resources/command_kinds.yaml",
+    "forge-local/templates/command_kinds.tmpl",
+    "forge-local/resources/command_kinds.schema.yaml",
+);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Commands,
@@ -206,7 +171,7 @@ pub enum BootstrapError {
     #[cfg(feature = "jobs")]
     Jobs(crate::jobs::JobsConfigError),
     #[cfg(feature = "disk")]
-    DiskConfig(forge_system::disk::ConfigError),
+    DiskConfig(DiskConfigError),
     #[cfg(feature = "disk")]
     DiskFactory(DiskError),
     Registration(RegistrationError),
@@ -301,17 +266,11 @@ impl<C: IoClient> IoClient for Ready<C> {
     }
 }
 
-/// Description is reusable without the Task execution stereotype.
-struct DiscoverCommands;
-impl DescribeCommand for DiscoverCommands {
-    fn descriptors(&self) -> &'static [CommandDescriptor] {
-        &[CommandDescriptor {
-            name: "system.commands",
-            help: "List this application's registered commands",
-            arguments: &[],
-        }]
-    }
-}
+forge_macros::render_template!(
+    "forge-local/resources/discover_commands.yaml",
+    "forge-core/templates/command_catalog.tmpl",
+    "forge-core/resources/command_catalog.schema.yaml",
+);
 
 pub(crate) fn descriptor_for(
     source: &impl DescribeCommand,
@@ -394,9 +353,49 @@ impl fmt::Debug for Application {
             .finish_non_exhaustive()
     }
 }
+struct FacadeNodeIo(Arc<DynNodeIo>);
+impl IoClient for FacadeNodeIo {
+    type Request = NodeRequest;
+    type Response = NodeResponse;
+    type Error = NodeError;
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        self.0.execute(request)
+    }
+}
+
+#[cfg(feature = "disk")]
+struct FacadeDiskIo(Arc<DynDiskIo>);
+#[cfg(feature = "disk")]
+impl IoClient for FacadeDiskIo {
+    type Request = DiskRequest;
+    type Response = DiskResponse;
+    type Error = DiskError;
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        self.0.execute(request)
+    }
+}
+
+fn facade_err(err: FacadeError) -> BootstrapError {
+    match err {
+        FacadeError::Registration(e) => BootstrapError::Registration(e),
+        FacadeError::Configuration(msg) | FacadeError::Construction(msg) => {
+            BootstrapError::NodeFactory(NodeError::Unavailable(msg))
+        }
+        FacadeError::DisabledClient { client, .. } => {
+            BootstrapError::NodeFactory(NodeError::Unavailable(client.to_string()))
+        }
+    }
+}
+
 impl Application {
     pub fn bootstrap(config: LocalConfig) -> Result<Self, BootstrapError> {
-        Self::bootstrap_with_node_registrar(config, node::register)
+        Self::bootstrap_facade(
+            config,
+            #[cfg(feature = "jobs")]
+            None,
+            #[cfg(feature = "jenkins")]
+            None,
+        )
     }
 
     /// Select a replacement typed node registrar, suppressing the native default.
@@ -428,9 +427,8 @@ impl Application {
         config: LocalConfig,
         jobs: crate::jobs::JobsConfig,
     ) -> Result<Self, BootstrapError> {
-        Self::bootstrap_selected(
+        Self::bootstrap_facade(
             config,
-            node::register,
             Some(jobs),
             #[cfg(feature = "jenkins")]
             None,
@@ -469,9 +467,8 @@ impl Application {
                 Error = forge_jenkins::Error,
             > + 'static,
     {
-        Self::bootstrap_selected(
+        Self::bootstrap_facade(
             config,
-            node::register,
             #[cfg(feature = "jobs")]
             None,
             Some(crate::jenkins::JenkinsHandle::new(client)),
@@ -492,11 +489,68 @@ impl Application {
                 Error = forge_jenkins::Error,
             > + 'static,
     {
-        Self::bootstrap_selected(
+        Self::bootstrap_facade(
             config,
-            node::register,
             Some(jobs),
             Some(crate::jenkins::JenkinsHandle::new(client)),
+        )
+    }
+
+    fn bootstrap_facade(
+        config: LocalConfig,
+        #[cfg(feature = "jobs")] jobs: Option<crate::jobs::JobsConfig>,
+        #[cfg(feature = "jenkins")] jenkins: Option<crate::jenkins::JenkinsHandle>,
+    ) -> Result<Self, BootstrapError> {
+        let node_cfg = NodeConfig::Local { id: config.node_id };
+        node_cfg.validate().map_err(BootstrapError::NodeConfig)?;
+        #[cfg_attr(not(feature = "disk"), allow(unused_mut))]
+        let mut facade_cfg = FacadeConfig::empty().with_node(CoreMode::production(node_cfg));
+
+        #[cfg(feature = "disk")]
+        let has_disk = if let Some(initial_directory) = config.disk_directory {
+            let disk_cfg = DiskConfig::Native { initial_directory };
+            disk_cfg.validate().map_err(BootstrapError::DiskConfig)?;
+            facade_cfg = facade_cfg.with_disk(CoreMode::production(disk_cfg));
+            true
+        } else {
+            false
+        };
+
+        let facade_group = register_facade(facade_cfg).map_err(facade_err)?;
+        let pending = Registry::new()
+            .register(facade_group)
+            .map_err(|e| BootstrapError::Registration(e.reason().clone()))?;
+
+        #[cfg(feature = "disk")]
+        type DiskSlot = FacadeDiskIo;
+        #[cfg(not(feature = "disk"))]
+        type DiskSlot = ();
+
+        finish_registration::<_, FacadeNodeIo, DiskSlot>(
+            pending,
+            #[cfg(feature = "jobs")]
+            jobs,
+            #[cfg(feature = "jenkins")]
+            jenkins,
+            |((), facade_factory)| {
+                let provider = facade_factory.create().map_err(facade_err)?;
+                let node = FacadeNodeIo(Arc::clone(provider.node().map_err(facade_err)?.raw()));
+                #[cfg(feature = "disk")]
+                let disk = if has_disk {
+                    Some(FacadeDiskIo(Arc::clone(
+                        provider.disk().map_err(facade_err)?.raw(),
+                    )))
+                } else {
+                    None
+                };
+                Ok(Resources {
+                    node,
+                    #[cfg(feature = "disk")]
+                    disk,
+                    #[cfg(not(feature = "disk"))]
+                    _no_disk: std::marker::PhantomData,
+                })
+            },
         )
     }
 
@@ -518,14 +572,12 @@ impl Application {
             .map_err(|e| BootstrapError::Registration(e.reason().clone()))?;
         #[cfg(feature = "disk")]
         if let Some(initial_directory) = config.disk_directory {
-            let disk = forge_system::disk::register(forge_system::disk::DiskConfig::Native {
-                initial_directory,
-            })
-            .map_err(BootstrapError::DiskConfig)?;
+            let disk = forge_clients::disk::register(DiskConfig::Native { initial_directory })
+                .map_err(BootstrapError::DiskConfig)?;
             let pending = pending
                 .register(disk)
                 .map_err(|e| BootstrapError::Registration(e.reason().clone()))?;
-            return finish_registration(
+            return finish_registration::<_, C, DiskClient>(
                 pending,
                 #[cfg(feature = "jobs")]
                 jobs,
@@ -541,7 +593,12 @@ impl Application {
                 },
             );
         }
-        finish_registration(
+        #[cfg(feature = "disk")]
+        type DiskSlot = DiskClient;
+        #[cfg(not(feature = "disk"))]
+        type DiskSlot = ();
+
+        finish_registration::<_, C, DiskSlot>(
             pending,
             #[cfg(feature = "jobs")]
             jobs,
@@ -552,6 +609,8 @@ impl Application {
                     node: node.client.create().map_err(BootstrapError::NodeFactory)?,
                     #[cfg(feature = "disk")]
                     disk: None,
+                    #[cfg(not(feature = "disk"))]
+                    _no_disk: std::marker::PhantomData,
                 })
             },
         )
@@ -623,19 +682,37 @@ impl Application {
     }
 }
 
-struct Resources<C> {
+#[cfg(feature = "disk")]
+trait DiskIoBound:
+    IoClient<Request = DiskRequest, Response = DiskResponse, Error = DiskError> + 'static
+{
+}
+#[cfg(feature = "disk")]
+impl<T> DiskIoBound for T where
+    T: IoClient<Request = DiskRequest, Response = DiskResponse, Error = DiskError> + 'static
+{
+}
+#[cfg(not(feature = "disk"))]
+trait DiskIoBound {}
+#[cfg(not(feature = "disk"))]
+impl DiskIoBound for () {}
+
+struct Resources<C, D> {
     node: C,
     #[cfg(feature = "disk")]
-    disk: Option<forge_system::disk::DiskClient>,
+    disk: Option<D>,
+    #[cfg(not(feature = "disk"))]
+    _no_disk: std::marker::PhantomData<D>,
 }
-fn finish_registration<G, C>(
+fn finish_registration<G, C, D>(
     pending: Registry<G>,
     #[cfg(feature = "jobs")] jobs: Option<crate::jobs::JobsConfig>,
     #[cfg(feature = "jenkins")] jenkins: Option<crate::jenkins::JenkinsHandle>,
-    create: impl FnOnce(G) -> Result<Resources<C>, BootstrapError>,
+    create: impl FnOnce(G) -> Result<Resources<C, D>, BootstrapError>,
 ) -> Result<Application, BootstrapError>
 where
     C: IoClient<Request = NodeRequest, Response = NodeResponse, Error = NodeError> + 'static,
+    D: DiskIoBound,
 {
     #[cfg(feature = "jobs")]
     if let Some(config) = jobs {
@@ -667,13 +744,14 @@ where
     )
 }
 
-fn assemble<C>(
-    resources: Resources<C>,
+fn assemble<C, D>(
+    resources: Resources<C, D>,
     #[cfg(feature = "jobs")] jobs: Option<crate::jobs::JobsHandle>,
     #[cfg(feature = "jenkins")] jenkins: Option<crate::jenkins::JenkinsHandle>,
 ) -> Result<Application, BootstrapError>
 where
     C: IoClient<Request = NodeRequest, Response = NodeResponse, Error = NodeError> + 'static,
+    D: DiskIoBound,
 {
     let handle = Ready(Rc::new(Singleton::new(resources.node)));
     let info = NodeTask::new(handle.clone());
@@ -744,117 +822,5 @@ fn bind_jobs(bindings: &mut Bindings, jobs: crate::jobs::JobsHandle) -> Result<(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use forge_core::command::{ArgumentDescriptor, DataType, Presence};
-    #[test]
-    fn failed_binding_does_not_add_or_replace_discovery_metadata() {
-        let mut b = Bindings::new();
-        static FIRST: CommandDescriptor = CommandDescriptor {
-            name: "test",
-            help: "first",
-            arguments: &[],
-        };
-        static SECOND: CommandDescriptor = CommandDescriptor {
-            name: "test",
-            help: "second",
-            arguments: &[],
-        };
-        b.register(&FIRST, CommandKind::Commands, |_, _| {
-            Ok(Output::Commands(vec![]))
-        })
-        .unwrap();
-        assert!(b
-            .register(&SECOND, CommandKind::NodeInfo, |_, _| Err(
-                RunError::UnexpectedCommand
-            ))
-            .is_err());
-        assert_eq!(b.commands.len(), 1);
-        assert_eq!(b.commands[0].descriptor.help, "first");
-        let app = b.finish().unwrap();
-        assert!(matches!(
-            app.invoke(RouteKey::new("test", 1).unwrap(), Command::Commands),
-            Ok(Output::Commands(_))
-        ));
-    }
-    #[test]
-    fn invalid_descriptor_rejects_before_binding_or_catalog_change() {
-        static BAD: CommandDescriptor = CommandDescriptor {
-            name: "invalid",
-            help: "Duplicate fields are not a valid command",
-            arguments: &[
-                ArgumentDescriptor {
-                    name: "path",
-                    help: "First",
-                    data_type: DataType::Path,
-                    presence: Presence::Required,
-                },
-                ArgumentDescriptor {
-                    name: "path",
-                    help: "Second",
-                    data_type: DataType::Text,
-                    presence: Presence::Required,
-                },
-            ],
-        };
-        let mut bindings = Bindings::new();
-        assert!(matches!(
-            bindings.register(&BAD, CommandKind::Commands, |_, _| panic!("must not run")),
-            Err(BootstrapError::Descriptor(_))
-        ));
-        assert!(bindings.commands.is_empty());
-        static BAD_ROUTE: CommandDescriptor = CommandDescriptor {
-            name: "invalid route",
-            help: "Metadata grammar is transport-neutral",
-            arguments: &[],
-        };
-        assert!(matches!(
-            bindings.register(&BAD_ROUTE, CommandKind::Commands, |_, _| panic!(
-                "must not run"
-            )),
-            Err(BootstrapError::Header(_))
-        ));
-        assert!(bindings.commands.is_empty());
-        let app = bindings.finish().unwrap();
-        assert!(matches!(
-            app.invoke(RouteKey::new("invalid", 1).unwrap(), Command::Commands),
-            Err(AppError::Dispatch(DispatchError::UnknownRoute(_)))
-        ));
-    }
-
-    #[test]
-    fn missing_or_ambiguous_operation_never_registers_a_fallback() {
-        assert!(matches!(
-            descriptor_for(&DiscoverCommands, "not.a.command"),
-            Err(BootstrapError::MissingDescriptor(_))
-        ));
-        struct Ambiguous;
-        impl DescribeCommand for Ambiguous {
-            fn descriptors(&self) -> &'static [CommandDescriptor] {
-                &[
-                    CommandDescriptor {
-                        name: "same",
-                        help: "First",
-                        arguments: &[],
-                    },
-                    CommandDescriptor {
-                        name: "same",
-                        help: "Second",
-                        arguments: &[],
-                    },
-                ]
-            }
-        }
-        assert!(matches!(
-            descriptor_for(&Ambiguous, "same"),
-            Err(BootstrapError::Descriptor(_))
-        ));
-        // Discovery is intentionally described without implementing Task.
-        assert_eq!(
-            descriptor_for(&DiscoverCommands, "system.commands")
-                .unwrap()
-                .arguments,
-            &[]
-        );
-    }
-}
+#[path = "application_test.rs"]
+mod tests;

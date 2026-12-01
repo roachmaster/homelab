@@ -16,36 +16,11 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
-pub const DEAD_CODE_CLIPPY_ARGS: &[&str] = &[
-    "--",
-    "-A",
-    "clippy::all",
-    "-D",
-    "dead_code",
-    "-D",
-    "unused_imports",
-    "-D",
-    "unused_variables",
-    "-D",
-    "unused_mut",
-];
-
-const INTERNAL_PORTAL_PUB_CRATES: &[&str] = &[
-    "forge-ide-ui",
-    "forge-ide-web",
-    "forge-ide-web-host",
-    "forge-remote",
-    "forge-ide",
-];
-
-const MINIMAL_NO_DEFAULT_PROFILES: &[(&str, &[&str])] = &[
-    ("forge-ide", &[]),
-    ("forge-ide", &["--features", "remote"]),
-    ("forge-remote-https", &[]),
-    ("forge-ide-web", &[]),
-    ("forge-template", &[]),
-    ("forge-terminal", &[]),
-];
+forge_macros::render_template!(
+    "forge-repo-tools/resources/dead_code_policy.yaml",
+    "forge-repo-tools/templates/guard_tables.tmpl",
+    "forge-repo-tools/resources/guard_tables.schema.yaml",
+);
 
 /// Default output location for `dead-code-report.yaml`.
 pub fn default_report_path(repo_root: &Path) -> PathBuf {
@@ -507,7 +482,8 @@ pub fn analyze_rust_ast_layer(graph: &Value, scope: &str) -> Value {
     let graph_complete = graph
         .get("complete")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
+        .unwrap_or(false);
+    let mut any_unparsed = false;
     let all_modules = graph
         .get("modules")
         .and_then(Value::as_array)
@@ -613,6 +589,7 @@ pub fn analyze_rust_ast_layer(graph: &Value, scope: &str) -> Value {
         for fdata in files_map.values() {
             if fdata.get("status").and_then(Value::as_str) != Some("parsed") {
                 crate_has_unparsed = true;
+                any_unparsed = true;
             }
             if fdata
                 .get("has_item_macros")
@@ -774,12 +751,16 @@ pub fn analyze_rust_ast_layer(graph: &Value, scope: &str) -> Value {
         }
     }
 
+    let layer_passed = graph_complete && !rust_modules.is_empty() && !any_unparsed;
+
     json!({
         "crates_analyzed": rust_modules.len(),
+        "complete": graph_complete,
+        "any_unparsed": any_unparsed,
         "advisory_orphan_candidates": advisory_orphan_candidates,
         "allow_dead_code_census": allow_dead_code_census,
         "advisory_unused_pub_candidates": advisory_unused_pub,
-        "passed": true,
+        "passed": layer_passed,
     })
 }
 
@@ -828,16 +809,23 @@ where
             false,
             repo_root,
         )?;
-        let crates = plan["selected_rust_crates"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(String::from)
-                    .collect()
-            })
-            .unwrap_or_default();
-        Some(crates)
+        let invalidation_requires_full = plan["incomplete_graph"].as_bool() == Some(true)
+            || plan["global_invalidation"].as_bool() == Some(true)
+            || plan["unmapped_invalidation"].as_bool() == Some(true);
+        if invalidation_requires_full {
+            None
+        } else {
+            let crates = plan["selected_rust_crates"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(crates)
+        }
     } else {
         None
     };
@@ -894,4 +882,118 @@ where
         report,
         summary_line,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boot::memory::{MemoryRepoFs, MemoryRepoProcess};
+
+    #[test]
+    fn layer2_fails_closed_on_incomplete_empty_or_unparsed_graph() {
+        let incomplete = json!({
+            "format_version": 1,
+            "complete": false,
+            "modules": [{
+                "id": "crate:a",
+                "kind": "rust_crate",
+                "path": "src/rust/a",
+                "portal_member": false,
+                "target_src_paths": ["src/rust/a/src/lib.rs"],
+                "files": [{
+                    "path": "src/rust/a/src/lib.rs",
+                    "status": "parsed",
+                    "modules": [],
+                    "includes": [],
+                    "imports": [],
+                    "file_references": [],
+                    "declarations": []
+                }]
+            }]
+        });
+        assert_eq!(analyze_rust_ast_layer(&incomplete, "all")["passed"], false);
+
+        let empty = json!({"format_version": 1, "complete": true, "modules": []});
+        assert_eq!(analyze_rust_ast_layer(&empty, "all")["passed"], false);
+
+        let unparsed = json!({
+            "format_version": 1,
+            "complete": true,
+            "modules": [{
+                "id": "crate:a",
+                "kind": "rust_crate",
+                "path": "src/rust/a",
+                "portal_member": false,
+                "target_src_paths": ["src/rust/a/src/lib.rs"],
+                "files": [{
+                    "path": "src/rust/a/src/lib.rs",
+                    "status": "parse_error",
+                    "modules": [],
+                    "includes": [],
+                    "imports": [],
+                    "file_references": [],
+                    "declarations": []
+                }]
+            }]
+        });
+        assert_eq!(analyze_rust_ast_layer(&unparsed, "all")["passed"], false);
+    }
+
+    #[test]
+    fn changed_only_falls_back_to_full_compiler_profiles_on_global_invalidation() {
+        let fs = MemoryRepoFs::new();
+        let ast_yaml = dump_yaml(&json!({
+            "format_version": 1,
+            "workspace_root": ".",
+            "complete": true,
+            "incomplete_reasons": [],
+            "global_files": {"Makefile": "111"},
+            "modules": [{
+                "id": "crate:forge-core",
+                "kind": "rust_crate",
+                "path": "src/rust/forge-core",
+                "portal_member": false,
+                "target_src_paths": ["src/rust/forge-core/src/lib.rs"],
+                "files": [{
+                    "path": "src/rust/forge-core/src/lib.rs",
+                    "sha256": "aaa",
+                    "status": "parsed",
+                    "modules": [],
+                    "includes": [],
+                    "imports": [],
+                    "file_references": [],
+                    "declarations": []
+                }]
+            }],
+            "edges": []
+        }))
+        .unwrap();
+        let ast_path = PathBuf::from("/repo/out/ast-graph.yaml");
+        let report_path = PathBuf::from("/repo/out/dead-code-report.yaml");
+        fs.seed(&ast_path, ast_yaml.as_bytes());
+        let proc = MemoryRepoProcess::ok(b"");
+        proc.push_response(0, b"M\0Makefile\0", b"");
+        let outcome = run_dead_code(
+            &fs,
+            &proc,
+            Path::new("/repo"),
+            &DeadCodeOptions {
+                scope: "all".into(),
+                changed_only: true,
+                refresh_ast: false,
+                base_ref: "origin/main...HEAD".into(),
+                ast_out: Some(ast_path),
+                report_out: Some(report_path),
+            },
+        )
+        .unwrap();
+        let profiles = outcome.report["layer1_rust_compiler"]["profiles"]
+            .as_array()
+            .unwrap();
+        assert!(
+            !profiles.is_empty(),
+            "global invalidation must run full compiler profiles instead of 0 profiles: {}",
+            outcome.report
+        );
+    }
 }

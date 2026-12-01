@@ -8,12 +8,11 @@ use forge_core::io_client::IoClient;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Portal YAML declarations validated by `portal-style-check`.
-pub const YAML_PORTAL_FILES: &[&str] = &[
-    "src/rust/forge-ide-web/ui/theme.yaml",
-    "src/rust/forge-ide-web/ui/styles.yaml",
-    "docs/architecture/forge-ide-system-inventory.yaml",
-];
+forge_macros::render_template!(
+    "forge-repo-tools/resources/style_check_policy.yaml",
+    "forge-repo-tools/templates/guard_tables.tmpl",
+    "forge-repo-tools/resources/guard_tables.schema.yaml",
+);
 
 /// Options controlling `fmt` / `fmt-check`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

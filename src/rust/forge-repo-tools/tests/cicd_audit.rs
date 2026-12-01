@@ -164,13 +164,121 @@ fn every_required_hosted_check_runs_for_all_pull_request_paths() {
             "{wf_path} must not use pull_request_target"
         );
         assert_eq!(workflow["name"].as_str(), Some(wf_name));
+        let job = workflow["jobs"]
+            .as_object()
+            .and_then(|j| j.get(job_name))
+            .unwrap_or_else(|| panic!("{wf_path} missing job {job_name}"));
+        let job_if = job.get("if").and_then(|v| v.as_str()).unwrap_or("");
         assert!(
-            workflow["jobs"]
-                .as_object()
-                .is_some_and(|j| j.contains_key(job_name)),
-            "{wf_path} missing job {job_name}"
+            !job_if.contains("!= 'pull_request'") && !job_if.contains("!= \"pull_request\""),
+            "{wf_path} required PR job {job_name} must not skip pull_request via if: {job_if}"
         );
     }
+}
+
+fn verify_honest_browser_workflow(workflow: &Value) -> Result<(), String> {
+    let jobs = workflow["jobs"]
+        .as_object()
+        .ok_or_else(|| "workflow missing jobs".to_string())?;
+    let harness = jobs
+        .get("browser-harness")
+        .ok_or_else(|| "missing browser-harness job".to_string())?;
+    if let Some(cond) = harness.get("if").and_then(|v| v.as_str()) {
+        if cond.contains("pull_request") {
+            return Err(format!("browser-harness must run on pull_request: {cond}"));
+        }
+    }
+    let harness_steps = harness["steps"]
+        .as_array()
+        .ok_or_else(|| "browser-harness missing steps".to_string())?;
+    let mut ran_ui_qa_check = false;
+    for step in harness_steps {
+        let run = step.get("run").and_then(|v| v.as_str()).unwrap_or("");
+        if run.contains("npm ci") || run.contains("google-chrome") || run.contains("make ui-qa\n") {
+            return Err("browser-harness must not install npm/Chrome or run full ui-qa".into());
+        }
+        if run.contains("make ui-qa-check") {
+            ran_ui_qa_check = true;
+        }
+    }
+    if !ran_ui_qa_check {
+        return Err("browser-harness must run make ui-qa-check".into());
+    }
+
+    let real = jobs
+        .get("real-browser")
+        .ok_or_else(|| "missing real-browser job".to_string())?;
+    let real_if = real.get("if").and_then(|v| v.as_str()).unwrap_or("");
+    if real_if != "github.event_name != 'pull_request'" {
+        return Err(format!(
+            "real-browser must gate at job level with `github.event_name != 'pull_request'`, got `{real_if}`"
+        ));
+    }
+    let real_steps = real["steps"]
+        .as_array()
+        .ok_or_else(|| "real-browser missing steps".to_string())?;
+    let ui_qa_step = real_steps
+        .iter()
+        .find(|step| {
+            step.get("run")
+                .and_then(|v| v.as_str())
+                .is_some_and(|r| r.contains("make ui-qa"))
+        })
+        .ok_or_else(|| "real-browser missing `make ui-qa` step".to_string())?;
+    if ui_qa_step.get("if").is_some() {
+        return Err(
+            "real-browser `make ui-qa` step must run unconditionally without step `if`".into(),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ide_browser_workflow_splits_pr_harness_from_main_real_browser() {
+    let wf_text =
+        fs::read_to_string(repo_root().join(".github/workflows/ide-ui-browser.yml")).unwrap();
+    let workflow = load_yaml_strict(&wf_text).unwrap();
+    verify_honest_browser_workflow(&workflow)
+        .expect("ide-ui-browser.yml must honestly separate browser-harness and real-browser");
+
+    // Proof of failure: old silent-green pattern where real-browser runs on PRs but skips ui-qa.
+    let silent_green = load_yaml_strict(
+        r#"
+name: IDE browser acceptance
+jobs:
+  real-browser:
+    steps:
+      - run: make ui-qa-check
+      - if: github.event_name != 'pull_request'
+        run: make ui-qa
+"#,
+    )
+    .unwrap();
+    assert!(
+        verify_honest_browser_workflow(&silent_green).is_err(),
+        "silent-green real-browser PR job must be rejected"
+    );
+
+    // Proof of failure: browser-harness installing Chrome / npm on PRs.
+    let bloated_harness = load_yaml_strict(
+        r#"
+name: IDE browser acceptance
+jobs:
+  browser-harness:
+    steps:
+      - run: npm ci --ignore-scripts && google-chrome --version
+      - run: make ui-qa-check
+  real-browser:
+    if: github.event_name != 'pull_request'
+    steps:
+      - run: make ui-qa
+"#,
+    )
+    .unwrap();
+    assert!(
+        verify_honest_browser_workflow(&bloated_harness).is_err(),
+        "browser-harness installing Chrome or npm must be rejected"
+    );
 }
 
 #[test]
@@ -236,6 +344,10 @@ fn pr_fast_gate_uses_rust_forge_repo_without_inline_python() {
     let run = selective["run"].as_str().unwrap();
     assert!(run.contains("forge-repo -- affected"));
     assert!(run.contains("forge-repo -- affected-plan-check"));
+    assert!(
+        run.contains("check_rc\" -eq 4") && run.contains("make ci"),
+        "pr-fast-gate must fall back to full make ci on invalidation exit 4"
+    );
     assert!(!run.contains("python3"));
 }
 
@@ -266,5 +378,250 @@ fn repository_contains_zero_python_source_files() {
     assert!(
         found.is_empty(),
         "Python files must not remain in the repository: {found:?}"
+    );
+}
+
+#[test]
+fn process_exec_guard_is_wired_and_ci_runs_hygiene_before_compile() {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let ci_section = makefile
+        .split("\nci:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nbackend-suites:").next())
+        .expect("Makefile ci: section exists");
+    let hy_pos = ci_section
+        .find("$(MAKE) check-process-exec")
+        .expect("check-process-exec must run in make ci");
+    let build_pos = ci_section
+        .find("$(MAKE) build")
+        .expect("make ci must invoke build");
+    assert!(
+        hy_pos < build_pos,
+        "check-process-exec must run before workspace build in make ci"
+    );
+
+    let verified_section = makefile
+        .split("\nci-verified:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nci-main:").next())
+        .expect("Makefile ci-verified: section exists");
+    let ci_pos = verified_section
+        .find("$(MAKE) ci")
+        .expect("ci-verified must run ci");
+    let pre_pos = verified_section
+        .find("$(MAKE) ci-preflight")
+        .expect("ci-verified must run ci-preflight");
+    assert!(
+        ci_pos < pre_pos,
+        "ci-verified must run static hygiene and ci before ci-preflight"
+    );
+
+    let wf_text = fs::read_to_string(repo_root().join(".github/workflows/rust.yml")).unwrap();
+    let wf = load_yaml_strict(&wf_text).unwrap();
+    let steps = wf["jobs"]["pr-fast-gate"]["steps"].as_array().unwrap();
+    let hygiene = steps
+        .iter()
+        .find(|s| s["name"] == "Formatting, portal style, and DAG guard")
+        .expect("hygiene step exists");
+    assert!(
+        hygiene["run"]
+            .as_str()
+            .unwrap()
+            .contains("make check-process-exec"),
+        "pr-fast-gate must invoke make check-process-exec"
+    );
+}
+
+#[test]
+fn check_imports_runs_in_strict_mode() {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let section = makefile
+        .split("\ncheck-imports:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nbuild-affected:").next())
+        .expect("Makefile check-imports: target exists");
+    assert!(
+        section.contains("check-imports --strict"),
+        "Makefile check-imports target must pass --strict"
+    );
+}
+
+#[test]
+fn toolchain_is_pinned_and_default_and_minimal_lints_are_wired() {
+    let toolchain = fs::read_to_string(repo_root().join("rust-toolchain.toml"))
+        .expect("rust-toolchain.toml must exist");
+    assert!(
+        toolchain.contains("channel = \"1.97.1\""),
+        "rust-toolchain.toml must pin exact Rust version"
+    );
+    assert!(
+        !toolchain.contains("channel = \"stable\""),
+        "rust-toolchain.toml must not use unpinned stable"
+    );
+    assert!(forge_repo_tools::GLOBAL_TRACKED_FILES.contains(&"rust-toolchain.toml"));
+    assert!(forge_repo_tools::GLOBAL_INVALIDATION_FILES.contains(&"rust-toolchain.toml"));
+
+    for rel in [
+        ".github/workflows/rust.yml",
+        ".github/workflows/ide-ui-browser.yml",
+    ] {
+        let wf = fs::read_to_string(repo_root().join(rel)).unwrap();
+        assert!(
+            !wf.contains("RUSTUP_TOOLCHAIN: stable") && !wf.contains("toolchain install stable"),
+            "{rel} must not use unpinned stable toolchain"
+        );
+    }
+
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let ci_section = makefile
+        .split("\nci:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nbackend-suites:").next())
+        .expect("Makefile ci: section exists");
+    assert!(
+        ci_section.contains("lint PACKAGE= FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=0"),
+        "make ci must run default-features workspace lint"
+    );
+    assert!(
+        ci_section.contains(
+            "test lint PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1"
+        ),
+        "make ci must run clippy on forge-local bare"
+    );
+    assert!(
+        ci_section.contains(
+            "test lint PACKAGE=forge-system FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1"
+        ),
+        "make ci must run clippy on forge-system node"
+    );
+}
+
+#[test]
+fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_env() {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let section = makefile
+        .split("\nbackend-suites:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nci-preflight:").next())
+        .expect("Makefile backend-suites: section exists");
+    assert!(
+        section.contains("check-test-summary")
+            && section.contains("--min-passed 1")
+            && section.contains("--max-ignored 0"),
+        "Makefile backend-suites must enforce non-zero passed and zero ignored tests"
+    );
+
+    let pg_root = repo_root().join("src/rust/forge-postgres");
+    for subdir in ["src", "tests"] {
+        let mut stack = vec![pg_root.join(subdir)];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && !matches!(
+                        path.file_name().and_then(|n| n.to_str()),
+                        Some("pg_fixture.rs" | "pg_fixture_test.rs")
+                    )
+                {
+                    let text = fs::read_to_string(&path).unwrap();
+                    assert!(
+                        !text.contains("FORGE_REQUIRE_DISPOSABLE_POSTGRES"),
+                        "redundant per-test FORGE_REQUIRE_DISPOSABLE_POSTGRES check in {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn branch_backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
+    let section = makefile
+        .split("\nbackend-suites:")
+        .nth(1)
+        .and_then(|rest| rest.split("\nci-preflight:").next())
+        .expect("Makefile backend-suites: section exists");
+    assert!(
+        section.contains("-p forge-postgres --features test-doubles --test bdd_boot"),
+        "backend-suites SCOPE=branch must run forge-postgres bdd_boot with test-doubles"
+    );
+    assert!(
+        section.matches("check-test-summary").count() >= 2,
+        "backend-suites must validate both main and branch bdd_boot test summaries"
+    );
+}
+
+fn verify_push_triggers_unfiltered_without_retired_python(
+    workflow: &Value,
+    raw: &str,
+) -> Result<(), String> {
+    if raw.contains("src/python/") {
+        return Err("workflow still references retired src/python/ paths".into());
+    }
+    let events = workflow
+        .get("on")
+        .or_else(|| workflow.get("true"))
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "workflow missing `on` mapping".to_string())?;
+    let push = events
+        .get("push")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "workflow missing `on.push` mapping".to_string())?;
+    if push.contains_key("paths") || push.contains_key("paths-ignore") {
+        return Err("on.push must not filter paths on main CI workflows".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
+    let root = repo_root();
+    for rel in [
+        ".github/workflows/rust.yml",
+        ".github/workflows/ide-ui-browser.yml",
+    ] {
+        let raw = fs::read_to_string(root.join(rel)).unwrap();
+        let workflow = load_yaml_strict(&raw).unwrap();
+        verify_push_triggers_unfiltered_without_retired_python(&workflow, &raw)
+            .unwrap_or_else(|e| panic!("{rel} failed check: {e}"));
+    }
+
+    // Proof of failure: push path filter or retired src/python/** reference must be rejected.
+    let stale_paths_wf = load_yaml_strict(
+        "name: stale\non:\n  push:\n    branches: [main]\n    paths: ['src/rust/**']\njobs:\n  check:\n    runs-on: ubuntu-24.04\n",
+    )
+    .unwrap();
+    assert!(verify_push_triggers_unfiltered_without_retired_python(&stale_paths_wf, "").is_err());
+    let retired_python_wf =
+        "name: py\non:\n  push:\n    branches: [main]\n# src/python/game-assets/**\n";
+    let retired_yaml = load_yaml_strict(retired_python_wf).unwrap();
+    assert!(verify_push_triggers_unfiltered_without_retired_python(
+        &retired_yaml,
+        retired_python_wf
+    )
+    .is_err());
+
+    let admission =
+        fs::read_to_string(root.join("src/rust/forge-ci-verifier/src/admission.rs")).unwrap();
+    assert!(
+        admission.contains("portal_artifact_export_required_on_main"),
+        "verifier admission must fail closed when main omits portal_artifact_export"
+    );
+    let host = fs::read_to_string(root.join("src/rust/forge-ci-verifier/src/host.rs")).unwrap();
+    assert!(
+        host.contains("portal_artifact_export_required_on_main"),
+        "verifier host must enforce portal_artifact_export on main"
+    );
+    let setup =
+        fs::read_to_string(root.join("src/rust/forge-jenkins/src/bin/forge-jenkins-setup-ci.rs"))
+            .unwrap();
+    assert!(
+        setup.contains("config[\"portal_artifact_export\"] = json!(true);"),
+        "forge-jenkins-setup-ci must unconditionally enable portal_artifact_export for native main"
     );
 }

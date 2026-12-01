@@ -78,7 +78,7 @@ fn read_bounded<R: Read>(mut reader: R, cap: Option<usize>) -> (Vec<u8>, bool) {
     (collected, truncated)
 }
 
-fn convert_status(status: std::process::ExitStatus) -> ExitStatus {
+pub(super) fn convert_status(status: std::process::ExitStatus) -> ExitStatus {
     if let Some(code) = status.code() {
         return ExitStatus::Exited(code);
     }
@@ -92,7 +92,29 @@ fn convert_status(status: std::process::ExitStatus) -> ExitStatus {
     ExitStatus::Exited(-1)
 }
 
-fn wait_reap_child(child: &mut Child, max_wait: Duration) -> bool {
+pub(super) fn apply_env_policy(cmd: &mut Command, env: &EnvPolicy) {
+    match env {
+        EnvPolicy::Inherit => {}
+        EnvPolicy::InheritWith(map) => {
+            for (key, value) in map {
+                cmd.env(key, value);
+            }
+        }
+        EnvPolicy::Cleared { retain, set } => {
+            cmd.env_clear();
+            for (key, value) in std::env::vars() {
+                if retain.iter().any(|allowed| allowed == &key) {
+                    cmd.env(key, value);
+                }
+            }
+            for (key, value) in set {
+                cmd.env(key, value);
+            }
+        }
+    }
+}
+
+pub(super) fn wait_reap_child(child: &mut Child, max_wait: Duration) -> bool {
     let deadline = Instant::now() + max_wait;
     loop {
         match child.try_wait() {
@@ -108,7 +130,7 @@ fn wait_reap_child(child: &mut Child, max_wait: Duration) -> bool {
     }
 }
 
-fn teardown_timed_out_child(child: &mut Child, teardown: TeardownPolicy) -> bool {
+pub(super) fn teardown_timed_out_child(child: &mut Child, teardown: TeardownPolicy) -> bool {
     match teardown {
         TeardownPolicy::KillChild => {
             if matches!(child.try_wait(), Ok(Some(_))) {
@@ -187,25 +209,7 @@ impl IoClient for SystemProcessClient {
             cmd.current_dir(cwd);
         }
 
-        match &request.env {
-            EnvPolicy::Inherit => {}
-            EnvPolicy::InheritWith(map) => {
-                for (key, value) in map {
-                    cmd.env(key, value);
-                }
-            }
-            EnvPolicy::Cleared { retain, set } => {
-                cmd.env_clear();
-                for (key, value) in std::env::vars() {
-                    if retain.iter().any(|allowed| allowed == &key) {
-                        cmd.env(key, value);
-                    }
-                }
-                for (key, value) in set {
-                    cmd.env(key, value);
-                }
-            }
-        }
+        apply_env_policy(&mut cmd, &request.env);
 
         match &request.stdin {
             StdinPolicy::Null => {
@@ -357,90 +361,5 @@ impl IoClient for SystemProcessClient {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn captures_stdin_stdout_and_enforces_capture_cap() {
-        let client = SystemProcessClient::default();
-        let resp = client
-            .execute(ProcessRequest {
-                argv: vec!["/bin/cat".into()],
-                cwd: None,
-                env: EnvPolicy::Inherit,
-                stdin: StdinPolicy::Bytes(b"hello-forge-process".to_vec()),
-                stdio: StdioPolicy::Capture {
-                    max_stdout: Some(5),
-                    max_stderr: None,
-                    discard_stderr: false,
-                },
-                timeout: TimeoutPolicy::Bounded(Duration::from_secs(5)),
-                teardown: TeardownPolicy::KillChild,
-                credentials: None,
-            })
-            .unwrap();
-        assert_eq!(resp.status, ExitStatus::Exited(0));
-        assert_eq!(resp.stdout, b"hello");
-        assert!(resp.stdout_truncated);
-        assert!(!resp.stderr_truncated);
-        assert!(resp.cleanup_confirmed);
-    }
-
-    #[test]
-    fn cleared_env_isolates_child_environment() {
-        let client = SystemProcessClient::default();
-        let mut set = BTreeMap::new();
-        set.insert("FORGE_PROC_ONLY".into(), "yes".into());
-        let resp = client
-            .execute(ProcessRequest {
-                argv: vec!["/usr/bin/env".into()],
-                cwd: None,
-                env: EnvPolicy::Cleared {
-                    retain: Vec::new(),
-                    set,
-                },
-                stdin: StdinPolicy::Null,
-                stdio: StdioPolicy::Capture {
-                    max_stdout: None,
-                    max_stderr: None,
-                    discard_stderr: false,
-                },
-                timeout: TimeoutPolicy::Bounded(Duration::from_secs(5)),
-                teardown: TeardownPolicy::KillChild,
-                credentials: None,
-            })
-            .unwrap();
-        assert_eq!(resp.status, ExitStatus::Exited(0));
-        let text = String::from_utf8_lossy(&resp.stdout);
-        assert!(text.contains("FORGE_PROC_ONLY=yes"));
-        assert!(!text.contains("HOME="));
-    }
-
-    #[test]
-    fn enforces_timeout_and_confirms_process_group_cleanup() {
-        let client = SystemProcessClient::default();
-        let err = client
-            .execute(ProcessRequest {
-                argv: vec!["/bin/sleep".into(), "10".into()],
-                cwd: None,
-                env: EnvPolicy::Inherit,
-                stdin: StdinPolicy::Null,
-                stdio: StdioPolicy::Null,
-                timeout: TimeoutPolicy::Bounded(Duration::from_millis(80)),
-                teardown: TeardownPolicy::ProcessGroup {
-                    grace: Duration::from_millis(200),
-                    kill_wait: Duration::from_secs(1),
-                },
-                credentials: None,
-            })
-            .unwrap_err();
-        assert!(matches!(
-            err,
-            ProcessError::TimedOut {
-                cleanup_confirmed: true,
-                ..
-            }
-        ));
-    }
-}
+#[path = "system_test.rs"]
+mod tests;

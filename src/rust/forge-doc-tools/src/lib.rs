@@ -28,7 +28,7 @@ pub use pdf::{inkscape_compatible_svg, PdfDocument, PdfFont, PdfLink, PdfMetadat
 pub use ports::{
     DocError, DocFsRequest, DocFsResponse, DocProcRequest, DocProcResponse, SystemDocFs,
 };
-pub use process::SystemDocProcess;
+pub use process::{FacadeDocProcess, SystemDocProcess};
 pub use proposals::{
     build_forge_ide_ui_doc, build_proposal_pdf, build_remote_ide_doc, ProposalKind,
     ProposalPdfReport,

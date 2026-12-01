@@ -135,45 +135,12 @@ impl PlanDecision {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_plan_decision_round_trip() {
-        assert_eq!(PlanDecision::Resume.as_str(), "resume");
-        assert_eq!(PlanDecision::Revise.as_str(), "revise");
-        assert_eq!(PlanDecision::Cancel.as_str(), "cancel");
-
-        assert_eq!(PlanDecision::parse("resume"), Some(PlanDecision::Resume));
-        assert_eq!(PlanDecision::parse("revise"), Some(PlanDecision::Revise));
-        assert_eq!(PlanDecision::parse("cancel"), Some(PlanDecision::Cancel));
-        assert_eq!(PlanDecision::parse("approve"), None);
-    }
-}
+#[path = "work_requests_test.rs"]
+mod tests;
 
 #[cfg(test)]
-mod admission_tests {
-    use super::*;
-    #[test]
-    fn private_proof_requires_canonical_exact_bound_identity() {
-        let proof = serde_json::json!({"operation_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","generation":1,"lease_token":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"});
-        assert!(DeliveryAdmission::from_value(&proof).is_ok());
-        for (field, value) in [
-            ("generation", serde_json::json!(0)),
-            ("generation", serde_json::json!(true)),
-            ("generation", serde_json::json!(2147483648_i64)),
-            (
-                "lease_token",
-                serde_json::json!("BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"),
-            ),
-            ("extra", serde_json::json!(1)),
-        ] {
-            let mut bad = proof.clone();
-            bad[field] = value;
-            assert!(DeliveryAdmission::from_value(&bad).is_err());
-        }
-    }
-}
+#[path = "work_requests_admission_test.rs"]
+mod admission_tests;
 
 /// Bounded read request for the current stage-log port. The original frozen
 /// method remains available for existing adapters at its historical 32KiB bound.

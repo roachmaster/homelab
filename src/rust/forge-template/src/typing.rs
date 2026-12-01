@@ -142,7 +142,9 @@ fn after<'a>(name: &str, input: Hint<'a>, args: &[Hint<'a>]) -> Result<Hint<'a>,
         | "to_SCREAMING_SNAKE_CASE"
         | "to_uppercase"
         | "to_lowercase"
-        | "trim" => {
+        | "trim"
+        | "rust_str"
+        | "rust_ident" => {
             require(name, &input, &[Text])?;
             scalar(Text)
         }
@@ -167,7 +169,7 @@ fn after<'a>(name: &str, input: Hint<'a>, args: &[Hint<'a>]) -> Result<Hint<'a>,
         "is_empty" | "is_null" => scalar(Bool),
         "to_string" | "type" => scalar(Text),
         "default" => Hint::Dynamic,
-        "join" => {
+        "join" | "doc_lines" => {
             require(name, &input, &[List])?;
             require(name, &args[0], &[Text])?;
             scalar(Text)

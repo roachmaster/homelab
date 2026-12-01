@@ -3,46 +3,6 @@
 
 use serde_json::{json, Map, Value};
 
-/// The v3 event profile (mirrored in forge-work's external DTOs).
-pub const NATIVE_PROFILE: &str = "forge-sdlc-jenkins-v4";
-
-/// The closed set of failure kinds a phase plan can report
-/// (the Python frozenset has twelve members).
-pub const FAILURE_KINDS: [&str; 12] = [
-    "compilation",
-    "tests",
-    "browser",
-    "lint",
-    "formatting",
-    "planning",
-    "review",
-    "merge",
-    "infrastructure",
-    "verification",
-    "feedback_delivery",
-    "reviewer_correction",
-];
-
-pub const ALL_FEATURES: [&str; 4] = [
-    "PACKAGE=",
-    "FEATURES=",
-    "ALL_FEATURES=1",
-    "NO_DEFAULT_FEATURES=0",
-];
-
-pub const FEATURE_VARIANTS: [(&str, &str, &str, bool); 10] = [
-    ("remote-https", "forge-remote-https", "", true),
-    ("ide-remote", "forge-ide", "remote", true),
-    ("ide-minimal", "forge-ide", "", true),
-    ("template-minimal", "forge-template", "", true),
-    ("terminal-minimal", "forge-terminal", "", true),
-    ("local-minimal", "forge-local", "", false),
-    ("terminal-jobs", "forge-terminal", "jobs", true),
-    ("terminal-disk", "forge-terminal", "disk", true),
-    ("system-node", "forge-system", "node", false),
-    ("web-minimal", "forge-ide-web", "", true),
-];
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeCiPhase {
@@ -81,142 +41,11 @@ fn make_phase(phase_id: &str, kind: &str, target: &str, flags: &[String]) -> Nat
     }
 }
 
-/// Preserve the complete v2 feature matrix, with a test-build
-/// barrier. `branch_scope` is 'main' for the main pipeline; any
-/// other value is the branch pipeline.
-fn phases_for_scope(branch_scope: &str) -> Vec<NativeCiPhase> {
-    let all: Vec<String> = ALL_FEATURES.iter().map(|item| item.to_string()).collect();
-    let mut phases = vec![
-        phase(
-            "source-preflight",
-            "verification",
-            &["/usr/bin/make", "ci-preflight"],
-            if branch_scope == "main" {
-                "check"
-            } else {
-                "source-preflight"
-            },
-        ),
-        phase(
-            "script-tests",
-            "tests",
-            &[
-                "/usr/bin/make",
-                "test",
-                "PACKAGE=forge-repo-tools",
-                "FEATURES=",
-                "ALL_FEATURES=0",
-                "NO_DEFAULT_FEATURES=0",
-            ],
-            "check",
-        ),
-        phase(
-            "formatting",
-            "formatting",
-            &["/usr/bin/make", "fmt-check", "PACKAGE=", "CHANGED_ONLY=0"],
-            "check",
-        ),
-        phase(
-            "imports",
-            "verification",
-            &["/usr/bin/make", "check-imports"],
-            "check",
-        ),
-        phase(
-            "dependencies",
-            "verification",
-            &["/usr/bin/make", "check-deps"],
-            "check",
-        ),
-    ];
-    for target in ["build", "check", "test-compile", "test-release-compile"] {
-        phases.push(make_phase(
-            &format!("all-features-{target}"),
-            "compilation",
-            target,
-            &all,
-        ));
-    }
-    for (identity, package, features, _lint) in FEATURE_VARIANTS {
-        let flags = variant_flags(package, features);
-        phases.push(make_phase(
-            &format!("{identity}-test-compile"),
-            "compilation",
-            "test-compile",
-            &flags,
-        ));
-    }
-    phases.push(phase(
-        "ui-compilation",
-        "compilation",
-        &["/usr/bin/make", "ci-ui-compile"],
-        "check",
-    ));
-    for (target, kind) in [
-        ("lint", "lint"),
-        ("test", "tests"),
-        ("test-release", "tests"),
-        ("doc", "verification"),
-    ] {
-        phases.push(make_phase(
-            &format!("all-features-{target}"),
-            kind,
-            target,
-            &all,
-        ));
-    }
-    for (identity, package, features, lint) in FEATURE_VARIANTS {
-        let flags = variant_flags(package, features);
-        phases.push(make_phase(
-            &format!("{identity}-tests"),
-            "tests",
-            "test",
-            &flags,
-        ));
-        if lint {
-            phases.push(make_phase(
-                &format!("{identity}-lint"),
-                "lint",
-                "lint",
-                &flags,
-            ));
-        }
-    }
-    phases.push(phase(
-        "ui-contracts",
-        "verification",
-        &["/usr/bin/make", "ui-check"],
-        "check",
-    ));
-    phases.push(phase(
-        "browser-driver-tests",
-        "tests",
-        &["/usr/bin/make", "ui-qa-check"],
-        "check",
-    ));
-    if branch_scope == "main" {
-        phases.push(phase(
-            "browser-journeys",
-            "browser",
-            &["/usr/bin/make", "ui-qa"],
-            "real-browser",
-        ));
-        phases.push(phase(
-            "backend-main",
-            "tests",
-            &["/usr/bin/make", "backend-suites", "SCOPE=main"],
-            "backend-suites",
-        ));
-    } else {
-        phases.push(phase(
-            "backend-memory",
-            "tests",
-            &["/usr/bin/make", "backend-suites", "SCOPE=branch"],
-            "in-memory-backend",
-        ));
-    }
-    phases
-}
+forge_macros::render_template!(
+    "forge-jenkins/resources/native_policy.yaml",
+    "forge-jenkins/templates/native_policy.tmpl",
+    "forge-jenkins/resources/native_policy.schema.yaml",
+);
 
 fn is_int(value: &Value) -> bool {
     value.as_i64().is_some() || value.as_u64().is_some()
@@ -343,26 +172,6 @@ pub fn native_stage_evidence(
     }))
 }
 
-/// Policy/runner/verifier authority is protected as source, not by inferred labels.
-pub const NATIVE_PROTECTED_PATHS: &[&str] =
-    &["Makefile", "src/rust/Cargo.toml", "src/rust/Cargo.lock"];
-pub const NATIVE_PROTECTED_PREFIXES: &[&str] = &[
-    ".github/",
-    ".cargo/",
-    "tests/",
-    ".config/",
-    "src/rust/scripts/",
-    "src/rust/forge-ci-verifier/",
-    "src/rust/forge-jenkins/",
-    "src/rust/forge-work-publication/",
-    "src/rust/forge-work-worker/",
-    "src/rust/forge-work/",
-    "src/rust/forge-postgres/",
-    "src/rust/forge-portal-release-actor/",
-    "deploy/mission-control/sql/",
-    "deploy/mission-control/jenkins/",
-];
-
 fn scope_kind(scope: &str) -> Result<&'static str, String> {
     if scope == "main" {
         return Ok("main");
@@ -403,28 +212,6 @@ pub fn native_coverage(scope: &str) -> Result<Value, String> {
         "backend_suites":if kind=="main"{"rust"}else{"rust_memory"}}),
     )
 }
-pub const NATIVE_PROTECTED_SUBSTRINGS: &[&str] = &["/.cargo/", "/tests/", "/.config/"];
-pub const NATIVE_PROTECTED_NAME_PREFIXES: &[&str] = &["test_"];
-pub const NATIVE_PROTECTED_BASENAMES: &[&str] = &[
-    "Makefile",
-    "makefile",
-    "GNUmakefile",
-    "Cargo.toml",
-    "Cargo.lock",
-    "build.rs",
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    "clippy.toml",
-    ".clippy.toml",
-    "rustfmt.toml",
-    ".rustfmt.toml",
-    "deny.toml",
-    "work_publication_checks.py",
-    "work_verification.py",
-    "work_verification_init.py",
-    "work_policy.py",
-    "work_external_delivery.py",
-];
 pub fn native_policy_descriptor() -> Value {
     sorted_json(json!({"version":1,"verification_profile":NATIVE_PROFILE,
         "protected_paths":NATIVE_PROTECTED_PATHS,"protected_prefixes":NATIVE_PROTECTED_PREFIXES,
@@ -455,6 +242,24 @@ pub fn native_policy_sha256() -> String {
     let raw = serde_json::to_vec(&native_policy_descriptor()).expect("closed JSON policy");
     format!("{:x}", Sha256::digest(raw))
 }
+/// Compute the real canonical SHA-256 gate manifest digest for `branch_scope`.
+pub fn native_manifest_sha256(branch_scope: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let gate_profile_ref = native_gate_contract(branch_scope)?;
+    let phases = native_phases_for_scope(branch_scope)?;
+    let coverage = native_coverage(branch_scope)?;
+    let doc = sorted_json(json!({
+        "version": 1,
+        "verification_profile": NATIVE_PROFILE,
+        "branch_scope": branch_scope,
+        "gate_profile_ref": gate_profile_ref,
+        "policy_sha256": native_policy_sha256(),
+        "coverage": coverage,
+        "phases": phases,
+    }));
+    let raw = serde_json::to_vec(&doc).expect("closed JSON manifest");
+    Ok(format!("{:x}", Sha256::digest(raw)))
+}
 pub fn native_protects(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     NATIVE_PROTECTED_PATHS.contains(&path)
@@ -469,80 +274,5 @@ pub fn native_protects(path: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn native_scopes_and_backend_coverage_are_closed() {
-        for (scope, count, tail) in [
-            ("main", 46, "SCOPE=main"),
-            ("detached", 45, "SCOPE=branch"),
-            ("branch/feature-codex", 45, "SCOPE=branch"),
-        ] {
-            let p = native_phases_for_scope(scope).unwrap();
-            assert_eq!(p.len(), count);
-            assert_eq!(
-                p.last().unwrap().argv,
-                vec!["/usr/bin/make", "backend-suites", tail]
-            );
-            assert_eq!(
-                native_gate_contract(scope).unwrap(),
-                format!("{NATIVE_PROFILE}:{scope}")
-            );
-            assert!(!p.iter().any(|x| x
-                .argv
-                .iter()
-                .any(|a| a.starts_with("deploy/") && a.ends_with(".py"))));
-        }
-        for bad in [
-            "",
-            "feature/codex",
-            "branch/Bad",
-            "branch/a..b",
-            "branch/a;id",
-            "main:extra",
-        ] {
-            assert!(native_phases_for_scope(bad).is_err());
-        }
-        assert!(native_protects("src/rust/forge-ci-verifier/src/host.rs"));
-        assert!(native_protects(
-            "src/rust/forge-jenkins/src/native_policy.rs"
-        ));
-    }
-    #[test]
-    fn stage_evidence_cannot_substitute_legacy_backend_or_skip_checks() {
-        let phases = native_phases_for_scope("main").unwrap();
-        let checks: Vec<Value> = phases
-            .iter()
-            .enumerate()
-            .map(|(index, p)| json!({"index":index,"argv":p.argv,"returncode":0}))
-            .collect();
-        let evidence = native_stage_evidence("main", &json!(checks), None).unwrap();
-        assert!(evidence["failure_kind"].is_null());
-        let mut altered = checks.clone();
-        altered.last_mut().unwrap()["argv"] = json!([
-            "/usr/bin/python3",
-            "-B",
-            "deploy/mission-control/backend-suites.py",
-            "--scope",
-            "main"
-        ]);
-        assert!(native_stage_evidence("main", &json!(altered), None).is_err());
-        assert!(native_stage_evidence("main", &json!(&checks[..45]), None).is_err());
-    }
-    #[test]
-    fn all_common_build_and_ci_protection_conventions_are_retained() {
-        for path in [
-            ".github/workflows/ci.yml",
-            "app/.cargo/config.toml",
-            "app/tests/check.rs",
-            "nested/.config/config.json",
-            "src/example/Cargo.toml",
-            "src/example/build.rs",
-            "src/example/test_security.rs",
-            "deploy/mission-control/jenkins/unit.service",
-        ] {
-            assert!(native_protects(path), "unprotected {path}");
-        }
-        assert!(!native_protects("src/rust/forge-ide-ui/src/page.rs"));
-    }
-}
+#[path = "native_policy_test.rs"]
+mod tests;

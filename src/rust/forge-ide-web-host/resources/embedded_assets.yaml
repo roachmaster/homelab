@@ -1,0 +1,292 @@
+slice_tables:
+  - name: DESIGN_IMAGES
+    has_content_type: false
+    entries:
+      - key: "forge-ide-chat-history-phone.png"
+        source: "../design/forge-ide-chat-history-phone.png"
+      - key: "forge-ide-workbench-explorer-phone.png"
+        source: "../design/forge-ide-workbench-explorer-phone.png"
+      - key: "forge-ide-mail-inbox-phone.png"
+        source: "../design/forge-ide-mail-inbox-phone.png"
+      - key: "forge-ide-mail-thread-phone.png"
+        source: "../design/forge-ide-mail-thread-phone.png"
+      - key: "forge-ide-mail-thread-desktop.png"
+        source: "../design/forge-ide-mail-thread-desktop.png"
+      - key: "forge-ide-chat-desktop.png"
+        source: "../design/forge-ide-chat-desktop.png"
+      - key: "forge-ide-chat-phone.png"
+        source: "../design/forge-ide-chat-phone.png"
+      - key: "forge-ide-workbench-desktop.png"
+        source: "../design/forge-ide-workbench-desktop.png"
+      - key: "forge-ide-workbench-phone.png"
+        source: "../design/forge-ide-workbench-phone.png"
+      - key: "forge-ide-workbench-project-options.png"
+        source: "../design/forge-ide-workbench-project-options.png"
+      - key: "chat-history-open.png"
+        source: "../design/chat-history-open.png"
+      - key: "chat-history-retention.png"
+        source: "../design/chat-history-retention.png"
+      - key: "chat-history-delete.png"
+        source: "../design/chat-history-delete.png"
+      - key: "chat-history-expiry.png"
+        source: "../design/chat-history-expiry.png"
+      - key: "forge-ide-mail-wireframe.png"
+        source: "../design/forge-ide-mail-wireframe.png"
+
+route_fn:
+  name: embedded_asset
+  routes:
+    - path: "/home"
+      aliases: ["/home/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/home.html"
+    - path: "/design/home.css"
+      content_type: "text/css; charset=utf-8"
+      out_dir: true
+      source: "/home.css"
+    - path: "/design"
+      aliases: ["/design/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/design.html"
+    - path: "/design/portal-navigation-sequence.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/m29-ui-docs-handoff.svg"
+    - path: "/design/characters"
+      aliases: ["/design/characters/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/characters.html"
+    - path: "/design/characters.css"
+      content_type: "text/css; charset=utf-8"
+      out_dir: true
+      source: "/characters.css"
+    - path: "/design/implementation"
+      aliases: ["/design/implementation/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/implementation.html"
+    - path: "/design/previous-chats"
+      aliases: ["/design/previous-chats/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/previous-chats.html"
+    - path: "/design/wireframes"
+      aliases: ["/design/wireframes/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/wireframes.html"
+    - path: "/design/workspace"
+      aliases: ["/design/workspace/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/workspace.html"
+    - path: "/design/docs.css"
+      content_type: "text/css; charset=utf-8"
+      out_dir: true
+      source: "/docs.css"
+    - path: "/design/style.css"
+      content_type: "text/css; charset=utf-8"
+      source: "../design/style.css"
+    - path: "/design/index.css"
+      content_type: "text/css; charset=utf-8"
+      out_dir: true
+      source: "/design-index.css"
+    - path: "/design/forge-providers"
+      aliases: ["/design/forge-providers/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/forge-providers.html"
+    - path: "/design/previous-chats.js"
+      content_type: "text/javascript; charset=utf-8"
+      source: "../design/previous-chats.js"
+    - path: "/design/chat-history"
+      aliases: ["/design/chat-history/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/chat-history.html"
+    - path: "/design/chat-history.css"
+      content_type: "text/css; charset=utf-8"
+      source: "../design/chat-history.css"
+    - path: "/design/chat-dispatch"
+      aliases: ["/design/chat-dispatch/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/chat-dispatch.html"
+    - path: "/design/chat-dispatch-sequence.svg"
+      content_type: "image/svg+xml"
+      source: "../design/chat-dispatch-sequence.svg"
+    - path: "/design/mail"
+      aliases: ["/design/mail/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/mail.html"
+    - path: "/design/forge-ide-mail-wireframe.svg"
+      content_type: "image/svg+xml"
+      source: "../design/forge-ide-mail-wireframe.svg"
+    - path: "/design/mail-dispatch-sequence.svg"
+      content_type: "image/svg+xml"
+      source: "../design/mail-dispatch-sequence.svg"
+    - path: "/design/game-studio"
+      aliases: ["/design/game-studio/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/game-studio.html"
+    - path: "/design/game-studio.css"
+      content_type: "text/css; charset=utf-8"
+      out_dir: true
+      source: "/game-studio.css"
+    - path: "/studio"
+      aliases: ["/studio/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/studio.html"
+    - path: "/studio/style.css"
+      content_type: "text/css; charset=utf-8"
+      out_dir: true
+      source: "/studio.css"
+    - path: "/studio/main.js"
+      content_type: "text/javascript; charset=utf-8"
+      out_dir: true
+      source: "/studio.js"
+    - path: "/studio/worker.js"
+      content_type: "text/javascript; charset=utf-8"
+      out_dir: true
+      source: "/studio-worker.js"
+    - path: "/design/game-engine-architecture.svg"
+      content_type: "image/svg+xml"
+      source: "../design/game-engine-architecture.svg"
+    - path: "/design/game-engine-build-sequence.svg"
+      content_type: "image/svg+xml"
+      source: "../design/game-engine-build-sequence.svg"
+    - path: "/design/game-physics"
+      aliases: ["/design/game-physics/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/game-physics.html"
+    - path: "/design/game-physics/tick.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/game-physics-tick.svg"
+    - path: "/design/game-physics/animation.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/game-physics-animation.svg"
+    - path: "/design/game-physics/authority.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/game-physics-authority.svg"
+    - path: "/design/game-asset-pipeline"
+      aliases: ["/design/game-asset-pipeline/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/game-asset-pipeline.html"
+    - path: "/design/game-asset-pipeline/cook.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/game-asset-pipeline-cook.svg"
+    - path: "/design/game-asset-pipeline/load.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/game-asset-pipeline-load.svg"
+    - path: "/design/game-asset-pipeline/contract.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/game-asset-pipeline-contract.svg"
+    - path: "/design/forge-workers"
+      aliases: ["/design/forge-workers/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/forge-workers.html"
+    - path: "/design/forge-workers/playtest"
+      aliases: ["/design/forge-workers/playtest/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/forge-workers-playtest.html"
+    - path: "/design/forge-workers/studio"
+      aliases: ["/design/forge-workers/studio/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/forge-workers-studio.html"
+    - path: "/design/forge-workers/ownership.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/forge-worker-ownership.svg"
+    - path: "/design/forge-workers/playtest.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/forge-game-worker-handoff.svg"
+    - path: "/design/forge-workers/studio.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/forge-studio-worker-lease.svg"
+    - path: "/design/coding-agents"
+      aliases: ["/design/coding-agents/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/coding-agents.html"
+    - path: "/design/coding-agents/ownership.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/coding-agent-ownership.svg"
+    - path: "/design/coding-agents/lifecycle.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/coding-agent-lifecycle.svg"
+    - path: "/design/coding-agents/completion.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/coding-agent-completion.svg"
+    - path: "/design/coding-agents/takeover.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/coding-agent-takeover.svg"
+    - path: "/design/agent-feedback-loop"
+      aliases: ["/design/agent-feedback-loop/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/agent-feedback-loop.html"
+    - path: "/design/autonomous-agents"
+      aliases: ["/design/autonomous-agents/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/autonomous-agents.html"
+    - path: "/design/agent-usage"
+      aliases: ["/design/agent-usage/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/agent-usage.html"
+    - path: "/design/content-identity"
+      aliases: ["/design/content-identity/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/content-identity.html"
+    - path: "/design/content-identity/data.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/content-identity-data.svg"
+    - path: "/design/content-identity/components.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/content-identity-components.svg"
+    - path: "/design/content-identity/native.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/content-identity-native.svg"
+    - path: "/design/content-identity/external.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/content-identity-external.svg"
+    - path: "/design/agent-usage/providers.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/agent-usage-providers.svg"
+    - path: "/design/agent-usage/collection.svg"
+      content_type: "image/svg+xml"
+      source: "../../../../docs/architecture/diagrams/mermaid/images/agent-usage-collection.svg"
+    - path: "/playtest"
+      aliases: ["/playtest/"]
+      content_type: "text/html; charset=utf-8"
+      out_dir: true
+      source: "/playtest.html"
+    - path: "/playtest/style.css"
+      content_type: "text/css; charset=utf-8"
+      out_dir: true
+      source: "/playtest.css"
+    - path: "/playtest/main.js"
+      content_type: "text/javascript; charset=utf-8"
+      out_dir: true
+      source: "/playtest.js"
+    - path: "/playtest/assets-worker.js"
+      content_type: "text/javascript; charset=utf-8"
+      out_dir: true
+      source: "/playtest-assets-worker.js"
+  prefix_fallbacks:
+    - prefix: "/design/characters/"
+      table_expr: "crate::character_assets::ASSETS"
+    - prefix: "/design/"
+      table_expr: "DESIGN_IMAGES"
+      fixed_content_type: "image/png"

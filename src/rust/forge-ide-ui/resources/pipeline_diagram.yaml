@@ -1,0 +1,65 @@
+match_fns:
+  - name: stage_base_state
+    param: status
+    param_type: PipelineStageState
+    return_type: "(FlowStageState, bool, &'static str)"
+    arms:
+      - patterns: [Waiting]
+        expr: '(FlowStageState::Upcoming, false, "")'
+      - patterns: [Running]
+        expr: '(FlowStageState::Current, true, "")'
+      - patterns: [Passed]
+        expr: '(FlowStageState::Completed, false, "")'
+      - patterns: [Failed]
+        expr: '(FlowStageState::Error, false, "")'
+      - patterns: [Skipped]
+        expr: '(FlowStageState::Skipped, false, "")'
+      - patterns: [NotRun]
+        expr: '(FlowStageState::Skipped, false, "not run")'
+      - patterns: [Unknown]
+        expr: '(FlowStageState::Upcoming, false, "stage detail unavailable")'
+
+  - name: phase_badge_static
+    param: phase
+    param_type: PipelinePhase
+    return_type: "Option<BadgeView>"
+    arms:
+      - patterns: [Preparing]
+        expr: 'Some(BadgeView { label: "Preparing".to_string(), tone: BadgeTone::Neutral })'
+      - patterns: [Finalizing]
+        expr: 'Some(BadgeView { label: "Finalizing".to_string(), tone: BadgeTone::Neutral })'
+      - patterns: [Running]
+        expr: 'Some(BadgeView { label: "Running".to_string(), tone: BadgeTone::Accent })'
+      - patterns: [Unknown]
+        expr: 'Some(BadgeView { label: "Status unknown".to_string(), tone: BadgeTone::Neutral })'
+    wildcard_expr: "None"
+
+  - name: phase_summary
+    param: phase
+    param_type: PipelinePhase
+    return_type: "&'static str"
+    arms:
+      - patterns: [Preparing]
+        expr: '"Verification is preparing."'
+      - patterns: [Running]
+        expr: '"Verification is running."'
+      - patterns: [Finalizing]
+        expr: '"Verification is finalizing."'
+      - patterns: [Complete]
+        expr: '"Verification complete."'
+      - patterns: [Unknown]
+        expr: '"Verification status is unknown."'
+
+  - name: empty_message
+    param: availability
+    param_type: PipelineAvailability
+    return_type: "&'static str"
+    arms:
+      - patterns: [NoRun]
+        expr: '"No verification run yet for this candidate."'
+      - patterns: [StageDataUnavailable]
+        expr: '"Pipeline stage detail is unavailable for this run."'
+      - patterns: [Partial]
+        expr: '"Some stage states are unavailable."'
+      - patterns: [Available]
+        expr: '""'

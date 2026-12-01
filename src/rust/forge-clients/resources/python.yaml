@@ -1,0 +1,82 @@
+family: python
+type_prefix: Python
+doc: "`python3` script and module execution"
+programs:
+  - field: program
+    const_name: DEFAULT_PYTHON_PROGRAM
+    default: python3
+ops:
+  - name: version
+    doc: "`python3 --version`"
+    program_field: program
+    no_options: true
+    return_raw_response: true
+    argv_steps:
+      - literal: "--version"
+  - name: run_script
+    doc: "`python3 [-u] <script> [args...]`"
+    program_field: program
+    options_type: PythonScriptOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    cwd_field: cwd
+    options_fields:
+      - name: script
+        rust_type: "std::path::PathBuf"
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: unbuffered
+        rust_type: bool
+      - name: args
+        rust_type: "Vec<String>"
+    validations:
+      - non_empty_path: true
+        field: script
+        error_field: "python.script"
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "python.script.cwd"
+      - extra_args: true
+        field: args
+        error_field: "python.script.args"
+    argv_steps:
+      - bool_flag: true
+        field: unbuffered
+        flag: "-u"
+      - required_path: script
+      - extend_args: args
+  - name: run_module
+    doc: "`python3 [-u] -m <module> [args...]`"
+    program_field: program
+    options_type: PythonModuleOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    cwd_field: cwd
+    options_fields:
+      - name: module
+        rust_type: String
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: unbuffered
+        rust_type: bool
+      - name: args
+        rust_type: "Vec<String>"
+    validations:
+      - flag_safe_token: true
+        field: module
+        error_field: "python.module"
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "python.module.cwd"
+      - extra_args: true
+        field: args
+        error_field: "python.module.args"
+    argv_steps:
+      - bool_flag: true
+        field: unbuffered
+        flag: "-u"
+      - literal: "-m"
+      - required_string: module
+      - extend_args: args

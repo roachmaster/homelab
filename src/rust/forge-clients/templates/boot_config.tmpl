@@ -1,0 +1,123 @@
+{{#clients}}
+{{#is_wrapper}}
+#[cfg(feature = {{{feature.rust_str()}}})]
+use crate::{{feature.rust_ident()}}::{{pascal.rust_ident()}}Policy;
+
+#[cfg(feature = {{{feature.rust_str()}}})]
+#[derive(Clone, Debug)]
+pub struct {{config_type.rust_ident()}} {
+    pub core: ProcessCoreMode,
+    pub policy: {{pascal.rust_ident()}}Policy,
+}
+
+#[cfg(feature = {{{feature.rust_str()}}})]
+impl {{config_type.rust_ident()}} {
+    pub fn production(process_config: process::Config, policy: {{pascal.rust_ident()}}Policy) -> Self {
+        Self {
+            core: ProcessCoreMode::Production(process_config),
+            policy,
+        }
+    }
+
+    pub fn production_default() -> Self {
+        Self::production(process::Config::default(), {{pascal.rust_ident()}}Policy::default())
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn memory(double: MemoryProcessClient, policy: {{pascal.rust_ident()}}Policy) -> Self {
+        Self {
+            core: ProcessCoreMode::Memory(double),
+            policy,
+        }
+    }
+
+    pub fn spy_production(
+        process_config: process::Config,
+        recorder: ProcessSpyRecorder,
+        policy: {{pascal.rust_ident()}}Policy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_production(process_config, recorder),
+            policy,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn spy_memory(
+        double: MemoryProcessClient,
+        recorder: ProcessSpyRecorder,
+        policy: {{pascal.rust_ident()}}Policy,
+    ) -> Self {
+        Self {
+            core: ProcessCoreMode::spy_memory(double, recorder),
+            policy,
+        }
+    }
+}
+
+#[cfg(feature = {{{feature.rust_str()}}})]
+impl Default for {{config_type.rust_ident()}} {
+    fn default() -> Self {
+        Self::production_default()
+    }
+}
+{{/is_wrapper}}
+{{/clients}}
+
+/// Boot-time configuration selecting which `forge-clients` capabilities are enabled
+/// and which core (`Production`, `Memory`, or `Spy`) backs each enabled client.
+#[derive(Clone, Debug, Default)]
+pub struct FacadeConfig {
+{{#clients}}
+    #[cfg(feature = {{{feature.rust_str()}}})]
+    pub {{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}: Option<{{config_type.rust_ident()}}>,
+{{/clients}}
+}
+
+impl FacadeConfig {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+{{#clients}}
+    #[cfg(feature = {{{feature.rust_str()}}})]
+    pub fn with_{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}}(mut self, config: {{config_type.rust_ident()}}) -> Self {
+        self.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} = Some(config);
+        self
+    }
+
+{{/clients}}
+    /// Pure freeze-time validation across all enabled clients. Performs zero I/O.
+    pub fn validate(&self) -> Result<(), FacadeError> {
+{{#clients}}
+        #[cfg(feature = {{{feature.rust_str()}}})]
+        if let Some(cfg) = &self.{{#ident}}{{ident.rust_ident()}}{{/ident}}{{^ident}}{{feature.rust_ident()}}{{/ident}} {
+{{#validate_expr}}
+            {{{validate_expr}}}
+{{/validate_expr}}
+{{#is_tool}}
+            validate_tool_config("{{feature.rust_ident()}}.process", &cfg.core, |inner| cfg.policy.validate(inner))?;
+{{/is_tool}}
+        }
+
+{{/clients}}
+        Ok(())
+    }
+}
+
+#[cfg(any(
+{{#clients}}
+{{#is_tool}}
+    feature = {{{feature.rust_str()}}},
+{{/is_tool}}
+{{/clients}}
+))]
+fn validate_tool_config(
+    prefix: &str,
+    core: &ProcessCoreMode,
+    validate_policy: impl FnOnce(&process::Config) -> Result<(), String>,
+) -> Result<(), FacadeError> {
+    validate_process_mode(prefix, core)?;
+    let proc_cfg = extract_process_config(core);
+    validate_policy(proc_cfg).map_err(FacadeError::Configuration)
+}

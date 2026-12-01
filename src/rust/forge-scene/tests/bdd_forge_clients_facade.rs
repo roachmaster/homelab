@@ -10,13 +10,15 @@
 //!    `ValidationError::MissingRequirement`.
 
 use forge_clients::boot::{
-    register, CoreMode, FacadeConfig, FacadeProvider, GitConfig, FACADE_BINDING, GIT_BINDING,
-    PROCESS_BINDING,
+    register, CoreMode, FacadeConfig, FacadeProvider, GitConfig, FACADE_BINDING, FS_BINDING,
+    GIT_BINDING, PROCESS_BINDING, PROCESS_STREAMING_BINDING,
 };
+use forge_clients::fs::{FsRequest, FsSpyRecorder, MemoryFsClient};
 use forge_clients::git::{GitOps, GitPolicy};
 use forge_clients::process::boot::memory::MemoryProcessClient;
 use forge_clients::process::{
-    EnvPolicy, ExitStatus, ProcessResponse, ProcessSpyRecorder, StdinPolicy, TimeoutPolicy,
+    EnvPolicy, ExitStatus, MemoryProcessSession, ProcessResponse, ProcessSpyRecorder,
+    SessionSpyRecorder, StdinPolicy, StreamEvent, StreamKind, StreamSpawnRequest, TimeoutPolicy,
 };
 use forge_core::bootstrap::{PreparedGroup, Registry, ValidationError};
 use forge_core::provider::Factory;
@@ -64,9 +66,14 @@ impl DownstreamRevisionService {
 struct World {
     git_double: Option<MemoryProcessClient>,
     proc_spy: Option<ProcessSpyRecorder>,
+    session_spy: Option<SessionSpyRecorder>,
+    fs_spy: Option<FsSpyRecorder>,
     service: Option<DownstreamRevisionService>,
     resolved_revision: Option<String>,
     process_response: Option<ProcessResponse>,
+    streamed_stdout: Option<Vec<u8>>,
+    streamed_status: Option<ExitStatus>,
+    fs_contents: Option<Vec<u8>>,
     omitted_git_config: Option<FacadeConfig>,
     freeze_validation_error: Option<ValidationError>,
 }
@@ -162,6 +169,84 @@ fn forge_clients_facade_feature() {
                 Ok(())
             },
         )
+        .given(
+            "composition can attach a spy core around a memory filesystem double",
+            |w, _| {
+                let mem = MemoryFsClient::new();
+                mem.seed_file("/etc/forge/policy.yaml", b"mode: safe\n");
+                let recorder = FsSpyRecorder::new();
+
+                let facade_group = register(
+                    FacadeConfig::empty().with_fs(CoreMode::spy_memory(mem, recorder.clone())),
+                )
+                .map_err(|e| e.to_string())?;
+                let consumer_group = PreparedGroup::new(
+                    "bdd.fs_service",
+                    &["bdd.fs_service.api"],
+                    &[FACADE_BINDING, FS_BINDING],
+                    (),
+                )
+                .map_err(|e| format!("consumer prepare failed: {e}"))?;
+
+                let frozen = Registry::new()
+                    .register(facade_group)
+                    .map_err(|e| format!("facade register failed: {:?}", e.reason()))?
+                    .register(consumer_group)
+                    .map_err(|e| format!("consumer register failed: {:?}", e.reason()))?
+                    .freeze()
+                    .map_err(|e| format!("freeze failed: {:?}", e.reason()))?;
+                let (((), facade_factory), ()) = frozen.into_factories();
+                let facade = facade_factory
+                    .create()
+                    .map_err(|e| format!("facade create failed: {e}"))?;
+
+                w.fs_spy = Some(recorder);
+                w.service = Some(DownstreamRevisionService { facade });
+                Ok(())
+            },
+        )
+        .given(
+            "composition can attach a spy core around a memory streaming process double",
+            |w, _| {
+                let double = MemoryProcessSession::new();
+                double.push_session(
+                    vec![
+                        (StreamKind::Stdout, StreamEvent::Chunk(b"stream-ok\n".to_vec())),
+                        (StreamKind::Stdout, StreamEvent::Eof),
+                    ],
+                    ExitStatus::Exited(0),
+                );
+                let recorder = SessionSpyRecorder::new();
+
+                let facade_group = register(FacadeConfig::empty().with_process_session(
+                    CoreMode::spy_memory(double, recorder.clone()),
+                ))
+                .map_err(|e| e.to_string())?;
+                let consumer_group = PreparedGroup::new(
+                    "bdd.streaming_service",
+                    &["bdd.streaming_service.api"],
+                    &[FACADE_BINDING, PROCESS_STREAMING_BINDING],
+                    (),
+                )
+                .map_err(|e| format!("consumer prepare failed: {e}"))?;
+
+                let frozen = Registry::new()
+                    .register(facade_group)
+                    .map_err(|e| format!("facade register failed: {:?}", e.reason()))?
+                    .register(consumer_group)
+                    .map_err(|e| format!("consumer register failed: {:?}", e.reason()))?
+                    .freeze()
+                    .map_err(|e| format!("freeze failed: {:?}", e.reason()))?;
+                let (((), facade_factory), ()) = frozen.into_factories();
+                let facade = facade_factory
+                    .create()
+                    .map_err(|e| format!("facade create failed: {e}"))?;
+
+                w.session_spy = Some(recorder);
+                w.service = Some(DownstreamRevisionService { facade });
+                Ok(())
+            },
+        )
         .when(
             "a downstream service acquires the git client to resolve a repository revision",
             |w, _| {
@@ -199,6 +284,56 @@ fn forge_clients_facade_feature() {
                     .freeze()
                     .expect_err("freeze must reject missing GIT_BINDING");
                 w.freeze_validation_error = Some(err.reason().clone());
+                Ok(())
+            },
+        )
+        .when(
+            "the downstream service reads and writes a configuration file through the facade filesystem client",
+            |w, _| {
+                let svc = w.service.as_ref().ok_or("service not wired")?;
+                let fs = svc.facade.fs().map_err(|e| e.to_string())?;
+                let mut contents = fs
+                    .read_bytes("/etc/forge/policy.yaml".into())
+                    .map_err(|e| e.to_string())?;
+                contents.extend_from_slice(b"updated: true\n");
+                fs.write_bytes("/etc/forge/policy.yaml".into(), contents)
+                    .map_err(|e| e.to_string())?;
+                w.fs_contents = Some(
+                    fs.read_bytes("/etc/forge/policy.yaml".into())
+                        .map_err(|e| e.to_string())?,
+                );
+                Ok(())
+            },
+        )
+        .when(
+            "the downstream service spawns a streaming step and exchanges standard streams",
+            |w, _| {
+                let svc = w.service.as_ref().ok_or("service not wired")?;
+                let mut handle = svc
+                    .facade
+                    .process_session()
+                    .map_err(|e| e.to_string())?
+                    .spawn(StreamSpawnRequest {
+                        argv: vec!["run-step".into()],
+                        cwd: None,
+                        env: EnvPolicy::Inherit,
+                        piped_stdin: true,
+                        credentials: None,
+                    })
+                    .map_err(|e| e.to_string())?;
+                handle.write_stdin(b"hello\n").map_err(|e| e.to_string())?;
+                handle.close_stdin();
+                let mut out = Vec::new();
+                while let Some((_, ev)) = handle.recv_timeout(Duration::from_millis(10)) {
+                    if let StreamEvent::Chunk(bytes) = ev {
+                        out.extend_from_slice(&bytes);
+                    }
+                }
+                let status = handle
+                    .wait_timeout(Duration::from_millis(10))
+                    .map_err(|e| e.to_string())?;
+                w.streamed_stdout = Some(out);
+                w.streamed_status = Some(status);
                 Ok(())
             },
         )
@@ -299,6 +434,56 @@ fn forge_clients_facade_feature() {
                         "expected MissingRequirement on {GIT_BINDING}, got {:?}",
                         w.freeze_validation_error
                     ),
+                )
+            },
+        )
+        .then(
+            "the downstream service sees the updated file contents in memory",
+            |w, _| {
+                ensure(
+                    w.fs_contents.as_deref() == Some(b"mode: safe\nupdated: true\n"),
+                    format!("unexpected fs contents: {:?}", w.fs_contents),
+                )
+            },
+        )
+        .then(
+            "the filesystem spy recorder preserves the recorded read and write entries",
+            |w, _| {
+                let recorder = w.fs_spy.as_ref().ok_or("fs spy missing")?;
+                let entries = recorder.entries();
+                ensure(
+                    entries.len() == 3
+                        && matches!(entries[0].request, FsRequest::ReadBytes(_))
+                        && matches!(entries[1].request, FsRequest::WriteBytes { .. })
+                        && matches!(entries[2].request, FsRequest::ReadBytes(_)),
+                    format!("unexpected fs spy entries: {entries:?}"),
+                )
+            },
+        )
+        .then(
+            "the downstream service receives the streamed stdout chunk and exit status",
+            |w, _| {
+                ensure(
+                    w.streamed_stdout.as_deref() == Some(b"stream-ok\n")
+                        && w.streamed_status == Some(ExitStatus::Exited(0)),
+                    format!(
+                        "unexpected streamed outcome: {:?} {:?}",
+                        w.streamed_stdout, w.streamed_status
+                    ),
+                )
+            },
+        )
+        .then(
+            "the session spy recorder captures the streaming spawn call",
+            |w, _| {
+                let recorder = w.session_spy.as_ref().ok_or("session spy missing")?;
+                let entries = recorder.entries();
+                ensure(
+                    entries.len() == 1
+                        && entries[0].seq == 1
+                        && entries[0].request.argv == vec!["run-step"]
+                        && entries[0].outcome.is_ok(),
+                    format!("unexpected session spy entries: {entries:?}"),
                 )
             },
         );

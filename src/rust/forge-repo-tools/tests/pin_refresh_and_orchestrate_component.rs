@@ -557,6 +557,10 @@ fn collect_files(
 fn real_git_repo_pin_refresh_uses_isolated_worktree_and_leaves_zero_trace_on_refusal() {
     let repo = TempGitRepo::new("forge-gen2-wt");
     repo.git(&["init", "-b", "main"]);
+    // Pin isolated repo-local identity so the test never relies on ambient host gitconfig or OS GECOS.
+    repo.git(&["config", "user.useConfigOnly", "true"]);
+    repo.git(&["config", "user.name", "Leonardo Rocha"]);
+    repo.git(&["config", "user.email", "leo@homelab"]);
     repo.write("base.txt", "v1\n");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "base"]);
@@ -724,7 +728,7 @@ fn forge_repo_cli_gen2_emits_json_and_exact_addendum_exit_codes() {
     assert_eq!(j3["status"], "clean");
 }
 
-/// Process adapter delegating to `forge_process::SystemProcessClient` with a
+/// Process adapter delegating to `forge_clients::process::SystemProcessClient` with a
 /// cleared git config environment and NO author/committer identity set, so real
 /// `git rebase --onto` fails to create commits.
 #[derive(Clone, Copy, Debug, Default)]
@@ -745,22 +749,24 @@ impl IoClient for IdentityUnsetSystemProc {
         }
         let mut argv = vec![request.program];
         argv.extend(request.args);
-        let resp = forge_process::SystemProcessClient::allowing_unbounded()
-            .execute(forge_process::ProcessRequest {
+        let resp = forge_clients::process::SystemProcessClient::allowing_unbounded()
+            .execute(forge_clients::process::ProcessRequest {
                 argv,
                 cwd: request.cwd,
-                env: forge_process::EnvPolicy::Cleared {
+                env: forge_clients::process::EnvPolicy::Cleared {
                     retain: vec!["PATH".to_string()],
                     set,
                 },
-                stdin: forge_process::StdinPolicy::Null,
-                stdio: forge_process::StdioPolicy::Capture {
+                stdin: forge_clients::process::StdinPolicy::Null,
+                stdio: forge_clients::process::StdioPolicy::Capture {
                     max_stdout: None,
                     max_stderr: None,
                     discard_stderr: false,
                 },
-                timeout: forge_process::TimeoutPolicy::Bounded(std::time::Duration::from_secs(30)),
-                teardown: forge_process::TeardownPolicy::KillChild,
+                timeout: forge_clients::process::TimeoutPolicy::Bounded(
+                    std::time::Duration::from_secs(30),
+                ),
+                teardown: forge_clients::process::TeardownPolicy::KillChild,
                 credentials: None,
             })
             .map_err(|e| RepoToolError::Process(e.to_string()))?;

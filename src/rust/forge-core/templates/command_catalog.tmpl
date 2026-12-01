@@ -1,0 +1,42 @@
+{{#owner}}
+{{#declare}}
+{{#doc.first()}}
+{{{doc.doc_lines("/// ")}}}
+{{/doc.first()}}
+{{#visibility}}{{{.}}} {{/visibility}}struct {{name.rust_ident()}};
+{{/declare}}
+impl{{#generics}}<{{{.rust_ident()}}}>{{/generics}} forge_core::command::DescribeCommand for {{name.rust_ident()}}{{#generics}}<{{{.rust_ident()}}}>{{/generics}} {
+    fn descriptors(&self) -> &'static [forge_core::command::CommandDescriptor] {
+        &[
+{{#commands}}
+            forge_core::command::CommandDescriptor {
+                name: {{#name_const}}{{{.rust_ident()}}}{{/name_const}}{{^name_const}}{{{name.rust_str()}}}{{/name_const}},
+                help: {{{help.rust_str()}}},
+                arguments: &[
+{{#arguments}}
+                    forge_core::command::ArgumentDescriptor {
+                        name: {{{name.rust_str()}}},
+                        help: {{{help.rust_str()}}},
+                        data_type: {{#custom_data_type}}forge_core::command::DataType::Custom({{{.rust_str()}}}){{/custom_data_type}}{{^custom_data_type}}forge_core::command::DataType::{{data_type.rust_ident()}}{{/custom_data_type}},
+                        presence: {{#required}}forge_core::command::Presence::Required{{/required}}{{^required}}forge_core::command::Presence::Optional {
+                            default: {{#default}}Some({{{.rust_str()}}}){{/default}}{{^default}}None{{/default}},
+                        }{{/required}},
+                    },
+{{/arguments}}
+                ],
+            },
+{{/commands}}
+        ]
+    }
+}
+{{/owner}}
+{{#extra_arguments}}
+{{#visibility}}{{{.}}} {{/visibility}}const {{const_name.rust_ident()}}: forge_core::command::ArgumentDescriptor = forge_core::command::ArgumentDescriptor {
+    name: {{{name.rust_str()}}},
+    help: {{{help.rust_str()}}},
+    data_type: {{#custom_data_type}}forge_core::command::DataType::Custom({{{.rust_str()}}}){{/custom_data_type}}{{^custom_data_type}}forge_core::command::DataType::{{data_type.rust_ident()}}{{/custom_data_type}},
+    presence: {{#required}}forge_core::command::Presence::Required{{/required}}{{^required}}forge_core::command::Presence::Optional {
+        default: {{#default}}Some({{{.rust_str()}}}){{/default}}{{^default}}None{{/default}},
+    }{{/required}},
+};
+{{/extra_arguments}}

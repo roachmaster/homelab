@@ -1,0 +1,803 @@
+use crate::workflow_transition::WorkflowTransition;
+
+use serde_json::{json, Value};
+
+use crate::canonical::sha256_hex;
+use crate::execution_policy::{
+    changed_snapshot, sha256_canonical, BinaryPinRecovery, ModelRoute, BINARY_PIN_FAILURE,
+    BINARY_PIN_POLICY, MODEL_ROUTE_POLICY, MODEL_ROUTE_PREFIX,
+};
+use crate::pinned_recipe::PinnedRecipe;
+use crate::quota_diagnostics::parse_quota_summary;
+use crate::work_error::WorkError;
+use crate::work_requests::ResumeRequest;
+use crate::workflow::{
+    coordinator_actor, denied, int_of, mismatch, operator_actor, present, ready_for_recipe, text,
+    uuid_of, WorkflowStore, NATIVE_POLICY_DIGESTS,
+};
+use crate::workflow_ingress::{parse_ts, workflow_in_project};
+use crate::workflow_tx::{BusyCheck, WorkflowTx};
+
+use super::*;
+
+impl WorkflowStore {
+    /// model_snapshot over the caller's transaction.
+    pub(crate) fn model_snapshot(
+        &self,
+        tx: &mut dyn WorkflowTx,
+        workflow: &Value,
+    ) -> Result<Value, WorkError> {
+        let rows = tx.model_route_actions(
+            text(workflow, "project_alias"),
+            uuid_of(workflow, "workflow_id"),
+        )?;
+        model_snapshot_from(
+            &rows,
+            workflow,
+            self.catalog(),
+            self.native(),
+            &self.config().owner,
+        )
+    }
+
+    fn recipe(&self, snapshot: &Value, key: &str) -> Result<PinnedRecipe, WorkError> {
+        PinnedRecipe::from_snapshot(snapshot, key, self.native()).map_err(WorkError::store)
+    }
+
+    /// ProviderModelRouteRecovery.recover: route a stopped
+    /// AGY author task onto its configured backup model,
+    /// preserving the approved Plan and stopped workspace.
+    pub fn recover_model_route(
+        &self,
+        command: &ModelRoute,
+        proof: &dyn QuotaProofPort,
+    ) -> Result<Value, WorkError> {
+        self.require_project(&command.project_alias)?;
+        let project = command.project_alias.as_str();
+        let request = json!({
+            "project_alias": command.project_alias,
+            "task_id": command.task_id.to_string(),
+            "attempt_id": command.attempt_id.to_string(),
+            "expected_revision": command.expected_revision,
+            "reconciliation_receipt_id": command.reconciliation_receipt_id.to_string(),
+            "model": command.model,
+            "idempotency_key": command.idempotency_key,
+            "note": command.note,
+        });
+        let key = format!("{MODEL_ROUTE_PREFIX}{}", command.attempt_id);
+        self.tx_factory().run(false, &mut |tx| {
+            tx.project_lock(project)?;
+            let task = tx
+                .task(command.task_id, true)?
+                .filter(|row| text(row, "project_alias") == project)
+                .ok_or_else(not_found)?;
+            let workflow_id = uuid_of(&task, "workflow_id");
+            let workflow = workflow_in_project(self, tx, workflow_id, project, true)?
+                .ok_or_else(not_reviewable)?;
+            if let Some(old) = tx.action_by_source(workflow_id, "decide", &key)? {
+                if old["intent"]["request"] != request {
+                    return Err(idempotency_conflict());
+                }
+                return Ok(old["finish_receipt"]["receipt"].clone());
+            }
+            self.current_policy(tx, &workflow)?;
+            let snapshot = workflow["snapshot"].clone();
+            let new_snapshot = changed_snapshot(
+                &snapshot,
+                self.catalog(),
+                &command.model,
+                self.native(),
+            )?;
+            if !tx
+                .actions_by_source_prefix(workflow_id, None, MODEL_ROUTE_PREFIX)?
+                .is_empty()
+            {
+                return Err(not_reviewable());
+            }
+            let mode = text(&task, "mode");
+            let phase = text(&workflow, "phase");
+            let phases: &[&str] = if mode == "plan" {
+                &["plan", "plan_revision", "escalated"]
+            } else {
+                &["implement", "repair", "escalated"]
+            };
+            if int_of(&task, "revision") != command.expected_revision
+                || uuid_of(&task, "latest_attempt_id") != command.attempt_id
+                || !matches!(text(&task, "status"), "failed" | "quota_blocked")
+                || present(&task, "cancelled_at")
+                || !matches!(mode, "plan" | "implement")
+                || task["workflow_required"].as_bool() != Some(true)
+                || present(&task, "workflow_review_id")
+                || text(&task, "agent_profile") != snap_text(&workflow, "author_profile")
+                || !phases.contains(&phase)
+                || (phase == "escalated"
+                    && !matches!(
+                        text(&workflow, "escalation_reason"),
+                        "Agent stopped: failed" | "Agent stopped: quota_blocked"
+                    ))
+            {
+                return Err(not_reviewable());
+            }
+            if tx.newer_plan_task_exists(
+                project,
+                workflow_id,
+                command.task_id,
+                text(&task, "created_at"),
+                false,
+            )? {
+                return Err(not_reviewable());
+            }
+            let recipe = self.recipe(&snapshot, &format!("author_{mode}"))?;
+            if text(&task, "recipe_digest") != recipe.digest
+                || task["pinned_recipe"] != recipe.to_dict()
+            {
+                return Err(mismatch());
+            }
+            let attempt = tx.attempt(command.task_id, command.attempt_id)?;
+            let receipt = tx
+                .receipt_by_id(command.task_id, command.reconciliation_receipt_id)?
+                .filter(|row| uuid_of(row, "attempt_id") == command.attempt_id);
+            let (Some(attempt), Some(receipt)) = (attempt, receipt) else {
+                return Err(reconcile_required());
+            };
+            if int_of(&receipt, "task_revision") != int_of(&task, "revision")
+                || text(&attempt, "phase") != "stopped"
+                || attempt["reservation_active"].as_bool() == Some(true)
+                || present(&attempt, "lease_expires_at")
+                || !present(&attempt, "finished_at")
+                || !present(&attempt, "published_at")
+                || !matches!(text(&attempt, "outcome"), "failed" | "quota_blocked")
+                || present(&attempt, "result_sha256")
+                || attempt["pinned_recipe"] != recipe.to_dict()
+                || text(&attempt, "recipe_digest") != recipe.digest
+                || text(&attempt, "agent_profile") != snap_text(&workflow, "author_profile")
+                || !stop_proof_ok(&receipt, &attempt)
+                || !checked_at_ok(&receipt, &attempt)
+            {
+                return Err(reconcile_required());
+            }
+            if tx.workflow_task_blocked(project, workflow_id)? {
+                return Err(not_reviewable());
+            }
+            if tx.operator_cancel_event_exists(workflow_id)? {
+                return Err(not_reviewable());
+            }
+            if tx.workflow_busy(workflow_id, BusyCheck::ModelRoute)? {
+                return Err(reconcile_required());
+            }
+            let plan_id = if present(&task, "plan_decision_id") {
+                Some(uuid_of(&task, "plan_decision_id"))
+            } else if present(&task, "scope_plan_decision_id") {
+                Some(uuid_of(&task, "scope_plan_decision_id"))
+            } else {
+                None
+            };
+            if mode == "implement" {
+                let resumed = match plan_id {
+                    Some(plan_id) => tx.plan_resume_exists(
+                        project,
+                        uuid_of(&task, "root_task_id"),
+                        plan_id,
+                    )?,
+                    None => false,
+                };
+                if !resumed {
+                    return Err(mismatch());
+                }
+            }
+            let evidence = proof.acquire(command, &task, &attempt, &workflow, self.catalog())?;
+            if evidence.task_id != command.task_id
+                || evidence.attempt_id != command.attempt_id
+                || evidence.source_revision != command.expected_revision
+                || evidence.recipe_digest != recipe.digest
+                || evidence.model != command.model
+            {
+                return Err(mismatch());
+            }
+            let digests: Vec<String> =
+                NATIVE_POLICY_DIGESTS.iter().map(|d| d.to_string()).collect();
+            let ready = tx.readiness(Some(&digests))?;
+            for (alias, entry_mode, entry) in [
+                (snap_text(&workflow, "author_profile"), mode, format!("author_{mode}")),
+                (
+                    snap_text(&workflow, "author_profile"),
+                    "implement",
+                    "author_implement".to_string(),
+                ),
+                (
+                    snap_text(&workflow, "reviewer_profile"),
+                    "review",
+                    "reviewer_review".to_string(),
+                ),
+            ] {
+                let entry_recipe = self.recipe(&new_snapshot, &entry)?;
+                if !ready_for_recipe(&ready, project, alias, entry_mode, &entry_recipe) {
+                    return Err(unavailable());
+                }
+            }
+            let intent = json!({
+                "policy": MODEL_ROUTE_POLICY,
+                "owner": self.config().owner,
+                "project_alias": project,
+                "workflow_id": workflow_id.to_string(),
+                "task_id": command.task_id.to_string(),
+                "source_attempt_id": command.attempt_id.to_string(),
+                "source_revision": int_of(&task, "revision"),
+                "original_snapshot_sha256": workflow["policy_digest"],
+                "effective_snapshot": new_snapshot,
+                "model": command.model,
+                "request": request,
+                "evidence": {
+                    "task_id": evidence.task_id.to_string(),
+                    "attempt_id": evidence.attempt_id.to_string(),
+                    "source_revision": evidence.source_revision,
+                    "recipe_digest": evidence.recipe_digest,
+                    "model": evidence.model,
+                    "source_config_sha256": evidence.source_config_sha256,
+                    "error_sha256": evidence.error_sha256,
+                    "audit_sha256": evidence.audit_sha256,
+                },
+                "plan_decision_id": plan_id.map(|id| id.to_string()),
+            });
+            // This scoped enable is inside the source/Plan/
+            // project transaction; role validation and resume
+            // failure roll it back together.
+            let phase = if mode == "plan" && int_of(&workflow, "plan_revisions") > 0 {
+                "plan_revision"
+            } else {
+                mode
+            };
+            tx.update_workflow(
+                workflow_id,
+                &json!({"enabled": true, "phase": phase, "escalation_reason": ""}),
+            )?;
+            for (alias, grant_mode) in [
+                (snap_text(&workflow, "author_profile"), mode),
+                (snap_text(&workflow, "reviewer_profile"), "review"),
+            ] {
+                if !tx.role_granted(workflow_id, alias, grant_mode)? {
+                    return Err(denied());
+                }
+            }
+            let authority = BoundProviderModelAuthority {
+                workflow_id,
+                task_id: command.task_id,
+                attempt_id: command.attempt_id,
+                revision: int_of(&task, "revision"),
+            };
+            authority.validate(&task, "provider_model_route")?;
+            let selected = self.recipe(&new_snapshot, &format!("author_{mode}"))?;
+            let actor = if proof.published() {
+                coordinator_actor()
+            } else {
+                operator_actor(&self.config().owner)
+            };
+            let receipt = tx.transition(WorkflowTransition::ResumeProviderModel{request:&ResumeRequest {
+                project_alias: command.project_alias.clone(),
+                task_id: command.task_id,
+                expected_revision: command.expected_revision,
+                idempotency_key: command.idempotency_key.clone(),
+                agent_profile: snap_text(&workflow, "author_profile").to_string(),
+                reconciliation_receipt_id: command.reconciliation_receipt_id,
+                note: format!(
+                    "Explicit provider quota recovery using the configured AGY backup; preserve the same approved Plan and stopped workspace. {}",
+                    command.note
+                ),
+                allowed_modes: vec!["plan".to_string(), "implement".to_string()],
+                recipe_digest: selected.digest.clone(),
+                actor: actor.clone(),
+            },recipe: &selected, authority:&authority})?;
+            let finish = json!({
+                "status": "provider_model_routed",
+                "intent_sha256": sha256_canonical(&intent),
+                "receipt": receipt,
+            });
+            tx.insert_action(&json!({
+                "workflow_id": workflow_id.to_string(),
+                "owner_id": self.config().owner,
+                "project_alias": project,
+                "kind": "decide",
+                "source_key": key,
+                "status": "completed",
+                "intent": intent,
+                "finish_receipt": finish,
+            }))?;
+            tx.insert_event(
+                project,
+                command.task_id,
+                "checkpoint",
+                json!({
+                    "stage": "provider_model_route",
+                    "source_attempt_id": command.attempt_id.to_string(),
+                    "model": command.model,
+                    "policy": MODEL_ROUTE_POLICY,
+                    "old_recipe_digest": recipe.digest,
+                    "new_recipe_digest": selected.digest,
+                    "source_config_sha256": evidence.source_config_sha256,
+                    "audit_sha256": evidence.audit_sha256,
+                }),
+                &actor,
+                None,
+                None,
+                false,
+            )?;
+            tx.notify_jobs()?;
+            Ok(receipt)
+        })
+    }
+
+    /// ExecutionPolicyProvider._wait_or_resume: a backup
+    /// cannot trigger another model route; wait for its
+    /// reported reset, then resume the unchanged task.
+    pub fn wait_or_resume_model_route(
+        &self,
+        command: &ModelRoute,
+        author_handoff: bool,
+        handoff: &dyn AuthorHandoffPort,
+    ) -> Result<Value, WorkError> {
+        let project = command.project_alias.as_str();
+        self.tx_factory().run(false, &mut |tx| {
+            tx.project_lock(project)?;
+            let task = tx
+                .task(command.task_id, true)?
+                .filter(|row| text(row, "project_alias") == project)
+                .ok_or_else(not_reviewable)?;
+            if text(&task, "status") != "quota_blocked"
+                || int_of(&task, "revision") != command.expected_revision
+                || uuid_of(&task, "latest_attempt_id") != command.attempt_id
+                || present(&task, "cancelled_at")
+            {
+                return Err(not_reviewable());
+            }
+            let workflow_id = uuid_of(&task, "workflow_id");
+            let workflow = workflow_in_project(self, tx, workflow_id, project, true)?
+                .ok_or_else(not_reviewable)?;
+            if workflow["enabled"].as_bool() != Some(true)
+                || !matches!(
+                    text(&workflow, "phase"),
+                    "plan" | "plan_revision" | "implement" | "repair"
+                )
+            {
+                return Err(not_reviewable());
+            }
+            self.current_policy(tx, &workflow)?;
+            let source = self.model_snapshot(tx, &workflow)?;
+            let effective = handoff.effective(&workflow, &source)?;
+            let mode = text(&task, "mode");
+            let recipe = self.recipe(&effective, &format!("author_{mode}"))?;
+            if author_handoff
+                && (recipe.backend != "codex"
+                    || flat_text(&effective, "author_profile")
+                        == snap_text(&workflow, "author_profile"))
+            {
+                return Err(denied());
+            }
+            if text(&task, "agent_profile") != flat_text(&effective, "author_profile")
+                || recipe.model != command.model
+                || task["pinned_recipe"] != recipe.to_dict()
+            {
+                return Err(mismatch());
+            }
+            if tx.newer_plan_task_exists(
+                project,
+                workflow_id,
+                command.task_id,
+                text(&task, "created_at"),
+                false,
+            )? {
+                return Err(not_reviewable());
+            }
+            let attempt = tx.attempt(command.task_id, command.attempt_id)?;
+            let receipt = tx
+                .receipt_by_id(command.task_id, command.reconciliation_receipt_id)?
+                .filter(|row| uuid_of(row, "attempt_id") == command.attempt_id);
+            let mut diagnostic = attempt
+                .as_ref()
+                .and_then(|attempt| parse_quota_summary(attempt["summary"].as_str()));
+            if diagnostic.is_none() && author_handoff {
+                if let Some(attempt) = &attempt {
+                    if text(attempt, "outcome") == "quota_blocked" {
+                        diagnostic = Some(json!({
+                            "version": 1,
+                            "code": "provider_quota_exhausted",
+                            "error_sha256": sha256_hex(
+                                attempt["summary"].as_str().unwrap_or("").as_bytes()
+                            ),
+                            "retry_after_seconds": Value::Null,
+                        }));
+                    }
+                }
+            }
+            let (Some(attempt), Some(receipt), Some(diagnostic)) = (attempt, receipt, diagnostic)
+            else {
+                return Err(reconcile_required());
+            };
+            if int_of(&receipt, "task_revision") != int_of(&task, "revision")
+                || text(&attempt, "outcome") != "quota_blocked"
+                || !present(&attempt, "published_at")
+                || text(&attempt, "phase") != "stopped"
+                || attempt["reservation_active"].as_bool() == Some(true)
+                || present(&attempt, "lease_expires_at")
+                || present(&attempt, "result_sha256")
+                || text(&attempt, "recipe_digest") != recipe.digest
+                || !stop_proof_ok(&receipt, &attempt)
+            {
+                return Err(reconcile_required());
+            }
+            let delay = diagnostic["retry_after_seconds"].as_i64();
+            let retry_delay = delay.or(if author_handoff { Some(900) } else { None });
+            let ready_at = match retry_delay {
+                Some(delay) => {
+                    let finished = parse_ts(text(&attempt, "finished_at"))
+                        .ok_or_else(|| WorkError::store("attempt finished_at unparseable"))?;
+                    Some(finished + i128::from(delay) * 1_000_000_000)
+                }
+                None => None,
+            };
+            let successful = tx.successful_route_attempt(
+                project,
+                workflow_id,
+                flat_text(&effective, "author_profile"),
+                &recipe.model,
+            )?;
+            let episode = sha256_canonical(&json!({
+                "workflow_id": workflow_id.to_string(),
+                "profile": flat_text(&effective, "author_profile"),
+                "model": recipe.model,
+                "successful_attempt_id": successful.map(|id| id.to_string()),
+            }));
+            let used = tx.quota_resume_used(workflow_id, &episode)?;
+            let mut intent = json!({
+                "policy": MODEL_ROUTE_POLICY,
+                "task_id": command.task_id.to_string(),
+                "source_attempt_id": command.attempt_id.to_string(),
+                "source_revision": int_of(&task, "revision"),
+                "model": recipe.model,
+                "diagnostic": diagnostic,
+                "ready_at": ready_at.map(format_iso),
+                "reconciliation_receipt_id": command.reconciliation_receipt_id.to_string(),
+                "episode_id": episode,
+                "reset_resumes_used": used,
+                "reset_resume_limit": 20,
+            });
+            if author_handoff {
+                intent["wait_source"] = json!(if delay.is_some() {
+                    "provider_reported_reset"
+                } else {
+                    "local_quota_retry_backoff"
+                });
+            }
+            let inserted = tx.insert_action_returning(&json!({
+                "workflow_id": workflow_id.to_string(),
+                "owner_id": self.config().owner,
+                "project_alias": project,
+                "kind": "decide",
+                "source_key": format!("provider-quota-wait:{}", command.attempt_id),
+                "status": "completed",
+                "intent": intent.clone(),
+                "finish_receipt": {"status": "provider_quota_wait", "approval_granted": false},
+            }))?;
+            if inserted.is_some() {
+                tx.insert_event(
+                    project,
+                    command.task_id,
+                    "checkpoint",
+                    json!({
+                        "stage": "provider_quota_wait",
+                        "model": recipe.model,
+                        "ready_at": intent["ready_at"],
+                        "diagnostic": intent["diagnostic"],
+                    }),
+                    &coordinator_actor(),
+                    None,
+                    None,
+                    false,
+                )?;
+            }
+            let Some(ready_at) = ready_at else {
+                return Ok(Value::Null);
+            };
+            if now_nanos() < ready_at || used >= 20 {
+                return Ok(Value::Null);
+            }
+            if tx.workflow_busy(workflow_id, BusyCheck::QuotaWait)? {
+                return Err(reconcile_required());
+            }
+            if tx.workflow_review_open(workflow_id)? {
+                return Err(not_reviewable());
+            }
+            let rows = tx.readiness(None)?;
+            if !ready_for_recipe(
+                &rows,
+                project,
+                flat_text(&effective, "author_profile"),
+                mode,
+                &recipe,
+            ) {
+                return Err(unavailable());
+            }
+            let authority = BoundProviderModelAuthority {
+                workflow_id,
+                task_id: command.task_id,
+                attempt_id: command.attempt_id,
+                revision: int_of(&task, "revision"),
+            };
+            authority.validate(&task, "provider_model_route")?;
+            let receipt = tx.transition(WorkflowTransition::ResumeProviderModel{request:&ResumeRequest {
+                project_alias: command.project_alias.clone(),
+                task_id: command.task_id,
+                expected_revision: command.expected_revision,
+                idempotency_key: format!("provider-reset-{}", command.attempt_id),
+                agent_profile: flat_text(&effective, "author_profile").to_string(),
+                reconciliation_receipt_id: command.reconciliation_receipt_id,
+                note: if author_handoff {
+                    "Continue the same delegated Codex author after the recorded quota wait; provider reset is not assumed."
+                        .to_string()
+                } else {
+                    "The same AGY backup reported its quota reset; continue the unchanged approved task and Plan."
+                        .to_string()
+                },
+                allowed_modes: vec!["plan".to_string(), "implement".to_string()],
+                recipe_digest: recipe.digest.clone(),
+                actor: coordinator_actor(),
+            },recipe: &recipe, authority:&authority})?;
+            tx.insert_action(&json!({
+                "workflow_id": workflow_id.to_string(),
+                "owner_id": self.config().owner,
+                "project_alias": project,
+                "kind": "decide",
+                "source_key": format!("provider-quota-resume:{}", command.attempt_id),
+                "status": "completed",
+                "intent": intent,
+                "finish_receipt": {"status": "provider_quota_resumed", "receipt": receipt},
+            }))?;
+            Ok(Value::Null)
+        })
+    }
+
+    /// StoppedBinaryPinRecovery.recover: private operator
+    /// recovery; no model selection, approval or scan.
+    pub fn recover_binary_pin(
+        &self,
+        command: &BinaryPinRecovery,
+        proof: &dyn BinaryProofPort,
+    ) -> Result<Value, WorkError> {
+        self.require_project(&command.project_alias)?;
+        let project = command.project_alias.as_str();
+        let request = json!({
+            "project_alias": command.project_alias,
+            "task_id": command.task_id.to_string(),
+            "attempt_id": command.attempt_id.to_string(),
+            "expected_revision": command.expected_revision,
+            "reconciliation_receipt_id": command.reconciliation_receipt_id.to_string(),
+            "idempotency_key": command.idempotency_key,
+            "note": command.note,
+        });
+        let key = format!("stopped-binary-pin:{}", command.attempt_id);
+        self.tx_factory().run(false, &mut |tx| {
+            tx.project_lock(project)?;
+            let task = tx
+                .task(command.task_id, true)?
+                .filter(|row| text(row, "project_alias") == project)
+                .ok_or_else(not_found)?;
+            let workflow_id = uuid_of(&task, "workflow_id");
+            let workflow = workflow_in_project(self, tx, workflow_id, project, true)?
+                .ok_or_else(not_reviewable)?;
+            if let Some(previous) = tx.action_by_source(workflow_id, "decide", &key)? {
+                let intent = &previous["intent"];
+                if !intent.is_object() || intent["request"] != request {
+                    return Err(idempotency_conflict());
+                }
+                let finish = &previous["finish_receipt"];
+                if text(&previous, "status") != "completed"
+                    || intent["policy"].as_str() != Some(BINARY_PIN_POLICY)
+                    || !finish.is_object()
+                    || finish["status"].as_str() != Some("stopped_binary_pin_recovered")
+                    || finish["intent_sha256"].as_str() != Some(&sha256_canonical(intent))
+                {
+                    return Err(reconcile_required());
+                }
+                return Ok(finish["receipt"].clone());
+            }
+            let snapshot = workflow["snapshot"].clone();
+            let recipe = self.recipe(&snapshot, "author_plan")?;
+            let phase = text(&workflow, "phase");
+            if uuid_of(&workflow, "root_task_id") != command.task_id
+                || text(&task, "mode") != "plan"
+                || text(&task, "status") != "failed"
+                || int_of(&task, "revision") != command.expected_revision
+                || uuid_of(&task, "latest_attempt_id") != command.attempt_id
+                || present(&task, "cancelled_at")
+                || task["workflow_required"].as_bool() != Some(true)
+                || present(&task, "workflow_review_id")
+                || present(&task, "parent_task_id")
+                || present(&task, "plan_decision_id")
+                || present(&task, "scope_plan_decision_id")
+                || text(&task, "agent_profile") != snap_text(&workflow, "author_profile")
+                || recipe.backend != "antigravity"
+                || task["pinned_recipe"] != recipe.to_dict()
+                || text(&task, "recipe_digest") != recipe.digest
+                || !matches!(phase, "plan" | "plan_revision" | "escalated")
+                || (phase == "escalated"
+                    && (workflow["enabled"].as_bool() == Some(true)
+                        || text(&workflow, "escalation_reason") != "Agent stopped: failed"))
+                || (phase != "escalated" && workflow["enabled"].as_bool() != Some(true))
+            {
+                return Err(not_reviewable());
+            }
+            let attempt = tx.attempt(command.task_id, command.attempt_id)?;
+            let receipt = tx
+                .receipt_by_id(command.task_id, command.reconciliation_receipt_id)?
+                .filter(|row| uuid_of(row, "attempt_id") == command.attempt_id);
+            let (Some(attempt), Some(receipt)) = (attempt, receipt) else {
+                return Err(reconcile_required());
+            };
+            if int_of(&receipt, "task_revision") != int_of(&task, "revision")
+                || text(&attempt, "phase") != "stopped"
+                || text(&attempt, "outcome") != "failed"
+                || text(&attempt, "summary") != BINARY_PIN_FAILURE
+                || attempt["reservation_active"].as_bool() == Some(true)
+                || present(&attempt, "lease_expires_at")
+                || !present(&attempt, "finished_at")
+                || !present(&attempt, "published_at")
+                || present(&attempt, "result_sha256")
+                || attempt["pinned_recipe"] != recipe.to_dict()
+                || text(&attempt, "recipe_digest") != recipe.digest
+                || text(&attempt, "agent_profile") != text(&task, "agent_profile")
+                || !stop_proof_ok(&receipt, &attempt)
+                || !checked_at_ok(&receipt, &attempt)
+            {
+                return Err(reconcile_required());
+            }
+            if tx.binary_pin_busy(
+                project,
+                workflow_id,
+                command.task_id,
+                text(&task, "created_at"),
+            )? {
+                return Err(not_reviewable());
+            }
+            let evidence = proof.acquire(command, &task, &attempt, &workflow)?;
+            let activated = parse_ts(&evidence.activated_at);
+            let finished = parse_ts(text(&attempt, "finished_at"));
+            if evidence.task_id != command.task_id
+                || evidence.attempt_id != command.attempt_id
+                || evidence.source_revision != command.expected_revision
+                || evidence.reconciliation_receipt_id != command.reconciliation_receipt_id
+                || evidence.recipe_digest != recipe.digest
+                || activated.is_none()
+                || finished.is_none()
+                || activated.unwrap() <= finished.unwrap()
+                || activated.unwrap() > now_nanos()
+            {
+                return Err(mismatch());
+            }
+            let activated_at = evidence.activated_at.as_str();
+            let ready = match &recipe.policy_digest {
+                Some(digest) => tx.readiness_for_worker(
+                    &evidence.worker_id,
+                    evidence.incarnation,
+                    digest,
+                    activated_at,
+                )?,
+                None => Vec::new(),
+            };
+            if !ready_for_recipe(&ready, project, text(&task, "agent_profile"), "plan", &recipe)
+            {
+                return Err(unavailable());
+            }
+            let reviewer = self.recipe(&snapshot, "reviewer_review")?;
+            let reviewer_rows = match &reviewer.policy_digest {
+                Some(digest) => {
+                    let digests = vec![digest.clone()];
+                    tx.readiness(Some(&digests))?
+                }
+                None => Vec::new(),
+            };
+            if !ready_for_recipe(
+                &reviewer_rows,
+                project,
+                snap_text(&workflow, "reviewer_profile"),
+                "review",
+                &reviewer,
+            ) {
+                return Err(unavailable());
+            }
+            let phase = if int_of(&workflow, "plan_revisions") > 0 {
+                "plan_revision"
+            } else {
+                "plan"
+            };
+            tx.update_workflow(
+                workflow_id,
+                &json!({"enabled": true, "phase": phase, "escalation_reason": ""}),
+            )?;
+            self.grant(tx, &workflow, snap_text(&workflow, "author_profile"), "plan")?;
+            self.grant(
+                tx,
+                &workflow,
+                snap_text(&workflow, "reviewer_profile"),
+                "review",
+            )?;
+            let authority = BoundBinaryPinAuthority {
+                workflow_id,
+                task_id: command.task_id,
+                attempt_id: command.attempt_id,
+                revision: int_of(&task, "revision"),
+            };
+            authority.validate(&task, "stopped_binary_pin")?;
+            let actor = operator_actor(&self.config().owner);
+            let receipt = tx.transition(WorkflowTransition::ResumeBinaryPin{request:&ResumeRequest {
+                project_alias: command.project_alias.clone(),
+                task_id: command.task_id,
+                expected_revision: command.expected_revision,
+                idempotency_key: command.idempotency_key.clone(),
+                agent_profile: text(&task, "agent_profile").to_string(),
+                reconciliation_receipt_id: command.reconciliation_receipt_id,
+                note: format!(
+                    "Operator verified the immutable AGY binary after a pre-execution pin refusal. {}",
+                    command.note
+                ),
+                allowed_modes: vec!["plan".to_string()],
+                recipe_digest: recipe.digest.clone(),
+                actor: actor.clone(),
+            },recipe: &recipe, authority:&authority})?;
+            let proof_doc = json!({
+                "task_id": evidence.task_id.to_string(),
+                "attempt_id": evidence.attempt_id.to_string(),
+                "source_revision": evidence.source_revision,
+                "reconciliation_receipt_id": evidence.reconciliation_receipt_id.to_string(),
+                "recipe_digest": evidence.recipe_digest,
+                "binary_path": evidence.binary_path,
+                "binary_sha256": evidence.binary_sha256,
+                "binary_version": evidence.binary_version,
+                "source_config_sha256": evidence.source_config_sha256,
+                "manifest_sha256": evidence.manifest_sha256,
+                "worker_id": evidence.worker_id,
+                "incarnation": evidence.incarnation.to_string(),
+                "activated_at": format_iso(activated.unwrap()),
+            });
+            let intent = json!({
+                "policy": BINARY_PIN_POLICY,
+                "request": request,
+                "workflow_id": workflow_id.to_string(),
+                "original_policy_digest": workflow["policy_digest"],
+                "recipe": recipe.to_dict(),
+                "recipe_digest": recipe.digest,
+                "source_failure": BINARY_PIN_FAILURE,
+                "evidence": proof_doc,
+            });
+            tx.insert_action(&json!({
+                "workflow_id": workflow_id.to_string(),
+                "owner_id": self.config().owner,
+                "project_alias": project,
+                "kind": "decide",
+                "source_key": key,
+                "status": "completed",
+                "intent": intent,
+                "finish_receipt": {
+                    "status": "stopped_binary_pin_recovered",
+                    "intent_sha256": sha256_canonical(&intent),
+                    "receipt": receipt,
+                },
+            }))?;
+            tx.insert_event(
+                project,
+                command.task_id,
+                "checkpoint",
+                json!({
+                    "stage": "stopped_binary_pin_recovery",
+                    "policy": BINARY_PIN_POLICY,
+                    "source_attempt_id": command.attempt_id.to_string(),
+                    "binary_version": evidence.binary_version,
+                    "binary_sha256": evidence.binary_sha256,
+                }),
+                &actor,
+                None,
+                None,
+                false,
+            )?;
+            Ok(receipt)
+        })
+    }
+}

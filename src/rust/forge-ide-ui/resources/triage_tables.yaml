@@ -1,0 +1,69 @@
+match_fns:
+  - name: retry_status_label
+    param: status
+    param_type: WorkRetryStatus
+    return_type: "&'static str"
+    arms:
+      - patterns: [Open]
+        expr: '"Open"'
+      - patterns: [Resolved]
+        expr: '"Resolved"'
+      - patterns: [Exhausted]
+        expr: '"Exhausted"'
+      - patterns: [Cancelled]
+        expr: '"Cancelled"'
+
+  - name: workflow_phase_triage
+    param: phase
+    param_type: WorkWorkflowPhase
+    return_type: "(&'static str, &'static str, &'static str)"
+    arms:
+      - patterns: [Plan]
+        expr: '("Automatic", "The workflow is in its authoring stage.", "The saved plan must pass independent review before implementation.")'
+      - patterns: [PlanReview]
+        expr: '("Review", "The saved plan is with the independent reviewer.", "The review decides whether the author revises the plan or proceeds to implementation.")'
+      - patterns: [PlanRevision]
+        expr: '("Review / revision", "The workflow is revising the plan after review.", "The revised plan returns to independent review before implementation.")'
+      - patterns: [Implement]
+        expr: '("Automatic", "The workflow is implementing its reviewed plan.", "The candidate must pass the configured checks and independent code review.")'
+      - patterns: [Checks]
+        expr: '("Automatic", "The workflow reports candidate checks in progress or queued.", "The configured checks must complete before later publication and merge gates can proceed.")'
+      - patterns: [CodeReview]
+        expr: '("Review", "The candidate is with the independent code reviewer.", "The review can require repair; publication and merge retain their required gates.")'
+      - patterns: [Repair]
+        expr: '("Review / revision", "The workflow is repairing the candidate after checks or review.", "The changed candidate returns through the configured verification and review gates.")'
+      - patterns: [Publishing]
+        expr: '("Automatic", "The workflow is preparing or publishing the verified candidate.", "Required hosted checks must establish their result before trusted merge.")'
+      - patterns: [Hosted]
+        expr: '("Automatic", "The workflow is waiting for required hosted checks.", "Trusted merge can proceed only after the required checks and reviews succeed.")'
+      - patterns: [Merging]
+        expr: '("Automatic", "The trusted merger is processing the verified candidate.", "Wait for a recorded merge. Main verification and release remain separate stages.")'
+    wildcard_expr: 'unreachable!("terminal phases returned above")'
+
+  - name: manual_status_triage
+    param: status
+    param_type: WorkStatus
+    return_type: "(&'static str, &'static str, &'static str)"
+    arms:
+      - patterns: [Queued]
+        expr: '("Waiting", "The task is queued; execution has not been confirmed.", "Wait for the owning worker to report an attempt. Worker readiness is a separate signal.")'
+      - patterns: [Running]
+        expr: '("Automatic", "The owning worker reports this task running.", "Wait for its result and required review. Progress events do not establish completion.")'
+      - patterns: [CancelRequested]
+        expr: '("Waiting", "Cancellation was requested, but stopping has not been confirmed.", "Wait for an authoritative stopped state; the task may still be running.")'
+      - patterns: [AwaitingReview]
+        expr: '("Review", "The task is awaiting review, but no final action is currently admitted.", "Read the result and available evidence. Refresh to check the required review state.")'
+      - patterns: [Completed]
+        expr: '("Complete", "The task is recorded complete.", "Its saved evidence remains available. Completion alone does not establish merge or deployment.")'
+      - patterns: [Cancelled]
+        expr: '("Stopped", "The task is recorded cancelled.", "No automatic continuation is reported; its history is retained.")'
+      - patterns: [QuotaBlocked]
+        expr: '("Your action", "The owning agent is blocked by its reported quota state.", "Review the agent and task evidence with the operator. No quota reset or retry is implied.")'
+      - patterns: [BlockedAuth]
+        expr: '("Your action", "The owning agent requires authentication.", "Have the operator restore the agent''s authentication, then refresh its task state.")'
+      - patterns: [BlockedPermission]
+        expr: '("Your action", "The task is blocked by its current permissions.", "Review the permission failure with the operator. This screen cannot bypass admission.")'
+      - patterns: [NeedsReconcile]
+        expr: '("Your action", "The previous attempt must be reconciled before another execution.", "Review the attempt evidence with the operator. Resume remains unavailable until reconciliation is confirmed.")'
+      - patterns: [Failed]
+        expr: '("Your action", "The task reports a failure; no successful result is established.", "Review its evidence and event history. Use only the recovery actions admitted for this task.")'

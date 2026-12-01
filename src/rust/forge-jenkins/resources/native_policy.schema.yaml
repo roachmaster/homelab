@@ -1,0 +1,193 @@
+type: object
+allow_unknown: false
+fields:
+  profile:
+    schema: text
+    required: true
+  failure_kinds:
+    schema:
+      type: list
+      item: text
+    required: true
+  all_features_flags:
+    schema:
+      type: list
+      item: text
+    required: true
+  feature_variants:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          identity:
+            schema: text
+            required: true
+          package:
+            schema: text
+            required: true
+          features:
+            schema: text
+            required: true
+          lint:
+            schema: bool
+            required: true
+    required: true
+  pre_compile_phases:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          phase_id:
+            schema: text
+            required: true
+          kind:
+            schema: text
+            required: true
+          argv:
+            schema:
+              type: list
+              item: text
+            required: true
+          main_gate:
+            schema: text
+            required: true
+          branch_gate:
+            schema: text
+            required: true
+    required: true
+  all_features_compile_targets:
+    schema:
+      type: list
+      item: text
+    required: true
+  post_compile_phases:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          phase_id:
+            schema: text
+            required: true
+          kind:
+            schema: text
+            required: true
+          argv:
+            schema:
+              type: list
+              item: text
+            required: true
+          logical_gate:
+            schema: text
+            required: true
+    required: true
+  all_features_verify_targets:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          target:
+            schema: text
+            required: true
+          kind:
+            schema: text
+            required: true
+    required: true
+  post_variant_phases:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          phase_id:
+            schema: text
+            required: true
+          kind:
+            schema: text
+            required: true
+          argv:
+            schema:
+              type: list
+              item: text
+            required: true
+          logical_gate:
+            schema: text
+            required: true
+    required: true
+  main_tail_phases:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          phase_id:
+            schema: text
+            required: true
+          kind:
+            schema: text
+            required: true
+          argv:
+            schema:
+              type: list
+              item: text
+            required: true
+          logical_gate:
+            schema: text
+            required: true
+    required: true
+  branch_tail_phases:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          phase_id:
+            schema: text
+            required: true
+          kind:
+            schema: text
+            required: true
+          argv:
+            schema:
+              type: list
+              item: text
+            required: true
+          logical_gate:
+            schema: text
+            required: true
+    required: true
+  protected_paths:
+    schema:
+      type: list
+      item: text
+    required: true
+  protected_prefixes:
+    schema:
+      type: list
+      item: text
+    required: true
+  protected_substrings:
+    schema:
+      type: list
+      item: text
+    required: true
+  protected_name_prefixes:
+    schema:
+      type: list
+      item: text
+    required: true
+  protected_basenames:
+    schema:
+      type: list
+      item: text
+    required: true

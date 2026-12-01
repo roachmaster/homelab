@@ -10,6 +10,7 @@ use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
 use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
 use crate::check_imports::{check_workspace_imports, ImportFinding};
 use crate::check_process_exec::{check_process_exec, ProcessExecReport};
+use crate::check_test_summary::{check_test_summary_file, TestSummary};
 use crate::conflict_scan::{run_conflict_scan, ConflictContext, ConflictScanInput};
 use crate::dead_code::{run_dead_code, DeadCodeOptions, DeadCodeOutcome};
 use crate::error::RepoToolError;
@@ -22,9 +23,12 @@ use crate::ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse, SystemRepoFs,
 };
+use crate::pre_ci_gate::{run_pre_ci_gate, PreCiGateInput, PreCiGateReport};
 use crate::process::SystemRepoProcess;
+use crate::release_procedure::{run_release_procedure, ReleaseMode, ReleaseProcedureReport};
 use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
+use crate::takeover::{record_takeover_in_checkpoint, TakeoverRecord, TakeoverRequest};
 use crate::ui_qa::{run_qa, QaRunOutcome};
 use crate::ui_tools::{build_ui_assets, check_ui_assets, serve_ui};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
@@ -147,6 +151,46 @@ where
         root: Option<&Path>,
     ) -> Result<ProcessExecReport, RepoToolError> {
         check_process_exec(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn check_test_summary_file(
+        &self,
+        path: &Path,
+        min_passed: usize,
+        max_ignored: usize,
+    ) -> Result<TestSummary, RepoToolError> {
+        check_test_summary_file(&self.fs, path, min_passed, max_ignored)
+    }
+
+    pub fn run_pre_ci_gate(
+        &self,
+        input: &PreCiGateInput,
+    ) -> Result<PreCiGateReport, RepoToolError> {
+        run_pre_ci_gate(&self.fs, &self.proc, &self.repo_root, None, input)
+    }
+
+    pub fn run_release_procedure(
+        &self,
+        checkpoint_path: &Path,
+        record_out: Option<&Path>,
+        mode: ReleaseMode,
+    ) -> Result<ReleaseProcedureReport, RepoToolError> {
+        run_release_procedure(
+            &self.fs,
+            &self.proc,
+            &self.repo_root,
+            checkpoint_path,
+            record_out,
+            mode,
+        )
+    }
+
+    pub fn record_takeover(
+        &self,
+        checkpoint_path: &Path,
+        request: &TakeoverRequest,
+    ) -> Result<TakeoverRecord, RepoToolError> {
+        record_takeover_in_checkpoint(&self.fs, &self.repo_root, checkpoint_path, request)
     }
 
     /// Read-only pin freshness check over a validated `PinCheckInput`.

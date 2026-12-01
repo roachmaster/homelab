@@ -561,11 +561,12 @@ name = "forge-agent"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-clients",
  "forge-core",
  "forge-ide",
+ "forge-macros",
  "forge-remote",
  "forge-remote-https",
- "forge-system",
  "nix 0.31.3",
  "rcgen",
  "rustls",
@@ -577,8 +578,8 @@ dependencies = [
 name = "forge-agent-driver"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
  "forge-scene",
  "nix 0.30.1",
  "serde",
@@ -590,12 +591,26 @@ dependencies = [
 name = "forge-asset-cook"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
  "forge-scene",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "forge-ci-service"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "forge-clients",
+ "forge-core",
+ "forge-jenkins",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
 ]
 
 [[package]]
@@ -618,6 +633,7 @@ name = "forge-clients"
 version = "0.1.0"
 dependencies = [
  "forge-core",
+ "forge-macros",
  "nix 0.31.3",
 ]
 
@@ -640,8 +656,8 @@ dependencies = [
 name = "forge-doc-tools"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
  "forge-scene",
  "serde",
  "serde_json",
@@ -658,6 +674,15 @@ dependencies = [
 [[package]]
 name = "forge-game-runtime"
 version = "0.1.0"
+
+[[package]]
+name = "forge-hello-service"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "forge-host"
@@ -683,6 +708,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "forge-core",
+ "forge-macros",
  "forge-remote",
  "nix 0.31.3",
  "proc-macro2",
@@ -698,6 +724,7 @@ dependencies = [
 name = "forge-ide-ui"
 version = "0.1.0"
 dependencies = [
+ "forge-macros",
  "serde",
  "serde_json",
 ]
@@ -724,6 +751,7 @@ dependencies = [
  "forge-core",
  "forge-ide",
  "forge-ide-ui",
+ "forge-macros",
  "forge-remote",
  "forge-remote-https",
  "forge-scene",
@@ -745,8 +773,9 @@ name = "forge-jenkins"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "forge-clients",
  "forge-core",
- "forge-process",
+ "forge-macros",
  "nix 0.30.1",
  "serde",
  "serde_json",
@@ -767,12 +796,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-k8s"
+version = "0.1.0"
+dependencies = [
+ "forge-clients",
+ "forge-core",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "forge-local"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
  "forge-jenkins",
- "forge-system",
+ "forge-macros",
+]
+
+[[package]]
+name = "forge-macros"
+version = "0.1.0"
+dependencies = [
+ "forge-template",
+ "proc-macro2",
+ "quote",
+ "serde_yaml_ng",
+ "syn 2.0.118",
+ "trybuild",
 ]
 
 [[package]]
@@ -820,9 +874,9 @@ dependencies = [
 name = "forge-portal-release-actor"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
  "forge-jenkins",
- "forge-process",
  "forge-scene",
  "nix 0.30.1",
  "serde_json",
@@ -835,10 +889,11 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chrono",
+ "forge-clients",
  "forge-core",
  "forge-jenkins",
+ "forge-macros",
  "forge-mcp-db",
- "forge-process",
  "forge-scene",
  "forge-usage",
  "forge-work",
@@ -854,14 +909,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-process"
-version = "0.1.0"
-dependencies = [
- "forge-clients",
- "forge-core",
-]
-
-[[package]]
 name = "forge-remote"
 version = "0.1.0"
 dependencies = [
@@ -872,10 +919,10 @@ dependencies = [
 name = "forge-remote-https"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
  "forge-ide",
  "forge-remote",
- "forge-system",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -891,8 +938,9 @@ dependencies = [
 name = "forge-repo-tools"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
+ "forge-macros",
  "proc-macro2",
  "quote",
  "serde",
@@ -906,18 +954,18 @@ dependencies = [
 name = "forge-scene"
 version = "0.1.0"
 dependencies = [
+ "forge-ci-service",
  "forge-clients",
  "forge-core",
  "forge-foundation",
  "forge-jenkins",
  "forge-jobs",
+ "forge-k8s",
  "forge-local",
  "forge-mcp",
  "forge-mcp-db",
  "forge-mcp-host",
- "forge-process",
  "forge-repo-tools",
- "forge-system",
  "forge-template",
  "forge-usage",
  "forge-work",
@@ -934,8 +982,8 @@ dependencies = [
 name = "forge-services"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
  "forge-scene",
  "nix 0.30.1",
  "serde",
@@ -946,8 +994,8 @@ dependencies = [
 name = "forge-studio"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
- "forge-process",
  "forge-scene",
  "serde",
  "serde_json",
@@ -1001,6 +1049,7 @@ name = "forge-work"
 version = "0.1.0"
 dependencies = [
  "forge-core",
+ "forge-macros",
  "serde_json",
  "sha2 0.10.9",
  "uuid",
@@ -1011,9 +1060,10 @@ name = "forge-work-publication"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "forge-clients",
  "forge-core",
  "forge-jenkins",
- "forge-process",
+ "forge-macros",
  "forge-work",
  "forge-work-worker",
  "rustpython-parser",
@@ -1027,9 +1077,10 @@ dependencies = [
 name = "forge-work-worker"
 version = "0.1.0"
 dependencies = [
+ "forge-clients",
  "forge-core",
  "forge-jenkins",
- "forge-process",
+ "forge-macros",
  "forge-usage",
  "nix 0.31.3",
  "serde_json",
@@ -1202,6 +1253,12 @@ dependencies = [
  "rand_core 0.10.1",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "hashbrown"
@@ -2534,6 +2591,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_spanned"
+version = "1.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
 name = "serde_urlencoded"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2732,6 +2798,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "target-tuple"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
+
+[[package]]
+name = "termcolor"
+version = "1.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
+dependencies = [
+ "winapi-util",
+]
+
+[[package]]
 name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2896,6 +2977,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+dependencies = [
+ "indexmap",
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
+]
+
+[[package]]
+name = "toml_datetime"
+version = "1.1.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+dependencies = [
+ "winnow",
+]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
 name = "tower"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2978,6 +3098,21 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "trybuild"
+version = "1.0.126"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d932f611d53bd71afb08d2776f4cc9cac7903aabe5263a3dded47198f6a84194"
+dependencies = [
+ "glob",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "target-tuple",
+ "termcolor",
+ "toml",
+]
 
 [[package]]
 name = "typenum"
@@ -3329,6 +3464,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "windows-core"
 version = "0.62.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3551,6 +3695,12 @@ name = "windows_x86_64_msvc"
 version = "0.53.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
+
+[[package]]
+name = "winnow"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "winx"

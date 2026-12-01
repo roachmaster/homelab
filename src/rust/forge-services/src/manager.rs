@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use forge_core::io_client::IoClient;
-use forge_process::{
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
     EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
     SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use serde_yaml_ng::Value as Yaml;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,10 +53,11 @@ pub fn subprocess_request(argv: &[String]) -> ProcessRequest {
     }
 }
 
-/// Run a `forge-services` subprocess through any universal `forge-process` `IoClient`.
+/// Run a `forge-services` subprocess through any universal process `IoClient`.
 pub fn subprocess_run_with<C>(client: &C, argv: &[String]) -> Result<String, ServiceError>
 where
-    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let response = client
         .execute(subprocess_request(argv))
@@ -68,6 +70,15 @@ where
         )));
     }
     Ok(String::from_utf8_lossy(&response.stdout).into_owned())
+}
+
+/// Run a `forge-services` subprocess through the core process facade.
+pub fn subprocess_run_with_facade(
+    facade: &FacadeProvider,
+    argv: &[String],
+) -> Result<String, ServiceError> {
+    let client = facade.process().map_err(|err| error(err.to_string()))?;
+    subprocess_run_with(client.raw().as_ref(), argv)
 }
 
 pub fn subprocess_run(argv: &[String]) -> Result<String, ServiceError> {
@@ -582,73 +593,5 @@ pub fn show_inventory(components: &BTreeMap<String, Yaml>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn name_grammars() {
-        assert!(valid_service_name("forge-agent-runner.service"));
-        assert!(!valid_service_name("-bad.service"));
-        assert!(!valid_service_name("no-suffix"));
-        assert!(valid_drop_in("40-forge.conf"));
-        assert!(!valid_drop_in("bad.txt"));
-    }
-
-    #[test]
-    fn inventory_rejects_duplicate_listeners() {
-        let directory = std::env::temp_dir().join(format!("forge-services-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("inventory.yaml");
-        std::fs::write(
-            &path,
-            "components:\n  - id: a\n    placement: mission-control\n    listener: '127.0.0.1:9000'\n  - id: b\n    placement: mission-control\n    listener: '127.0.0.1:9000'\n",
-        )
-        .unwrap();
-        assert!(load_inventory(&path).is_err());
-        std::fs::write(
-            &path,
-            "components:\n  - id: a\n    placement: mission-control\n    listener: '127.0.0.1:9000'\n",
-        )
-        .unwrap();
-        assert_eq!(load_inventory(&path).unwrap().len(), 1);
-        std::fs::remove_dir_all(&directory).ok();
-    }
-
-    #[test]
-    fn service_from_component_validates() {
-        let item: Yaml = serde_yaml_ng::from_str(
-            "id: runner\nplacement: mission-control\nservice: forge-runner.service\nlifecycle:\n  drop_ins: [40-forge.conf]\nlistener: '127.0.0.1:9001'\n",
-        )
-        .unwrap();
-        let service = Service::from_component(&item).unwrap();
-        assert_eq!(service.unit, "forge-runner.service");
-        assert_eq!(
-            service.paths(),
-            vec![
-                PathBuf::from("forge-runner.service"),
-                PathBuf::from("forge-runner.service.d/40-forge.conf")
-            ]
-        );
-    }
-
-    #[test]
-    fn subprocess_run_with_translates_request_and_checks_exit() {
-        let double = forge_process::boot::memory::MemoryProcessClient::allowing_unbounded();
-        double.push_exit(0, b"ActiveState=active\n", b"");
-        double.push_exit(3, b"", b"failed");
-
-        let argv = vec!["systemctl".into(), "show".into(), "forge.service".into()];
-        let out = subprocess_run_with(&double, &argv).unwrap();
-        assert_eq!(out, "ActiveState=active\n");
-
-        let err = subprocess_run_with(&double, &argv).unwrap_err();
-        assert!(err.0.contains("exited with"));
-
-        let recorded = double.recorded_requests();
-        assert_eq!(recorded.len(), 2);
-        assert_eq!(recorded[0].argv, argv);
-        assert_eq!(recorded[0].env, EnvPolicy::Inherit);
-        assert_eq!(recorded[0].stdin, StdinPolicy::Null);
-        assert_eq!(recorded[0].timeout, TimeoutPolicy::Unbounded);
-    }
-}
+#[path = "manager_test.rs"]
+mod tests;

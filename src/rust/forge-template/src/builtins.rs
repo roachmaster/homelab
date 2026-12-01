@@ -13,6 +13,7 @@ pub(crate) const NAMES: &[&str] = &[
     "contains",
     "default",
     "divide",
+    "doc_lines",
     "ends_with",
     "first",
     "floor",
@@ -30,6 +31,8 @@ pub(crate) const NAMES: &[&str] = &[
     "pascal_case",
     "replace",
     "round",
+    "rust_ident",
+    "rust_str",
     "snake_case",
     "starts_with",
     "subtract",
@@ -97,8 +100,8 @@ pub(crate) fn call(
     budget.tick()?;
     let expected = match name {
         "replace" => 2,
-        "default" | "contains" | "starts_with" | "ends_with" | "join" | "at" | "get" | "has"
-        | "add" | "subtract" | "multiply" | "divide" => 1,
+        "default" | "contains" | "starts_with" | "ends_with" | "join" | "doc_lines" | "at"
+        | "get" | "has" | "add" | "subtract" | "multiply" | "divide" => 1,
         other if NAMES.contains(&other) => 0,
         _ => return Err(failure(name, "unknown built-in method")),
     };
@@ -131,6 +134,9 @@ pub(crate) fn call(
             budget.charge(input.len())?;
             output_text(input.trim(), budget)
         }
+        "rust_str" => format_rust_str(text(value, name)?, budget),
+        "rust_ident" => validate_rust_ident(text(value, name)?, name, budget),
+        "doc_lines" => format_doc_lines(list(value, name)?, text(&args[0], name)?, name, budget),
         "length" => {
             let length = match value {
                 Value::Null => 0,
@@ -576,4 +582,140 @@ fn project_words(
         previous = Some(character);
     }
     Ok(Value::Text(output))
+}
+
+fn format_rust_str(input: &str, budget: &mut MethodBudget) -> Result<Value, TemplateError> {
+    let mut output = String::new();
+    budget.push(&mut output, "\"")?;
+    for ch in input.chars() {
+        budget.tick()?;
+        match ch {
+            '\\' => budget.push(&mut output, "\\\\")?,
+            '"' => budget.push(&mut output, "\\\"")?,
+            '\n' => budget.push(&mut output, "\\n")?,
+            '\r' => budget.push(&mut output, "\\r")?,
+            '\t' => budget.push(&mut output, "\\t")?,
+            '\0' => budget.push(&mut output, "\\0")?,
+            c if c.is_ascii_control() => {
+                budget.push(&mut output, &format!("\\u{{{:x}}}", c as u32))?;
+            }
+            c => push_char(&mut output, c, budget)?,
+        }
+    }
+    budget.push(&mut output, "\"")?;
+    Ok(Value::Text(output))
+}
+
+fn format_doc_lines(
+    items: &[Value],
+    prefix: &str,
+    name: &str,
+    budget: &mut MethodBudget,
+) -> Result<Value, TemplateError> {
+    let empty_prefix = prefix.trim_end_matches(' ');
+    let mut output = String::new();
+    for (index, item) in items.iter().enumerate() {
+        budget.tick()?;
+        let line = text(item, name)?;
+        if line.contains('\n') || line.contains('\r') {
+            return Err(failure(name, "doc line must not contain newlines"));
+        }
+        if index != 0 {
+            budget.push(&mut output, "\n")?;
+        }
+        if line.is_empty() {
+            budget.push(&mut output, empty_prefix)?;
+        } else {
+            budget.push(&mut output, prefix)?;
+            budget.push(&mut output, line)?;
+        }
+    }
+    Ok(Value::Text(output))
+}
+
+fn validate_rust_ident(
+    input: &str,
+    name: &str,
+    budget: &mut MethodBudget,
+) -> Result<Value, TemplateError> {
+    budget.charge(input.len())?;
+    let mut bytes = input.bytes();
+    let Some(first) = bytes.next() else {
+        return Err(failure(name, "expected a non-empty ASCII Rust identifier"));
+    };
+    if input == "_"
+        || !(first.is_ascii_alphabetic() || first == b'_')
+        || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(failure(
+            name,
+            format!("invalid ASCII Rust identifier {input:?}"),
+        ));
+    }
+    if is_rust_keyword(input) {
+        return Err(failure(
+            name,
+            format!("Rust keyword {input:?} is not a valid identifier"),
+        ));
+    }
+    output_text(input, budget)
+}
+
+fn is_rust_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        // Strict keywords (2021 edition + 2018+)
+        "as" | "async"
+            | "await"
+            | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "dyn"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            // Reserved keywords
+            | "abstract"
+            | "become"
+            | "box"
+            | "do"
+            | "final"
+            | "gen"
+            | "macro"
+            | "override"
+            | "priv"
+            | "try"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
+    )
 }

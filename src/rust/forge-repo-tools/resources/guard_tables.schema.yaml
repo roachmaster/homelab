@@ -1,0 +1,129 @@
+type: object
+allow_unknown: false
+fields:
+  site_tables:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          visibility:
+            schema: text
+            required: false
+          name:
+            schema: text
+            required: true
+          doc:
+            schema:
+              type: list
+              item: text
+            required: false
+          entry_type:
+            schema: text
+            required: true
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  path:
+                    schema: text
+                    required: true
+                  max_count:
+                    schema: int
+                    required: true
+                  reason:
+                    schema: text
+                    required: true
+            required: true
+    required: false
+  layer_dag:
+    schema:
+      type: object
+      allow_unknown: false
+      fields:
+        allowed_fn:
+          schema: text
+          required: true
+        known_fn:
+          schema: text
+          required: true
+        layers:
+          schema:
+            type: list
+            item:
+              type: object
+              allow_unknown: false
+              fields:
+                name:
+                  schema: text
+                  required: true
+                allowed:
+                  schema:
+                    type: list
+                    item: text
+                  required: true
+          required: true
+    required: false
+  string_lists:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          visibility:
+            schema: text
+            required: false
+          name:
+            schema: text
+            required: true
+          doc:
+            schema:
+              type: list
+              item: text
+            required: false
+          items:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false
+  profile_tables:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          visibility:
+            schema: text
+            required: false
+          name:
+            schema: text
+            required: true
+          doc:
+            schema:
+              type: list
+              item: text
+            required: false
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  package:
+                    schema: text
+                    required: true
+                  args:
+                    schema:
+                      type: list
+                      item: text
+                    required: true
+            required: true
+    required: false

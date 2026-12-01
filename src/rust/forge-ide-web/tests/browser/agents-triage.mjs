@@ -193,10 +193,14 @@ export async function exerciseAgentsTriage({ page, relay, check, screenshot, ori
     await check(next).toContainText('Refresh');
     await page.locator('#agents-back').click();
 
-    // Scope is server-owned: the cancelled author is still escalated; an open
-    // automatic retry remains Active and does not acquire an operator action.
+    // Wait for the async reader-to-inbox render and focus restoration before
+    // moving focus to Needs attention; #agents-attention stays enabled while
+    // hidden in reader view, so toBeEnabled() alone races #agents-back.
+    await check(attention).toBeVisible();
+    await check(select(corpus.rows[2])).toBeFocused();
     await check(attention).toBeEnabled();
     await attention.focus();
+    await check(attention).toBeFocused();
     await page.keyboard.press('Enter');
     await check(scope).toHaveValue('attention');
     await check(attention).toHaveAttribute('aria-pressed', 'true');
@@ -282,6 +286,7 @@ export async function exerciseAgentsTriage({ page, relay, check, screenshot, ori
       await page.locator(`#agents-filed-defects [data-row-id="${defectId}"] .fg-row-select`).click();
       await check(page.locator('#agents-defect-badge')).toBeVisible();
       await page.locator('#agents-back').click();
+      await check(kindFilter).toBeVisible();
     }
     await kindFilter.selectOption('feature');
     await check(row(defectId)).toHaveCount(0);

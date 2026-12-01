@@ -1,0 +1,16 @@
+Forge hello-world service contract
+----------------------------------
+
+Release: {{ .Release.Name }}
+Namespace: {{ .Release.Namespace }}
+Release ID: {{ .Values.release.id }}
+Contract ConfigMap: {{ include "forge-hello.fullname" . }}-service-contract
+
+Verify the static Helm contract and deployed service health using the `forge-k8s`
+Rust tasks/CLI (no shell scripts):
+
+  cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-k8s -- \
+    helm-contract --release {{ .Release.Name }} --chart forge-hello --namespace {{ .Release.Namespace }}
+
+  cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-k8s -- \
+    health --release {{ .Release.Name }} --namespace {{ .Release.Namespace }}

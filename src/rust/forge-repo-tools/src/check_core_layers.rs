@@ -18,30 +18,11 @@ use std::str::FromStr;
 
 const CRATE: &str = "forge_core";
 
-fn allowed_layers(layer: &str) -> Option<&'static [&'static str]> {
-    match layer {
-        "provider" | "io_client" | "command" | "ingress" | "bootstrap" => Some(&[]),
-        "task" => Some(&["io_client", "provider"]),
-        "bridge" => Some(&["ingress", "io_client", "provider", "task"]),
-        "access" => Some(&["ingress"]),
-        _ => None,
-    }
-}
-
-fn known_layers() -> BTreeSet<&'static str> {
-    [
-        "provider",
-        "io_client",
-        "command",
-        "ingress",
-        "bootstrap",
-        "task",
-        "bridge",
-        "access",
-    ]
-    .into_iter()
-    .collect()
-}
+forge_macros::render_template!(
+    "forge-repo-tools/resources/core_layers_policy.yaml",
+    "forge-repo-tools/templates/guard_tables.tmpl",
+    "forge-repo-tools/resources/guard_tables.schema.yaml",
+);
 
 /// A single finding reported by the `forge-core` layer checker.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -719,14 +700,5 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::boot::memory::MemoryRepoFs;
-
-    #[test]
-    fn empty_core_dir_fails_as_vacuous_scan() {
-        let fs = MemoryRepoFs::new();
-        let err = check_core_layers(&fs, Path::new("/empty")).unwrap_err();
-        assert!(err.to_string().contains("vacuous scan"), "got: {err}");
-    }
-}
+#[path = "check_core_layers_test.rs"]
+mod tests;

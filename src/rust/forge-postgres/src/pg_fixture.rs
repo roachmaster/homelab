@@ -8,11 +8,12 @@
 //! root (FORGE_SQL_DIR overrides it), mirroring the Python module's
 //! location-relative lookup.
 
-use forge_core::io_client::IoClient;
-use forge_process::{
-    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
-    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
+use forge_core::io_client::IoClient;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -31,11 +32,46 @@ pub fn sql_dir() -> PathBuf {
     repo_root().join("deploy/mission-control/sql")
 }
 
-/// The Python module's PG16_AVAILABLE gate.
+/// Check disposable PostgreSQL 16 availability, panicking fail-closed if
+/// `FORGE_REQUIRE_DISPOSABLE_POSTGRES == "1"` and PG16 is disabled, running as
+/// root, or missing `initdb` under `bin_dir`.
+pub fn pg16_available_with(
+    bin_dir: &Path,
+    require_env: Option<&str>,
+    disable_env: Option<&str>,
+    is_root: bool,
+) -> bool {
+    let required = require_env == Some("1");
+    let disabled = disable_env == Some("1");
+    let has_initdb = bin_dir.join("initdb").is_file();
+    if required {
+        assert!(
+            !disabled,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 conflicts with FORGE_DISABLE_DISPOSABLE_POSTGRES=1"
+        );
+        assert!(
+            !is_root,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 cannot run disposable PostgreSQL as root"
+        );
+        assert!(
+            has_initdb,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 requires PostgreSQL 16 initdb under {}",
+            bin_dir.display()
+        );
+    }
+    !disabled && !is_root && has_initdb
+}
+
+/// The Python module's PG16_AVAILABLE gate (fail-closed when required).
 pub fn pg16_available() -> bool {
-    std::env::var("FORGE_DISABLE_DISPOSABLE_POSTGRES").as_deref() != Ok("1")
-        && nix::unistd::geteuid().as_raw() != 0
-        && Path::new(POSTGRES_BIN).join("initdb").is_file()
+    let required = std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").ok();
+    let disabled = std::env::var("FORGE_DISABLE_DISPOSABLE_POSTGRES").ok();
+    pg16_available_with(
+        Path::new(POSTGRES_BIN),
+        required.as_deref(),
+        disabled.as_deref(),
+        nix::unistd::geteuid().as_raw() == 0,
+    )
 }
 
 fn outside_repo_tempdir() -> Result<PathBuf, String> {
@@ -86,7 +122,8 @@ pub fn run_with<P>(
     timeout_seconds: u64,
 ) -> Result<String, String>
 where
-    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
 {
     let req = pg_request(
         Path::new(POSTGRES_BIN).join(binary),
@@ -108,9 +145,20 @@ where
     }
 }
 
+/// Run a PostgreSQL fixture binary via the core process facade.
+pub fn run_with_facade(
+    facade: &FacadeProvider,
+    binary: &str,
+    args: &[String],
+    timeout_seconds: u64,
+) -> Result<String, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    run_with(client.raw().as_ref(), binary, args, timeout_seconds)
+}
+
 fn run(binary: &str, args: &[String], timeout_seconds: u64) -> Result<String, String> {
     run_with(
-        &SystemProcessClient::new(forge_process::Config::default()),
+        &SystemProcessClient::new(ProcessConfig::default()),
         binary,
         args,
         timeout_seconds,
@@ -298,7 +346,8 @@ impl DisposablePostgresCluster {
         user: &str,
     ) -> Result<(i32, String, String), String>
     where
-        P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+        P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+            + ?Sized,
     {
         let args = vec![
             "-h".to_string(),
@@ -328,7 +377,7 @@ impl DisposablePostgresCluster {
         user: &str,
     ) -> Result<(i32, String, String), String> {
         self.run_sql_script_with(
-            &SystemProcessClient::new(forge_process::Config::default()),
+            &SystemProcessClient::new(ProcessConfig::default()),
             script_path,
             user,
         )
@@ -430,50 +479,5 @@ impl Drop for DisposablePostgresCluster {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use forge_process::boot::memory::MemoryProcessClient;
-
-    #[test]
-    fn pg_fixture_routes_bin_and_psql_requests_through_forge_process() {
-        let double = MemoryProcessClient::new();
-        double.push_exit(0, b"initdb ok\n", b"");
-        double.push_timeout(Duration::from_secs(5), true);
-        double.push_exit(0, b"SELECT 1\n", b"");
-
-        let out = run_with(&double, "initdb", &["--version".into()], 5).unwrap();
-        assert_eq!(out, "initdb ok\n");
-
-        let timed = run_with(&double, "pg_ctl", &["start".into()], 5).unwrap_err();
-        assert_eq!(timed, "pg_ctl timed out");
-
-        let cluster = DisposablePostgresCluster {
-            root: PathBuf::from("/tmp/pg-test"),
-            data: PathBuf::from("/tmp/pg-test/data"),
-            stopped: true,
-        };
-        let (code, stdout, stderr) = cluster
-            .run_sql_script_with(&double, Path::new("/tmp/verify.sql"), "postgres")
-            .unwrap();
-        assert_eq!(code, 0);
-        assert_eq!(stdout, "SELECT 1\n");
-        assert!(stderr.is_empty());
-
-        let recorded = double.recorded_requests();
-        assert_eq!(recorded.len(), 3);
-        assert_eq!(
-            recorded[0].argv,
-            vec![format!("{POSTGRES_BIN}/initdb"), "--version".to_string()]
-        );
-        assert_eq!(
-            recorded[0].timeout,
-            TimeoutPolicy::Bounded(Duration::from_secs(5))
-        );
-        assert_eq!(
-            recorded[2].timeout,
-            TimeoutPolicy::Bounded(Duration::from_secs(60))
-        );
-        assert_eq!(recorded[2].env, EnvPolicy::Inherit);
-        assert_eq!(recorded[2].stdin, StdinPolicy::Null);
-    }
-}
+#[path = "pg_fixture_test.rs"]
+mod tests;

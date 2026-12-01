@@ -1,0 +1,7 @@
+struct_name: Greeter
+prefix: Hello
+default_count: 3
+enabled: true
+tags:
+  - alpha
+  - beta

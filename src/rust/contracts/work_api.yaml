@@ -1,0 +1,91 @@
+destinations:
+  - { variant: Catalog, request_variant: WorkCatalog, wire: ide.work.catalog, is_mutation: false }
+  - { variant: Submit, request_variant: WorkSubmit, wire: ide.work.submit, is_mutation: true }
+  - { variant: Get, request_variant: WorkGet, wire: ide.work.get, is_mutation: false }
+  - { variant: List, request_variant: WorkList, wire: ide.work.list, is_mutation: false }
+  - { variant: Events, request_variant: WorkEvents, wire: ide.work.events, is_mutation: false }
+  - { variant: Cancel, request_variant: WorkCancel, wire: ide.work.cancel, is_mutation: true }
+  - { variant: Result, request_variant: WorkResult, wire: ide.work.result, is_mutation: false }
+  - { variant: Accept, request_variant: WorkAccept, wire: ide.work.accept, is_mutation: true }
+  - { variant: Resume, request_variant: WorkResume, wire: ide.work.resume, is_mutation: true }
+  - { variant: PlanDecide, request_variant: WorkPlanDecide, wire: ide.work.plan.decide, is_mutation: true }
+  - { variant: ReviewDecide, request_variant: WorkReviewDecide, wire: ide.work.review.decide, is_mutation: true }
+  - { variant: Repair, request_variant: WorkRepair, wire: ide.work.repair, is_mutation: true }
+  - { variant: PublicationRetry, request_variant: WorkPublicationRetry, wire: ide.work.publication.retry, is_mutation: true }
+  - { variant: CicdStageLog, request_variant: WorkCicdStageLog, wire: ide.work.cicd.stage_log, is_mutation: false }
+
+failures:
+  - { variant: InvalidRequest, wire: invalid_request, status: 400, is_conflict: false }
+  - { variant: Denied, wire: denied, status: 403, is_conflict: false }
+  - { variant: NotFound, wire: not_found, status: 404, is_conflict: false }
+  - { variant: IdempotencyConflict, wire: idempotency_conflict, status: 409, is_conflict: true }
+  - { variant: RevisionConflict, wire: revision_conflict, status: 409, is_conflict: true }
+  - { variant: NotCancellable, wire: not_cancellable, status: 409, is_conflict: true }
+  - { variant: QueueFull, wire: queue_full, status: 503, is_conflict: false }
+  - { variant: Unavailable, wire: unavailable, status: 503, is_conflict: false }
+  - { variant: ReconcileRequired, wire: reconcile_required, status: 409, is_conflict: true }
+  - { variant: NotReviewable, wire: not_reviewable, status: 409, is_conflict: true }
+  - { variant: StaleReconciliation, wire: stale_reconciliation, status: 409, is_conflict: true }
+  - { variant: ResultMismatch, wire: result_mismatch, status: 409, is_conflict: true }
+
+failure_reasons:
+  - { variant: DefectTaskKind, wire: defect.task_kind, serde_rename: defect.task_kind, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectTaskKindFilter, wire: defect.task_kind_filter, serde_rename: defect.task_kind_filter, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectUnexpectedPayload, wire: defect.unexpected_payload, serde_rename: defect.unexpected_payload, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectFields, wire: defect.fields, serde_rename: defect.fields, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectSummary, wire: defect.summary, serde_rename: defect.summary, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectLocation, wire: defect.location, serde_rename: defect.location, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectLocationRepoPath, wire: defect.location.repo_path, serde_rename: defect.location.repo_path, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectLocationFunction, wire: defect.location.function, serde_rename: defect.location.function, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectLocationCommit, wire: defect.location.commit, serde_rename: defect.location.commit, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectObservedBehavior, wire: defect.observed_behavior, serde_rename: defect.observed_behavior, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectExpectedBehavior, wire: defect.expected_behavior, serde_rename: defect.expected_behavior, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectSeverity, wire: defect.severity, serde_rename: defect.severity, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectEvidence, wire: defect.evidence, serde_rename: defect.evidence, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectDiscoveringTaskId, wire: defect.discovering_task_id, serde_rename: defect.discovering_task_id, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: DefectDiscoveringWorkflowId, wire: defect.discovering_workflow_id, serde_rename: defect.discovering_workflow_id, parent_failure: InvalidRequest, is_defect: true, is_submit_mismatch: false, is_submit_denied: false }
+  - { variant: BaseStale, wire: base_stale, parent_failure: ResultMismatch, is_defect: false, is_submit_mismatch: true, is_submit_denied: false }
+  - { variant: PolicyStale, wire: policy_stale, parent_failure: ResultMismatch, is_defect: false, is_submit_mismatch: true, is_submit_denied: false }
+  - { variant: PolicyMissing, wire: policy_missing, parent_failure: ResultMismatch, is_defect: false, is_submit_mismatch: true, is_submit_denied: false }
+  - { variant: PolicyNotApplicable, wire: policy_not_applicable, parent_failure: ResultMismatch, is_defect: false, is_submit_mismatch: true, is_submit_denied: false }
+  - { variant: WorkflowMode, wire: workflow_mode, parent_failure: ResultMismatch, is_defect: false, is_submit_mismatch: true, is_submit_denied: false }
+  - { variant: WorkflowProfile, wire: workflow_profile, parent_failure: ResultMismatch, is_defect: false, is_submit_mismatch: true, is_submit_denied: false }
+  - { variant: ModeNotGranted, wire: mode_not_granted, parent_failure: Denied, is_defect: false, is_submit_mismatch: false, is_submit_denied: true }
+  - { variant: ProfileNotGranted, wire: profile_not_granted, parent_failure: Denied, is_defect: false, is_submit_mismatch: false, is_submit_denied: true }
+  - { variant: ProfileDisabled, wire: profile_disabled, parent_failure: Denied, is_defect: false, is_submit_mismatch: false, is_submit_denied: true }
+  - { variant: ProfileModeNotAllowed, wire: profile_mode_not_allowed, parent_failure: Denied, is_defect: false, is_submit_mismatch: false, is_submit_denied: true }
+
+statuses:
+  - { variant: Queued, wire: queued, label: "Queued", is_processing: true }
+  - { variant: Running, wire: running, label: "Running", is_processing: true }
+  - { variant: CancelRequested, wire: cancel_requested, label: "Stopping", is_processing: true }
+  - { variant: AwaitingReview, wire: awaiting_review, label: "Ready for review", is_processing: false }
+  - { variant: Completed, wire: completed, label: "Accepted", is_processing: false }
+  - { variant: Cancelled, wire: cancelled, label: "Cancelled", is_processing: false }
+  - { variant: Failed, wire: failed, label: "Failed", is_processing: false }
+  - { variant: QuotaBlocked, wire: quota_blocked, label: "Quota blocked", is_processing: false }
+  - { variant: BlockedAuth, wire: blocked_auth, label: "Sign-in required", is_processing: false }
+  - { variant: BlockedPermission, wire: blocked_permission, label: "Permission blocked", is_processing: false }
+  - { variant: NeedsReconcile, wire: needs_reconcile, label: "Reconciliation required", is_processing: false }
+
+list_scopes:
+  - { variant: Active, wire: active, label: "Active", is_default: true }
+  - { variant: Attention, wire: attention, label: "Needs attention", is_default: false }
+  - { variant: History, wire: history, label: "History", is_default: false }
+  - { variant: All, wire: all, label: "All assignments", is_default: false }
+
+submit_external_modes:
+  - plan
+  - review
+
+route_headers:
+  - forge-envelope-version
+  - forge-contract-version
+  - forge-destination
+  - forge-request-id
+
+extension_headers:
+  - forge-delivery-version
+  - forge-retry-events-version
+  - forge-event-attribution-version
+  - forge-defect-metadata-version

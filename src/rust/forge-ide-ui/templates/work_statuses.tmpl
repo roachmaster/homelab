@@ -1,0 +1,67 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkStatus {
+{{#statuses}}
+    {{variant.rust_ident()}},
+{{/statuses}}
+}
+
+impl WorkStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+{{#statuses}}
+            Self::{{variant.rust_ident()}} => {{{label.rust_str()}}},
+{{/statuses}}
+        }
+    }
+
+    pub fn is_processing(self) -> bool {
+        match self {
+{{#statuses}}
+{{#is_processing}}
+            Self::{{variant.rust_ident()}} => true,
+{{/is_processing}}
+{{/statuses}}
+            _ => false,
+        }
+    }
+}
+
+/// Server-side task organization, separate from immutable raw task statuses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkListScope {
+{{#list_scopes}}
+{{#is_default}}
+    #[default]
+{{/is_default}}
+    {{variant.rust_ident()}},
+{{/list_scopes}}
+}
+
+impl WorkListScope {
+    pub fn value(self) -> &'static str {
+        match self {
+{{#list_scopes}}
+            Self::{{variant.rust_ident()}} => {{{wire.rust_str()}}},
+{{/list_scopes}}
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+{{#list_scopes}}
+            Self::{{variant.rust_ident()}} => {{{label.rust_str()}}},
+{{/list_scopes}}
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+{{#list_scopes}}
+            {{{wire.rust_str()}}} => Some(Self::{{variant.rust_ident()}}),
+{{/list_scopes}}
+            _ => None,
+        }
+    }
+}

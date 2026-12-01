@@ -1,0 +1,5 @@
+error: fixtures/bad_template.tmpl: rendered output is not valid Rust syntax: expected `:`
+ --> tests/ui/invalid_rust.rs:3:5
+  |
+3 |     "fixtures/bad_template.tmpl",
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

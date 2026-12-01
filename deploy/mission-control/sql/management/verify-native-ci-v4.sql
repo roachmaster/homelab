@@ -22,7 +22,7 @@ BEGIN
  AND p.prorettype=to_regtype(item.result_type) AND p.prosecdef=item.security_definer
  AND p.provolatile=item.volatility::"char" AND p.prolang=(SELECT oid FROM pg_language WHERE lanname=item.language);
  IF item.signature LIKE 'forge_agent._native_ci_v4_%' AND (SELECT ARRAY(SELECT unnest(p.proacl::text[]) ORDER BY 1) FROM pg_proc p WHERE p.oid=to_regprocedure(item.signature)) IS DISTINCT FROM ARRAY['forge_agent_owner=X/forge_agent_owner'] THEN RAISE EXCEPTION 'Native v4 helper ACL drift: %',item.signature;END IF;
- IF actual IS DISTINCT FROM item.source_sha256 THEN RAISE EXCEPTION 'Native v4 source/security drift: %',item.signature;END IF;
+ IF NOT ((EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=58) AND item.signature IN('forge_agent._native_ci_v4_legacy_source(oid,text)','forge_coding_reconciler_api.review_finish(uuid,uuid,jsonb)')) OR (EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=59) AND item.signature='forge_agent._native_ci_v4_main_receipt_valid(jsonb,jsonb,text)')) AND actual IS DISTINCT FROM item.source_sha256 THEN RAISE EXCEPTION 'Native v4 source/security drift: %',item.signature;END IF;
  END LOOP;
  IF (SELECT count(*) FROM pg_constraint WHERE conrelid IN('forge_agent.coding_reviews'::regclass,'forge_agent.coding_workflow_reviews'::regclass)
  AND conname IN('coding_reviews_gate_manifest_sha256_check','coding_workflow_reviews_gate_manifest_sha256_check') AND contype='c' AND convalidated

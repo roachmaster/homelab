@@ -1,0 +1,73 @@
+pub(super) const CONFLICT_CODES: [&str; 7] = [
+{{#failures}}
+{{#is_conflict}}
+    {{{wire.rust_str()}}},
+{{/is_conflict}}
+{{/failures}}
+];
+pub(super) const SUBMIT_MISMATCH_REASONS: [&str; 6] = [
+{{#failure_reasons}}
+{{#is_submit_mismatch}}
+    {{{wire.rust_str()}}},
+{{/is_submit_mismatch}}
+{{/failure_reasons}}
+];
+pub(super) const SUBMIT_DENIED_REASONS: [&str; 4] = [
+{{#failure_reasons}}
+{{#is_submit_denied}}
+    {{{wire.rust_str()}}},
+{{/is_submit_denied}}
+{{/failure_reasons}}
+];
+/// work_external_policy.MODES: the modes an external profile may
+/// be submitted with over the API.
+pub(super) const SUBMIT_EXTERNAL_MODES: [&str; 2] = [
+{{#submit_external_modes}}
+    {{{.rust_str()}}},
+{{/submit_external_modes}}
+];
+pub(super) const VALID_STATUS_FILTERS: [&str; 15] = [
+{{#statuses}}
+    {{{wire.rust_str()}}},
+{{/statuses}}
+{{#list_scopes}}
+    {{{wire.rust_str()}}},
+{{/list_scopes}}
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkDestination {
+{{#destinations}}
+    {{variant.rust_ident()}},
+{{/destinations}}
+}
+
+impl WorkDestination {
+    pub fn value(self) -> &'static str {
+        match self {
+{{#destinations}}
+            WorkDestination::{{variant.rust_ident()}} => {{{wire.rust_str()}}},
+{{/destinations}}
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+{{#destinations}}
+            {{{wire.rust_str()}}} => WorkDestination::{{variant.rust_ident()}},
+{{/destinations}}
+            _ => return None,
+        })
+    }
+}
+
+const ROUTE_HEADERS: [&str; 4] = [
+{{#route_headers}}
+    {{{.rust_str()}}},
+{{/route_headers}}
+];
+const EXTENSION_HEADERS: [&str; 4] = [
+{{#extension_headers}}
+    {{{.rust_str()}}},
+{{/extension_headers}}
+];

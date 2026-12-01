@@ -1,0 +1,16 @@
+{
+  "bind_addr": "127.0.0.1:8792",
+  "state_dir": "/var/lib/forge-ci-service",
+  "results_root": "/var/lib/forge-provisioning/delivery-ci-results",
+  "check_command": [
+    "/usr/bin/sudo",
+    "-n",
+    "--",
+    "/usr/local/libexec/forge-native-ci-check"
+  ],
+  "token_file": "/etc/homelab-forge/ci-service/token",
+  "timeout_seconds": 3600,
+  "max_output_bytes": 8388608,
+  "max_history_entries": 200,
+  "shutdown_grace_seconds": 15
+}

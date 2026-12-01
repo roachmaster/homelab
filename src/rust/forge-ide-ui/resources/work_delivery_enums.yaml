@@ -1,0 +1,52 @@
+enums:
+  - name: WorkDeliverySource
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Native }
+      - { name: External }
+      - { name: Observed }
+
+  - name: WorkVerificationStatus
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Queued }
+      - { name: Running }
+      - { name: Passed }
+      - { name: Failed }
+      - { name: Superseded }
+
+  - name: WorkRepairStatus
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: None }
+      - { name: Queued }
+      - { name: Running }
+      - { name: Completed }
+      - { name: NeedsAttention }
+
+  - name: WorkReleaseStatus
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: None }
+      - { name: Queued }
+      - { name: Building }
+      - { name: Deploying }
+      - { name: Deployed }
+      - { name: Failed }
+      - { name: Superseded }

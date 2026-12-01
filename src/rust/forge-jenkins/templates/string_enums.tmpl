@@ -1,0 +1,36 @@
+{{#string_arrays}}
+pub const {{name.rust_ident()}}: [&str; {{len}}] = [
+{{#items}}
+    {{{.rust_str()}}},
+{{/items}}
+];
+
+{{/string_arrays}}
+{{#enums}}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum {{name.rust_ident()}} {
+{{#variants}}
+    {{name.rust_ident()}},
+{{/variants}}
+}
+
+impl {{name.rust_ident()}} {
+    pub fn value(&self) -> &'static str {
+        match self {
+{{#variants}}
+            Self::{{name.rust_ident()}} => {{{wire.rust_str()}}},
+{{/variants}}
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+{{#variants}}
+            {{{wire.rust_str()}}} => Ok(Self::{{name.rust_ident()}}),
+{{/variants}}
+            _ => Err({{{error.rust_str()}}}.to_string()),
+        }
+    }
+}
+
+{{/enums}}

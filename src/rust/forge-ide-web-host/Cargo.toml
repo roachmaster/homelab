@@ -9,6 +9,7 @@ test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
+forge-macros.workspace = true
 forge-ide = { path = "../forge-ide", features = ["remote"] }
 forge-ide-ui = { path = "../forge-ide-ui" }
 forge-remote = { path = "../forge-remote" }

@@ -10,7 +10,8 @@ test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
-forge-process.workspace = true
+forge-macros.workspace = true
+forge-clients = { path = "../forge-clients", features = ["process"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 serde = { version = "1", features = ["derive"] }
@@ -20,11 +21,15 @@ sha2 = "0.10"
 syn = { version = "2", features = ["full", "visit"] }
 
 [dev-dependencies]
-forge-process = { path = "../forge-process", features = ["test-doubles"] }
+forge-clients = { path = "../forge-clients", features = ["process", "test-doubles"] }
 
 [lints]
 workspace = true
 
 [[bin]]
 name = "forge-repo"
-path = "src/bin/forge-repo.rs"
+path = "src/bin/forge-repo/main.rs"
+
+[[test]]
+name = "pin_refresh_and_orchestrate_component"
+required-features = ["test-doubles"]

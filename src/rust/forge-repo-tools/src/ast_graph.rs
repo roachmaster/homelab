@@ -41,6 +41,7 @@ pub const DESIGN_DOC_FILES: &[&str] = &[
 
 pub const GLOBAL_TRACKED_FILES: &[&str] = &[
     "Makefile",
+    "rust-toolchain.toml",
     "src/rust/Cargo.toml",
     "src/rust/Cargo.lock",
     "src/rust/rustfmt.toml",

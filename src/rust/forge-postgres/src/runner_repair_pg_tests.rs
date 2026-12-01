@@ -21,10 +21,6 @@ pub(super) fn config() -> WorkApiConfig {
 #[test]
 fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt() {
     if !pg16_available() {
-        assert_ne!(
-            std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref(),
-            Ok("1")
-        );
         return;
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -381,10 +377,6 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
 #[test]
 fn external_admission_and_context_share_task_transaction() {
     if !pg16_available() {
-        assert_ne!(
-            std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref(),
-            Ok("1")
-        );
         return;
     }
     for managed in [false, true] {

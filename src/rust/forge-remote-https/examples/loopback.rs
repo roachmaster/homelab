@@ -1,4 +1,6 @@
 //! Transient local demonstration, not a persistent daemon or credential setup.
+use forge_clients::boot::{register, CoreMode, FacadeConfig, FacadeProvider};
+use forge_clients::node::NodeConfig;
 use forge_core::bootstrap::Registry;
 use forge_core::ingress::Header;
 use forge_core::io_client::IoClient;
@@ -12,31 +14,25 @@ use forge_remote_https::{
     register_client, register_server, CertificateIdentity, ClientConfig, Credentials, HttpsClient,
     Limits, ServerConfig,
 };
-use forge_system::node::{self, NodeClient, NodeCommand, NodeConfig, NodeResponse, NodeTask};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
 };
 use std::{error::Error, sync::mpsc, thread, time::Duration};
 
-struct Observation(NodeTask<NodeClient>);
+struct Observation(FacadeProvider);
 impl IoClient for Observation {
     type Request = ReadNodeInfo;
     type Response = NodeInfo;
     type Error = RemoteError;
     fn execute(&self, _: ReadNodeInfo) -> Result<NodeInfo, RemoteError> {
-        match self
-            .0
-            .run(NodeCommand::Info)
-            .map_err(|_| RemoteError::Unavailable)?
-        {
-            NodeResponse::Info(value) => Ok(NodeInfo {
-                node: value.id,
-                target_os: value.target_os.into(),
-                target_arch: value.target_arch.into(),
-            }),
-            NodeResponse::Status(_) => Err(RemoteError::InvalidResponse),
-        }
+        let node = self.0.node().map_err(|_| RemoteError::Unavailable)?;
+        let value = node.info().map_err(|_| RemoteError::Unavailable)?;
+        Ok(NodeInfo {
+            node: value.id,
+            target_os: value.target_os.into(),
+            target_arch: value.target_arch.into(),
+        })
     }
 }
 // Application-owned acquisition wrapper; the generic task does not know the
@@ -91,22 +87,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let (sender, receiver) = mpsc::channel();
     let server = thread::spawn(move || -> Result<(), String> {
+        let facade_cfg = FacadeConfig::empty().with_node(CoreMode::production(NodeConfig::Local {
+            id: server_target.node().into(),
+        }));
         let plan = Registry::new()
-            .register(
-                node::register(NodeConfig::Local {
-                    id: server_target.node().into(),
-                })
-                .map_err(|e| e.to_string())?,
-            )
+            .register(register(facade_cfg).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
             .register(
                 register_server("remote.https.server", server_config).map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
-        let (((), node), server) = plan.freeze().map_err(|e| e.to_string())?.into_factories();
-        let observation = Observation(NodeTask::new(
-            node.client.create().map_err(|e| e.to_string())?,
-        ));
+        let (((), facade_factory), server) =
+            plan.freeze().map_err(|e| e.to_string())?.into_factories();
+        let facade = facade_factory.create().map_err(|e| e.to_string())?;
+        let observation = Observation(facade);
         let provider = Singleton::new(server.create().map_err(|e| e.to_string())?);
         let service = provider.acquire().unwrap_or_else(|never| match never {});
         let destination = Destination::new(

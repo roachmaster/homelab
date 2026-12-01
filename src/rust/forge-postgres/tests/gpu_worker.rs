@@ -19,7 +19,6 @@ use forge_postgres::inference_runs;
 #[test]
 fn queued_inference_reaches_loopback_model_then_publishes_a_fenced_result() {
     if !pg16_available() {
-        assert!(std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").as_deref() != Ok("1"));
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();

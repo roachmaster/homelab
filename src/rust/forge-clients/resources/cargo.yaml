@@ -1,0 +1,188 @@
+family: cargo
+type_prefix: Cargo
+doc: "`cargo` check, build, test, clippy, fmt, and metadata execution"
+programs:
+  - field: program
+    const_name: DEFAULT_CARGO_PROGRAM
+    default: cargo
+enums:
+  - name: CargoFmtMode
+    doc: "Mode for `cargo fmt`."
+    derive_default: true
+    variants:
+      - name: Check
+        default: true
+      - name: Apply
+structs:
+  - name: CargoOptions
+    doc: "Common typed options for `cargo check`, `build`, `test`, and `clippy`."
+    derive_default: true
+    fields:
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: manifest_path
+        rust_type: "Option<std::path::PathBuf>"
+      - name: package
+        rust_type: CargoPackageSelection
+      - name: features
+        rust_type: CargoFeatures
+      - name: release
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: CargoFmtOptions
+    doc: "Typed options for `cargo fmt`."
+    derive_default: true
+    fields:
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: manifest_path
+        rust_type: "Option<std::path::PathBuf>"
+      - name: package
+        rust_type: CargoPackageSelection
+      - name: mode
+        rust_type: CargoFmtMode
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: CargoMetadataOptions
+    doc: "Typed options for `cargo metadata`."
+    derive_default: true
+    fields:
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: manifest_path
+        rust_type: "Option<std::path::PathBuf>"
+      - name: features
+        rust_type: CargoFeatures
+      - name: format_version
+        rust_type: "Option<u32>"
+      - name: no_deps
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+builders:
+  - name: subcommand
+    program_field: program
+    pre_params:
+      - name: subcommand
+        rust_type: "&str"
+    options_type: CargoOptions
+    options_by_ref: true
+    cwd_field: cwd
+    validations:
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "cargo.cwd"
+      - optional_non_empty_path: true
+        field: manifest_path
+        error_field: "cargo.manifest_path"
+      - extra_args: true
+        field: extra_args
+        error_field: "cargo.extra_args"
+    argv_steps:
+      - param_to_string: subcommand
+      - optional_path: manifest_path
+        flag: "--manifest-path"
+      - helper_argv_fn: push_subcommand_selection
+      - bool_flag: true
+        field: release
+        flag: "--release"
+      - extend_args: extra_args
+ops:
+  - name: check
+    doc: "`cargo check`"
+    program_field: program
+    options_type: CargoOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: subcommand
+      call_args: "\"check\", options"
+  - name: build
+    doc: "`cargo build`"
+    program_field: program
+    options_type: CargoOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: subcommand
+      call_args: "\"build\", options"
+  - name: test
+    doc: "`cargo test`"
+    program_field: program
+    options_type: CargoOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: subcommand
+      call_args: "\"test\", options"
+  - name: clippy
+    doc: "`cargo clippy`"
+    program_field: program
+    options_type: CargoOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: subcommand
+      call_args: "\"clippy\", options"
+  - name: fmt
+    doc: "`cargo fmt`"
+    program_field: program
+    options_type: CargoFmtOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    cwd_field: cwd
+    validations:
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "cargo.fmt.cwd"
+      - optional_non_empty_path: true
+        field: manifest_path
+        error_field: "cargo.fmt.manifest_path"
+      - extra_args: true
+        field: extra_args
+        error_field: "cargo.fmt.extra_args"
+    argv_steps:
+      - literal: "fmt"
+      - optional_path: manifest_path
+        flag: "--manifest-path"
+      - helper_argv_fn: push_fmt_selection
+      - enum_variant_flag:
+          field: mode
+          pattern: "CargoFmtMode::Check"
+          flag: "--check"
+      - extend_args: extra_args
+  - name: metadata
+    doc: "`cargo metadata`"
+    program_field: program
+    options_type: CargoMetadataOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    cwd_field: cwd
+    validations:
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "cargo.metadata.cwd"
+      - optional_non_empty_path: true
+        field: manifest_path
+        error_field: "cargo.metadata.manifest_path"
+      - extra_args: true
+        field: extra_args
+        error_field: "cargo.metadata.extra_args"
+    argv_steps:
+      - literal: "metadata"
+      - optional_path: manifest_path
+        flag: "--manifest-path"
+      - helper_argv_fn: push_metadata_features
+      - optional_display: format_version
+        flag: "--format-version"
+      - bool_flag: true
+        field: no_deps
+        flag: "--no-deps"
+      - extend_args: extra_args

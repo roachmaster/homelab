@@ -5,7 +5,9 @@
 //! `Factory` impls, declares `requires: [forge.jenkins.client]`, and exports
 //! `boot::memory::FakeSystem` and `MemoryProbe`.
 
-use crate::system::{SubprocessSystem, SystemPort};
+use crate::system::{FacadeSubprocessSystem, SubprocessSystem, SystemPort};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -41,6 +43,23 @@ pub enum SystemResponse {
     Unit,
 }
 
+fn execute_system_request(
+    sys: &dyn SystemPort,
+    request: SystemRequest,
+) -> Result<SystemResponse, String> {
+    match request {
+        SystemRequest::Show(key) => sys.show(&key).map(SystemResponse::Property),
+        SystemRequest::Current => sys.current().map(SystemResponse::Current),
+        SystemRequest::Reload => sys.reload().map(|()| SystemResponse::Unit),
+        SystemRequest::Restart => sys.restart().map(|()| SystemResponse::Unit),
+        SystemRequest::RestartPending => sys.restart_pending().map(SystemResponse::Flag),
+        SystemRequest::EnsureEntryBridge => {
+            sys.ensure_entry_bridge().map(|()| SystemResponse::Unit)
+        }
+        SystemRequest::CandidateStop(id) => sys.candidate_stop(&id).map(|()| SystemResponse::Unit),
+    }
+}
+
 /// Production `IoClient` delegating to `SubprocessSystem`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemIoClient;
@@ -51,20 +70,31 @@ impl IoClient for SystemIoClient {
     type Error = String;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        let sys = SubprocessSystem;
-        match request {
-            SystemRequest::Show(key) => sys.show(&key).map(SystemResponse::Property),
-            SystemRequest::Current => sys.current().map(SystemResponse::Current),
-            SystemRequest::Reload => sys.reload().map(|()| SystemResponse::Unit),
-            SystemRequest::Restart => sys.restart().map(|()| SystemResponse::Unit),
-            SystemRequest::RestartPending => sys.restart_pending().map(SystemResponse::Flag),
-            SystemRequest::EnsureEntryBridge => {
-                sys.ensure_entry_bridge().map(|()| SystemResponse::Unit)
-            }
-            SystemRequest::CandidateStop(id) => {
-                sys.candidate_stop(&id).map(|()| SystemResponse::Unit)
-            }
+        execute_system_request(&SubprocessSystem, request)
+    }
+}
+
+/// Facade-backed `SystemRequest` `IoClient` delegating to `FacadeSubprocessSystem`.
+#[derive(Clone, Debug)]
+pub struct FacadeSystemIoClient {
+    system: FacadeSubprocessSystem,
+}
+
+impl FacadeSystemIoClient {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self {
+            system: FacadeSubprocessSystem::new(facade),
         }
+    }
+}
+
+impl IoClient for FacadeSystemIoClient {
+    type Request = SystemRequest;
+    type Response = SystemResponse;
+    type Error = String;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        execute_system_request(&self.system, request)
     }
 }
 
@@ -373,6 +403,54 @@ where
     .map_err(BootError::Registration)
 }
 
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone, Debug)]
+pub struct FacadeFactories {
+    pub release_root: PathBuf,
+    pub probe: ProbeFactory,
+    pub actor: ActorRecipe,
+}
+
+impl FacadeFactories {
+    pub fn bind_system(&self, facade: FacadeProvider) -> Result<FacadeSystemIoClient, BootError> {
+        SystemFactory {
+            release_root: self.release_root.clone(),
+        }
+        .create()?;
+        Ok(FacadeSystemIoClient::new(facade))
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// (plus `forge.jenkins.client` when `config.require_jenkins_client` is true) at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config.validate()?;
+    let requires: &[&str] = if config.require_jenkins_client {
+        &[
+            JENKINS_CLIENT_BINDING,
+            FACADE_BINDING,
+            CLIENT_PROCESS_BINDING,
+        ]
+    } else {
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING]
+    };
+    PreparedGroup::new(
+        GROUP_ID,
+        &[SYSTEM_BINDING, PROBE_BINDING, ACTOR_BINDING],
+        requires,
+        FacadeFactories {
+            release_root: config.release_root.clone(),
+            probe: ProbeFactory {
+                timeout_secs: config.probe_timeout_secs,
+            },
+            actor: ActorRecipe {
+                release_root: config.release_root,
+            },
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
 #[cfg(any(test, feature = "test-doubles"))]
 pub mod memory {
     use super::*;
@@ -481,130 +559,5 @@ pub mod memory {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::boot::memory::{register_upstream, FakeSystem, MemoryProbe};
-    use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-    use forge_core::provider::{InstanceProvider, Singleton, Transient};
-
-    // Conformance Test 1: register() performs zero I/O
-    #[test]
-    fn conformance_register_performs_zero_io() {
-        let bad = Config::new("relative/path");
-        assert!(matches!(register(bad), Err(BootError::Configuration(_))));
-
-        let cfg = Config::new("/nonexistent/forge-release-actor-root");
-        let group = register(cfg).expect("register succeeds without touching disk");
-        let frozen = Registry::new()
-            .register(register_upstream().unwrap())
-            .unwrap()
-            .register(group)
-            .unwrap()
-            .freeze()
-            .unwrap();
-        let (((), ()), f) = frozen.into_factories();
-        assert!(matches!(f.system.create(), Err(BootError::Construction(_))));
-    }
-
-    // Conformance Test 2: duplicate group/binding rejection preserves Registry
-    #[test]
-    fn conformance_duplicate_rejection_preserves_registry() {
-        let reg = Registry::new()
-            .register(register_upstream().unwrap())
-            .unwrap()
-            .register(register(Config::default()).unwrap())
-            .unwrap();
-        let dup = reg
-            .register(register(Config::default()).unwrap())
-            .expect_err("duplicate group rejected");
-        assert_eq!(
-            dup.reason(),
-            &RegistrationError::DuplicateGroup(GROUP_ID.into())
-        );
-        let reg = dup.into_parts().0;
-        let conflict = reg
-            .register(
-                PreparedGroup::new(
-                    "forge.portal_release_actor.conflict",
-                    &[PROBE_BINDING],
-                    &[],
-                    (),
-                )
-                .unwrap(),
-            )
-            .expect_err("conflicting binding rejected");
-        assert_eq!(
-            conflict.reason(),
-            &RegistrationError::BindingConflict {
-                binding: PROBE_BINDING.into(),
-                owner: GROUP_ID.into(),
-            }
-        );
-        assert_eq!(conflict.into_parts().0.freeze().unwrap().group_count(), 2);
-    }
-
-    // Conformance Test 3: missing or misordered requires fails at Registry::freeze()
-    #[test]
-    fn conformance_missing_or_misordered_requires_fails_at_freeze() {
-        let missing = Registry::new()
-            .register(register(Config::default()).unwrap())
-            .unwrap()
-            .freeze()
-            .expect_err("missing jenkins client binding fails freeze");
-        assert!(matches!(
-            missing.reason(),
-            ValidationError::MissingRequirement { group, binding }
-                if group == GROUP_ID && binding == JENKINS_CLIENT_BINDING
-        ));
-
-        let misordered = Registry::new()
-            .register(register(Config::default()).unwrap())
-            .unwrap()
-            .register(register_upstream().unwrap())
-            .unwrap()
-            .freeze()
-            .expect_err("misordered upstream group fails freeze");
-        assert!(matches!(
-            misordered.reason(),
-            ValidationError::DependencyOrder { group, .. } if group == GROUP_ID
-        ));
-    }
-
-    // Conformance Test 4: register -> freeze -> create -> acquire -> execute over memory doubles
-    #[test]
-    fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
-        let sys = FakeSystem::new();
-        sys.set_property("ActiveState", "active");
-        let probe = MemoryProbe::default();
-
-        let frozen = Registry::new()
-            .register(register_with(Config::default(), sys.clone(), probe).unwrap())
-            .unwrap()
-            .freeze()
-            .unwrap();
-        let ((), f) = frozen.into_factories();
-        let actor_prov = Singleton::new(f.actor.create().unwrap());
-        let actor = actor_prov.acquire().unwrap();
-        assert_eq!(
-            actor
-                .system
-                .execute(SystemRequest::Show("ActiveState".into()))
-                .unwrap(),
-            SystemResponse::Property("active".into())
-        );
-        actor.system.execute(SystemRequest::Reload).unwrap();
-        assert_eq!(sys.reload_count(), 1);
-
-        let probe_prov = Transient::new(f.probe);
-        let health = probe_prov
-            .acquire()
-            .unwrap()
-            .execute(ProbeRequest {
-                host: "127.0.0.1".into(),
-                port: 18080,
-                path: "/health".into(),
-            })
-            .unwrap();
-        assert!(health.healthy);
-    }
-}
+#[path = "boot_test.rs"]
+mod tests;

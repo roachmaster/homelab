@@ -183,3 +183,12 @@ write is reconciled.
 
 The [external workflow sequence and operator contract](external-agent-workflow.md)
 describes the complete boundary and bootstrap configuration.
+
+## Waiting when automation stalls
+
+When automated delivery stops at an approval or escalation checkpoint, Muse keeps
+its scoped `advertise` heartbeat active, claims zero new work depending on the
+stopped workflow/branch state, and reports the stall **once** (never
+repeatedly or attempting skip/cancel/waive/takeover mutations). Direct takeover
+belongs exclusively to the Owner and records an immutable close lock under the
+[authorized takeover policy](automation-takeover.md).

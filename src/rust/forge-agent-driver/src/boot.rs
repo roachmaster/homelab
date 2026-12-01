@@ -7,6 +7,8 @@
 
 use crate::benchmark::{self, Case, Forge};
 use crate::command_policy::{self, ExecuteError};
+use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -331,6 +333,75 @@ where
     .map_err(BootError::Registration)
 }
 
+/// Facade-backed `CommandPolicyRequest` `IoClient`.
+#[derive(Clone, Debug)]
+pub struct FacadeCommandPolicyClient {
+    facade: FacadeProvider,
+}
+
+impl FacadeCommandPolicyClient {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self { facade }
+    }
+}
+
+impl IoClient for FacadeCommandPolicyClient {
+    type Request = CommandPolicyRequest;
+    type Response = CommandPolicyResponse;
+    type Error = BootError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let pipeline = command_policy::parse_command(&request.command, &request.files)
+            .map_err(|err| BootError::Configuration(err.to_string()))?;
+        let (exit_code, stdout, stderr) = command_policy::execute_with_facade(
+            &self.facade,
+            &pipeline,
+            &request.directory,
+            request.uid,
+            request.gid,
+        )
+        .map_err(|err| match err {
+            ExecuteError::Timeout => BootError::Construction("command timed out".into()),
+            ExecuteError::Io(io) => BootError::Construction(io.to_string()),
+        })?;
+        Ok(CommandPolicyResponse {
+            exit_code,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+/// Facade-bound factory bundle returned by [`register_with_facade`].
+#[derive(Clone, Debug)]
+pub struct FacadeFactories {
+    pub benchmark: BenchmarkFactory,
+}
+
+impl FacadeFactories {
+    pub fn bind_command_policy(&self, facade: FacadeProvider) -> FacadeCommandPolicyClient {
+        FacadeCommandPolicyClient::new(facade)
+    }
+}
+
+/// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
+/// at `Registry::freeze()`.
+pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
+    config.validate()?;
+    PreparedGroup::new(
+        GROUP_ID,
+        &[BENCHMARK_BINDING, COMMAND_POLICY_BINDING],
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        FacadeFactories {
+            benchmark: BenchmarkFactory {
+                token_path: config.token_path,
+                results_root: config.results_root,
+            },
+        },
+    )
+    .map_err(BootError::Registration)
+}
+
 #[cfg(any(test, feature = "test-doubles"))]
 pub mod memory {
     //! In-memory doubles for `forge-agent-driver::boot`.
@@ -494,156 +565,5 @@ pub mod memory {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::boot::memory::{MemoryBenchmarkClient, MemoryCommandPolicyClient, MemorySeed};
-    use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-    use forge_core::provider::{InstanceProvider, Singleton, Transient};
-    use serde_json::json;
-    use std::collections::BTreeMap;
-
-    // Conformance Test 1: register() performs zero I/O (bad paths pass register, fail at create)
-    #[test]
-    fn conformance_register_performs_zero_io() {
-        let bad = Config::new("relative/token", "/var/lib/runs");
-        assert!(matches!(register(bad), Err(BootError::Configuration(_))));
-
-        let cfg = Config::new("/nonexistent/forge-agent-driver.token", "/var/lib/runs");
-        let group = register(cfg).expect("register succeeds without touching disk");
-        let frozen = Registry::new().register(group).unwrap().freeze().unwrap();
-        let ((), f) = frozen.into_factories();
-        assert!(matches!(
-            f.benchmark.create(),
-            Err(BootError::Construction(_))
-        ));
-    }
-
-    // Conformance Test 2: duplicate group/binding rejection preserves Registry
-    #[test]
-    fn conformance_duplicate_rejection_preserves_registry() {
-        let reg = Registry::new()
-            .register(register(Config::default()).unwrap())
-            .unwrap();
-        let dup = reg
-            .register(register(Config::default()).unwrap())
-            .expect_err("duplicate group rejected");
-        assert_eq!(
-            dup.reason(),
-            &RegistrationError::DuplicateGroup(GROUP_ID.into())
-        );
-        assert_eq!(dup.original().group_count(), 1);
-
-        let reg = dup.into_parts().0;
-        let conflict = reg
-            .register(
-                PreparedGroup::new("forge.agent_driver.conflict", &[BENCHMARK_BINDING], &[], ())
-                    .unwrap(),
-            )
-            .expect_err("conflicting binding rejected");
-        assert_eq!(
-            conflict.reason(),
-            &RegistrationError::BindingConflict {
-                binding: BENCHMARK_BINDING.into(),
-                owner: GROUP_ID.into(),
-            }
-        );
-        let frozen = conflict
-            .into_parts()
-            .0
-            .freeze()
-            .expect("registry preserved");
-        assert_eq!(frozen.group_count(), 1);
-    }
-
-    // Conformance Test 3: downstream consumer requiring agent-driver bindings fails when missing/misordered
-    #[test]
-    fn conformance_missing_or_misordered_requires_fails_at_freeze() {
-        let consumer = || {
-            PreparedGroup::new(
-                "forge.agent_driver.test_consumer",
-                &["forge.agent_driver.test_consumer.out"],
-                &[BENCHMARK_BINDING, COMMAND_POLICY_BINDING],
-                (),
-            )
-            .unwrap()
-        };
-        let missing = Registry::new()
-            .register(consumer())
-            .unwrap()
-            .freeze()
-            .expect_err("missing agent-driver bindings fails freeze");
-        assert!(matches!(
-            missing.reason(),
-            ValidationError::MissingRequirement { .. }
-        ));
-
-        let misordered = Registry::new()
-            .register(consumer())
-            .unwrap()
-            .register(register(Config::default()).unwrap())
-            .unwrap()
-            .freeze()
-            .expect_err("misordered agent-driver group fails freeze");
-        assert!(matches!(
-            misordered.reason(),
-            ValidationError::DependencyOrder { provider, .. } if provider == GROUP_ID
-        ));
-    }
-
-    // Conformance Test 4: register -> freeze -> create -> acquire -> execute over memory doubles
-    #[test]
-    fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
-        let bench = MemoryBenchmarkClient::new();
-        bench.seed_cases(
-            "/fixtures/cases.yaml",
-            vec![Case {
-                id: "c-1".into(),
-                task: "count lines".into(),
-                files: BTreeMap::from([("data.txt".into(), "a\nb\n".into())]),
-                reference: "wc -l data.txt".into(),
-                stdout: "2 data.txt\n".into(),
-            }],
-        );
-        bench.set_chat_reply(json!({"command": "wc -l data.txt"}));
-        let policy = MemoryCommandPolicyClient::returning("2 data.txt\n");
-
-        let frozen = Registry::new()
-            .register(register_with(Config::default(), bench, policy).unwrap())
-            .unwrap()
-            .freeze()
-            .unwrap();
-        let ((), f) = frozen.into_factories();
-
-        let bench_prov = Singleton::new(f.benchmark.create().unwrap());
-        let loaded = bench_prov
-            .acquire()
-            .unwrap()
-            .execute(BenchmarkRequest::LoadCases {
-                path: PathBuf::from("/fixtures/cases.yaml"),
-            })
-            .unwrap();
-        assert!(matches!(loaded, BenchmarkResponse::Cases(c) if c.len() == 1));
-
-        let pol_prov = Transient::new(f.command_policy);
-        let out = pol_prov
-            .acquire()
-            .unwrap()
-            .execute(CommandPolicyRequest {
-                command: "wc -l data.txt".into(),
-                files: vec!["data.txt".into()],
-                directory: PathBuf::from("/tmp/fixture"),
-                uid: 65534,
-                gid: 65534,
-            })
-            .unwrap();
-        assert_eq!(out.exit_code, 0);
-        assert_eq!(out.stdout, "2 data.txt\n");
-
-        let mem_frozen = Registry::new()
-            .register(memory::register(MemorySeed::default()).unwrap())
-            .unwrap()
-            .freeze()
-            .unwrap();
-        assert_eq!(mem_frozen.group_count(), 1);
-    }
-}
+#[path = "boot_test.rs"]
+mod tests;
