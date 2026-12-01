@@ -5,11 +5,11 @@
 //! (`<profile>:<scope>`) for unmodified `forge-native-ci-check` interop.
 
 use forge_jenkins::native_policy::{
-    native_coverage, native_gate_contract, native_phases_for_scope, native_policy_sha256,
-    NATIVE_PROFILE,
+    native_coverage, native_gate_contract, native_manifest_sha256, native_phases_for_scope,
+    native_policy_sha256, NATIVE_PROFILE,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::fmt;
@@ -105,17 +105,8 @@ pub fn build_manifest_contract(
     let policy_sha256 = native_policy_sha256();
     let requires_real_db = coverage["database"].as_str() == Some("required_zero_skips");
     let requires_browser = coverage["browser"].as_str() == Some("required");
-
-    let manifest_doc = json!({
-        "version": 1,
-        "verification_profile": NATIVE_PROFILE,
-        "branch_scope": branch_scope,
-        "gate_profile_ref": gate_profile_ref,
-        "policy_sha256": policy_sha256,
-        "coverage": coverage,
-        "phases": phases,
-    });
-    let gate_manifest_sha256 = sha256_hex(&canonical_json_bytes(&manifest_doc));
+    let gate_manifest_sha256 = native_manifest_sha256(branch_scope)
+        .map_err(|_| ManifestError::InvalidScope(branch_scope.into()))?;
 
     Ok(ManifestContract {
         verification_profile: NATIVE_PROFILE.to_string(),

@@ -58,7 +58,7 @@ fn boot_engine(
     results_dir: PathBuf,
 ) -> Result<Arc<SupervisorEngine>, String> {
     let mut cfg = ServiceConfig::default_for_state_dir(&state_dir, "bdd-loopback-token-012345");
-    cfg.results_root = Some(results_dir);
+    cfg.results_root = results_dir;
     let facade_cfg = FacadeConfig::empty()
         .with_fs(CoreMode::Memory(mem_fs))
         .with_process_session(CoreMode::spy_memory(mem_proc, spy_rec));
@@ -102,7 +102,10 @@ fn bdd_forge_ci_service_scenarios() {
                 w.mem_fs = MemoryFsClient::new();
                 w.mem_fs.seed_file(
                     format!("/var/lib/forge-results-bdd-1/{ACTION_1}.json"),
-                    br#"{"status":"passed","cleanup_confirmed":true}"#,
+                    format!(
+                        r#"{{"action_id":"{ACTION_1}","status":"passed","cleanup_confirmed":true}}"#
+                    )
+                    .as_bytes(),
                 );
                 w.mem_proc = MemoryProcessSession::new();
                 w.mem_proc.push_session(
@@ -217,7 +220,7 @@ fn bdd_forge_ci_service_scenarios() {
                 w.mem_fs = MemoryFsClient::new();
                 w.mem_fs.seed_file(
                     format!("/var/lib/forge-results-bdd-2/{ACTION_1}.json"),
-                    br#"{"status":"passed"}"#,
+                    format!(r#"{{"action_id":"{ACTION_1}","status":"passed"}}"#).as_bytes(),
                 );
                 w.mem_proc = MemoryProcessSession::new();
                 w.mem_proc.push_session(
@@ -382,7 +385,10 @@ fn bdd_forge_ci_service_scenarios() {
                 w.mem_fs = MemoryFsClient::new();
                 w.mem_fs.seed_file(
                     format!("/var/lib/forge-results-bdd-4/{ACTION_1}.json"),
-                    br#"{"status":"passed","cleanup_confirmed":true}"#,
+                    format!(
+                        r#"{{"action_id":"{ACTION_1}","status":"passed","cleanup_confirmed":true}}"#
+                    )
+                    .as_bytes(),
                 );
                 w.mem_proc = MemoryProcessSession::new();
                 w.mem_proc.push_session(

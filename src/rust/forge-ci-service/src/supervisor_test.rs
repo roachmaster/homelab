@@ -45,7 +45,7 @@ fn executes_fifo_verifies_fail_closed_receipts_and_records_spy_spawns() {
     );
     mem_fs.seed_file(
         "/var/lib/forge-results/00000000-0000-4000-8000-000000000001.json",
-        br#"{"status":"passed","cleanup_confirmed":true}"#,
+        br#"{"action_id":"00000000-0000-4000-8000-000000000001","status":"passed","cleanup_confirmed":true}"#,
     );
 
     // Run #2: exits 0, BUT verifier receipt has cleanup_confirmed = false -> fail closed!
@@ -62,7 +62,29 @@ fn executes_fifo_verifies_fail_closed_receipts_and_records_spy_spawns() {
     );
     mem_fs.seed_file(
         "/var/lib/forge-results/00000000-0000-4000-8000-000000000002.json",
-        br#"{"status":"passed","cleanup_confirmed":false}"#,
+        br#"{"action_id":"00000000-0000-4000-8000-000000000002","status":"passed","cleanup_confirmed":false}"#,
+    );
+
+    // Run #3: exits 0, BUT receipt is missing -> fail closed (`receipt_missing`)!
+    mem_proc.push_session(
+        vec![
+            (StreamKind::Stdout, StreamEvent::Eof),
+            (StreamKind::Stderr, StreamEvent::Eof),
+        ],
+        ExitStatus::Exited(0),
+    );
+
+    // Run #4: exits 0, BUT receipt action_id does not match -> fail closed (`receipt_action_mismatch`)!
+    mem_proc.push_session(
+        vec![
+            (StreamKind::Stdout, StreamEvent::Eof),
+            (StreamKind::Stderr, StreamEvent::Eof),
+        ],
+        ExitStatus::Exited(0),
+    );
+    mem_fs.seed_file(
+        "/var/lib/forge-results/00000000-0000-4000-8000-000000000004.json",
+        br#"{"action_id":"00000000-0000-4000-8000-000000000999","status":"passed","cleanup_confirmed":true}"#,
     );
 
     let facade_cfg = FacadeConfig::empty()
@@ -80,7 +102,7 @@ fn executes_fifo_verifies_fail_closed_receipts_and_records_spy_spawns() {
         "/var/lib/forge-ci-service",
         "token-secret-0123456789",
     );
-    cfg.results_root = Some(PathBuf::from("/var/lib/forge-results"));
+    cfg.results_root = PathBuf::from("/var/lib/forge-results");
 
     let engine = SupervisorEngine::start(cfg, facade).unwrap();
     let (r1, _) = engine
@@ -99,9 +121,27 @@ fn executes_fifo_verifies_fail_closed_receipts_and_records_spy_spawns() {
             None,
         )
         .unwrap();
+    let (r3, _) = engine
+        .submit(
+            "00000000-0000-4000-8000-000000000003".into(),
+            "main".into(),
+            NATIVE_PROFILE.into(),
+            None,
+        )
+        .unwrap();
+    let (r4, _) = engine
+        .submit(
+            "00000000-0000-4000-8000-000000000004".into(),
+            "main".into(),
+            NATIVE_PROFILE.into(),
+            None,
+        )
+        .unwrap();
 
     let done1 = wait_until_terminal(&engine, r1.run_number);
     let done2 = wait_until_terminal(&engine, r2.run_number);
+    let done3 = wait_until_terminal(&engine, r3.run_number);
+    let done4 = wait_until_terminal(&engine, r4.run_number);
 
     assert_eq!(done1.status, RunStatus::Passed);
     assert_eq!(done1.verdict, Verdict::Passed);
@@ -116,8 +156,21 @@ fn executes_fifo_verifies_fail_closed_receipts_and_records_spy_spawns() {
         Some("receipt_cleanup_unconfirmed")
     );
 
+    assert_eq!(done3.status, RunStatus::Failed);
+    assert_eq!(done3.verdict, Verdict::Failed);
+    assert!(!done3.cleanup_confirmed);
+    assert_eq!(done3.failure_reason.as_deref(), Some("receipt_missing"));
+
+    assert_eq!(done4.status, RunStatus::Failed);
+    assert_eq!(done4.verdict, Verdict::Failed);
+    assert!(!done4.cleanup_confirmed);
+    assert_eq!(
+        done4.failure_reason.as_deref(),
+        Some("receipt_action_mismatch")
+    );
+
     let entries = spy_rec.entries();
-    assert_eq!(entries.len(), 2);
+    assert_eq!(entries.len(), 4);
     assert_eq!(
         entries[0].request.argv,
         vec![
@@ -125,6 +178,17 @@ fn executes_fifo_verifies_fail_closed_receipts_and_records_spy_spawns() {
             "00000000-0000-4000-8000-000000000001"
         ]
     );
+    match &entries[0].request.env {
+        forge_clients::process::EnvPolicy::Cleared { set, .. } => {
+            assert_eq!(set.get("BUILD_NUMBER").map(String::as_str), Some("1"));
+            assert_eq!(set.get("FORGE_RUN_NUMBER").map(String::as_str), Some("1"));
+            assert_eq!(
+                set.get("JOB_NAME").map(String::as_str),
+                Some("forge-native-candidate")
+            );
+        }
+        other => panic!("unexpected env policy: {other:?}"),
+    }
     assert_eq!(
         entries[1].request.argv,
         vec![

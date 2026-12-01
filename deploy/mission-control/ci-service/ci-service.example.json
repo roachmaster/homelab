@@ -1,12 +1,16 @@
 {
-  "listen_addr": "127.0.0.1:8788",
-  "bearer_token": "REPLACE_WITH_32_PLUS_CHAR_SECRET_FROM_HOST_ENV",
+  "bind_addr": "127.0.0.1:8792",
   "state_dir": "/var/lib/forge-ci-service",
   "results_root": "/var/lib/forge-provisioning/delivery-ci-results",
-  "verifier_program": "/usr/local/libexec/forge-native-ci-check",
-  "verifier_args": [],
-  "execution_timeout_secs": 3600,
-  "grace_period_secs": 15,
-  "max_output_bytes": 1048576,
-  "max_history_entries": 200
+  "check_command": [
+    "/usr/bin/sudo",
+    "-n",
+    "--",
+    "/usr/local/libexec/forge-native-ci-check"
+  ],
+  "token_file": "/etc/homelab-forge/ci-service/token",
+  "timeout_seconds": 3600,
+  "max_output_bytes": 8388608,
+  "max_history_entries": 200,
+  "shutdown_grace_seconds": 15
 }

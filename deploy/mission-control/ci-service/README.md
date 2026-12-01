@@ -1,7 +1,7 @@
-# Mission Control `forge-ci-service` Shadow & Cutover Template
+# Mission Control `forge-ci-service` Deployment & Cutover Template
 
 > **Template only — NOT enabled or started automatically.**  
-> Muse handles host cutover and service activation on Mission Control (`mc`) after Leonardo's explicit go.
+> Muse handles host installation, migration rehearsal, and cutover on Mission Control (`mc`) after Leonardo's explicit go.
 
 ## Observed Mission Control Baseline (2026-12-01 Read-Only Audit)
 
@@ -9,15 +9,16 @@
 - `forge-external-delivery.service`: `inactive (dead)` since `2026-11-27 20:08:42 UTC` (legacy Python runner).
 - `forge-publication-worker.service` (`PID 2263699`): `active (running)` using `/opt/homelab-forge/releases/event-rust-400615c20f6a/bin/forge-publication-worker`, config `/etc/homelab-forge/coding-worker/rust-v4-400615c20f6a-publication-ready.json`, pointing to `post_merge_jenkins_delivery_config: /etc/homelab-forge/coding-worker/rust-v4-19a64e198d44-delivery.json` (`verification_profile: "forge-sdlc-jenkins-v4"`, `verifier: /opt/forge-ci/native-verifier-ca0885d51221a08d/forge-native-ci-check`, `results_root: /var/lib/forge-provisioning/delivery-ci-results`).
 
-### Live-Host Mismatches Found During Inspection
+### Host Prerequisites for Bring-Up
 
-1. `/home/lrocha/.config/forge/external-delivery.json` (Nov 21) is stale v1 pointing at Python `verify-candidate.py` and `/mnt/data/forge-homelab/ci-results`.
-2. `/usr/local/libexec/forge-native-ci-check` (Nov 28, `b14f873a`) `--describe-policy` still emits Python `unittest` for `phase[1]` (`script-tests`).
-3. `/etc/sudoers.d/` has only `forge-portal-release` and `lrocha` — no service-account sudoers drop-in yet if `forge-native-ci-check` is invoked via `sudo -n` under a dedicated user.
+1. **Loopback port (`127.0.0.1:8792`)**: dedicated port for `forge-ci-service` (portal web server stays on `127.0.0.1:8788`, MCP on `8791`).
+2. **Service user & sudoers**: runs as `User=jenkins` / `Group=jenkins` and invokes `/usr/bin/sudo -n -- /usr/local/libexec/forge-native-ci-check <action_id>` using `/etc/sudoers.d/forge-native-ci-check` (`Defaults!/usr/local/libexec/forge-native-ci-check env_keep += "BUILD_NUMBER JOB_NAME"` and `jenkins ALL=(root) NOPASSWD: /usr/local/libexec/forge-native-ci-check *`). The supervisor exports `BUILD_NUMBER` (`run_number`) and `JOB_NAME=forge-native-candidate` alongside `FORGE_ACTION_ID` and `FORGE_GATE_MANIFEST_SHA256`.
+3. **Bearer token**: store a host-generated `>=32`-char secret in `/etc/homelab-forge/ci-service/token` (`0600 jenkins:jenkins`, referenced by `token_file` in `ci-service.example.json`).
+4. **Privileged verifier rebuild**: host `/usr/local/libexec/forge-native-ci-check` (Nov 28 `b14f873a`) still emits legacy Python `unittest` for `phase[1]` (`script-tests`); rebuild and install `forge-native-ci-check` from current `main` (which aligns `script-tests` to Rust `forge-repo-tools` and pairs with SQL migration 59).
 
-## Shadow Operation & Rollback
+## Operation & Rollback
 
-1. Run `forge-ci-service` on loopback port `127.0.0.1:8788` (default non-Jenkins port) alongside any existing Jenkins installation without changing `forge-publication-worker` traffic first.
-2. Submit candidate action dispatches to `POST http://127.0.0.1:8788/forge/v1/dispatch` with `Forge-Route: ci.verifier.submit`, `gate_manifest_sha256` (real 64-hex SHA-256 over the closed v4 contract), and compare verdicts with `ci.verifier.shadow_compare`.
-3. Inspect read-only build history at `GET http://127.0.0.1:8788/v1/history` (`Accept: application/json` or `text/html`).
-4. **Rollback**: stop `forge-ci-service.service` and unmask/start `jenkins.service` — `forge-ci-verifier` and delivery configs remain unmodified.
+1. Install [ci-service.example.json](ci-service.example.json) at `/etc/homelab-forge/ci-service/config.json` and [forge-ci-service.service](forge-ci-service.service) in `/etc/systemd/system/`.
+2. Dispatches authenticate with `Authorization: Bearer <token>` on `POST http://127.0.0.1:8792/forge/v1/dispatch` (`Forge-Destination: ci.verifier.submit`), supplying `gate_manifest_sha256` (real 64-hex SHA-256 over the closed v4 contract).
+3. Inspect read-only build history at `GET http://127.0.0.1:8792/v1/history` (`Accept: application/json` or `text/html`).
+4. **Rollback**: stop `forge-ci-service.service` and unmask/start `jenkins.service` — `forge-ci-verifier` stays untouched.

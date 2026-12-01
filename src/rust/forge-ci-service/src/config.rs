@@ -1,9 +1,12 @@
 //! Pure startup configuration and validation for `forge-ci-service`.
 
+use forge_clients::fs::FsOps;
+use forge_jenkins::strict_json::strict_parse;
+use serde::Deserialize;
 use std::error::Error;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Pure configuration validation error for [`ServiceConfig`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,8 +39,8 @@ pub struct ServiceConfig {
     pub bearer_token: String,
     /// Persistent directory holding `ledger.json` and `runs/run-<N>.log`.
     pub state_dir: PathBuf,
-    /// Optional verifier results directory where `<action_id>.json` receipts are checked.
-    pub results_root: Option<PathBuf>,
+    /// Mandatory verifier results directory where `<action_id>.json` receipts are checked.
+    pub results_root: PathBuf,
     /// Verifier argv prefix; `<action_id>` is appended as the final argument.
     pub check_command: Vec<String>,
     /// Maximum wall-clock seconds per verification run.
@@ -50,17 +53,93 @@ pub struct ServiceConfig {
     pub shutdown_grace_seconds: u64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawConfigFile {
+    bind_addr: SocketAddr,
+    state_dir: PathBuf,
+    results_root: PathBuf,
+    check_command: Vec<String>,
+    #[serde(default)]
+    token_file: Option<PathBuf>,
+    #[serde(default = "default_timeout")]
+    timeout_seconds: u64,
+    #[serde(default = "default_max_output")]
+    max_output_bytes: usize,
+    #[serde(default = "default_max_history")]
+    max_history_entries: usize,
+    #[serde(default = "default_grace")]
+    shutdown_grace_seconds: u64,
+}
+
+fn default_timeout() -> u64 {
+    3600
+}
+
+fn default_max_output() -> usize {
+    8 * 1024 * 1024
+}
+
+fn default_max_history() -> usize {
+    200
+}
+
+fn default_grace() -> u64 {
+    15
+}
+
+/// Parse and validate a `forge-ci-service` JSON configuration file through the
+/// same schema used by the daemon binary.
+pub fn load_config_file(fs: &dyn FsOps, path: &Path) -> Result<ServiceConfig, ConfigError> {
+    let raw = fs
+        .read_bytes(path.to_path_buf())
+        .map_err(|e| ConfigError::new(format!("read config: {e}")))?;
+    let val =
+        strict_parse(&raw).map_err(|e| ConfigError::new(format!("strict config JSON: {e}")))?;
+    let file_cfg: RawConfigFile = serde_json::from_value(val)
+        .map_err(|e| ConfigError::new(format!("invalid config fields: {e}")))?;
+    let bearer_token = if let Some(tok_path) = file_cfg.token_file {
+        let bytes = fs
+            .read_bytes(tok_path)
+            .map_err(|e| ConfigError::new(format!("read token_file: {e}")))?;
+        String::from_utf8(bytes)
+            .map_err(|_| ConfigError::new("token_file must be valid UTF-8"))?
+            .trim()
+            .to_string()
+    } else {
+        std::env::var("FORGE_CI_SERVICE_TOKEN")
+            .map_err(|_| ConfigError::new("token_file or FORGE_CI_SERVICE_TOKEN is required"))?
+            .trim()
+            .to_string()
+    };
+    let cfg = ServiceConfig {
+        bind_addr: file_cfg.bind_addr,
+        bearer_token,
+        state_dir: file_cfg.state_dir,
+        results_root: file_cfg.results_root,
+        check_command: file_cfg.check_command,
+        timeout_seconds: file_cfg.timeout_seconds,
+        max_output_bytes: file_cfg.max_output_bytes,
+        max_history_entries: file_cfg.max_history_entries,
+        shutdown_grace_seconds: file_cfg.shutdown_grace_seconds,
+    };
+    cfg.validate()?;
+    Ok(cfg)
+}
+
 impl ServiceConfig {
     /// Construct a default production-shaped loopback configuration rooted at `state_dir`.
     pub fn default_for_state_dir(
         state_dir: impl Into<PathBuf>,
         bearer_token: impl Into<String>,
     ) -> Self {
+        let state_dir = state_dir.into();
+        let results_root = state_dir.join("results");
         Self {
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8792),
             bearer_token: bearer_token.into(),
-            state_dir: state_dir.into(),
-            results_root: None,
+            state_dir,
+            results_root,
             check_command: vec!["/usr/local/libexec/forge-native-ci-check".to_string()],
             timeout_seconds: 3600,
             max_output_bytes: 8 * 1024 * 1024,
@@ -88,11 +167,16 @@ impl ServiceConfig {
             ));
         }
         validate_abs_clean_path(&self.state_dir, "state_dir")?;
-        if let Some(results_root) = &self.results_root {
-            validate_abs_clean_path(results_root, "results_root")?;
-        }
+        validate_abs_clean_path(&self.results_root, "results_root")?;
         if self.check_command.is_empty() || self.check_command[0].trim().is_empty() {
             return Err(ConfigError::new("check_command must be non-empty"));
+        }
+        for (idx, part) in self.check_command.iter().enumerate() {
+            if part.trim().is_empty() {
+                return Err(ConfigError::new(format!(
+                    "check_command[{idx}] must be non-empty"
+                )));
+            }
         }
         validate_abs_clean_path(&PathBuf::from(&self.check_command[0]), "check_command[0]")?;
         if !(1..=14_400).contains(&self.timeout_seconds) {

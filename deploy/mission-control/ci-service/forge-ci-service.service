@@ -1,17 +1,19 @@
 [Unit]
-Description=Forge loopback native CI verifier microservice (shadow / replacement for Jenkins)
+Description=Forge loopback native CI verifier microservice (Jenkins replacement)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=lrocha
-Group=lrocha
+User=jenkins
+Group=jenkins
 ExecStart=/opt/homelab-forge/event-current/bin/forge-ci-service --config /etc/homelab-forge/ci-service/config.json
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=45
 KillMode=control-group
-NoNewPrivileges=yes
+# sudo -n -- /usr/local/libexec/forge-native-ci-check requires setuid privilege
+# transition under /etc/sudoers.d/forge-native-ci-check, so NoNewPrivileges
+# must remain unset for this unit while the inner verifier enforces uid bounds.
 UMask=0077
 ProtectSystem=strict
 ProtectHome=read-only
@@ -19,7 +21,7 @@ ProtectControlGroups=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 RestrictAddressFamilies=AF_INET AF_UNIX
-ReadWritePaths=/var/lib/forge-ci-service /var/lib/forge-provisioning/delivery-ci-results
+ReadWritePaths=/var/lib/forge-ci-service
 
 [Install]
 WantedBy=multi-user.target

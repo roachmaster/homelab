@@ -242,6 +242,24 @@ pub fn native_policy_sha256() -> String {
     let raw = serde_json::to_vec(&native_policy_descriptor()).expect("closed JSON policy");
     format!("{:x}", Sha256::digest(raw))
 }
+/// Compute the real canonical SHA-256 gate manifest digest for `branch_scope`.
+pub fn native_manifest_sha256(branch_scope: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let gate_profile_ref = native_gate_contract(branch_scope)?;
+    let phases = native_phases_for_scope(branch_scope)?;
+    let coverage = native_coverage(branch_scope)?;
+    let doc = sorted_json(json!({
+        "version": 1,
+        "verification_profile": NATIVE_PROFILE,
+        "branch_scope": branch_scope,
+        "gate_profile_ref": gate_profile_ref,
+        "policy_sha256": native_policy_sha256(),
+        "coverage": coverage,
+        "phases": phases,
+    }));
+    let raw = serde_json::to_vec(&doc).expect("closed JSON manifest");
+    Ok(format!("{:x}", Sha256::digest(raw)))
+}
 pub fn native_protects(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     NATIVE_PROTECTED_PATHS.contains(&path)

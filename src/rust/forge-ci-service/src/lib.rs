@@ -20,7 +20,7 @@ pub use bridge::{
     TokenAdmission, VerifiedCallerContext, VerifierBridge, CONTRACT_VERSION, ROUTE_CANCEL,
     ROUTE_HISTORY, ROUTE_RESULT, ROUTE_SHADOW_COMPARE, ROUTE_STATUS, ROUTE_SUBMIT,
 };
-pub use config::{ConfigError, ServiceConfig};
+pub use config::{load_config_file, ConfigError, ServiceConfig};
 pub use http::{bind_loopback, serve, token_fingerprint};
 pub use ledger::{
     compare_with_jenkins, DurableLedger, EnqueueRequest, JenkinsShadowVerdict, LedgerError,

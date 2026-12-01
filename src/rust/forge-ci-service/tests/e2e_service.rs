@@ -49,7 +49,7 @@ fn write_script(path: &Path, body: &str) {
 
 fn start_real_service(
     state_dir: &Path,
-    results_root: Option<&Path>,
+    results_root: &Path,
     script: &Path,
     token: &str,
 ) -> forge_ci_service::RunningCiService {
@@ -59,7 +59,7 @@ fn start_real_service(
 
     let mut cfg = ServiceConfig::default_for_state_dir(state_dir, token);
     cfg.bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-    cfg.results_root = results_root.map(Path::to_path_buf);
+    cfg.results_root = results_root.to_path_buf();
     cfg.check_command = vec![script.to_string_lossy().into_owned()];
     cfg.timeout_seconds = 10;
     cfg.shutdown_grace_seconds = 1;
@@ -222,9 +222,15 @@ exit 0
     );
 
     let token = "e2e-loopback-token-0123456789";
-    let mut svc = start_real_service(&state_dir, Some(&results_root), &script, token);
+    let mut svc = start_real_service(&state_dir, &results_root, &script, token);
     let addr = svc.bound_addr();
     assert!(addr.ip().is_loopback());
+
+    fs::write(
+        results_root.join("00000000-0000-4000-8000-000000000001.json"),
+        br#"{"action_id":"00000000-0000-4000-8000-000000000001","status":"passed","cleanup_confirmed":true}"#,
+    )
+    .unwrap();
 
     // 1. Literal string in place of gate_manifest_sha256 is rejected with 400!
     let (st_lit, err_lit) = dispatch(
@@ -317,7 +323,7 @@ exit 0
     // 4b. Fail-closed receipt check over HTTP: exit 0 with cleanup_confirmed=false => failed.
     fs::write(
         results_root.join("00000000-0000-4000-8000-000000000003.json"),
-        br#"{"status":"passed","cleanup_confirmed":false}"#,
+        br#"{"action_id":"00000000-0000-4000-8000-000000000003","status":"passed","cleanup_confirmed":false}"#,
     )
     .unwrap();
     let (st_unconf, _) = dispatch(
@@ -373,9 +379,23 @@ exit 0
 fn restart_mid_queue_preserves_pending_fifo_and_never_reuses_run_numbers() {
     let tmp = TempDir::new("forge-ci-svc-restart");
     let state_dir = tmp.path().join("state");
+    let results_root = tmp.path().join("results");
     fs::create_dir_all(&state_dir).unwrap();
+    fs::create_dir_all(&results_root).unwrap();
     let marker = tmp.path().join("run1-started");
     let order_log = tmp.path().join("order.log");
+
+    for aid in [
+        "00000000-0000-4000-8000-000000000102",
+        "00000000-0000-4000-8000-000000000103",
+        "00000000-0000-4000-8000-000000000104",
+    ] {
+        fs::write(
+            results_root.join(format!("{aid}.json")),
+            format!(r#"{{"action_id":"{aid}","status":"passed","cleanup_confirmed":true}}"#),
+        )
+        .unwrap();
+    }
 
     // Helper script sleeps on action #1 so #2 and #3 sit durably in the FIFO queue while #1 runs.
     let script = tmp.path().join("restart-check.sh");
@@ -389,7 +409,7 @@ fn restart_mid_queue_preserves_pending_fifo_and_never_reuses_run_numbers() {
     );
 
     let token = "restart-proof-token-0123456789";
-    let mut svc1 = start_real_service(&state_dir, None, &script, token);
+    let mut svc1 = start_real_service(&state_dir, &results_root, &script, token);
     let addr1 = svc1.bound_addr();
 
     for (idx, aid) in [
@@ -427,7 +447,7 @@ fn restart_mid_queue_preserves_pending_fifo_and_never_reuses_run_numbers() {
     drop(svc1);
 
     // Restart a fresh microservice instance pointing at the same durable state_dir.
-    let mut svc2 = start_real_service(&state_dir, None, &script, token);
+    let mut svc2 = start_real_service(&state_dir, &results_root, &script, token);
     let addr2 = svc2.bound_addr();
 
     let d1 = poll_terminal_via_api(addr2, token, 1);

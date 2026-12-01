@@ -318,10 +318,14 @@ impl SupervisorEngine {
         let mut argv = self.config.check_command.clone();
         argv.push(record.action_id.clone());
 
+        let run_num = record.run_number.to_string();
         let env = BTreeMap::from([
             ("PATH".to_string(), "/usr/bin:/bin".to_string()),
             ("LANG".to_string(), "C.UTF-8".to_string()),
             ("FORGE_ACTION_ID".to_string(), record.action_id.clone()),
+            ("BUILD_NUMBER".to_string(), run_num.clone()),
+            ("FORGE_RUN_NUMBER".to_string(), run_num),
+            ("JOB_NAME".to_string(), "forge-native-candidate".to_string()),
             (
                 "FORGE_WORKFLOW_PROFILE".to_string(),
                 record.verification_profile.clone(),
@@ -490,7 +494,7 @@ impl SupervisorEngine {
         };
 
         if status == RunStatus::Passed {
-            if let Some(reason) = verify_result_receipt(fs, &self.config, &record.action_id) {
+            if let Some(reason) = verify_result_receipt(fs, &self.config, record) {
                 status = RunStatus::Failed;
                 verdict = Verdict::Failed;
                 cleanup_confirmed = false;
@@ -612,13 +616,14 @@ fn wait_for_exit_or_reap(handle: &mut dyn ProcessHandle, grace: Duration) -> (Op
 fn verify_result_receipt(
     fs: &dyn FsOps,
     config: &ServiceConfig,
-    action_id: &str,
+    record: &RunRecord,
 ) -> Option<String> {
-    let results_root = config.results_root.as_ref()?;
-    let receipt_path = results_root.join(format!("{action_id}.json"));
+    let receipt_path = config
+        .results_root
+        .join(format!("{}.json", record.action_id));
     match fs.exists(receipt_path.clone()) {
         Ok(true) => {}
-        Ok(false) => return None,
+        Ok(false) => return Some("receipt_missing".to_string()),
         Err(err) => return Some(format!("receipt_stat_failed: {err}")),
     }
     let raw = match fs.read_bytes(receipt_path) {
@@ -629,6 +634,27 @@ fn verify_result_receipt(
         Ok(value) => value,
         Err(err) => return Some(format!("receipt_invalid_json: {err}")),
     };
+    if parsed.get("action_id").and_then(serde_json::Value::as_str)
+        != Some(record.action_id.as_str())
+    {
+        return Some("receipt_action_mismatch".to_string());
+    }
+    if let Some(scope) = parsed
+        .get("branch_scope")
+        .and_then(serde_json::Value::as_str)
+    {
+        if scope != record.branch_scope {
+            return Some("receipt_scope_mismatch".to_string());
+        }
+    }
+    if let Some(profile) = parsed
+        .get("verification_profile")
+        .and_then(serde_json::Value::as_str)
+    {
+        if profile != record.verification_profile {
+            return Some("receipt_profile_mismatch".to_string());
+        }
+    }
     if parsed
         .get("cleanup_confirmed")
         .and_then(serde_json::Value::as_bool)
