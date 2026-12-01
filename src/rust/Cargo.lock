@@ -933,6 +933,7 @@ dependencies = [
 name = "forge-scene"
 version = "0.1.0"
 dependencies = [
+ "forge-ci-service",
  "forge-clients",
  "forge-core",
  "forge-foundation",
