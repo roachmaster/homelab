@@ -29,15 +29,6 @@ site_tables:
       - path: forge-ide-web-host/examples/loopback_fixture.rs
         max_count: 1
         reason: "permanent outlier: background example fixture"
-      - path: forge-work-worker/src/runner/execute.rs
-        max_count: 1
-        reason: "Gen 3 streaming: coding-agent CLI launcher with process_group(0)"
-      - path: forge-work-worker/src/usage_composition.rs
-        max_count: 1
-        reason: "Gen 3 streaming: MetadataProcessFactory streaming launcher with uid/gid"
-      - path: forge-work-publication/src/publication_checks.rs
-        max_count: 1
-        reason: "Gen 3 streaming: verification log runner with process_group(0)"
       - path: forge-ci-verifier/src/process.rs
         max_count: 1
         reason: "Gen 3 streaming: credential-free segregated candidate supervisor with bounded dual pipes"

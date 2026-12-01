@@ -8,12 +8,15 @@
 //! session boundary), reader threads pump both streams into one
 //! channel, and nix killpg signals the owned group.
 
-use std::io::Write;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent as ClientStreamEvent,
+    StreamKind as ClientStreamKind, StreamSpawnRequest, SystemProcessSession, UnixCredentials,
+};
 
 use forge_usage::collector::{
     read_hmac_key, system_monotonic, UsageCollector, UsageCollectorFactory, UsagePollStore,
@@ -37,45 +40,47 @@ use crate::provider_auth::{stage_muse_auth, StageFailure};
 use crate::runner::MUSE_BINARY_SHA256;
 
 struct StdProcess {
-    pid: u32,
-    child: Child,
-    stdin: Option<std::process::ChildStdin>,
-    events: Receiver<(StreamKind, StreamEvent)>,
+    handle: Box<dyn ProcessHandle>,
 }
 
 impl MetadataProcess for StdProcess {
     fn pid(&self) -> u32 {
-        self.pid
+        self.handle.pid()
     }
 
     fn write_stdin(&mut self, bytes: &[u8]) -> ProviderResult<()> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(ProviderFailure::unavailable)?;
-        stdin
-            .write_all(bytes)
-            .and_then(|_| stdin.flush())
+        self.handle
+            .write_stdin(bytes)
             .map_err(|_| ProviderFailure::unavailable())
     }
 
     fn close_stdin(&mut self) {
-        self.stdin = None;
+        self.handle.close_stdin();
     }
 
     fn next_event(&mut self, timeout: Duration) -> Option<(StreamKind, StreamEvent)> {
-        self.events.recv_timeout(timeout).ok()
+        self.handle.recv_timeout(timeout).map(|(kind, event)| {
+            let kind = match kind {
+                ClientStreamKind::Stdout => StreamKind::Stdout,
+                ClientStreamKind::Stderr => StreamKind::Stderr,
+            };
+            let event = match event {
+                ClientStreamEvent::Chunk(bytes) => StreamEvent::Chunk(bytes),
+                ClientStreamEvent::Eof => StreamEvent::Eof,
+            };
+            (kind, event)
+        })
     }
 
     fn wait(&mut self, timeout: Duration) -> ProviderResult<i32> {
-        use std::os::unix::process::ExitStatusExt;
         let deadline = Instant::now() + timeout;
         loop {
-            match self.child.try_wait() {
+            match self.handle.try_wait() {
                 Ok(Some(status)) => {
-                    return Ok(status
-                        .code()
-                        .unwrap_or_else(|| status.signal().map(|s| -s).unwrap_or(-1)));
+                    return Ok(match status {
+                        ExitStatus::Exited(code) => code,
+                        ExitStatus::Signaled(sig) => -sig,
+                    });
                 }
                 Ok(None) => {
                     if Instant::now() >= deadline {
@@ -89,87 +94,64 @@ impl MetadataProcess for StdProcess {
     }
 
     fn close_streams(&mut self) {
-        self.stdin = None;
+        self.handle.close_stdin();
     }
+}
+
+fn spawn_with_session(
+    session: &dyn ProcessSessionOps,
+    spec: &SpawnSpec,
+) -> ProviderResult<Box<dyn MetadataProcess>> {
+    let handle = session
+        .spawn(StreamSpawnRequest {
+            argv: spec.argv.clone(),
+            cwd: Some(PathBuf::from("/")),
+            env: EnvPolicy::Cleared {
+                retain: Vec::new(),
+                set: spec.env.iter().cloned().collect(),
+            },
+            piped_stdin: spec.piped_stdin,
+            credentials: spec
+                .run_uid
+                .zip(spec.run_gid)
+                .map(|(uid, gid)| UnixCredentials {
+                    uid,
+                    gid,
+                    // Supplementary groups remain inherited to preserve parity
+                    // with this factory's prior CommandExt::{uid, gid} behavior.
+                    clear_supplementary_groups: false,
+                }),
+        })
+        .map_err(|_| ProviderFailure::unavailable())?;
+    Ok(Box::new(StdProcess { handle }))
 }
 
 pub struct StdProcessFactory;
 
 impl MetadataProcessFactory for StdProcessFactory {
     fn spawn(&self, spec: &SpawnSpec) -> ProviderResult<Box<dyn MetadataProcess>> {
-        use std::os::unix::process::CommandExt;
-        let mut command = Command::new(&spec.argv[0]);
-        command
-            .args(&spec.argv[1..])
-            .env_clear()
-            .envs(spec.env.iter().cloned())
-            .current_dir("/")
-            .stdin(if spec.piped_stdin {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        if let (Some(uid), Some(gid)) = (spec.run_uid, spec.run_gid) {
-            // Python also passes extra_groups=[]; CommandExt::groups is
-            // unstable in this toolchain, so supplementary groups are
-            // not cleared — the one recorded divergence of this factory.
-            command.uid(uid).gid(gid);
-        }
-        let mut child = command
-            .spawn()
+        spawn_with_session(&SystemProcessSession::default(), spec)
+    }
+}
+
+/// [`MetadataProcessFactory`] backed by a boot-selected [`FacadeProvider`].
+pub struct FacadeProcessFactory {
+    facade: FacadeProvider,
+}
+
+impl FacadeProcessFactory {
+    pub fn new(facade: FacadeProvider) -> Self {
+        Self { facade }
+    }
+}
+
+impl MetadataProcessFactory for FacadeProcessFactory {
+    fn spawn(&self, spec: &SpawnSpec) -> ProviderResult<Box<dyn MetadataProcess>> {
+        let session = self
+            .facade
+            .process_session()
             .map_err(|_| ProviderFailure::unavailable())?;
-        let pid = child.id();
-        let stdin = child.stdin.take();
-        let (sender, receiver) = channel::<(StreamKind, StreamEvent)>();
-        let streams: [(StreamKind, Option<Box<dyn std::io::Read + Send>>); 2] = [
-            (
-                StreamKind::Stdout,
-                child.stdout.take().map(|stream| Box::new(stream) as _),
-            ),
-            (
-                StreamKind::Stderr,
-                child.stderr.take().map(|stream| Box::new(stream) as _),
-            ),
-        ];
-        for (kind, stream) in streams {
-            let sender = sender.clone();
-            let Some(mut stream) = stream else {
-                continue;
-            };
-            std::thread::spawn(move || {
-                use std::io::Read;
-                let mut buffer = [0u8; 64 * 1024];
-                loop {
-                    match stream.read(&mut buffer) {
-                        Ok(0) => {
-                            let _ = sender.send((kind, StreamEvent::Eof));
-                            break;
-                        }
-                        Ok(count) => {
-                            if sender
-                                .send((kind, StreamEvent::Chunk(buffer[..count].to_vec())))
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Err(_) => {
-                            let _ = sender.send((kind, StreamEvent::Eof));
-                            break;
-                        }
-                    }
-                }
-            });
-        }
-        Ok(Box::new(StdProcess {
-            pid,
-            child,
-            stdin,
-            events: receiver,
-        }))
+        spawn_with_session(session, spec)
     }
 }
 

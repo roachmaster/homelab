@@ -7,23 +7,24 @@
 //! carries only VerificationFailure, so those codes are
 //! projected into the failure report instead.
 
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use forge_clients::process::{
+    EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent, StreamKind,
+    StreamSpawnRequest, SystemProcessSession,
+};
 use forge_work_worker::cli_argv::CHILD_STATE;
 use forge_work_worker::lease::Lease;
 use forge_work_worker::ports_runtime::SupervisorPort;
-use forge_work_worker::process::terminate_and_reap;
 use forge_work_worker::review_ports::{ChecksPort, ReviewError, VerificationFailure};
 use forge_work_worker::supervisor::unit_name;
 use forge_work_worker::types::Invocation;
@@ -241,8 +242,8 @@ impl IsolatedCheckRunner {
         let mut failure: Option<PublicationError> = None;
         let mut returncode: i64 = -1;
         let mut log: Option<File> = None;
-        let mut process: Option<Child> = None;
-        let mut outcome = || {
+        let mut process: Option<Box<dyn ProcessHandle>> = None;
+        let outcome = || {
             if stop.load(Ordering::SeqCst) {
                 failure = Some(PublicationError::Code("publication_lease_lost".to_string()));
                 return;
@@ -258,18 +259,21 @@ impl IsolatedCheckRunner {
                     return;
                 }
             }
-            let spawned = Command::new(&argv[0])
-                .args(&argv[1..])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("LANG", "C.UTF-8")
-                .process_group(0)
-                .spawn();
-            let mut child = match spawned {
-                Ok(child) => child,
+            let env_vars = BTreeMap::from([
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("LANG".to_string(), "C.UTF-8".to_string()),
+            ]);
+            let mut handle = match SystemProcessSession::default().spawn(StreamSpawnRequest {
+                argv,
+                cwd: None,
+                env: EnvPolicy::Cleared {
+                    retain: Vec::new(),
+                    set: env_vars,
+                },
+                piped_stdin: false,
+                credentials: None,
+            }) {
+                Ok(handle) => handle,
                 Err(_) => {
                     failure = Some(PublicationError::Code(
                         "verification_process_unavailable".to_string(),
@@ -277,87 +281,64 @@ impl IsolatedCheckRunner {
                     return;
                 }
             };
-            let (sender, receiver) = mpsc::channel::<(&'static str, Vec<u8>)>();
-            let mut threads = Vec::new();
-            if let Some(mut stdout) = child.stdout.take() {
-                let sender = sender.clone();
-                threads.push(std::thread::spawn(move || {
-                    use std::io::Read;
-                    let mut buffer = [0u8; 65536];
-                    loop {
-                        match stdout.read(&mut buffer) {
-                            Ok(0) | Err(_) => break,
-                            Ok(count) => {
-                                if sender.send(("stdout", buffer[..count].to_vec())).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }));
-            }
-            if let Some(mut stderr) = child.stderr.take() {
-                let sender = sender.clone();
-                threads.push(std::thread::spawn(move || {
-                    use std::io::Read;
-                    let mut buffer = [0u8; 65536];
-                    loop {
-                        match stderr.read(&mut buffer) {
-                            Ok(0) | Err(_) => break,
-                            Ok(count) => {
-                                if sender.send(("stderr", buffer[..count].to_vec())).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }));
-            }
-            drop(sender);
             let deadline = Instant::now() + Duration::from_secs_f64(self.timeout);
             let mut open = true;
-            while open {
+            let mut open_streams = 2usize;
+            while open && open_streams > 0 {
                 if stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
                     failure = Some(PublicationError::Code(
                         "verification_timeout_or_cancelled".to_string(),
                     ));
                     break;
                 }
-                match receiver.recv_timeout(Duration::from_millis(200)) {
-                    Ok((stream, data)) => {
-                        total += data.len();
-                        if total > MAX_OUTPUT_BYTES {
-                            failure = Some(PublicationError::Code(
-                                "verification_output_limit".to_string(),
-                            ));
-                            break;
-                        }
-                        if let Some(file) = log.as_mut() {
-                            let _ = file.write_all(&data);
-                        }
-                        evidence.update(&data);
-                        metadata.feed(stream, &data);
-                        captured.extend_from_slice(&data);
-                        if captured.len() > CAPTURE_TAIL_BYTES {
-                            let excess = captured.len() - CAPTURE_TAIL_BYTES;
-                            captured.drain(..excess);
-                        }
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if child
-                            .try_wait()
-                            .map(|status| status.is_some())
-                            .unwrap_or(false)
-                        {
+                let next = match handle.recv_timeout(Duration::from_millis(200)) {
+                    Some(ev) => Some(ev),
+                    None => {
+                        if handle.try_wait().map(|s| s.is_some()).unwrap_or(false) {
                             // Give the reader threads a brief
                             // window to flush the tail.
-                            match receiver.recv_timeout(Duration::from_millis(50)) {
-                                Ok(_) => {}
-                                Err(_) => open = false,
+                            let tail = handle.recv_timeout(Duration::from_millis(50));
+                            if tail.is_none() {
+                                open = false;
+                            }
+                            tail
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some((kind, event)) = next {
+                    match event {
+                        StreamEvent::Chunk(data) => {
+                            let stream = match kind {
+                                StreamKind::Stdout => "stdout",
+                                StreamKind::Stderr => "stderr",
+                            };
+                            total += data.len();
+                            if total > MAX_OUTPUT_BYTES {
+                                failure = Some(PublicationError::Code(
+                                    "verification_output_limit".to_string(),
+                                ));
+                                break;
+                            }
+                            if let Some(file) = log.as_mut() {
+                                let _ = file.write_all(&data);
+                            }
+                            evidence.update(&data);
+                            metadata.feed(stream, &data);
+                            captured.extend_from_slice(&data);
+                            if captured.len() > CAPTURE_TAIL_BYTES {
+                                let excess = captured.len() - CAPTURE_TAIL_BYTES;
+                                captured.drain(..excess);
+                            }
+                        }
+                        StreamEvent::Eof => {
+                            open_streams = open_streams.saturating_sub(1);
+                            if open_streams == 0 {
+                                open = false;
                             }
                         }
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
                 }
             }
             // Python waits up to 15s for the exit; a process
@@ -365,9 +346,12 @@ impl IsolatedCheckRunner {
             // path with returncode unset.
             let wait_deadline = Instant::now() + Duration::from_secs(15);
             loop {
-                match child.try_wait() {
+                match handle.try_wait() {
                     Ok(Some(status)) => {
-                        returncode = status.code().map(|code| code as i64).unwrap_or(-1);
+                        returncode = match status {
+                            ExitStatus::Exited(code) => code as i64,
+                            ExitStatus::Signaled(_) => -1,
+                        };
                         if returncode != 0 && failure.is_none() {
                             failure =
                                 Some(PublicationError::Code("verification_failed".to_string()));
@@ -395,13 +379,15 @@ impl IsolatedCheckRunner {
                     }
                 }
             }
-            process = Some(child);
+            process = Some(handle);
         };
         outcome();
         // finally: stop the scope and reap the process.
         let proof = self.supervisor.stop(&unit);
         let reaped = match process.as_mut() {
-            Some(child) => terminate_and_reap(child, 2.0, 2.0).unwrap_or(false),
+            Some(handle) => handle
+                .terminate_and_reap(Duration::from_secs(2), Duration::from_secs(2))
+                .unwrap_or(false),
             None => true,
         };
         let cleanup = reaped && proof.map(|proof| proof.scope_stopped).unwrap_or(false);

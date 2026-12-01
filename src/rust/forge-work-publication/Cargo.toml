@@ -16,7 +16,7 @@ workspace = true
 forge-core.workspace = true
 forge-jenkins.workspace = true
 forge-macros.workspace = true
-forge-clients = { path = "../forge-clients", features = ["process"] }
+forge-clients = { path = "../forge-clients", features = ["process", "process-streaming"] }
 forge-work.workspace = true
 forge-work-worker.workspace = true
 base64 = "0.22"

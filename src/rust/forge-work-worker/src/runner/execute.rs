@@ -4,13 +4,16 @@ use crate::error::WorkerError;
 use crate::lease::Lease;
 use crate::policy::{policy_document, POLICY_ID};
 use crate::ports_runtime::GitRunner;
-use crate::process::terminate_and_reap;
 use crate::progress::{ProgressFailure, ProgressReader};
 use crate::types::{CliOutcome, Invocation, StopProof};
 use crate::workspace::WorkspaceLease;
+use forge_clients::process::{
+    EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent, StreamKind,
+    StreamSpawnRequest, SystemProcessSession,
+};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -18,7 +21,7 @@ use super::*;
 /// Mutable run state shared by the pump, settled() and the finally
 /// cleanup (the locals of work_executor.run).
 struct RunState {
-    process: Option<Child>,
+    process: Option<Box<dyn ProcessHandle>>,
     reaped: bool,
     spawn_attempted: bool,
     scope_settled: bool,
@@ -39,10 +42,12 @@ impl RunState {
     }
 }
 
-fn terminate_opt(process: &mut Option<Child>) -> bool {
+fn terminate_opt(process: &mut Option<Box<dyn ProcessHandle>>) -> bool {
     match process {
         None => true,
-        Some(child) => terminate_and_reap(child, 2.0, 2.0).unwrap_or(false),
+        Some(handle) => handle
+            .terminate_and_reap(Duration::from_secs(2), Duration::from_secs(2))
+            .unwrap_or(false),
     }
 }
 
@@ -61,11 +66,6 @@ impl From<WorkerError> for BodyError {
             other => BodyError::Execution(other),
         }
     }
-}
-
-enum PumpMsg {
-    Chunk { stderr: bool, data: Vec<u8> },
-    Eof { stderr: bool },
 }
 
 const BLOCKED_FAILURES: [&str; 3] = ["quota_blocked", "blocked_auth", "blocked_permission"];
@@ -296,7 +296,6 @@ impl CommandRunnerProvider {
         state: &mut RunState,
         conversation: &mut Option<String>,
     ) -> Result<CliOutcome, BodyError> {
-        use std::io::Read;
         if let Some(callback) = callbacks.report_progress.take() {
             let reader = ProgressReader::new(invocation.scratch.join("progress"), callback)
                 .map_err(|_| BodyError::IoFailure)?;
@@ -360,32 +359,27 @@ impl CommandRunnerProvider {
                 .argv(lease, invocation)
                 .map_err(BodyError::from)?;
             state.spawn_attempted = true;
-            let mut command_builder = Command::new(&command[0]);
-            command_builder
-                .args(&command[1..])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("LANG", "C.UTF-8");
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                // start_new_session parity within the crate's
-                // no-unsafe rule: a fresh process group whose id is
-                // the launcher pid, which is what terminate_and_reap
-                // signals; systemd owns the session boundary.
-                command_builder.process_group(0);
-            }
-            let mut child = match command_builder.spawn() {
-                Ok(child) => child,
+            let env_vars = BTreeMap::from([
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("LANG".to_string(), "C.UTF-8".to_string()),
+            ]);
+            let mut handle = match SystemProcessSession::default().spawn(StreamSpawnRequest {
+                argv: command,
+                cwd: None,
+                env: EnvPolicy::Cleared {
+                    retain: Vec::new(),
+                    set: env_vars,
+                },
+                piped_stdin: true,
+                credentials: None,
+            }) {
+                Ok(handle) => handle,
                 Err(_) => return Err(BodyError::IoFailure),
             };
             let (stdin_tx, stdin_rx) = std::sync::mpsc::channel::<std::io::Result<()>>();
             let (chunk_tx, chunk_rx) = std::sync::mpsc::channel::<Vec<u8>>();
             let mut chunk_tx = Some(chunk_tx);
-            let mut stdin_handle = child.stdin.take().expect("stdin piped");
+            let mut stdin_handle = handle.take_stdin().expect("stdin piped");
             std::thread::spawn(move || {
                 let mut result = Ok(());
                 while let Ok(chunk) = chunk_rx.recv() {
@@ -413,43 +407,7 @@ impl CommandRunnerProvider {
                 }
                 chunk_tx = None;
             }
-            let (tx, rx) = std::sync::mpsc::channel::<PumpMsg>();
-            for is_error in [false, true] {
-                let sender = tx.clone();
-                let mut stream: Box<dyn Read + Send> = if is_error {
-                    Box::new(child.stderr.take().expect("stderr piped"))
-                } else {
-                    Box::new(child.stdout.take().expect("stdout piped"))
-                };
-                std::thread::spawn(move || {
-                    let mut buffer = [0u8; 64 * 1024];
-                    loop {
-                        match stream.read(&mut buffer) {
-                            Ok(0) => {
-                                let _ = sender.send(PumpMsg::Eof { stderr: is_error });
-                                break;
-                            }
-                            Ok(count) => {
-                                if sender
-                                    .send(PumpMsg::Chunk {
-                                        stderr: is_error,
-                                        data: buffer[..count].to_vec(),
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                            }
-                            Err(_) => {
-                                let _ = sender.send(PumpMsg::Eof { stderr: is_error });
-                                break;
-                            }
-                        }
-                    }
-                });
-            }
-            drop(tx);
-            state.process = Some(child);
+            state.process = Some(handle);
             let mut stdin_done = false;
             let mut cleanup_deadline: Option<Instant> = None;
             let mut next_progress = Instant::now();
@@ -509,94 +467,98 @@ impl CommandRunnerProvider {
                         }
                     }
                 }
-                match rx.recv_timeout(Duration::from_millis(200)) {
-                    Ok(message) => {
-                        let mut batch = vec![message];
-                        while let Ok(extra) = rx.try_recv() {
+                let first = state
+                    .process
+                    .as_mut()
+                    .and_then(|h| h.recv_timeout(Duration::from_millis(200)));
+                if let Some(message) = first {
+                    let mut batch = vec![message];
+                    if let Some(handle) = state.process.as_mut() {
+                        while let Some(extra) = handle.try_recv() {
                             batch.push(extra);
                         }
-                        for message in batch {
-                            match message {
-                                PumpMsg::Eof { stderr } => {
-                                    reads = reads.saturating_sub(1);
-                                    if !stderr && errors.is_empty() && !interrupted {
-                                        if let Some(transport) = invocation.transport.as_mut() {
-                                            if transport.eof().is_err() {
-                                                errors.push(failed(
-                                                    "The ACP turn ended without a complete bound result.",
-                                                ));
-                                            }
-                                        }
-                                    }
-                                }
-                                PumpMsg::Chunk { stderr, data } => {
-                                    if errors.is_empty() {
-                                        if let Some(activity) = &mut callbacks.report_activity {
-                                            activity();
-                                        }
-                                        if let Some(transport) =
-                                            invocation.transport.as_mut().filter(|_| !stderr)
-                                        {
-                                            match transport.feed(&data) {
-                                                Ok(output) => {
-                                                    if !output.is_empty() {
-                                                        if let Err(error) =
-                                                            parser.feed(&output, false)
-                                                        {
-                                                            self.report_transport_failure(
-                                                                lease, &error,
-                                                            );
-                                                            errors.push(error);
-                                                        }
-                                                    }
-                                                    if let Some(diagnostic) =
-                                                        transport.quota_diagnostic.clone()
-                                                    {
-                                                        parser.quota_diagnostic = Some(diagnostic);
-                                                    }
-                                                    let reply = transport.drain();
-                                                    if !reply.is_empty() {
-                                                        if let Some(tx) = &chunk_tx {
-                                                            let _ = tx.send(reply);
-                                                        }
-                                                    } else if transport.complete {
-                                                        chunk_tx = None;
-                                                    }
-                                                }
-                                                Err(_) => {
-                                                    let error = failed(
-                                                        "The coding agent returned invalid ACP protocol output.",
-                                                    );
-                                                    self.report_transport_failure(lease, &error);
-                                                    errors.push(error);
-                                                }
-                                            }
-                                        } else if let Err(error) = parser.feed(&data, stderr) {
-                                            self.report_transport_failure(lease, &error);
-                                            errors.push(error);
+                    }
+                    for (kind, event) in batch {
+                        let stderr = matches!(kind, StreamKind::Stderr);
+                        match event {
+                            StreamEvent::Eof => {
+                                reads = reads.saturating_sub(1);
+                                if !stderr && errors.is_empty() && !interrupted {
+                                    if let Some(transport) = invocation.transport.as_mut() {
+                                        if transport.eof().is_err() {
+                                            errors.push(failed(
+                                                "The ACP turn ended without a complete bound result.",
+                                            ));
                                         }
                                     }
                                 }
                             }
+                            StreamEvent::Chunk(data) => {
+                                if errors.is_empty() {
+                                    if let Some(activity) = &mut callbacks.report_activity {
+                                        activity();
+                                    }
+                                    if let Some(transport) =
+                                        invocation.transport.as_mut().filter(|_| !stderr)
+                                    {
+                                        match transport.feed(&data) {
+                                            Ok(output) => {
+                                                if !output.is_empty() {
+                                                    if let Err(error) = parser.feed(&output, false)
+                                                    {
+                                                        self.report_transport_failure(
+                                                            lease, &error,
+                                                        );
+                                                        errors.push(error);
+                                                    }
+                                                }
+                                                if let Some(diagnostic) =
+                                                    transport.quota_diagnostic.clone()
+                                                {
+                                                    parser.quota_diagnostic = Some(diagnostic);
+                                                }
+                                                let reply = transport.drain();
+                                                if !reply.is_empty() {
+                                                    if let Some(tx) = &chunk_tx {
+                                                        let _ = tx.send(reply);
+                                                    }
+                                                } else if transport.complete {
+                                                    chunk_tx = None;
+                                                }
+                                            }
+                                            Err(_) => {
+                                                let error = failed(
+                                                    "The coding agent returned invalid ACP protocol output.",
+                                                );
+                                                self.report_transport_failure(lease, &error);
+                                                errors.push(error);
+                                            }
+                                        }
+                                    } else if let Err(error) = parser.feed(&data, stderr) {
+                                        self.report_transport_failure(lease, &error);
+                                        errors.push(error);
+                                    }
+                                }
+                            }
                         }
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        reads = 0;
                     }
                 }
             }
             // Bounded wait for the launcher (process.wait(15)).
             let wait_limit = Instant::now() + Duration::from_secs(15);
             let mut returncode: Option<i32> = None;
+            let map_code = |status: ExitStatus| match status {
+                ExitStatus::Exited(code) => Some(code),
+                ExitStatus::Signaled(_) => None,
+            };
             loop {
                 let status = state
                     .process
                     .as_mut()
-                    .and_then(|child| child.try_wait().ok().flatten());
+                    .and_then(|handle| handle.try_wait().ok().flatten());
                 match status {
                     Some(status) => {
-                        returncode = status.code();
+                        returncode = map_code(status);
                         break;
                     }
                     None => {
@@ -612,8 +574,8 @@ impl CommandRunnerProvider {
                 returncode = state
                     .process
                     .as_mut()
-                    .and_then(|child| child.try_wait().ok().flatten())
-                    .and_then(|status| status.code());
+                    .and_then(|handle| handle.try_wait().ok().flatten())
+                    .and_then(map_code);
                 errors.push(failed(
                     "The approved agent launcher did not exit within its bound.",
                 ));
