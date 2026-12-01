@@ -557,6 +557,10 @@ fn collect_files(
 fn real_git_repo_pin_refresh_uses_isolated_worktree_and_leaves_zero_trace_on_refusal() {
     let repo = TempGitRepo::new("forge-gen2-wt");
     repo.git(&["init", "-b", "main"]);
+    // Pin isolated repo-local identity so the test never relies on ambient host gitconfig or OS GECOS.
+    repo.git(&["config", "user.useConfigOnly", "true"]);
+    repo.git(&["config", "user.name", "Leonardo Rocha"]);
+    repo.git(&["config", "user.email", "leo@homelab"]);
     repo.write("base.txt", "v1\n");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-m", "base"]);
