@@ -676,6 +676,15 @@ name = "forge-game-runtime"
 version = "0.1.0"
 
 [[package]]
+name = "forge-hello-service"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forge-host"
 version = "0.1.0"
 dependencies = [
