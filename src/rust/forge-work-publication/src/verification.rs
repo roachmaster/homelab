@@ -24,7 +24,7 @@ pub const DEFAULT_REQUIRED_HOSTED_CHECKS: [(&str, &str, &str); 3] = [
     (
         ".github/workflows/ide-ui-browser.yml",
         "IDE browser acceptance",
-        "real-browser",
+        "browser-harness",
     ),
 ];
 

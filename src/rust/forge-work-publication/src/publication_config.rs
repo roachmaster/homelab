@@ -447,10 +447,16 @@ pub fn parse_config(
         return Err("Branch-first delivery requires Jenkins".to_string());
     }
     let required: Vec<[String; 3]> = match object.get("required_hosted_checks") {
-        None => DEFAULT_REQUIRED_HOSTED_CHECKS
-            .iter()
-            .map(|(a, b, c)| [a.to_string(), b.to_string(), c.to_string()])
-            .collect(),
+        None => {
+            if hosted_provider == "jenkins" && profile == LEGACY_PROFILE {
+                plan.required_hosted_checks()
+            } else {
+                DEFAULT_REQUIRED_HOSTED_CHECKS
+                    .iter()
+                    .map(|(a, b, c)| [a.to_string(), b.to_string(), c.to_string()])
+                    .collect()
+            }
+        }
         Some(Value::Array(rows)) => {
             if rows.is_empty() || rows.len() > 8 {
                 return Err("Invalid required hosted checks".to_string());

@@ -164,13 +164,121 @@ fn every_required_hosted_check_runs_for_all_pull_request_paths() {
             "{wf_path} must not use pull_request_target"
         );
         assert_eq!(workflow["name"].as_str(), Some(wf_name));
+        let job = workflow["jobs"]
+            .as_object()
+            .and_then(|j| j.get(job_name))
+            .unwrap_or_else(|| panic!("{wf_path} missing job {job_name}"));
+        let job_if = job.get("if").and_then(|v| v.as_str()).unwrap_or("");
         assert!(
-            workflow["jobs"]
-                .as_object()
-                .is_some_and(|j| j.contains_key(job_name)),
-            "{wf_path} missing job {job_name}"
+            !job_if.contains("!= 'pull_request'") && !job_if.contains("!= \"pull_request\""),
+            "{wf_path} required PR job {job_name} must not skip pull_request via if: {job_if}"
         );
     }
+}
+
+fn verify_honest_browser_workflow(workflow: &Value) -> Result<(), String> {
+    let jobs = workflow["jobs"]
+        .as_object()
+        .ok_or_else(|| "workflow missing jobs".to_string())?;
+    let harness = jobs
+        .get("browser-harness")
+        .ok_or_else(|| "missing browser-harness job".to_string())?;
+    if let Some(cond) = harness.get("if").and_then(|v| v.as_str()) {
+        if cond.contains("pull_request") {
+            return Err(format!("browser-harness must run on pull_request: {cond}"));
+        }
+    }
+    let harness_steps = harness["steps"]
+        .as_array()
+        .ok_or_else(|| "browser-harness missing steps".to_string())?;
+    let mut ran_ui_qa_check = false;
+    for step in harness_steps {
+        let run = step.get("run").and_then(|v| v.as_str()).unwrap_or("");
+        if run.contains("npm ci") || run.contains("google-chrome") || run.contains("make ui-qa\n") {
+            return Err("browser-harness must not install npm/Chrome or run full ui-qa".into());
+        }
+        if run.contains("make ui-qa-check") {
+            ran_ui_qa_check = true;
+        }
+    }
+    if !ran_ui_qa_check {
+        return Err("browser-harness must run make ui-qa-check".into());
+    }
+
+    let real = jobs
+        .get("real-browser")
+        .ok_or_else(|| "missing real-browser job".to_string())?;
+    let real_if = real.get("if").and_then(|v| v.as_str()).unwrap_or("");
+    if real_if != "github.event_name != 'pull_request'" {
+        return Err(format!(
+            "real-browser must gate at job level with `github.event_name != 'pull_request'`, got `{real_if}`"
+        ));
+    }
+    let real_steps = real["steps"]
+        .as_array()
+        .ok_or_else(|| "real-browser missing steps".to_string())?;
+    let ui_qa_step = real_steps
+        .iter()
+        .find(|step| {
+            step.get("run")
+                .and_then(|v| v.as_str())
+                .is_some_and(|r| r.contains("make ui-qa"))
+        })
+        .ok_or_else(|| "real-browser missing `make ui-qa` step".to_string())?;
+    if ui_qa_step.get("if").is_some() {
+        return Err(
+            "real-browser `make ui-qa` step must run unconditionally without step `if`".into(),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ide_browser_workflow_splits_pr_harness_from_main_real_browser() {
+    let wf_text =
+        fs::read_to_string(repo_root().join(".github/workflows/ide-ui-browser.yml")).unwrap();
+    let workflow = load_yaml_strict(&wf_text).unwrap();
+    verify_honest_browser_workflow(&workflow)
+        .expect("ide-ui-browser.yml must honestly separate browser-harness and real-browser");
+
+    // Proof of failure: old silent-green pattern where real-browser runs on PRs but skips ui-qa.
+    let silent_green = load_yaml_strict(
+        r#"
+name: IDE browser acceptance
+jobs:
+  real-browser:
+    steps:
+      - run: make ui-qa-check
+      - if: github.event_name != 'pull_request'
+        run: make ui-qa
+"#,
+    )
+    .unwrap();
+    assert!(
+        verify_honest_browser_workflow(&silent_green).is_err(),
+        "silent-green real-browser PR job must be rejected"
+    );
+
+    // Proof of failure: browser-harness installing Chrome / npm on PRs.
+    let bloated_harness = load_yaml_strict(
+        r#"
+name: IDE browser acceptance
+jobs:
+  browser-harness:
+    steps:
+      - run: npm ci --ignore-scripts && google-chrome --version
+      - run: make ui-qa-check
+  real-browser:
+    if: github.event_name != 'pull_request'
+    steps:
+      - run: make ui-qa
+"#,
+    )
+    .unwrap();
+    assert!(
+        verify_honest_browser_workflow(&bloated_harness).is_err(),
+        "browser-harness installing Chrome or npm must be rejected"
+    );
 }
 
 #[test]

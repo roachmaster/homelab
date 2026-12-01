@@ -47,3 +47,8 @@ Feature: Publication boot module and process-backed ports honor contracts
     Given the trusted delivery merge port can read the current main head
     When merge is attempted with verification missing cleanup confirmation
     Then the merge port refuses the verification with zero pushes
+
+  Scenario: Default GitHub checks select browser harness while legacy Jenkins keeps real browser
+    Given the publication config parser can build default hosted check plans
+    When a GitHub publication config and a legacy Jenkins config omit explicit hosted checks
+    Then GitHub expects browser-harness while legacy Jenkins retains real-browser

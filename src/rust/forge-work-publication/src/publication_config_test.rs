@@ -62,6 +62,7 @@ fn minimal_config_parses_with_defaults() {
     assert_eq!(config.checks.len(), 3);
     assert!(!config.merge_enabled);
     assert_eq!(config.state_root(), PathBuf::from("/srv/state/publication"));
+    assert_eq!(config.required_hosted_checks[2][2], "browser-harness");
     assert!(config.resolved_branch_policy().is_ok());
 }
 
@@ -97,10 +98,11 @@ fn jenkins_requires_frozen_exact_suite() {
         "Jenkins verification requires explicit delivery configuration"
     );
     raw["jenkins_delivery_config"] = json!("/srv/delivery.json");
-    // Legacy plan checks are the defaults, so the suite matches.
+    // Legacy plan checks are the defaults, so the suite matches and retains real-browser.
     let config = parse_config(&raw, &worker(), None).unwrap();
     assert_eq!(
         config.jenkins_delivery_config,
         Some(PathBuf::from("/srv/delivery.json"))
     );
+    assert_eq!(config.required_hosted_checks[2][2], "real-browser");
 }

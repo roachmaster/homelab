@@ -217,6 +217,16 @@ pub struct CiGatePlan {
     pub phases: Vec<CiPhase>,
 }
 
+const LEGACY_REQUIRED_HOSTED_CHECKS: [(&str, &str, &str); 3] = [
+    (".github/workflows/rust.yml", "Rust CI", "check"),
+    (".github/workflows/rust.yml", "Rust CI", "pr-fast-gate"),
+    (
+        ".github/workflows/ide-ui-browser.yml",
+        "IDE browser acceptance",
+        "real-browser",
+    ),
+];
+
 impl CiGatePlan {
     pub fn result_version(&self) -> i64 {
         if self.profile == LEGACY_PROFILE {
@@ -248,9 +258,8 @@ impl CiGatePlan {
 
     pub fn required_hosted_checks(&self) -> Vec<[String; 3]> {
         if self.profile == LEGACY_PROFILE {
-            // Preserve the old frozen ordering and identities
-            // byte-for-byte.
-            return crate::verification::DEFAULT_REQUIRED_HOSTED_CHECKS
+            // Preserve the old frozen v1 logical gate identities byte-for-byte.
+            return LEGACY_REQUIRED_HOSTED_CHECKS
                 .iter()
                 .map(|(path, name, gate)| [path.to_string(), name.to_string(), gate.to_string()])
                 .collect();
