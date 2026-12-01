@@ -211,7 +211,7 @@ where
             "Node-only terminal unexpectedly includes native disk module".into(),
         ));
     }
-    if !features.contains(r#"forge-system feature "node""#) {
+    if !features.contains(r#"forge-clients feature "node""#) {
         return Err(RepoToolError::Violation(
             "Node-only terminal must select its explicit node capability".into(),
         ));

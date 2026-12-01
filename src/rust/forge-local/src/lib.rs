@@ -22,13 +22,13 @@ pub use application::{
 };
 #[cfg(feature = "disk")]
 pub use disk::DiskCommand;
-pub use forge_core::ingress::RouteKey;
 #[cfg(feature = "disk")]
-pub use forge_system::disk::{
+pub use forge_clients::disk::{
     DirectoryEntry, DirectoryListing, DiskError, DiskResponse, EntryKind, PermissionInfo,
     PermissionInspection,
 };
-pub use forge_system::node::{
+pub use forge_clients::node::{
     NodeCommand, NodeConfig, NodeConfigError, NodeError, NodeFactories, NodeInfo, NodeRequest,
     NodeResponse, NodeState, NodeStatus,
 };
+pub use forge_core::ingress::RouteKey;

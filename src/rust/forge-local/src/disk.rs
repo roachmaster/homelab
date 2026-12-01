@@ -1,9 +1,9 @@
 //! Disk use-case preparation is outside the concrete filesystem client.
 use super::{BootstrapError, Command, CommandKind, Output, RunError};
 use crate::application::{descriptor_for, Bindings};
+use forge_clients::disk::{DiskError, DiskRequest, DiskResponse};
 use forge_core::io_client::IoClient;
 use forge_core::task::Task;
-use forge_system::disk::{DiskError, DiskRequest, DiskResponse};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

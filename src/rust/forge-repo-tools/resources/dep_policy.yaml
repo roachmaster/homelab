@@ -84,7 +84,7 @@ allowed_edges:
   - { source: forge-local, target: forge-jenkins, kind: normal }
   - { source: forge-local, target: forge-core, kind: normal }
   - { source: forge-local, target: forge-macros, kind: normal }
-  - { source: forge-local, target: forge-system, kind: normal }
+  - { source: forge-local, target: forge-clients, kind: normal }
   - { source: forge-terminal, target: forge-jenkins, kind: normal }
   - { source: forge-terminal, target: forge-local, kind: normal }
   - { source: forge-terminal, target: forge-core, kind: normal }
@@ -371,25 +371,25 @@ consumer_profiles:
     extra_args: []
     checks:
       - kind: Exact
-        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal]
         message: Local terminal consumer has unexpected package dependencies
   - package: forge-terminal
     extra_args: [--features, disk]
     checks:
       - kind: Exact
-        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal]
         message: Local terminal consumer has unexpected package dependencies
   - package: forge-terminal
     extra_args: [--features, jobs]
     checks:
       - kind: Exact
-        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal]
         message: Local terminal consumer has unexpected package dependencies
   - package: forge-terminal
     extra_args: [--features, durable-jobs]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal, forge-jobs]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs]
         message: Durable jobs terminal consumer has unexpected Forge dependencies
       - kind: RequireAll
         crates: [ctrlc, nix]
@@ -398,7 +398,7 @@ consumer_profiles:
     extra_args: [--all-features]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal, forge-jobs, forge-jenkins]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs, forge-jenkins]
         message: Durable jobs terminal consumer has unexpected Forge dependencies
       - kind: RequireAll
         crates: [ctrlc, nix]
@@ -416,7 +416,7 @@ consumer_profiles:
         crates: [forge-jenkins, ureq]
         message: Selected Jenkins terminal must include its chosen HTTP adapter
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-system, forge-local, forge-terminal, forge-jenkins]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jenkins]
         message: Jenkins terminal changed unrelated Forge dependency edges
 
 local_feature_profiles:
