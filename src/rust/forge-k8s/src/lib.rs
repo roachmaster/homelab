@@ -16,6 +16,7 @@ mod manager_draft;
 pub mod port;
 mod postgres_host_migration;
 pub mod recorded;
+pub mod runtime_release;
 pub mod tcp_forward;
 pub mod validation;
 pub mod verify;

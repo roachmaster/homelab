@@ -1,0 +1,58 @@
+{{- if ne .Release.Namespace "cicd" -}}
+{{- fail "the local Forge runtime builder must run in cicd" -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9a-f]{40}$" (default "" .Values.sourceCommit)) -}}
+{{- fail "specify the full main source commit" -}}
+{{- end -}}
+{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" (default "" .Values.image)) -}}
+{{- fail "specify the digest-pinned shared Forge base image" -}}
+{{- end -}}
+{{- if not (regexMatch "^/mnt/data/homelab-build/[a-zA-Z0-9][a-zA-Z0-9-]*/source$" (default "" .Values.sourcePath)) -}}
+{{- fail "use the provisioned build directory and its source snapshot" -}}
+{{- end -}}
+{{- if ne .Values.outputPath (printf "%s/output" (dir .Values.sourcePath)) -}}
+{{- fail "build output must be beside the source snapshot" -}}
+{{- end -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: forge-proxy-main-build
+  annotations:
+    forge.thedevex.com/source-commit: {{ .Values.sourceCommit | quote }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: build
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/local/cargo/bin/cargo"]
+          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", "forge-postgres", "--bin", "forge-pg-proxy"]
+          env:
+            - {name: CARGO_HOME, value: /out/cargo}
+            - {name: CARGO_TARGET_DIR, value: /out/target}
+            - {name: CARGO_BUILD_JOBS, value: "4"}
+            - {name: RUSTUP_HOME, value: /usr/local/rustup}
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {cpu: "4", memory: 10Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: output, mountPath: /out}
+      volumes:
+        - name: source
+          hostPath: {path: {{ required "specify the local source archive directory" .Values.sourcePath | quote }}, type: Directory}
+        - name: output
+          hostPath: {path: {{ required "specify the local build output directory" .Values.outputPath | quote }}, type: Directory}

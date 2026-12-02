@@ -39,6 +39,11 @@ impl KubectlOutput {
 pub enum K3sRequest {
     Hostname,
     StopHostPostgresClients,
+    RuntimeMainCommit,
+    InstallRuntimeBinary {
+        artifact: PathBuf,
+        destination: PathBuf,
+    },
     ReadPostgresManagerCredentials,
     DeletePostgresManagerDraft {
         uid: String,

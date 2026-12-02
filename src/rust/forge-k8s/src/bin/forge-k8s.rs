@@ -12,6 +12,7 @@ use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_k8s::assembly::register as register_k8s;
 use forge_k8s::base_image;
+use forge_k8s::bridge::ROUTE_RUNTIME_RELEASE_STAGE;
 use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, K8sResponse,
     CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_HELM_TEMPLATE, ROUTE_HELM_UNINSTALL,
@@ -56,6 +57,7 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
+  forge-k8s runtime-release-stage --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
   forge-k8s postgres-manager-clean-draft --claim-uid <uid> --config <config.yaml>
   forge-k8s postgres-manager-credentials --config <config.yaml>
   forge-k8s postgres-tcp-forward <plan|apply> --file <values.yaml> --config <config.yaml>
@@ -243,6 +245,37 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "runtime-release-stage" => {
+            flag_value(&args, "--config").ok_or("missing --config")?;
+            let input = forge_k8s::runtime_release::Input {
+                artifact: flag_value(&args, "--artifact")
+                    .ok_or("missing --artifact")?
+                    .into(),
+                commit: flag_value(&args, "--commit")
+                    .ok_or("missing --commit")?
+                    .into(),
+                sha256: flag_value(&args, "--sha256")
+                    .ok_or("missing --sha256")?
+                    .into(),
+            };
+            let env = Envelope::new(
+                header(ROUTE_RUNTIME_RELEASE_STAGE, cmd)?,
+                K8sPayload::RuntimeReleaseStage(input),
+            );
+            let caller = K8sCallerContext {
+                allow_mutation: true,
+                ..K8sCallerContext::read_only()
+            };
+            let result = bridge
+                .dispatch(env, &K8sBridgeContext { caller, state })
+                .map_err(|err| err.to_string())?;
+            if let K8sResponse::RuntimeRelease(report) = result.payload {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?
+                );
+            }
         }
         "postgres-manager-clean-draft" => {
             flag_value(&args, "--config").ok_or("missing --config")?;

@@ -1,0 +1,221 @@
+//! Admit a locally verified main proxy build without changing the active host selector.
+
+use crate::error::K8sError;
+use crate::mcp_release::{invalid, read_json, small_file};
+use crate::port::{K3sRequest, K3sResponse, KubectlOutput};
+use forge_clients::fs::{FsOps, FsRequest, FsResponse};
+use forge_core::io_client::IoClient;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+const ROOT: &str = "/opt/homelab-forge/releases";
+const BINARY: &str = "bin/forge-pg-proxy";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub artifact: PathBuf,
+    pub commit: String,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    source_ref: String,
+    commit: String,
+    sha256: String,
+    binary_path: PathBuf,
+    build_uid: String,
+}
+
+fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), K8sError> {
+    let bytes = small_file(fs, path, 128 * 1024 * 1024)?;
+    if !bytes.starts_with(b"\x7fELF") || format!("{:x}", Sha256::digest(&bytes)) != expected {
+        return Err(invalid("main proxy ELF checksum mismatch"));
+    }
+    Ok(())
+}
+
+fn completed_build(
+    client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    input: &Input,
+) -> Result<String, K8sError> {
+    let response = client.execute(K3sRequest::KubectlGet {
+        resource: "job/forge-proxy-main-build".into(),
+        namespace: Some("cicd".into()),
+        all_namespaces: false,
+        selector: None,
+        output: Some(KubectlOutput::Json),
+    })?;
+    if response.exit_code != 0 {
+        return Err(K8sError::NotReady(
+            "the local main build Job is unavailable".into(),
+        ));
+    }
+    let job = read_json(&response.stdout)?;
+    let spec = &job["spec"]["template"]["spec"];
+    let complete = job["status"]["conditions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|condition| condition["type"] == "Complete" && condition["status"] == "True");
+    let output = spec["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|volume| volume["name"] == "output")
+        .and_then(|volume| volume["hostPath"]["path"].as_str())
+        .map(|path| Path::new(path).join("target/release/forge-pg-proxy"));
+    let container = &spec["containers"][0];
+    let mounts = container["volumeMounts"].as_array().into_iter().flatten();
+    let has_output = mounts.clone().any(|mount| {
+        mount["name"] == "output" && mount["mountPath"] == "/out" && mount["readOnly"] != true
+    });
+    let has_source = mounts.clone().any(|mount| {
+        mount["name"] == "source" && mount["mountPath"] == "/source" && mount["readOnly"] == true
+    });
+    let target_matches = container["env"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|env| env["name"] == "CARGO_TARGET_DIR" && env["value"] == "/out/target");
+    let source_dir_exists = spec["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|volume| volume["name"] == "source" && volume["hostPath"]["type"] == "Directory");
+    let args = serde_json::json!([
+        "build",
+        "--manifest-path",
+        "/source/src/rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "--release",
+        "-p",
+        "forge-postgres",
+        "--bin",
+        "forge-pg-proxy"
+    ]);
+    if !complete
+        || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
+        || output.as_deref() != Some(input.artifact.as_path())
+        || container["command"] != serde_json::json!(["/usr/local/cargo/bin/cargo"])
+        || !has_output
+        || !has_source
+        || !source_dir_exists
+        || !target_matches
+        || container["args"] != args
+        || !container["image"]
+            .as_str()
+            .and_then(|image| image.strip_prefix("localhost/forge-base@"))
+            .is_some_and(crate::base_image::sha256_digest)
+    {
+        return Err(invalid(
+            "artifact does not match the completed main proxy build Job",
+        ));
+    }
+    job["metadata"]["uid"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| invalid("completed main build Job has no UID"))
+}
+
+pub(crate) fn stage(
+    fs: &dyn FsOps,
+    client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    input: Input,
+) -> Result<Report, K8sError> {
+    crate::validation::validate_no_parent_traversal("main proxy artifact", &input.artifact)?;
+    if !input.artifact.is_absolute()
+        || input.artifact.file_name().and_then(|s| s.to_str()) != Some("forge-pg-proxy")
+        || input.commit.len() != 40
+        || !input
+            .commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !crate::base_image::sha256_digest(&format!("sha256:{}", input.sha256))
+    {
+        return Err(invalid("expected a main commit and pinned proxy artifact"));
+    }
+    let host = client.execute(K3sRequest::Hostname)?;
+    let main = client.execute(K3sRequest::RuntimeMainCommit)?;
+    if host.exit_code != 0
+        || host.stdout_str().trim() != "mission-control"
+        || main.exit_code != 0
+        || main.stdout_str().trim() != input.commit
+    {
+        return Err(invalid(
+            "main release must match origin/main on Mission Control",
+        ));
+    }
+    let build_uid = completed_build(client, &input)?;
+    let root = Path::new(ROOT);
+    let destination = root.join(format!("forge-runtime-{}", input.commit));
+    let report = Report {
+        source_ref: "refs/heads/main".into(),
+        commit: input.commit,
+        sha256: input.sha256,
+        binary_path: destination.join(BINARY),
+        build_uid,
+    };
+    if fs.exists(destination.clone())? {
+        verify(fs, &report.binary_path, &report.sha256)?;
+        let stored: Report = serde_json::from_slice(&small_file(
+            fs,
+            &destination.join("release.json"),
+            16 * 1024,
+        )?)
+        .map_err(|_| invalid("unreadable immutable runtime receipt"))?;
+        if stored.source_ref != report.source_ref
+            || stored.commit != report.commit
+            || stored.sha256 != report.sha256
+            || stored.binary_path != report.binary_path
+        {
+            return Err(invalid(
+                "immutable runtime receipt does not match the requested release",
+            ));
+        }
+        return Ok(stored);
+    }
+    verify(fs, &input.artifact, &report.sha256)?;
+    let FsResponse::Path(staged) = fs.execute(FsRequest::CreateTempDir {
+        parent: Some(root.into()),
+        prefix: "forge-runtime-stage".into(),
+    })?
+    else {
+        return Err(K8sError::Io(
+            "expected runtime release staging directory".into(),
+        ));
+    };
+    let publish = || -> Result<(), K8sError> {
+        let binary = staged.join(BINARY);
+        let result = client.execute(K3sRequest::InstallRuntimeBinary {
+            artifact: input.artifact,
+            destination: binary.clone(),
+        })?;
+        if result.exit_code != 0 {
+            return Err(K8sError::CommandFailed {
+                command: "stage main runtime binary".into(),
+                exit_code: result.exit_code,
+                stderr: result.stderr,
+            });
+        }
+        verify(fs, &binary, &report.sha256)?;
+        fs.write_bytes(
+            staged.join("release.json"),
+            serde_json::to_vec_pretty(&report)
+                .map_err(|_| invalid("could not serialize runtime release"))?,
+        )?;
+        fs.execute(FsRequest::Rename {
+            from: staged.clone(),
+            to: destination,
+        })?;
+        Ok(())
+    };
+    if let Err(error) = publish() {
+        fs.execute(FsRequest::RemoveDirAll(staged))?;
+        return Err(error);
+    }
+    Ok(report)
+}

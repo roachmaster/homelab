@@ -423,6 +423,61 @@ pub fn build_k3s_process_request(
             ].map(str::to_owned));
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
+        K3sRequest::RuntimeMainCommit | K3sRequest::InstallRuntimeBinary { .. } => {
+            let argv = match req {
+                K3sRequest::RuntimeMainCommit => [
+                    "/usr/bin/sudo",
+                    "-n",
+                    "-u",
+                    "lrocha",
+                    "--",
+                    "/usr/bin/git",
+                    "rev-parse",
+                    "--verify",
+                    "refs/remotes/origin/main",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                K3sRequest::InstallRuntimeBinary {
+                    artifact,
+                    destination,
+                } => {
+                    validate_no_parent_traversal("runtime source", artifact)?;
+                    validate_no_parent_traversal("runtime destination", destination)?;
+                    if !artifact.is_absolute()
+                        || !destination.starts_with("/opt/homelab-forge/releases")
+                        || !destination.ends_with("bin/forge-pg-proxy")
+                    {
+                        return Err(K8sError::Validation(
+                            "invalid runtime binary staging path".into(),
+                        ));
+                    }
+                    let mut argv = [
+                        "/usr/bin/install",
+                        "-D",
+                        "-m",
+                        "0755",
+                        "-o",
+                        "root",
+                        "-g",
+                        "root",
+                        "--",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec();
+                    argv.push(artifact.to_string_lossy().into_owned());
+                    argv.push(destination.to_string_lossy().into_owned());
+                    argv
+                }
+                _ => unreachable!(),
+            };
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
         K3sRequest::StopHostPostgresClients => {
             let argv = [
                 "/usr/bin/systemctl",

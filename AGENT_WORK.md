@@ -283,3 +283,22 @@ artifacts lacked `forge-pg-proxy`. The candidate adds a main-only Rust CI
 publication job for the binary. The proxy has not been deployed and its
 candidate PostgreSQL peer configuration has not been applied. Evidence is
 under `/mnt/data/homelab-build/codex-forge-role-runtime-20261202`.
+
+## Forge pg-proxy first runtime role (December 2)
+
+Forge built `forge-pg-proxy` from the exact fetched main commit
+`48f17e71533d4337de8dbbe26de58061c55f329c` in the digest-pinned Bookworm
+base image. Independent review matched all 2,362 snapshot files and their
+executable bits to main. The successful build Job UID is
+`7eb2ee35-0f3b-4c60-87be-43ade09530e7`. Forge checked the build Job's
+source, mounts and output settings, verified the ELF digest and staged
+the binary into a new immutable local release. The original native
+release selector was preserved.
+
+The `database/forge-pg-proxy` Deployment is ready. Its init container
+verified the staged checksum, `FORGE_ROLE=pg-proxy` selected the executable,
+and its loopback health endpoint verified PostgreSQL peer login. A request
+without a bearer was rejected and an authenticated read-only count passed.
+The existing LAN manager still works. The proxy has no Service and its
+operator endpoint is local to the pod. Migration 55 remains separate.
+Evidence is under `/mnt/data/homelab-build/codex-pg-proxy-main-release-20261202`.

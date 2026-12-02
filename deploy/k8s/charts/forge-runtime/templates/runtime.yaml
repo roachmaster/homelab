@@ -29,6 +29,9 @@ spec:
       annotations:
         forge.thedevex.com/release-commit: {{ .Values.release.commit | quote }}
         forge.thedevex.com/release-sha256: {{ .Values.release.sha256 | quote }}
+        {{- with .Values.release.buildUid }}
+        forge.thedevex.com/release-build-uid: {{ . | quote }}
+        {{- end }}
         checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
     spec:
       automountServiceAccountToken: false

@@ -322,10 +322,17 @@ SHA-256 checksum and `sourceRef: refs/heads/main` under `release` in
 missing release. Pods copy from the staged release and need no GitHub
 credentials.
 
-Before applying the proxy, provision the `forge-pg-proxy-credentials`
-Secret with its `operator.token` and apply the PostgreSQL guard and values
-to install the dedicated peer identity. Use the existing Forge Helm
-commands to render and apply the `forge-runtime` chart in `database`.
+For a node-local release, the `forge-runtime-build` chart builds a read-only
+main source snapshot in `cicd`, using its own offline Cargo cache and output
+directory. From the Mission Control checkout, `forge-k8s runtime-release-stage`
+checks the completed Job and artifact digest, records the Job UID, and
+publishes the binary into a new directory under `/opt/homelab-forge/releases`.
+That command returns the release values for the role declaration.
+
+Apply the PostgreSQL guard and values to install the dedicated peer identity.
+Then use Forge to apply `forge-runtime` in `database`. The chart generates
+the operator token during first install and keeps it on upgrades. A token
+change requires a pod rollout because Forge reads the token at startup.
 The pod checks its loopback health endpoint and uses the database Unix
 socket. The role deployment does not require migration 55.
 

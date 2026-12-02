@@ -58,6 +58,27 @@ static TCP_FORWARD_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
     presence: Presence::Required,
 }];
 
+static RUNTIME_RELEASE_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "artifact",
+        help: "Verified main proxy executable.",
+        data_type: DataType::Path,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "commit",
+        help: "Exact main source commit.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "sha256",
+        help: "Expected artifact digest.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+];
+
 static BASE_IMAGE_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
     name: "file",
     help: "YAML with a pinned base image, local name and working directory.",
@@ -224,6 +245,11 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         name: "helm.install_cli",
         help: "Install Helm CLI via apt and GPG keyring without shell pipelines.",
         arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "runtime.release_stage",
+        help: "Install the verified main proxy binary into a new Mission Control release directory.",
+        arguments: RUNTIME_RELEASE_ARGS,
     },
     CommandDescriptor {
         name: "postgres.manager_clean_draft",
