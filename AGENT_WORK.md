@@ -316,3 +316,19 @@ The public URL still challenges for Cloudflare Access. A public signed-in
 browser session was not exercised. The host web service and worker cohort
 remain off. Evidence is in
 `/mnt/data/homelab-build/codex-portal-k3s-20261202`.
+
+## Forge CI microservice qualification (December 2)
+
+Local `feature/codex` through `32c8e561` exposes the rendered branch and
+main plans through authenticated `ci.pipeline.plan`. The K3s CI role is
+declared in `cicd`. Forge rendered the role and build Job and exercised
+the candidate daemon on isolated loopback. The branch threshold is
+strictly above 85 percent and the main plan selects affected crates.
+The standalone affected build, 726 backend tests, 41 QA harness tests
+and all 28 browser acceptance groups passed.
+
+The live service is the v4 verifier. The K3s CI role requires a reviewed
+main binary and the protected CI smoke receipt. The v5 planner does not
+authorize execution or merge. Its gates still need trusted execution and
+receipt wiring. Evidence is under
+`/mnt/data/homelab-build/codex-forge-ci-service.Y5pRDW`.
