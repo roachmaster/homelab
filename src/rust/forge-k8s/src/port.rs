@@ -112,10 +112,42 @@ impl K3sResponse {
     }
 }
 
+/// Distinguishes local chart inspection, server preflight, and release creation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelmInstallMode {
+    Inspect,
+    Preflight,
+    Apply,
+}
+
 /// Typed requests executed through the `helm` CLI port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelmRequest {
     Version,
+    RepoAdd {
+        name: String,
+        url: String,
+        workspace: PathBuf,
+    },
+    SearchRepo {
+        chart: String,
+        workspace: PathBuf,
+    },
+    Pull {
+        chart: String,
+        version: String,
+        workspace: PathBuf,
+    },
+    ShowValues {
+        chart: PathBuf,
+    },
+    Install {
+        release: String,
+        chart: PathBuf,
+        namespace: String,
+        values_file: Option<PathBuf>,
+        mode: HelmInstallMode,
+    },
     Lint {
         chart_dir: PathBuf,
         values_files: Vec<PathBuf>,

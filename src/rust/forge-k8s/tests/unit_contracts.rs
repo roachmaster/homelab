@@ -346,6 +346,21 @@ fn make_bridge_ctx(
 }
 
 #[test]
+fn postgres_install_rejects_other_namespace_authority_before_helm_io() {
+    let cfg = K8sConfig::default();
+    let bridge = build_bridge(&cfg).unwrap();
+    let (process, context) = make_bridge_ctx(&cfg, K8sCallerContext::mutating_namespace("storage"));
+    let route = RouteKey::new(forge_k8s::bridge::ROUTE_POSTGRES_INSTALL, CONTRACT_VERSION).unwrap();
+    let envelope = Envelope::new(
+        Header::new(route, "postgres-denied").unwrap(),
+        K8sPayload::PostgresInstall,
+    );
+    let error = bridge.dispatch(envelope, &context).unwrap_err();
+    assert!(matches!(error, DispatchError::Admission(_)));
+    assert!(process.recorded_requests().is_empty());
+}
+
+#[test]
 fn bridge_rejects_unauthenticated_disallowed_namespace_mutation_and_mismatch_with_zero_io() {
     let cfg = K8sConfig::default();
     let bridge = build_bridge(&cfg).unwrap();

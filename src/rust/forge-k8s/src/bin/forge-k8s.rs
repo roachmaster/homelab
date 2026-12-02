@@ -14,10 +14,11 @@ use forge_k8s::assembly::register as register_k8s;
 use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, CONTRACT_VERSION,
     ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES,
-    ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS,
+    ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
+use forge_k8s::helm::postgres::POSTGRES_NAMESPACE;
 use forge_k8s::k3s::tasks::K3sInstallInput;
 use forge_k8s::port::{CliHelmClient, CliK3sClient, TcpHttpProbeClient};
 use forge_k8s::verify::contract::HelmContractCheckInput;
@@ -34,6 +35,8 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
+  forge-k8s postgres-plan [--config <config.yaml>]
+  forge-k8s postgres-install [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
   forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--no-digest-check] [--config <config.yaml>]
   forge-k8s health --release <name> --namespace <ns> [--config <config.yaml>]
@@ -191,6 +194,28 @@ fn run() -> Result<(), String> {
             let cleanup = fs.execute(FsRequest::RemoveDirAll(staging));
             let out = result.map_err(|e| e.to_string())?;
             cleanup.map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
+        "postgres-plan" | "postgres-install" => {
+            let (route, payload, caller) = if cmd == "postgres-plan" {
+                (
+                    ROUTE_POSTGRES_PLAN,
+                    K8sPayload::PostgresPlan,
+                    K8sCallerContext::read_only(),
+                )
+            } else {
+                (
+                    ROUTE_POSTGRES_INSTALL,
+                    K8sPayload::PostgresInstall,
+                    K8sCallerContext::mutating_namespace(POSTGRES_NAMESPACE),
+                )
+            };
+            let env = Envelope::new(header(route, cmd)?, payload);
+            let ctx = K8sBridgeContext { caller, state };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?

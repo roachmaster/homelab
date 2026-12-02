@@ -3,6 +3,7 @@
 use crate::config::K8sConfig;
 use crate::error::K8sError;
 use crate::helm::parse::HelmReleaseStatus;
+use crate::helm::postgres::{PostgresAction, PostgresReport, PostgresTask, POSTGRES_NAMESPACE};
 use crate::helm::tasks::{
     HelmStatusInput, HelmStatusTask, HelmTemplateInput, HelmTemplateReport, HelmTemplateTask,
     HelmUninstallInput, HelmUninstallReport, HelmUninstallTask, HelmUpgradeInstallInput,
@@ -43,6 +44,8 @@ pub const ROUTE_K3S_NAMESPACES: &str = "k3s.namespaces";
 pub const ROUTE_K3S_KUBECONFIG: &str = "k3s.kubeconfig";
 pub const ROUTE_K3S_INSTALL: &str = "k3s.install";
 pub const ROUTE_HELM_INSTALL_CLI: &str = "helm.install_cli";
+pub const ROUTE_POSTGRES_PLAN: &str = "helm.postgres_plan";
+pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
 pub const ROUTE_HELM_TEMPLATE: &str = "helm.template";
 pub const ROUTE_HELM_UPGRADE_INSTALL: &str = "helm.upgrade_install";
 pub const ROUTE_HELM_UNINSTALL: &str = "helm.uninstall";
@@ -61,6 +64,8 @@ pub enum K8sKind {
     K3sInstall,
     HelmInstallCli,
     HelmTemplate,
+    PostgresPlan,
+    PostgresInstall,
     HelmUpgradeInstall,
     HelmUninstall,
     HelmStatus,
@@ -79,6 +84,8 @@ pub enum K8sPayload {
     K3sInstall(K3sInstallInput),
     HelmInstallCli(HelmInstallCliInput),
     HelmTemplate(HelmTemplateInput),
+    PostgresPlan,
+    PostgresInstall,
     HelmUpgradeInstall(HelmUpgradeInstallInput),
     HelmUninstall(HelmUninstallInput),
     HelmStatus(HelmStatusInput),
@@ -99,6 +106,8 @@ impl Payload for K8sPayload {
             Self::K3sInstall(_) => K8sKind::K3sInstall,
             Self::HelmInstallCli(_) => K8sKind::HelmInstallCli,
             Self::HelmTemplate(_) => K8sKind::HelmTemplate,
+            Self::PostgresPlan => K8sKind::PostgresPlan,
+            Self::PostgresInstall => K8sKind::PostgresInstall,
             Self::HelmUpgradeInstall(_) => K8sKind::HelmUpgradeInstall,
             Self::HelmUninstall(_) => K8sKind::HelmUninstall,
             Self::HelmStatus(_) => K8sKind::HelmStatus,
@@ -119,6 +128,7 @@ pub enum K8sResponse {
     K3sInstall(K3sInstallReport),
     HelmInstallCli(HelmInstallCliReport),
     HelmTemplate(HelmTemplateReport),
+    Postgres(PostgresReport),
     HelmUpgradeInstall(HelmUpgradeInstallReport),
     HelmUninstall(HelmUninstallReport),
     HelmStatus(HelmReleaseStatus),
@@ -226,11 +236,25 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             return Err(AdmissionDenied);
         }
         let dest = header.route().destination();
+        if dest == ROUTE_POSTGRES_INSTALL
+            && caller.target_namespace.as_deref() != Some(POSTGRES_NAMESPACE)
+        {
+            return Err(AdmissionDenied);
+        }
+        if dest == ROUTE_POSTGRES_PLAN
+            && caller
+                .target_namespace
+                .as_deref()
+                .is_some_and(|ns| ns != POSTGRES_NAMESPACE)
+        {
+            return Err(AdmissionDenied);
+        }
         let is_mutating = matches!(
             dest,
             ROUTE_K3S_NAMESPACES
                 | ROUTE_K3S_INSTALL
                 | ROUTE_HELM_INSTALL_CLI
+                | ROUTE_POSTGRES_INSTALL
                 | ROUTE_HELM_UPGRADE_INSTALL
                 | ROUTE_HELM_UNINSTALL
                 | ROUTE_K3S_LIVE_SMOKE
@@ -393,6 +417,32 @@ where
             _ => unreachable!("bridge guarantees variant match"),
         },
     )?;
+    for (route, kind, action) in [
+        (
+            ROUTE_POSTGRES_PLAN,
+            K8sKind::PostgresPlan,
+            PostgresAction::Plan,
+        ),
+        (
+            ROUTE_POSTGRES_INSTALL,
+            K8sKind::PostgresInstall,
+            PostgresAction::Install,
+        ),
+    ] {
+        builder.register(
+            RouteKey::new(route, CONTRACT_VERSION)?,
+            kind,
+            move |_, ctx| {
+                PostgresTask::new(
+                    ctx.state.config.helm.clone(),
+                    ctx.state.helm.clone(),
+                    Arc::clone(&ctx.state.fs),
+                )
+                .run(action.clone())
+                .map(K8sResponse::Postgres)
+            },
+        )?;
+    }
     builder.register(
         RouteKey::new(ROUTE_HELM_TEMPLATE, CONTRACT_VERSION)?,
         K8sKind::HelmTemplate,

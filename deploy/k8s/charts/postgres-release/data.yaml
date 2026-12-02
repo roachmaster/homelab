@@ -1,0 +1,10 @@
+# PostgreSQL chart overrides for the single-node Homelab cluster.
+# The chart generates credentials in a Kubernetes Secret.
+auth:
+  database: homelab
+persistence:
+  enabled: true
+  storageClass: local-path
+  size: 8Gi
+service:
+  type: ClusterIP

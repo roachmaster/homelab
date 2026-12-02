@@ -50,3 +50,18 @@ candidate passed its package build, tests, Clippy and real Helm static contract
 test. The fetched main workspace passed `make build` and `make test` with
 1,889 passed, zero failures and two opt-in tests ignored. Local evidence is
 under `/mnt/data/homelab-build/codex-k3s-evidence-20261202`.
+
+## PostgreSQL Helm release (December 2)
+
+Forge discovered and staged CloudPirates chart `0.22.1` for PostgreSQL
+`18.7.0`. The release `postgres` is ready in the `database` namespace.
+Its 8 GiB `local-path` claim is bound and the ClusterIP service has a ready
+endpoint at `postgres.database.svc:5432`. The host PostgreSQL 16 service
+continues to run.
+
+Track `data.yaml`, `chart.lock.yaml` and `rendered.yaml` under
+`deploy/k8s/charts/postgres-release`. Forge stages the tarball locally and
+verifies it against the lock. Kubernetes holds the generated credentials.
+Two real Forge plans matched and a changed data file was denied before Helm
+could install. Evidence is in
+`/mnt/data/homelab-build/codex-postgres-helm-evidence-20261202`.

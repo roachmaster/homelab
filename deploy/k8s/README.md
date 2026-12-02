@@ -31,6 +31,40 @@ sudo forge-k8s status
 The command reports success once the configured node is Ready. A repeat run
 checks the installed version and node readiness.
 
+## PostgreSQL on K3s
+
+Run from a trusted checkout at the repository root with Helm 4 on `PATH`.
+Use the Forge CLI for both stages. Installation uses the configured kubeconfig and requires permission to
+create resources in the `database` namespace.
+
+```sh
+forge-k8s postgres-plan
+sudo forge-k8s postgres-install
+```
+
+`postgres-plan` fetches the CloudPirates index into a temporary workspace,
+searches Helm for the latest stable `cloudpirates/postgres`, and downloads that
+version's archive. It dry-runs the upstream defaults locally, checks the values
+exposed by that archive, generates the site overrides when missing, and renders
+the chart with those overrides.
+
+Review and track the outputs in `deploy/k8s/charts/postgres-release/`.
+
+- `data.yaml` contains the editable database, storage and service overrides.
+- `chart.lock.yaml` records the chart and PostgreSQL versions and the SHA-256
+  hashes of the archive, values, and rendered manifest.
+- `rendered.yaml` shows the Kubernetes resources with the Secret documents
+  omitted. The chart generates credentials inside Kubernetes at install time.
+- `postgres-<version>.tgz` is the local, Git-ignored archive. An installation
+  from a fresh checkout automatically downloads the pinned version and checks
+  the archive against the lock.
+
+Rerun `postgres-plan` after editing `data.yaml` to refresh the render and lock.
+Review the changed chart version and YAML before installing. `postgres-install`
+checks the lock, dry-runs against K3s, and creates the initial release with Helm's
+readiness wait. Helm rejects an existing release name. PostgreSQL uses an 8 GiB
+`local-path` claim and the in-cluster endpoint `postgres.database.svc:5432`.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

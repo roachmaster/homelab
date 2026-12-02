@@ -185,6 +185,16 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "helm.postgres_plan",
+        help: "Find the latest PostgreSQL chart and stage its lock, overrides, and render.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "helm.postgres_install",
+        help: "Preflight and install the PostgreSQL release pinned by the chart lock.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
         name: "helm.template",
         help: "Render Helm chart manifests locally with validated arguments.",
         arguments: HELM_TEMPLATE_ARGS,
