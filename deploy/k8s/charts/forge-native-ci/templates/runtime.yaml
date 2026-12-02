@@ -126,6 +126,8 @@ spec:
       nodeSelector: {kubernetes.io/hostname: mission-control}
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # The Pod sandbox reaps orphaned build processes before verifier cleanup.
+      shareProcessNamespace: true
       terminationGracePeriodSeconds: 45
       securityContext:
         seccompProfile: {type: RuntimeDefault}
