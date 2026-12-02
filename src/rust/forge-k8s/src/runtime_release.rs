@@ -42,10 +42,10 @@ impl RuntimeRole {
         }
     }
 
-    const fn job(self) -> &'static str {
+    fn job(self, commit: &str) -> String {
         match self {
-            Self::PgProxy => "job/forge-proxy-main-build",
-            Self::Ci => "job/forge-ci-main-build",
+            Self::PgProxy => "job/forge-proxy-main-build".into(),
+            Self::Ci => format!("job/forge-ci-main-build-{commit}"),
         }
     }
 }
@@ -154,7 +154,7 @@ fn completed_build(
     input: &Input,
 ) -> Result<String, K8sError> {
     let response = client.execute(K3sRequest::KubectlGet {
-        resource: input.role.job().into(),
+        resource: input.role.job(&input.commit),
         namespace: Some("cicd".into()),
         all_namespaces: false,
         selector: None,
