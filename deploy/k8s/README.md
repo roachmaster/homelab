@@ -327,7 +327,15 @@ main source snapshot in `cicd`, using its own offline Cargo cache and output
 directory. From the Mission Control checkout, `forge-k8s runtime-release-stage`
 checks the completed Job and artifact digest, records the Job UID, and
 publishes the binary into a new directory under `/opt/homelab-forge/releases`.
-That command returns the release values for the role declaration.
+Staging requires a protected v1 receipt at
+`/var/lib/forge-provisioning/delivery-ci-results/<commit>.pg-proxy-smoke.json`.
+Forge checks that it names the exact main commit, role and binary digest and
+confirms a passing smoke run and cleanup. The command returns the release
+values for the role declaration.
+
+The native verifier currently exports portal artifacts. Fresh PostgreSQL
+proxy staging requires the new verifier stage to produce the role-specific
+smoke receipt.
 
 Apply the PostgreSQL guard and values to install the dedicated peer identity.
 Then use Forge to apply `forge-runtime` in `database`. The chart generates

@@ -39,6 +39,9 @@ impl IoClient for SystemFsClient {
                 }
                 Err(err) => Err(FsError::Io(format!("read {}: {err}", path.display()))),
             },
+            FsRequest::ReadRootOwnedFile { path, max_bytes } => {
+                read_root_owned_file(&path, max_bytes).map(FsResponse::Bytes)
+            }
             FsRequest::WriteBytes { path, bytes } => {
                 ensure_parent(&path)?;
                 fs::write(&path, bytes)
@@ -184,6 +187,85 @@ impl IoClient for SystemFsClient {
             }
         }
     }
+}
+
+#[cfg(unix)]
+fn read_root_owned_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, FsError> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Component;
+
+    let unsafe_file = || FsError::Io("expected a protected root-owned file".into());
+    let file_metadata = |path: &Path| {
+        fs::symlink_metadata(path).map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => FsError::NotFound(path.display().to_string()),
+            _ => FsError::Io(format!("protected metadata {}: {err}", path.display())),
+        })
+    };
+    let root_owned = |metadata: &fs::Metadata| metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
+    let identity = |metadata: &fs::Metadata| {
+        (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.len(),
+            metadata.uid(),
+            metadata.gid(),
+            metadata.mode(),
+            metadata.nlink(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+        )
+    };
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(unsafe_file());
+    }
+    let ancestors: Vec<_> = path.ancestors().skip(1).collect();
+    for parent in ancestors.into_iter().rev() {
+        let metadata = file_metadata(parent)?;
+        if !metadata.is_dir() || !root_owned(&metadata) {
+            return Err(unsafe_file());
+        }
+    }
+
+    let named = file_metadata(path)?;
+    if !named.is_file()
+        || !root_owned(&named)
+        || named.nlink() != 1
+        || named.len() > max_bytes as u64
+    {
+        return Err(unsafe_file());
+    }
+    let file = fs::File::open(path).map_err(|err| FsError::Io(format!("protected open: {err}")))?;
+    let before = file.metadata().map_err(|_| unsafe_file())?;
+    if identity(&before) != identity(&named) {
+        return Err(unsafe_file());
+    }
+    let mut bytes = Vec::new();
+    (&file)
+        .take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| FsError::Io(format!("protected read: {err}")))?;
+    if bytes.len() > max_bytes
+        || bytes.len() as u64 != before.len()
+        || identity(&file.metadata().map_err(|_| unsafe_file())?) != identity(&before)
+        || identity(&file_metadata(path)?) != identity(&before)
+    {
+        return Err(unsafe_file());
+    }
+    Ok(bytes)
+}
+
+#[cfg(not(unix))]
+fn read_root_owned_file(_path: &Path, _max_bytes: usize) -> Result<Vec<u8>, FsError> {
+    Err(FsError::Io(
+        "protected file reads require Unix metadata".into(),
+    ))
 }
 
 fn ensure_parent(path: &Path) -> Result<(), FsError> {

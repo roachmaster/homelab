@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 const ROOT: &str = "/opt/homelab-forge/releases";
 const BINARY: &str = "bin/forge-pg-proxy";
+const SMOKE_RESULTS_ROOT: &str = "/var/lib/forge-provisioning/delivery-ci-results";
+const SMOKE_RECEIPT_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
@@ -27,6 +29,63 @@ pub struct Report {
     sha256: String,
     binary_path: PathBuf,
     build_uid: String,
+}
+
+/// Protected verifier wire format. A proxy build Job and the release caller
+/// have no authority to provide or override this evidence.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmokeEvidence {
+    version: u32,
+    source_ref: String,
+    source_commit: String,
+    role: String,
+    artifact: SmokeArtifact,
+    status: SmokeStatus,
+    cleanup_confirmed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmokeArtifact {
+    path: String,
+    sha256: String,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum SmokeStatus {
+    Passed,
+    Failed,
+}
+
+fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
+    let path = Path::new(SMOKE_RESULTS_ROOT).join(format!("{}.pg-proxy-smoke.json", input.commit));
+    let FsResponse::Bytes(raw) = fs
+        .execute(FsRequest::ReadRootOwnedFile {
+            path,
+            max_bytes: SMOKE_RECEIPT_LIMIT,
+        })
+        .map_err(|_| invalid("passing runtime smoke receipt is unavailable"))?
+    else {
+        return Err(invalid("passing runtime smoke receipt is unavailable"));
+    };
+    let evidence: SmokeEvidence =
+        serde_json::from_slice(&raw).map_err(|_| invalid("runtime smoke receipt is malformed"))?;
+    if evidence.version != 1
+        || evidence.source_ref != "refs/heads/main"
+        || evidence.source_commit != input.commit
+        || evidence.role != "pg-proxy"
+        || evidence.artifact.path != BINARY
+        || evidence.artifact.sha256 != input.sha256
+        || evidence.status != SmokeStatus::Passed
+        || !evidence.cleanup_confirmed
+    {
+        return Err(invalid(
+            "runtime smoke receipt does not prove this artifact and cleanup",
+        ));
+    }
+    Ok(())
 }
 
 fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), K8sError> {
@@ -150,6 +209,7 @@ pub(crate) fn stage(
         ));
     }
     let build_uid = completed_build(client, &input)?;
+    require_smoke(fs, &input)?;
     let root = Path::new(ROOT);
     let destination = root.join(format!("forge-runtime-{}", input.commit));
     let report = Report {
