@@ -249,7 +249,7 @@ fn select(
     let mut main_verification_inputs = Vec::new();
     if main {
         unmapped_files.retain(|path| {
-            if path.starts_with("deploy/mission-control/sql/") && path.ends_with(".sql") {
+            if main_verification_input(path) {
                 main_verification_inputs.push(path.clone());
                 return false;
             }
@@ -483,6 +483,18 @@ fn select(
         }
     }
     Ok(plan)
+}
+
+fn main_verification_input(path: &str) -> bool {
+    let extension = Path::new(path).extension().and_then(|value| value.to_str());
+    match extension {
+        Some("sql") => path.starts_with("deploy/mission-control/sql/"),
+        Some("yaml" | "yml") => {
+            path.starts_with("deploy/k8s/") || path.starts_with(".github/workflows/")
+        }
+        Some("tpl") => path.starts_with("deploy/k8s/charts/"),
+        _ => false,
+    }
 }
 
 fn build_execution_commands(

@@ -426,4 +426,29 @@ fn main_build_includes_transitive_dependents_and_declared_root_expands_workspace
     assert_eq!(sql["unmapped_invalidation"], false);
     assert_eq!(sql["main_verification_inputs"], json!([sql_path]));
     assert_eq!(sql["commands"], json!([]));
+
+    let helm_path = "deploy/k8s/charts/forge-runtime-build/templates/job.yaml";
+    let workflow_path = ".github/workflows/rust.yml";
+    let verification = select_main_affected(
+        &graph,
+        &[
+            "src/rust/a/src/lib.rs".into(),
+            helm_path.into(),
+            workflow_path.into(),
+        ],
+        None,
+        Path::new("/repo"),
+    )
+    .unwrap();
+    assert_eq!(verification["unmapped_invalidation"], false);
+    assert_eq!(
+        verification["main_verification_inputs"],
+        json!([workflow_path, helm_path])
+    );
+    assert_eq!(
+        verification["selected_rust_crates"],
+        leaf["selected_rust_crates"]
+    );
+    assert_eq!(verification["commands"], leaf["commands"]);
+    assert_eq!(plan("unknown.yml")["unmapped_invalidation"], true);
 }
