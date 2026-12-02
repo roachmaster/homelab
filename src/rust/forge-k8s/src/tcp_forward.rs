@@ -394,3 +394,7 @@ mod tests {
         assert_eq!(request.stdin, forge_clients::process::StdinPolicy::Null);
     }
 }
+
+#[cfg(test)]
+#[path = "tcp_forward_test.rs"]
+mod workflow_tests;

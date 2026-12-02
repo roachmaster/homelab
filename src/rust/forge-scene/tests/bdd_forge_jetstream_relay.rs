@@ -42,6 +42,7 @@ enum PublisherBehavior {
     LoseAcknowledgment,
     Refuse,
     WrongStream,
+    MissingSequence,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -56,6 +57,7 @@ struct Records {
     confirmed: Vec<Uuid>,
     effects: Vec<Effect>,
     behavior: PublisherBehavior,
+    fail_confirmation: bool,
 }
 
 #[derive(Default)]
@@ -95,6 +97,9 @@ impl IoClient for Store {
             )),
             OutboxRequest::Confirm { event_id, .. } => {
                 records.effects.push(Effect::Confirm(event_id));
+                if std::mem::take(&mut records.fail_confirmation) {
+                    return Err(DeliveryError::Store("confirmation write failed".into()));
+                }
                 records.confirmed.push(event_id);
                 Ok(OutboxResponse::Confirmed)
             }
@@ -120,12 +125,17 @@ impl IoClient for Publisher {
             PublisherBehavior::Refuse if stream == TASK_STREAM => {
                 return Err(DeliveryError::Publisher("stream full".into()))
             }
-            PublisherBehavior::Acknowledge | PublisherBehavior::Refuse => {}
+            PublisherBehavior::Acknowledge
+            | PublisherBehavior::Refuse
+            | PublisherBehavior::MissingSequence => {}
             PublisherBehavior::WrongStream => stream = RELEASE_STREAM,
         }
         Ok(PublishReceipt {
             stream: stream.into(),
-            sequence: 1,
+            sequence: u64::from(!matches!(
+                records.behavior,
+                PublisherBehavior::MissingSequence
+            )),
         })
     }
 }
@@ -409,7 +419,98 @@ fn jetstream_relay_contract() {
                     "duplicate JSON field was accepted",
                 )
             },
+        )
+        .given(
+            "the outbox can supply the same event twice in a pending batch",
+            |world, _| {
+                world.records.borrow_mut().committed =
+                    vec![task(TASK_EVENT), release(), task(TASK_EVENT)];
+                Ok(())
+            },
+        )
+        .then(
+            "the relay rejects the batch and records no publication or confirmation",
+            |world, _| {
+                ensure(
+                    world.result
+                        == Some(Err(DeliveryError::Contract(
+                            "store returned duplicate event identities",
+                        )))
+                        && world.records.borrow().effects.is_empty(),
+                    "a duplicate must fail the whole batch before any effect",
+                )
+            },
+        )
+        .given(
+            "the publisher can acknowledge a stream without assigning a sequence",
+            |world, _| {
+                let mut records = world.records.borrow_mut();
+                records.committed.push(task(TASK_EVENT));
+                records.behavior = PublisherBehavior::MissingSequence;
+                Ok(())
+            },
+        )
+        .given(
+            "the outbox can fail to record a confirmation after publication",
+            |world, _| {
+                let mut records = world.records.borrow_mut();
+                records.committed = vec![task(TASK_EVENT), release()];
+                records.fail_confirmation = true;
+                Ok(())
+            },
+        )
+        .when(
+            "the relay retries after the failed store write",
+            |world, _| {
+                world.turn();
+                world.first_result = world.result.take();
+                {
+                    let records = world.records.borrow();
+                    ensure(
+                        records.effects
+                            == [
+                                Effect::Publish(task(TASK_EVENT)),
+                                Effect::Confirm(TASK_EVENT),
+                            ]
+                            && records.confirmed.is_empty(),
+                        "confirmation failure must leave the event pending and stop this batch",
+                    )?;
+                }
+                world.turn();
+                Ok(())
+            },
+        )
+        .then(
+            "the relay reports the store failure and eventually confirms both committed events",
+            |world, _| {
+                ensure(
+                    world.first_result
+                        == Some(Err(DeliveryError::Store(
+                            "confirmation write failed".into(),
+                        )))
+                        && world.result == Some(Ok(2))
+                        && world.records.borrow().confirmed == [TASK_EVENT, RELEASE_EVENT],
+                    "the next turn should recover both pending events after the store error",
+                )
+            },
+        )
+        .then(
+            "the already published event retains its identity on retry",
+            |world, _| {
+                ensure(
+                    world.records.borrow().effects
+                        == [
+                            Effect::Publish(task(TASK_EVENT)),
+                            Effect::Confirm(TASK_EVENT),
+                            Effect::Publish(task(TASK_EVENT)),
+                            Effect::Confirm(TASK_EVENT),
+                            Effect::Publish(release()),
+                            Effect::Confirm(RELEASE_EVENT),
+                        ],
+                    "retry must keep event identity and finish acknowledgments in order",
+                )
+            },
         );
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(report.scenarios, 8);
+    assert_eq!(report.scenarios, 11);
 }

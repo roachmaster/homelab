@@ -130,6 +130,21 @@ fn run_proof(w: &mut World, exec: ScriptedExec, cg: TempCgroup, unit: &str) {
     w._cgroup = Some(cg);
 }
 
+fn run_stop(w: &mut World, exec: ScriptedExec, cg: TempCgroup) {
+    let mut sup = SystemdSupervisor::new(
+        worker_config(),
+        Box::new(ProcessCommandPort::new(exec.clone())),
+        None,
+    )
+    .with_cgroup_root(cg.0.clone());
+    match sup.stop(VALID_UNIT) {
+        Ok(p) => w.proof = Some(p),
+        Err(e) => w.error = Some(e),
+    }
+    w.requests = exec.requests();
+    w._cgroup = Some(cg);
+}
+
 fn steps() -> Steps<World> {
     Steps::new()
         .given(
@@ -215,20 +230,64 @@ fn steps() -> Steps<World> {
                     &format!("/system.slice/{VALID_UNIT}.service"),
                 )),
             ]);
-            let mut sup = SystemdSupervisor::new(
-                worker_config(),
-                Box::new(ProcessCommandPort::new(exec.clone())),
-                None,
-            )
-            .with_cgroup_root(cg.0.clone());
-            match sup.stop(VALID_UNIT) {
-                Ok(p) => w.proof = Some(p),
-                Err(e) => w.error = Some(e),
-            }
-            w.requests = exec.requests();
-            w._cgroup = Some(cg);
+            run_stop(w, exec, cg);
             Ok(())
         })
+        .when(
+            "systemctl returns exit code four with failed state and MainPID zero",
+            |w, _| {
+                let cg = TempCgroup::new();
+                let exec = ScriptedExec::new(vec![Ok(ProcessOutput {
+                    exit_code: 4,
+                    stdout: b"LoadState=not-found\nActiveState=failed\nMainPID=0\n".to_vec(),
+                    stderr: Vec::new(),
+                })]);
+                run_proof(w, exec, cg, VALID_UNIT);
+                Ok(())
+            },
+        )
+        .when(
+            "an inactive unit has an existing cgroup without a population value",
+            |w, _| {
+                let cg = TempCgroup::new();
+                let group = format!("system.slice/{VALID_UNIT}.service");
+                let cgroup = cg.0.join(&group);
+                fs::create_dir_all(&cgroup).expect("create unit cgroup dir");
+                fs::write(cgroup.join("cgroup.events"), "frozen 0\n").expect("write cgroup.events");
+                let exec =
+                    ScriptedExec::new(vec![Ok(show_output("inactive", "0", &format!("/{group}")))]);
+                run_proof(w, exec, cg, VALID_UNIT);
+                Ok(())
+            },
+        )
+        .when(
+            "the stop command fails and systemctl still reports a live scope",
+            |w, _| {
+                let cg = TempCgroup::new();
+                cg.write_populated(VALID_UNIT, "1");
+                let exec = ScriptedExec::new(vec![
+                    Err(WorkerError::protocol("fixture stop transport error")),
+                    Ok(show_output(
+                        "active",
+                        "4242",
+                        &format!("/system.slice/{VALID_UNIT}.service"),
+                    )),
+                ]);
+                run_stop(w, exec, cg);
+                Ok(())
+            },
+        )
+        .then(
+            "the supervisor requests fresh state after the stop error",
+            |w, _| {
+                ensure(
+                    matches!(w.requests.as_slice(), [stop, show]
+                        if stop.argv.iter().any(|arg| arg == "stop")
+                            && show.argv.iter().any(|arg| arg == "show")),
+                    "expected a stop followed by a fresh scope inspection",
+                )
+            },
+        )
         .then(
             "proof fails with a protocol error and zero commands run",
             |w, _| {
@@ -293,5 +352,5 @@ fn worker_supervisor_feature() {
         &steps(),
     )
     .unwrap_or_else(|errors| panic!("worker_supervisor.feature failed:\n{errors}"));
-    assert_eq!(report.scenarios, 6);
+    assert_eq!(report.scenarios, 9);
 }

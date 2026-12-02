@@ -42,3 +42,19 @@ Feature: Forge records each outbox publication after its JetStream acknowledgmen
     Given a notification consumer can require one canonical event identity
     When a serialized notification repeats the event ID field
     Then the delivery envelope is rejected during validation
+
+  Scenario: A duplicate outbox record stops the batch before publication
+    Given the outbox can supply the same event twice in a pending batch
+    When the relay reads that pending batch
+    Then the relay rejects the batch and records no publication or confirmation
+
+  Scenario: A zero broker sequence cannot confirm the event
+    Given the publisher can acknowledge a stream without assigning a sequence
+    When the relay receives the mismatched receipt
+    Then the durable record stays pending with a contract failure
+
+  Scenario: A failed confirmation leaves the event eligible for the next relay turn
+    Given the outbox can fail to record a confirmation after publication
+    When the relay retries after the failed store write
+    Then the relay reports the store failure and eventually confirms both committed events
+    And the already published event retains its identity on retry

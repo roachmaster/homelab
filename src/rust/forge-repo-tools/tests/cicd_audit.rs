@@ -1,5 +1,6 @@
 //! CI/CD audit and graph integrity regression tests (ported from `test_cicd_audit_regressions.py`).
 
+use forge_repo_tools::affected_build::select_main_affected;
 use forge_repo_tools::{
     build_compiler_profiles, detect_ast_baseline_changed_files, load_yaml_strict,
     select_one_hop_affected, validate_graph_schema,
@@ -330,6 +331,81 @@ fn baseline_diff_detects_global_and_dev_edges_and_compiler_profiles() {
     .unwrap();
     assert_eq!(profiles.len(), 3);
     assert_eq!(profiles[2].name, "wasm32-forge-ide-web");
+}
+
+fn affected_crate(name: &str) -> Value {
+    json!({
+        "id": format!("crate:{name}"),
+        "kind": "rust_crate",
+        "path": format!("src/rust/{name}"),
+        "files": [{"path": format!("src/rust/{name}/src/lib.rs")}],
+    })
+}
+
+#[test]
+fn main_affected_reaches_surviving_consumers_of_a_deleted_crate_using_baseline_edges() {
+    let removed = affected_crate("adapter");
+    let service = affected_crate("service");
+    let api = affected_crate("api");
+    let unrelated = affected_crate("unrelated");
+    let baseline = json!({
+        "format_version": 1,
+        "complete": true,
+        "modules": [removed, service, api, unrelated],
+        "edges": [{"from": "crate:service", "to": "crate:adapter", "kind": "build"}],
+    });
+    let current = json!({
+        "format_version": 1,
+        "complete": true,
+        "modules": [service, api, unrelated],
+        "edges": [{"from": "crate:api", "to": "crate:service", "kind": "dev"}],
+    });
+
+    let plan = select_main_affected(
+        &current,
+        &["src/rust/adapter/src/lib.rs".into()],
+        Some(&baseline),
+        Path::new("/repo"),
+    )
+    .unwrap();
+    assert_eq!(plan["deleted_modules"], json!(["crate:adapter"]));
+    assert_eq!(plan["changed_modules"], json!([]));
+    assert_eq!(plan["direct_dependents"], json!(["crate:service"]));
+    assert_eq!(plan["transitive_dependents"], json!(["crate:api"]));
+    assert_eq!(plan["selected_rust_crates"], json!(["api", "service"]));
+    assert_eq!(plan["conservative_invalidation"], false);
+    assert_eq!(
+        plan["commands"],
+        json!([{
+            "kind": "cargo",
+            "argv": [
+                "cargo", "build", "--manifest-path", "/repo/src/rust/Cargo.toml", "--offline",
+                "--locked", "--all-targets", "-p", "api", "-p", "service", "--all-features"
+            ],
+        }])
+    );
+}
+
+#[test]
+fn main_affected_rejects_a_dangling_dependency_in_the_baseline_graph() {
+    let service = affected_crate("service");
+    let current = json!({
+        "format_version": 1,
+        "complete": true,
+        "modules": [service],
+        "edges": [],
+    });
+    let mut baseline = current.clone();
+    baseline["edges"] = json!([{"from": "crate:service", "to": "crate:missing", "kind": "normal"}]);
+    let error = select_main_affected(
+        &current,
+        &["src/rust/service/src/lib.rs".into()],
+        Some(&baseline),
+        Path::new("/repo"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("AST baseline graph"));
+    assert!(error.to_string().contains("references unknown module"));
 }
 
 #[test]

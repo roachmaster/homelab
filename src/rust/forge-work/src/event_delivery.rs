@@ -2,6 +2,9 @@
 
 pub mod consumer;
 
+#[cfg(test)]
+mod tests;
+
 use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
