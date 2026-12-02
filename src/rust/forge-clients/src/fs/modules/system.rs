@@ -86,6 +86,14 @@ impl IoClient for SystemFsClient {
             FsRequest::CreateDirAll(path) => fs::create_dir_all(&path)
                 .map(|()| FsResponse::Unit)
                 .map_err(|err| FsError::Io(format!("create_dir_all {}: {err}", path.display()))),
+            FsRequest::RemoveFile(path) => match fs::remove_file(&path) {
+                Ok(()) => Ok(FsResponse::Unit),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(FsResponse::Unit),
+                Err(err) => Err(FsError::Io(format!(
+                    "remove_file {}: {err}",
+                    path.display()
+                ))),
+            },
             FsRequest::RemoveDir(path) => fs::remove_dir(&path)
                 .map(|()| FsResponse::Unit)
                 .map_err(|err| FsError::Io(format!("remove_dir {}: {err}", path.display()))),

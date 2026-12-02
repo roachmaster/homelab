@@ -142,6 +142,18 @@ impl IoClient for MemoryFsClient {
                 st.dirs.insert(path);
                 Ok(FsResponse::Unit)
             }
+            FsRequest::RemoveFile(path) => {
+                if st.dirs.contains(&path) {
+                    return Err(FsError::Io(format!(
+                        "remove_file {}: is a directory",
+                        path.display()
+                    )));
+                }
+                st.files.remove(&path);
+                st.symlinks.remove(&path);
+                st.protected_files.remove(&path);
+                Ok(FsResponse::Unit)
+            }
             FsRequest::RemoveDir(path) | FsRequest::RemoveDirAll(path) => {
                 st.dirs.remove(&path);
                 st.files.retain(|p, _| !p.starts_with(&path));

@@ -1,13 +1,14 @@
 {{- include "forge-runtime.validate" . -}}
 {{- $portal := eq .Values.role "portal" -}}
 {{- $ci := eq .Values.role "ci" -}}
-{{- $assets := printf "%s/assets" (.Values.release.binaryPath | dir | dir) -}}
+{{- $artifact := default .Values.release .Values.preview -}}
+{{- $assets := printf "%s/assets" ($artifact.binaryPath | dir | dir) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}
 data:
-  checksum: {{ printf "%s  /opt/forge/runtime/%s" .Values.release.sha256 .Values.role | quote }}
+  checksum: {{ printf "%s  /opt/forge/runtime/%s" $artifact.sha256 .Values.role | quote }}
   {{- if $portal }}
   assets-checksum: {{ printf "%s  %s/manifest.json" .Values.portal.assetsManifestSha256 $assets | quote }}
   bridge.cfg: |
@@ -28,6 +29,9 @@ data:
       "bind_addr":"127.0.0.1:8792",
       "state_dir":"/var/lib/forge-ci-service",
       "results_root":"/var/lib/forge-ci-service/results",
+      "max_output_bytes":{{ .Values.ci.logging.maxOutputBytes }},
+      "max_retained_log_bytes":{{ .Values.ci.logging.maxRetainedLogBytes }},
+      "max_retained_logs":{{ .Values.ci.logging.maxRetainedLogs }},
       "token_file":"/opt/forge/private/operator.token"
     }
   {{- else }}
@@ -58,9 +62,10 @@ spec:
         app.kubernetes.io/name: {{ .Release.Name | quote }}
         forge.thedevex.com/role: {{ .Values.role | quote }}
       annotations:
-        forge.thedevex.com/release-commit: {{ .Values.release.commit | quote }}
-        forge.thedevex.com/release-sha256: {{ .Values.release.sha256 | quote }}
-        {{- with .Values.release.buildUid }}
+        forge.thedevex.com/release-commit: {{ $artifact.commit | quote }}
+        forge.thedevex.com/release-sha256: {{ $artifact.sha256 | quote }}
+        forge.thedevex.com/source-ref: {{ $artifact.sourceRef | quote }}
+        {{- with $artifact.buildUid }}
         forge.thedevex.com/release-build-uid: {{ . | quote }}
         {{- end }}
         checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
@@ -120,7 +125,7 @@ spec:
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
           command: ["/usr/bin/install"]
-          args: ["-m", "0600", "-t", "/opt/forge/private", "/input/config.json", "/input/operator.token"]
+          args: ["-m", "0600", "-t", "/opt/forge/private", "/input/config.json", "/input/operator.token"{{ if $ci }}, "/input/operator.header"{{ end }}]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -142,7 +147,7 @@ spec:
           env:
             - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
             - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
-            - {name: FORGE_RELEASE_COMMIT, value: {{ .Values.release.commit | quote }}}
+            - {name: FORGE_RELEASE_COMMIT, value: {{ $artifact.commit | quote }}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -152,11 +157,38 @@ spec:
               {{- if $portal }}
               command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: portal.thedevex.com", "http://127.0.0.1:8788/agents"]
               {{- else if $ci }}
-              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8792/readyz"]
+              command:
+                - /usr/bin/curl
+                - --fail
+                - --silent
+                - --output
+                - /dev/null
+                - --max-time
+                - "3"
+                - --header
+                - "@/opt/forge/private/operator.header"
+                - --header
+                - "Content-Type: application/json"
+                - --header
+                - "Forge-Envelope-Version: 1"
+                - --header
+                - "Forge-Contract-Version: 1"
+                - --header
+                - "Forge-Destination: ci.pipeline.plan"
+                - --header
+                - "Forge-Request-Id: k3s-readiness"
+                - --data
+                - '{"scope":"main"}'
+                - http://127.0.0.1:8792/forge/v1/dispatch
               {{- else }}
               command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:18087/health"]
               {{- end }}
             periodSeconds: 5
+          {{- if $ci }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 500m, memory: 128Mi, ephemeral-storage: 128Mi}
+          {{- end }}
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
             {{- if $portal }}
@@ -185,7 +217,7 @@ spec:
       volumes:
         - name: release
           hostPath:
-            path: {{ .Values.release.binaryPath | quote }}
+            path: {{ $artifact.binaryPath | quote }}
             type: File
         - name: runtime
           emptyDir: {}
@@ -222,4 +254,7 @@ spec:
                   name: {{ include "forge-runtime.operatorSecret" . | quote }}
                   items:
                     - {key: operator.token, path: operator.token}
+                    {{- if $ci }}
+                    - {key: operator.header, path: operator.header}
+                    {{- end }}
         {{- end }}

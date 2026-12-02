@@ -56,6 +56,10 @@ pub struct ServiceConfig {
     pub timeout_seconds: u64,
     /// Maximum captured output bytes kept per run log/response.
     pub max_output_bytes: usize,
+    /// Aggregate byte budget for captured run logs.
+    pub max_retained_log_bytes: u64,
+    /// Maximum number of captured run logs kept after a run finishes.
+    pub max_retained_logs: usize,
     /// Default/maximum entries returned by unbounded history queries.
     pub max_history_entries: usize,
     /// Grace window in seconds for child termination during timeout/cancel/shutdown.
@@ -78,6 +82,10 @@ struct RawConfigFile {
     timeout_seconds: u64,
     #[serde(default = "default_max_output")]
     max_output_bytes: usize,
+    #[serde(default = "default_retained_log_bytes")]
+    max_retained_log_bytes: u64,
+    #[serde(default = "default_retained_logs")]
+    max_retained_logs: usize,
     #[serde(default = "default_max_history")]
     max_history_entries: usize,
     #[serde(default = "default_grace")]
@@ -90,6 +98,14 @@ fn default_timeout() -> u64 {
 
 fn default_max_output() -> usize {
     8 * 1024 * 1024
+}
+
+fn default_retained_log_bytes() -> u64 {
+    128 * 1024 * 1024
+}
+
+fn default_retained_logs() -> usize {
+    32
 }
 
 fn default_max_history() -> usize {
@@ -133,6 +149,8 @@ pub fn load_config_file(fs: &dyn FsOps, path: &Path) -> Result<ServiceConfig, Co
         check_command: file_cfg.check_command,
         timeout_seconds: file_cfg.timeout_seconds,
         max_output_bytes: file_cfg.max_output_bytes,
+        max_retained_log_bytes: file_cfg.max_retained_log_bytes,
+        max_retained_logs: file_cfg.max_retained_logs,
         max_history_entries: file_cfg.max_history_entries,
         shutdown_grace_seconds: file_cfg.shutdown_grace_seconds,
     };
@@ -157,6 +175,8 @@ impl ServiceConfig {
             check_command: vec!["/usr/local/libexec/forge-native-ci-check".to_string()],
             timeout_seconds: 3600,
             max_output_bytes: 8 * 1024 * 1024,
+            max_retained_log_bytes: default_retained_log_bytes(),
+            max_retained_logs: default_retained_logs(),
             max_history_entries: 200,
             shutdown_grace_seconds: 5,
         }
@@ -211,6 +231,13 @@ impl ServiceConfig {
         if !(1024..=64 * 1024 * 1024).contains(&self.max_output_bytes) {
             return Err(ConfigError::new(
                 "max_output_bytes must be within 1024..=67108864",
+            ));
+        }
+        if self.max_retained_log_bytes < self.max_output_bytes as u64
+            || !(1..=10_000).contains(&self.max_retained_logs)
+        {
+            return Err(ConfigError::new(
+                "log retention must fit one captured run and retain between 1 and 10000 logs",
             ));
         }
         if !(1..=10_000).contains(&self.max_history_entries) {

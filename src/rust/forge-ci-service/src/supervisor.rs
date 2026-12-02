@@ -7,7 +7,7 @@ use crate::ledger::{
     RunStatus, Verdict,
 };
 use forge_clients::boot::FacadeProvider;
-use forge_clients::fs::FsOps;
+use forge_clients::fs::{FsError, FsOps};
 use forge_clients::process::{
     EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent, StreamSpawnRequest,
 };
@@ -73,7 +73,9 @@ impl SupervisorEngine {
                 let _ = facade
                     .process_session()
                     .map_err(|err| LedgerError::Storage(err.to_string()))?;
-                DurableLedger::load_or_init(fs, &config.state_dir)?
+                let ledger = DurableLedger::load_or_init(fs, &config.state_dir)?;
+                maintain_run_logs(fs, &config);
+                ledger
             }
             ServiceMode::Planning => DurableLedger::empty(&config.state_dir),
         };
@@ -206,11 +208,11 @@ impl SupervisorEngine {
         };
         let fs = self.fs()?;
         let full = self.config.state_dir.join(rel_path);
-        if !fs.exists(full.clone())? {
-            return Ok(String::new());
+        match fs.read_bytes(full) {
+            Ok(raw) => Ok(String::from_utf8_lossy(&raw).into_owned()),
+            Err(FsError::NotFound(_)) => Ok(String::new()),
+            Err(error) => Err(error.into()),
         }
-        let raw = fs.read_bytes(full)?;
-        Ok(String::from_utf8_lossy(&raw).into_owned())
     }
 
     pub fn stats(&self) -> EngineStats {
@@ -316,8 +318,11 @@ impl SupervisorEngine {
     fn execute_one(&self, record: &RunRecord) {
         let completion = self.run_subprocess(record);
         if let Ok(fs) = self.fs() {
-            let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
-            let _ = ledger.mark_finished(fs, record.run_number, completion);
+            {
+                let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
+                let _ = ledger.mark_finished(fs, record.run_number, completion);
+            }
+            maintain_run_logs(fs, &self.config);
         }
     }
 
@@ -540,6 +545,12 @@ impl SupervisorEngine {
 impl Drop for SupervisorEngine {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn maintain_run_logs(fs: &dyn FsOps, config: &ServiceConfig) {
+    if let Err(error) = crate::log_retention::prune_run_logs(fs, config) {
+        eprintln!("forge-ci-service: could not enforce run log retention: {error}");
     }
 }
 

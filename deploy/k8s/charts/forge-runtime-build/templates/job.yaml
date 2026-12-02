@@ -18,10 +18,17 @@
 {{- if ne .Values.outputPath (printf "%s/output" (dir .Values.sourcePath)) -}}
 {{- fail "build output must be beside the source snapshot" -}}
 {{- end -}}
+{{- $job := $role.job -}}
+{{- if .Values.preview -}}
+{{- if or (ne .Values.role "ci") (ne .Release.Name "forge-ci-preview-build") (not (regexMatch "^/mnt/data/homelab-build/forge-ci-preview-[a-zA-Z0-9-]+/source$" .Values.sourcePath)) -}}
+{{- fail "use the isolated CI preview build release and source directory" -}}
+{{- end -}}
+{{- $job = printf "forge-ci-preview-build-%s" .Values.sourceCommit -}}
+{{- end -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $role.job }}
+  name: {{ $job }}
   annotations:
     forge.thedevex.com/source-commit: {{ .Values.sourceCommit | quote }}
 spec:

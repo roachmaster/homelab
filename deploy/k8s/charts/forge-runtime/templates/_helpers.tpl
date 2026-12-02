@@ -10,15 +10,31 @@
 {{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" (default "" .Values.image)) -}}
 {{- fail "the shared Forge base image must be pinned by manifest digest" -}}
 {{- end -}}
-{{- $release := required "specify the reviewed main release containing the role binary" .Values.release -}}
-{{- if or (ne $release.sourceRef "refs/heads/main") (not (regexMatch "^[0-9a-f]{40}$" (default "" $release.commit))) -}}
-{{- fail "the Forge runtime release must identify an exact main commit" -}}
+{{- $artifact := default .Values.release .Values.preview -}}
+{{- if .Values.preview -}}
+{{- if or .Values.release (ne .Values.role "ci") (ne .Release.Name "forge-ci-preview") -}}
+{{- fail "a preview artifact is only allowed in the isolated forge-ci-preview release" -}}
 {{- end -}}
-{{- if not (regexMatch "^[0-9a-f]{64}$" (default "" $release.sha256)) -}}
-{{- fail "the main-release binary requires a SHA-256 checksum" -}}
+{{- if not (regexMatch "^refs/heads/feature/[a-z0-9][a-z0-9-]*$" (default "" $artifact.sourceRef)) -}}
+{{- fail "the CI preview must name its feature branch" -}}
 {{- end -}}
-{{- if not (regexMatch (printf "^/opt/homelab-forge/releases/[A-Za-z0-9][A-Za-z0-9._-]*/bin/%s$" $role.binary) (default "" $release.binaryPath)) -}}
+{{- if not (regexMatch "^/mnt/data/homelab-build/forge-ci-preview-[a-zA-Z0-9-]+/output/target/release/forge-ci-service$" (default "" $artifact.binaryPath)) -}}
+{{- fail "use an isolated CI preview build directory" -}}
+{{- end -}}
+{{- else -}}
+{{- $artifact = required "specify the reviewed main release containing the role binary" $artifact -}}
+{{- if ne $artifact.sourceRef "refs/heads/main" -}}
+{{- fail "the runtime release must come from main" -}}
+{{- end -}}
+{{- if not (regexMatch (printf "^/opt/homelab-forge/releases/[A-Za-z0-9][A-Za-z0-9._-]*/bin/%s$" $role.binary) (default "" $artifact.binaryPath)) -}}
 {{- fail "use the immutable release directory and the executable for the selected role" -}}
+{{- end -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9a-f]{40}$" (default "" $artifact.commit)) -}}
+{{- fail "the Forge runtime artifact must identify an exact source commit" -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9a-f]{64}$" (default "" $artifact.sha256)) -}}
+{{- fail "the Forge runtime binary requires a SHA-256 checksum" -}}
 {{- end -}}
 {{- if eq .Values.role "portal" -}}
 {{- if not (regexMatch "^[0-9a-f]{64}$" (default "" .Values.portal.assetsManifestSha256)) -}}

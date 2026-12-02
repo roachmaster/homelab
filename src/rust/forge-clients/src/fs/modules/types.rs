@@ -60,6 +60,7 @@ pub enum FsRequest {
         to: PathBuf,
     },
     CreateDirAll(PathBuf),
+    RemoveFile(PathBuf),
     RemoveDir(PathBuf),
     RemoveDirAll(PathBuf),
     IsFile(PathBuf),
