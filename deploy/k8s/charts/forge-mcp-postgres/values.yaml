@@ -17,6 +17,8 @@ gateway:
   allowedHosts: [mcp.thedevex.com]
   grants: []
 
+loadBalancer: {}
+
 cloudflare:
   # The existing host tunnel connects to the gateway's ClusterIP.
   hostname: mcp.thedevex.com

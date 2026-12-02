@@ -155,3 +155,16 @@ submission only. The disposable PostgreSQL exercise verified one task and
 one initial `queued` event across replay and tested authorization denials.
 The live release and credentials did not change. Evidence is in
 `/mnt/data/homelab-build/codex-mcp-admin-evidence-20261202`.
+
+## K3s load-balancer declaration (December 2)
+
+The Mission Control MCP Helm values and Forge load-balancer command share
+`deploy/k8s/environments/mission-control/mcp-postgres.yaml`. The live cluster
+plan found `10.43.0.241` unassigned inside its Service CIDRs. The Helm render
+uses that ClusterIP on 8791. The current Cloudflare configuration confirmed
+the declared host fallback on `127.0.0.1:8791`. Forge applies only the exact
+dispatch path after confirming a ready Service and a node-local Bearer
+challenge. Rollback checks the staged rule and does not require a running
+Service. The gateway release and Cloudflare management credentials were
+unavailable for live publication. Evidence is in
+`/mnt/data/homelab-build/codex-mcp-k3s-iac-evidence-20261202`.

@@ -51,6 +51,23 @@ static INSTALL_K3S_ARGS: &[ArgumentDescriptor] = &[
     },
 ];
 
+static LOAD_BALANCER_PLAN_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "file",
+        help: "Shared Helm values and load-balancer declaration.",
+        data_type: DataType::Path,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "check_cluster",
+        help: "Check the declared address against K3s Service CIDRs and allocation.",
+        data_type: DataType::Bool,
+        presence: Presence::Optional {
+            default: Some("false"),
+        },
+    },
+];
+
 static HELM_TEMPLATE_ARGS: &[ArgumentDescriptor] = &[
     ArgumentDescriptor {
         name: "release",
@@ -245,6 +262,11 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         name: "helm.postgres_install",
         help: "Preflight and install the PostgreSQL release pinned by the chart lock.",
         arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.load_balancer_plan",
+        help: "Validate the shared K3s Service and Cloudflare route declaration.",
+        arguments: LOAD_BALANCER_PLAN_ARGS,
     },
     CommandDescriptor {
         name: "helm.template",

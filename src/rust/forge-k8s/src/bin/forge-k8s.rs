@@ -20,8 +20,8 @@ use forge_k8s::bridge::{
     ROUTE_POSTGRES_SQL,
 };
 use forge_k8s::bridge::{
-    ROUTE_HELM_STATUS, ROUTE_MCP_VERIFY_SECRET, ROUTE_REMOVE_FIXTURE, ROUTE_TUNNEL_APPLY,
-    ROUTE_TUNNEL_PLAN,
+    ROUTE_HELM_STATUS, ROUTE_LOAD_BALANCER_PLAN, ROUTE_MCP_VERIFY_SECRET, ROUTE_REMOVE_FIXTURE,
+    ROUTE_TUNNEL_APPLY, ROUTE_TUNNEL_PLAN,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
@@ -30,6 +30,7 @@ use forge_k8s::helm::tasks::{
     HelmStatusInput, HelmTemplateInput, HelmUninstallInput, HelmUpgradeInstallInput,
 };
 use forge_k8s::k3s::{schema_pipeline::SchemaAction, tasks::K3sInstallInput};
+use forge_k8s::load_balancer;
 use forge_k8s::mcp_release::{TunnelInput, Verifiers};
 use forge_k8s::port::{CliHelmClient, CliK3sClient, TcpHttpProbeClient};
 use forge_k8s::verify::contract::HelmContractCheckInput;
@@ -55,9 +56,11 @@ fn usage() -> &'static str {
   forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
   forge-k8s mcp-verifier-secret --namespace <ns> --name <secret> --file <tokens.json> [--config <config.yaml>]
+  forge-k8s load-balancer plan --file <values.yaml> [--check-cluster] [--config <config.yaml>]
+  forge-k8s load-balancer <apply|rollback> --file <values.yaml> --provider-file <tunnel.yaml> --api-token-file <path> [--config <config.yaml>]
   forge-k8s tunnel-origin --file <route.yaml> --api-token-file <path> [--apply] [--restore] [--config <config.yaml>]
-  forge-k8s helm-render --release <name> --chart <dir> --namespace <ns> [--values <file>] [--config <config.yaml>]
-  forge-k8s helm-apply --release <name> --chart <dir> --namespace <ns> [--values <file>] [--config <config.yaml>]
+  forge-k8s helm-render --release <name> --chart <dir> --namespace <ns> [--values <file> ...] [--config <config.yaml>]
+  forge-k8s helm-apply --release <name> --chart <dir> --namespace <ns> [--values <file> ...] [--config <config.yaml>]
   forge-k8s fixture-remove --namespace <forge-name-fixture> --config <config.yaml>
   forge-k8s helm-status --release <name> --namespace <ns> [--config <config.yaml>]
   forge-k8s helm-remove --release <name> --namespace <ns> [--config <config.yaml>]
@@ -345,6 +348,52 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
         }
+        "load-balancer" => {
+            let file = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);
+            let action = args
+                .get(1)
+                .ok_or("expected plan, apply or rollback")?
+                .as_str();
+            let mut caller = K8sCallerContext::read_only();
+            let (route, payload) = match action {
+                "plan" => (
+                    ROUTE_LOAD_BALANCER_PLAN,
+                    K8sPayload::LoadBalancerPlan(load_balancer::PlanInput {
+                        file,
+                        check_cluster: args.iter().any(|arg| arg == "--check-cluster"),
+                    }),
+                ),
+                "apply" | "rollback" => {
+                    caller.allow_mutation = true;
+                    (
+                        ROUTE_TUNNEL_APPLY,
+                        K8sPayload::TunnelApply(TunnelInput {
+                            file,
+                            provider_file: Some(PathBuf::from(
+                                flag_value(&args, "--provider-file")
+                                    .ok_or("missing --provider-file")?,
+                            )),
+                            token_file: PathBuf::from(
+                                flag_value(&args, "--api-token-file")
+                                    .ok_or("missing --api-token-file")?,
+                            ),
+                            apply: true,
+                            restore: action == "rollback",
+                        }),
+                    )
+                }
+                _ => return Err("expected plan, apply or rollback".into()),
+            };
+            let ctx = K8sBridgeContext { caller, state };
+            let request = Envelope::new(header(route, cmd)?, payload);
+            let result = bridge
+                .dispatch(request, &ctx)
+                .map_err(|err| err.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result.payload).map_err(|err| err.to_string())?
+            );
+        }
         "mcp-verifier-secret" | "tunnel-origin" => {
             let path = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);
             let (route, payload, caller) = if cmd == "mcp-verifier-secret" {
@@ -362,6 +411,7 @@ fn run() -> Result<(), String> {
                 let apply = args.iter().any(|arg| arg == "--apply");
                 let input = TunnelInput {
                     file: path,
+                    provider_file: None,
                     token_file: PathBuf::from(
                         flag_value(&args, "--api-token-file").ok_or("missing --api-token-file")?,
                     ),
@@ -454,9 +504,10 @@ fn run() -> Result<(), String> {
             } else {
                 let chart_dir =
                     PathBuf::from(flag_value(&args, "--chart").ok_or("missing --chart")?);
-                let values_files = flag_value(&args, "--values")
-                    .map(PathBuf::from)
-                    .into_iter()
+                let values_files = args
+                    .windows(2)
+                    .filter(|pair| pair[0] == "--values")
+                    .map(|pair| PathBuf::from(&pair[1]))
                     .collect();
                 if cmd == "helm-render" {
                     (

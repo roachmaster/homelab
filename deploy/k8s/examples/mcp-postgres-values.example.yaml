@@ -1,8 +1,7 @@
 gateway:
   enabled: true
-  # Use the reviewed image digest and a free reserved ClusterIP for this gateway.
+  # Layer after the tracked load-balancer declaration. Pin the reviewed image digest.
   image: ghcr.io/homelab-forge/forge-mcp-db@sha256:0000000000000000000000000000000000000000000000000000000000000000
-  clusterIP: 10.43.0.241
   tokenSecret: forge-mcp-verifiers
   grants:
     - subject: static:000000000001

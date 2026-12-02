@@ -39,3 +39,5 @@ pub use recorded::{
 };
 
 pub mod mcp_release;
+
+pub mod load_balancer;

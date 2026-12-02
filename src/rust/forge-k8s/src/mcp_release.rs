@@ -139,8 +139,16 @@ fn verifier_store(store: &Value) -> bool {
 pub struct TunnelInput {
     pub file: PathBuf,
     pub token_file: PathBuf,
+    pub provider_file: Option<PathBuf>,
     pub apply: bool,
     pub restore: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TunnelIdentity {
+    account: String,
+    tunnel: String,
 }
 
 #[derive(Deserialize)]
@@ -169,9 +177,23 @@ pub fn tunnel_origin(
     input: TunnelInput,
     allowed_namespaces: &[String],
 ) -> Result<TunnelReport, K8sError> {
-    let declaration: TunnelDeclaration =
+    let declaration: TunnelDeclaration = if let Some(provider) = &input.provider_file {
+        let plan = crate::load_balancer::Declaration::load(fs, &input.file, allowed_namespaces)?;
+        let identity: TunnelIdentity = serde_yaml_ng::from_slice(&small_file(fs, provider, 8192)?)
+            .map_err(|_| invalid("invalid Cloudflare tunnel identity file"))?;
+        TunnelDeclaration {
+            account: identity.account,
+            tunnel: identity.tunnel,
+            hostname: plan.hostname,
+            namespace: plan.namespace,
+            service: plan.service,
+            expected_origin: plan.fallback_origin,
+            gateway_origin: plan.origin,
+        }
+    } else {
         serde_yaml_ng::from_slice(&small_file(fs, &input.file, 8192)?)
-            .map_err(|_| invalid("invalid tunnel origin declaration"))?;
+            .map_err(|_| invalid("invalid tunnel origin declaration"))?
+    };
     validate_dns_label("namespace", &declaration.namespace)?;
     validate_dns_label("service", &declaration.service)?;
     if !allowed_namespaces.contains(&declaration.namespace) {
@@ -181,6 +203,7 @@ pub fn tunnel_origin(
     }
     if declaration.account.len() != 32
         || !declaration.account.bytes().all(|b| b.is_ascii_hexdigit())
+        || declaration.account.bytes().all(|b| b == b'0')
         || declaration.tunnel.len() != 36
         || declaration
             .tunnel
@@ -215,30 +238,7 @@ pub fn tunnel_origin(
             &declaration.namespace,
             &format!("service/{}", declaration.service),
         )?;
-        let observed_ip: Ipv4Addr = service
-            .pointer("/spec/clusterIP")
-            .and_then(Value::as_str)
-            .and_then(|ip| ip.parse().ok())
-            .ok_or_else(|| invalid("expected a private IPv4 ClusterIP"))?;
-        if observed_ip != ip
-            || service.pointer("/spec/type").and_then(Value::as_str) != Some("ClusterIP")
-            || service
-                .pointer("/spec/selector/forge-role")
-                .and_then(Value::as_str)
-                != Some("gateway")
-            || service
-                .pointer("/metadata/annotations/forge.thedevex.com~1cloudflare-hostname")
-                .and_then(Value::as_str)
-                != Some(declaration.hostname.as_str())
-            || !service
-                .pointer("/spec/ports")
-                .and_then(Value::as_array)
-                .is_some_and(|ports| ports.iter().any(|port| port["port"] == 8791))
-        {
-            return Err(invalid(
-                "expected the Forge MCP gateway ClusterIP on port 8791",
-            ));
-        }
+        crate::load_balancer::verify_gateway_service(&service, ip, &declaration.hostname)?;
         let endpoints = get(
             k3s,
             &declaration.namespace,
@@ -255,6 +255,9 @@ pub fn tunnel_origin(
             return Err(K8sError::NotReady(
                 "MCP gateway has no ready endpoints".into(),
             ));
+        }
+        if input.apply {
+            probe_dispatch(&declaration.gateway_origin, &declaration.hostname)?;
         }
     }
     let token = small_file(fs, &input.token_file, 4096)?;
@@ -319,6 +322,33 @@ pub fn tunnel_origin(
         desired_origin: desired,
         changed,
     })
+}
+
+fn probe_dispatch(origin: &str, hostname: &str) -> Result<(), K8sError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .into();
+    let checked = agent
+        .post(format!("{origin}{}", crate::load_balancer::DISPATCH))
+        .header("Host", hostname)
+        .header("Content-Type", "application/json")
+        .send("{}")
+        .map_err(|_| K8sError::NotReady("MCP dispatch is not reachable from this node".into()))?;
+    let bearer_challenge = checked
+        .headers()
+        .get("WWW-Authenticate")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("Bearer "));
+    if checked.status() != ureq::http::StatusCode::UNAUTHORIZED || !bearer_challenge {
+        return Err(K8sError::NotReady(
+            "MCP dispatch did not require bearer authentication".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn cloudflare(
@@ -392,20 +422,40 @@ fn update_origin(
             "the managed dispatch rule is shadowed by earlier rules",
         ));
     }
-    match (restore, managed) {
-        (true, Some(index)) => {
-            rules.remove(index);
-            Ok(true)
-        }
-        (true, None) | (false, Some(_)) => Ok(false),
-        (false, None) => {
-            let mut route = rules[root].clone();
-            route["path"] = json!(DISPATCH_PATH);
-            route["service"] = json!(declared.gateway_origin);
-            rules.insert(0, route);
-            Ok(true)
-        }
+    if restore && managed.is_none() {
+        return Ok(false);
     }
+    let mut legacy = rules[root].clone();
+    legacy["path"] = json!(DISPATCH_PATH);
+    legacy["service"] = json!(declared.gateway_origin);
+    let mut desired = legacy.clone();
+    if desired["originRequest"].is_null() {
+        desired["originRequest"] = json!({});
+    }
+    let options = desired["originRequest"]
+        .as_object_mut()
+        .ok_or_else(|| invalid("the fallback rule has invalid originRequest settings"))?;
+    // The existing localhost fallback can override Host. Keep its options,
+    // but send the host that the K3s gateway was rendered to accept.
+    options.insert("httpHostHeader".into(), json!(declared.hostname));
+
+    if let Some(index) = managed {
+        if rules[index] != desired && rules[index] != legacy {
+            return Err(invalid(
+                "the dispatch rule differs from the Forge-managed route",
+            ));
+        }
+        if restore {
+            rules.remove(index);
+        } else if rules[index] == desired {
+            return Ok(false);
+        } else {
+            rules[index] = desired;
+        }
+    } else {
+        rules.insert(0, desired);
+    }
+    Ok(true)
 }
 
 fn get(
@@ -423,11 +473,14 @@ fn get(
     if response.exit_code != 0 {
         return Err(K8sError::NotReady(format!("{resource} is unavailable")));
     }
-    serde_json::from_slice(&response.stdout)
-        .map_err(|_| K8sError::Parse("invalid Kubernetes response".into()))
+    read_json(&response.stdout)
 }
 
-fn small_file(fs: &dyn FsOps, path: &Path, limit: usize) -> Result<Vec<u8>, K8sError> {
+pub(crate) fn read_json(bytes: &[u8]) -> Result<Value, K8sError> {
+    serde_json::from_slice(bytes).map_err(|_| K8sError::Parse("invalid Kubernetes response".into()))
+}
+
+pub(crate) fn small_file(fs: &dyn FsOps, path: &Path, limit: usize) -> Result<Vec<u8>, K8sError> {
     if !fs.is_file(path.to_path_buf())? {
         return Err(invalid("expected a regular input file"));
     }
@@ -442,7 +495,7 @@ fn small_file(fs: &dyn FsOps, path: &Path, limit: usize) -> Result<Vec<u8>, K8sE
     Ok(contents)
 }
 
-fn invalid(message: &str) -> K8sError {
+pub(crate) fn invalid(message: &str) -> K8sError {
     K8sError::Validation(message.into())
 }
 
@@ -451,9 +504,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn direct_origin_probe_requires_the_exact_route_to_challenge() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        for (response, success) in [
+            (
+                "401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"forge\"",
+                true,
+            ),
+            ("401 Unauthorized", false),
+            ("200 OK", false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let thread = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line, "POST /forge/v1/dispatch HTTP/1.1\r\n");
+                let mut host = false;
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    host |= line.trim().eq_ignore_ascii_case("host: mcp.example.com");
+                    assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+                }
+                assert!(host);
+                let mut body = [0; 2];
+                reader.read_exact(&mut body).unwrap();
+                assert_eq!(&body, b"{}");
+                write!(
+                    socket,
+                    "HTTP/1.1 {response}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                )
+                .unwrap();
+            });
+            assert_eq!(probe_dispatch(&origin, "mcp.example.com").is_ok(), success);
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
     fn stages_only_the_dispatch_path_and_preserves_the_existing_origin() {
         let mut config = json!({"ingress": [
-            {"hostname": "mcp.example.com", "service": "http://localhost:8791", "originRequest": {"httpHostHeader": "mcp.example.com"}},
+            {"hostname": "mcp.example.com", "service": "http://localhost:8791", "originRequest": {"httpHostHeader": "localhost:8791", "noHappyEyeballs": true}},
             {"hostname": "other.example.com", "service": "http://localhost:1234"},
             {"service": "http_status:404"}
         ], "warp-routing": {"enabled":false}});
@@ -470,6 +569,17 @@ mod tests {
         assert!(update_origin(&mut config, &declaration, false).unwrap());
         assert_eq!(config["ingress"][0]["path"], DISPATCH_PATH);
         assert_eq!(config["ingress"][0]["service"], declaration.gateway_origin);
+        assert_eq!(
+            config["ingress"][0]["originRequest"]["httpHostHeader"],
+            "mcp.example.com"
+        );
+        assert_eq!(
+            config["ingress"][0]["originRequest"]["noHappyEyeballs"],
+            true
+        );
+        let mut modified = config.clone();
+        modified["ingress"][0]["originRequest"]["noHappyEyeballs"] = json!(false);
+        assert!(update_origin(&mut modified, &declaration, true).is_err());
         assert_eq!(config["ingress"][1], original["ingress"][0]);
         assert_eq!(config["ingress"][2], original["ingress"][1]);
         assert!(!update_origin(&mut config, &declaration, false).unwrap());

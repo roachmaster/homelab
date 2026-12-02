@@ -3,7 +3,25 @@
 {{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) -}}
 {{- fail "gateway.image must use an immutable SHA-256 digest" -}}
 {{- end -}}
-{{- $ip := required "gateway.clusterIP is required for the existing Cloudflare tunnel" .Values.gateway.clusterIP -}}
+{{- $ip := .Values.gateway.clusterIP -}}
+{{- $hostname := .Values.cloudflare.hostname -}}
+{{- with .Values.loadBalancer -}}
+  {{- if or (ne .provider "cloudflare-tunnel") (ne .path "/forge/v1/dispatch") -}}
+    {{- fail "loadBalancer must use the existing Cloudflare tunnel and exact Forge dispatch path" -}}
+  {{- end -}}
+  {{- if or (ne .service.namespace $.Release.Namespace) (ne .service.release $.Release.Name) (ne (int .service.port) 8791) -}}
+    {{- fail "loadBalancer service must match this gateway release, namespace and port 8791" -}}
+  {{- end -}}
+  {{- if and $ip (ne $ip .service.clusterIP) -}}
+    {{- fail "gateway.clusterIP conflicts with loadBalancer.service.clusterIP" -}}
+  {{- end -}}
+  {{- $ip = .service.clusterIP -}}
+  {{- $hostname = .hostname -}}
+{{- end -}}
+{{- $ip = required "a ClusterIP is required for the existing Cloudflare tunnel" $ip -}}
+{{- if or (not $hostname) (not (has $hostname .Values.gateway.allowedHosts)) -}}
+  {{- fail "gateway.allowedHosts must include the declared Cloudflare hostname" -}}
+{{- end -}}
 {{- $tokenSecret := required "gateway.tokenSecret is required" .Values.gateway.tokenSecret -}}
 {{- $host := include "forge-mcp-postgres.serviceHost" . -}}
 {{- $reader := printf "host=%s port=5432 dbname=%s user=forge_mcp_k3s_reader sslmode=disable" $host .Values.postgres.database -}}
@@ -25,7 +43,7 @@ data:
   server.json: |
     {{ $config | toJson }}
   cloudflare-origin: {{ printf "http://%s:8791" $ip | quote }}
-  cloudflare-hostname: {{ .Values.cloudflare.hostname | quote }}
+  cloudflare-hostname: {{ $hostname | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -99,7 +117,7 @@ kind: Service
 metadata:
   name: {{ .Release.Name }}-gateway
   annotations:
-    forge.thedevex.com/cloudflare-hostname: {{ .Values.cloudflare.hostname | quote }}
+    forge.thedevex.com/cloudflare-hostname: {{ $hostname | quote }}
 spec:
   type: ClusterIP
   clusterIP: {{ $ip | quote }}

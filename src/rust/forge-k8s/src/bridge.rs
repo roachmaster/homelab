@@ -19,6 +19,7 @@ use crate::k3s::tasks::{
     K3sNamespacesInput, K3sNamespacesReport, K3sNamespacesTask, K3sResourcesReport,
     K3sResourcesTask, K3sStatusReport, K3sStatusTask, BASELINE_NAMESPACES,
 };
+use crate::load_balancer;
 use crate::mcp_release::{self, TunnelInput, TunnelReport, Verifiers};
 use crate::port::{
     HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse, K3sRequest, Sleeper, StdSleeper,
@@ -58,6 +59,7 @@ pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
 pub const ROUTE_POSTGRES_SQL: &str = "k3s.postgres_sql";
 pub const ROUTE_REMOVE_FIXTURE: &str = "k3s.remove_fixture";
 pub const ROUTE_MCP_VERIFY_SECRET: &str = "k3s.mcp_verifier_secret";
+pub const ROUTE_LOAD_BALANCER_PLAN: &str = "k3s.load_balancer_plan";
 pub const ROUTE_TUNNEL_PLAN: &str = "cloudflare.tunnel_origin_plan";
 pub const ROUTE_TUNNEL_APPLY: &str = "cloudflare.tunnel_origin_apply";
 pub const ROUTE_HELM_TEMPLATE: &str = "helm.template";
@@ -80,6 +82,7 @@ pub enum K8sKind {
     HelmTemplate,
     RemoveFixture,
     McpVerifierSecret,
+    LoadBalancerPlan,
     TunnelPlan,
     TunnelApply,
     PostgresPlan,
@@ -108,6 +111,7 @@ pub enum K8sPayload {
     HelmTemplate(HelmTemplateInput),
     RemoveFixture(String),
     McpVerifierSecret(Verifiers),
+    LoadBalancerPlan(load_balancer::PlanInput),
     TunnelPlan(TunnelInput),
     TunnelApply(TunnelInput),
     PostgresPlan,
@@ -137,6 +141,7 @@ impl Payload for K8sPayload {
             Self::HelmTemplate(_) => K8sKind::HelmTemplate,
             Self::RemoveFixture(_) => K8sKind::RemoveFixture,
             Self::McpVerifierSecret(_) => K8sKind::McpVerifierSecret,
+            Self::LoadBalancerPlan(_) => K8sKind::LoadBalancerPlan,
             Self::TunnelPlan(_) => K8sKind::TunnelPlan,
             Self::TunnelApply(_) => K8sKind::TunnelApply,
             Self::PostgresPlan => K8sKind::PostgresPlan,
@@ -167,6 +172,7 @@ pub enum K8sResponse {
     HelmTemplate(HelmTemplateReport),
     RemoveFixture,
     McpVerifierSecret,
+    LoadBalancerPlan(load_balancer::Report),
     Tunnel(TunnelReport),
     Postgres(PostgresReport),
     PostgresRender(PostgresRenderReport),
@@ -442,6 +448,22 @@ where
             }
             mcp_release::publish_verifiers(ctx.state.fs.as_ref(), &ctx.state.k3s, input)?;
             Ok(K8sResponse::McpVerifierSecret)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_LOAD_BALANCER_PLAN, CONTRACT_VERSION)?,
+        K8sKind::LoadBalancerPlan,
+        |payload, ctx| {
+            let K8sPayload::LoadBalancerPlan(input) = payload else {
+                unreachable!()
+            };
+            load_balancer::plan(
+                ctx.state.fs.as_ref(),
+                &ctx.state.k3s,
+                input,
+                &ctx.state.config.k3s.allowed_namespaces,
+            )
+            .map(K8sResponse::LoadBalancerPlan)
         },
     )?;
     for (route, kind) in [

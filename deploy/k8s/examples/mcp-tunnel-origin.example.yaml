@@ -1,3 +1,4 @@
+# Legacy tunnel-origin input. New deployments use the Mission Control environment declaration.
 # Existing remotely managed Cloudflare tunnel. Account and tunnel IDs are identifiers.
 # Supply a scoped Cloudflare API token separately through --api-token-file.
 account: "00000000000000000000000000000000"
