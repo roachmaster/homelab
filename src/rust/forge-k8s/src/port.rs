@@ -40,6 +40,11 @@ pub enum K3sRequest {
     Hostname,
     StopHostPostgresClients,
     ReadPostgresManagerCredentials,
+    DeletePostgresManagerDraft {
+        uid: String,
+        resource_version: String,
+        volume_claim_uid: Option<String>,
+    },
     TcpForwardUnit(crate::tcp_forward::UnitAction),
     FenceHostPostgresSource,
     RestoreHostPostgresArchive(Vec<u8>),

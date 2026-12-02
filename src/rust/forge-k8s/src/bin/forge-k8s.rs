@@ -29,7 +29,8 @@ use forge_k8s::bridge::{
     ROUTE_TUNNEL_APPLY, ROUTE_TUNNEL_PLAN,
 };
 use forge_k8s::bridge::{
-    ROUTE_POSTGRES_MANAGER_CREDENTIALS, ROUTE_TCP_FORWARD_APPLY, ROUTE_TCP_FORWARD_PLAN,
+    ROUTE_POSTGRES_MANAGER_CLEAN, ROUTE_POSTGRES_MANAGER_CREDENTIALS, ROUTE_TCP_FORWARD_APPLY,
+    ROUTE_TCP_FORWARD_PLAN,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
@@ -55,6 +56,7 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
+  forge-k8s postgres-manager-clean-draft --claim-uid <uid> --config <config.yaml>
   forge-k8s postgres-manager-credentials --config <config.yaml>
   forge-k8s postgres-tcp-forward <plan|apply> --file <values.yaml> --config <config.yaml>
   forge-k8s postgres-host-fence --config <config.yaml>
@@ -241,6 +243,19 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "postgres-manager-clean-draft" => {
+            flag_value(&args, "--config").ok_or("missing --config")?;
+            let uid = flag_value(&args, "--claim-uid").ok_or("missing --claim-uid")?;
+            let envelope = Envelope::new(
+                header(ROUTE_POSTGRES_MANAGER_CLEAN, cmd)?,
+                K8sPayload::CleanPostgresManagerDraft(uid.into()),
+            );
+            let caller = K8sCallerContext::mutating_namespace(POSTGRES_NAMESPACE);
+            bridge
+                .dispatch(envelope, &K8sBridgeContext { caller, state })
+                .map_err(|err| err.to_string())?;
+            println!("Removed the unused PostgreSQL manager draft storage object.");
         }
         "postgres-manager-credentials" => {
             flag_value(&args, "--config").ok_or("missing --config")?;

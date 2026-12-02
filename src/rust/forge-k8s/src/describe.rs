@@ -226,6 +226,16 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "postgres.manager_clean_draft",
+        help: "Remove an unmounted claim or released volume left by the retired PostgreSQL manager draft.",
+        arguments: &[ArgumentDescriptor {
+            name: "claim_uid",
+            help: "Expected UID of the abandoned claim.",
+            data_type: DataType::Text,
+            presence: Presence::Required,
+        }],
+    },
+    CommandDescriptor {
         name: "postgres.manager_credentials",
         help: "Read the private PostgreSQL manager handoff from its namespace-scoped Secret.",
         arguments: NO_ARGS,

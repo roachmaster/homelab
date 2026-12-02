@@ -1,0 +1,7 @@
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+role: pg-proxy
+# Fill from a reviewed main release and its binary checksum before applying.
+release: null
+postgres:
+  # The reviewed operator bearer token is provisioned outside Git.
+  credentialsSecret: forge-pg-proxy-credentials

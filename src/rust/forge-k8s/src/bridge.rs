@@ -57,6 +57,7 @@ pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
 pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
 pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
+pub const ROUTE_POSTGRES_MANAGER_CLEAN: &str = "postgres.manager_clean_draft";
 pub const ROUTE_POSTGRES_MANAGER_CREDENTIALS: &str = "postgres.manager_credentials";
 pub const ROUTE_TCP_FORWARD_PLAN: &str = "postgres.tcp_forward_plan";
 pub const ROUTE_TCP_FORWARD_APPLY: &str = "postgres.tcp_forward_apply";
@@ -107,6 +108,7 @@ pub enum K8sKind {
     StopHostPostgresClients,
     MigrateHostPostgres,
     PostgresManagerCredentials,
+    CleanPostgresManagerDraft,
     TcpForwardPlan,
     TcpForwardApply,
     FenceHostPostgresSource,
@@ -150,6 +152,7 @@ pub enum K8sPayload {
     StopHostPostgresClients,
     MigrateHostPostgres,
     PostgresManagerCredentials,
+    CleanPostgresManagerDraft(String),
     TcpForward(PathBuf, crate::tcp_forward::Action),
     FenceHostPostgresSource,
     PostgresSchema(PathBuf, SchemaAction),
@@ -187,6 +190,7 @@ impl Payload for K8sPayload {
             Self::PostgresRender(_) => K8sKind::PostgresRender,
             Self::PostgresSql(_) => K8sKind::PostgresSql,
             Self::FenceHostPostgresSource => K8sKind::FenceHostPostgresSource,
+            Self::CleanPostgresManagerDraft(_) => K8sKind::CleanPostgresManagerDraft,
             Self::PostgresManagerCredentials => K8sKind::PostgresManagerCredentials,
             Self::TcpForward(_, crate::tcp_forward::Action::Plan) => K8sKind::TcpForwardPlan,
             Self::TcpForward(_, crate::tcp_forward::Action::Apply) => K8sKind::TcpForwardApply,
@@ -228,6 +232,7 @@ pub enum K8sResponse {
     HostPostgresMigrated(PathBuf),
     TcpForward(crate::tcp_forward::Report),
     PostgresManagerCredentials(PostgresManagerCredentials),
+    PostgresManagerDraftCleaned,
     HostPostgresSourceFenced,
     PostgresSchema(SchemaReport),
     HelmUpgradeInstall(HelmUpgradeInstallReport),
@@ -375,7 +380,10 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
         {
             return Err(AdmissionDenied);
         }
-        if matches!(dest, ROUTE_POSTGRES_SQL | ROUTE_POSTGRES_SCHEMA_APPLY) {
+        if matches!(
+            dest,
+            ROUTE_POSTGRES_SQL | ROUTE_POSTGRES_SCHEMA_APPLY | ROUTE_POSTGRES_MANAGER_CLEAN
+        ) {
             return if caller.allow_mutation
                 && caller.target_namespace.as_deref() == Some(POSTGRES_NAMESPACE)
                 && context
@@ -698,6 +706,17 @@ where
                     .map(K8sResponse::K3sKubeconfig)
             }
             _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_POSTGRES_MANAGER_CLEAN, CONTRACT_VERSION)?,
+        K8sKind::CleanPostgresManagerDraft,
+        |payload, ctx| {
+            let K8sPayload::CleanPostgresManagerDraft(uid) = payload else {
+                unreachable!("bridge guarantees variant match");
+            };
+            crate::manager_draft::cleanup(&ctx.state.k3s, &uid)?;
+            Ok(K8sResponse::PostgresManagerDraftCleaned)
         },
     )?;
     builder.register(

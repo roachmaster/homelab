@@ -20,6 +20,7 @@ hostTcpForward:
   source: 10.42.0.1
 podAnnotations:
   forge.thedevex.com/tls-config: manager-v1
+  forge.thedevex.com/peer-config: proxy-v1
 podSecurityContext:
   supplementalGroups: [111]
 config:
@@ -31,7 +32,7 @@ config:
     - "ident_file = '/etc/forge-pg-ident.conf'"
   pgHbaConfig: |
     local all postgres peer
-    local forge_agent forge_agent,forge_coding_worker,forge_coding_reconciler,homelab_mcp peer map=mission_control
+    local forge_agent forge_agent,forge_coding_worker,forge_coding_reconciler,homelab_mcp,forge_pg_proxy peer map=mission_control
     local all all reject
     host forge_agent forge_gpu_worker,muse_events 127.0.0.1/32 scram-sha-256
     host forge_agent forge_gpu_worker,muse_events 10.42.0.1/32 scram-sha-256

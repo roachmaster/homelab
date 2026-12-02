@@ -303,6 +303,32 @@ finished. Helm retains the claim, and the StorageClass uses a `Retain`
 reclaim policy so the disk data also survives claim deletion for manual
 recovery. The OCI archive can be reused independently of the smoke release.
 
+## Shared Forge role runtime
+
+The `forge-runtime` Helm chart uses the shared base image for both release
+verification and runtime. The `FORGE_ROLE` environment variable selects the
+executable without a shell. The first application role is `pg-proxy`.
+Init containers copy the role binary from a read-only, immutable Mission
+Control release directory, check its SHA-256 digest, and stage the role
+configuration in a private in-memory volume. The executable runs as PID 1.
+
+The main-only `forge-runtime-release` job builds
+`forge-pg-proxy` in the same Bookworm image family after the Rust CI check
+passes. Its artifact name includes the full main commit. Deployments use a
+reviewed artifact from that job or an authenticated main release selected
+by the release operator. Record the full commit, immutable binary path,
+SHA-256 checksum and `sourceRef: refs/heads/main` under `release` in
+`environments/mission-control/forge-pg-proxy.yaml`. The chart rejects a
+missing release. Pods copy from the staged release and need no GitHub
+credentials.
+
+Before applying the proxy, provision the `forge-pg-proxy-credentials`
+Secret with its `operator.token` and apply the PostgreSQL guard and values
+to install the dedicated peer identity. Use the existing Forge Helm
+commands to render and apply the `forge-runtime` chart in `database`.
+The pod checks its loopback health endpoint and uses the database Unix
+socket. The role deployment does not require migration 55.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

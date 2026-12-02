@@ -376,6 +376,40 @@ pub fn build_k3s_process_request(
             };
             Ok(request)
         }
+        K3sRequest::DeletePostgresManagerDraft {
+            uid,
+            resource_version,
+            volume_claim_uid,
+        } => {
+            let valid_uid = |uid: &str| {
+                uid.len() == 36 && uid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            };
+            if config.kubeconfig_path.is_none()
+                || !valid_uid(uid)
+                || volume_claim_uid.as_deref().is_some_and(|id| !valid_uid(id))
+                || resource_version.is_empty()
+                || !resource_version.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Err(K8sError::Validation(
+                    "invalid manager draft deletion preconditions".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            let path = volume_claim_uid.as_ref().map_or_else(
+                || "/api/v1/namespaces/database/persistentvolumeclaims/postgres-manager".into(),
+                |id| format!("/api/v1/persistentvolumes/pvc-{id}"),
+            );
+            argv.extend(["delete", "--raw", &path, "-f", "-"].map(str::to_owned));
+            let options = serde_json::json!({
+                "apiVersion": "v1", "kind": "DeleteOptions",
+                "preconditions": { "uid": uid, "resourceVersion": resource_version }
+            });
+            Ok(bounded_process(
+                config,
+                argv,
+                StdinPolicy::Bytes(options.to_string().into_bytes()),
+            ))
+        }
         K3sRequest::ReadPostgresManagerCredentials => {
             if config.kubeconfig_path.is_none() {
                 return Err(K8sError::Config(

@@ -263,3 +263,23 @@ public certificate are in the local operator's private
 `~/.config/forge/postgres-manager/` folder. The canceled pgAdmin draft left
 an unused retained claim. Evidence is under
 `/mnt/data/homelab-build/codex-postgres-manager-20261202`.
+
+## Shared Forge role runtime (December 2)
+
+Forge removed the abandoned pgAdmin PVC and its released PV object after
+checking the claim identity, reclaim policy and pod inventory. The retained
+disk directory was left in place. The headless PostgreSQL manager still
+accepts its verified TLS connection.
+
+The base-image smoke pod now selects its executable through `FORGE_ROLE`.
+Forge applied it and verified the new pod running after it printed
+`Hello world`. The `forge-runtime` chart stages a pinned release binary,
+verifies its digest and launches the selected role. The first role is
+`pg-proxy`. The chart's unpinned render failed as expected and a render
+fixture exercised the pinned manifest.
+
+The active main-derived native release and the available remote main
+artifacts lacked `forge-pg-proxy`. The candidate adds a main-only Rust CI
+publication job for the binary. The proxy has not been deployed and its
+candidate PostgreSQL peer configuration has not been applied. Evidence is
+under `/mnt/data/homelab-build/codex-forge-role-runtime-20261202`.

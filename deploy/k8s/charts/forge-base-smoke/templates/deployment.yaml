@@ -62,7 +62,12 @@ spec:
         - name: keep-alive
           image: {{ $image | quote }}
           imagePullPolicy: Never
-          command: {{ required "smoke.keepAlive.command is required" .Values.smoke.keepAlive.command | toJson }}
+          {{- $keepAlive := required "smoke.keepAlive.command is required" .Values.smoke.keepAlive.command }}
+          command: ["$(FORGE_ROLE_DIRECTORY)/$(FORGE_ROLE)"]
+          args: {{ rest $keepAlive | toJson }}
+          env:
+            - {name: FORGE_ROLE, value: {{ first $keepAlive | base | quote }}}
+            - {name: FORGE_ROLE_DIRECTORY, value: {{ first $keepAlive | dir | quote }}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -1,0 +1,12 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-runtime
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name | quote }}
+      forge.thedevex.com/role: {{ .Values.role | quote }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []

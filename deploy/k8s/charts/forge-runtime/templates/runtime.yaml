@@ -1,0 +1,129 @@
+{{- include "forge-runtime.validate" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+data:
+  checksum: {{ printf "%s  /opt/forge/runtime/%s" .Values.release.sha256 .Values.role | quote }}
+  config.json: |
+    {
+      "listen":{"host":"127.0.0.1","port":18087},
+      "db":{"host":"/database-socket","port":5432,"dbname":"forge_agent"},
+      "callers":{"operator":{"owner":"mission-control","token_file":"/opt/forge/private/operator.token"}}
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name | quote }}
+        forge.thedevex.com/role: {{ .Values.role | quote }}
+      annotations:
+        forge.thedevex.com/release-commit: {{ .Values.release.commit | quote }}
+        forge.thedevex.com/release-sha256: {{ .Values.release.sha256 | quote }}
+        checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10080
+        runAsGroup: 10080
+        fsGroup: 10080
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: stage-main-release
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/cp"]
+          args: ["--no-preserve=ownership", "--", "/source/forge-role", "/opt/forge/runtime/$(FORGE_ROLE)"]
+          env:
+            - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: release, mountPath: /source/forge-role, readOnly: true}
+            - {name: runtime, mountPath: /opt/forge/runtime}
+        - name: verify-main-release
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "--check", "--strict", "/declaration/checksum"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+        - name: prepare-role-configuration
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install"]
+          args: ["-m", "0600", "-t", "/opt/forge/private", "/input/config.json", "/input/operator.token"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: configuration-input, mountPath: /input, readOnly: true}
+            - {name: private, mountPath: /opt/forge/private}
+      containers:
+        - name: forge
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/opt/forge/runtime/$(FORGE_ROLE)"]
+          args: ["--config", "$(FORGE_ROLE_CONFIG)"]
+          env:
+            - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
+            - {name: FORGE_ROLE_CONFIG, value: /opt/forge/private/config.json}
+            - {name: FORGE_RELEASE_COMMIT, value: {{ .Values.release.commit | quote }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:18087/health"]
+            periodSeconds: 5
+          volumeMounts:
+            - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
+            - {name: private, mountPath: /opt/forge/private, readOnly: true}
+            - {name: database-socket, mountPath: /database-socket, readOnly: true}
+      volumes:
+        - name: release
+          hostPath:
+            path: {{ .Values.release.binaryPath | quote }}
+            type: File
+        - name: runtime
+          emptyDir: {}
+        - name: declaration
+          configMap: {name: {{ .Release.Name | quote }}}
+        - name: private
+          emptyDir:
+            medium: Memory
+        - name: database-socket
+          hostPath:
+            path: /run/postgresql
+            type: Directory
+        - name: configuration-input
+          projected:
+            defaultMode: 0440
+            sources:
+              - configMap:
+                  name: {{ .Release.Name | quote }}
+                  items:
+                    - {key: config.json, path: config.json}
+              - secret:
+                  name: {{ required "configure the pg-proxy credentials Secret" .Values.postgres.credentialsSecret | quote }}
+                  items:
+                    - {key: operator.token, path: operator.token}

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: forge-runtime
+description: Shared environment-selected Forge role runtime
+type: application
+version: 0.1.0

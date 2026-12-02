@@ -12,6 +12,7 @@ pub mod describe;
 pub mod error;
 pub mod helm;
 pub mod k3s;
+mod manager_draft;
 pub mod port;
 mod postgres_host_migration;
 pub mod recorded;
