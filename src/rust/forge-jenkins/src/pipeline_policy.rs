@@ -4,14 +4,17 @@
 //! trusted verifier must bind each gate and a versioned receipt contract before
 //! it can admit this plan. The receipt-bearing native v4 policy is independent.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PipelineScope {
     Branch,
     Main,
 }
 
 /// An exclusive threshold for line totals from the workspace report.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct LineCoverageThreshold {
     exclusive_percent: u8,
 }
@@ -30,7 +33,8 @@ impl LineCoverageThreshold {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AffectedMainBuild {
     Plan,
     Compile,
@@ -47,7 +51,8 @@ impl AffectedMainBuild {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "parameters", rename_all = "snake_case")]
 pub enum PipelineGate {
     Formatting,
     ImportsAndReexports,
@@ -59,6 +64,7 @@ pub enum PipelineGate {
     AffectedMainBuild(AffectedMainBuild),
     PlaywrightJourneys,
     QaHarness,
+    #[serde(rename = "postgresql_integration")]
     PostgreSqlIntegration,
     CandidateK3sSmoke,
 }
@@ -92,7 +98,7 @@ forge_macros::render_template!(
 );
 
 /// An ordered policy, intentionally independent of verifier admission.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct PipelinePlan {
     pub scope: PipelineScope,
     pub gates: &'static [PipelineGate],

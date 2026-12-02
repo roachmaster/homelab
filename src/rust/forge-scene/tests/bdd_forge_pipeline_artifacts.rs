@@ -9,6 +9,7 @@ use forge_core::{
     ingress::{Envelope, Header, RouteKey},
     io_client::IoClient,
 };
+use forge_k8s::runtime_release::RuntimeRole;
 use forge_k8s::{
     bridge::{CONTRACT_VERSION, ROUTE_RUNTIME_RELEASE_STAGE},
     build_bridge, runtime_release, CliHelmClient, K3sRequest, K3sResponse, K8sBridgeContext,
@@ -28,17 +29,20 @@ use std::{
 
 const FEATURE: &str = include_str!("../features/forge_pipeline_artifact_admission.feature");
 const ARTIFACT: &str = "/fixture/output/target/release/forge-pg-proxy";
+const CI_ARTIFACT: &str = "/fixture/output/target/release/forge-ci-service";
 const BINARY: &[u8] = b"\x7fELF fixture";
 const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SMOKE_RECEIPT: &str =
     "/var/lib/forge-provisioning/delivery-ci-results/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pg-proxy-smoke.json";
+const CI_SMOKE_RECEIPT: &str =
+    "/var/lib/forge-provisioning/delivery-ci-results/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ci-smoke.json";
 const RELEASE_DIR: &str =
     "/opt/homelab-forge/releases/forge-runtime-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// The general memory filesystem supports file rename. Model only the
 /// additional directory rename this staging test exercises.
 #[derive(Clone, Default)]
-struct ReleaseFs(MemoryFsClient);
+struct ReleaseFs(MemoryFsClient, RuntimeRole);
 
 impl IoClient for ReleaseFs {
     type Request = FsRequest;
@@ -47,7 +51,11 @@ impl IoClient for ReleaseFs {
 
     fn execute(&self, request: FsRequest) -> Result<FsResponse, FsError> {
         if let FsRequest::Rename { from, to } = &request {
-            let paths = ["bin/forge-pg-proxy", "release.json"];
+            let binary_path = match self.1 {
+                RuntimeRole::PgProxy => "bin/forge-pg-proxy",
+                RuntimeRole::Ci => "bin/forge-ci-service",
+            };
+            let paths = [binary_path, "release.json"];
             let mut files = Vec::new();
             for path in paths {
                 let FsResponse::Bytes(bytes) =
@@ -86,10 +94,14 @@ impl IoClient for CompletedBuild {
                 resource,
                 namespace,
                 ..
-            } if resource == "job/forge-proxy-main-build"
+            } if resource
+                == match self.fs.1 {
+                    RuntimeRole::PgProxy => "job/forge-proxy-main-build",
+                    RuntimeRole::Ci => "job/forge-ci-main-build",
+                }
                 && namespace.as_deref() == Some("cicd") =>
             {
-                completed_job()
+                completed_job(self.fs.1)
             }
             K3sRequest::InstallRuntimeBinary {
                 artifact,
@@ -117,7 +129,11 @@ impl IoClient for CompletedBuild {
     }
 }
 
-fn completed_job() -> Vec<u8> {
+fn completed_job(role: RuntimeRole) -> Vec<u8> {
+    let (package, binary) = match role {
+        RuntimeRole::PgProxy => ("forge-postgres", "forge-pg-proxy"),
+        RuntimeRole::Ci => ("forge-ci-service", "forge-ci-service"),
+    };
     serde_json::to_vec(&json!({
         "metadata": {
             "uid": "build-fixture",
@@ -133,7 +149,7 @@ fn completed_job() -> Vec<u8> {
                 "command": ["/usr/local/cargo/bin/cargo"],
                 "args": [
                     "build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked",
-                    "--offline", "--release", "-p", "forge-postgres", "--bin", "forge-pg-proxy",
+                    "--offline", "--release", "-p", package, "--bin", binary,
                 ],
                 "image": format!("localhost/forge-base@sha256:{}", "b".repeat(64)),
                 "volumeMounts": [
@@ -180,7 +196,11 @@ fn dispatch_stage(world: &mut World) -> Result<(), String> {
     let header =
         Header::new(route, "bdd-release-evidence").map_err(|error| format!("{error:?}"))?;
     let payload = K8sPayload::RuntimeReleaseStage(runtime_release::Input {
-        artifact: PathBuf::from(ARTIFACT),
+        role: world.build.fs.1,
+        artifact: PathBuf::from(match world.build.fs.1 {
+            RuntimeRole::PgProxy => ARTIFACT,
+            RuntimeRole::Ci => CI_ARTIFACT,
+        }),
         commit: MAIN.into(),
         sha256: sha256_hex(BINARY),
     });
@@ -210,6 +230,29 @@ fn smoke_receipt(checksum: String) -> Vec<u8> {
         "cleanup_confirmed": true,
     }))
     .unwrap()
+}
+
+#[test]
+fn ci_role_stages_only_its_own_binary_with_matching_protected_evidence() {
+    let mut world = World::default();
+    world.build.fs.1 = RuntimeRole::Ci;
+    let fs = world.build.fs.0.clone();
+    fs.seed_file(CI_ARTIFACT, BINARY);
+    fs.seed_root_owned_file(CI_SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+
+    let mut receipt: Value = serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
+    receipt["role"] = json!("ci");
+    receipt["artifact"]["path"] = json!("bin/forge-ci-service");
+    fs.seed_root_owned_file(CI_SMOKE_RECEIPT, serde_json::to_vec(&receipt).unwrap());
+    dispatch_stage(&mut world).unwrap();
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        world.report.unwrap()["binaryPath"],
+        format!("/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}/bin/forge-ci-service")
+    );
 }
 
 #[test]

@@ -1,8 +1,8 @@
 Feature: The native verifier plans the required Forge CI gates
-  The first executable scenarios exercise the branch and main policy
-  selected by the production verifier.
+  The Forge CI microservice exposes the branch and main verification plans
+  for the next policy through its authenticated dispatch.
 
-  Scenario: Branch CI requires executable line coverage above 85 percent
+  Scenario: The branch plan requires line coverage above 85 percent
     Given Forge can plan verification for an assigned feature branch
     When Forge constructs the native branch gate plan
     Then the gate requires a coverage stage with an exclusive threshold of 85 percent
@@ -15,5 +15,5 @@ Feature: The native verifier plans the required Forge CI gates
 
   Scenario: Main CI does not request unconditional full-workspace compilation
     Given Forge can plan verification for main
-    When Forge constructs the native main gate plan without a declared root change
+    When Forge constructs the native main gate plan
     Then compilation awaits an affected-crate selection and no unconditional workspace compilation is scheduled

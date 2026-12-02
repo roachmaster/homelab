@@ -2,7 +2,7 @@
 
 use forge_clients::fs::FsOps;
 use forge_jenkins::strict_json::strict_parse;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -30,16 +30,25 @@ impl fmt::Display for ConfigError {
 
 impl Error for ConfigError {}
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceMode {
+    #[default]
+    Verification,
+    Planning,
+}
+
 /// Boot-time configuration for `forge-ci-service`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceConfig {
+    pub mode: ServiceMode,
     /// Must be IPv4 `127.0.0.1:<port>` (port `0` allowed for ephemeral test binds).
     pub bind_addr: SocketAddr,
-    /// Bearer token required on every HTTP request (at least 16 bytes, no whitespace).
+    /// Bearer token for authenticated API requests (at least 16 bytes, no whitespace).
     pub bearer_token: String,
     /// Persistent directory holding `ledger.json` and `runs/run-<N>.log`.
     pub state_dir: PathBuf,
-    /// Mandatory verifier results directory where `<action_id>.json` receipts are checked.
+    /// Verifier results directory where `<action_id>.json` receipts are checked.
     pub results_root: PathBuf,
     /// Verifier argv prefix; `<action_id>` is appended as the final argument.
     pub check_command: Vec<String>,
@@ -56,9 +65,12 @@ pub struct ServiceConfig {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfigFile {
+    #[serde(default)]
+    mode: ServiceMode,
     bind_addr: SocketAddr,
     state_dir: PathBuf,
     results_root: PathBuf,
+    #[serde(default)]
     check_command: Vec<String>,
     #[serde(default)]
     token_file: Option<PathBuf>,
@@ -113,6 +125,7 @@ pub fn load_config_file(fs: &dyn FsOps, path: &Path) -> Result<ServiceConfig, Co
             .to_string()
     };
     let cfg = ServiceConfig {
+        mode: file_cfg.mode,
         bind_addr: file_cfg.bind_addr,
         bearer_token,
         state_dir: file_cfg.state_dir,
@@ -136,6 +149,7 @@ impl ServiceConfig {
         let state_dir = state_dir.into();
         let results_root = state_dir.join("results");
         Self {
+            mode: ServiceMode::Verification,
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8792),
             bearer_token: bearer_token.into(),
             state_dir,
@@ -168,8 +182,19 @@ impl ServiceConfig {
         }
         validate_abs_clean_path(&self.state_dir, "state_dir")?;
         validate_abs_clean_path(&self.results_root, "results_root")?;
-        if self.check_command.is_empty() || self.check_command[0].trim().is_empty() {
-            return Err(ConfigError::new("check_command must be non-empty"));
+        match (self.mode, self.check_command.first()) {
+            (ServiceMode::Verification, Some(executable)) => {
+                validate_abs_clean_path(&PathBuf::from(executable), "check_command[0]")?;
+            }
+            (ServiceMode::Verification, None) => {
+                return Err(ConfigError::new("verification mode requires check_command"));
+            }
+            (ServiceMode::Planning, Some(_)) => {
+                return Err(ConfigError::new(
+                    "planning mode cannot configure check_command",
+                ));
+            }
+            (ServiceMode::Planning, None) => {}
         }
         for (idx, part) in self.check_command.iter().enumerate() {
             if part.trim().is_empty() {
@@ -178,7 +203,6 @@ impl ServiceConfig {
                 )));
             }
         }
-        validate_abs_clean_path(&PathBuf::from(&self.check_command[0]), "check_command[0]")?;
         if !(1..=14_400).contains(&self.timeout_seconds) {
             return Err(ConfigError::new(
                 "timeout_seconds must be within 1..=14400 seconds",

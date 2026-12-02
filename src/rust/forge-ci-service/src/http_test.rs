@@ -1,4 +1,5 @@
 use super::*;
+use crate::boot::register;
 use crate::config::ServiceConfig;
 use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
 use forge_clients::fs::MemoryFsClient;
@@ -24,6 +25,74 @@ fn raw_http(addr: SocketAddr, req: &str) -> (u16, String, String) {
         .parse::<u16>()
         .unwrap();
     (status, head.to_string(), body.to_string())
+}
+
+#[test]
+fn planning_role_serves_authenticated_plans_and_rejects_execution_without_a_worker() {
+    let token = "test-bearer-token-0123456789";
+    let mut config = ServiceConfig::default_for_state_dir("/unused-ci-state", token);
+    config.bind_addr.set_port(0);
+    config.mode = ServiceMode::Planning;
+    config.check_command.clear();
+    let frozen = Registry::new()
+        .register(register_clients(FacadeConfig::empty()).unwrap())
+        .unwrap()
+        .register(register(config).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let (((), clients), service) = frozen.into_factories();
+    let runtime = service.bind(clients.create().unwrap()).create().unwrap();
+    let addr = runtime.bound_addr();
+    let dispatch = |auth: &str, destination: &str, body: &str| {
+        raw_http(addr, &format!(
+            "POST /forge/v1/dispatch HTTP/1.1\r\nHost: {addr}\r\n{auth}Forge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: {destination}\r\nForge-Request-Id: plan-test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len(),
+        ))
+    };
+    let auth = format!("Authorization: Bearer {token}\r\n");
+    assert_eq!(
+        dispatch("", ROUTE_PIPELINE_PLAN, r#"{"scope":"main"}"#).0,
+        401
+    );
+    assert_eq!(
+        dispatch(&auth, ROUTE_PIPELINE_PLAN, r#"{"scope":"release"}"#).0,
+        400
+    );
+    let (status, _, body) = dispatch(&auth, ROUTE_PIPELINE_PLAN, r#"{"scope":"branch"}"#);
+    assert_eq!(status, 200);
+    let response = strict_parse(body.as_bytes()).unwrap();
+    assert_eq!(response["payload"]["profile"], PIPELINE_PROFILE);
+    let gates = response["payload"]["plan"]["gates"].as_array().unwrap();
+    assert_eq!(gates.last().unwrap()["parameters"]["exclusive_percent"], 85);
+
+    let (status, _, body) = dispatch(
+        &auth,
+        ROUTE_SUBMIT,
+        r#"{"action_id":"00000000-0000-4000-8000-000000000001","branch_scope":"main"}"#,
+    );
+    assert_eq!(status, 409);
+    assert!(body.contains("verification is disabled in planning mode"));
+    assert_eq!(runtime.engine().stats().next_run_number, 1);
+
+    let (status, _, body) = raw_http(
+        addr,
+        &format!("GET /readyz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        strict_parse(body.as_bytes()).unwrap(),
+        json!({"ready": true})
+    );
+    let (status, _, body) = raw_http(
+        addr,
+        &format!("GET /health HTTP/1.1\r\nHost: {addr}\r\n{auth}Connection: close\r\n\r\n"),
+    );
+    assert_eq!(status, 200);
+    let health = strict_parse(body.as_bytes()).unwrap();
+    assert_eq!(health["mode"], "planning");
+    assert_eq!(health["pipeline_plan_profile"], PIPELINE_PROFILE);
+    assert_eq!(health["verification_profile"], Value::Null);
 }
 
 #[test]

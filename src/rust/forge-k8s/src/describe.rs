@@ -60,8 +60,16 @@ static TCP_FORWARD_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
 
 static RUNTIME_RELEASE_ARGS: &[ArgumentDescriptor] = &[
     ArgumentDescriptor {
+        name: "role",
+        help: "Runtime role, pg-proxy by default or ci for the pipeline service.",
+        data_type: DataType::Text,
+        presence: Presence::Optional {
+            default: Some("pg-proxy"),
+        },
+    },
+    ArgumentDescriptor {
         name: "artifact",
-        help: "Verified main proxy executable.",
+        help: "Verified main role executable.",
         data_type: DataType::Path,
         presence: Presence::Required,
     },
@@ -248,7 +256,7 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
     },
     CommandDescriptor {
         name: "runtime.release_stage",
-        help: "Install the verified main proxy binary into a new Mission Control release directory.",
+        help: "Install the verified main role binary into a new Mission Control release directory.",
         arguments: RUNTIME_RELEASE_ARGS,
     },
     CommandDescriptor {

@@ -12,6 +12,7 @@ use crate::validation::{
 use forge_clients::process::{
     EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy,
 };
+use std::path::Path;
 use std::time::Duration;
 
 fn bounded_process(config: &K3sConfig, argv: Vec<String>, stdin: StdinPolicy) -> ProcessRequest {
@@ -444,9 +445,18 @@ pub fn build_k3s_process_request(
                 } => {
                     validate_no_parent_traversal("runtime source", artifact)?;
                     validate_no_parent_traversal("runtime destination", destination)?;
+                    let allowed_binary = [
+                        crate::runtime_release::RuntimeRole::PgProxy,
+                        crate::runtime_release::RuntimeRole::Ci,
+                    ]
+                    .iter()
+                    .any(|role| {
+                        artifact.file_name().and_then(|name| name.to_str()) == Some(role.binary())
+                            && destination.ends_with(Path::new("bin").join(role.binary()))
+                    });
                     if !artifact.is_absolute()
                         || !destination.starts_with("/opt/homelab-forge/releases")
-                        || !destination.ends_with("bin/forge-pg-proxy")
+                        || !allowed_binary
                     {
                         return Err(K8sError::Validation(
                             "invalid runtime binary staging path".into(),

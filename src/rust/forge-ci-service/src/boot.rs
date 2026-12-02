@@ -1,6 +1,6 @@
 //! Effect-free boot registrar and two-stage factory runtime for `forge-ci-service`.
 
-use crate::config::{ConfigError, ServiceConfig};
+use crate::config::{ConfigError, ServiceConfig, ServiceMode};
 use crate::http::{bind_loopback, serve};
 use crate::ledger::LedgerError;
 use crate::supervisor::SupervisorEngine;
@@ -135,10 +135,14 @@ impl Drop for RunningCiService {
 /// [`FS_BINDING`], and [`PROCESS_STREAMING_BINDING`] before `Registry::freeze()`.
 pub fn register(config: ServiceConfig) -> Result<PreparedGroup<CiServiceRecipe>, BootError> {
     config.validate().map_err(BootError::Configuration)?;
+    let dependencies: &[&str] = match config.mode {
+        ServiceMode::Verification => &[FACADE_BINDING, FS_BINDING, PROCESS_STREAMING_BINDING],
+        ServiceMode::Planning => &[FACADE_BINDING],
+    };
     PreparedGroup::new(
         GROUP_ID,
         &[SERVICE_BINDING],
-        &[FACADE_BINDING, FS_BINDING, PROCESS_STREAMING_BINDING],
+        dependencies,
         CiServiceRecipe { config },
     )
     .map_err(BootError::Registration)

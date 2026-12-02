@@ -360,6 +360,28 @@ Verify the asset hashes, session resume, and source inspection through the
 local tunnel origin. Check the external Access flow separately. The agent
 runner and workers have their own lifecycle.
 
+### CI planning role
+
+`environments/mission-control/forge-ci.yaml` selects `FORGE_ROLE=ci` in
+`cicd`. The shared runtime copies `forge-ci-service` from the reviewed main
+release and checks its checksum. The `forge-runtime-build` chart selects the
+CI build Job with `role: ci`. `forge-k8s runtime-release-stage --role ci`
+checks that Job, the binary, and the protected `<commit>.ci-smoke.json`
+receipt before returning release values. The receipt binds the `ci` role,
+`bin/forge-ci-service`, its digest and confirmed cleanup to that main commit.
+Populate `release` before using `forge-k8s helm-render` and
+`forge-k8s helm-apply` with chart `forge-runtime`, namespace `cicd` and
+release `forge-ci`.
+
+The pod serves `ci.pipeline.plan@1` at `POST /forge/v1/dispatch` on its
+loopback listener. The bearer token comes from its own Helm-managed Secret.
+The request payload is `{"scope":"branch"}` or `{"scope":"main"}`. The
+response gives the ordered gates from the rendered policy. `/readyz` checks
+the local listener. `/health` requires the bearer and reports the service mode.
+Planning mode denies verification submissions and has no verifier process,
+database mount or Kubernetes API credential. The host verifier is still the
+execution service for admitted v4 actions.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

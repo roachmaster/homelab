@@ -4,7 +4,7 @@ use crate::base_image;
 use crate::config::K8sConfig;
 use crate::error::K8sError;
 use crate::helm::parse::HelmReleaseStatus;
-use crate::helm::postgres::{PostgresAction, PostgresReport, PostgresTask, POSTGRES_NAMESPACE};
+use crate::helm::postgres::{PostgresAction, PostgresReport, PostgresTask};
 use crate::helm::tasks::{
     HelmStatusInput, HelmStatusTask, HelmTemplateInput, HelmTemplateReport, HelmTemplateTask,
     HelmUninstallInput, HelmUninstallReport, HelmUninstallTask, HelmUpgradeInstallInput,
@@ -32,9 +32,7 @@ use crate::verify::health::{
 use crate::verify::smoke::{LiveK3sSmokeInput, LiveK3sSmokeReport, LiveK3sSmokeTask};
 use forge_clients::fs::FsOps;
 use forge_core::bridge::{Bridge, DuplicateRoute, RegistryBuilder};
-use forge_core::ingress::{
-    AdmissionDenied, AdmissionPolicy, Header, HeaderError, Payload, RouteKey,
-};
+use forge_core::ingress::{HeaderError, Payload, RouteKey};
 use forge_core::io_client::IoClient;
 use forge_core::task::Task;
 use serde::{Deserialize, Serialize};
@@ -42,6 +40,10 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+mod admission;
+
+pub use admission::K8sAdmissionPolicy;
 
 pub const CONTRACT_VERSION: u16 = 1;
 pub const EPHEMERAL_SMOKE_PREFIX: &str = "forge-hello-smoke-";
@@ -322,130 +324,6 @@ impl<K, H, P> K8sBridgeState<K, H, P> {
 pub struct K8sBridgeContext<K, H, P> {
     pub caller: K8sCallerContext,
     pub state: K8sBridgeState<K, H, P>,
-}
-
-/// Admission policy enforcing authentication, namespace allowlist, and mutation authority
-/// before any [`IoClient::execute`] call occurs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct K8sAdmissionPolicy {
-    pub allowed_namespaces: Vec<String>,
-}
-
-impl K8sAdmissionPolicy {
-    pub fn from_config(config: &K8sConfig) -> Self {
-        Self {
-            allowed_namespaces: config.helm.allowed_namespaces.clone(),
-        }
-    }
-
-    fn namespace_permitted(&self, ns: &str, context: &K8sCallerContext, route: &str) -> bool {
-        if route == ROUTE_K3S_LIVE_SMOKE
-            && context.allow_ephemeral_smoke_namespace
-            && ns.starts_with(EPHEMERAL_SMOKE_PREFIX)
-        {
-            return true;
-        }
-        self.allowed_namespaces.iter().any(|allowed| allowed == ns)
-    }
-}
-
-impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy {
-    fn admit(
-        &self,
-        header: &Header,
-        context: &K8sBridgeContext<K, H, P>,
-    ) -> Result<(), AdmissionDenied> {
-        let caller = &context.caller;
-        if !caller.authenticated {
-            return Err(AdmissionDenied);
-        }
-        let dest = header.route().destination();
-        if matches!(
-            dest,
-            ROUTE_POSTGRES_HOST_CLIENTS_STOP
-                | ROUTE_POSTGRES_HOST_MIGRATE
-                | ROUTE_POSTGRES_HOST_FENCE
-                | ROUTE_TCP_FORWARD_APPLY
-                | ROUTE_RUNTIME_RELEASE_STAGE
-        ) {
-            return if caller.allow_mutation && caller.target_namespace.is_none() {
-                Ok(())
-            } else {
-                Err(AdmissionDenied)
-            };
-        }
-        if dest == ROUTE_POSTGRES_MANAGER_CREDENTIALS
-            && (caller.target_namespace.as_deref() != Some(POSTGRES_NAMESPACE)
-                || !context
-                    .state
-                    .config
-                    .k3s
-                    .allowed_namespaces
-                    .iter()
-                    .any(|ns| ns == POSTGRES_NAMESPACE))
-        {
-            return Err(AdmissionDenied);
-        }
-        if matches!(
-            dest,
-            ROUTE_POSTGRES_SQL | ROUTE_POSTGRES_SCHEMA_APPLY | ROUTE_POSTGRES_MANAGER_CLEAN
-        ) {
-            return if caller.allow_mutation
-                && caller.target_namespace.as_deref() == Some(POSTGRES_NAMESPACE)
-                && context
-                    .state
-                    .config
-                    .k3s
-                    .allowed_namespaces
-                    .iter()
-                    .any(|ns| ns == POSTGRES_NAMESPACE)
-            {
-                Ok(())
-            } else {
-                Err(AdmissionDenied)
-            };
-        }
-        if dest == ROUTE_POSTGRES_INSTALL
-            && caller.target_namespace.as_deref() != Some(POSTGRES_NAMESPACE)
-        {
-            return Err(AdmissionDenied);
-        }
-        if dest == ROUTE_POSTGRES_PLAN
-            && caller
-                .target_namespace
-                .as_deref()
-                .is_some_and(|ns| ns != POSTGRES_NAMESPACE)
-        {
-            return Err(AdmissionDenied);
-        }
-        let is_mutating = matches!(
-            dest,
-            ROUTE_K3S_NAMESPACES
-                | ROUTE_K3S_INSTALL
-                | ROUTE_BASE_IMAGE_BUILD
-                | ROUTE_BASE_IMAGE_IMPORT
-                | ROUTE_REMOVE_FIXTURE
-                | ROUTE_MCP_VERIFY_SECRET
-                | ROUTE_TUNNEL_APPLY
-                | ROUTE_HELM_INSTALL_CLI
-                | ROUTE_POSTGRES_INSTALL
-                | ROUTE_HELM_UPGRADE_INSTALL
-                | ROUTE_HELM_UNINSTALL
-                | ROUTE_K3S_LIVE_SMOKE
-        );
-        if is_mutating
-            && !caller.allow_mutation
-            && !(dest == ROUTE_HELM_UPGRADE_INSTALL && caller.allow_dry_run_only)
-        {
-            return Err(AdmissionDenied);
-        }
-        if let Some(ns) = &caller.target_namespace {
-            if !self.namespace_permitted(ns, caller, dest) {
-                return Err(AdmissionDenied);
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Error returned while registering routes onto the `forge-k8s` [`Bridge`].

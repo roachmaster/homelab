@@ -1,4 +1,4 @@
-//! Admit a locally verified main proxy build without changing the active host selector.
+//! Admit a locally verified main role build without changing the active host selector.
 
 use crate::error::K8sError;
 use crate::mcp_release::{invalid, read_json, small_file};
@@ -10,12 +10,61 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const ROOT: &str = "/opt/homelab-forge/releases";
-const BINARY: &str = "bin/forge-pg-proxy";
 const SMOKE_RESULTS_ROOT: &str = "/var/lib/forge-provisioning/delivery-ci-results";
 const SMOKE_RECEIPT_LIMIT: usize = 16 * 1024;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RuntimeRole {
+    #[default]
+    PgProxy,
+    Ci,
+}
+
+impl RuntimeRole {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::PgProxy => "pg-proxy",
+            Self::Ci => "ci",
+        }
+    }
+
+    pub(crate) const fn binary(self) -> &'static str {
+        match self {
+            Self::PgProxy => "forge-pg-proxy",
+            Self::Ci => "forge-ci-service",
+        }
+    }
+
+    const fn package(self) -> &'static str {
+        match self {
+            Self::PgProxy => "forge-postgres",
+            Self::Ci => "forge-ci-service",
+        }
+    }
+
+    const fn job(self) -> &'static str {
+        match self {
+            Self::PgProxy => "job/forge-proxy-main-build",
+            Self::Ci => "job/forge-ci-main-build",
+        }
+    }
+}
+
+impl std::str::FromStr for RuntimeRole {
+    type Err = K8sError;
+
+    fn from_str(role: &str) -> Result<Self, Self::Err> {
+        match role {
+            "pg-proxy" => Ok(Self::PgProxy),
+            "ci" => Ok(Self::Ci),
+            _ => Err(invalid("runtime release role must be pg-proxy or ci")),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
+    pub role: RuntimeRole,
     pub artifact: PathBuf,
     pub commit: String,
     pub sha256: String,
@@ -31,7 +80,7 @@ pub struct Report {
     build_uid: String,
 }
 
-/// Protected verifier wire format. A proxy build Job and the release caller
+/// Protected verifier wire format. A build Job and the release caller
 /// have no authority to provide or override this evidence.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,7 +109,11 @@ enum SmokeStatus {
 }
 
 fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
-    let path = Path::new(SMOKE_RESULTS_ROOT).join(format!("{}.pg-proxy-smoke.json", input.commit));
+    let path = Path::new(SMOKE_RESULTS_ROOT).join(format!(
+        "{}.{}-smoke.json",
+        input.commit,
+        input.role.name()
+    ));
     let FsResponse::Bytes(raw) = fs
         .execute(FsRequest::ReadRootOwnedFile {
             path,
@@ -75,8 +128,8 @@ fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
     if evidence.version != 1
         || evidence.source_ref != "refs/heads/main"
         || evidence.source_commit != input.commit
-        || evidence.role != "pg-proxy"
-        || evidence.artifact.path != BINARY
+        || evidence.role != input.role.name()
+        || evidence.artifact.path != format!("bin/{}", input.role.binary())
         || evidence.artifact.sha256 != input.sha256
         || evidence.status != SmokeStatus::Passed
         || !evidence.cleanup_confirmed
@@ -91,7 +144,7 @@ fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
 fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), K8sError> {
     let bytes = small_file(fs, path, 128 * 1024 * 1024)?;
     if !bytes.starts_with(b"\x7fELF") || format!("{:x}", Sha256::digest(&bytes)) != expected {
-        return Err(invalid("main proxy ELF checksum mismatch"));
+        return Err(invalid("main runtime ELF checksum mismatch"));
     }
     Ok(())
 }
@@ -101,7 +154,7 @@ fn completed_build(
     input: &Input,
 ) -> Result<String, K8sError> {
     let response = client.execute(K3sRequest::KubectlGet {
-        resource: "job/forge-proxy-main-build".into(),
+        resource: input.role.job().into(),
         namespace: Some("cicd".into()),
         all_namespaces: false,
         selector: None,
@@ -125,7 +178,11 @@ fn completed_build(
         .flatten()
         .find(|volume| volume["name"] == "output")
         .and_then(|volume| volume["hostPath"]["path"].as_str())
-        .map(|path| Path::new(path).join("target/release/forge-pg-proxy"));
+        .map(|path| {
+            Path::new(path)
+                .join("target/release")
+                .join(input.role.binary())
+        });
     let container = &spec["containers"][0];
     let mounts = container["volumeMounts"].as_array().into_iter().flatten();
     let has_output = mounts.clone().any(|mount| {
@@ -152,9 +209,9 @@ fn completed_build(
         "--offline",
         "--release",
         "-p",
-        "forge-postgres",
+        input.role.package(),
         "--bin",
-        "forge-pg-proxy"
+        input.role.binary()
     ]);
     if !complete
         || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
@@ -171,7 +228,7 @@ fn completed_build(
             .is_some_and(crate::base_image::sha256_digest)
     {
         return Err(invalid(
-            "artifact does not match the completed main proxy build Job",
+            "artifact does not match the completed main runtime build Job",
         ));
     }
     job["metadata"]["uid"]
@@ -185,9 +242,9 @@ pub(crate) fn stage(
     client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
     input: Input,
 ) -> Result<Report, K8sError> {
-    crate::validation::validate_no_parent_traversal("main proxy artifact", &input.artifact)?;
+    crate::validation::validate_no_parent_traversal("main runtime artifact", &input.artifact)?;
     if !input.artifact.is_absolute()
-        || input.artifact.file_name().and_then(|s| s.to_str()) != Some("forge-pg-proxy")
+        || input.artifact.file_name().and_then(|s| s.to_str()) != Some(input.role.binary())
         || input.commit.len() != 40
         || !input
             .commit
@@ -195,7 +252,9 @@ pub(crate) fn stage(
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         || !crate::base_image::sha256_digest(&format!("sha256:{}", input.sha256))
     {
-        return Err(invalid("expected a main commit and pinned proxy artifact"));
+        return Err(invalid(
+            "expected a main commit and pinned runtime artifact",
+        ));
     }
     let host = client.execute(K3sRequest::Hostname)?;
     let main = client.execute(K3sRequest::RuntimeMainCommit)?;
@@ -211,12 +270,16 @@ pub(crate) fn stage(
     let build_uid = completed_build(client, &input)?;
     require_smoke(fs, &input)?;
     let root = Path::new(ROOT);
-    let destination = root.join(format!("forge-runtime-{}", input.commit));
+    let destination = match input.role {
+        RuntimeRole::PgProxy => root.join(format!("forge-runtime-{}", input.commit)),
+        RuntimeRole::Ci => root.join(format!("forge-runtime-ci-{}", input.commit)),
+    };
+    let binary_path = Path::new("bin").join(input.role.binary());
     let report = Report {
         source_ref: "refs/heads/main".into(),
         commit: input.commit,
         sha256: input.sha256,
-        binary_path: destination.join(BINARY),
+        binary_path: destination.join(&binary_path),
         build_uid,
     };
     if fs.exists(destination.clone())? {
@@ -249,7 +312,7 @@ pub(crate) fn stage(
         ));
     };
     let publish = || -> Result<(), K8sError> {
-        let binary = staged.join(BINARY);
+        let binary = staged.join(binary_path);
         let result = client.execute(K3sRequest::InstallRuntimeBinary {
             artifact: input.artifact,
             destination: binary.clone(),

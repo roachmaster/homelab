@@ -1,5 +1,5 @@
 {{- define "forge-runtime.validate" -}}
-{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") -}}
+{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") -}}
 {{- $role := get $roles (default "" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported FORGE_ROLE" -}}
@@ -39,5 +39,13 @@
 {{- if not $configMounted -}}
 {{- fail "mount the selected portal configuration file" -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "forge-runtime.operatorSecret" -}}
+{{- if eq .Values.role "ci" -}}
+{{- printf "%s-credentials" .Release.Name -}}
+{{- else -}}
+{{- required "configure the pg-proxy credentials Secret" .Values.postgres.credentialsSecret -}}
 {{- end -}}
 {{- end -}}

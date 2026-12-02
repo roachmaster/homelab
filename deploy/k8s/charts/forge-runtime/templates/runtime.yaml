@@ -1,5 +1,6 @@
 {{- include "forge-runtime.validate" . -}}
 {{- $portal := eq .Values.role "portal" -}}
+{{- $ci := eq .Values.role "ci" -}}
 {{- $assets := printf "%s/assets" (.Values.release.binaryPath | dir | dir) -}}
 apiVersion: v1
 kind: ConfigMap
@@ -20,6 +21,15 @@ data:
       default_backend web
     backend web
       server portal 127.0.0.1:8788
+  {{- else if $ci }}
+  config.json: |
+    {
+      "mode":"planning",
+      "bind_addr":"127.0.0.1:8792",
+      "state_dir":"/var/lib/forge-ci-service",
+      "results_root":"/var/lib/forge-ci-service/results",
+      "token_file":"/opt/forge/private/operator.token"
+    }
   {{- else }}
   config.json: |
     {
@@ -141,6 +151,8 @@ spec:
             exec:
               {{- if $portal }}
               command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: portal.thedevex.com", "http://127.0.0.1:8788/agents"]
+              {{- else if $ci }}
+              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8792/readyz"]
               {{- else }}
               command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:18087/health"]
               {{- end }}
@@ -155,7 +167,9 @@ spec:
             {{- end }}
             {{- else }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
+            {{- if not $ci }}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
+            {{- end }}
             {{- end }}
         {{- if $portal }}
         - name: tunnel-bridge
@@ -190,10 +204,12 @@ spec:
         - name: private
           emptyDir:
             medium: Memory
+        {{- if not $ci }}
         - name: database-socket
           hostPath:
             path: /run/postgresql
             type: Directory
+        {{- end }}
         - name: configuration-input
           projected:
             defaultMode: 0440
@@ -203,7 +219,7 @@ spec:
                   items:
                     - {key: config.json, path: config.json}
               - secret:
-                  name: {{ required "configure the pg-proxy credentials Secret" .Values.postgres.credentialsSecret | quote }}
+                  name: {{ include "forge-runtime.operatorSecret" . | quote }}
                   items:
                     - {key: operator.token, path: operator.token}
         {{- end }}

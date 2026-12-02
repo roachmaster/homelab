@@ -1,6 +1,11 @@
 {{- if ne .Release.Namespace "cicd" -}}
 {{- fail "the local Forge runtime builder must run in cicd" -}}
 {{- end -}}
+{{- $roles := dict "pg-proxy" (dict "job" "forge-proxy-main-build" "package" "forge-postgres" "binary" "forge-pg-proxy") "ci" (dict "job" "forge-ci-main-build" "package" "forge-ci-service" "binary" "forge-ci-service") -}}
+{{- $role := get $roles (default "pg-proxy" .Values.role) -}}
+{{- if not $role -}}
+{{- fail "unsupported Forge runtime build role" -}}
+{{- end -}}
 {{- if not (regexMatch "^[0-9a-f]{40}$" (default "" .Values.sourceCommit)) -}}
 {{- fail "specify the full main source commit" -}}
 {{- end -}}
@@ -16,7 +21,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: forge-proxy-main-build
+  name: {{ $role.job }}
   annotations:
     forge.thedevex.com/source-commit: {{ .Values.sourceCommit | quote }}
 spec:
@@ -36,7 +41,7 @@ spec:
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
           command: ["/usr/local/cargo/bin/cargo"]
-          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", "forge-postgres", "--bin", "forge-pg-proxy"]
+          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", {{ $role.package | quote }}, "--bin", {{ $role.binary | quote }}]
           env:
             - {name: CARGO_HOME, value: /out/cargo}
             - {name: CARGO_TARGET_DIR, value: /out/target}

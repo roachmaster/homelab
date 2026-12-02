@@ -57,7 +57,7 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
-  forge-k8s runtime-release-stage --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
+  forge-k8s runtime-release-stage [--role pg-proxy|ci] --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
   forge-k8s postgres-manager-clean-draft --claim-uid <uid> --config <config.yaml>
   forge-k8s postgres-manager-credentials --config <config.yaml>
   forge-k8s postgres-tcp-forward <plan|apply> --file <values.yaml> --config <config.yaml>
@@ -249,6 +249,10 @@ fn run() -> Result<(), String> {
         "runtime-release-stage" => {
             flag_value(&args, "--config").ok_or("missing --config")?;
             let input = forge_k8s::runtime_release::Input {
+                role: flag_value(&args, "--role")
+                    .unwrap_or("pg-proxy")
+                    .parse::<forge_k8s::runtime_release::RuntimeRole>()
+                    .map_err(|error| error.to_string())?,
                 artifact: flag_value(&args, "--artifact")
                     .ok_or("missing --artifact")?
                     .into(),
