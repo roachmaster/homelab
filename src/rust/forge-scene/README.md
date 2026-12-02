@@ -62,6 +62,12 @@ bound, both are empty defaults and the dog answers "stray".
 
 ## Features in this crate
 
+The `forge_edge_*.feature` files specify the links in the target component
+diagram. Each names its source, destination, and direction. Direction follows
+the application request or data transfer. A reply completes the same exchange.
+When a worker reads stored data, the arrow points from storage to the consumer.
+A bidirectional link carries independent messages in both directions.
+
 | Feature | Module under test | Covers |
 | --- | --- | --- |
 | `dog.feature` | generated dog scene | optional defaults, singleton, transient, lazy, assisted, decorator, required-missing at freeze, test double |

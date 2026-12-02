@@ -40,4 +40,4 @@ Feature: An agent proxy owns feature work for one assigned agent
     When a required check fails or coverage fails to clear the threshold
     Then the proxy records the failed gate and keeps the candidate out of the merge workflow
     And a repair attempt uses the current owner's assigned branch and persistent workspace
-    And exhausted recovery settles the work in the dead-letter queue and releases the active slot
+    And exhausted recovery records the attempt in the dead-letter queue for retry evaluation and frees the active slot

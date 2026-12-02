@@ -47,4 +47,4 @@ Feature: Plan review gives the planner one actionable list of required changes
     When the planner and reviewer disagree about whether a compromise meets the brief
     Then the independent reviewer receives the brief, blocker history, and proposed alternatives
     And the review decision records which acceptance condition the alternative satisfies or which requirement remains unmet
-    And exhausted review attempts settle the planning event in the dead-letter queue with the unresolved requirement
+    And Forge records exhausted review attempts and the unresolved requirement in the dead-letter queue for retry evaluation

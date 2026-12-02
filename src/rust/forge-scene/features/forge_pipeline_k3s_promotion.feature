@@ -27,7 +27,7 @@ Feature: Forge promotes a verified main release to a declared K3s role
   Scenario: Exhausted staging recovery closes the promotion attempt
     Given artifact staging recovery needs a bounded retry budget
     When Forge exhausts that budget without a usable artifact
-    Then Forge records the terminal staging failure in the dead-letter queue before any cluster mutation
+    Then Forge records the staging failure in the dead-letter queue for retry evaluation before any cluster mutation
     And the next queued deployment can proceed without operator input
 
   Scenario: An invalid YAML declaration fails preflight

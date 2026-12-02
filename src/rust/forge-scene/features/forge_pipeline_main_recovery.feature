@@ -47,17 +47,17 @@ Feature: A failed main test holds the merge queue while Forge repairs main
     And a confirmed failure of the repair schedules eligible high-priority follow-up work
 
   Scenario: Exhausted repair attempts preserve the failure and keep main held
-    Given Forge can settle exhausted repair work separately from the main recovery hold
+    Given Forge can record exhausted repair attempts separately from the main recovery hold
     When a repair event exhausts its retry budget
-    Then that repair event moves to the dead-letter queue with its evidence
+    Then Forge records the failed attempt and its evidence in PostgreSQL for retry evaluation
     And the recovery hold retains the failure and repair history until a verified fix passes
 
-  Scenario: An exhausted repair has an automatic successor when another approach is available
+  Scenario: An exhausted repair retries automatically when another approach is available
     Given Forge can evaluate alternate repair approaches and eligible agents within the active failure's recovery budget
     When a repair is dead-lettered and a materially different eligible approach remains
-    Then Forge queues one linked high-priority repair carrying the failure evidence and prior repair history
-    And the successor consumes the existing recovery budget and ordinary pull requests remain queued
-    And repeating the terminal notification creates no duplicate repair
+    Then Forge queues one high-priority attempt on the original repair event with the failure evidence and prior repair history
+    And the attempt uses the alternate approach within the existing recovery budget while ordinary pull requests remain queued
+    And repeating the failure notification leaves a single eligible repair attempt
 
   Scenario: A stalled recovery resumes when a new repair path becomes available
     Given Forge can retain a recovery hold separately from individual repair events
