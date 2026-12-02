@@ -3,14 +3,15 @@
 {{- $ci := eq .Values.role "ci" -}}
 {{- $mcp := eq .Values.role "mcp" -}}
 {{- $agent := eq .Values.role "source-agent" -}}
+{{- $relay := eq .Values.role "event-relay" -}}
 {{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
 {{- $assets := printf "%s/assets" ($artifact.binaryPath | dir | dir) -}}
 {{- $agentSource := printf "%s/source" ($artifact.binaryPath | dir | dir) -}}
 {{- $endpointPort := ternary 8791 9443 $mcp -}}
 {{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
-{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996) .Values.role) -}}
-{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987) .Values.role) -}}
+{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081) .Values.role) -}}
+{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081) .Values.role) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -60,7 +61,7 @@ data:
       "max_retained_logs":{{ int64 .Values.ci.logging.maxRetainedLogs }},
       "token_file":"/opt/forge/private/operator.token"
     }
-  {{- else }}
+  {{- else if not $relay }}
   config.json: |
     {
       "listen":{"host":"127.0.0.1","port":18087},
@@ -75,7 +76,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   replicas: 1
-  {{- if or $portal $endpoint }}
+  {{- if or $portal $endpoint $relay }}
   strategy:
     type: Recreate
   {{- end }}
@@ -87,6 +88,9 @@ spec:
       labels:
         app.kubernetes.io/name: {{ .Release.Name | quote }}
         forge.thedevex.com/role: {{ .Values.role | quote }}
+        {{- if $relay }}
+        forge.thedevex.com/jetstream-client: "true"
+        {{- end }}
       annotations:
         forge.thedevex.com/release-commit: {{ $artifact.commit | quote }}
         forge.thedevex.com/release-sha256: {{ $artifact.sha256 | quote }}
@@ -97,7 +101,7 @@ spec:
         checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
     spec:
       automountServiceAccountToken: false
-      {{- if $endpoint }}
+      {{- if or $endpoint $relay }}
       nodeSelector: {kubernetes.io/hostname: mission-control}
       {{- end }}
       {{- if $portal }}
@@ -149,7 +153,7 @@ spec:
           volumeMounts:
             - {name: declaration, mountPath: /declaration, readOnly: true}
             - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
-        {{- else if not $endpoint }}
+        {{- else if not (or $endpoint $relay) }}
         - name: prepare-role-configuration
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -170,19 +174,29 @@ spec:
           command: ["/opt/forge/runtime/$(FORGE_ROLE)"]
           {{- if or $portal $agent }}
           args: ["serve", "--config", "$(FORGE_ROLE_CONFIG)"]
+          {{- else if $relay }}
+          args: []
           {{- else }}
           args: ["--config", "$(FORGE_ROLE_CONFIG)"]
           {{- end }}
           env:
             - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
+            {{- if $relay }}
+            - {name: FORGE_RELAY_OWNER, value: {{ .Values.relay.owner | quote }}}
+            - {name: FORGE_RELAY_NATS_URL, value: "nats://forge-jetstream.cicd.svc.cluster.local:4222"}
+            {{- else }}
             - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else if $endpoint }}{{ $endpointConfig | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
+            {{- end }}
             - {name: FORGE_RELEASE_COMMIT, value: {{ $artifact.commit | quote }}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           readinessProbe:
-            {{- if $agent }}
+            {{- if $relay }}
+            exec:
+              command: ["/usr/bin/test", "-f", "/run/forge-relay-state/ready"]
+            {{- else if $agent }}
             # Check the IPv4 loopback listener without opening an unauthenticated TLS connection.
             exec:
               command: ["/usr/bin/grep", "-Eq", "0100007F:24E3 [0-9A-F:]+ 0A ", "/proc/net/tcp"]
@@ -221,7 +235,7 @@ spec:
               {{- end }}
             {{- end }}
             periodSeconds: 5
-          {{- if or $ci $endpoint }}
+          {{- if or $ci $endpoint $relay }}
           resources:
             requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
             limits: {cpu: 500m, memory: {{ ternary "256Mi" "128Mi" $mcp }}, ephemeral-storage: 128Mi}
@@ -245,6 +259,10 @@ spec:
             - {name: agent-roots, mountPath: /etc/homelab-forge/agent/ca.der, readOnly: true}
             - {name: agent-peer, mountPath: /etc/homelab-forge/agent/client.der, readOnly: true}
             - {name: agent-source, mountPath: {{ $agentSource | quote }}, readOnly: true}
+            {{- else if $relay }}
+            - {name: jetstream-publisher, mountPath: /run/forge-relay-nats, readOnly: true}
+            - {name: database-socket, mountPath: /run/postgresql, readOnly: true}
+            - {name: relay-state, mountPath: /run/forge-relay-state}
             {{- else }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
             {{- if not $ci }}
@@ -310,6 +328,20 @@ spec:
           hostPath: {path: /etc/homelab-forge/agent/client.der, type: File}
         - name: agent-source
           hostPath: {path: {{ $agentSource | quote }}, type: Directory}
+        {{- else if $relay }}
+        - name: jetstream-publisher
+          secret:
+            secretName: forge-jetstream-publisher
+            defaultMode: 0440
+            items:
+              - {key: username, path: username}
+              - {key: password, path: password}
+        - name: database-socket
+          hostPath: {path: /run/postgresql, type: Directory}
+        - name: relay-state
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         {{- else }}
         - name: private
           emptyDir:

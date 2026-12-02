@@ -18,6 +18,7 @@ pub enum RuntimeRole {
     #[default]
     PgProxy,
     Ci,
+    EventRelay,
 }
 
 impl RuntimeRole {
@@ -25,6 +26,7 @@ impl RuntimeRole {
         match self {
             Self::PgProxy => "pg-proxy",
             Self::Ci => "ci",
+            Self::EventRelay => "event-relay",
         }
     }
 
@@ -32,6 +34,7 @@ impl RuntimeRole {
         match self {
             Self::PgProxy => "forge-pg-proxy",
             Self::Ci => "forge-ci-service",
+            Self::EventRelay => "forge-event-relay",
         }
     }
 
@@ -39,6 +42,7 @@ impl RuntimeRole {
         match self {
             Self::PgProxy => "forge-postgres",
             Self::Ci => "forge-ci-service",
+            Self::EventRelay => "forge-postgres",
         }
     }
 
@@ -46,6 +50,7 @@ impl RuntimeRole {
         match self {
             Self::PgProxy => "job/forge-proxy-main-build".into(),
             Self::Ci => format!("job/forge-ci-main-build-{commit}"),
+            Self::EventRelay => format!("job/forge-relay-build-{commit}"),
         }
     }
 }
@@ -57,7 +62,10 @@ impl std::str::FromStr for RuntimeRole {
         match role {
             "pg-proxy" => Ok(Self::PgProxy),
             "ci" => Ok(Self::Ci),
-            _ => Err(invalid("runtime release role must be pg-proxy or ci")),
+            "event-relay" => Ok(Self::EventRelay),
+            _ => Err(invalid(
+                "runtime release role must be pg-proxy, ci, or event-relay",
+            )),
         }
     }
 }
@@ -201,7 +209,7 @@ fn completed_build(
         .into_iter()
         .flatten()
         .any(|volume| volume["name"] == "source" && volume["hostPath"]["type"] == "Directory");
-    let args = serde_json::json!([
+    let mut args = vec![
         "build",
         "--manifest-path",
         "/source/src/rust/Cargo.toml",
@@ -211,8 +219,11 @@ fn completed_build(
         "-p",
         input.role.package(),
         "--bin",
-        input.role.binary()
-    ]);
+        input.role.binary(),
+    ];
+    if input.role == RuntimeRole::EventRelay {
+        args.extend(["--features", "jetstream"]);
+    }
     if !complete
         || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
         || output.as_deref() != Some(input.artifact.as_path())
@@ -221,7 +232,7 @@ fn completed_build(
         || !has_source
         || !source_dir_exists
         || !target_matches
-        || container["args"] != args
+        || container["args"] != serde_json::json!(args)
         || !container["image"]
             .as_str()
             .and_then(|image| image.strip_prefix("localhost/forge-base@"))
@@ -273,6 +284,7 @@ pub(crate) fn stage(
     let destination = match input.role {
         RuntimeRole::PgProxy => root.join(format!("forge-runtime-{}", input.commit)),
         RuntimeRole::Ci => root.join(format!("forge-runtime-ci-{}", input.commit)),
+        RuntimeRole::EventRelay => root.join(format!("forge-runtime-event-relay-{}", input.commit)),
     };
     let binary_path = Path::new("bin").join(input.role.binary());
     let report = Report {

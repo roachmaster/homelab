@@ -1,0 +1,145 @@
+use forge_clients::fs::{FsService, MemoryFsClient};
+use forge_clients::jetstream::{ConfigureReport, ConfigureRequest, JetStreamError};
+use forge_core::io_client::IoClient;
+use forge_k8s::error::K8sError;
+use forge_k8s::jetstream::{configure, Report, NAMESPACE};
+use forge_k8s::port::{K3sRequest, K3sResponse};
+use forge_scene::bdd::{ensure, verify, Steps};
+use serde_json::json;
+use std::{cell::RefCell, path::Path};
+
+const DECLARATION: &str = include_str!(
+    "../../../../deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml"
+);
+
+#[derive(Default)]
+struct Kubernetes {
+    calls: RefCell<Vec<K3sRequest>>,
+    public: bool,
+}
+
+impl IoClient for Kubernetes {
+    type Request = K3sRequest;
+    type Response = K3sResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: K3sRequest) -> Result<K3sResponse, K8sError> {
+        self.calls.borrow_mut().push(request.clone());
+        let output = match request {
+            K3sRequest::KubectlGet {
+                resource,
+                namespace,
+                ..
+            } if resource == "service/forge-jetstream"
+                && namespace.as_deref() == Some(NAMESPACE) =>
+            {
+                json!({
+                    "metadata": {
+                        "name": "forge-jetstream",
+                        "namespace": "cicd",
+                        "annotations": {"meta.helm.sh/release-name": "forge-jetstream"}
+                    },
+                    "spec": {
+                        "type": if self.public {"NodePort"} else {"ClusterIP"},
+                        "clusterIP": "10.43.4.9",
+                        "selector": {"app.kubernetes.io/name": "forge-jetstream"},
+                        "ports": [{"port": 4222}]
+                    }
+                })
+            }
+            K3sRequest::ReadJetStreamAdmin => {
+                json!({"username": "admin", "password": "fixture-password-only-000000000000"})
+            }
+            _ => return Err(K8sError::Io("unexpected Kubernetes operation".into())),
+        };
+        Ok(K3sResponse {
+            exit_code: 0,
+            stdout: output.to_string().into_bytes(),
+            stderr: String::new(),
+        })
+    }
+}
+
+#[derive(Default)]
+struct Broker(RefCell<Vec<ConfigureRequest>>);
+
+impl IoClient for Broker {
+    type Request = ConfigureRequest;
+    type Response = ConfigureReport;
+    type Error = JetStreamError;
+
+    fn execute(&self, request: ConfigureRequest) -> Result<ConfigureReport, JetStreamError> {
+        let report = ConfigureReport {
+            task_consumers: request.topology.task_pools.len(),
+            release_consumers: request.topology.release_consumers.len(),
+        };
+        self.0.borrow_mut().push(request);
+        Ok(report)
+    }
+}
+
+#[derive(Default)]
+struct World {
+    kubernetes: Kubernetes,
+    broker: Broker,
+    result: Option<Result<Report, K8sError>>,
+}
+
+impl World {
+    fn configure(&mut self, declaration: &str) {
+        let fs = MemoryFsClient::new();
+        fs.seed_file("/streams.yaml", declaration.as_bytes());
+        self.result = Some(configure(
+            &FsService::from_io(fs),
+            &self.kubernetes,
+            &self.broker,
+            Path::new("/streams.yaml"),
+        ));
+    }
+}
+
+#[test]
+fn jetstream_provisioning_uses_scoped_ports() {
+    let steps = Steps::<World>::new()
+        .given("Forge can resolve the broker from Kubernetes and validate its topology", |_, _| Ok(()))
+        .given("Forge can inspect the Service exposure before acquiring credentials", |_, _| Ok(()))
+        .given("Forge can validate stream policy and consumer names from YAML", |_, _| Ok(()))
+        .when("the topology command receives the tracked declaration", |world, _| {
+            world.configure(DECLARATION);
+            Ok(())
+        })
+        .when("the discovered broker is exposed as a NodePort", |world, _| {
+            world.kubernetes.public = true;
+            world.configure(DECLARATION);
+            Ok(())
+        })
+        .when("the declaration lists the same task pool twice", |world, _| {
+            world.configure(&DECLARATION.replace("- agy-primary", "- codex-primary"));
+            Ok(())
+        })
+        .then("the broker receives the declared policies and the operator sees only the consumer counts", |world, _| {
+            let requests = world.broker.0.borrow();
+            ensure(requests.len() == 1, "expected one bounded broker operation")?;
+            ensure(requests[0].endpoint == "nats://10.43.4.9:4222", "expected the private Service")?;
+            ensure(requests[0].credentials.username == "admin", "expected the broker credential")?;
+            ensure(requests[0].topology.task_max_bytes == 268435456, "expected the tracked task limit")?;
+            let report = world.result.as_ref().and_then(|result| result.as_ref().ok());
+            ensure(report == Some(&Report { task_consumers: 7, release_consumers: 5 }), "expected only consumer counts")
+        })
+        .then("Forge rejects the endpoint and the credential and broker ports have no calls", |world, _| {
+            ensure(matches!(world.result, Some(Err(K8sError::Validation(_)))), "expected invalid endpoint")?;
+            ensure(world.kubernetes.calls.borrow().len() == 1, "credential lookup must not run")?;
+            ensure(world.broker.0.borrow().is_empty(), "broker must not be contacted")
+        })
+        .then("validation fails before the Kubernetes and broker ports receive a request", |world, _| {
+            ensure(matches!(world.result, Some(Err(K8sError::Validation(_)))), "expected invalid topology")?;
+            ensure(world.kubernetes.calls.borrow().is_empty(), "Kubernetes must not be contacted")?;
+            ensure(world.broker.0.borrow().is_empty(), "broker must not be contacted")
+        });
+    let report = verify(
+        include_str!("../features/forge_jetstream_provision.feature"),
+        &steps,
+    )
+    .expect("JetStream provisioning scenarios");
+    assert_eq!(report.scenarios, 3);
+}

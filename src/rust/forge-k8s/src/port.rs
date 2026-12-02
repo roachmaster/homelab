@@ -66,6 +66,7 @@ pub enum K3sRequest {
         destination: PathBuf,
     },
     ReadPostgresManagerCredentials,
+    ReadJetStreamAdmin,
     DeletePostgresManagerDraft {
         uid: String,
         resource_version: String,

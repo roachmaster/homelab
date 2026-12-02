@@ -425,6 +425,41 @@ Use `forge-k8s host-service mcp disable` or
 MCP OAuth metadata, authenticated presence, and the source-agent
 inspection request using the portal client identity.
 
+### JetStream broker and event relay
+
+The `forge-jetstream` chart declares the private broker in `cicd`. It
+uses one file-backed replica, a retained PVC, and separate credentials
+for stream administration, publication, task consumption, and release
+consumption. Forge looks up the broker's private Service and admin Secret
+through its Kubernetes I/O client.
+
+```sh
+sudo forge-k8s helm-apply --release forge-jetstream --namespace cicd --chart forge-jetstream --values deploy/k8s/environments/mission-control/forge-jetstream.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s jetstream-configure --file deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+The second command verifies the task work-queue and release replay
+policies and creates the declared pull consumers. A repeat confirms
+matching resources. An incompatible existing configuration is reported
+before the affected stream or consumer is replaced.
+Task consumer names match full Forge agent profile aliases. A declared
+retirement requires zero pending deliveries, acknowledgments and pulls.
+
+The event relay uses the shared Forge runtime role. Start with
+[`forge-event-relay-values.example.yaml`](examples/forge-event-relay-values.example.yaml).
+The role requires the reviewed main binary and matching protected smoke
+receipt for `runtime-release-stage --role event-relay`, the reviewed
+PostgreSQL peer and migration configuration, and explicit enrollment of
+the task owner in the relay's PostgreSQL scope. The relay acknowledges
+publication in PostgreSQL after JetStream stores the message.
+
+A JetStream-enabled worker reads `FORGE_WORKER_JETSTREAM_URL` and its
+mounted worker credential directory from
+`FORGE_WORKER_JETSTREAM_CREDENTIAL_DIR`. The worker claims the exact
+task identified by the notification in PostgreSQL before acknowledging
+the delivery. The ordinary PostgreSQL scan handles older queued work
+and broker outages.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

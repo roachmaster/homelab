@@ -270,13 +270,13 @@ external_allowed:
     crates: [tokio, rmcp, serde, serde_json, reqwest, tokio-postgres, uuid, axum]
   - kind: normal
     package: forge-postgres
-    crates: [bytes, futures-util, chrono, nix, serde_json, sha2, tokio, tokio-postgres, uuid]
+    crates: [bytes, ctrlc, futures-util, chrono, nix, serde_json, sha2, tokio, tokio-postgres, uuid]
   - kind: normal
     package: forge-work
     crates: [serde_json, sha2, uuid]
   - kind: normal
     package: forge-clients
-    crates: [nix]
+    crates: [async-nats, futures-util, nix, tokio]
   - kind: normal
     package: forge-work-worker
     crates: [serde_json, sha2, uuid, nix]

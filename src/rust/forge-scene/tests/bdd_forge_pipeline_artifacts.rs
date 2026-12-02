@@ -30,6 +30,7 @@ use std::{
 const FEATURE: &str = include_str!("../features/forge_pipeline_artifact_admission.feature");
 const ARTIFACT: &str = "/fixture/output/target/release/forge-pg-proxy";
 const CI_ARTIFACT: &str = "/fixture/output/target/release/forge-ci-service";
+const RELAY_ARTIFACT: &str = "/fixture/output/target/release/forge-event-relay";
 const BINARY: &[u8] = b"\x7fELF fixture";
 const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SMOKE_RECEIPT: &str =
@@ -54,6 +55,7 @@ impl IoClient for ReleaseFs {
             let binary_path = match self.1 {
                 RuntimeRole::PgProxy => "bin/forge-pg-proxy",
                 RuntimeRole::Ci => "bin/forge-ci-service",
+                RuntimeRole::EventRelay => "bin/forge-event-relay",
             };
             let paths = [binary_path, "release.json"];
             let mut files = Vec::new();
@@ -100,6 +102,9 @@ impl IoClient for CompletedBuild {
                     RuntimeRole::Ci => {
                         "job/forge-ci-main-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
+                    RuntimeRole::EventRelay => {
+                        "job/forge-relay-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
                 }
                 && namespace.as_deref() == Some("cicd") =>
             {
@@ -135,7 +140,23 @@ fn completed_job(role: RuntimeRole) -> Vec<u8> {
     let (package, binary) = match role {
         RuntimeRole::PgProxy => ("forge-postgres", "forge-pg-proxy"),
         RuntimeRole::Ci => ("forge-ci-service", "forge-ci-service"),
+        RuntimeRole::EventRelay => ("forge-postgres", "forge-event-relay"),
     };
+    let mut args = vec![
+        "build",
+        "--manifest-path",
+        "/source/src/rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "--release",
+        "-p",
+        package,
+        "--bin",
+        binary,
+    ];
+    if role == RuntimeRole::EventRelay {
+        args.extend(["--features", "jetstream"]);
+    }
     serde_json::to_vec(&json!({
         "metadata": {
             "uid": "build-fixture",
@@ -149,10 +170,7 @@ fn completed_job(role: RuntimeRole) -> Vec<u8> {
             ],
             "containers": [{
                 "command": ["/usr/local/cargo/bin/cargo"],
-                "args": [
-                    "build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked",
-                    "--offline", "--release", "-p", package, "--bin", binary,
-                ],
+                "args": args,
                 "image": format!("localhost/forge-base@sha256:{}", "b".repeat(64)),
                 "volumeMounts": [
                     {"name": "output", "mountPath": "/out"},
@@ -202,6 +220,7 @@ fn dispatch_stage(world: &mut World) -> Result<(), String> {
         artifact: PathBuf::from(match world.build.fs.1 {
             RuntimeRole::PgProxy => ARTIFACT,
             RuntimeRole::Ci => CI_ARTIFACT,
+            RuntimeRole::EventRelay => RELAY_ARTIFACT,
         }),
         commit: MAIN.into(),
         sha256: sha256_hex(BINARY),
@@ -254,6 +273,32 @@ fn ci_role_stages_only_its_own_binary_with_matching_protected_evidence() {
     assert_eq!(
         world.report.unwrap()["binaryPath"],
         format!("/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}/bin/forge-ci-service")
+    );
+}
+
+#[test]
+fn event_relay_requires_its_own_protected_smoke_receipt() {
+    let mut world = World::default();
+    world.build.fs.1 = RuntimeRole::EventRelay;
+    let fs = world.build.fs.0.clone();
+    let receipt_path =
+        format!("/var/lib/forge-provisioning/delivery-ci-results/{MAIN}.event-relay-smoke.json");
+    fs.seed_file(RELAY_ARTIFACT, BINARY);
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+
+    let mut receipt: Value = serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
+    receipt["role"] = json!("event-relay");
+    receipt["artifact"]["path"] = json!("bin/forge-event-relay");
+    fs.seed_root_owned_file(receipt_path, serde_json::to_vec(&receipt).unwrap());
+    dispatch_stage(&mut world).unwrap();
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        world.report.unwrap()["binaryPath"],
+        format!(
+            "/opt/homelab-forge/releases/forge-runtime-event-relay-{MAIN}/bin/forge-event-relay"
+        )
     );
 }
 

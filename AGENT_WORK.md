@@ -366,3 +366,20 @@ The corresponding host units `homelab-mcp.service` and
 Cutover and verifier evidence is in
 `/mnt/data/homelab-build/forge-ci-native-move.3qov12Nt`. The planner's
 deployment evidence is in `/mnt/data/homelab-build/forge-ci-preview-wCB5LSnP`.
+
+## JetStream provisioning and relay (December 2)
+
+Forge applied Helm revision 2 of `cicd/forge-jetstream`. The native
+`forge-k8s jetstream-configure` command applied and rechecked the two
+streams, seven exact-profile task consumers and five release consumers through the
+private broker. The chart uses a retained 8 GiB claim and scoped users.
+
+The Forge relay and PostgreSQL migration 61 were built on
+`feature/codex`. A disposable PostgreSQL 16 rehearsal verified scoped
+enrollment, future-only capture and idempotent acknowledgment. The live
+worker lifecycle remains on its existing delivery path. Relay admission
+requires a reviewed main binary and protected runtime smoke evidence,
+plus PostgreSQL peer setup and explicit owner enrollment. The worker
+consumer is selectable at Forge worker startup and its exact PostgreSQL
+claim passed in the disposable database. The shared-artifact release
+producer still needs its production binding.

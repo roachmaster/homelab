@@ -61,7 +61,7 @@ static TCP_FORWARD_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
 static RUNTIME_RELEASE_ARGS: &[ArgumentDescriptor] = &[
     ArgumentDescriptor {
         name: "role",
-        help: "Runtime role, pg-proxy by default or ci for the pipeline service.",
+        help: "Select the pg-proxy, ci, or event-relay runtime role.",
         data_type: DataType::Text,
         presence: Presence::Optional {
             default: Some("pg-proxy"),
@@ -223,6 +223,16 @@ static LIVE_SMOKE_ARGS: &[ArgumentDescriptor] = &[
 ];
 
 static DESCRIPTORS: &[CommandDescriptor] = &[
+    CommandDescriptor {
+        name: "k3s.jetstream_configure",
+        help: "Configure durable task and release streams on the private K3s JetStream broker.",
+        arguments: &[ArgumentDescriptor {
+            name: "file",
+            help: "Path to the JetStream topology declaration.",
+            data_type: DataType::Path,
+            presence: Presence::Required,
+        }],
+    },
     CommandDescriptor {
         name: "k3s.host_service_control",
         help: "Control a replaced Mission Control host application service.",

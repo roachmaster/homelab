@@ -10,6 +10,7 @@ data:
     forge_agent:x:994:985::/nonexistent:/usr/sbin/nologin
     lrocha:x:1000:1000::/nonexistent:/usr/sbin/nologin
     forge-pg-proxy:x:10080:10080::/nonexistent:/usr/sbin/nologin
+    forge-event-relay:x:10081:10081::/nonexistent:/usr/sbin/nologin
   pg_ident.conf: |
     mission_control forge_agent forge_agent
     mission_control lrocha forge_coding_worker
@@ -17,3 +18,4 @@ data:
     mission_control homelab_mcp homelab_mcp
     mission_control forge-pg-proxy forge_agent
     mission_control forge-pg-proxy forge_pg_proxy
+    mission_control forge-event-relay forge_event_relay

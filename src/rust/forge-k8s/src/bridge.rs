@@ -53,6 +53,7 @@ pub const ROUTE_K3S_RESOURCES: &str = "k3s.resources";
 pub const ROUTE_K3S_NAMESPACES: &str = "k3s.namespaces";
 pub const ROUTE_K3S_KUBECONFIG: &str = "k3s.kubeconfig";
 pub const ROUTE_K3S_INSTALL: &str = "k3s.install";
+pub const ROUTE_JETSTREAM_CONFIGURE: &str = "k3s.jetstream_configure";
 pub const ROUTE_HELM_INSTALL_CLI: &str = "helm.install_cli";
 pub const ROUTE_POSTGRES_PLAN: &str = "helm.postgres_plan";
 pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
@@ -89,6 +90,7 @@ pub const ROUTE_K3S_LIVE_SMOKE: &str = "k3s.live_smoke";
 /// Finite variant tag verified against the registered [`RouteKey`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum K8sKind {
+    ConfigureJetStream,
     ControlHostService,
     K3sStatus,
     K3sResources,
@@ -131,6 +133,7 @@ pub enum K8sKind {
 /// Typed dispatch payload routed across the `forge-k8s` [`Bridge`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum K8sPayload {
+    ConfigureJetStream(PathBuf),
     ControlHostService {
         service: crate::port::HostService,
         enabled: bool,
@@ -180,6 +183,7 @@ impl Payload for K8sPayload {
 
     fn kind(&self) -> Self::Kind {
         match self {
+            Self::ConfigureJetStream(_) => K8sKind::ConfigureJetStream,
             Self::ControlHostService { .. } => K8sKind::ControlHostService,
             Self::K3sStatus => K8sKind::K3sStatus,
             Self::K3sResources => K8sKind::K3sResources,
@@ -224,6 +228,7 @@ impl Payload for K8sPayload {
 /// Unified typed response returned from a dispatched `forge-k8s` route.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum K8sResponse {
+    JetStreamConfigured(crate::jetstream::Report),
     HostServiceControlled { enabled: bool },
     K3sStatus(K3sStatusReport),
     K3sResources(K3sResourcesReport),
@@ -472,6 +477,22 @@ where
             };
             base_image::import(ctx.state.fs.as_ref(), &ctx.state.k3s, input)?;
             Ok(K8sResponse::BaseImageImported)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_JETSTREAM_CONFIGURE, CONTRACT_VERSION)?,
+        K8sKind::ConfigureJetStream,
+        |payload, ctx| {
+            let K8sPayload::ConfigureJetStream(path) = payload else {
+                unreachable!("bridge guarantees variant match");
+            };
+            let report = crate::jetstream::configure(
+                ctx.state.fs.as_ref(),
+                &ctx.state.k3s,
+                &forge_clients::jetstream::SystemJetStream,
+                &path,
+            )?;
+            Ok(K8sResponse::JetStreamConfigured(report))
         },
     )?;
     builder.register(

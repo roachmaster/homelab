@@ -1,5 +1,5 @@
 {{- define "forge-runtime.validate" -}}
-{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") -}}
+{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") -}}
 {{- $role := get $roles (default "" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported FORGE_ROLE" -}}
@@ -42,6 +42,12 @@
 {{- end -}}
 {{- if not (regexMatch "^[0-9a-f]{64}$" (default "" $artifact.sha256)) -}}
 {{- fail "the Forge runtime binary requires a SHA-256 checksum" -}}
+{{- end -}}
+{{- if eq .Values.role "event-relay" -}}
+{{- $relay := .Values.relay | default dict -}}
+{{- if not (and (kindIs "string" $relay.owner) (ne (trim $relay.owner) "")) -}}
+{{- fail "configure the enrolled PostgreSQL owner for the relay" -}}
+{{- end -}}
 {{- end -}}
 {{- if eq .Values.role "portal" -}}
 {{- if not (regexMatch "^[0-9a-f]{64}$" (default "" .Values.portal.assetsManifestSha256)) -}}

@@ -11,6 +11,7 @@ pub mod config;
 pub mod describe;
 pub mod error;
 pub mod helm;
+pub mod jetstream;
 pub mod k3s;
 mod manager_draft;
 pub mod port;

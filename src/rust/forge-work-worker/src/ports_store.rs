@@ -7,6 +7,17 @@ use crate::types::{
 };
 use serde_json::Value;
 
+/// Optional broker-assisted acquisition. The returned lease has already
+/// committed through the normal worker-role database admission.
+pub trait WorkDeliveryPort: Send {
+    fn claim(
+        &mut self,
+        worker_id: &str,
+        incarnation: &str,
+        allowed_profiles: &[String],
+    ) -> Result<Option<Lease>, WorkerError>;
+}
+
 /// The worker-role store port: WorkerDB's SQL-API methods for a
 /// claimed attempt (forge_coding_worker_api). forge-postgres
 /// implements this over WorkerApi; the loop depends only on the

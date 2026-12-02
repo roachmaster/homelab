@@ -755,5 +755,6 @@ ORDER BY version;
 \ir verify-autonomy.sql
 
 \ir verify-pg-proxy-chat-date.sql
+\ir verify-jetstream-outbox.sql
 
 COMMIT;

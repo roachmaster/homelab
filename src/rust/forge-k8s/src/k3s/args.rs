@@ -412,6 +412,20 @@ pub fn build_k3s_process_request(
                 StdinPolicy::Bytes(options.to_string().into_bytes()),
             ))
         }
+        K3sRequest::ReadJetStreamAdmin => {
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "JetStream configuration requires an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend([
+                "get", "secret/forge-jetstream-admin", "--namespace", crate::jetstream::NAMESPACE,
+                "--output",
+                r#"go-template={{printf "{\"username\":%q,\"password\":%q}" (.data.username | base64decode) (.data.password | base64decode)}}"#,
+            ].map(str::to_owned));
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
         K3sRequest::ReadPostgresManagerCredentials => {
             if config.kubeconfig_path.is_none() {
                 return Err(K8sError::Config(
@@ -449,6 +463,7 @@ pub fn build_k3s_process_request(
                     let allowed_binary = [
                         crate::runtime_release::RuntimeRole::PgProxy,
                         crate::runtime_release::RuntimeRole::Ci,
+                        crate::runtime_release::RuntimeRole::EventRelay,
                     ]
                     .iter()
                     .any(|role| {

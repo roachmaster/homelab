@@ -57,7 +57,7 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
-  forge-k8s runtime-release-stage [--role pg-proxy|ci] --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
+  forge-k8s runtime-release-stage [--role pg-proxy|ci|event-relay] --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
   forge-k8s postgres-manager-clean-draft --claim-uid <uid> --config <config.yaml>
   forge-k8s postgres-manager-credentials --config <config.yaml>
   forge-k8s postgres-tcp-forward <plan|apply> --file <values.yaml> --config <config.yaml>
@@ -73,6 +73,7 @@ fn usage() -> &'static str {
   forge-k8s postgres-render --file <schema.yaml> [--config <config.yaml>]
   forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
+  forge-k8s jetstream-configure --file <values.yaml> [--config <config.yaml>]
   forge-k8s mcp-verifier-secret --namespace <ns> --name <secret> --file <tokens.json> [--config <config.yaml>]
   forge-k8s base-image plan --file <values.yaml>
   forge-k8s base-image build --file <values.yaml> --archive <absolute-path.tar>
@@ -659,6 +660,26 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&result.payload).map_err(|err| err.to_string())?
             );
+        }
+        "jetstream-configure" => {
+            let path = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext::mutating_namespace(forge_k8s::jetstream::NAMESPACE),
+                state,
+            };
+            let route = forge_k8s::bridge::ROUTE_JETSTREAM_CONFIGURE;
+            let reply = bridge
+                .dispatch(
+                    Envelope::new(header(route, cmd)?, K8sPayload::ConfigureJetStream(path)),
+                    &ctx,
+                )
+                .map_err(|err| err.to_string())?;
+            if let K8sResponse::JetStreamConfigured(report) = reply.payload {
+                println!(
+                    "JetStream configured with {} task consumers and {} release consumers.",
+                    report.task_consumers, report.release_consumers
+                );
+            }
         }
         "mcp-verifier-secret" | "tunnel-origin" => {
             let path = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);

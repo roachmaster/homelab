@@ -7,7 +7,7 @@ use crate::config::WorkerConfig;
 use crate::error::WorkerError;
 use crate::lease::Lease;
 use crate::ports_runtime::{GitRunner, RunnerPort, SupervisorPort, WorkspacePort};
-use crate::ports_store::{ExecutionContextPort, ReconcilerPort, WorkerStorePort};
+use crate::ports_store::{ExecutionContextPort, ReconcilerPort, WorkDeliveryPort, WorkerStorePort};
 use crate::ports_worker::{
     CooldownPort, ExternalContextPort, PeerContextPort, PeerReviewValidatorPort, ReviewContextPort,
     UsageCollectorPort, UsageNormalizerPort,
@@ -491,6 +491,7 @@ pub(super) enum BodyOutcome {
 /// the queue authority.
 pub struct CodingWorker {
     config: WorkerConfig,
+    delivery: Option<Box<dyn WorkDeliveryPort>>,
     store: Box<dyn WorkerStorePort>,
     renew_store: Arc<Mutex<Box<dyn WorkerStorePort>>>,
     progress_store: Arc<Mutex<Box<dyn WorkerStorePort>>>,

@@ -6,6 +6,7 @@ publish = false
 description = "Forge host composition binaries: the production process roots that wire the forge-* crates to PostgreSQL and the host (Rust port of the deploy/mission-control host entry points)."
 
 [features]
+jetstream = ["forge-postgres/jetstream"]
 test-doubles = [
     "forge-postgres/test-doubles",
     "forge-work/test-doubles",

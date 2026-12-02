@@ -15,6 +15,9 @@ pub mod gpu_adapter;
 pub mod gpu_worker;
 pub mod inference_runs;
 pub mod jenkins_store_adapter;
+pub mod jetstream_outbox;
+#[cfg(feature = "jetstream")]
+pub mod jetstream_worker;
 pub mod model_route_proofs;
 pub mod peer_validator;
 /// This adapter provides a synchronous facade over tokio-postgres, dedicated to PostgreSQL operations.

@@ -1,5 +1,12 @@
 use crate::error::AdapterError;
+use forge_core::io_client::IoClient;
+use forge_work::event_delivery::{
+    consumer::{ClaimDisposition, ClaimTask},
+    DeliveryError,
+};
+use forge_work_worker::lease::Lease;
 use serde_json::Value;
+use std::cell::RefCell;
 use uuid::Uuid;
 
 fn req_str(payload: &Value, field: &str) -> Result<String, AdapterError> {
@@ -350,6 +357,77 @@ pub struct WorkerApi {
     session: crate::client::PgSession,
 }
 
+/// Binds notification claims to the worker identity that was just advertised.
+pub struct PgTaskClaim<'a> {
+    worker: RefCell<&'a mut WorkerApi>,
+    worker_id: &'a str,
+    incarnation: Uuid,
+    allowed_profiles: &'a [String],
+}
+
+impl<'a> PgTaskClaim<'a> {
+    pub fn new(
+        worker: &'a mut WorkerApi,
+        worker_id: &'a str,
+        incarnation: Uuid,
+        allowed_profiles: &'a [String],
+    ) -> Self {
+        Self {
+            worker: RefCell::new(worker),
+            worker_id,
+            incarnation,
+            allowed_profiles,
+        }
+    }
+}
+
+impl IoClient for PgTaskClaim<'_> {
+    type Request = ClaimTask;
+    type Response = ClaimDisposition<Lease>;
+    type Error = DeliveryError;
+
+    fn execute(&self, request: ClaimTask) -> Result<Self::Response, DeliveryError> {
+        self.worker
+            .borrow_mut()
+            .claim_dispatch(
+                self.worker_id,
+                self.incarnation,
+                self.allowed_profiles,
+                request,
+            )
+            .map_err(|error| DeliveryError::Store(error.to_string()))
+    }
+}
+
+fn decode_claim(tx: &mut crate::tx::Tx<'_, '_>, payload: Value) -> Result<Claim, AdapterError> {
+    let mut claim = Claim::from_json(payload)?;
+    // The defect metadata rides a separate schema-53 read. Probe for the
+    // function and keep the feature/None defaults when it is absent.
+    let has_read_defect = tx.call_bool(
+        "SELECT to_regprocedure($1) IS NOT NULL",
+        &[&"forge_coding_worker_api.read_defect(uuid,uuid)"],
+    )?;
+    if has_read_defect {
+        if let Some(metadata) = tx.call_json(
+            "SELECT forge_coding_worker_api.read_defect($1, $2)",
+            &[&claim.attempt_id, &claim.attempt_token],
+        )? {
+            if let Some(kind) = metadata.get("task_kind").and_then(Value::as_str) {
+                claim.task_kind = kind.to_owned();
+            }
+            claim.defect = metadata
+                .get("defect")
+                .cloned()
+                .filter(|value| !value.is_null());
+        }
+    }
+    forge_work_worker::worker::validate_lease(&crate::worker_adapter::claim_to_lease(
+        claim.clone(),
+    ))
+    .map_err(|_| AdapterError::Protocol("Invalid claimed coding lease".into()))?;
+    Ok(claim)
+}
+
 impl WorkerApi {
     /// Creates a new WorkerApi instance.
     pub fn new(session: crate::client::PgSession) -> Self {
@@ -394,37 +472,65 @@ impl WorkerApi {
                 "SELECT forge_coding_worker_api.claim($1, $2, $3)",
                 &[&worker_id, &incarnation, &profiles],
             )?;
-            let Some(payload) = payload else {
-                return Ok(None);
-            };
-            let mut claim = Claim::from_json(payload)?;
-            // The defect metadata rides a separate schema-53 read
-            // (WorkStore claim does the same): probe for the function
-            // exactly as renew_status probes its typed form, and keep
-            // the feature/None defaults when it is absent.
-            let has_read_defect = tx.call_bool(
-                "SELECT to_regprocedure($1) IS NOT NULL",
-                &[&"forge_coding_worker_api.read_defect(uuid,uuid)"],
-            )?;
-            if has_read_defect {
-                if let Some(metadata) = tx.call_json(
-                    "SELECT forge_coding_worker_api.read_defect($1, $2)",
-                    &[&claim.attempt_id, &claim.attempt_token],
-                )? {
-                    if let Some(kind) = metadata.get("task_kind").and_then(Value::as_str) {
-                        claim.task_kind = kind.to_string();
+            payload.map(|payload| decode_claim(tx, payload)).transpose()
+        })
+    }
+
+    /// Claims precisely the task addressed by a persisted dispatch event.
+    /// Admission and decoding share the transaction that installs the lease.
+    pub fn claim_dispatch(
+        &mut self,
+        worker_id: &str,
+        incarnation: Uuid,
+        allowed_profiles: &[String],
+        request: ClaimTask,
+    ) -> Result<ClaimDisposition<Lease>, AdapterError> {
+        if !allowed_profiles.contains(&request.profile) {
+            return Ok(ClaimDisposition::Deferred);
+        }
+        self.session.in_tx(|tx| {
+            let result = tx
+                .call_json(
+                    "SELECT forge_coding_worker_api.claim_dispatch($1,$2,$3,$4,$5)",
+                    &[
+                        &request.event_id,
+                        &request.task_id,
+                        &request.profile,
+                        &worker_id,
+                        &incarnation,
+                    ],
+                )?
+                .ok_or_else(|| {
+                    AdapterError::Protocol("Missing JetStream claim disposition".into())
+                })?;
+            match result.get("disposition").and_then(Value::as_str) {
+                Some("deferred") => Ok(ClaimDisposition::Deferred),
+                Some("resolved") => Ok(ClaimDisposition::Resolved {
+                    task_id: request.task_id,
+                }),
+                Some("acquired") => {
+                    let payload = result.get("lease").cloned().ok_or_else(|| {
+                        AdapterError::Protocol("Missing JetStream claim lease".into())
+                    })?;
+                    let claim = decode_claim(tx, payload)?;
+                    if claim.task_id != request.task_id.to_string()
+                        || claim.agent_profile != request.profile
+                        || claim.worker_id != worker_id
+                        || claim.incarnation != incarnation
+                    {
+                        return Err(AdapterError::Protocol(
+                            "JetStream claim identity mismatch".into(),
+                        ));
                     }
-                    claim.defect = metadata
-                        .get("defect")
-                        .cloned()
-                        .filter(|value| !value.is_null());
+                    Ok(ClaimDisposition::Acquired {
+                        task_id: request.task_id,
+                        lease: crate::worker_adapter::claim_to_lease(claim),
+                    })
                 }
+                _ => Err(AdapterError::Protocol(
+                    "Unknown JetStream claim disposition".into(),
+                )),
             }
-            forge_work_worker::worker::validate_lease(&crate::worker_adapter::claim_to_lease(
-                claim.clone(),
-            ))
-            .map_err(|_| AdapterError::Protocol("Invalid claimed coding lease".into()))?;
-            Ok(Some(claim))
         })
     }
 
