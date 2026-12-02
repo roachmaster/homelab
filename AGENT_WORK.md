@@ -181,3 +181,15 @@ passed the uname, Cargo, rustc, Git, curl, Make and tar checks and printed
 `Hello world`. The main container runs `sleep infinity`. The image archive
 and verification logs are in
 `/mnt/data/homelab-build/codex-forge-base-evidence-20261202`.
+
+## Forge workspace volume (December 2)
+
+The Forge base declaration requests the `cicd/forge-base-workspace` claim
+with 5 GiB of node-local storage. The smoke Deployment mounts it at
+`/workspace`. The dedicated `forge-workspace-local` StorageClass sets
+the reclaim policy to `Retain`. Helm keeps the claim on release removal.
+
+Forge rendered and applied the chart on Mission Control. Two different
+pods reported the same workspace marker device, inode and creation time.
+The final pod is Ready and logged `Hello world`. Evidence is under
+`/mnt/data/homelab-build/codex-forge-workspace-volume-evidence-20261202`.

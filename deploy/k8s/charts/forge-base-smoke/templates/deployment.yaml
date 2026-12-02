@@ -10,6 +10,11 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: forge-base-smoke
@@ -25,6 +30,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -33,6 +40,11 @@ spec:
           image: {{ $image | quote }}
           imagePullPolicy: Never
           command: {{ .command | toJson }}
+          {{- if .mountWorkspace }}
+          volumeMounts:
+            - name: workspace
+              mountPath: {{ $.Values.baseImage.workdir | quote }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -55,6 +67,13 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: workspace
+              mountPath: {{ .Values.baseImage.workdir | quote }}
           resources:
             requests: {cpu: 5m, memory: 8Mi}
             limits: {cpu: 100m, memory: 32Mi}
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.claimName | quote }}

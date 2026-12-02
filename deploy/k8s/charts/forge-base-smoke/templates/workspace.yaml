@@ -1,0 +1,25 @@
+{{- $storageClass := required "persistence.storageClassName is required" .Values.persistence.storageClassName -}}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ $storageClass | quote }}
+  annotations:
+    defaultVolumeType: local
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ required "persistence.claimName is required" .Values.persistence.claimName | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  volumeMode: Filesystem
+  storageClassName: {{ $storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ required "persistence.size is required" .Values.persistence.size | quote }}

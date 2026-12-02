@@ -1,4 +1,5 @@
 baseImage: {}
+persistence: {}
 smoke:
   checks: []
   hello: {}

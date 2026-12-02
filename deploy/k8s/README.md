@@ -216,10 +216,18 @@ sudo forge-k8s workload-logs --release forge-base-smoke --namespace cicd --conta
 ```
 
 The smoke Deployment runs the declared tool checks and logs `Hello world`
-once per pod. Its main container sleeps indefinitely. The release has no
-Service or ports. Remove it with `forge-k8s helm-remove --release
-forge-base-smoke --namespace cicd` when finished. The OCI archive can be
-reused independently of the smoke release.
+once per pod. Its main container sleeps indefinitely. It mounts the
+`forge-base-workspace` claim at `/workspace`. The claim requests 5 GiB and
+uses `ReadWriteOnce` on Mission Control's node-local disk. The local-path
+provisioner uses the requested capacity for the binding and does not enforce
+it as a filesystem quota. The init containers create a private directory on
+the volume and log its filesystem identity to verify persistence.
+
+The release has no Service or ports. Remove the workload with
+`forge-k8s helm-remove --release forge-base-smoke --namespace cicd` when
+finished. Helm retains the claim, and the StorageClass uses a `Retain`
+reclaim policy so the disk data also survives claim deletion for manual
+recovery. The OCI archive can be reused independently of the smoke release.
 
 ## Hello-World Proof Loop
 

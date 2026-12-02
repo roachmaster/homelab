@@ -5,6 +5,11 @@ baseImage:
   workdir: /workspace
   digest: sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
 
+persistence:
+  claimName: forge-base-workspace
+  storageClassName: forge-workspace-local
+  size: 5Gi
+
 smoke:
   checks:
     - {name: uname, command: ["uname", "-s"]}
@@ -14,6 +19,12 @@ smoke:
     - {name: curl, command: ["curl", "--version"]}
     - {name: make, command: ["make", "--version"]}
     - {name: tar, command: ["tar", "--version"]}
+    - name: workspace-write
+      mountWorkspace: true
+      command: ["/usr/bin/mkdir", "-p", "-m", "0700", "/workspace/.forge-volume-ready"]
+    - name: workspace-stat
+      mountWorkspace: true
+      command: ["/usr/bin/stat", "-c", "Forge workspace marker: device=%d inode=%i created=%W", "/workspace/.forge-volume-ready"]
   hello:
     command: ["/usr/bin/echo", "Hello world"]
   keepAlive:
