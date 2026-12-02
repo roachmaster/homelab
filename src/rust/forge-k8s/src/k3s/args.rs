@@ -489,14 +489,14 @@ pub fn build_k3s_process_request(
             };
             Ok(request)
         }
-        K3sRequest::ControlHostCiService { enabled } => {
+        K3sRequest::ControlHostService { service, enabled } => {
             let argv = [
                 "/usr/bin/systemctl",
                 "--no-ask-password",
                 if *enabled { "enable" } else { "disable" },
                 "--now",
                 "--",
-                "forge-ci-service.service",
+                service.unit(),
             ]
             .map(str::to_owned)
             .to_vec();

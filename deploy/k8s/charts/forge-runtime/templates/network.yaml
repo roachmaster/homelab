@@ -1,4 +1,4 @@
-{{- if has .Values.role (list "pg-proxy" "ci") }}
+{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent") }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

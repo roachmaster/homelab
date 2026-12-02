@@ -1,11 +1,14 @@
 {{- define "forge-runtime.validate" -}}
-{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") -}}
+{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") -}}
 {{- $role := get $roles (default "" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported FORGE_ROLE" -}}
 {{- end -}}
 {{- if ne .Release.Namespace $role.namespace -}}
 {{- fail "FORGE_ROLE does not match its configured namespace" -}}
+{{- end -}}
+{{- if and (eq .Values.role "ci") (eq .Release.Name "forge-ci") -}}
+{{- fail "the forge-ci release uses the native CI execution chart" -}}
 {{- end -}}
 {{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" (default "" .Values.image)) -}}
 {{- fail "the shared Forge base image must be pinned by manifest digest" -}}
@@ -26,7 +29,11 @@
 {{- if ne $artifact.sourceRef "refs/heads/main" -}}
 {{- fail "the runtime release must come from main" -}}
 {{- end -}}
-{{- if not (regexMatch (printf "^/opt/homelab-forge/releases/[A-Za-z0-9][A-Za-z0-9._-]*/bin/%s$" $role.binary) (default "" $artifact.binaryPath)) -}}
+{{- $binary := printf "^/opt/homelab-forge/releases/[A-Za-z0-9][A-Za-z0-9._-]*/bin/%s$" $role.binary -}}
+{{- if eq .Values.role "mcp" -}}
+{{- $binary = "^/opt/homelab-forge/mcp/releases/[A-Za-z0-9][A-Za-z0-9._-]*/forge-mcp-db$" -}}
+{{- end -}}
+{{- if not (regexMatch $binary (default "" $artifact.binaryPath)) -}}
 {{- fail "use the immutable release directory and the executable for the selected role" -}}
 {{- end -}}
 {{- end -}}
@@ -54,6 +61,17 @@
 {{- end -}}
 {{- if not $configMounted -}}
 {{- fail "mount the selected portal configuration file" -}}
+{{- end -}}
+{{- end -}}
+{{- if has .Values.role (list "mcp" "source-agent") -}}
+{{- if ne .Release.Name (printf "forge-%s" .Values.role) -}}
+{{- fail "use the named Forge release for the existing loopback endpoint" -}}
+{{- end -}}
+{{- if not (regexMatch "^docker[.]io/library/haproxy:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$" (default "" .Values.endpoint.bridgeImage)) -}}
+{{- fail "the endpoint bridge requires a digest-pinned HAProxy image" -}}
+{{- end -}}
+{{- if and (eq .Values.role "source-agent") (not (regexMatch "^/etc/homelab-forge/agent/server-[A-Za-z0-9-]+[.]json$" (default "" .Values.endpoint.configPath))) -}}
+{{- fail "pin the existing source agent configuration file" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

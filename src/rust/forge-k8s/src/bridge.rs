@@ -67,7 +67,7 @@ pub const ROUTE_TCP_FORWARD_APPLY: &str = "postgres.tcp_forward_apply";
 pub const ROUTE_POSTGRES_HOST_FENCE: &str = "postgres.host_fence";
 pub const ROUTE_POSTGRES_HOST_MIGRATE: &str = "postgres.host_migrate";
 pub const ROUTE_POSTGRES_HOST_CLIENTS_STOP: &str = "postgres.host_clients_stop";
-pub const ROUTE_HOST_CI_SERVICE_CONTROL: &str = "ci.host_service_control";
+pub const ROUTE_HOST_SERVICE_CONTROL: &str = "k3s.host_service_control";
 pub const ROUTE_POSTGRES_SQL: &str = "k3s.postgres_sql";
 pub const ROUTE_REMOVE_FIXTURE: &str = "k3s.remove_fixture";
 pub const ROUTE_MCP_VERIFY_SECRET: &str = "k3s.mcp_verifier_secret";
@@ -89,7 +89,7 @@ pub const ROUTE_K3S_LIVE_SMOKE: &str = "k3s.live_smoke";
 /// Finite variant tag verified against the registered [`RouteKey`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum K8sKind {
-    ControlHostCiService,
+    ControlHostService,
     K3sStatus,
     K3sResources,
     K3sNamespaces,
@@ -131,7 +131,8 @@ pub enum K8sKind {
 /// Typed dispatch payload routed across the `forge-k8s` [`Bridge`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum K8sPayload {
-    ControlHostCiService {
+    ControlHostService {
+        service: crate::port::HostService,
         enabled: bool,
     },
     K3sStatus,
@@ -179,7 +180,7 @@ impl Payload for K8sPayload {
 
     fn kind(&self) -> Self::Kind {
         match self {
-            Self::ControlHostCiService { .. } => K8sKind::ControlHostCiService,
+            Self::ControlHostService { .. } => K8sKind::ControlHostService,
             Self::K3sStatus => K8sKind::K3sStatus,
             Self::K3sResources => K8sKind::K3sResources,
             Self::K3sNamespaces(_) => K8sKind::K3sNamespaces,
@@ -223,7 +224,7 @@ impl Payload for K8sPayload {
 /// Unified typed response returned from a dispatched `forge-k8s` route.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum K8sResponse {
-    HostCiServiceControlled { enabled: bool },
+    HostServiceControlled { enabled: bool },
     K3sStatus(K3sStatusReport),
     K3sResources(K3sResourcesReport),
     K3sNamespaces(K3sNamespacesReport),
@@ -683,30 +684,30 @@ where
         },
     )?;
     builder.register(
-        RouteKey::new(ROUTE_HOST_CI_SERVICE_CONTROL, CONTRACT_VERSION)?,
-        K8sKind::ControlHostCiService,
+        RouteKey::new(ROUTE_HOST_SERVICE_CONTROL, CONTRACT_VERSION)?,
+        K8sKind::ControlHostService,
         |payload, ctx| {
-            let K8sPayload::ControlHostCiService { enabled } = payload else {
+            let K8sPayload::ControlHostService { service, enabled } = payload else {
                 unreachable!("bridge guarantees variant match");
             };
             let host = ctx.state.k3s.execute(K3sRequest::Hostname)?;
             if host.exit_code != 0 || host.stdout_str().trim() != "mission-control" {
                 return Err(K8sError::Validation(
-                    "host CI service control requires Mission Control".into(),
+                    "host service control requires Mission Control".into(),
                 ));
             }
             let result = ctx
                 .state
                 .k3s
-                .execute(K3sRequest::ControlHostCiService { enabled })?;
+                .execute(K3sRequest::ControlHostService { service, enabled })?;
             if result.exit_code != 0 {
                 return Err(K8sError::CommandFailed {
-                    command: "control host Forge CI service".into(),
+                    command: format!("control host service {}", service.unit()),
                     exit_code: result.exit_code,
                     stderr: result.stderr,
                 });
             }
-            Ok(K8sResponse::HostCiServiceControlled { enabled })
+            Ok(K8sResponse::HostServiceControlled { enabled })
         },
     )?;
     builder.register(

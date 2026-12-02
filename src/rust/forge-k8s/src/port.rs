@@ -34,12 +34,30 @@ impl KubectlOutput {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostService {
+    Ci,
+    Mcp,
+    SourceAgent,
+}
+
+impl HostService {
+    pub(crate) fn unit(self) -> &'static str {
+        match self {
+            Self::Ci => "forge-ci-service.service",
+            Self::Mcp => "homelab-mcp.service",
+            Self::SourceAgent => "homelab-agent.service",
+        }
+    }
+}
+
 /// Typed requests executed through the `k3s` / `kubectl` CLI port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum K3sRequest {
     Hostname,
     StopHostPostgresClients,
-    ControlHostCiService {
+    ControlHostService {
+        service: HostService,
         enabled: bool,
     },
     RuntimeMainCommit,

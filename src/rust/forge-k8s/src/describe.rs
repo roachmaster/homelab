@@ -224,14 +224,22 @@ static LIVE_SMOKE_ARGS: &[ArgumentDescriptor] = &[
 
 static DESCRIPTORS: &[CommandDescriptor] = &[
     CommandDescriptor {
-        name: "ci.host_service_control",
-        help: "Disable the Mission Control host CI service or enable it for rollback.",
-        arguments: &[ArgumentDescriptor {
-            name: "enabled",
-            help: "Desired running and enabled state of the host verification service.",
-            data_type: DataType::Bool,
-            presence: Presence::Required,
-        }],
+        name: "k3s.host_service_control",
+        help: "Control a replaced Mission Control host application service.",
+        arguments: &[
+            ArgumentDescriptor {
+                name: "service",
+                help: "Host service role: ci, mcp, or source-agent.",
+                data_type: DataType::Text,
+                presence: Presence::Required,
+            },
+            ArgumentDescriptor {
+                name: "enabled",
+                help: "Desired running and enabled state of the host application.",
+                data_type: DataType::Bool,
+                presence: Presence::Required,
+            },
+        ],
     },
     CommandDescriptor {
         name: "k3s.status",

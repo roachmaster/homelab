@@ -603,24 +603,32 @@ fn bridge_rejects_unauthenticated_disallowed_namespace_mutation_and_mismatch_wit
 }
 
 #[test]
-fn host_ci_cutover_only_controls_the_forge_ci_service() {
-    for (enabled, action) in [(false, "disable"), (true, "enable")] {
-        let request = build_k3s_process_request(
-            &K8sConfig::default().k3s,
-            &K3sRequest::ControlHostCiService { enabled },
-        )
-        .unwrap();
-        assert_eq!(
-            request.argv,
-            [
-                "/usr/bin/systemctl",
-                "--no-ask-password",
-                action,
-                "--now",
-                "--",
-                "forge-ci-service.service",
-            ],
-        );
-        assert_eq!(request.stdin, StdinPolicy::Null);
+fn host_cutover_controls_only_the_selected_application_unit() {
+    use forge_k8s::port::HostService;
+
+    for (service, unit) in [
+        (HostService::Ci, "forge-ci-service.service"),
+        (HostService::Mcp, "homelab-mcp.service"),
+        (HostService::SourceAgent, "homelab-agent.service"),
+    ] {
+        for (enabled, action) in [(false, "disable"), (true, "enable")] {
+            let request = build_k3s_process_request(
+                &K8sConfig::default().k3s,
+                &K3sRequest::ControlHostService { service, enabled },
+            )
+            .unwrap();
+            assert_eq!(
+                request.argv,
+                [
+                    "/usr/bin/systemctl",
+                    "--no-ask-password",
+                    action,
+                    "--now",
+                    "--",
+                    unit,
+                ],
+            );
+            assert_eq!(request.stdin, StdinPolicy::Null);
+        }
     }
 }

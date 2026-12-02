@@ -1,8 +1,16 @@
 {{- include "forge-runtime.validate" . -}}
 {{- $portal := eq .Values.role "portal" -}}
 {{- $ci := eq .Values.role "ci" -}}
+{{- $mcp := eq .Values.role "mcp" -}}
+{{- $agent := eq .Values.role "source-agent" -}}
+{{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
 {{- $assets := printf "%s/assets" ($artifact.binaryPath | dir | dir) -}}
+{{- $agentSource := printf "%s/source" ($artifact.binaryPath | dir | dir) -}}
+{{- $endpointPort := ternary 8791 9443 $mcp -}}
+{{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
+{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996) .Values.role) -}}
+{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987) .Values.role) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,6 +30,24 @@ data:
       default_backend web
     backend web
       server portal 127.0.0.1:8788
+  {{- else if $endpoint }}
+  bridge.cfg: |
+    global
+      nbthread 1
+      maxconn 128
+    defaults
+      mode tcp
+      timeout connect 3s
+      timeout client 150s
+      timeout server 150s
+    listen loopback_origin
+      bind :18080
+      {{- if $agent }}
+      tcp-request inspect-delay 3s
+      tcp-request content accept if { req.len gt 0 }
+      tcp-request content reject if WAIT_END
+      {{- end }}
+      server workload 127.0.0.1:{{ $endpointPort }}{{ if $mcp }} check{{ end }}
   {{- else if $ci }}
   config.json: |
     {
@@ -49,7 +75,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   replicas: 1
-  {{- if $portal }}
+  {{- if or $portal $endpoint }}
   strategy:
     type: Recreate
   {{- end }}
@@ -71,15 +97,18 @@ spec:
         checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
     spec:
       automountServiceAccountToken: false
+      {{- if $endpoint }}
+      nodeSelector: {kubernetes.io/hostname: mission-control}
+      {{- end }}
       {{- if $portal }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       {{- end }}
       securityContext:
         runAsNonRoot: true
-        runAsUser: {{ ternary 996 10080 $portal }}
-        runAsGroup: {{ ternary 987 10080 $portal }}
-        fsGroup: {{ ternary 987 10080 $portal }}
+        runAsUser: {{ $uid }}
+        runAsGroup: {{ $gid }}
+        fsGroup: {{ $gid }}
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -120,7 +149,7 @@ spec:
           volumeMounts:
             - {name: declaration, mountPath: /declaration, readOnly: true}
             - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
-        {{- else }}
+        {{- else if not $endpoint }}
         - name: prepare-role-configuration
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -139,23 +168,30 @@ spec:
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
           command: ["/opt/forge/runtime/$(FORGE_ROLE)"]
-          {{- if $portal }}
+          {{- if or $portal $agent }}
           args: ["serve", "--config", "$(FORGE_ROLE_CONFIG)"]
           {{- else }}
           args: ["--config", "$(FORGE_ROLE_CONFIG)"]
           {{- end }}
           env:
             - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
-            - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
+            - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else if $endpoint }}{{ $endpointConfig | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
             - {name: FORGE_RELEASE_COMMIT, value: {{ $artifact.commit | quote }}}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           readinessProbe:
+            {{- if $agent }}
+            # Check the IPv4 loopback listener without opening an unauthenticated TLS connection.
+            exec:
+              command: ["/usr/bin/grep", "-Eq", "0100007F:24E3 [0-9A-F:]+ 0A ", "/proc/net/tcp"]
+            {{- else }}
             exec:
               {{- if $portal }}
               command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: portal.thedevex.com", "http://127.0.0.1:8788/agents"]
+              {{- else if $mcp }}
+              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: mcp.thedevex.com", "http://127.0.0.1:8791/.well-known/oauth-authorization-server"]
               {{- else if $ci }}
               command:
                 - /usr/bin/curl
@@ -183,11 +219,12 @@ spec:
               {{- else }}
               command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:18087/health"]
               {{- end }}
+            {{- end }}
             periodSeconds: 5
-          {{- if $ci }}
+          {{- if or $ci $endpoint }}
           resources:
             requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
-            limits: {cpu: 500m, memory: 128Mi, ephemeral-storage: 128Mi}
+            limits: {cpu: 500m, memory: {{ ternary "256Mi" "128Mi" $mcp }}, ephemeral-storage: 128Mi}
           {{- end }}
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
@@ -197,16 +234,37 @@ spec:
             {{- range .Values.portal.files }}
             - {name: {{ .name }}, mountPath: {{ .path | quote }}, readOnly: true}
             {{- end }}
+            {{- else if $mcp }}
+            - {name: endpoint-config, mountPath: /etc/homelab-forge/mcp, readOnly: true}
+            - {name: mcp-state, mountPath: /var/lib/homelab-forge/mcp}
+            - {name: database-socket, mountPath: /var/run/postgresql, readOnly: true}
+            {{- else if $agent }}
+            - {name: endpoint-config, mountPath: {{ $endpointConfig | quote }}, readOnly: true}
+            - {name: agent-chain, mountPath: /etc/homelab-forge/agent/server.der, readOnly: true}
+            - {name: agent-key, mountPath: /etc/homelab-forge/agent/server.key.der, readOnly: true}
+            - {name: agent-roots, mountPath: /etc/homelab-forge/agent/ca.der, readOnly: true}
+            - {name: agent-peer, mountPath: /etc/homelab-forge/agent/client.der, readOnly: true}
+            - {name: agent-source, mountPath: {{ $agentSource | quote }}, readOnly: true}
             {{- else }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
             {{- if not $ci }}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
             {{- end }}
             {{- end }}
-        {{- if $portal }}
+        {{- if or $portal $endpoint }}
         - name: tunnel-bridge
-          image: {{ .Values.portal.bridgeImage | quote }}
+          image: {{ if $portal }}{{ .Values.portal.bridgeImage | quote }}{{ else }}{{ .Values.endpoint.bridgeImage | quote }}{{ end }}
           command: ["/usr/local/sbin/haproxy", "-W", "-db", "-f", "/declaration/bridge.cfg"]
+          {{- if $endpoint }}
+          ports:
+            - {name: endpoint, containerPort: 18080, hostPort: {{ $endpointPort }}, hostIP: "127.0.0.1", protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: endpoint}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 100m, memory: 48Mi}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -232,6 +290,26 @@ spec:
         - name: {{ .name }}
           hostPath: {path: {{ .path | quote }}, type: File}
         {{- end }}
+        {{- else if $mcp }}
+        - name: endpoint-config
+          hostPath: {path: /etc/homelab-forge/mcp, type: Directory}
+        - name: mcp-state
+          hostPath: {path: /var/lib/homelab-forge/mcp, type: Directory}
+        - name: database-socket
+          hostPath: {path: /run/postgresql, type: Directory}
+        {{- else if $agent }}
+        - name: endpoint-config
+          hostPath: {path: {{ $endpointConfig | quote }}, type: File}
+        - name: agent-chain
+          hostPath: {path: /etc/homelab-forge/agent/server.der, type: File}
+        - name: agent-key
+          hostPath: {path: /etc/homelab-forge/agent/server.key.der, type: File}
+        - name: agent-roots
+          hostPath: {path: /etc/homelab-forge/agent/ca.der, type: File}
+        - name: agent-peer
+          hostPath: {path: /etc/homelab-forge/agent/client.der, type: File}
+        - name: agent-source
+          hostPath: {path: {{ $agentSource | quote }}, type: Directory}
         {{- else }}
         - name: private
           emptyDir:

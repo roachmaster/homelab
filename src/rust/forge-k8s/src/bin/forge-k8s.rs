@@ -42,7 +42,7 @@ use forge_k8s::helm::tasks::{
 use forge_k8s::k3s::{schema_pipeline::SchemaAction, tasks::K3sInstallInput};
 use forge_k8s::load_balancer;
 use forge_k8s::mcp_release::{TunnelInput, Verifiers};
-use forge_k8s::port::{CliHelmClient, CliK3sClient, TcpHttpProbeClient};
+use forge_k8s::port::{CliHelmClient, CliK3sClient, HostService, TcpHttpProbeClient};
 use forge_k8s::verify::contract::HelmContractCheckInput;
 use forge_k8s::verify::health::HelmServiceHealthInput;
 use forge_k8s::verify::smoke::LiveK3sSmokeInput;
@@ -64,7 +64,7 @@ fn usage() -> &'static str {
   forge-k8s postgres-host-fence --config <config.yaml>
   forge-k8s postgres-host-migrate --config <config.yaml>
   forge-k8s postgres-host-clients-stop
-  forge-k8s host-ci-service <disable|enable>
+  forge-k8s host-service <ci|mcp|source-agent> <disable|enable>
   forge-k8s postgres-plan [--config <config.yaml>]
   forge-k8s postgres-install [--config <config.yaml>]
   forge-k8s postgres-schema-check [--sql-root <directory>]
@@ -371,15 +371,30 @@ fn run() -> Result<(), String> {
                 );
             }
         }
-        "host-ci-service" => {
-            let enabled = match args.as_slice() {
-                [_, action] if action == "enable" => true,
-                [_, action] if action == "disable" => false,
-                _ => return Err("usage: forge-k8s host-ci-service <disable|enable>".into()),
+        "host-service" | "host-ci-service" => {
+            const USAGE: &str =
+                "usage: forge-k8s host-service <ci|mcp|source-agent> <disable|enable>";
+            let (service, action) = match args.as_slice() {
+                [_, action] if cmd == "host-ci-service" => (HostService::Ci, action),
+                [_, role, action] if cmd == "host-service" => {
+                    let service = match role.as_str() {
+                        "ci" => HostService::Ci,
+                        "mcp" => HostService::Mcp,
+                        "source-agent" => HostService::SourceAgent,
+                        _ => return Err(USAGE.into()),
+                    };
+                    (service, action)
+                }
+                _ => return Err(USAGE.into()),
+            };
+            let enabled = match action.as_str() {
+                "enable" => true,
+                "disable" => false,
+                _ => return Err(USAGE.into()),
             };
             let env = Envelope::new(
-                header(forge_k8s::bridge::ROUTE_HOST_CI_SERVICE_CONTROL, cmd)?,
-                K8sPayload::ControlHostCiService { enabled },
+                header(forge_k8s::bridge::ROUTE_HOST_SERVICE_CONTROL, cmd)?,
+                K8sPayload::ControlHostService { service, enabled },
             );
             let ctx = K8sBridgeContext {
                 caller: K8sCallerContext {
@@ -389,7 +404,7 @@ fn run() -> Result<(), String> {
                 state,
             };
             bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
-            println!("Host Forge CI enabled: {enabled}");
+            println!("Host {service:?} service enabled: {enabled}");
         }
         "postgres-host-clients-stop" => {
             if args.len() != 1 {

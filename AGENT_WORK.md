@@ -333,18 +333,36 @@ authorize execution or merge. Its gates still need trusted execution and
 receipt wiring. Evidence is under
 `/mnt/data/homelab-build/codex-forge-ci-service.Y5pRDW`.
 
-## Forge CI on K3s (December 2)
+## Forge service cutover to K3s (December 2)
 
 K3s is the default deployment target for new Homelab microservices.
 Forge installed `cicd/forge-ci-preview` from an isolated Bookworm build
 of `690598b1`. Its init containers checked the pinned digest and its Ready
-probe passed an authenticated v5 main plan request. The v4 verifier
-remains healthy on host loopback. Production execution still depends on
-the host verifier and the reviewed release path.
+probe passed an authenticated v5 main plan request. Production verification
+runs in `cicd/forge-ci` with the reviewed v4 supervisor from `a255039f`, its
+matching launcher, and an offline Cargo registry. The deployment uses the
+existing queue, ledger and receipt paths. The authenticated loopback
+endpoint on 8792 kept its policy and next run number through the cutover.
+`forge-ci-service.service` is inactive and disabled.
+
+The K3s rehearsal ran protected main preflight and confirmed build cleanup.
+The next gate failed because the CLI conflict test targeted the read-only
+candidate Git object directory. The feature-branch test now supplies a
+temporary Git directory and passes under the verifier UID from a read-only
+checkout. A full reviewed-main gate still needs a passing receipt.
 
 The kubelet retains five 10 MiB log files per container. Forge installed
-`cicd/forge-ci-log-retention` to expire host CI run output after 14 days.
-New verification binaries also enforce 8 MiB per run and a total of
-32 files and 128 MiB. Protected results and the CI ledger are separate.
-Deployment evidence is in
-`/mnt/data/homelab-build/forge-ci-preview-wCB5LSnP`.
+`cicd/forge-ci-log-retention` to expire numbered run logs after 14 days.
+Protected results and the CI ledger are separate.
+
+Forge installed `mission-control/forge-mcp` on loopback 8791 and
+`mission-control/forge-source-agent` on loopback 9443. MCP retains the
+existing OAuth and presence storage, token verifiers and PostgreSQL peer
+login. OAuth metadata and authenticated presence passed. The portal's
+mTLS identity passed node information and the configured source inspection.
+The corresponding host units `homelab-mcp.service` and
+`homelab-agent.service` are inactive and disabled.
+
+Cutover and verifier evidence is in
+`/mnt/data/homelab-build/forge-ci-native-move.3qov12Nt`. The planner's
+deployment evidence is in `/mnt/data/homelab-build/forge-ci-preview-wCB5LSnP`.

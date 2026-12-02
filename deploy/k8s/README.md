@@ -371,7 +371,7 @@ receipt before returning release values. The receipt binds the `ci` role,
 `bin/forge-ci-service`, its digest and confirmed cleanup to that main commit.
 Populate `release` before using `forge-k8s helm-render` and
 `forge-k8s helm-apply` with chart `forge-runtime`, namespace `cicd` and
-release `forge-ci`.
+release `forge-ci-planner`.
 
 The pod serves `ci.pipeline.plan@1` at `POST /forge/v1/dispatch` on its
 loopback listener. The bearer token comes from its own Helm-managed Secret.
@@ -380,21 +380,50 @@ response gives the ordered gates from the rendered policy. Kubernetes checks
 readiness using an authenticated main plan request. `/readyz` checks the
 listener. `/health` requires the bearer and reports the service mode.
 Planning mode denies verification submissions and has no verifier process,
-database mount or Kubernetes API credential. The host verifier is still the
-execution service for admitted v4 actions.
+database mount or Kubernetes API credential.
 
 Mission Control's isolated preview uses release `forge-ci-preview` in
 `cicd` and overlays `forge-ci-preview.yaml` after `forge-ci.yaml`. Forge
 built its pinned feature snapshot in the shared Bookworm base image.
 The preview uses pod loopback and its own Secret.
 
+### Native CI execution role
+
+`environments/mission-control/forge-ci-native.yaml` declares
+`cicd/forge-ci`. Its Ubuntu-based execution image supports the released
+verifier and the reviewed toolchain. The pod stages and checks the
+main-release supervisor, protected launcher policy and offline Cargo
+registry. The K3s relay serves the existing authenticated loopback
+address `127.0.0.1:8792`. The pod uses the existing token, queue, work,
+and receipt paths.
+
+Drain the host queue before using `forge-k8s host-service ci disable`.
+Render and apply the declaration using `forge-k8s helm-render` and
+`forge-k8s helm-apply` with chart `forge-native-ci`. Verify the
+authenticated health endpoint and next run number after the cutover.
+Remove the K3s release before returning the queue to the host unit.
+
 The Mission Control kubelet rotates container logs at 10 MiB and retains
 five files per container. The CI service caps captured run output at 8 MiB
-per run, with up to 32 files and 128 MiB retained by verification daemons
-built from this release. It prunes on startup and after each run. The
-`forge-ci-log-retention` CronJob expires captured host run output after
-14 days while v4 execution runs on the host. The ledger and protected
-verifier receipts have separate storage.
+per run. The `forge-ci-log-retention` CronJob expires numbered run logs
+after 14 days. The ledger and protected verifier receipts have separate
+storage.
+
+### MCP and source inspection roles
+
+The `forge-mcp` and `forge-source-agent` declarations use
+`forge-runtime` in the `mission-control` namespace. The read-only MCP
+server keeps its loopback port `8791`, existing OAuth and presence state,
+and PostgreSQL peer identity through the K3s database socket. Its
+read-only configuration mount follows updates to the token verifier file.
+The source agent keeps its mTLS identity and project snapshot on port
+`9443`. Both relays publish only on node loopback, so the Cloudflare
+tunnel and the portal keep their current origins.
+
+Use `forge-k8s host-service mcp disable` or
+`forge-k8s host-service source-agent disable` at cutover. Verify the
+MCP OAuth metadata, authenticated presence, and the source-agent
+inspection request using the portal client identity.
 
 ## Hello-World Proof Loop
 
