@@ -418,3 +418,7 @@ fn public_manifest(rendered: &str) -> Result<String, K8sError> {
     }
     Ok(manifest)
 }
+
+#[cfg(test)]
+#[path = "postgres_test.rs"]
+mod tests;
