@@ -6,8 +6,8 @@ release:
   sha256: 52d28f429b9ff609c920b6eb993ef6af3c0874e706dee1956d99f20ff9183864
   binaryPath: /opt/homelab-forge/releases/native-ci-a255039f/bin/forge-ci-service
 registryArchive:
-  path: /mnt/data/homelab-build/forge-ci-native-move.3qov12Nt/cargo-registry.tar
-  sha256: ca1ddc9fa6f90851861fea97efafacdba9c82e6609726578b8ca761c19afa8ae
+  path: /mnt/data/homelab-build/forge-ci-native-move.3qov12Nt/cargo-registry-readable.tar
+  sha256: 83999176e5fb5d9c00391090771ff7e64779b439fe1b2e1bcb92c9cf90e6b016
 native:
   version: 1
   result_version: 4
@@ -23,7 +23,7 @@ native:
   results_root: /var/lib/forge-provisioning/delivery-ci-results
   work_root: /mnt/data/forge-homelab/ci-work
   toolchain: /opt/forge-ci/toolchain
-  cargo_registry: /opt/forge-ci/cargo-registry-v4-ca1ddc9fa6f90851
+  cargo_registry: /opt/forge-ci/cargo-registry-v4-83999176e5fb5d9c
   node_modules: /opt/forge-ci/node_modules
   timeout_seconds: 3600
   require_main_ancestor: true

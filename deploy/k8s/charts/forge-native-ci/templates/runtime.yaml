@@ -38,7 +38,7 @@
 {{- $directories := dict "state" $state "spool" $native.spool_root "results" $native.results_root "work" $native.work_root "toolchain" $native.toolchain "cargo-registry" $native.cargo_registry "node-modules" $native.node_modules "chrome" "/opt/google/chrome" }}
 {{- $registry := .Values.registryArchive -}}
 {{- if $registry -}}
-{{- if or (not (regexMatch "^/mnt/data/homelab-build/forge-ci-native-move[.][A-Za-z0-9]+/cargo-registry[.]tar$" $registry.path)) (not (regexMatch "^[0-9a-f]{64}$" $registry.sha256)) (ne $native.cargo_registry (printf "/opt/forge-ci/cargo-registry-v4-%s" (substr 0 16 $registry.sha256))) -}}
+{{- if or (not (regexMatch "^/mnt/data/homelab-build/forge-ci-native-move[.][A-Za-z0-9]+/cargo-registry(-[a-z]+)?[.]tar$" $registry.path)) (not (regexMatch "^[0-9a-f]{64}$" $registry.sha256)) (ne $native.cargo_registry (printf "/opt/forge-ci/cargo-registry-v4-%s" (substr 0 16 $registry.sha256))) -}}
 {{- fail "invalid pinned Cargo registry archive" -}}
 {{- end -}}
 {{- $_ := unset $directories "cargo-registry" -}}
