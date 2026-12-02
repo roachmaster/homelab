@@ -533,7 +533,7 @@ mod factory;
 pub use factory::{
     CodingWorkerFactory, CollectorFactory, CooldownFactory, ExternalContextFactory,
     PeerContextFactory, ReviewContextFactory, RunnerFactory, SessionFactory, StoreFactory,
-    SupervisorFactory, WorkspaceFactory,
+    SupervisorFactory, WorkDeliveryFactory, WorkspaceFactory,
 };
 
 #[cfg(test)]
