@@ -458,4 +458,10 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=59) A
 \ir migrations/0059_native_ci_v4_script_tests.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(59,'native_ci_v4_script_tests');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=60) AS apply_0060
+\gset
+\if :apply_0060
+\ir migrations/0060_main_verification_retry.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(60,'main_verification_retry');
+\endif
 COMMIT;

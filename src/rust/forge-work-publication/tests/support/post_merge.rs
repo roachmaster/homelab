@@ -105,6 +105,19 @@ impl PostMergeStorePort for Store {
         s.checkpoints.push(request.clone());
         Ok(true)
     }
+    fn post_merge_retry(&self, job: &Value, cleanup: &Value) -> Result<bool, ProviderError> {
+        let mut s = self.0.lock().unwrap();
+        assert_eq!(job["post_merge_id"], s.job["post_merge_id"]);
+        assert!(forge_work_publication::post_merge::stopped_receipt(
+            &s.job["request"],
+            cleanup
+        ));
+        s.job["verification_attempt_id"] = json!(Uuid::from_u128(6).to_string());
+        s.job["request"] = Value::Null;
+        s.job["receipt"] = Value::Null;
+        s.active = true;
+        Ok(true)
+    }
     fn post_merge_finish(
         &self,
         _: &Value,

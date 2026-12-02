@@ -168,6 +168,16 @@ GRANT EXECUTE ON FUNCTION forge_agent.delivery_projection(text,uuid),forge_agent
  forge_agent.delivery_repair_claim(text),forge_agent.delivery_repair_renew(uuid,integer,uuid),forge_agent.delivery_repair_checkpoint(uuid,integer,uuid,jsonb),forge_agent.delivery_repair_finish(uuid,integer,uuid,text,jsonb,text) TO forge_agent;
 \endif
 
+-- Main verification replacement attempts require the M60 store contract.
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=60 AND name='main_verification_retry') AS has_main_verification_retry
+\gset
+\if :has_main_verification_retry
+GRANT EXECUTE ON FUNCTION forge_coding_reconciler_api.main_verification_claim(text,boolean),
+ forge_coding_reconciler_api.main_verification_retry(uuid,integer,uuid,jsonb),
+ forge_coding_reconciler_api.main_verification_checkpoint(uuid,integer,uuid,jsonb),
+ forge_coding_reconciler_api.main_verification_finish(uuid,integer,uuid,text,jsonb,text) TO forge_coding_reconciler;
+\endif
+
 -- M39: terminal-scope open retry settlement.
 SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=39) AS has_terminal_retry_settlement
 \gset

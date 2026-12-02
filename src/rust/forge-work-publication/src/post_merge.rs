@@ -174,6 +174,28 @@ fn canonical_uuid(value: &Value) -> Option<String> {
     (parsed.to_string() == text).then(|| text.to_string())
 }
 
+/// The first provider action remains the logical event ID. A retry has a
+/// separately persisted provider action without changing the merge identity.
+pub fn verification_action_id(job: &Value) -> Result<Uuid, String> {
+    let event = canonical_uuid(&job["post_merge_id"])
+        .and_then(|id| Uuid::parse_str(&id).ok())
+        .ok_or_else(|| "Invalid post-merge event ID".to_string())?;
+    if job["verification_attempt_id"].is_null() {
+        return Ok(event);
+    }
+    canonical_uuid(&job["verification_attempt_id"])
+        .and_then(|id| Uuid::parse_str(&id).ok())
+        .filter(|attempt| *attempt != event)
+        .ok_or_else(|| "Invalid post-merge attempt ID".to_string())
+}
+
+fn retry_available(job: &Value) -> bool {
+    job["retry_unusable_evidence"] == Value::Bool(true)
+        && job["verification_attempt_id"].is_null()
+        && job["deadline_expired"] != Value::Bool(true)
+        && job["cancel_requested"] != Value::Bool(true)
+}
+
 pub fn validate_request(job: &Value, request: &Value) -> Result<(), String> {
     let object = request
         .as_object()
@@ -186,12 +208,10 @@ pub fn validate_request(job: &Value, request: &Value) -> Result<(), String> {
     if profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(profile) {
         return Err("Unsupported post-merge verification profile".to_string());
     }
-    let post_merge_id = job["post_merge_id"].as_str().unwrap_or_default();
-    let prepare_id = Uuid::parse_str(post_merge_id)
-        .map(|id| Uuid::new_v5(&id, "prepare-v1".as_bytes()).to_string())
-        .unwrap_or_default();
+    let action_id = verification_action_id(job)?;
+    let prepare_id = Uuid::new_v5(&action_id, b"prepare-v1").to_string();
     let expected = json!({
-        "action_id": job["post_merge_id"],
+        "action_id": action_id.to_string(),
         "prepare_action_id": prepare_id,
         "workflow_id": job["workflow_id"],
         "project_alias": job["project_alias"],
@@ -628,9 +648,13 @@ impl PostMergeWorker {
                 validate_request(job, request_value).map_err(ProviderError::Other)?;
             }
             let previous = job.get("receipt").cloned().unwrap_or_else(|| json!({}));
+            let retry_allowed =
+                retry_available(job) && previous["cancellation_required"] != Value::Bool(true);
+            let recovering = retry_allowed && previous["retry_after_cleanup"] == Value::Bool(true);
             let cancelling = job["deadline_expired"] == Value::Bool(true)
                 || job["cancel_requested"] == Value::Bool(true)
-                || previous["cancellation_required"] == Value::Bool(true);
+                || previous["cancellation_required"] == Value::Bool(true)
+                || recovering;
             if cancelling && request.is_none() {
                 finish(
                     "failed",
@@ -743,6 +767,12 @@ impl PostMergeWorker {
                 && stopped_receipt(&request_value, &receipt)
             {
                 self.persist_stage_artifacts(job, &request_value, &receipt, require_lease);
+                if recovering {
+                    require_lease().map_err(ProviderError::Publication)?;
+                    if self.store.post_merge_retry(job, &receipt)? {
+                        return Ok(());
+                    }
+                }
                 let summary = previous["failure_summary"]
                     .as_str()
                     .unwrap_or(&summary)
@@ -759,7 +789,16 @@ impl PostMergeWorker {
             ) {
                 if cancelling || status != "pending" {
                     if let Some(object) = receipt.as_object_mut() {
-                        object.insert("cancellation_required".to_string(), Value::Bool(true));
+                        // Preserve the retry intent across cleanup polling, separate
+                        // from an operator cancellation which forbids a new run.
+                        let marker = if retry_allowed {
+                            "retry_after_cleanup"
+                        } else {
+                            "cancellation_required"
+                        };
+                        object.remove("retry_after_cleanup");
+                        object.remove("cancellation_required");
+                        object.insert(marker.to_string(), Value::Bool(true));
                         object.insert(
                             "failure_summary".to_string(),
                             previous
@@ -785,7 +824,16 @@ impl PostMergeWorker {
                 let mut receipt = job.get("receipt").cloned().unwrap_or_else(|| json!({}));
                 if request.is_some() {
                     if let Some(object) = receipt.as_object_mut() {
-                        object.insert("cancellation_required".to_string(), Value::Bool(true));
+                        let marker = if retry_available(job)
+                            && job["receipt"]["cancellation_required"] != Value::Bool(true)
+                        {
+                            "retry_after_cleanup"
+                        } else {
+                            "cancellation_required"
+                        };
+                        object.remove("retry_after_cleanup");
+                        object.remove("cancellation_required");
+                        object.insert(marker.to_string(), Value::Bool(true));
                         object.insert(
                             "failure_summary".to_string(),
                             json!(format!("Main verification stopped: {code}.")),

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::ci_contract::SCOPED_PROFILE;
 use crate::delivery_stores::RequireLease;
 use crate::durable_files::{effective_uid, read_private};
-use crate::post_merge::PostMergeProviderPort;
+use crate::post_merge::{verification_action_id, PostMergeProviderPort};
 use crate::publication_clients::{CommandExecutor, ProviderError};
 use crate::publication_config::PublicationConfig;
 use crate::trusted_delivery::{
@@ -88,12 +88,20 @@ impl PostMergeVerificationProvider {
         for key in IDENTITY {
             scope.insert(key.to_string(), job[key].clone());
         }
+        let attempt = verification_action_id(job).map_err(ProviderError::Other)?;
+        if !job["verification_attempt_id"].is_null() {
+            scope.insert(
+                "verification_attempt_id".to_string(),
+                json!(attempt.to_string()),
+            );
+        }
         Ok(Value::Object(scope))
     }
 
     fn ids(scope: &Value) -> (String, String) {
-        let action = scope["post_merge_id"]
+        let action = scope["verification_attempt_id"]
             .as_str()
+            .or_else(|| scope["post_merge_id"].as_str())
             .unwrap_or_default()
             .to_string();
         let namespace = Uuid::parse_str(&action).unwrap_or_default();

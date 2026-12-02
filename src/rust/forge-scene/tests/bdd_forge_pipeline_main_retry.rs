@@ -18,11 +18,13 @@ struct World {
 fn stale_main_evidence_retries_the_active_event() {
     let steps = Steps::<World>::new()
         .given("the main verifier can receive an unrelated result and then confirm cleanup of the old attempt", |world, _| {
-            world.runtime = Some(PostMergeWorld::new(vec![
+            let runtime = PostMergeWorld::new(vec![
                 Reply::WrongTree,
                 Reply::Cancelled,
                 Reply::Passed,
-            ]));
+            ]);
+            runtime.state.lock().unwrap().job["retry_unusable_evidence"] = serde_json::json!(true);
+            world.runtime = Some(runtime);
             Ok(())
         })
         .when("Forge processes the result, confirms cleanup, and takes its next coordinator turn", |world, _| {
