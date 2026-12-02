@@ -1,4 +1,4 @@
-//! Root-only HTTP adapter. Each REST request maps to one Bridge route.
+//! Authenticated local adapter for the metadata-routed Forge dispatch gateway.
 
 use std::fs::{self, Permissions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -9,17 +9,27 @@ use std::time::Duration;
 
 use forge_core::bridge::DispatchError;
 use forge_core::ingress::{Envelope, Header};
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
 use crate::credential_command::{
-    bridge, Context, CredentialBridge, Delivery, Handoff, Kind, Request, Response, Update,
+    bridge, Context, CredentialBridge, Delivery, Handoff, Kind, Request, Response,
 };
 use crate::credential_store::{CredentialStore, StoreError};
 
 const PATH: &str = "/forge/v1/dispatch";
 const HEADER_LIMIT: u64 = 8192;
 const BODY_LIMIT: usize = 8192;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireRequest<T> {
+    payload: T,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListBody {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,19 +40,20 @@ struct CreateBody {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum UpdateBody {
-    Rotate {
-        id: String,
-        #[serde(default = "default_rotation_ttl")]
-        ttl_days: i64,
-        #[serde(default = "default_overlap")]
-        overlap_hours: i64,
-    },
-    FinishRotation {
-        id: String,
-        rotation_id: String,
-    },
+#[serde(deny_unknown_fields)]
+struct RotateBody {
+    id: String,
+    #[serde(default = "default_rotation_ttl")]
+    ttl_days: i64,
+    #[serde(default = "default_overlap")]
+    overlap_hours: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishRotationBody {
+    id: String,
+    rotation_id: String,
 }
 
 #[derive(Deserialize)]
@@ -64,12 +75,24 @@ fn default_overlap() -> i64 {
 }
 
 type HttpFailure = (u16, &'static str);
+const BAD: HttpFailure = (400, "invalid credential request");
+
+fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, HttpFailure> {
+    // Serde structs also accept arrays. Keep this wire contract object-only,
+    // then decode the original bytes so duplicate fields still fail.
+    let wire: Value = serde_json::from_slice(body).map_err(|_| BAD)?;
+    if !wire.get("payload").is_some_and(Value::is_object) {
+        return Err(BAD);
+    }
+    serde_json::from_slice::<WireRequest<T>>(body)
+        .map(|request| request.payload)
+        .map_err(|_| BAD)
+}
 
 fn request(
     reader: &mut BufReader<&UnixStream>,
     handoff_dir: &Path,
 ) -> Result<Envelope<Request>, HttpFailure> {
-    const BAD: HttpFailure = (400, "invalid credential request");
     let mut header = (&mut *reader).take(HEADER_LIMIT);
     let mut line = String::new();
     header.read_line(&mut line).map_err(|_| BAD)?;
@@ -134,14 +157,14 @@ fn request(
     if path != PATH {
         return Err((404, "credential route not found"));
     }
+    if method != "POST" {
+        return Err((405, "method not allowed"));
+    }
     if envelope_version.as_deref() != Some("1") || contract_version.as_deref() != Some("1") {
         return Err(BAD);
     }
     let kind = Kind::from_destination(destination.as_deref().ok_or(BAD)?)
         .ok_or((404, "credential destination not found"))?;
-    if method != kind.method() {
-        return Err((405, kind.method()));
-    }
     let request_id = request_id.filter(|id| !id.contains(',')).ok_or(BAD)?;
     let mut header = Header::new(kind.route(), request_id).map_err(|_| BAD)?;
     if let Some(id) = correlation_id {
@@ -154,17 +177,19 @@ fn request(
     if length > BODY_LIMIT {
         return Err((413, "credential request body too large"));
     }
-    let mut body = vec![0; length];
-    if length != 0 {
-        if content_type.as_deref() != Some("application/json") {
-            return Err((415, "expected application/json"));
-        }
-        reader.read_exact(&mut body).map_err(|_| BAD)?;
+    if length == 0 {
+        return Err(BAD);
     }
+    if content_type.as_deref() != Some("application/json") {
+        return Err((415, "expected application/json"));
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).map_err(|_| BAD)?;
+
     let handoff = || Handoff::Directory(handoff_dir.to_path_buf());
     let payload = match kind {
         Kind::Create => {
-            let input: CreateBody = serde_json::from_slice(&body).map_err(|_| BAD)?;
+            let input: CreateBody = decode(&body)?;
             Request::Create {
                 name: input.name,
                 ttl_days: input.ttl_days,
@@ -172,28 +197,28 @@ fn request(
                 handoff: handoff(),
             }
         }
-        Kind::List if body.is_empty() => Request::List,
-        Kind::List => return Err(BAD),
-        Kind::Update => match serde_json::from_slice(&body).map_err(|_| BAD)? {
-            UpdateBody::Rotate {
-                id,
-                ttl_days,
-                overlap_hours,
-            } => Request::Update {
-                id,
-                action: Update::Rotate {
-                    ttl_days,
-                    overlap_hours,
-                    handoff: handoff(),
-                },
-            },
-            UpdateBody::FinishRotation { id, rotation_id } => Request::Update {
-                id,
-                action: Update::FinishRotation { rotation_id },
-            },
-        },
+        Kind::List => {
+            let ListBody {} = decode(&body)?;
+            Request::List
+        }
+        Kind::Rotate => {
+            let input: RotateBody = decode(&body)?;
+            Request::Rotate {
+                id: input.id,
+                ttl_days: input.ttl_days,
+                overlap_hours: input.overlap_hours,
+                handoff: handoff(),
+            }
+        }
+        Kind::FinishRotation => {
+            let input: FinishRotationBody = decode(&body)?;
+            Request::FinishRotation {
+                id: input.id,
+                rotation_id: input.rotation_id,
+            }
+        }
         Kind::Revoke => {
-            let input: RevokeBody = serde_json::from_slice(&body).map_err(|_| BAD)?;
+            let input: RevokeBody = decode(&body)?;
             Request::Revoke { id: input.id }
         }
     };
@@ -240,13 +265,9 @@ fn handle(
 ) -> io::Result<()> {
     socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     socket.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let (status, response, allow) = match request(&mut BufReader::new(&socket), handoff_dir) {
-        Ok(envelope) => {
-            let (status, response) = dispatch(envelope, bridge, ctx);
-            (status, response, "")
-        }
-        Err((405, method)) => (405, json!({"error":"method not allowed"}), method),
-        Err((status, error)) => (status, json!({"error":error}), ""),
+    let (status, response) = match request(&mut BufReader::new(&socket), handoff_dir) {
+        Ok(envelope) => dispatch(envelope, bridge, ctx),
+        Err((status, error)) => (status, json!({"error":error})),
     };
     let reason = match status {
         200 => "OK",
@@ -262,8 +283,8 @@ fn handle(
     };
     let response = response.to_string();
     write!(socket, "HTTP/1.1 {status} {reason}\r\n")?;
-    if !allow.is_empty() {
-        write!(socket, "Allow: {allow}\r\n")?;
+    if status == 405 {
+        write!(socket, "Allow: POST\r\n")?;
     }
     write!(socket, "Content-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len())
 }
@@ -349,6 +370,79 @@ mod tests {
         assert!(!never.exists());
     }
 
+    fn parse(
+        method: &str,
+        destination: &str,
+        body: &str,
+    ) -> Result<Envelope<Request>, HttpFailure> {
+        let (server, mut client) = UnixStream::pair().unwrap();
+        write!(
+            client,
+            "{method} {PATH} HTTP/1.1\r\nHost: localhost\r\nForge-Destination: {destination}\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Request-Id: test\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ).unwrap();
+        request(&mut BufReader::new(&server), Path::new("/unused"))
+    }
+
+    #[test]
+    fn metadata_selects_a_single_typed_strategy() {
+        let rotation = r#"{"payload":{"id":"aaaaaaaaaaaa"}}"#;
+        let finish = r#"{"payload":{"id":"aaaaaaaaaaaa","rotation_id":"generation"}}"#;
+        for (destination, body, kind) in [
+            (
+                "agent-credentials.create",
+                r#"{"payload":{"name":"agent"}}"#,
+                Kind::Create,
+            ),
+            ("agent-credentials.list", r#"{"payload":{}}"#, Kind::List),
+            ("agent-credentials.rotate", rotation, Kind::Rotate),
+            (
+                "agent-credentials.finish-rotation",
+                finish,
+                Kind::FinishRotation,
+            ),
+            ("agent-credentials.revoke", rotation, Kind::Revoke),
+        ] {
+            let envelope = parse("POST", destination, body).unwrap();
+            assert_eq!(envelope.header.route(), &kind.route());
+            assert!(forge_core::ingress::Payload::kind(&envelope.payload) == kind);
+        }
+        assert!(matches!(
+            parse("POST", "agent-credentials.rotate", finish),
+            Err((400, _))
+        ));
+        assert!(matches!(
+            parse("POST", "agent-credentials.finish-rotation", rotation),
+            Err((400, _))
+        ));
+        assert!(matches!(
+            parse("GET", "agent-credentials.list", r#"{"payload":{}}"#),
+            Err((405, _))
+        ));
+        assert!(matches!(
+            parse("POST", "agent-credentials.update", finish),
+            Err((404, _))
+        ));
+        assert!(matches!(
+            parse(
+                "POST",
+                "agent-credentials.revoke",
+                r#"{"destination":"agent-credentials.rotate","payload":{"id":"aaaaaaaaaaaa"}}"#
+            ),
+            Err((400, _))
+        ));
+        for body in [
+            r#"[["aaaaaaaaaaaa"]]"#,
+            r#"{"payload":["aaaaaaaaaaaa"]}"#,
+            r#"{"payload":{"id":"aaaaaaaaaaaa"},"payload":{"id":"bbbbbbbbbbbb"}}"#,
+        ] {
+            assert!(matches!(
+                parse("POST", "agent-credentials.revoke", body),
+                Err((400, _))
+            ));
+        }
+    }
+
     #[test]
     fn http_admission_rejects_duplicate_framing_and_browser_origin() {
         for headers in [
@@ -360,7 +454,7 @@ mod tests {
             let (server, mut client) = UnixStream::pair().unwrap();
             write!(
                 client,
-                "GET {PATH} HTTP/1.1\r\nHost: localhost\r\nForge-Destination: agent-credentials.list\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Request-Id: test\r\n{headers}\r\n"
+                "POST {PATH} HTTP/1.1\r\nHost: localhost\r\nForge-Destination: agent-credentials.list\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Request-Id: test\r\n{headers}\r\n"
             )
             .unwrap();
             assert!(matches!(

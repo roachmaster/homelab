@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use forge_core::bridge::DispatchError;
 use forge_core::ingress::{Envelope, Header};
 use forge_mcp_db::credential_command::{
-    bridge, Context, Delivery, Handoff, Kind, Request, Response, Update,
+    bridge, Context, Delivery, Handoff, Kind, Request, Response,
 };
 use forge_mcp_db::credential_store::{CredentialStore, DEFAULT_FILE, DEFAULT_GROUP};
 use forge_mcp_db::util::token_hex;
@@ -136,14 +136,12 @@ fn main() {
             }
             let output = output.unwrap_or_else(|| fail("rotate requires --output PATH"));
             let Response::Issued { metadata: row, .. } = call(
-                Kind::Update,
-                Request::Update {
+                Kind::Rotate,
+                Request::Rotate {
                     id: id.clone(),
-                    action: Update::Rotate {
-                        ttl_days: ttl,
-                        overlap_hours: overlap,
-                        handoff: Handoff::File(output),
-                    },
+                    ttl_days: ttl,
+                    overlap_hours: overlap,
+                    handoff: Handoff::File(output),
                 },
             ) else {
                 fail("unexpected rotation response")
@@ -158,12 +156,10 @@ fn main() {
             let id = take(&mut args, "finish-rotation");
             let rotation = take(&mut args, "rotation id");
             let Response::Finished { retired_previous } = call(
-                Kind::Update,
-                Request::Update {
+                Kind::FinishRotation,
+                Request::FinishRotation {
                     id: id.clone(),
-                    action: Update::FinishRotation {
-                        rotation_id: rotation,
-                    },
+                    rotation_id: rotation,
                 },
             ) else {
                 fail("unexpected rotation retirement response")

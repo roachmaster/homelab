@@ -107,9 +107,11 @@ credentials. Test evidence is in
 
 ## MCP credential administration (December 2)
 
-The local candidate uses Forge's `/forge/v1/dispatch` path on a root-only
-Unix socket. A YAML contract renders the four method/destination pairs.
-The token CLI and admin HTTP adapter converge on the same typed credential
+The local candidate uses `POST /forge/v1/dispatch` on a root-authenticated
+Unix socket. A YAML contract renders the destination map. The
+`Forge-Destination` header selects the binding and typed argument decoder,
+including distinct rotation and finalization strategies. The token CLI and
+admin HTTP adapter converge on the same typed credential
 Bridge and verifier-store lock. An isolated socket exercise passed issuance,
 cross-adapter listing, rotation with stale-ID rejection, finalization,
 idempotent revocation, unprivileged peer denial and failed-handoff cleanup.

@@ -331,21 +331,23 @@ OAuth credentials have their own lifecycle.
 ### Credential administration API
 
 The optional `homelab-mcp-credential-admin.service` serves HTTP over
-`/run/homelab-mcp-admin/api.sock`. It admits local root peers and shares the
-verifier store and mutation lock with the CLI. The public MCP listener remains
-read-only. The CLI and HTTP adapter submit typed envelopes to the same credential
-Bridge. On the local admin socket, all credential operations use
-`/forge/v1/dispatch` and the method/destination pairs below.
-Send `Forge-Envelope-Version: 1`, `Forge-Contract-Version: 1`, a unique
-`Forge-Request-Id`, and one `Forge-Destination` from the table. The method
-must match the destination. JSON bodies use `Content-Type: application/json`.
+`/run/homelab-mcp-admin/api.sock`. The kernel verifies the peer UID, and the
+credential Bridge admits local root callers. The CLI and HTTP adapter submit
+typed envelopes to the same Bridge and share the verifier-store mutation lock.
 
-| Method | Forge-Destination | JSON request | Result |
-|---|---|---|---|
-| POST | `agent-credentials.create` | `{"name":"ci agent","ttl_days":30}` | 201 with credential metadata and `handoff_file` |
-| GET | `agent-credentials.list` | None | 200 with metadata for all credential IDs |
-| PATCH | `agent-credentials.update` | `{"id":"TOKEN_ID","action":"rotate","ttl_days":30,"overlap_hours":1}` or `{"id":"TOKEN_ID","action":"finish_rotation","rotation_id":"ROTATION_ID"}` | 200 with replacement metadata and `handoff_file`, or a retirement result |
-| DELETE | `agent-credentials.revoke` | `{"id":"TOKEN_ID"}` | 200 with the revoked record. Repeats retain the original revocation time. |
+Every credential operation uses `POST /forge/v1/dispatch`. Send
+`Forge-Envelope-Version: 1`, `Forge-Contract-Version: 1`, a unique
+`Forge-Request-Id`, and one `Forge-Destination` from the table. The
+destination selects the binding and the type of arguments accepted under
+`payload`. Send the envelope as `application/json`.
+
+| Forge-Destination | JSON envelope | Result |
+|---|---|---|
+| `agent-credentials.create` | `{"payload":{"name":"ci agent","ttl_days":30}}` | 201 with credential metadata and `handoff_file` |
+| `agent-credentials.list` | `{"payload":{}}` | 200 with metadata for all credential IDs |
+| `agent-credentials.rotate` | `{"payload":{"id":"TOKEN_ID","ttl_days":30,"overlap_hours":1}}` | 200 with replacement metadata and `handoff_file` |
+| `agent-credentials.finish-rotation` | `{"payload":{"id":"TOKEN_ID","rotation_id":"ROTATION_ID"}}` | 200 with a retirement result |
+| `agent-credentials.revoke` | `{"payload":{"id":"TOKEN_ID"}}` | 200 with the revoked record. Repeats retain the original revocation time. |
 
 After the reviewed release activates the binary with
 `--credential-admin-socket`, install and start the optional unit on the MCP
@@ -358,7 +360,7 @@ sudo systemctl enable --now homelab-mcp-credential-admin.service
 sudo curl --fail-with-body --unix-socket /run/homelab-mcp-admin/api.sock \
   -H 'Forge-Envelope-Version: 1' -H 'Forge-Contract-Version: 1' \
   -H 'Forge-Destination: agent-credentials.create' -H "Forge-Request-Id: $(cat /proc/sys/kernel/random/uuid)" \
-  -H 'Content-Type: application/json' -d '{"name":"ci agent","ttl_days":30}' \
+  -H 'Content-Type: application/json' -d '{"payload":{"name":"ci agent","ttl_days":30}}' \
   http://localhost/forge/v1/dispatch
 ```
 

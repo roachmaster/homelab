@@ -45,17 +45,6 @@ impl Handoff {
     }
 }
 
-pub enum Update {
-    Rotate {
-        ttl_days: i64,
-        overlap_hours: i64,
-        handoff: Handoff,
-    },
-    FinishRotation {
-        rotation_id: String,
-    },
-}
-
 pub enum Request {
     Create {
         name: String,
@@ -64,9 +53,15 @@ pub enum Request {
         handoff: Handoff,
     },
     List,
-    Update {
+    Rotate {
         id: String,
-        action: Update,
+        ttl_days: i64,
+        overlap_hours: i64,
+        handoff: Handoff,
+    },
+    FinishRotation {
+        id: String,
+        rotation_id: String,
     },
     Revoke {
         id: String,
@@ -80,7 +75,8 @@ impl Payload for Request {
         match self {
             Self::Create { .. } => Kind::Create,
             Self::List => Kind::List,
-            Self::Update { .. } => Kind::Update,
+            Self::Rotate { .. } => Kind::Rotate,
+            Self::FinishRotation { .. } => Kind::FinishRotation,
             Self::Revoke { .. } => Kind::Revoke,
         }
     }
@@ -162,29 +158,35 @@ pub fn bridge() -> CredentialBridge {
         })
         .expect("one list route");
     routes
-        .register(Kind::Update.route(), Kind::Update, |request, ctx| {
-            let Request::Update { id, action } = request else {
+        .register(Kind::Rotate.route(), Kind::Rotate, |request, ctx| {
+            let Request::Rotate {
+                id,
+                ttl_days,
+                overlap_hours,
+                handoff,
+            } = request
+            else {
                 unreachable!()
             };
-            match action {
-                Update::Rotate {
-                    ttl_days,
-                    overlap_hours,
-                    handoff,
-                } => {
-                    let (metadata, delivery) =
-                        ctx.store.rotate(&id, ttl_days, overlap_hours, |token| {
-                            handoff.prepare(&ctx.store, &id, token)
-                        })?;
-                    Ok(Response::Issued { metadata, delivery })
-                }
-                Update::FinishRotation { rotation_id } => {
-                    let retired_previous = ctx.store.finish(&id, &rotation_id)?;
-                    Ok(Response::Finished { retired_previous })
-                }
-            }
+            let (metadata, delivery) = ctx.store.rotate(&id, ttl_days, overlap_hours, |token| {
+                handoff.prepare(&ctx.store, &id, token)
+            })?;
+            Ok(Response::Issued { metadata, delivery })
         })
-        .expect("one update route");
+        .expect("one rotate route");
+    routes
+        .register(
+            Kind::FinishRotation.route(),
+            Kind::FinishRotation,
+            |request, ctx| {
+                let Request::FinishRotation { id, rotation_id } = request else {
+                    unreachable!()
+                };
+                let retired_previous = ctx.store.finish(&id, &rotation_id)?;
+                Ok(Response::Finished { retired_previous })
+            },
+        )
+        .expect("one finish-rotation route");
     routes
         .register(Kind::Revoke.route(), Kind::Revoke, |request, ctx| {
             let Request::Revoke { id } = request else {
