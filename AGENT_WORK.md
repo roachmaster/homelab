@@ -93,3 +93,14 @@ checks. The final apply command rejects PostgreSQL 18 at the first phase.
 The live workload still uses host PostgreSQL 16. A separate PostgreSQL 16
 target in K3s is needed to rehearse the workload migration. Evidence is in
 `/mnt/data/homelab-build/codex-k3s-schema-evidence-20261202`.
+
+## MCP agent credential lifecycle (December 2)
+
+The candidate adds salted static token verifiers, a private handoff file
+and rotation with a bounded overlap. Rotation retains the authenticated
+subject. A rotation ID fences finalization, and revocation rejects both
+credentials. Existing token records remain readable by the candidate.
+The tightened live `homelab_mcp` database role verification passed.
+Activate the reviewed server and CLI together before issuing salted
+credentials. Test evidence is in
+`/mnt/data/homelab-build/codex-mcp-token-evidence-20261202`.

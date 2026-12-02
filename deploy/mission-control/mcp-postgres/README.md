@@ -25,7 +25,7 @@ resolved executable identify the version actually deployed.
 | `forge-mcp-oauth` | OAuth 2.1 authorization server (code + PKCE S256, refresh rotation, revocation), `DualAuth`, and a root-only CLI for clients, grants and the operator password. |
 | `forge-mcp-db/src/presence.rs` | Optional authenticated heartbeat, bounded SQLite presence and private portal-reader authentication. |
 | `forge-mcp-db/src/sql_guard.rs` | Defense-in-depth check that a query is one read-only statement. |
-| `forge-mcp-tokens` | Root-only CLI: `create`, `list`, `revoke`. |
+| `forge-mcp-tokens` | Root-only CLI for issuing, listing, rotating and revoking static agent credentials. |
 | `homelab-mcp.service` | Hardened systemd unit. |
 | `server.example.json` | Config template for `/etc/homelab-forge/mcp/server.json`. |
 | `sql/grant-mcp-readonly.sql`, `sql/verify-mcp-readonly.sql` | Grant and verify the SELECT-only reader. |
@@ -155,10 +155,10 @@ worker changes are required by this implementation.
 ## Security model
 
 - **Authentication.** Every `/mcp` request needs `Authorization: Bearer hmcp_<id>_<secret>`. A missing or bad token gets `401` with `WWW-Authenticate: Bearer realm="homelab-mcp"` (plus `error="invalid_token"` when a token was sent).
-- **Token storage.** Tokens carry 256 random bits. Only their SHA-256 is stored, in `/etc/homelab-forge/mcp/tokens.json`. That file is `root:homelab_mcp 0640`, written only by root through `forge-mcp-tokens`.
+- **Token storage.** Tokens carry 256 random bits. New credentials use a domain-separated SHA-256 verifier with a random 128-bit salt. The verifier store at `/etc/homelab-forge/mcp/tokens.json` is `root:homelab_mcp 0640`. Existing unsalted records remain valid until rotation.
   - The server refuses the file if it is group-writable or world-accessible. If the file is unreadable or invalid, the server rejects every request until it is fixed.
-  - It reloads the file whenever it changes, so `create` and `revoke` take effect without a restart.
-- **Expiry and scopes.** Every token expires (default 90 days, maximum 365) and carries a scope. Only `read` exists. The optional heartbeat additionally requires an administrator-configured authenticated identity mapping.
+  - It reloads the file whenever it changes, so issuance, rotation and revocation take effect without a restart once the updated server is active.
+- **Expiry and scopes.** Every token expires (90 days by default on issuance, 30 days on rotation, maximum 365) and carries a scope. Only `read` exists. The optional heartbeat additionally requires an administrator-configured authenticated identity mapping.
 - **Rate limiting.** 10 failed attempts within 60 s from one client lock that client out for 5 minutes (`429` with `Retry-After`). A global ceiling of 120 failures per minute applies on top.
   - The client key is the `CF-Connecting-IP` header, used only when the TCP peer is loopback (cloudflared). It is used only to group failures, never as an identity.
 - **Host and Origin checks.** `Host` must be in `allowed_hosts`, otherwise the response is `421`. A request that sends `Origin` must match `allowed_origins`, which is empty by default; otherwise the response is `403`. This blocks DNS rebinding and browser pages. Agents don't send `Origin`.
@@ -293,16 +293,40 @@ Clients that only speak stdio, such as Claude Desktop, can use the `mcp-remote` 
 }
 ```
 
-## Token operations
+## Agent credential operations
+
+Activate the updated MCP server and token CLI together through the reviewed
+release workflow before issuing salted credentials. Use one static credential
+ID per enrolled agent. The `read` scope continues to use the restricted
+`homelab_mcp` PostgreSQL role.
 
 ```bash
-sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens list
-sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens create --name "ci agent" --ttl-days 30
-sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens revoke <id>
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens create \
+  --name "ci agent" --ttl-days 30 --output /run/ci-agent.token
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens list --json
 ```
 
-To rotate a token, create the new one, update the client, then revoke the old one.
-Revoked and expired tokens stay in the file for audit.
+Issuance with `--output` writes the bearer once to a new owner-only file.
+Choose an operator-owned directory protected from other writers. Deliver the
+file's contents through the recipient's approved secret channel, then remove
+the handoff file. The verifier store keeps the stable ID, scope, dates, salt
+and verifier. For agents that report presence, bind the ID once through the
+administrator-managed `static:<id>` subject mapping.
+
+```bash
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens rotate TOKEN_ID \
+  --ttl-days 30 --overlap-hours 1 --output /run/ci-agent-next.token
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens finish-rotation TOKEN_ID ROTATION_ID
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens revoke TOKEN_ID
+```
+
+Rotation preserves the token ID, scope and presence binding. The previous
+credential can work for up to the configured overlap, capped at 24 hours and
+at its original expiry. Distribute and verify the replacement before finishing
+that rotation. Use `--overlap-hours 0` for immediate replacement. Revocation
+blocks both the current and previous credential and preserves the audit record.
+Remove the associated presence mapping when offboarding an agent from the roster.
+OAuth credentials have their own lifecycle.
 
 ## Tests
 
