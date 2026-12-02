@@ -15,12 +15,13 @@ use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, K8sResponse,
     CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE,
     ROUTE_K3S_RESOURCES, ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL,
-    ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SQL,
+    ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SCHEMA_APPLY,
+    ROUTE_POSTGRES_SCHEMA_PREVIEW, ROUTE_POSTGRES_SQL,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
 use forge_k8s::helm::postgres::POSTGRES_NAMESPACE;
-use forge_k8s::k3s::tasks::K3sInstallInput;
+use forge_k8s::k3s::{schema_pipeline::SchemaAction, tasks::K3sInstallInput};
 use forge_k8s::port::{CliHelmClient, CliK3sClient, TcpHttpProbeClient};
 use forge_k8s::verify::contract::HelmContractCheckInput;
 use forge_k8s::verify::health::HelmServiceHealthInput;
@@ -38,6 +39,9 @@ fn usage() -> &'static str {
   forge-k8s status [--config <config.yaml>]
   forge-k8s postgres-plan [--config <config.yaml>]
   forge-k8s postgres-install [--config <config.yaml>]
+  forge-k8s postgres-schema-check [--sql-root <directory>]
+  forge-k8s postgres-schema-render [--sql-root <directory>] --phase <name>
+  forge-k8s postgres-schema-apply --pod <name> [--sql-root <directory>] [--config <config.yaml>]
   forge-k8s postgres-render --file <schema.yaml> [--config <config.yaml>]
   forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
@@ -201,6 +205,50 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "postgres-schema-check" | "postgres-schema-render" | "postgres-schema-apply" => {
+            let path = PathBuf::from(
+                flag_value(&args, "--sql-root").unwrap_or("deploy/mission-control/sql"),
+            );
+            let (action, route, caller) = match cmd {
+                "postgres-schema-apply" => (
+                    SchemaAction::Apply {
+                        pod: flag_value(&args, "--pod").ok_or("missing --pod")?.into(),
+                    },
+                    ROUTE_POSTGRES_SCHEMA_APPLY,
+                    K8sCallerContext::mutating_namespace(POSTGRES_NAMESPACE),
+                ),
+                "postgres-schema-render" => (
+                    SchemaAction::Render(
+                        flag_value(&args, "--phase")
+                            .ok_or("missing --phase")?
+                            .into(),
+                    ),
+                    ROUTE_POSTGRES_SCHEMA_PREVIEW,
+                    K8sCallerContext::read_only(),
+                ),
+                _ => (
+                    SchemaAction::Check,
+                    ROUTE_POSTGRES_SCHEMA_PREVIEW,
+                    K8sCallerContext::read_only(),
+                ),
+            };
+            let env = Envelope::new(
+                header(route, cmd)?,
+                K8sPayload::PostgresSchema(path, action),
+            );
+            let ctx = K8sBridgeContext { caller, state };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            if let K8sResponse::PostgresSchema(report) = out.payload {
+                if let Some(sql) = report.sql {
+                    print!("{sql}");
+                } else {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+                    );
+                }
+            }
         }
         "postgres-render" | "postgres-sql" => {
             let path = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);

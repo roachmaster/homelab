@@ -191,6 +191,8 @@ backend-suites:
 ci-preflight:
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
 		-p forge-work-publication -p forge-work-worker -p forge-jenkins -p forge-portal-release-actor -p forge-ci-verifier
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --bin forge-k8s -- \
+		postgres-schema-check --sql-root "$(ROOT)/deploy/mission-control/sql"
 
 ci-verified:
 	$(MAKE) ci

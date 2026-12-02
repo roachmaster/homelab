@@ -195,6 +195,38 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         }],
     },
     CommandDescriptor {
+        name: "k3s.postgres_schema_preview",
+        help: "Validate the declared schema pipeline or render one phase locally.",
+        arguments: &[ArgumentDescriptor {
+            name: "sql-root",
+            help: "Root directory containing the declared Mission Control SQL files.",
+            data_type: DataType::Path,
+            presence: Presence::Optional {
+                default: Some("deploy/mission-control/sql"),
+            },
+        }],
+    },
+    CommandDescriptor {
+        name: "k3s.postgres_schema_apply",
+        help: "Apply the declared schema pipeline to the selected K3s PostgreSQL 16 instance.",
+        arguments: &[
+            ArgumentDescriptor {
+                name: "pod",
+                help: "Name of the PostgreSQL 16 pod in the database namespace.",
+                data_type: DataType::Text,
+                presence: Presence::Required,
+            },
+            ArgumentDescriptor {
+                name: "sql-root",
+                help: "Root directory containing the declared Mission Control SQL files.",
+                data_type: DataType::Path,
+                presence: Presence::Optional {
+                    default: Some("deploy/mission-control/sql"),
+                },
+            },
+        ],
+    },
+    CommandDescriptor {
         name: "k3s.postgres_sql",
         help: "Run a SQL or YAML script against PostgreSQL in the database namespace.",
         arguments: &[ArgumentDescriptor {

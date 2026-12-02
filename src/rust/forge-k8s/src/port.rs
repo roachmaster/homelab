@@ -76,6 +76,11 @@ pub enum K3sRequest {
         condition: String,
         timeout_secs: u64,
     },
+    PostgresSchema {
+        database: String,
+        pod: String,
+        sql: Vec<u8>,
+    },
     PostgresSql {
         database: String,
         sql: Vec<u8>,

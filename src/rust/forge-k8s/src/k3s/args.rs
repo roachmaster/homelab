@@ -227,8 +227,14 @@ pub fn build_k3s_process_request(
             ]);
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
-        K3sRequest::PostgresSql { database, sql } => {
+        K3sRequest::PostgresSql { database, sql }
+        | K3sRequest::PostgresSchema { database, sql, .. } => {
             validate_database(database)?;
+            let pod = match req {
+                K3sRequest::PostgresSchema { pod, .. } => pod.as_str(),
+                _ => "postgres-0",
+            };
+            validate_dns_label("PostgreSQL pod", pod)?;
             if config.kubeconfig_path.is_none() {
                 return Err(K8sError::Config(
                     "PostgreSQL SQL import requires an explicit kubeconfig".into(),
@@ -244,7 +250,7 @@ pub fn build_k3s_process_request(
                 "exec".into(),
                 "--namespace".into(),
                 POSTGRES_NAMESPACE.into(),
-                "postgres-0".into(),
+                pod.into(),
                 "--container=postgres".into(),
                 "--stdin".into(),
                 "--".into(),
@@ -256,13 +262,20 @@ pub fn build_k3s_process_request(
                 "--username=postgres".into(),
                 format!("--dbname={database}"),
                 "--set=ON_ERROR_STOP=1".into(),
-                "--single-transaction".into(),
-                "--file=-".into(),
             ]);
+            if matches!(req, K3sRequest::PostgresSql { .. }) {
+                argv.push("--single-transaction".into());
+            }
+            argv.push("--file=-".into());
             let mut request = bounded_process(config, argv, StdinPolicy::Bytes(sql.clone()));
             request.env = EnvPolicy::Cleared {
                 retain: vec!["PATH".into(), "HOME".into(), "LANG".into(), "LC_ALL".into()],
-                set: Default::default(),
+                set: if matches!(req, K3sRequest::PostgresSchema { .. }) {
+                    // The WebSocket exec stream can wait for stdin after an early psql exit.
+                    [("KUBECTL_REMOTE_COMMAND_WEBSOCKETS".into(), "false".into())].into()
+                } else {
+                    Default::default()
+                },
             };
             Ok(request)
         }

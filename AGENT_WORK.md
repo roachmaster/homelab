@@ -80,3 +80,16 @@ to SQL locally. `postgres-sql` uses the same renderer before applying the
 original YAML. The live checks created a session-local table from YAML and
 confirmed rollback of rendered DDL on a deliberate SQL error. Evidence is in
 `/mnt/data/homelab-build/codex-postgres-render-evidence-20261202`.
+
+## Declarative schema pipeline (December 2)
+
+`forge_macros::render_template!` compiles the Mission Control phase YAML.
+Jenkins source preflight validates the offline render and accounts for the
+58 ordinary migrations and the held proxy cutover at 55. All five phases
+passed on a disposable PostgreSQL 16 instance. Migrating twice preserved
+the ledger. The K3s PostgreSQL 18 rehearsal created a schema-only
+`forge_agent` database and exposed catalog differences in the strict
+checks. The final apply command rejects PostgreSQL 18 at the first phase.
+The live workload still uses host PostgreSQL 16. A separate PostgreSQL 16
+target in K3s is needed to rehearse the workload migration. Evidence is in
+`/mnt/data/homelab-build/codex-k3s-schema-evidence-20261202`.

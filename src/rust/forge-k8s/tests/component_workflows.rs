@@ -1,7 +1,7 @@
 //! Tier 2 component tests (run in `make ci`): exact argv sequences, zero shells,
 //! failure/rollback/cleanup guarantees across all k3s and Helm Tasks using Memory & Spy IoClients.
 
-use forge_clients::fs::{FsOps, FsService, MemoryFsClient};
+use forge_clients::fs::{FsConfig, FsOps, FsService, MemoryFsClient, SystemFsClient};
 use forge_clients::process::boot::memory::MemoryProcessClient;
 use forge_clients::process::{
     spy_process, ProcessOps, ProcessService, ProcessSpyRecorder, StdinPolicy,
@@ -14,6 +14,7 @@ use forge_k8s::helm::tasks::{
     HelmUninstallTask, HelmUpgradeInstallInput, HelmUpgradeInstallTask,
 };
 use forge_k8s::k3s::postgres_sql::{PostgresRenderTask, PostgresSqlTask};
+use forge_k8s::k3s::schema_pipeline::{SchemaAction, SchemaTask};
 use forge_k8s::k3s::tasks::{
     HelmInstallCliInput, HelmInstallCliTask, K3sInstallInput, K3sInstallTask, K3sKubeconfigInput,
     K3sKubeconfigTask, K3sNamespacesInput, K3sNamespacesTask, K3sResourcesTask, K3sStatusTask,
@@ -131,6 +132,32 @@ fn assert_no_shell(rec: &ProcessSpyRecorder) {
             entry.request.argv
         );
     }
+}
+
+#[test]
+fn macro_declared_schema_render_accounts_for_all_migrations_and_holds_cutover() {
+    let (_, requests, k3s, _) = make_spy_clients(&K8sConfig::default());
+    let fs = Arc::new(FsService::from_io(SystemFsClient::new(FsConfig::default())));
+    let task = SchemaTask::new(k3s, fs);
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../deploy/mission-control/sql");
+    let report = task
+        .run((root.clone(), SchemaAction::Render("migrate".into())))
+        .unwrap();
+    let sql = report.sql.unwrap();
+    assert!(sql.contains("SET ROLE forge_agent_owner;"));
+    assert_eq!(report.postgres_major, 16);
+    assert!(sql.contains("pg_advisory_xact_lock(20261111, 1)"));
+    assert!(!sql.lines().any(|line| line.starts_with("\\ir")));
+    assert!(!sql.contains("\\if :apply_0055"));
+    assert_eq!(report.held_migrations, ["0055_pg_proxy_cutover.sql"]);
+    let verify = task
+        .run((root, SchemaAction::Render("verify-behavior".into())))
+        .unwrap();
+    let verify = verify.sql.unwrap();
+    assert!(verify.contains("WHERE version = 55"));
+    assert!(verify.contains("ROLLBACK;"));
+    assert!(requests.entries().is_empty());
 }
 
 #[test]

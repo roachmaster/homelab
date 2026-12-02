@@ -12,6 +12,7 @@ use crate::helm::tasks::{
 use crate::k3s::postgres_sql::{
     PostgresRenderReport, PostgresRenderTask, PostgresSqlReport, PostgresSqlTask,
 };
+use crate::k3s::schema_pipeline::{SchemaAction, SchemaReport, SchemaTask};
 use crate::k3s::tasks::{
     HelmInstallCliInput, HelmInstallCliReport, HelmInstallCliTask, K3sInstallInput,
     K3sInstallReport, K3sInstallTask, K3sKubeconfigInput, K3sKubeconfigReport, K3sKubeconfigTask,
@@ -51,6 +52,8 @@ pub const ROUTE_HELM_INSTALL_CLI: &str = "helm.install_cli";
 pub const ROUTE_POSTGRES_PLAN: &str = "helm.postgres_plan";
 pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
 pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
+pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
+pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
 pub const ROUTE_POSTGRES_SQL: &str = "k3s.postgres_sql";
 pub const ROUTE_HELM_TEMPLATE: &str = "helm.template";
 pub const ROUTE_HELM_UPGRADE_INSTALL: &str = "helm.upgrade_install";
@@ -74,6 +77,8 @@ pub enum K8sKind {
     PostgresInstall,
     PostgresRender,
     PostgresSql,
+    PostgresSchemaPreview,
+    PostgresSchemaApply,
     HelmUpgradeInstall,
     HelmUninstall,
     HelmStatus,
@@ -96,6 +101,7 @@ pub enum K8sPayload {
     PostgresInstall,
     PostgresRender(PathBuf),
     PostgresSql(PathBuf),
+    PostgresSchema(PathBuf, SchemaAction),
     HelmUpgradeInstall(HelmUpgradeInstallInput),
     HelmUninstall(HelmUninstallInput),
     HelmStatus(HelmStatusInput),
@@ -120,6 +126,8 @@ impl Payload for K8sPayload {
             Self::PostgresInstall => K8sKind::PostgresInstall,
             Self::PostgresRender(_) => K8sKind::PostgresRender,
             Self::PostgresSql(_) => K8sKind::PostgresSql,
+            Self::PostgresSchema(_, SchemaAction::Apply { .. }) => K8sKind::PostgresSchemaApply,
+            Self::PostgresSchema(_, _) => K8sKind::PostgresSchemaPreview,
             Self::HelmUpgradeInstall(_) => K8sKind::HelmUpgradeInstall,
             Self::HelmUninstall(_) => K8sKind::HelmUninstall,
             Self::HelmStatus(_) => K8sKind::HelmStatus,
@@ -143,6 +151,7 @@ pub enum K8sResponse {
     Postgres(PostgresReport),
     PostgresRender(PostgresRenderReport),
     PostgresSql(PostgresSqlReport),
+    PostgresSchema(SchemaReport),
     HelmUpgradeInstall(HelmUpgradeInstallReport),
     HelmUninstall(HelmUninstallReport),
     HelmStatus(HelmReleaseStatus),
@@ -250,7 +259,7 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             return Err(AdmissionDenied);
         }
         let dest = header.route().destination();
-        if dest == ROUTE_POSTGRES_SQL {
+        if matches!(dest, ROUTE_POSTGRES_SQL | ROUTE_POSTGRES_SCHEMA_APPLY) {
             return if caller.allow_mutation
                 && caller.target_namespace.as_deref() == Some(POSTGRES_NAMESPACE)
                 && context
@@ -469,6 +478,26 @@ where
             _ => unreachable!("bridge guarantees variant match"),
         },
     )?;
+    for (route, kind) in [
+        (
+            ROUTE_POSTGRES_SCHEMA_PREVIEW,
+            K8sKind::PostgresSchemaPreview,
+        ),
+        (ROUTE_POSTGRES_SCHEMA_APPLY, K8sKind::PostgresSchemaApply),
+    ] {
+        builder.register(
+            RouteKey::new(route, CONTRACT_VERSION)?,
+            kind,
+            |payload, ctx| match payload {
+                K8sPayload::PostgresSchema(path, action) => {
+                    SchemaTask::new(ctx.state.k3s.clone(), Arc::clone(&ctx.state.fs))
+                        .run((path, action))
+                        .map(K8sResponse::PostgresSchema)
+                }
+                _ => unreachable!("bridge guarantees variant match"),
+            },
+        )?;
+    }
     for (route, kind, action) in [
         (
             ROUTE_POSTGRES_PLAN,

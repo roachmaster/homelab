@@ -801,6 +801,7 @@ version = "0.1.0"
 dependencies = [
  "forge-clients",
  "forge-core",
+ "forge-macros",
  "serde",
  "serde_json",
  "serde_yaml_ng",
