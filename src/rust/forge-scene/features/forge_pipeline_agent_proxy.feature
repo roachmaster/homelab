@@ -1,7 +1,8 @@
 Feature: An agent proxy owns feature work for one assigned agent
   Each agent has a K3s proxy microservice running a released Forge binary.
-  The proxy consumes the PostgreSQL event stream and manages the agent's
-  persistent workspace and feature-branch CI.
+  The proxy consumes task notifications from NATS JetStream, claims the
+  task in PostgreSQL, and manages the agent's persistent workspace and
+  feature-branch CI.
 
   Scenario: A declaration starts one logical proxy for an agent
     Given Forge can deploy a role from Git-tracked YAML using the shared base image
@@ -11,7 +12,7 @@ Feature: An agent proxy owns feature work for one assigned agent
 
   Scenario: The proxy claims work its agent is eligible to perform
     Given a proxy can use an authenticated PostgreSQL connection scoped to its agent's work
-    When the event stream contains work assigned to other agents and released work this agent is eligible to perform
+    When JetStream delivers a notification for released work that this agent is eligible to perform
     Then the idle proxy can acquire a lease on the eligible event
     And its credentials cannot modify events leased to another agent
 

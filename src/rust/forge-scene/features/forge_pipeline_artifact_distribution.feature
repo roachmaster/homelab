@@ -1,7 +1,8 @@
 Feature: The global release PVC distributes versioned artifacts to service PVCs
   Forge builds the deployable artifacts after the release branch advances.
   The global PVC holds the published versions. Each microservice runs from
-  its own PVC.
+  its own PVC. The outbox relay publishes release-ready events to JetStream
+  for the services' independent consumers.
 
   Scenario: A release branch update builds and publishes a complete release
     Given Forge can reproduce the smoke-tested bundle from the promoted source and recorded build inputs

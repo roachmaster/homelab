@@ -1,7 +1,8 @@
 Feature: Dead-lettered work returns to the durable retry path
-  Forge stores failed attempts in PostgreSQL alongside the work event
-  stream. A dead-letter record releases the active slot and preserves the
-  original task for reassessment under its retry policy.
+  Forge stores failed attempts in PostgreSQL alongside the task event
+  log. A dead-letter record releases the active slot and preserves the
+  original task for reassessment under its retry policy. An eligible retry
+  creates a committed dispatch event for the JetStream outbox relay.
 
   Scenario: Recoverable work stays on the retry path
     Given Forge can classify a failure against the stage's retry policy
