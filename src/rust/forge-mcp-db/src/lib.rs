@@ -15,3 +15,7 @@ pub mod sql_guard;
 pub mod util;
 
 pub mod task_read;
+
+pub mod credential_admin;
+pub mod credential_command;
+pub mod credential_store;

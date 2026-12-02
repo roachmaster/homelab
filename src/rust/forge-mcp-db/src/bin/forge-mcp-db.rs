@@ -2,6 +2,7 @@
 //! --config PATH [--check-config]. Static tokens keep working
 //! when the OAuth state database cannot be opened.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use forge_mcp_db::app::{Authenticator, McpApp};
@@ -15,11 +16,20 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let mut config_path: Option<String> = None;
     let mut check_config = false;
+    let mut admin_socket = None;
     let mut index = 0;
     while index < argv.len() {
         match argv[index].as_str() {
             "--config" => {
                 config_path = argv.get(index + 1).cloned();
+                index += 2;
+            }
+            "--credential-admin-socket" => {
+                let Some(path) = argv.get(index + 1) else {
+                    eprintln!("--credential-admin-socket requires a path");
+                    std::process::exit(2);
+                };
+                admin_socket = Some(PathBuf::from(path));
                 index += 2;
             }
             "--check-config" => {
@@ -43,6 +53,19 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Some(socket) = admin_socket {
+        if check_config {
+            eprintln!("--check-config applies to the public MCP service");
+            std::process::exit(2);
+        }
+        use forge_mcp_db::credential_store::{CredentialStore, DEFAULT_GROUP};
+        let store = CredentialStore::new(PathBuf::from(&config.token_file), DEFAULT_GROUP.into());
+        if let Err(error) = forge_mcp_db::credential_admin::serve(&socket, store) {
+            eprintln!("credential admin socket: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // build_app()
     let presence = match create_provider(&config.presence) {
         Ok(presence) => presence.map(Arc::new),

@@ -36,6 +36,7 @@ allowed_edges:
   - { source: forge-clients, target: forge-core, kind: normal }
   - { source: forge-clients, target: forge-macros, kind: normal }
   - { source: forge-mcp-db, target: forge-core, kind: normal }
+  - { source: forge-mcp-db, target: forge-macros, kind: normal }
   - { source: forge-ide-ui, target: forge-macros, kind: normal }
   - { source: forge-ide-web, target: forge-ide-ui, kind: normal }
   - { source: forge-ide-web, target: forge-core, kind: normal }
@@ -225,7 +226,7 @@ external_allowed:
     crates: [serde, serde_json, sha2, tokio, tokio-postgres, uuid]
   - kind: normal
     package: forge-mcp-db
-    crates: [serde_json, sha2, base64, tokio, tokio-postgres, rusqlite, nix, uuid, chrono]
+    crates: [serde, serde_json, sha2, base64, tokio, tokio-postgres, rusqlite, nix, uuid, chrono]
   - kind: normal
     package: forge-host
     crates: [serde_json, ctrlc, ureq]

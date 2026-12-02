@@ -104,3 +104,15 @@ The tightened live `homelab_mcp` database role verification passed.
 Activate the reviewed server and CLI together before issuing salted
 credentials. Test evidence is in
 `/mnt/data/homelab-build/codex-mcp-token-evidence-20261202`.
+
+## MCP credential administration (December 2)
+
+The local candidate uses Forge's `/forge/v1/dispatch` path on a root-only
+Unix socket. A YAML contract renders the four method/destination pairs.
+The token CLI and admin HTTP adapter converge on the same typed credential
+Bridge and verifier-store lock. An isolated socket exercise passed issuance,
+cross-adapter listing, rotation with stale-ID rejection, finalization,
+idempotent revocation, unprivileged peer denial and failed-handoff cleanup.
+The optional admin unit awaits the reviewed MCP release. The public MCP
+service remains active. Evidence is in
+`/mnt/data/homelab-build/codex-mcp-admin-evidence-20261202`.
