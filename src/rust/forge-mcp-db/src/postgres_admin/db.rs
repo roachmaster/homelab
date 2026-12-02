@@ -9,7 +9,7 @@ use tokio_postgres::error::SqlState;
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, NoTls, Transaction};
 
-use super::{identifier, AddColumn, CreateTable, DeleteRow, Failure};
+use super::{identifier, AddColumn, Config, CreateTable, DeleteRow, Failure};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,7 +118,7 @@ impl KeyValue {
     }
 }
 
-pub(super) fn create_table(dsn: &str, request: CreateTable) -> Result<(), Failure> {
+pub(super) fn create_table(settings: &Config, request: CreateTable) -> Result<(), Failure> {
     let target = request.target.qualified()?;
     if request.columns.is_empty() {
         return Err(Failure::Invalid("supply at least one column"));
@@ -147,15 +147,15 @@ pub(super) fn create_table(dsn: &str, request: CreateTable) -> Result<(), Failur
         definitions.push(format!("PRIMARY KEY ({})", keys.join(", ")));
     }
     execute_ddl(
-        dsn,
+        settings,
         format!("CREATE TABLE {target} ({})", definitions.join(", ")),
     )
 }
 
-pub(super) fn add_column(dsn: &str, request: AddColumn) -> Result<(), Failure> {
+pub(super) fn add_column(settings: &Config, request: AddColumn) -> Result<(), Failure> {
     let target = request.target.qualified()?;
     execute_ddl(
-        dsn,
+        settings,
         format!(
             "ALTER TABLE ONLY {target} ADD COLUMN {}",
             request.column.sql()?
@@ -163,9 +163,9 @@ pub(super) fn add_column(dsn: &str, request: AddColumn) -> Result<(), Failure> {
     )
 }
 
-fn execute_ddl(dsn: &str, sql: String) -> Result<(), Failure> {
+fn execute_ddl(settings: &Config, sql: String) -> Result<(), Failure> {
     runtime()?.block_on(async {
-        let mut client = connect(dsn).await?;
+        let mut client = connect(settings).await?;
         let transaction = client.transaction().await.map_err(classify)?;
         transaction.execute(&sql, &[]).await.map_err(classify)?;
         commit(transaction).await
@@ -173,7 +173,7 @@ fn execute_ddl(dsn: &str, sql: String) -> Result<(), Failure> {
 }
 
 pub(super) fn delete_row(
-    dsn: &str,
+    settings: &Config,
     request: DeleteRow,
 ) -> Result<Option<BTreeMap<String, String>>, Failure> {
     let target = request.target.qualified()?;
@@ -181,7 +181,7 @@ pub(super) fn delete_row(
         return Err(Failure::Invalid("supply every primary-key column"));
     }
     runtime()?.block_on(async {
-        let mut client = connect(dsn).await?;
+        let mut client = connect(settings).await?;
         let transaction = client.transaction().await.map_err(classify)?;
         let key = delete_by_key(&transaction, &target, &request.key).await?;
         commit(transaction).await?;
@@ -307,8 +307,12 @@ fn runtime() -> Result<tokio::runtime::Runtime, Failure> {
         .map_err(|_| Failure::Unavailable)
 }
 
-async fn connect(dsn: &str) -> Result<Client, Failure> {
-    let mut config = tokio_postgres::Config::from_str(dsn).map_err(|_| Failure::Unavailable)?;
+async fn connect(settings: &Config) -> Result<Client, Failure> {
+    let mut config =
+        tokio_postgres::Config::from_str(&settings.dsn).map_err(|_| Failure::Unavailable)?;
+    if let Some(path) = &settings.password_file {
+        config.password(crate::database_secret::password(path).map_err(|_| Failure::Unavailable)?);
+    }
     config.connect_timeout(Duration::from_secs(3));
     config.application_name("homelab-mcp-postgres-admin");
     config.options("-c search_path=pg_catalog -c statement_timeout=5000 -c lock_timeout=2000 -c idle_in_transaction_session_timeout=10000");

@@ -1,0 +1,10 @@
+# Existing remotely managed Cloudflare tunnel. Account and tunnel IDs are identifiers.
+# Supply a scoped Cloudflare API token separately through --api-token-file.
+account: "00000000000000000000000000000000"
+tunnel: "00000000-0000-4000-8000-000000000000"
+hostname: mcp.thedevex.com
+namespace: database
+service: forge-mcp-postgres-gateway
+expected_origin: http://127.0.0.1:8791
+
+gateway_origin: http://10.43.0.241:8791

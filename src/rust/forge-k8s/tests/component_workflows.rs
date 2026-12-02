@@ -512,7 +512,7 @@ fn helm_upgrade_install_enforces_dry_run_preflight_and_aborts_before_mutation() 
     assert!(rec.entries()[0]
         .request
         .argv
-        .contains(&"--dry-run".to_string()));
+        .contains(&"--dry-run=server".to_string()));
 
     // Preflight passes -> real apply follows, plus template, status, uninstall work.
     let (mem, rec, _, helm) = make_spy_clients(&cfg);
@@ -538,11 +538,11 @@ fn helm_upgrade_install_enforces_dry_run_preflight_and_aborts_before_mutation() 
     assert!(rec.entries()[0]
         .request
         .argv
-        .contains(&"--dry-run".to_string()));
+        .contains(&"--dry-run=server".to_string()));
     assert!(!rec.entries()[1]
         .request
         .argv
-        .contains(&"--dry-run".to_string()));
+        .contains(&"--dry-run=server".to_string()));
 
     mem.push_exit(0, SAMPLE_VALID_MANIFEST, b"");
     let tmpl = HelmTemplateTask::new(cfg.helm.clone(), helm.clone())

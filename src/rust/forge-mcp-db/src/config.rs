@@ -82,6 +82,7 @@ pub struct Config {
     pub allowed_origins: BTreeSet<String>,
     pub token_file: String,
     pub dsn: String,
+    pub dsn_password_file: Option<std::path::PathBuf>,
     pub max_rows: i64,
     pub default_page_size: i64,
     pub cursor_ttl_seconds: i64,
@@ -97,8 +98,10 @@ pub struct Config {
     pub postgres_admin: Option<PostgresAdminConfig>,
 }
 
-const TOP_LEVEL_KEYS: [&str; 18] = [
+const TOP_LEVEL_KEYS: [&str; 20] = [
     "listen",
+    "listen_mode",
+    "dsn_password_file",
     "allowed_hosts",
     "allowed_origins",
     "token_file",
@@ -274,6 +277,27 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         }
     }
 
+    let kubernetes = match object.get("listen_mode").map(Value::as_str) {
+        None | Some(Some("loopback")) => false,
+        Some(Some("kubernetes")) => true,
+        _ => return Err(error("invalid listen_mode".into())),
+    };
+    let dsn_password_file = object
+        .get("dsn_password_file")
+        .map(|value| {
+            value
+                .as_str()
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| error("dsn_password_file must be an absolute path".into()))
+        })
+        .transpose()?;
+    if kubernetes && dsn_password_file.is_none() {
+        return Err(error(
+            "Kubernetes mode requires a mounted database password file".into(),
+        ));
+    }
+
     // Listen address: loopback only.
     let listen = string("listen", "127.0.0.1:8791");
     let (host, port) = listen.rsplit_once(':').unwrap_or((listen.as_str(), ""));
@@ -283,7 +307,7 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         .unwrap_or(host);
     match host_clean.parse::<std::net::IpAddr>() {
         Ok(address) => {
-            if !address.is_loopback() {
+            if !(address.is_loopback() || kubernetes && address.is_unspecified()) {
                 return Err(error(
                     "listen address must be loopback; expose it through the tunnel".to_string(),
                 ));
@@ -354,6 +378,7 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
             "dsn",
             "host=/var/run/postgresql dbname=forge_agent user=homelab_mcp",
         ),
+        dsn_password_file,
         max_rows,
         default_page_size,
         cursor_ttl_seconds: positive("cursor_ttl_seconds", 3600)?,

@@ -37,3 +37,5 @@ pub use port::{
 pub use recorded::{
     RecordedHelmClient, RecordedHttpProbeClient, RecordedK3sClient, RecordedLiveSmokeCluster,
 };
+
+pub mod mcp_release;

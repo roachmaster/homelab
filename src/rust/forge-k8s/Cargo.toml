@@ -15,6 +15,7 @@ default = []
 test-doubles = ["forge-clients/test-doubles"]
 
 [dependencies]
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 forge-core.workspace = true
 forge-macros.workspace = true
 forge-clients = { path = "../forge-clients", features = ["process", "fs"] }

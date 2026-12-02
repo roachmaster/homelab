@@ -13,15 +13,24 @@ use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_k8s::assembly::register as register_k8s;
 use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, K8sResponse,
-    CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE,
-    ROUTE_K3S_RESOURCES, ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL,
-    ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SCHEMA_APPLY,
-    ROUTE_POSTGRES_SCHEMA_PREVIEW, ROUTE_POSTGRES_SQL,
+    CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_HELM_TEMPLATE, ROUTE_HELM_UNINSTALL,
+    ROUTE_HELM_UPGRADE_INSTALL, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES,
+    ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN,
+    ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SCHEMA_APPLY, ROUTE_POSTGRES_SCHEMA_PREVIEW,
+    ROUTE_POSTGRES_SQL,
+};
+use forge_k8s::bridge::{
+    ROUTE_HELM_STATUS, ROUTE_MCP_VERIFY_SECRET, ROUTE_REMOVE_FIXTURE, ROUTE_TUNNEL_APPLY,
+    ROUTE_TUNNEL_PLAN,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
 use forge_k8s::helm::postgres::POSTGRES_NAMESPACE;
+use forge_k8s::helm::tasks::{
+    HelmStatusInput, HelmTemplateInput, HelmUninstallInput, HelmUpgradeInstallInput,
+};
 use forge_k8s::k3s::{schema_pipeline::SchemaAction, tasks::K3sInstallInput};
+use forge_k8s::mcp_release::{TunnelInput, Verifiers};
 use forge_k8s::port::{CliHelmClient, CliK3sClient, TcpHttpProbeClient};
 use forge_k8s::verify::contract::HelmContractCheckInput;
 use forge_k8s::verify::health::HelmServiceHealthInput;
@@ -45,6 +54,13 @@ fn usage() -> &'static str {
   forge-k8s postgres-render --file <schema.yaml> [--config <config.yaml>]
   forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
+  forge-k8s mcp-verifier-secret --namespace <ns> --name <secret> --file <tokens.json> [--config <config.yaml>]
+  forge-k8s tunnel-origin --file <route.yaml> --api-token-file <path> [--apply] [--restore] [--config <config.yaml>]
+  forge-k8s helm-render --release <name> --chart <dir> --namespace <ns> [--values <file>] [--config <config.yaml>]
+  forge-k8s helm-apply --release <name> --chart <dir> --namespace <ns> [--values <file>] [--config <config.yaml>]
+  forge-k8s fixture-remove --namespace <forge-name-fixture> --config <config.yaml>
+  forge-k8s helm-status --release <name> --namespace <ns> [--config <config.yaml>]
+  forge-k8s helm-remove --release <name> --namespace <ns> [--config <config.yaml>]
   forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--no-digest-check] [--config <config.yaml>]
   forge-k8s health --release <name> --namespace <ns> [--config <config.yaml>]
   forge-k8s live-smoke --i-understand-live-cluster --namespace <ns> --release <name> --chart <dir> --host <host> --port <port> [--config <config.yaml>]"
@@ -328,6 +344,177 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "mcp-verifier-secret" | "tunnel-origin" => {
+            let path = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);
+            let (route, payload, caller) = if cmd == "mcp-verifier-secret" {
+                let namespace = flag_value(&args, "--namespace").ok_or("missing --namespace")?;
+                (
+                    ROUTE_MCP_VERIFY_SECRET,
+                    K8sPayload::McpVerifierSecret(Verifiers {
+                        namespace: namespace.into(),
+                        name: flag_value(&args, "--name").ok_or("missing --name")?.into(),
+                        file: path,
+                    }),
+                    K8sCallerContext::mutating_namespace(namespace),
+                )
+            } else {
+                let apply = args.iter().any(|arg| arg == "--apply");
+                let input = TunnelInput {
+                    file: path,
+                    token_file: PathBuf::from(
+                        flag_value(&args, "--api-token-file").ok_or("missing --api-token-file")?,
+                    ),
+                    restore: args.iter().any(|arg| arg == "--restore"),
+                    apply,
+                };
+                let mut caller = K8sCallerContext::read_only();
+                caller.allow_mutation = apply;
+                if apply {
+                    (ROUTE_TUNNEL_APPLY, K8sPayload::TunnelApply(input), caller)
+                } else {
+                    (ROUTE_TUNNEL_PLAN, K8sPayload::TunnelPlan(input), caller)
+                }
+            };
+            let ctx = K8sBridgeContext { caller, state };
+            let request = Envelope::new(header(route, cmd)?, payload);
+            let result = bridge
+                .dispatch(request, &ctx)
+                .map_err(|err| err.to_string())?;
+            if cmd == "mcp-verifier-secret" {
+                println!("Applied verifier Secret.");
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&result.payload).map_err(|err| err.to_string())?
+                );
+            }
+        }
+        "fixture-remove" => {
+            let namespace = flag_value(&args, "--namespace").ok_or("missing --namespace")?;
+            let caller = K8sCallerContext::mutating_namespace(namespace);
+            let ctx = K8sBridgeContext { caller, state };
+            let request = Envelope::new(
+                header(ROUTE_REMOVE_FIXTURE, cmd)?,
+                K8sPayload::RemoveFixture(namespace.into()),
+            );
+            bridge
+                .dispatch(request, &ctx)
+                .map_err(|err| err.to_string())?;
+            println!("Removed fixture namespace {namespace}.");
+        }
+        "helm-status" => {
+            let input = HelmStatusInput {
+                release: flag_value(&args, "--release")
+                    .ok_or("missing --release")?
+                    .into(),
+                namespace: flag_value(&args, "--namespace")
+                    .ok_or("missing --namespace")?
+                    .into(),
+            };
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext::read_only(),
+                state,
+            };
+            let request = Envelope::new(
+                header(ROUTE_HELM_STATUS, cmd)?,
+                K8sPayload::HelmStatus(input),
+            );
+            let result = bridge
+                .dispatch(request, &ctx)
+                .map_err(|err| err.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result.payload).map_err(|err| err.to_string())?
+            );
+        }
+        "helm-render" | "helm-apply" | "helm-remove" => {
+            let release = flag_value(&args, "--release")
+                .ok_or("missing --release")?
+                .to_owned();
+            let namespace = flag_value(&args, "--namespace")
+                .ok_or("missing --namespace")?
+                .to_owned();
+            let caller = if cmd == "helm-render" {
+                K8sCallerContext::read_only()
+            } else {
+                K8sCallerContext::mutating_namespace(&namespace)
+            };
+            let (route, payload) = if cmd == "helm-remove" {
+                (
+                    ROUTE_HELM_UNINSTALL,
+                    K8sPayload::HelmUninstall(HelmUninstallInput {
+                        release,
+                        namespace,
+                        ignore_not_found: true,
+                        wait: true,
+                        timeout_secs: 180,
+                    }),
+                )
+            } else {
+                let chart_dir =
+                    PathBuf::from(flag_value(&args, "--chart").ok_or("missing --chart")?);
+                let values_files = flag_value(&args, "--values")
+                    .map(PathBuf::from)
+                    .into_iter()
+                    .collect();
+                if cmd == "helm-render" {
+                    (
+                        ROUTE_HELM_TEMPLATE,
+                        K8sPayload::HelmTemplate(HelmTemplateInput {
+                            release,
+                            namespace,
+                            chart_dir,
+                            values_files,
+                            set_values: Default::default(),
+                            set_string_values: Default::default(),
+                        }),
+                    )
+                } else {
+                    (
+                        ROUTE_HELM_UPGRADE_INSTALL,
+                        K8sPayload::HelmUpgradeInstall(HelmUpgradeInstallInput {
+                            release,
+                            namespace,
+                            chart_dir,
+                            values_files,
+                            set_values: Default::default(),
+                            set_string_values: Default::default(),
+                            dry_run: false,
+                            atomic: true,
+                            wait: true,
+                            timeout_secs: 180,
+                            create_namespace: true,
+                        }),
+                    )
+                }
+            };
+            let ctx = K8sBridgeContext { caller, state };
+            let request = Envelope::new(header(route, cmd)?, payload);
+            let result = bridge
+                .dispatch(request, &ctx)
+                .map_err(|err| err.to_string())?;
+            match result.payload {
+                K8sResponse::HelmTemplate(report) => {
+                    for document in
+                        forge_k8s::helm::parse::parse_rendered_documents(&report.manifest_yaml)
+                            .map_err(|err| err.to_string())?
+                    {
+                        if document["kind"].as_str() != Some("Secret") {
+                            let yaml = serde_yaml_ng::to_string(&document)
+                                .map_err(|err| err.to_string())?;
+                            print!("---\n{yaml}");
+                        }
+                    }
+                }
+                K8sResponse::HelmUpgradeInstall(report) => {
+                    println!("Applied {}/{}.", report.namespace, report.release)
+                }
+                K8sResponse::HelmUninstall(report) => {
+                    println!("Removed {}/{}.", report.namespace, report.release)
+                }
+                _ => return Err("unexpected Helm response".into()),
+            }
         }
         "helm-contract" => {
             let release = flag_value(&args, "--release").ok_or("missing --release")?;

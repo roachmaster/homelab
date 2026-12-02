@@ -43,6 +43,7 @@ pub struct QueryOutcome {
 pub struct Backend {
     dsn: String,
     timeout_ms: i64,
+    password_file: Option<std::path::PathBuf>,
 }
 
 /// A bound parameter for the internal statements (the client's
@@ -66,7 +67,13 @@ impl Backend {
         Backend {
             dsn,
             timeout_ms: statement_timeout_ms,
+            password_file: None,
         }
+    }
+
+    pub fn with_password_file(mut self, path: Option<std::path::PathBuf>) -> Self {
+        self.password_file = path;
+        self
     }
 
     /// Return (columns, rows, has_more) for up to `limit` rows
@@ -96,6 +103,11 @@ impl Backend {
     ) -> Result<QueryOutcome, ToolError> {
         let mut config = PgConfig::from_str(&self.dsn)
             .map_err(|_| ToolError("database is unavailable".to_string()))?;
+        if let Some(path) = &self.password_file {
+            let password = crate::database_secret::password(path)
+                .map_err(|_| ToolError("database credentials are unavailable".into()))?;
+            config.password(password);
+        }
         config.connect_timeout(std::time::Duration::from_secs(5));
         config.application_name("homelab-mcp-postgres");
         config.options(format!(

@@ -1,0 +1,111 @@
+{{- if .Values.gateway.enabled }}
+{{- $image := required "gateway.image is required" .Values.gateway.image -}}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) -}}
+{{- fail "gateway.image must use an immutable SHA-256 digest" -}}
+{{- end -}}
+{{- $ip := required "gateway.clusterIP is required for the existing Cloudflare tunnel" .Values.gateway.clusterIP -}}
+{{- $tokenSecret := required "gateway.tokenSecret is required" .Values.gateway.tokenSecret -}}
+{{- $host := include "forge-mcp-postgres.serviceHost" . -}}
+{{- $reader := printf "host=%s port=5432 dbname=%s user=forge_mcp_k3s_reader sslmode=disable" $host .Values.postgres.database -}}
+{{- $writer := printf "host=%s port=5432 dbname=%s user=forge_mcp_k3s_writer sslmode=disable" $host .Values.postgres.database -}}
+{{- $config := dict "listen" "0.0.0.0:8791" "listen_mode" "kubernetes" "allowed_hosts" .Values.gateway.allowedHosts "trust_cf_connecting_ip" false "token_file" "/auth/..data/tokens.json" "dsn" $reader "dsn_password_file" "/db/reader-password" -}}
+{{- with .Values.gateway.grants -}}
+  {{- range . -}}
+    {{- if ne .target.schema "mcp_api" -}}
+      {{- fail "gateway grants must target the managed mcp_api schema" -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $_ := set $config "postgres_admin" (dict "transport" "k3s" "dsn" $writer "password_file" "/db/writer-password" "grants" .) -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-gateway
+data:
+  server.json: |
+    {{ $config | toJson }}
+  cloudflare-origin: {{ printf "http://%s:8791" $ip | quote }}
+  cloudflare-hostname: {{ .Values.cloudflare.hostname | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "forge-mcp-postgres.selector" . | nindent 6 }}
+      forge-role: gateway
+  template:
+    metadata:
+      labels:
+        {{- include "forge-mcp-postgres.selector" . | nindent 8 }}
+        forge-role: gateway
+      annotations:
+        checksum/config: {{ $config | toJson | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: {{ $image | quote }}
+          args: ["--config", "/conf/server.json"]
+          ports:
+            - {name: http, containerPort: 8791}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe: &gatewayProbe
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: {{ first .Values.gateway.allowedHosts | quote }}
+          livenessProbe: *gatewayProbe
+          volumeMounts:
+            - {name: config, mountPath: /conf, readOnly: true}
+            - {name: auth, mountPath: /auth, readOnly: true}
+            - {name: database, mountPath: /db, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-gateway
+        - name: auth
+          secret:
+            secretName: {{ $tokenSecret | quote }}
+            defaultMode: 0440
+        - name: database
+          secret:
+            secretName: {{ include "forge-mcp-postgres.credentials" . }}
+            defaultMode: 0440
+            items:
+              - {key: reader-password, path: reader-password}
+              {{- if .Values.gateway.grants }}
+              - {key: writer-password, path: writer-password}
+              {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-gateway
+  annotations:
+    forge.thedevex.com/cloudflare-hostname: {{ .Values.cloudflare.hostname | quote }}
+spec:
+  type: ClusterIP
+  clusterIP: {{ $ip | quote }}
+  selector:
+    {{- include "forge-mcp-postgres.selector" . | nindent 4 }}
+    forge-role: gateway
+  ports:
+    - {name: http, port: 8791, targetPort: http}
+{{- end }}

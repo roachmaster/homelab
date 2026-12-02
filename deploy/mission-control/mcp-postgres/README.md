@@ -406,8 +406,9 @@ Enable the gateway by adding a `postgres_admin` block to the host's protected
 Use `static:<token-id>` or `oauth:<client-id>` for the subject. An OAuth client
 grant applies to every token authenticated as that client. Remove a grant from
 the server configuration and restart the service to remove that access. The
-writer DSN selects the database and accepts one local socket or numeric
-loopback address. Provision a dedicated PostgreSQL login with permissions
+writer DSN selects the database. The Kubernetes profile uses a cluster Service
+DNS name and a mounted password file. The host profile accepts one local
+socket or numeric loopback address. See the [K3s deployment](../../k8s/README.md#k3s-postgresql-administration-and-the-existing-cloudflare-tunnel). Provision a dedicated PostgreSQL login with permissions
 limited to its intended objects. Table creation requires `CREATE` in the
 target schema. Column addition requires table ownership. Deletion requires
 `DELETE` on the table and `SELECT` on its primary-key columns. The gateway

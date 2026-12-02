@@ -3,6 +3,7 @@
 mod db;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
@@ -24,7 +25,18 @@ forge_macros::render_template!(
 #[serde(deny_unknown_fields)]
 pub struct Config {
     dsn: String,
+    password_file: Option<PathBuf>,
+    #[serde(default)]
+    transport: Transport,
     grants: Vec<Grant>,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Transport {
+    #[default]
+    Local,
+    K3s,
 }
 
 impl std::fmt::Debug for Config {
@@ -53,16 +65,29 @@ impl Config {
         let [host] = pg.get_hosts() else {
             return Err("postgres_admin requires one local PostgreSQL host");
         };
-        let local = match host {
-            Host::Unix(path) => path.is_absolute(),
-            Host::Tcp(host) => matches!(host.as_str(), "127.0.0.1" | "::1"),
+        let correct_host = match (&config.transport, host) {
+            (Transport::Local, Host::Unix(path)) => path.is_absolute(),
+            (Transport::Local, Host::Tcp(host)) => matches!(host.as_str(), "127.0.0.1" | "::1"),
+            (Transport::K3s, Host::Tcp(host)) => {
+                is_service_dns(host)
+                    && config
+                        .password_file
+                        .as_ref()
+                        .is_some_and(|file| file.is_absolute())
+            }
+            _ => false,
         };
-        if !local
+        if !correct_host
             || !pg.get_hostaddrs().is_empty()
             || pg.get_user().is_none()
             || pg.get_dbname().is_none()
+            || config
+                .password_file
+                .as_ref()
+                .is_some_and(|file| !file.is_absolute())
+            || config.password_file.is_some() && pg.get_password().is_some()
         {
-            return Err("postgres_admin requires a local host, database and dedicated user");
+            return Err("postgres_admin requires a local host or K3s Service DNS with a password file, database and dedicated user");
         }
         if config.grants.is_empty() {
             return Err("postgres_admin requires at least one grant");
@@ -92,6 +117,25 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+fn is_service_dns(host: &str) -> bool {
+    let short = host.strip_suffix(".cluster.local").unwrap_or(host);
+    let Some((service, namespace)) = short
+        .strip_suffix(".svc")
+        .and_then(|host| host.split_once('.'))
+    else {
+        return false;
+    };
+    [service, namespace].into_iter().all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    })
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -255,7 +299,7 @@ fn bridge<'a>() -> Bridge<'static, Request, Context<'a>, Outcome, Failure, Admis
                     unreachable!()
                 };
                 ctx.authorize(Kind::CreateTable, &request.target)?;
-                db::create_table(&ctx.config.dsn, request)?;
+                db::create_table(ctx.config, request)?;
                 Ok(Outcome::TableCreated)
             },
         )
@@ -266,7 +310,7 @@ fn bridge<'a>() -> Bridge<'static, Request, Context<'a>, Outcome, Failure, Admis
                 unreachable!()
             };
             ctx.authorize(Kind::AddColumn, &request.target)?;
-            db::add_column(&ctx.config.dsn, request)?;
+            db::add_column(ctx.config, request)?;
             Ok(Outcome::ColumnAdded)
         })
         .expect("unique add-column route");
@@ -276,7 +320,7 @@ fn bridge<'a>() -> Bridge<'static, Request, Context<'a>, Outcome, Failure, Admis
                 unreachable!()
             };
             ctx.authorize(Kind::DeleteRow, &request.target)?;
-            db::delete_row(&ctx.config.dsn, request).map(Outcome::RowDeleted)
+            db::delete_row(ctx.config, request).map(Outcome::RowDeleted)
         })
         .expect("unique delete-row route");
     Bridge::new(routes.freeze(), Admission)

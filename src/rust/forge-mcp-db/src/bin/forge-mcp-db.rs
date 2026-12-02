@@ -111,7 +111,8 @@ fn main() {
         rate.lockout_seconds,
         rate.global_failures_per_minute,
     ));
-    let backend = Backend::new(config.dsn.clone(), config.statement_timeout_ms);
+    let backend = Backend::new(config.dsn.clone(), config.statement_timeout_ms)
+        .with_password_file(config.dsn_password_file.clone());
     let mut app = McpApp::new(config.clone(), auth, backend, limiter);
     app.presence = presence;
     app.oauth = oauth;

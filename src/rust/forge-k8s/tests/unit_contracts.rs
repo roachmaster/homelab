@@ -169,7 +169,8 @@ fn argv_builders_emit_explicit_bounded_commands_without_shells() {
     )
     .unwrap();
     assert_eq!(helm_up.argv[0], "helm");
-    assert!(helm_up.argv.contains(&"--dry-run".to_string()));
+    assert!(helm_up.argv.contains(&"--dry-run=server".to_string()));
+    assert!(helm_up.argv.contains(&"--hide-secret".to_string()));
     assert!(helm_up.argv.contains(&"--set".to_string()));
     assert!(helm_up.argv.contains(&"--set-string".to_string()));
     assert!(helm_up

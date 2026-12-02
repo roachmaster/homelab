@@ -130,3 +130,17 @@ verified all three operations, composite keys, authentication and table
 authorization, PostgreSQL privilege denial, and the cascade guard. The live
 service has no new role or grant. Evidence is in
 `/mnt/data/homelab-build/codex-mcp-admin-evidence-20261202`.
+
+## K3s MCP PostgreSQL infrastructure (December 2)
+
+The Helm declaration provisions separate PostgreSQL logins in the K3s
+`homelab` database and limits gateway egress to PostgreSQL 5432 and cluster
+DNS. The gateway uses port 8791. Forge-native commands render, apply, inspect,
+and remove that Helm release, publish verifier Secrets, and plan or update
+the existing Cloudflare tunnel's exact `/forge/v1/dispatch` path. The original
+MCP and OAuth paths keep the tunnel's current fallback. Restore removes only
+the staged path. The Kubernetes gateway and fresh tunnel route were rendered
+and unit-tested. The access release and verifier publishing succeeded on
+disposable K3s resources, which Forge removed. The existing tunnel and host
+MCP remained active. Evidence is in
+`/mnt/data/homelab-build/codex-mcp-k3s-iac-evidence-20261202`.

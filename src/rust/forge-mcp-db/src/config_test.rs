@@ -33,3 +33,34 @@ fn rejects_unknown_and_non_loopback() {
     assert!(config.oauth.enabled);
     assert!(load(r#"{"oauth": {"enabled": true, "issuer": "http://x.example"}}"#).is_err());
 }
+
+#[test]
+fn kubernetes_listener_and_writer_require_explicit_private_configuration() {
+    assert!(load(r#"{"listen":"0.0.0.0:8791","listen_mode":"kubernetes"}"#).is_err());
+    let k3s = serde_json::json!({
+        "listen": "0.0.0.0:8791",
+        "listen_mode": "kubernetes",
+        "dsn_password_file": "/db/reader-password",
+        "postgres_admin": {
+            "transport": "k3s",
+            "dsn": "host=postgres.database.svc dbname=homelab user=writer",
+            "password_file": "/db/writer-password",
+            "grants": [{
+                "subject":"static:aaaaaaaaaaaa",
+                "target":{"schema":"mcp_api","table":"notes"},
+                "destinations":["postgres.row.delete"]
+            }]
+        }
+    });
+    assert_eq!(load(&k3s.to_string()).unwrap().listen_host, "0.0.0.0");
+    let mut external = k3s.clone();
+    external["postgres_admin"]["dsn"] =
+        "host=postgres.example.com dbname=homelab user=writer".into();
+    assert!(load(&external.to_string()).is_err());
+    let mut missing = k3s;
+    missing["postgres_admin"]
+        .as_object_mut()
+        .unwrap()
+        .remove("password_file");
+    assert!(load(&missing.to_string()).is_err());
+}

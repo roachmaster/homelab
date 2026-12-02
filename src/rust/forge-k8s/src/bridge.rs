@@ -19,6 +19,7 @@ use crate::k3s::tasks::{
     K3sNamespacesInput, K3sNamespacesReport, K3sNamespacesTask, K3sResourcesReport,
     K3sResourcesTask, K3sStatusReport, K3sStatusTask, BASELINE_NAMESPACES,
 };
+use crate::mcp_release::{self, TunnelInput, TunnelReport, Verifiers};
 use crate::port::{
     HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse, K3sRequest, Sleeper, StdSleeper,
 };
@@ -55,6 +56,10 @@ pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
 pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
 pub const ROUTE_POSTGRES_SQL: &str = "k3s.postgres_sql";
+pub const ROUTE_REMOVE_FIXTURE: &str = "k3s.remove_fixture";
+pub const ROUTE_MCP_VERIFY_SECRET: &str = "k3s.mcp_verifier_secret";
+pub const ROUTE_TUNNEL_PLAN: &str = "cloudflare.tunnel_origin_plan";
+pub const ROUTE_TUNNEL_APPLY: &str = "cloudflare.tunnel_origin_apply";
 pub const ROUTE_HELM_TEMPLATE: &str = "helm.template";
 pub const ROUTE_HELM_UPGRADE_INSTALL: &str = "helm.upgrade_install";
 pub const ROUTE_HELM_UNINSTALL: &str = "helm.uninstall";
@@ -73,6 +78,10 @@ pub enum K8sKind {
     K3sInstall,
     HelmInstallCli,
     HelmTemplate,
+    RemoveFixture,
+    McpVerifierSecret,
+    TunnelPlan,
+    TunnelApply,
     PostgresPlan,
     PostgresInstall,
     PostgresRender,
@@ -97,6 +106,10 @@ pub enum K8sPayload {
     K3sInstall(K3sInstallInput),
     HelmInstallCli(HelmInstallCliInput),
     HelmTemplate(HelmTemplateInput),
+    RemoveFixture(String),
+    McpVerifierSecret(Verifiers),
+    TunnelPlan(TunnelInput),
+    TunnelApply(TunnelInput),
     PostgresPlan,
     PostgresInstall,
     PostgresRender(PathBuf),
@@ -122,6 +135,10 @@ impl Payload for K8sPayload {
             Self::K3sInstall(_) => K8sKind::K3sInstall,
             Self::HelmInstallCli(_) => K8sKind::HelmInstallCli,
             Self::HelmTemplate(_) => K8sKind::HelmTemplate,
+            Self::RemoveFixture(_) => K8sKind::RemoveFixture,
+            Self::McpVerifierSecret(_) => K8sKind::McpVerifierSecret,
+            Self::TunnelPlan(_) => K8sKind::TunnelPlan,
+            Self::TunnelApply(_) => K8sKind::TunnelApply,
             Self::PostgresPlan => K8sKind::PostgresPlan,
             Self::PostgresInstall => K8sKind::PostgresInstall,
             Self::PostgresRender(_) => K8sKind::PostgresRender,
@@ -148,6 +165,9 @@ pub enum K8sResponse {
     K3sInstall(K3sInstallReport),
     HelmInstallCli(HelmInstallCliReport),
     HelmTemplate(HelmTemplateReport),
+    RemoveFixture,
+    McpVerifierSecret,
+    Tunnel(TunnelReport),
     Postgres(PostgresReport),
     PostgresRender(PostgresRenderReport),
     PostgresSql(PostgresSqlReport),
@@ -292,6 +312,9 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             dest,
             ROUTE_K3S_NAMESPACES
                 | ROUTE_K3S_INSTALL
+                | ROUTE_REMOVE_FIXTURE
+                | ROUTE_MCP_VERIFY_SECRET
+                | ROUTE_TUNNEL_APPLY
                 | ROUTE_HELM_INSTALL_CLI
                 | ROUTE_POSTGRES_INSTALL
                 | ROUTE_HELM_UPGRADE_INSTALL
@@ -376,6 +399,80 @@ where
         K8sResponse,
         K8sError,
     > = RegistryBuilder::new();
+
+    builder.register(
+        RouteKey::new(ROUTE_REMOVE_FIXTURE, CONTRACT_VERSION)?,
+        K8sKind::RemoveFixture,
+        |payload, ctx| {
+            let K8sPayload::RemoveFixture(namespace) = payload else {
+                unreachable!()
+            };
+            check_allowed_namespace(&ctx.state.config.k3s.allowed_namespaces, &namespace)?;
+            if !namespace.starts_with("forge-")
+                || !namespace.ends_with("-fixture")
+                || ctx.caller.target_namespace.as_deref() != Some(namespace.as_str())
+            {
+                return Err(K8sError::Admission(
+                    "expected an explicitly allowed Forge fixture namespace".into(),
+                ));
+            }
+            let result = ctx.state.k3s.execute(K3sRequest::KubectlDeleteNamespace {
+                namespace,
+                wait: true,
+                timeout_secs: 60,
+            })?;
+            if result.exit_code != 0 {
+                return Err(K8sError::CleanupFailed(result.stderr));
+            }
+            Ok(K8sResponse::RemoveFixture)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_MCP_VERIFY_SECRET, CONTRACT_VERSION)?,
+        K8sKind::McpVerifierSecret,
+        |payload, ctx| {
+            let K8sPayload::McpVerifierSecret(input) = payload else {
+                unreachable!()
+            };
+            check_allowed_namespace(&ctx.state.config.k3s.allowed_namespaces, &input.namespace)?;
+            if ctx.caller.target_namespace.as_deref() != Some(input.namespace.as_str()) {
+                return Err(K8sError::Admission(
+                    "verifier Secret namespace mismatch".into(),
+                ));
+            }
+            mcp_release::publish_verifiers(ctx.state.fs.as_ref(), &ctx.state.k3s, input)?;
+            Ok(K8sResponse::McpVerifierSecret)
+        },
+    )?;
+    for (route, kind) in [
+        (ROUTE_TUNNEL_PLAN, K8sKind::TunnelPlan),
+        (ROUTE_TUNNEL_APPLY, K8sKind::TunnelApply),
+    ] {
+        builder.register(
+            RouteKey::new(route, CONTRACT_VERSION)?,
+            kind,
+            move |payload, ctx| {
+                let input = match payload {
+                    K8sPayload::TunnelPlan(mut input) => {
+                        input.apply = false;
+                        input
+                    }
+                    K8sPayload::TunnelApply(mut input) => {
+                        input.apply = true;
+                        input
+                    }
+                    _ => unreachable!(),
+                };
+                mcp_release::tunnel_origin(
+                    ctx.state.fs.as_ref(),
+                    &ctx.state.k3s,
+                    input,
+                    &ctx.state.config.k3s.allowed_namespaces,
+                )
+                .map(K8sResponse::Tunnel)
+            },
+        )?;
+    }
 
     builder.register(
         RouteKey::new(ROUTE_K3S_STATUS, CONTRACT_VERSION)?,

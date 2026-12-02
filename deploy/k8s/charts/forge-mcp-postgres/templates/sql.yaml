@@ -1,0 +1,16 @@
+{{- $name := printf "%s-database-access" .Release.Name -}}
+{{- $target := printf "%s/%s" .Values.postgres.service .Values.postgres.database -}}
+{{- $existing := lookup "v1" "ConfigMap" .Release.Namespace $name -}}
+{{- if and $existing (ne (index $existing.data "postgres-target") $target) -}}
+{{- fail "remove the current database access release before changing its PostgreSQL target" -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  postgres-target: {{ $target | quote }}
+  name: {{ $name }}
+data:
+  provision.sql: |
+{{ .Files.Get "files/provision.sql" | indent 4 }}
+  disable.sql: |
+{{ .Files.Get "files/disable.sql" | indent 4 }}

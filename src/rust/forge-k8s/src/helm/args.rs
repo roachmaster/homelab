@@ -247,7 +247,8 @@ pub fn build_helm_process_request(
                 argv.push("--wait".to_string());
             }
             if *dry_run {
-                argv.push("--dry-run".to_string());
+                argv.push("--dry-run=server".to_string());
+                argv.push("--hide-secret".to_string());
             }
             argv.push("--timeout".to_string());
             argv.push(format!("{}s", (*timeout_secs).clamp(10, 600)));

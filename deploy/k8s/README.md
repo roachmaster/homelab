@@ -122,6 +122,65 @@ Leave transaction and connection control to Forge. Use statements supported
 inside a transaction and leave out psql commands that reconnect or run external
 programs. Check database state before retrying after a connection failure.
 
+## K3s PostgreSQL administration and the existing Cloudflare tunnel
+
+The `forge-mcp-postgres` chart provisions dedicated reader and writer logins in
+the K3s PostgreSQL release. The chart generates their passwords in Kubernetes
+and restricts the managed schema to `mcp_api`. The gateway uses
+`postgres.database.svc:5432` and serves authenticated dispatch on port
+`8791`. Its PostgreSQL traffic stays on the private cluster network with SCRAM
+authentication. The current PostgreSQL chart does not provide TLS for this hop.
+
+Use the native Forge commands from the repository root. Chart planning omits
+Secret documents. Applying a Helm chart uses server-side dry-run preflight.
+
+```sh
+forge-k8s helm-render --release forge-mcp-postgres --namespace database --chart forge-mcp-postgres
+sudo forge-k8s helm-apply --release forge-mcp-postgres --namespace database --chart forge-mcp-postgres --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+The default chart provisions database access. To stage a gateway, supply a
+reviewed image digest, a reserved K3s ClusterIP, and explicit subject and table
+grants using `examples/mcp-postgres-values.example.yaml` as the starting point.
+The gateway consumes the existing Forge token verifiers from a Kubernetes
+Secret. Publish only the verifier file managed by `forge-mcp-tokens`. Projected
+Secret updates propagate to running pods.
+
+```sh
+sudo forge-k8s mcp-verifier-secret --namespace database --name forge-mcp-verifiers --file /etc/homelab-forge/mcp/tokens.json --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-apply --release forge-mcp-postgres --namespace database --chart forge-mcp-postgres --values mcp-postgres-values.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-status --release forge-mcp-postgres --namespace database --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+The chart gives the gateway and access jobs egress to the PostgreSQL pods on
+5432 and to cluster DNS on TCP/UDP 53. The existing Cloudflare connector on the
+K3s node reaches the gateway through its ClusterIP on 8791. No additional
+load balancer controller or external PostgreSQL Service is required.
+
+The existing remotely managed Cloudflare tunnel keeps its MCP hostname and
+fallback origin. The Forge route command stages only `/forge/v1/dispatch` to
+the K3s gateway. Existing `/mcp` and OAuth paths continue to use that fallback
+during migration. Review the declaration in
+`examples/mcp-tunnel-origin.example.yaml`. It requires a Cloudflare management
+API token with permission on the existing tunnel, supplied through a private
+file. The running connector token serves a different purpose. Serialize tunnel
+configuration changes because Cloudflare replaces the full configuration on
+publication. Forge detects changes between reading and preparing an update.
+
+```sh
+sudo forge-k8s tunnel-origin --file mcp-tunnel-origin.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s tunnel-origin --file mcp-tunnel-origin.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml --apply
+```
+
+Restore the tunnel's existing origin before tearing down the staged gateway.
+The uninstall Job disables logins owned by this release and preserves the
+PostgreSQL schema and its data.
+
+```sh
+sudo forge-k8s tunnel-origin --file mcp-tunnel-origin.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml --restore --apply
+sudo forge-k8s helm-remove --release forge-mcp-postgres --namespace database --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

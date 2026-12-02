@@ -202,7 +202,7 @@ external_allowed:
     crates: [serde, serde_json, sha2, uuid, ctrlc]
   - kind: normal
     package: forge-k8s
-    crates: [serde, serde_json, serde_yaml_ng, sha2]
+    crates: [serde, serde_json, serde_yaml_ng, sha2, ureq]
   - kind: normal
     package: forge-hello-service
     crates: [serde, serde_json, ctrlc]
