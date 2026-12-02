@@ -208,3 +208,12 @@ restored on K3s and the host callers still need a verified private
 connection to the destination. Retain the host cluster through the
 cutover and preserve the standalone PostgreSQL 18 release. Evidence is
 in `/mnt/data/homelab-build/codex-postgres16-cutover-evidence-20261202`.
+
+## Host PostgreSQL clients stopped (December 2)
+
+Forge stopped the agent runner, coding worker, Codex author worker, Gemini
+worker, Grok worker and publication worker on Mission Control. All six units
+reported inactive and the host PostgreSQL cluster reported zero client
+sessions. Their boot settings remain enabled. The host database is still
+running. Evidence is under
+`/mnt/data/homelab-build/codex-postgres-client-stop-evidence-20261202`.

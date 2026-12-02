@@ -248,6 +248,30 @@ pub fn build_k3s_process_request(
             ]);
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
+        K3sRequest::StopHostPostgresClients => {
+            let argv = [
+                "/usr/bin/systemctl",
+                "--no-ask-password",
+                "stop",
+                "--",
+                "forge-agent-runner.service",
+                "forge-coding-worker.service",
+                "forge-codex-author-worker.service",
+                "forge-gemini-worker.service",
+                "forge-grok-worker.service",
+                "forge-publication-worker.service",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(120));
+            request.env = EnvPolicy::Cleared {
+                retain: Default::default(),
+                set: Default::default(),
+            };
+            Ok(request)
+        }
         K3sRequest::Hostname => Ok(bounded_process(
             config,
             vec!["hostname".to_string()],

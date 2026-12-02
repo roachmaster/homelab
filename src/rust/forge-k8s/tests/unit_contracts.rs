@@ -362,6 +362,55 @@ fn postgres_install_rejects_other_namespace_authority_before_helm_io() {
 }
 
 #[test]
+fn host_postgres_client_stop_requires_host_scope_and_targets_fixed_units() {
+    let cfg = K8sConfig::default();
+    let bridge = build_bridge(&cfg).unwrap();
+    let route = RouteKey::new(
+        forge_k8s::bridge::ROUTE_POSTGRES_HOST_CLIENTS_STOP,
+        CONTRACT_VERSION,
+    )
+    .unwrap();
+    for caller in [
+        K8sCallerContext::read_only(),
+        K8sCallerContext::mutating_namespace("database"),
+    ] {
+        let (process, context) = make_bridge_ctx(&cfg, caller);
+        let envelope = Envelope::new(
+            Header::new(route.clone(), "host-stop-denied").unwrap(),
+            K8sPayload::StopHostPostgresClients,
+        );
+        assert!(matches!(
+            bridge.dispatch(envelope, &context),
+            Err(DispatchError::Admission(_))
+        ));
+        assert!(process.recorded_requests().is_empty());
+    }
+
+    let request =
+        build_k3s_process_request(&cfg.k3s, &K3sRequest::StopHostPostgresClients).unwrap();
+    assert_eq!(
+        request.argv,
+        [
+            "/usr/bin/systemctl",
+            "--no-ask-password",
+            "stop",
+            "--",
+            "forge-agent-runner.service",
+            "forge-coding-worker.service",
+            "forge-codex-author-worker.service",
+            "forge-gemini-worker.service",
+            "forge-grok-worker.service",
+            "forge-publication-worker.service",
+        ]
+    );
+    assert_eq!(request.stdin, StdinPolicy::Null);
+    assert_eq!(
+        request.timeout,
+        TimeoutPolicy::Bounded(Duration::from_secs(120))
+    );
+}
+
+#[test]
 fn postgres_sql_requires_mutating_k3s_database_scope() {
     let cfg = K8sConfig::default();
     let bridge = build_bridge(&cfg).unwrap();

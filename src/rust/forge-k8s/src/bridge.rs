@@ -57,6 +57,7 @@ pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
 pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
 pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
+pub const ROUTE_POSTGRES_HOST_CLIENTS_STOP: &str = "postgres.host_clients_stop";
 pub const ROUTE_POSTGRES_SQL: &str = "k3s.postgres_sql";
 pub const ROUTE_REMOVE_FIXTURE: &str = "k3s.remove_fixture";
 pub const ROUTE_MCP_VERIFY_SECRET: &str = "k3s.mcp_verifier_secret";
@@ -98,6 +99,7 @@ pub enum K8sKind {
     PostgresInstall,
     PostgresRender,
     PostgresSql,
+    StopHostPostgresClients,
     PostgresSchemaPreview,
     PostgresSchemaApply,
     HelmUpgradeInstall,
@@ -135,6 +137,7 @@ pub enum K8sPayload {
     PostgresInstall,
     PostgresRender(PathBuf),
     PostgresSql(PathBuf),
+    StopHostPostgresClients,
     PostgresSchema(PathBuf, SchemaAction),
     HelmUpgradeInstall(HelmUpgradeInstallInput),
     HelmUninstall(HelmUninstallInput),
@@ -169,6 +172,7 @@ impl Payload for K8sPayload {
             Self::PostgresInstall => K8sKind::PostgresInstall,
             Self::PostgresRender(_) => K8sKind::PostgresRender,
             Self::PostgresSql(_) => K8sKind::PostgresSql,
+            Self::StopHostPostgresClients => K8sKind::StopHostPostgresClients,
             Self::PostgresSchema(_, SchemaAction::Apply { .. }) => K8sKind::PostgresSchemaApply,
             Self::PostgresSchema(_, _) => K8sKind::PostgresSchemaPreview,
             Self::HelmUpgradeInstall(_) => K8sKind::HelmUpgradeInstall,
@@ -201,6 +205,7 @@ pub enum K8sResponse {
     Postgres(PostgresReport),
     PostgresRender(PostgresRenderReport),
     PostgresSql(PostgresSqlReport),
+    HostPostgresClientsStopped,
     PostgresSchema(SchemaReport),
     HelmUpgradeInstall(HelmUpgradeInstallReport),
     HelmUninstall(HelmUninstallReport),
@@ -309,6 +314,13 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             return Err(AdmissionDenied);
         }
         let dest = header.route().destination();
+        if dest == ROUTE_POSTGRES_HOST_CLIENTS_STOP {
+            return if caller.allow_mutation && caller.target_namespace.is_none() {
+                Ok(())
+            } else {
+                Err(AdmissionDenied)
+            };
+        }
         if matches!(dest, ROUTE_POSTGRES_SQL | ROUTE_POSTGRES_SCHEMA_APPLY) {
             return if caller.allow_mutation
                 && caller.target_namespace.as_deref() == Some(POSTGRES_NAMESPACE)
@@ -632,6 +644,27 @@ where
                     .map(K8sResponse::K3sKubeconfig)
             }
             _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_POSTGRES_HOST_CLIENTS_STOP, CONTRACT_VERSION)?,
+        K8sKind::StopHostPostgresClients,
+        |_payload, ctx| {
+            let hostname = ctx.state.k3s.execute(K3sRequest::Hostname)?;
+            if hostname.exit_code != 0 || hostname.stdout_str().trim() != "mission-control" {
+                return Err(K8sError::Validation(
+                    "this operation requires the Mission Control host".into(),
+                ));
+            }
+            let result = ctx.state.k3s.execute(K3sRequest::StopHostPostgresClients)?;
+            if result.exit_code != 0 {
+                return Err(K8sError::CommandFailed {
+                    command: "stop Mission Control PostgreSQL client services".into(),
+                    exit_code: result.exit_code,
+                    stderr: result.stderr,
+                });
+            }
+            Ok(K8sResponse::HostPostgresClientsStopped)
         },
     )?;
     builder.register(

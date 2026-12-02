@@ -219,6 +219,11 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "postgres.host_clients_stop",
+        help: "Stop the Mission Control host services that use the legacy PostgreSQL database.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
         name: "k3s.postgres_render",
         help: "Render a declarative PostgreSQL file to SQL without connecting to the database.",
         arguments: &[ArgumentDescriptor {

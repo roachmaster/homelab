@@ -38,6 +38,7 @@ impl KubectlOutput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum K3sRequest {
     Hostname,
+    StopHostPostgresClients,
     K3sVersion,
     SystemctlEnableAndStart {
         service: String,

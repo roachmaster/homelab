@@ -16,9 +16,9 @@ use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, K8sResponse,
     CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_HELM_TEMPLATE, ROUTE_HELM_UNINSTALL,
     ROUTE_HELM_UPGRADE_INSTALL, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES,
-    ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN,
-    ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SCHEMA_APPLY, ROUTE_POSTGRES_SCHEMA_PREVIEW,
-    ROUTE_POSTGRES_SQL,
+    ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_HOST_CLIENTS_STOP,
+    ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_RENDER,
+    ROUTE_POSTGRES_SCHEMA_APPLY, ROUTE_POSTGRES_SCHEMA_PREVIEW, ROUTE_POSTGRES_SQL,
 };
 use forge_k8s::bridge::{
     ROUTE_BASE_IMAGE_BUILD, ROUTE_BASE_IMAGE_IMPORT, ROUTE_BASE_IMAGE_PLAN, ROUTE_WORKLOAD_LOGS,
@@ -51,6 +51,7 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
+  forge-k8s postgres-host-clients-stop
   forge-k8s postgres-plan [--config <config.yaml>]
   forge-k8s postgres-install [--config <config.yaml>]
   forge-k8s postgres-schema-check [--sql-root <directory>]
@@ -232,6 +233,24 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "postgres-host-clients-stop" => {
+            if args.len() != 1 {
+                return Err("usage: forge-k8s postgres-host-clients-stop".into());
+            }
+            let env = Envelope::new(
+                header(ROUTE_POSTGRES_HOST_CLIENTS_STOP, cmd)?,
+                K8sPayload::StopHostPostgresClients,
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext {
+                    allow_mutation: true,
+                    ..K8sCallerContext::read_only()
+                },
+                state,
+            };
+            bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            println!("Stopped Mission Control PostgreSQL client services.");
         }
         "postgres-schema-check" | "postgres-schema-render" | "postgres-schema-apply" => {
             let path = PathBuf::from(
