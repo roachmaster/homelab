@@ -302,3 +302,17 @@ without a bearer was rejected and an authenticated read-only count passed.
 The existing LAN manager still works. The proxy has no Service and its
 operator endpoint is local to the pod. Migration 55 remains separate.
 Evidence is under `/mnt/data/homelab-build/codex-pg-proxy-main-release-20261202`.
+
+## Portal K3s role (December 2)
+
+Forge deployed `mission-control/forge-portal` with `FORGE_ROLE=portal`,
+the shared base image, and the selected main-ancestor release `1d6f0f57`.
+The pod checked the portal binary and ABI19 asset manifest digests. The
+web host listens on loopback 8788 and the pod's TCP bridge restores the
+Cloudflare origin on loopback 8090. Source inspection passed against the
+existing 9443 mTLS agent. The local origin served the pinned JS, CSS, and WASM,
+resumed an authenticated proxy session, and rejected a mismatched Origin.
+The public URL still challenges for Cloudflare Access. A public signed-in
+browser session was not exercised. The host web service and worker cohort
+remain off. Evidence is in
+`/mnt/data/homelab-build/codex-portal-k3s-20261202`.

@@ -336,6 +336,22 @@ change requires a pod rollout because Forge reads the token at startup.
 The pod checks its loopback health endpoint and uses the database Unix
 socket. The role deployment does not require migration 55.
 
+### Portal role
+
+The `forge-portal.yaml` declaration pins the binary and matching ABI asset
+bundle from the last selected portal release. It mounts the approved
+configuration and its individual credential files read-only. The web host
+runs with `FORGE_ROLE=portal` and binds `127.0.0.1:8788` on Mission Control.
+A TCP bridge in the same pod supplies the existing Cloudflare tunnel origin
+on `127.0.0.1:8090`. The host network also lets the portal reach the
+existing source agent over mTLS at `127.0.0.1:9443`.
+
+Apply with `forge-k8s helm-apply` using release `forge-portal`, namespace
+`mission-control`, chart `forge-runtime`, and the portal environment values.
+Verify the asset hashes, session resume, and source inspection through the
+local tunnel origin. Check the external Access flow separately. The agent
+runner and workers have their own lifecycle.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

@@ -1,16 +1,33 @@
 {{- include "forge-runtime.validate" . -}}
+{{- $portal := eq .Values.role "portal" -}}
+{{- $assets := printf "%s/assets" (.Values.release.binaryPath | dir | dir) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}
 data:
   checksum: {{ printf "%s  /opt/forge/runtime/%s" .Values.release.sha256 .Values.role | quote }}
+  {{- if $portal }}
+  assets-checksum: {{ printf "%s  %s/manifest.json" .Values.portal.assetsManifestSha256 $assets | quote }}
+  bridge.cfg: |
+    defaults
+      mode tcp
+      timeout connect 5s
+      timeout client 60s
+      timeout server 60s
+    frontend access_origin
+      bind 127.0.0.1:8090
+      default_backend web
+    backend web
+      server portal 127.0.0.1:8788
+  {{- else }}
   config.json: |
     {
       "listen":{"host":"127.0.0.1","port":18087},
       "db":{"host":"/database-socket","port":5432,"dbname":"forge_agent"},
       "callers":{"operator":{"owner":"mission-control","token_file":"/opt/forge/private/operator.token"}}
     }
+  {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -18,6 +35,10 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   replicas: 1
+  {{- if $portal }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ .Release.Name | quote }}
@@ -35,11 +56,15 @@ spec:
         checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
     spec:
       automountServiceAccountToken: false
+      {{- if $portal }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
       securityContext:
         runAsNonRoot: true
-        runAsUser: 10080
-        runAsGroup: 10080
-        fsGroup: 10080
+        runAsUser: {{ ternary 996 10080 $portal }}
+        runAsGroup: {{ ternary 987 10080 $portal }}
+        fsGroup: {{ ternary 987 10080 $portal }}
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -68,6 +93,19 @@ spec:
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
             - {name: declaration, mountPath: /declaration, readOnly: true}
+        {{- if $portal }}
+        - name: verify-portal-assets
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "--check", "--strict", "/declaration/assets-checksum"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+            - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
+        {{- else }}
         - name: prepare-role-configuration
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -80,15 +118,20 @@ spec:
           volumeMounts:
             - {name: configuration-input, mountPath: /input, readOnly: true}
             - {name: private, mountPath: /opt/forge/private}
+        {{- end }}
       containers:
         - name: forge
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
           command: ["/opt/forge/runtime/$(FORGE_ROLE)"]
+          {{- if $portal }}
+          args: ["serve", "--config", "$(FORGE_ROLE_CONFIG)"]
+          {{- else }}
           args: ["--config", "$(FORGE_ROLE_CONFIG)"]
+          {{- end }}
           env:
             - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
-            - {name: FORGE_ROLE_CONFIG, value: /opt/forge/private/config.json}
+            - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
             - {name: FORGE_RELEASE_COMMIT, value: {{ .Values.release.commit | quote }}}
           securityContext:
             allowPrivilegeEscalation: false
@@ -96,12 +139,35 @@ spec:
             capabilities: {drop: [ALL]}
           readinessProbe:
             exec:
+              {{- if $portal }}
+              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: portal.thedevex.com", "http://127.0.0.1:8788/agents"]
+              {{- else }}
               command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:18087/health"]
+              {{- end }}
             periodSeconds: 5
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
+            {{- if $portal }}
+            - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
+            - {name: replay-archive, mountPath: /opt/homelab-forge/replay-archive, readOnly: true}
+            {{- range .Values.portal.files }}
+            - {name: {{ .name }}, mountPath: {{ .path | quote }}, readOnly: true}
+            {{- end }}
+            {{- else }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
+            {{- end }}
+        {{- if $portal }}
+        - name: tunnel-bridge
+          image: {{ .Values.portal.bridgeImage | quote }}
+          command: ["/usr/local/sbin/haproxy", "-W", "-db", "-f", "/declaration/bridge.cfg"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+        {{- end }}
       volumes:
         - name: release
           hostPath:
@@ -111,6 +177,16 @@ spec:
           emptyDir: {}
         - name: declaration
           configMap: {name: {{ .Release.Name | quote }}}
+        {{- if $portal }}
+        - name: assets
+          hostPath: {path: {{ $assets | quote }}, type: Directory}
+        - name: replay-archive
+          hostPath: {path: /opt/homelab-forge/replay-archive, type: Directory}
+        {{- range .Values.portal.files }}
+        - name: {{ .name }}
+          hostPath: {path: {{ .path | quote }}, type: File}
+        {{- end }}
+        {{- else }}
         - name: private
           emptyDir:
             medium: Memory
@@ -130,3 +206,4 @@ spec:
                   name: {{ required "configure the pg-proxy credentials Secret" .Values.postgres.credentialsSecret | quote }}
                   items:
                     - {key: operator.token, path: operator.token}
+        {{- end }}
