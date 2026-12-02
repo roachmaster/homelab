@@ -91,6 +91,27 @@ target as `forge_agent_rehearsal`. Forge compared exact counts for all
 stopped and masked the old service. The old data directory and private
 snapshot are available for recovery.
 
+### Mission Control PostgreSQL TCP forward
+
+The `hostTcpForward` values in `postgres16.yaml` declare the original
+`127.0.0.1:5432` listener and the `database/postgres16` ClusterIP Service.
+Forge resolves the Service address and checks for a ready PostgreSQL endpoint.
+It verifies and reloads the declared SCRAM rule, then installs a
+socket-activated systemd proxy. The proxy uses the existing TCP role
+credentials. The Kubernetes ingress policy continues to isolate the database
+from other pods.
+
+After a change to the PostgreSQL values, apply the Helm release first using
+the command above. Plan and apply the host route from the same declaration.
+
+```sh
+sudo forge-k8s postgres-tcp-forward plan --file deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s postgres-tcp-forward apply --file deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+The socket is enabled at boot. Reapply the route if the Service is replaced
+and receives a different ClusterIP.
+
 ### Render a declarative PostgreSQL schema
 
 Save a table definition as `schema.yaml`.

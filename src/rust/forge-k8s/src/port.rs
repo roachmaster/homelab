@@ -39,6 +39,7 @@ impl KubectlOutput {
 pub enum K3sRequest {
     Hostname,
     StopHostPostgresClients,
+    TcpForwardUnit(crate::tcp_forward::UnitAction),
     FenceHostPostgresSource,
     RestoreHostPostgresArchive(Vec<u8>),
     HostPostgresDump {

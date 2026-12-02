@@ -51,6 +51,13 @@ static INSTALL_K3S_ARGS: &[ArgumentDescriptor] = &[
     },
 ];
 
+static TCP_FORWARD_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
+    name: "file",
+    help: "Mission Control PostgreSQL YAML with hostTcpForward configuration.",
+    data_type: DataType::Path,
+    presence: Presence::Required,
+}];
+
 static BASE_IMAGE_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
     name: "file",
     help: "YAML with a pinned base image, local name and working directory.",
@@ -217,6 +224,16 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         name: "helm.install_cli",
         help: "Install Helm CLI via apt and GPG keyring without shell pipelines.",
         arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "postgres.tcp_forward_plan",
+        help: "Resolve the declared private PostgreSQL TCP route to its ready K3s Service.",
+        arguments: TCP_FORWARD_ARGS,
+    },
+    CommandDescriptor {
+        name: "postgres.tcp_forward_apply",
+        help: "Install and activate the declared Mission Control PostgreSQL TCP socket.",
+        arguments: TCP_FORWARD_ARGS,
     },
     CommandDescriptor {
         name: "postgres.host_fence",

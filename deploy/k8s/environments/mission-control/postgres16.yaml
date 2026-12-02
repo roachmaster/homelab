@@ -10,6 +10,14 @@ persistence:
   subPath: forge-agent
 service:
   type: ClusterIP
+  port: 5432
+  targetPort: 5432
+hostTcpForward:
+  listen: 127.0.0.1:5432
+  namespace: database
+  service: postgres16
+  # kube-proxy presents node-originated traffic as the flannel bridge IP.
+  source: 10.42.0.1
 podSecurityContext:
   supplementalGroups: [111]
 config:
@@ -21,6 +29,7 @@ config:
     local forge_agent forge_agent,forge_coding_worker,forge_coding_reconciler,homelab_mcp peer map=mission_control
     local all all reject
     host forge_agent forge_gpu_worker,muse_events 127.0.0.1/32 scram-sha-256
+    host forge_agent forge_gpu_worker,muse_events 10.42.0.1/32 scram-sha-256
     host all all all reject
 extraVolumes:
   - name: mission-control-postgresql

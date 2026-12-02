@@ -57,6 +57,8 @@ pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
 pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
 pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
+pub const ROUTE_TCP_FORWARD_PLAN: &str = "postgres.tcp_forward_plan";
+pub const ROUTE_TCP_FORWARD_APPLY: &str = "postgres.tcp_forward_apply";
 pub const ROUTE_POSTGRES_HOST_FENCE: &str = "postgres.host_fence";
 pub const ROUTE_POSTGRES_HOST_MIGRATE: &str = "postgres.host_migrate";
 pub const ROUTE_POSTGRES_HOST_CLIENTS_STOP: &str = "postgres.host_clients_stop";
@@ -103,6 +105,8 @@ pub enum K8sKind {
     PostgresSql,
     StopHostPostgresClients,
     MigrateHostPostgres,
+    TcpForwardPlan,
+    TcpForwardApply,
     FenceHostPostgresSource,
     PostgresSchemaPreview,
     PostgresSchemaApply,
@@ -143,6 +147,7 @@ pub enum K8sPayload {
     PostgresSql(PathBuf),
     StopHostPostgresClients,
     MigrateHostPostgres,
+    TcpForward(PathBuf, crate::tcp_forward::Action),
     FenceHostPostgresSource,
     PostgresSchema(PathBuf, SchemaAction),
     HelmUpgradeInstall(HelmUpgradeInstallInput),
@@ -179,6 +184,8 @@ impl Payload for K8sPayload {
             Self::PostgresRender(_) => K8sKind::PostgresRender,
             Self::PostgresSql(_) => K8sKind::PostgresSql,
             Self::FenceHostPostgresSource => K8sKind::FenceHostPostgresSource,
+            Self::TcpForward(_, crate::tcp_forward::Action::Plan) => K8sKind::TcpForwardPlan,
+            Self::TcpForward(_, crate::tcp_forward::Action::Apply) => K8sKind::TcpForwardApply,
             Self::MigrateHostPostgres => K8sKind::MigrateHostPostgres,
             Self::StopHostPostgresClients => K8sKind::StopHostPostgresClients,
             Self::PostgresSchema(_, SchemaAction::Apply { .. }) => K8sKind::PostgresSchemaApply,
@@ -215,6 +222,7 @@ pub enum K8sResponse {
     PostgresSql(PostgresSqlReport),
     HostPostgresClientsStopped,
     HostPostgresMigrated(PathBuf),
+    TcpForward(crate::tcp_forward::Report),
     HostPostgresSourceFenced,
     PostgresSchema(SchemaReport),
     HelmUpgradeInstall(HelmUpgradeInstallReport),
@@ -329,6 +337,7 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             ROUTE_POSTGRES_HOST_CLIENTS_STOP
                 | ROUTE_POSTGRES_HOST_MIGRATE
                 | ROUTE_POSTGRES_HOST_FENCE
+                | ROUTE_TCP_FORWARD_APPLY
         ) {
             return if caller.allow_mutation && caller.target_namespace.is_none() {
                 Ok(())
@@ -661,6 +670,22 @@ where
             _ => unreachable!("bridge guarantees variant match"),
         },
     )?;
+    for (route, kind) in [
+        (ROUTE_TCP_FORWARD_PLAN, K8sKind::TcpForwardPlan),
+        (ROUTE_TCP_FORWARD_APPLY, K8sKind::TcpForwardApply),
+    ] {
+        builder.register(
+            RouteKey::new(route, CONTRACT_VERSION)?,
+            kind,
+            |payload, ctx| {
+                let K8sPayload::TcpForward(file, action) = payload else {
+                    unreachable!("bridge guarantees variant match");
+                };
+                crate::tcp_forward::run(ctx.state.fs.as_ref(), &ctx.state.k3s, &file, action)
+                    .map(K8sResponse::TcpForward)
+            },
+        )?;
+    }
     builder.register(
         RouteKey::new(ROUTE_POSTGRES_HOST_FENCE, CONTRACT_VERSION)?,
         K8sKind::FenceHostPostgresSource,

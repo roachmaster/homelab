@@ -232,3 +232,17 @@ role login checks passed. An unauthorized PostgreSQL administrator login
 failed. The six previously stopped services remain off. The historical
 loopback TCP route was not switched. Evidence is under
 `/mnt/data/homelab-build/codex-postgres-live-migration-20261202`.
+
+## PostgreSQL loopback TCP migrated to K3s (December 2)
+
+Forge applied the `hostTcpForward` declaration in
+`deploy/k8s/environments/mission-control/postgres16.yaml`. The enabled
+`forge-postgres-k3s-tcp.socket` listens at `127.0.0.1:5432` and forwards to
+the ready `database/postgres16` Service at `10.43.133.75:5432`. From the
+database's perspective, the proxy comes from the K3s node bridge, so the
+declared SCRAM rule permits only the two existing TCP roles on that address.
+
+Both roles received a SCRAM-SHA-256 challenge. The admin role was rejected
+over TCP and the node LAN address had no listener. The original Unix socket
+still authenticates the runner role against K3s. Evidence is under
+`/mnt/data/homelab-build/codex-k3s-postgres-tcp-20261202`.

@@ -368,6 +368,14 @@ pub fn build_k3s_process_request(
             };
             Ok(request)
         }
+        K3sRequest::TcpForwardUnit(action) => {
+            let mut request = bounded_process(config, action.argv()?, StdinPolicy::Null);
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
         K3sRequest::StopHostPostgresClients => {
             let argv = [
                 "/usr/bin/systemctl",
