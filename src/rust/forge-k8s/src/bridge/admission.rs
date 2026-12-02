@@ -53,6 +53,7 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
         if matches!(
             dest,
             ROUTE_POSTGRES_HOST_CLIENTS_STOP
+                | super::ROUTE_HOST_CI_SERVICE_CONTROL
                 | ROUTE_POSTGRES_HOST_MIGRATE
                 | ROUTE_POSTGRES_HOST_FENCE
                 | ROUTE_TCP_FORWARD_APPLY

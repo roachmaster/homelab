@@ -24,6 +24,7 @@ use forge_k8s::helm::args::build_helm_process_request;
 use forge_k8s::helm::parse::{parse_helm_status_json, parse_rendered_documents};
 use forge_k8s::helm::tasks::HelmUpgradeInstallInput;
 use forge_k8s::k3s::args::build_k3s_process_request;
+
 use forge_k8s::k3s::parse::{
     parse_deployments_json, parse_namespaces_json, parse_nodes_json, parse_pods_json,
     parse_service_contracts_json, parse_services_and_endpoints_json, rewrite_kubeconfig_host,
@@ -599,4 +600,27 @@ fn bridge_rejects_unauthenticated_disallowed_namespace_mutation_and_mismatch_wit
         )
         .unwrap_err();
     assert!(matches!(err, DispatchError::Admission(_)));
+}
+
+#[test]
+fn host_ci_cutover_only_controls_the_forge_ci_service() {
+    for (enabled, action) in [(false, "disable"), (true, "enable")] {
+        let request = build_k3s_process_request(
+            &K8sConfig::default().k3s,
+            &K3sRequest::ControlHostCiService { enabled },
+        )
+        .unwrap();
+        assert_eq!(
+            request.argv,
+            [
+                "/usr/bin/systemctl",
+                "--no-ask-password",
+                action,
+                "--now",
+                "--",
+                "forge-ci-service.service",
+            ],
+        );
+        assert_eq!(request.stdin, StdinPolicy::Null);
+    }
 }

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: forge-native-ci
+description: Receipt-bearing Forge CI service and its native verifier
+type: application
+version: 0.1.0

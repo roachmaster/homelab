@@ -41,6 +41,16 @@ struct Image {
     name: String,
     workdir: String,
     digest: Option<String>,
+    #[serde(default)]
+    recipe: ImageRecipe,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ImageRecipe {
+    #[default]
+    Base,
+    NativeCi,
 }
 
 pub(crate) fn sha256_digest(value: &str) -> bool {
@@ -83,10 +93,25 @@ pub(crate) fn validate_image(base: &str, image: &str, workdir: &str) -> Result<(
     Ok(())
 }
 
-pub(crate) fn containerfile(base: &str, image: &str, workdir: &str) -> Result<String, K8sError> {
+pub(crate) fn containerfile(
+    base: &str,
+    image: &str,
+    workdir: &str,
+    recipe: ImageRecipe,
+) -> Result<String, K8sError> {
     validate_image(base, image, workdir)?;
+    let steps = match recipe {
+        ImageRecipe::Base => "",
+        ImageRecipe::NativeCi
+            if base.starts_with("docker.io/library/ubuntu@")
+                && image.starts_with("localhost/forge-native-ci:") =>
+        {
+            include_str!("../resources/native-ci-image.containerfile")
+        }
+        ImageRecipe::NativeCi => return Err(invalid("native CI requires a pinned Ubuntu image")),
+    };
     Ok(format!(
-        "FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\n"
+        "FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\n{steps}"
     ))
 }
 
@@ -125,7 +150,7 @@ fn load(fs: &dyn FsOps, path: &Path) -> Result<Image, K8sError> {
 
 pub(crate) fn plan(fs: &dyn FsOps, file: &Path) -> Result<Report, K8sError> {
     let image = load(fs, file)?;
-    let containerfile = containerfile(&image.from, &image.name, &image.workdir)?;
+    let containerfile = containerfile(&image.from, &image.name, &image.workdir, image.recipe)?;
     Ok(Report {
         image: image.name,
         base: image.from,
@@ -149,7 +174,7 @@ pub(crate) fn build(
             .ok_or_else(|| invalid("an existing OCI archive requires a pinned baseImage.digest"))?;
         verify_archive(k3s, &input.archive, &image.name, digest)?;
         import_verified(k3s, &input.archive, &image.name, digest)?;
-        let rendered = containerfile(&image.from, &image.name, &image.workdir)?;
+        let rendered = containerfile(&image.from, &image.name, &image.workdir, image.recipe)?;
         return Ok(Report {
             image: image.name,
             base: image.from,
@@ -184,7 +209,7 @@ fn build_in(
     archive: PathBuf,
 ) -> Result<Report, K8sError> {
     fs.execute(FsRequest::CreateDirAll(stage.join("context")))?;
-    let rendered = containerfile(&image.from, &image.name, &image.workdir)?;
+    let rendered = containerfile(&image.from, &image.name, &image.workdir, image.recipe)?;
     let staged_archive = stage.join("base.oci.tar");
     for (name, request) in [
         (
@@ -193,6 +218,7 @@ fn build_in(
                 from: image.from.clone(),
                 image: image.name.clone(),
                 workdir: image.workdir,
+                recipe: image.recipe,
                 stage: stage.into(),
             },
         ),
@@ -420,6 +446,7 @@ mod tests {
                 from: image.from.clone(),
                 image: image.name.clone(),
                 workdir: image.workdir,
+                recipe: image.recipe,
                 stage,
             },
         )
@@ -435,5 +462,19 @@ mod tests {
         assert!(!rendered.contains("RUN "));
         assert!(validate_image(&image.from, &image.name, "/workspace\nRUN id").is_err());
         assert!(validate_image("docker.io/library/rust", &image.name, "/workspace").is_err());
+    }
+
+    #[test]
+    fn native_ci_image_recipe_uses_an_immutable_noble_base_and_argv_steps() {
+        let declaration: Values = serde_yaml_ng::from_str(include_str!(
+            "../../../../deploy/k8s/environments/mission-control/forge-native-ci-image.yaml"
+        ))
+        .unwrap();
+        let image = declaration.base_image;
+        let result = containerfile(&image.from, &image.name, &image.workdir, image.recipe).unwrap();
+        assert!(result.contains("RUN [\"apt-get\", \"install\""));
+        assert!(result.contains("\"sudo\""));
+        let rust = image.from.replace("library/ubuntu", "library/rust");
+        assert!(containerfile(&rust, &image.name, &image.workdir, image.recipe).is_err());
     }
 }

@@ -64,6 +64,7 @@ fn usage() -> &'static str {
   forge-k8s postgres-host-fence --config <config.yaml>
   forge-k8s postgres-host-migrate --config <config.yaml>
   forge-k8s postgres-host-clients-stop
+  forge-k8s host-ci-service <disable|enable>
   forge-k8s postgres-plan [--config <config.yaml>]
   forge-k8s postgres-install [--config <config.yaml>]
   forge-k8s postgres-schema-check [--sql-root <directory>]
@@ -369,6 +370,26 @@ fn run() -> Result<(), String> {
                     backup.display()
                 );
             }
+        }
+        "host-ci-service" => {
+            let enabled = match args.as_slice() {
+                [_, action] if action == "enable" => true,
+                [_, action] if action == "disable" => false,
+                _ => return Err("usage: forge-k8s host-ci-service <disable|enable>".into()),
+            };
+            let env = Envelope::new(
+                header(forge_k8s::bridge::ROUTE_HOST_CI_SERVICE_CONTROL, cmd)?,
+                K8sPayload::ControlHostCiService { enabled },
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext {
+                    allow_mutation: true,
+                    ..K8sCallerContext::read_only()
+                },
+                state,
+            };
+            bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            println!("Host Forge CI enabled: {enabled}");
         }
         "postgres-host-clients-stop" => {
             if args.len() != 1 {

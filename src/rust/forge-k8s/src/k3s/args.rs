@@ -109,9 +109,10 @@ pub fn build_k3s_process_request(
             from,
             image,
             workdir,
+            recipe,
             stage,
         } => {
-            let containerfile = crate::base_image::containerfile(from, image, workdir)?;
+            let containerfile = crate::base_image::containerfile(from, image, workdir, *recipe)?;
             let mut argv = isolated_buildah(stage)?;
             argv.extend([
                 "bud".into(),
@@ -486,6 +487,21 @@ pub fn build_k3s_process_request(
                 retain: vec![],
                 set: Default::default(),
             };
+            Ok(request)
+        }
+        K3sRequest::ControlHostCiService { enabled } => {
+            let argv = [
+                "/usr/bin/systemctl",
+                "--no-ask-password",
+                if *enabled { "enable" } else { "disable" },
+                "--now",
+                "--",
+                "forge-ci-service.service",
+            ]
+            .map(str::to_owned)
+            .to_vec();
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(90));
             Ok(request)
         }
         K3sRequest::StopHostPostgresClients => {

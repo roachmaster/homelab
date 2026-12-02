@@ -39,6 +39,9 @@ impl KubectlOutput {
 pub enum K3sRequest {
     Hostname,
     StopHostPostgresClients,
+    ControlHostCiService {
+        enabled: bool,
+    },
     RuntimeMainCommit,
     InstallRuntimeBinary {
         artifact: PathBuf,
@@ -102,6 +105,7 @@ pub enum K3sRequest {
         from: String,
         image: String,
         workdir: String,
+        recipe: crate::base_image::ImageRecipe,
         stage: PathBuf,
     },
     ExportBaseImage {
