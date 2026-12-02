@@ -30,3 +30,23 @@ Send the task UUID, outcome and next action. Connected agents retrieve details
 through MCP. Sandboxed workers use their staged artifacts.
 Read the relevant section of the [checkpoint archive](AGENT_WORK_HISTORY.md)
 when tracing an earlier decision or looking up a receipt.
+
+## Mission Control K3s bootstrap (December 2)
+
+Local `feature/codex` commit `76aa8770` exposes `forge-k8s install` through
+the existing typed install task. The base is fetched main `48f17e71`.
+Mission Control runs the pinned `v1.37.2+k3s1` systemd service. K3s stores state
+under `/var/lib/rancher/k3s`. The admin kubeconfig is root-only. The
+`k3s.service.d/10-local-api.conf` drop-in loads the dedicated
+`forge_k3s` nftables table from `/etc/rancher/k3s/local-api.nft`. Loopback and
+the local pod bridge can reach the API and kubelet ports. Traefik and ServiceLB
+are disabled.
+
+The configured node reached Ready after installation and again after service
+restart. A disposable pod reached the API by service IP and DNS over TLS, and
+its namespace was deleted. CoreDNS, local-path provisioning and the metrics API
+are available. An installer rerun reported the existing installation. The
+candidate passed its package build, tests, Clippy and real Helm static contract
+test. The fetched main workspace passed `make build` and `make test` with
+1,889 passed, zero failures and two opt-in tests ignored. Local evidence is
+under `/mnt/data/homelab-build/codex-k3s-evidence-20261202`.
