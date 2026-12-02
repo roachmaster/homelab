@@ -1,0 +1,19 @@
+type: object
+allow_unknown: false
+fields:
+  profile:
+    schema: text
+    required: true
+  line_coverage_exclusive_percent:
+    schema: int
+    required: true
+  branch_gates:
+    schema:
+      type: list
+      item: text
+    required: true
+  main_gates:
+    schema:
+      type: list
+      item: text
+    required: true

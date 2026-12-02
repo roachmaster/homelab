@@ -1,6 +1,6 @@
 use super::detect::{detect_ast_baseline_changed_files, detect_git_changes};
 use super::schema::validate_graph_schema;
-use super::select::select_one_hop_affected;
+use super::select::{select_main_affected, select_one_hop_affected};
 use super::{default_plan_output_path, str_list, AffectedOptions};
 use crate::ast_graph::{default_ast_output_path, write_ast_graph};
 use crate::error::RepoToolError;
@@ -32,6 +32,17 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
+    let main = opts.scope == "main";
+    if main && (opts.mode != "build" || !opts.explicit_files.is_empty() || opts.allow_global) {
+        return Err(RepoToolError::Config(
+            "main selection requires build mode and the complete merge change set".into(),
+        ));
+    }
+    if main && opts.base_ref != "HEAD^1..HEAD" {
+        return Err(RepoToolError::Config(
+            "main selection requires the first-parent merge range HEAD^1..HEAD".into(),
+        ));
+    }
     let ast_path = opts
         .ast_out
         .clone()
@@ -45,7 +56,7 @@ where
         fs.execute(RepoFsRequest::IsFile(ast_path.clone()))?,
         RepoFsResponse::Bool(true)
     );
-    if opts.refresh_ast || !exists {
+    if main || opts.refresh_ast || !exists {
         write_ast_graph(fs, proc, repo_root, Some(&ast_path))?;
     }
     let ast_bytes = match fs.execute(RepoFsRequest::ReadBytes(ast_path.clone()))? {
@@ -72,21 +83,28 @@ where
         validate_graph_schema(&bg, &format!("AST_BASELINE ({})", bpath.display()))?;
         let cf = detect_ast_baseline_changed_files(&bg, &graph)?;
         baseline_graph = Some(bg);
-        cf
+        if main {
+            detect_git_changes(proc, repo_root, &opts.base_ref)?.0
+        } else {
+            cf
+        }
     } else {
-        let (cf, _deleted) = detect_git_changes(proc, repo_root, &opts.base_ref)?;
-        cf
+        detect_git_changes(proc, repo_root, &opts.base_ref)?.0
     };
 
-    let plan = select_one_hop_affected(
-        &graph,
-        &changed_files,
-        baseline_graph.as_ref(),
-        &opts.mode,
-        &opts.scope,
-        opts.include_dev,
-        repo_root,
-    )?;
+    let plan = if main {
+        select_main_affected(&graph, &changed_files, baseline_graph.as_ref(), repo_root)?
+    } else {
+        select_one_hop_affected(
+            &graph,
+            &changed_files,
+            baseline_graph.as_ref(),
+            &opts.mode,
+            &opts.scope,
+            opts.include_dev,
+            repo_root,
+        )?
+    };
 
     let plan_yaml = dump_yaml(&plan)?;
     fs.execute(RepoFsRequest::WriteBytes {
@@ -112,6 +130,13 @@ where
         });
     }
 
+    if main {
+        let selected = str_list(&plan["selected_rust_crates"]);
+        let roots = str_list(&plan["root_crate_changes"]);
+        stdout_lines.push(format!(
+            "affected-main: crates={selected:?} root_changes={roots:?}"
+        ));
+    }
     let changed_mods = str_list(&plan["changed_modules"]);
     let deleted_mods = str_list(&plan["deleted_modules"]);
     let direct_deps = str_list(&plan["direct_dependents"]);
@@ -185,11 +210,14 @@ where
     let commands = plan["commands"].as_array().cloned().unwrap_or_default();
     if plan["global_invalidation"].as_bool().unwrap_or(false) {
         let globals = str_list(&plan["global_files"]);
-        stderr_lines.push(format!(
-            "WARNING: Global manifest/build file(s) changed ({}). A 1-hop partial rebuild cannot guarantee full-graph soundness; run `make ci` for authoritative verification.",
-            globals.join(", ")
-        ));
-        if !opts.allow_global || commands.is_empty() {
+        let changed = globals.join(", ");
+        stderr_lines.push(if main {
+            format!("Global manifest/build file(s) changed ({changed}). Main requires a declared root change before expanding to the whole workspace.")
+        } else {
+            format!("WARNING: Global manifest/build file(s) changed ({changed}). A 1-hop partial rebuild cannot guarantee full-graph soundness; run `make ci` for authoritative verification.")
+        });
+        let root_rebuild = main && !str_list(&plan["root_crate_changes"]).is_empty();
+        if (!opts.allow_global && !root_rebuild) || commands.is_empty() {
             if opts.dry_run {
                 stdout_lines.push(plan_yaml);
             }

@@ -17,6 +17,7 @@ pub mod emitter;
 pub mod events;
 pub mod native_policy;
 mod observation;
+pub mod pipeline_policy;
 #[cfg(feature = "provisioning")]
 pub mod provisioning;
 pub mod store;

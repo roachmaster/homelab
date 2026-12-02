@@ -386,3 +386,39 @@ fn bdd_forge_repo_affected() {
     let report = verify(FEATURE, &steps()).expect("forge_repo_affected.feature must pass");
     assert_eq!(report.scenarios, 5);
 }
+
+#[test]
+fn main_build_includes_transitive_dependents_and_declared_root_expands_workspace() {
+    use forge_repo_tools::affected_build::select_main_affected;
+
+    let mut graph = chain_graph(true);
+    graph["modules"].as_array_mut().unwrap().extend([
+        json!({
+            "id": "crate:forge-core", "kind": "rust_crate", "path": "src/rust/forge-core",
+            "portal_member": false, "files": [{"path": "src/rust/forge-core/src/lib.rs"}],
+        }),
+        json!({
+            "id": "crate:unrelated", "kind": "rust_crate", "path": "src/rust/unrelated",
+            "portal_member": false, "files": [{"path": "src/rust/unrelated/src/lib.rs"}],
+        }),
+    ]);
+    let plan = |changed: &str| {
+        select_main_affected(&graph, &[changed.to_owned()], None, Path::new("/repo")).unwrap()
+    };
+    let leaf = plan("src/rust/a/src/lib.rs");
+    assert_eq!(leaf["selected_rust_crates"], json!(["a", "b", "c"]));
+    assert_eq!(leaf["transitive_dependents"], json!(["crate:c"]));
+    assert_eq!(
+        leaf["commands"][0]["argv"].as_array().unwrap().last(),
+        Some(&json!("--all-features"))
+    );
+    let root = plan("src/rust/forge-core/src/lib.rs");
+    assert_eq!(root["root_crate_changes"], json!(["crate:forge-core"]));
+    assert_eq!(
+        root["selected_rust_crates"],
+        json!(["a", "b", "c", "forge-core", "unrelated"])
+    );
+    let docs = plan("docs/architecture/ci-pipeline.md");
+    assert_eq!(docs["unmapped_invalidation"], false);
+    assert_eq!(docs["commands"], json!([]));
+}
