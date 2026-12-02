@@ -4,8 +4,8 @@ use crate::config::K3sConfig;
 use crate::error::K8sError;
 use crate::port::K3sRequest;
 use crate::validation::{
-    validate_dns_label, validate_https_url, validate_label_selector, validate_no_parent_traversal,
-    validate_safe_token,
+    validate_dns_label, validate_https_url, validate_k3s_version, validate_label_selector,
+    validate_no_parent_traversal, validate_safe_token,
 };
 use forge_clients::process::{
     EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy,
@@ -67,7 +67,7 @@ pub fn build_k3s_process_request(
             vec!["k3s".to_string(), "--version".to_string()],
             StdinPolicy::Null,
         )),
-        K3sRequest::SystemctlEnable { service } => {
+        K3sRequest::SystemctlEnableAndStart { service } => {
             validate_safe_token("service", service)?;
             Ok(bounded_process(
                 config,
@@ -76,6 +76,8 @@ pub fn build_k3s_process_request(
                     "-n".to_string(),
                     "systemctl".to_string(),
                     "enable".to_string(),
+                    "--now".to_string(),
+                    "--no-block".to_string(),
                     service.clone(),
                 ],
                 StdinPolicy::Null,
@@ -230,20 +232,9 @@ pub fn build_k3s_process_request(
                 StdinPolicy::Null,
             ))
         }
-        K3sRequest::ChmodExecutable { path } => {
-            validate_no_parent_traversal("executable_path", path)?;
-            Ok(bounded_process(
-                config,
-                vec![
-                    "chmod".to_string(),
-                    "0755".to_string(),
-                    path.to_string_lossy().into_owned(),
-                ],
-                StdinPolicy::Null,
-            ))
-        }
         K3sRequest::RunK3sInstaller {
             installer_path,
+            version,
             write_kubeconfig_mode,
             node_name,
         } => {
@@ -258,20 +249,27 @@ pub fn build_k3s_process_request(
                     "write_kubeconfig_mode must be a 3-digit octal mode".into(),
                 ));
             }
-            Ok(bounded_process(
-                config,
-                vec![
-                    "sudo".to_string(),
-                    "-n".to_string(),
-                    installer_path.to_string_lossy().into_owned(),
-                    "server".to_string(),
-                    "--write-kubeconfig-mode".to_string(),
-                    write_kubeconfig_mode.clone(),
-                    "--node-name".to_string(),
-                    node_name.clone(),
-                ],
-                StdinPolicy::Null,
-            ))
+            let mut argv = vec!["sudo".to_string(), "-n".to_string()];
+            if let Some(version) = version {
+                validate_k3s_version(version)?;
+                argv.push(format!("INSTALL_K3S_VERSION={version}"));
+            }
+            argv.extend([
+                "/bin/sh".to_string(),
+                "--".to_string(),
+                installer_path.to_string_lossy().into_owned(),
+                "server".to_string(),
+                "--write-kubeconfig-mode".to_string(),
+                write_kubeconfig_mode.clone(),
+                "--node-name".to_string(),
+                node_name.clone(),
+            ]);
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.teardown = TeardownPolicy::ProcessGroup {
+                grace: Duration::from_secs(2),
+                kill_wait: Duration::from_secs(2),
+            };
+            Ok(request)
         }
         K3sRequest::AptUpdate => Ok(bounded_process(
             config,

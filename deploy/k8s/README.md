@@ -11,6 +11,26 @@ All cluster bootstrap (`k3s.install`, `helm.install_cli`, `k3s.kubeconfig`, `k3s
 - Header-routed `Bridge` admission (`K8sAdmissionPolicy`) enforces caller authentication, namespace allowlists, and mutation authority prior to calling any `IoClient`.
 - Kubernetes and Helm remain completely outside `forge-core`, `forge-services`, `forge-terminal` (default features), and `forge-ide`.
 
+## Install a single K3s server
+
+Run the local `forge-k8s` binary as root on the target host. Set site-specific
+K3s server options in `/etc/rancher/k3s/config.yaml` before installing. The
+Forge configuration selects the node name, kubeconfig mode, and readiness
+timeouts. Its `k3s.data_dir` is a prerequisite directory check. Set the
+actual K3s state location with `data-dir` in the K3s server configuration.
+
+Review the upstream installer at `https://get.k3s.io` and record its SHA-256
+digest. Supply that digest and the exact K3s release tag to the install command.
+
+```sh
+sudo forge-k8s install --i-understand-host-install \
+  --version "$K3S_VERSION" --installer-sha256 "$INSTALLER_SHA256"
+sudo forge-k8s status
+```
+
+The command reports success once the configured node is Ready. A repeat run
+checks the installed version and node readiness.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

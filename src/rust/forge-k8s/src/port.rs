@@ -39,7 +39,7 @@ impl KubectlOutput {
 pub enum K3sRequest {
     Hostname,
     K3sVersion,
-    SystemctlEnable {
+    SystemctlEnableAndStart {
         service: String,
     },
     SystemctlStatus {
@@ -79,11 +79,9 @@ pub enum K3sRequest {
     FetchUrl {
         url: String,
     },
-    ChmodExecutable {
-        path: PathBuf,
-    },
     RunK3sInstaller {
         installer_path: PathBuf,
+        version: Option<String>,
         write_kubeconfig_mode: String,
         node_name: String,
     },

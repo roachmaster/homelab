@@ -43,6 +43,12 @@ static INSTALL_K3S_ARGS: &[ArgumentDescriptor] = &[
         data_type: DataType::Text,
         presence: Presence::Optional { default: None },
     },
+    ArgumentDescriptor {
+        name: "version",
+        help: "Optional exact stable K3s release tag.",
+        data_type: DataType::Text,
+        presence: Presence::Optional { default: None },
+    },
 ];
 
 static HELM_TEMPLATE_ARGS: &[ArgumentDescriptor] = &[

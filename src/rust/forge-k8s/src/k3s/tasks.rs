@@ -11,7 +11,8 @@ use crate::port::{
     HelmRequest, HelmResponse, K3sRequest, K3sResponse, KubectlOutput, Sleeper, StdSleeper,
 };
 use crate::validation::{
-    validate_api_host, validate_dns_label, validate_https_url, validate_no_parent_traversal,
+    validate_api_host, validate_dns_label, validate_https_url, validate_k3s_version,
+    validate_no_parent_traversal,
 };
 use forge_clients::fs::{FsOps, FsRequest, FsResponse};
 use forge_core::io_client::IoClient;
@@ -379,6 +380,7 @@ pub struct K3sInstallInput {
     pub installer_url: String,
     pub installer_sha256: Option<String>,
     pub staged_installer_path: PathBuf,
+    pub version: Option<String>,
 }
 
 impl Default for K3sInstallInput {
@@ -387,6 +389,7 @@ impl Default for K3sInstallInput {
             installer_url: "https://get.k3s.io".to_string(),
             installer_sha256: None,
             staged_installer_path: PathBuf::from("/tmp/forge-k3s-installer"),
+            version: None,
         }
     }
 }
@@ -440,6 +443,16 @@ where
     fn run(&self, input: Self::Input) -> Result<Self::Output, Self::Error> {
         validate_https_url("installer_url", &input.installer_url)?;
         validate_no_parent_traversal("staged_installer_path", &input.staged_installer_path)?;
+        if let Some(version) = &input.version {
+            validate_k3s_version(version)?;
+        }
+        if input.installer_sha256.as_ref().is_some_and(|digest| {
+            digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            return Err(K8sError::Validation(
+                "installer SHA-256 must contain 64 hex digits".into(),
+            ));
+        }
 
         let hostname = require_ok("hostname", self.client.execute(K3sRequest::Hostname)?)?
             .stdout_str()
@@ -453,27 +466,74 @@ where
             )));
         }
 
-        if let Ok(FsResponse::OptPath(Some(_))) = self
+        let installed = if let FsResponse::OptPath(Some(_)) = self
             .fs
-            .execute(FsRequest::FindExecutable("k3s".to_string()))
+            .execute(FsRequest::FindExecutable("k3s".to_string()))?
         {
-            if let Ok(ver) = self.client.execute(K3sRequest::K3sVersion) {
-                if ver.exit_code == 0 {
-                    return Ok(K3sInstallReport {
-                        hostname,
-                        already_installed: true,
-                        k3s_version: ver.stdout_str().trim().to_string(),
-                        node_name: self.config.node_name.clone(),
-                        ready_attempts: 0,
-                    });
+            let version = self.installed_version(input.version.as_deref())?;
+            match self.service_status()?.exit_code {
+                0 => Some(version),
+                3 => {
+                    self.enable_and_start()?;
+                    Some(version)
+                }
+                // systemctl status reports 4 when the unit does not exist.
+                4 => None,
+                _ => {
+                    return Err(K8sError::NotReady(
+                        "cannot determine k3s service state".into(),
+                    ))
                 }
             }
+        } else {
+            None
+        };
+        if installed.is_none() {
+            self.install(&input)?;
         }
+        let ready_attempts = self.wait_for_node()?;
+        let already_installed = installed.is_some();
+        let k3s_version = match installed {
+            Some(version) => version,
+            None => self.installed_version(input.version.as_deref())?,
+        };
+        Ok(K3sInstallReport {
+            hostname,
+            already_installed,
+            k3s_version,
+            node_name: self.config.node_name.clone(),
+            ready_attempts,
+        })
+    }
+}
 
+impl<K> K3sInstallTask<K>
+where
+    K: IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+{
+    fn installed_version(&self, expected: Option<&str>) -> Result<String, K8sError> {
+        let version = require_ok(
+            "k3s --version",
+            self.client.execute(K3sRequest::K3sVersion)?,
+        )?
+        .stdout_str()
+        .trim()
+        .to_string();
+        if let Some(expected) = expected {
+            if version.split_whitespace().nth(2) != Some(expected) {
+                return Err(K8sError::NotReady(format!(
+                    "expected k3s {expected}, found {version}"
+                )));
+            }
+        }
+        Ok(version)
+    }
+
+    fn install(&self, input: &K3sInstallInput) -> Result<(), K8sError> {
         let fetched = require_ok(
             "curl installer",
             self.client.execute(K3sRequest::FetchUrl {
-                url: input.installer_url,
+                url: input.installer_url.clone(),
             })?,
         )?;
         if let Some(expected_sha) = &input.installer_sha256 {
@@ -487,29 +547,34 @@ where
         self.fs
             .write_bytes(input.staged_installer_path.clone(), fetched.stdout)?;
         require_ok(
-            "chmod installer",
-            self.client.execute(K3sRequest::ChmodExecutable {
-                path: input.staged_installer_path.clone(),
-            })?,
-        )?;
-        require_ok(
             "run k3s installer",
             self.client.execute(K3sRequest::RunK3sInstaller {
-                installer_path: input.staged_installer_path,
+                installer_path: input.staged_installer_path.clone(),
+                version: input.version.clone(),
                 write_kubeconfig_mode: self.config.kubeconfig_mode.clone(),
                 node_name: self.config.node_name.clone(),
             })?,
         )?;
+        self.enable_and_start()
+    }
+
+    fn service_status(&self) -> Result<K3sResponse, K8sError> {
+        self.client.execute(K3sRequest::SystemctlStatus {
+            service: "k3s".to_string(),
+        })
+    }
+
+    fn enable_and_start(&self) -> Result<(), K8sError> {
         require_ok(
-            "systemctl enable k3s",
-            self.client.execute(K3sRequest::SystemctlEnable {
+            "systemctl enable --now k3s",
+            self.client.execute(K3sRequest::SystemctlEnableAndStart {
                 service: "k3s".to_string(),
             })?,
         )?;
-        let _ = self.client.execute(K3sRequest::SystemctlStatus {
-            service: "k3s".to_string(),
-        });
+        Ok(())
+    }
 
+    fn wait_for_node(&self) -> Result<u32, K8sError> {
         for attempt in 1..=self.config.max_readiness_attempts {
             if let Ok(resp) = self.client.execute(K3sRequest::KubectlGet {
                 resource: "nodes".to_string(),
@@ -520,20 +585,11 @@ where
             }) {
                 if resp.exit_code == 0 {
                     if let Ok(nodes) = parse_nodes_json(&resp.stdout_str()) {
-                        if nodes.iter().any(|n| n.ready) {
-                            let ver = self
-                                .client
-                                .execute(K3sRequest::K3sVersion)
-                                .ok()
-                                .map(|r| r.stdout_str().trim().to_string())
-                                .unwrap_or_default();
-                            return Ok(K3sInstallReport {
-                                hostname,
-                                already_installed: false,
-                                k3s_version: ver,
-                                node_name: self.config.node_name.clone(),
-                                ready_attempts: attempt,
-                            });
+                        if nodes
+                            .iter()
+                            .any(|n| n.name == self.config.node_name && n.ready)
+                        {
+                            return Ok(attempt);
                         }
                     }
                 }

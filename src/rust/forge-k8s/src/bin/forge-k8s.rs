@@ -2,7 +2,7 @@
 //! `Registry::freeze()`, `FacadeProvider`, `Singleton` providers, and `Bridge`.
 
 use forge_clients::boot::{FsCoreMode, ProcessCoreMode};
-use forge_clients::fs::{FsConfig, FsOps, FsService, SystemFsClient};
+use forge_clients::fs::{FsConfig, FsOps, FsRequest, FsResponse, FsService, SystemFsClient};
 use forge_clients::process::boot::Config as ProcessConfig;
 use forge_clients::process::{ProcessOps, ProcessService};
 use forge_clients::{register as register_clients, FacadeConfig};
@@ -13,11 +13,12 @@ use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_k8s::assembly::register as register_k8s;
 use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, CONTRACT_VERSION,
-    ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES, ROUTE_K3S_SERVICE_HEALTH,
-    ROUTE_K3S_STATUS,
+    ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES,
+    ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
+use forge_k8s::k3s::tasks::K3sInstallInput;
 use forge_k8s::port::{CliHelmClient, CliK3sClient, TcpHttpProbeClient};
 use forge_k8s::verify::contract::HelmContractCheckInput;
 use forge_k8s::verify::health::HelmServiceHealthInput;
@@ -31,6 +32,7 @@ fn usage() -> &'static str {
     "Usage:
   forge-k8s describe
   forge-k8s validate-config <config.yaml>
+  forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
   forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--no-digest-check] [--config <config.yaml>]
@@ -149,6 +151,51 @@ fn run() -> Result<(), String> {
     let state = build_state(config)?;
 
     match cmd {
+        "install" => {
+            if !args.iter().any(|arg| arg == "--i-understand-host-install") {
+                return Err("install requires --i-understand-host-install".into());
+            }
+            let version = flag_value(&args, "--version").ok_or("missing --version")?;
+            let digest =
+                flag_value(&args, "--installer-sha256").ok_or("missing --installer-sha256")?;
+            let FsResponse::Path(staging) = state
+                .fs
+                .execute(FsRequest::CreateTempDir {
+                    parent: Some(PathBuf::from("/run")),
+                    prefix: "forge-k8s-install".into(),
+                })
+                .map_err(|err| {
+                    format!("cannot stage K3s installer under /run (run as root): {err}")
+                })?
+            else {
+                return Err("unexpected installer staging response".into());
+            };
+            let fs = Arc::clone(&state.fs);
+            let env = Envelope::new(
+                header(ROUTE_K3S_INSTALL, "cli-install")?,
+                K8sPayload::K3sInstall(K3sInstallInput {
+                    installer_sha256: Some(digest.to_string()),
+                    staged_installer_path: staging.join("install.sh"),
+                    version: Some(version.to_string()),
+                    ..K3sInstallInput::default()
+                }),
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext {
+                    allow_mutation: true,
+                    ..K8sCallerContext::read_only()
+                },
+                state,
+            };
+            let result = bridge.dispatch(env, &ctx);
+            let cleanup = fs.execute(FsRequest::RemoveDirAll(staging));
+            let out = result.map_err(|e| e.to_string())?;
+            cleanup.map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
         "status" => {
             let env = Envelope::new(
                 header(ROUTE_K3S_STATUS, "cli-status")?,

@@ -148,19 +148,22 @@ fn k3s_install_fresh_and_idempotent_and_timeout_paths() {
     assert!(matches!(err, K8sError::NotReady(_)));
     assert_eq!(rec.entries().len(), 1);
 
-    // 2. Already installed -> short-circuits cleanly via k3s --version.
+    // 2. An existing installation skips download and checks the configured node.
     let (mem, rec, k3s, _) = make_spy_clients(&cfg);
     let fs_installed = MemoryFsClient::new();
     fs_installed.seed_dir("/mnt/data");
     fs_installed.seed_executable("k3s", "/usr/local/bin/k3s");
     let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_installed));
     mem.push_exit(0, b"mission-control\n", b"");
-    mem.push_exit(0, b"k3s version v1.35.1\n", b"");
+    mem.push_exit(0, b"k3s version v1.35.1+k3s1\n", b"");
+    mem.push_exit(0, b"active", b""); // systemctl status k3s
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
     let report = K3sInstallTask::with_sleeper(cfg.k3s.clone(), k3s, fs_ops, Arc::new(NoopSleeper))
         .run(K3sInstallInput::default())
         .unwrap();
     assert!(report.already_installed);
-    assert_eq!(report.ready_attempts, 0);
+    assert_eq!(report.ready_attempts, 1);
+    assert_eq!(rec.entries().len(), 4);
     assert_no_shell(&rec);
 
     // 3. Fresh install polls until Ready without shell pipelines.
@@ -170,39 +173,54 @@ fn k3s_install_fresh_and_idempotent_and_timeout_paths() {
     let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_fresh.clone()));
     mem.push_exit(0, b"mission-control\n", b""); // hostname
     mem.push_exit(0, b"#!/installer\n", b""); // curl -fsSL
-    mem.push_exit(0, b"", b""); // chmod 0755
-    mem.push_exit(0, b"", b""); // sudo -n installer server ...
-    mem.push_exit(0, b"", b""); // sudo -n systemctl enable k3s
-    mem.push_exit(0, b"active", b""); // systemctl status k3s
-    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"False"}]}}]}"#, b"");
+    mem.push_exit(0, b"", b""); // sudo -n /bin/sh installer server ...
+    mem.push_exit(0, b"", b""); // sudo -n systemctl enable --now k3s
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"other-node"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
     mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
-    mem.push_exit(0, b"k3s version v1.35.1\n", b"");
+    mem.push_exit(0, b"k3s version v1.35.1+k3s1\n", b"");
     let report = K3sInstallTask::with_sleeper(
         cfg.k3s.clone(),
         k3s,
         Arc::clone(&fs_ops),
         Arc::new(NoopSleeper),
     )
-    .run(K3sInstallInput::default())
+    .run(K3sInstallInput {
+        installer_sha256: Some(
+            "803a074ba6f8c7e9baed9c5af50666897e1a71b1c34fef546fbe064f98b953a5".into(),
+        ),
+        version: Some("v1.35.1+k3s1".into()),
+        ..K3sInstallInput::default()
+    })
     .unwrap();
     assert!(!report.already_installed);
     assert_eq!(report.ready_attempts, 2);
+    assert_eq!(
+        rec.entries()[2].request.argv[..5],
+        [
+            "sudo",
+            "-n",
+            "INSTALL_K3S_VERSION=v1.35.1+k3s1",
+            "/bin/sh",
+            "--"
+        ]
+    );
     assert!(fs_ops
         .read_bytes(PathBuf::from("/tmp/forge-k3s-installer"))
         .is_ok());
     assert_no_shell(&rec);
 
-    // 4. Readiness timeout collects journalctl tail before failing.
+    // 4. A binary without a unit retries installation and reports a readiness timeout.
     let (mem, rec, k3s, _) = make_spy_clients(&cfg);
     let fs_timeout = MemoryFsClient::new();
     fs_timeout.seed_dir("/mnt/data");
+    fs_timeout.seed_executable("k3s", "/usr/local/bin/k3s");
     let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_timeout));
     mem.push_exit(0, b"mission-control\n", b"");
+    mem.push_exit(0, b"k3s version v1.35.1+k3s1\n", b"");
+    mem.push_exit(4, b"", b"Unit k3s.service could not be found.");
     mem.push_exit(0, b"installer", b"");
     mem.push_exit(0, b"", b"");
     mem.push_exit(0, b"", b"");
-    mem.push_exit(0, b"", b"");
-    mem.push_exit(0, b"activating", b"");
     mem.push_exit(0, r#"{"items":[]}"#, b"");
     mem.push_exit(0, r#"{"items":[]}"#, b"");
     mem.push_exit(0, b"journal-line-1\n", b"");
@@ -210,7 +228,28 @@ fn k3s_install_fresh_and_idempotent_and_timeout_paths() {
         .run(K3sInstallInput::default())
         .unwrap_err();
     assert!(matches!(err, K8sError::NotReady(msg) if msg.contains("journal-line-1")));
+    assert_eq!(rec.entries()[3].request.argv[0], "curl");
     assert_no_shell(&rec);
+}
+
+#[test]
+fn k3s_install_rejects_a_checksum_mismatch_before_execution() {
+    let cfg = K8sConfig::default();
+    let (mem, rec, k3s, _) = make_spy_clients(&cfg);
+    let fs = MemoryFsClient::new();
+    fs.seed_dir("/mnt/data");
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs));
+    mem.push_exit(0, b"mission-control\n", b"");
+    mem.push_exit(0, b"unexpected installer content", b"");
+    let input = K3sInstallInput {
+        installer_sha256: Some("0".repeat(64)),
+        ..K3sInstallInput::default()
+    };
+    let err = K3sInstallTask::with_sleeper(cfg.k3s, k3s, fs_ops, Arc::new(NoopSleeper))
+        .run(input)
+        .unwrap_err();
+    assert!(matches!(err, K8sError::Validation(msg) if msg.contains("sha256 mismatch")));
+    assert_eq!(rec.entries().len(), 2);
 }
 
 #[test]

@@ -3,6 +3,23 @@
 use crate::error::K8sError;
 use std::path::{Component, Path, PathBuf};
 
+/// Accept stable K3s release tags for the upstream installer.
+pub(crate) fn validate_k3s_version(value: &str) -> Result<(), K8sError> {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let valid = value
+        .strip_prefix('v')
+        .and_then(|tag| tag.split_once("+k3s"))
+        .is_some_and(|(release, build)| {
+            release.split('.').count() == 3 && release.split('.').all(digits) && digits(build)
+        });
+    if !valid {
+        return Err(K8sError::Validation(
+            "k3s version must be a stable release tag such as v1.37.2+k3s1".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Validate an RFC-1123 DNS label (used for Kubernetes namespaces, Helm releases, and node names).
 pub fn validate_dns_label(field: &str, value: &str) -> Result<(), K8sError> {
     if value.is_empty() || value.len() > 63 {
