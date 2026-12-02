@@ -65,6 +65,28 @@ checks the lock, dry-runs against K3s, and creates the initial release with Helm
 readiness wait. Helm rejects an existing release name. PostgreSQL uses an 8 GiB
 `local-path` claim and the in-cluster endpoint `postgres.database.svc:5432`.
 
+### PostgreSQL 16 migration target
+
+The Mission Control `postgres16.yaml` values pin PostgreSQL 16.16 and
+initialize it with the Forge schema's `C.UTF-8` locale. The guard release
+declares dedicated node-local storage with a `Retain` policy and denies
+incoming pod traffic during rehearsal. The target uses its own volume
+and service in the `database` namespace.
+
+Use the archive pinned in `charts/postgres-release/chart.lock.yaml`.
+Run from the repository root on Mission Control.
+
+```sh
+sudo forge-k8s helm-apply --release postgres16-guard --namespace database --chart postgres16-guard --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-apply --release postgres16 --namespace database --chart postgres-release/postgres-0.22.1.tgz --values deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s postgres-schema-apply --pod postgres16-0 --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+The schema apply rehearses provisioning with empty tables. A live migration
+requires a current backup and restore check with production data and roles,
+then a verified switch for the services using the host PostgreSQL socket.
+Keep the host cluster serving those clients until the switch is verified.
+
 ### Render a declarative PostgreSQL schema
 
 Save a table definition as `schema.yaml`.

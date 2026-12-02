@@ -193,3 +193,18 @@ Forge rendered and applied the chart on Mission Control. Two different
 pods reported the same workspace marker device, inode and creation time.
 The final pod is Ready and logged `Hello world`. Evidence is under
 `/mnt/data/homelab-build/codex-forge-workspace-volume-evidence-20261202`.
+
+## PostgreSQL 16 K3s migration target (December 2)
+
+Forge deployed `database/postgres16` using CloudPirates chart 0.22.1,
+a digest-pinned PostgreSQL 16.16 image and a dedicated 8 GiB claim
+with a `Retain` policy. The `C.UTF-8` instance on that claim passed
+all five Forge schema phases and accounted for 58 ordinary migrations.
+The ingress policy isolates the rehearsal from other pods.
+
+The host PostgreSQL 16 cluster still serves the runner, coding worker
+and publisher over its Unix socket. Production data has yet to be
+restored on K3s and the host callers still need a verified private
+connection to the destination. Retain the host cluster through the
+cutover and preserve the standalone PostgreSQL 18 release. Evidence is
+in `/mnt/data/homelab-build/codex-postgres16-cutover-evidence-20261202`.

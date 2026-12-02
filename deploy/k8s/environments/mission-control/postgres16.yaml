@@ -1,0 +1,12 @@
+# The migration target uses a separate data volume and in-cluster service.
+image:
+  tag: "16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37"
+initdb:
+  args: "--locale=C.UTF-8 --encoding=UTF8"
+persistence:
+  enabled: true
+  storageClass: forge-postgres-local
+  size: 8Gi
+  subPath: forge-agent
+service:
+  type: ClusterIP
