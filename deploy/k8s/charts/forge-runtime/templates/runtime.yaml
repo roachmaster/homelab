@@ -29,9 +29,9 @@ data:
       "bind_addr":"127.0.0.1:8792",
       "state_dir":"/var/lib/forge-ci-service",
       "results_root":"/var/lib/forge-ci-service/results",
-      "max_output_bytes":{{ .Values.ci.logging.maxOutputBytes }},
-      "max_retained_log_bytes":{{ .Values.ci.logging.maxRetainedLogBytes }},
-      "max_retained_logs":{{ .Values.ci.logging.maxRetainedLogs }},
+      "max_output_bytes":{{ int64 .Values.ci.logging.maxOutputBytes }},
+      "max_retained_log_bytes":{{ int64 .Values.ci.logging.maxRetainedLogBytes }},
+      "max_retained_logs":{{ int64 .Values.ci.logging.maxRetainedLogs }},
       "token_file":"/opt/forge/private/operator.token"
     }
   {{- else }}
