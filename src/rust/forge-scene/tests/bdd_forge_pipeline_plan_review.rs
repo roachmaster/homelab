@@ -105,3 +105,23 @@ fn bound_plan_approval_without_findings_is_admitted() {
     let verdict = validate_live_review_verdict(&raw, &target).unwrap();
     assert_eq!(verdict["decision"], "approve");
 }
+
+#[test]
+fn plan_revision_with_an_observable_resolution_is_admitted() {
+    let target = admitted_plan().unwrap();
+    let raw = verdict_payload(
+        &target,
+        "revise",
+        json!([{
+            "finding_id": "readiness-1",
+            "category": "source",
+            "summary": "The rollout does not check replacement readiness before switching traffic.",
+            "check_id": "replacement-readiness",
+            "actual": "The traffic switch has no readiness condition.",
+            "expected": "The plan requires a passing readiness probe before it switches traffic."
+        }]),
+    )
+    .unwrap();
+    let verdict = validate_live_review_verdict(&raw, &target).unwrap();
+    assert_eq!(verdict["decision"], "revise");
+}
