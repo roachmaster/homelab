@@ -2,7 +2,7 @@ use super::detect::{detect_ast_baseline_changed_files, detect_git_changes};
 use super::schema::validate_graph_schema;
 use super::select::{select_main_affected, select_one_hop_affected};
 use super::{default_plan_output_path, str_list, AffectedOptions};
-use crate::ast_graph::{default_ast_output_path, write_ast_graph};
+use crate::ast_graph::{build_compilation_graph, default_ast_output_path, write_ast_graph};
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse};
 use crate::yaml_io::{dump_yaml, load_yaml_strict};
@@ -43,27 +43,44 @@ where
             "main selection requires the first-parent merge range HEAD^1..HEAD".into(),
         ));
     }
-    let ast_path = opts
-        .ast_out
-        .clone()
-        .unwrap_or_else(|| default_ast_output_path(repo_root));
-    let plan_path = opts
-        .plan_out
-        .clone()
-        .unwrap_or_else(|| default_plan_output_path(repo_root));
+    let ast_path = opts.ast_out.clone().unwrap_or_else(|| {
+        let default = default_ast_output_path(repo_root);
+        if main {
+            default.with_file_name("main-compilation-graph.yaml")
+        } else {
+            default
+        }
+    });
+    let plan_path = opts.plan_out.clone().unwrap_or_else(|| {
+        let default = default_plan_output_path(repo_root);
+        if main {
+            default.with_file_name("main-affected-plan.yaml")
+        } else {
+            default
+        }
+    });
 
-    let exists = matches!(
-        fs.execute(RepoFsRequest::IsFile(ast_path.clone()))?,
-        RepoFsResponse::Bool(true)
-    );
-    if main || opts.refresh_ast || !exists {
-        write_ast_graph(fs, proc, repo_root, Some(&ast_path))?;
-    }
-    let ast_bytes = match fs.execute(RepoFsRequest::ReadBytes(ast_path.clone()))? {
-        RepoFsResponse::Bytes(b) => b,
-        _ => return Err(RepoToolError::Io("unexpected ReadBytes response".into())),
+    let graph = if main {
+        let graph = build_compilation_graph(fs, proc, repo_root)?;
+        fs.execute(RepoFsRequest::WriteBytes {
+            path: ast_path.clone(),
+            bytes: dump_yaml(&graph)?.into_bytes(),
+        })?;
+        graph
+    } else {
+        let exists = matches!(
+            fs.execute(RepoFsRequest::IsFile(ast_path.clone()))?,
+            RepoFsResponse::Bool(true)
+        );
+        if opts.refresh_ast || !exists {
+            write_ast_graph(fs, proc, repo_root, Some(&ast_path))?;
+        }
+        let ast_bytes = match fs.execute(RepoFsRequest::ReadBytes(ast_path.clone()))? {
+            RepoFsResponse::Bytes(b) => b,
+            _ => return Err(RepoToolError::Io("unexpected ReadBytes response".into())),
+        };
+        load_yaml_strict(&String::from_utf8_lossy(&ast_bytes))?
     };
-    let graph = load_yaml_strict(&String::from_utf8_lossy(&ast_bytes))?;
     validate_graph_schema(&graph, &ast_path.to_string_lossy())?;
 
     let mut baseline_graph: Option<Value> = None;
@@ -174,9 +191,11 @@ where
         } else {
             reasons.join(", ")
         };
-        stderr_lines.push(format!(
-            "REFUSED: AST graph is incomplete ({reason_str}). Partial 1-hop selection cannot guarantee soundness; run `make ci`."
-        ));
+        stderr_lines.push(if main {
+            format!("REFUSED: main dependency graph is incomplete ({reason_str}).")
+        } else {
+            format!("REFUSED: AST graph is incomplete ({reason_str}). Partial 1-hop selection cannot guarantee soundness; run `make ci`.")
+        });
         if opts.dry_run {
             stdout_lines.push(plan_yaml);
         }
