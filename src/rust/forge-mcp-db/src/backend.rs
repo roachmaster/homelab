@@ -104,7 +104,7 @@ impl Backend {
         let mut config = PgConfig::from_str(&self.dsn)
             .map_err(|_| ToolError("database is unavailable".to_string()))?;
         if let Some(path) = &self.password_file {
-            let password = crate::database_secret::password(path)
+            let password = crate::credential_file::read(path)
                 .map_err(|_| ToolError("database credentials are unavailable".into()))?;
             config.password(password);
         }

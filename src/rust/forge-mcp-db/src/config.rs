@@ -7,6 +7,7 @@ use std::fmt;
 use serde_json::Value;
 
 pub use crate::postgres_admin::Config as PostgresAdminConfig;
+pub use crate::task_submit::Config as TaskSubmitConfig;
 
 use crate::presence::{validate_config as validate_presence, PresenceConfig, PresenceError};
 
@@ -96,9 +97,10 @@ pub struct Config {
     pub oauth: OAuthConfig,
     pub presence: PresenceConfig,
     pub postgres_admin: Option<PostgresAdminConfig>,
+    pub task_submit: Option<TaskSubmitConfig>,
 }
 
-const TOP_LEVEL_KEYS: [&str; 20] = [
+const TOP_LEVEL_KEYS: [&str; 21] = [
     "listen",
     "listen_mode",
     "dsn_password_file",
@@ -119,6 +121,7 @@ const TOP_LEVEL_KEYS: [&str; 20] = [
     "oauth",
     "presence",
     "postgres_admin",
+    "task_submit",
 ];
 
 const OAUTH_KEYS: [&str; 9] = [
@@ -394,6 +397,11 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         rate_limit: merge_rate_limit(&RateLimit::default(), object.get("rate_limit")),
         oauth,
         presence,
+        task_submit: object
+            .get("task_submit")
+            .map(crate::task_submit::Config::load)
+            .transpose()
+            .map_err(|message| ConfigError(message.into()))?,
         postgres_admin: object
             .get("postgres_admin")
             .map(crate::postgres_admin::Config::load)

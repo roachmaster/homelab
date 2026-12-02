@@ -194,19 +194,12 @@ impl MissionControlPort for LivePort {
             }
             McRequest::WorkSubmit(submit) => {
                 let request_id = uuid::Uuid::new_v4().to_string();
-                let body = json!({
-                    "kind": "work_submit",
-                    "request_id": request_id,
-                    "project_alias": submit.project_alias,
-                    "base_revision": submit.base_revision,
-                    "mode": "plan",
-                    "agent_profile": submit.agent_profile,
-                    "prompt": submit.prompt,
-                    "acceptance_criteria": submit.acceptance_criteria,
-                    "idempotency_key": submit.idempotency_key,
-                    "workflow_policy_digest": submit.workflow_policy_digest,
-                });
-                let value = self.dispatch("ide.work.submit", body).await?;
+                let value = self
+                    .dispatch(
+                        forge_mcp::WORK_SUBMIT_DESTINATION,
+                        submit.dispatch_body(&request_id),
+                    )
+                    .await?;
                 // The reply envelope is {event: {kind: work_submitted,
                 // task_id, ...}} - the receipt fields live under event.
                 let task_id = value

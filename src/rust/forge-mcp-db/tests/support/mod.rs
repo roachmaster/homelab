@@ -50,6 +50,7 @@ pub fn app(client: Arc<TaskReadClient>) -> McpApp {
         oauth: OAuthConfig::default(),
         presence: PresenceConfig::default(),
         postgres_admin: None,
+        task_submit: None,
     };
     McpApp::new(
         Arc::new(config),

@@ -20,6 +20,8 @@ pub mod credential_admin;
 pub mod credential_command;
 pub mod credential_store;
 
-mod database_secret;
+mod credential_file;
 mod dispatch_wire;
 mod postgres_admin;
+
+mod task_submit;

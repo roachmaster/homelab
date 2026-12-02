@@ -28,6 +28,7 @@ pub enum McRequest {
 /// Submission payload; mirrors the dispatch `work_submit` DTO field for
 /// field so the adapter is a translation, not a redesign.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkSubmit {
     pub project_alias: String,
     pub base_revision: String,
@@ -36,6 +37,44 @@ pub struct WorkSubmit {
     pub acceptance_criteria: String,
     pub idempotency_key: String,
     pub workflow_policy_digest: String,
+}
+
+pub const WORK_SUBMIT_TOOL: &str = "forge.work_submit";
+pub const WORK_SUBMIT_DESTINATION: &str = "ide.work.submit";
+
+impl WorkSubmit {
+    pub fn dispatch_body(&self, request_id: &str) -> Value {
+        json!({
+            "kind": "work_submit",
+            "request_id": request_id,
+            "project_alias": self.project_alias,
+            "base_revision": self.base_revision,
+            "mode": "plan",
+            "agent_profile": self.agent_profile,
+            "prompt": self.prompt,
+            "acceptance_criteria": self.acceptance_criteria,
+            "idempotency_key": self.idempotency_key,
+            "workflow_policy_digest": self.workflow_policy_digest,
+        })
+    }
+
+    pub fn input_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "project_alias": {"type": "string"},
+                "base_revision": {"type": "string", "pattern": "^[0-9a-fA-F]{40}$"},
+                "agent_profile": {"type": "string"},
+                "prompt": {"type": "string", "minLength": 1},
+                "acceptance_criteria": {"type": "string", "minLength": 1},
+                "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128},
+                "workflow_policy_digest": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}
+            },
+            "required": ["project_alias", "base_revision", "agent_profile", "prompt",
+                         "acceptance_criteria", "idempotency_key", "workflow_policy_digest"],
+            "additionalProperties": false
+        })
+    }
 }
 
 /// Decision payload for plan decisions; mirrors the dispatch
@@ -232,7 +271,7 @@ pub fn parse_tool_call(name: &str, args: &Value) -> Result<McRequest, McError> {
                 limit: limit.clamp(1, 500),
             })
         }
-        "forge.work_submit" => {
+        WORK_SUBMIT_TOOL => {
             let submit: WorkSubmit =
                 serde_json::from_value(args.clone()).map_err(|e| McError::InvalidArgs {
                     detail: format!("work_submit payload: {e}"),

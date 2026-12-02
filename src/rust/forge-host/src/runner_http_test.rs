@@ -76,3 +76,34 @@ fn history_failure_shape() {
     assert_eq!(status, 400);
     assert_eq!(body, json!({"error": "invalid_request"}));
 }
+
+#[test]
+fn task_submission_credential_only_admits_the_plan_submission_destination() {
+    let submit = headers(&[
+        ("Forge-Envelope-Version", "1"),
+        ("Forge-Contract-Version", "1"),
+        ("Forge-Destination", "ide.work.submit"),
+    ]);
+    assert!(task_submit_route("POST", DISPATCH_PATH, &submit));
+    assert!(!task_submit_route("GET", DISPATCH_PATH, &submit));
+    assert!(!task_submit_route("POST", "/v1/workspace", &submit));
+    for destination in ["ide.work.cancel", "ci.jenkins.event.emit"] {
+        let mut wrong = submit.clone();
+        wrong[2].1 = destination.into();
+        assert!(!task_submit_route("POST", DISPATCH_PATH, &wrong));
+    }
+    let mut body = json!({
+        "kind": "work_submit", "request_id": "test", "project_alias": "homelab",
+        "mode": "plan", "agent_profile": "codex-primary", "base_revision": "a".repeat(40),
+        "workflow_policy_digest": "b".repeat(64), "prompt": "Outline a plan",
+        "acceptance_criteria": "Return an outline", "idempotency_key": "example"
+    });
+    let decode =
+        |body: &Value| work_api::decode(work_api::WorkDestination::Submit, "test", body).unwrap();
+    assert!(plan_submission(&decode(&body)));
+    body["mode"] = json!("implement");
+    assert!(!plan_submission(&decode(&body)));
+    body["mode"] = json!("plan");
+    body["auto_repair"] = json!(true);
+    assert!(!plan_submission(&decode(&body)));
+}

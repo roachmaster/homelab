@@ -1,0 +1,13 @@
+{
+  "task_submit": {
+    "dispatch_url": "http://127.0.0.1:18083/v1/dispatch",
+    "credential_file": "/run/credentials/homelab-mcp.service/task-submit.token",
+    "grants": [
+      {
+        "subject": "static:000000000001",
+        "project_alias": "homelab",
+        "agent_profile": "codex-primary"
+      }
+    ]
+  }
+}

@@ -82,7 +82,7 @@ impl ResultView {
     }
 }
 
-fn view_property() -> Value {
+pub(crate) fn view_property() -> Value {
     json!({"type":"string","enum":["compact","structured","full"],
            "description":"compact: JSON text (default); structured: one object; full: legacy metadata and both forms."})
 }
@@ -162,7 +162,12 @@ pub fn heartbeat_tool_json() -> Value {
 
 fn tool_scopes(name: &str) -> Option<&'static str> {
     match name {
-        "query" | "list_tables" | "describe_table" | "get_task" | "heartbeat" => Some("read"),
+        "query"
+        | "list_tables"
+        | "describe_table"
+        | "get_task"
+        | "heartbeat"
+        | forge_mcp::WORK_SUBMIT_TOOL => Some("read"),
         _ => None,
     }
 }
@@ -310,6 +315,7 @@ pub struct McpApp {
     pub auth: Arc<dyn Authenticator>,
     pub backend: Backend,
     task_reader: Option<crate::task_read::TaskReader>,
+    task_submitter: Option<crate::task_submit::Submitter>,
     pub limiter: Arc<FailureLimiter>,
     pub login_limiter: Arc<FailureLimiter>,
     slots: Slots,
@@ -341,6 +347,10 @@ impl McpApp {
         limiter: Arc<FailureLimiter>,
     ) -> Self {
         let login = &config.oauth.login_rate_limit;
+        let task_submitter = config
+            .task_submit
+            .clone()
+            .map(crate::task_submit::Submitter::new);
         McpApp {
             login_limiter: Arc::new(FailureLimiter::new(
                 login.failures,
@@ -354,6 +364,7 @@ impl McpApp {
             auth,
             backend,
             task_reader: None,
+            task_submitter,
             limiter,
             presence: None,
             oauth: None,
@@ -365,6 +376,12 @@ impl McpApp {
     pub fn with_task_reader(mut self, task_reader: crate::task_read::TaskReader) -> Self {
         self.task_reader = Some(task_reader);
         self
+    }
+
+    fn can_submit(&self, principal: &Principal) -> bool {
+        self.task_submitter
+            .as_ref()
+            .is_some_and(|submitter| submitter.discoverable(principal))
     }
 
     /// handle_rpc(): a JSON-RPC response, or None for notifications.
@@ -411,12 +428,17 @@ impl McpApp {
                     Some(value) if PROTOCOL_VERSIONS.contains(&value) => value,
                     _ => PROTOCOL_VERSIONS[0],
                 };
+                let title = if self.can_submit(principal) {
+                    "Homelab Forge MCP"
+                } else {
+                    "Homelab PostgreSQL (read-only)"
+                };
                 Some(result_response(
                     request_id,
                     json!({
                         "protocolVersion": version,
                         "capabilities": {"tools": {"listChanged": false}},
-                        "serverInfo": {"name": SERVER_NAME, "title": "Homelab PostgreSQL (read-only)",
+                        "serverInfo": {"name": SERVER_NAME, "title": title,
                                        "version": SERVER_VERSION},
                         "instructions": "Start with get_task(id). Request section=assignment or metadata when needed. Use query for specific fields or events. Follow next_cursor for more rows.",
                     }),
@@ -431,6 +453,12 @@ impl McpApp {
                     .is_some_and(|presence| presence.is_mapped(Some(principal)))
                 {
                     tools.as_array_mut().unwrap().push(heartbeat_tool_json());
+                }
+                if self.can_submit(principal) {
+                    tools
+                        .as_array_mut()
+                        .unwrap()
+                        .push(crate::task_submit::tool_json());
                 }
                 Some(result_response(request_id, json!({"tools": tools})))
             }
@@ -496,6 +524,12 @@ impl McpApp {
             "describe_table" => self.tool_describe_table(&arguments, principal, view),
             "get_task" => self.tool_task(&arguments, view),
             "heartbeat" => self.tool_heartbeat(&arguments, principal, view),
+            forge_mcp::WORK_SUBMIT_TOOL => self
+                .task_submitter
+                .as_ref()
+                .ok_or_else(|| "task submission is not enabled".to_string())
+                .and_then(|submitter| submitter.submit(principal, &arguments))
+                .map(|receipt| view.result(receipt)),
             _ => unreachable!(),
         };
         let (result, status) = match outcome {

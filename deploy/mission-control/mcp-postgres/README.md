@@ -373,6 +373,33 @@ files before retrying. Request IDs correlate calls. A retry can issue another
 credential. If the credential changed and the handoff is unavailable, revoke
 and reissue it or initiate a new rotation when allowed.
 
+## Submit a task to the Forge event stream
+
+Authorized clients discover `forge.work_submit` through `tools/list` and call
+it over the existing authenticated `/mcp` session. The tool passes a plan
+submission to the runner's `ide.work.submit` Bridge destination. The runner
+pins the workflow policy and commits the task and the initial `queued` event
+in one transaction. The result includes the task ID, status and event
+sequence. Use `get_task` with that ID to follow its progress.
+
+Enable the tool in the protected MCP server configuration with the
+`task_submit` block in
+[server.task-submit.example.json](server.task-submit.example.json). Grants
+match the verified static bearer subject, project alias and agent profile. Use a
+dedicated credential and load it as `task-submit.token` in the runner's
+systemd credentials directory. Mount the same credential privately for MCP.
+The runner restricts this credential to ordinary plan submissions. Existing
+runner credentials keep their current permissions. The host already uses
+runner port 18083. When the services are in separate pods, configure the
+private HTTPS runner endpoint with the same `/v1/dispatch` path.
+
+A call takes `project_alias`, `agent_profile`, the exact 40-character
+`base_revision`, the selected 64-character `workflow_policy_digest`, `prompt`,
+`acceptance_criteria`, and an `idempotency_key`. Reuse that key for retries of
+the same task under the same subject. A timeout can leave the outcome
+unknown, and replay returns the same committed task receipt. Accepted plans
+are available to the existing planning workers.
+
 ## Authenticated PostgreSQL administration
 
 The MCP server dispatches PostgreSQL operations through its existing bearer

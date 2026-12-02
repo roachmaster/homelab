@@ -64,3 +64,18 @@ fn kubernetes_listener_and_writer_require_explicit_private_configuration() {
         .remove("password_file");
     assert!(load(&missing.to_string()).is_err());
 }
+
+#[test]
+fn task_submission_requires_static_scope_and_a_private_dispatch_transport() {
+    assert!(load("{}").unwrap().task_submit.is_none());
+    let mut config: Value = serde_json::from_str(include_str!(
+        "../../../../deploy/mission-control/mcp-postgres/server.task-submit.example.json"
+    ))
+    .unwrap();
+    assert!(load(&config.to_string()).unwrap().task_submit.is_some());
+    config["task_submit"]["grants"][0]["subject"] = "oauth:hmcpc_0123456789abcdef".into();
+    assert!(load(&config.to_string()).is_err());
+    config["task_submit"]["grants"][0]["subject"] = "static:000000000001".into();
+    config["task_submit"]["dispatch_url"] = "http://example.test/v1/dispatch".into();
+    assert!(load(&config.to_string()).is_err());
+}

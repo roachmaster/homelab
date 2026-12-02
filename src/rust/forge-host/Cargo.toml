@@ -28,7 +28,9 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 ctrlc = { version = "=3.5.2", features = ["termination"] }
 
 [dev-dependencies]
-forge-postgres = { path = "../forge-postgres", features = ["test-doubles"] }
+forge-mcp-db.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread"] }
+forge-postgres = { path = "../forge-postgres", features = ["test-doubles", "pg-fixture"] }
 forge-work = { path = "../forge-work", features = ["test-doubles"] }
 forge-scene = { path = "../forge-scene" }
 

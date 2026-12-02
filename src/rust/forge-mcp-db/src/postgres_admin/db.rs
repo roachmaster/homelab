@@ -311,7 +311,7 @@ async fn connect(settings: &Config) -> Result<Client, Failure> {
     let mut config =
         tokio_postgres::Config::from_str(&settings.dsn).map_err(|_| Failure::Unavailable)?;
     if let Some(path) = &settings.password_file {
-        config.password(crate::database_secret::password(path).map_err(|_| Failure::Unavailable)?);
+        config.password(crate::credential_file::read(path).map_err(|_| Failure::Unavailable)?);
     }
     config.connect_timeout(Duration::from_secs(3));
     config.application_name("homelab-mcp-postgres-admin");

@@ -19,20 +19,7 @@ pub fn input_schema(name: &str) -> Map<String, Value> {
             "type": "object",
             "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 500 } }
         }),
-        "forge.work_submit" => json!({
-            "type": "object",
-            "properties": {
-                "project_alias": { "type": "string" },
-                "base_revision": { "type": "string" },
-                "agent_profile": { "type": "string" },
-                "prompt": { "type": "string" },
-                "acceptance_criteria": { "type": "string" },
-                "idempotency_key": { "type": "string" },
-                "workflow_policy_digest": { "type": "string" }
-            },
-            "required": ["project_alias", "base_revision", "agent_profile", "prompt",
-                         "acceptance_criteria", "idempotency_key", "workflow_policy_digest"]
-        }),
+        forge_mcp::WORK_SUBMIT_TOOL => forge_mcp::WorkSubmit::input_schema(),
         "forge.work_cancel" => json!({
             "type": "object",
             "properties": {

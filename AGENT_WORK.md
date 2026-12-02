@@ -144,3 +144,14 @@ and unit-tested. The access release and verifier publishing succeeded on
 disposable K3s resources, which Forge removed. The existing tunnel and host
 MCP remained active. Evidence is in
 `/mnt/data/homelab-build/codex-mcp-k3s-iac-evidence-20261202`.
+
+## Authenticated MCP task submission (December 2)
+
+The MCP candidate exposes `forge.work_submit` to configured static bearer
+subjects for exact project and agent-profile grants. It sends the typed plan
+submission to the existing runner Bridge and accepts the correlated
+`work_submitted` receipt. The dedicated runner credential permits plan
+submission only. The disposable PostgreSQL exercise verified one task and
+one initial `queued` event across replay and tested authorization denials.
+The live release and credentials did not change. Evidence is in
+`/mnt/data/homelab-build/codex-mcp-admin-evidence-20261202`.
