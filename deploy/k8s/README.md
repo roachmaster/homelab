@@ -190,6 +190,37 @@ sudo forge-k8s load-balancer rollback --file deploy/k8s/environments/mission-con
 sudo forge-k8s helm-remove --release forge-mcp-postgres --namespace database --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
+## Forge base image
+
+[The base-image declaration](environments/mission-control/forge-base.yaml)
+pins the Rust Bookworm parent and names the local OCI image. It also contains
+the smoke workload commands. Forge renders the build instructions, builds with
+Buildah, saves the OCI archive, and imports it into the local K3s node.
+
+```sh
+forge-k8s base-image plan --file deploy/k8s/environments/mission-control/forge-base.yaml
+sudo forge-k8s base-image build --file deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar
+```
+
+Builds run on the K3s node. To reuse an existing archive, run
+`sudo forge-k8s base-image import --file deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar`.
+Forge checks the archive's image name and manifest against the declaration
+before importing it and verifies the local digest reference afterward. The
+smoke workload uses that reference. For a new recipe, choose a new image name
+and archive, omit `baseImage.digest` for the first build, and then record the
+reported digest before installing the smoke workload.
+
+```sh
+sudo forge-k8s helm-apply --release forge-base-smoke --namespace cicd --chart forge-base-smoke --values deploy/k8s/environments/mission-control/forge-base.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s workload-logs --release forge-base-smoke --namespace cicd --container hello --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+The smoke Deployment runs the declared tool checks and logs `Hello world`
+once per pod. Its main container sleeps indefinitely. The release has no
+Service or ports. Remove it with `forge-k8s helm-remove --release
+forge-base-smoke --namespace cicd` when finished. The OCI archive can be
+reused independently of the smoke release.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

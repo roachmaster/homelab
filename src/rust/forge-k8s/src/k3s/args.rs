@@ -51,6 +51,50 @@ fn kubectl_argv(config: &K3sConfig, request_timeout_secs: u64) -> Result<Vec<Str
     Ok(argv)
 }
 
+fn image_process(
+    config: &K3sConfig,
+    argv: Vec<String>,
+    stdin: StdinPolicy,
+    stage: Option<&std::path::Path>,
+) -> ProcessRequest {
+    let mut request = bounded_process(config, argv, stdin);
+    request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(600));
+    request.teardown = TeardownPolicy::ProcessGroup {
+        grace: Duration::from_secs(2),
+        kill_wait: Duration::from_secs(2),
+    };
+    let mut overrides = std::collections::BTreeMap::new();
+    if let Some(stage) = stage {
+        overrides.insert("TMPDIR".into(), stage.to_string_lossy().into_owned());
+    }
+    request.env = EnvPolicy::Cleared {
+        retain: [
+            "PATH",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "no_proxy",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        set: overrides,
+    };
+    request
+}
+
+fn isolated_buildah(stage: &std::path::Path) -> Result<Vec<String>, K8sError> {
+    crate::base_image::archive_path(&stage.join("base.oci.tar"))?;
+    Ok(vec![
+        "buildah".into(),
+        format!("--root={}", stage.join("storage").display()),
+        format!("--runroot={}", stage.join("run").display()),
+        "--storage-driver=vfs".into(),
+    ])
+}
+
 /// Build an explicit-argv, bounded [`ProcessRequest`] for any [`K3sRequest`].
 ///
 /// Guarantees zero `sh -c` / `bash -c` invocations; pipelines become explicit
@@ -60,6 +104,150 @@ pub fn build_k3s_process_request(
     req: &K3sRequest,
 ) -> Result<ProcessRequest, K8sError> {
     match req {
+        K3sRequest::BuildBaseImage {
+            from,
+            image,
+            workdir,
+            stage,
+        } => {
+            let containerfile = crate::base_image::containerfile(from, image, workdir)?;
+            let mut argv = isolated_buildah(stage)?;
+            argv.extend([
+                "bud".into(),
+                "--isolation=chroot".into(),
+                "--format=oci".into(),
+                "--timestamp=0".into(),
+                "--file=-".into(),
+                "--tag".into(),
+                image.clone(),
+                stage.join("context").to_string_lossy().into_owned(),
+            ]);
+            Ok(image_process(
+                config,
+                argv,
+                StdinPolicy::Bytes(containerfile.into_bytes()),
+                Some(stage),
+            ))
+        }
+        K3sRequest::ExportBaseImage { image, stage } => {
+            validate_safe_token("image", image)?;
+            let mut argv = isolated_buildah(stage)?;
+            argv.extend([
+                "push".into(),
+                format!("--digestfile={}", stage.join("digest").display()),
+                image.clone(),
+                format!(
+                    "oci-archive:{}:{image}",
+                    stage.join("base.oci.tar").display()
+                ),
+            ]);
+            Ok(image_process(config, argv, StdinPolicy::Null, Some(stage)))
+        }
+        K3sRequest::ReadOciEntry { archive, entry } => {
+            crate::base_image::archive_path(archive)?;
+            if entry != "index.json"
+                && !entry
+                    .strip_prefix("blobs/sha256/")
+                    .is_some_and(|hash| crate::base_image::sha256_digest(&format!("sha256:{hash}")))
+            {
+                return Err(K8sError::Validation("invalid OCI entry path".into()));
+            }
+            Ok(image_process(
+                config,
+                vec![
+                    "tar".into(),
+                    "--extract".into(),
+                    "--to-stdout".into(),
+                    "--file".into(),
+                    archive.to_string_lossy().into_owned(),
+                    "--".into(),
+                    entry.clone(),
+                ],
+                StdinPolicy::Null,
+                None,
+            ))
+        }
+        K3sRequest::PublishOciArchive { from, to } => {
+            crate::base_image::archive_path(from)?;
+            crate::base_image::archive_path(to)?;
+            Ok(image_process(
+                config,
+                vec![
+                    "ln".into(),
+                    "--no-target-directory".into(),
+                    "--".into(),
+                    from.to_string_lossy().into_owned(),
+                    to.to_string_lossy().into_owned(),
+                ],
+                StdinPolicy::Null,
+                None,
+            ))
+        }
+        K3sRequest::ImportOciArchive { archive } => {
+            crate::base_image::archive_path(archive)?;
+            let argv = vec![
+                "k3s".into(),
+                "ctr".into(),
+                "--namespace".into(),
+                "k8s.io".into(),
+                "images".into(),
+                "import".into(),
+                "--digests".into(),
+                archive.to_string_lossy().into_owned(),
+            ];
+            Ok(image_process(config, argv, StdinPolicy::Null, None))
+        }
+        K3sRequest::ListLocalOciImages => Ok(image_process(
+            config,
+            ["k3s", "ctr", "--namespace", "k8s.io", "images", "list"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            StdinPolicy::Null,
+            None,
+        )),
+        K3sRequest::PinLocalOciImage { source, reference } => {
+            validate_safe_token("source image", source)?;
+            validate_safe_token("image reference", reference)?;
+            Ok(image_process(
+                config,
+                [
+                    "k3s",
+                    "ctr",
+                    "--namespace",
+                    "k8s.io",
+                    "images",
+                    "tag",
+                    source,
+                    reference,
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+                StdinPolicy::Null,
+                None,
+            ))
+        }
+        K3sRequest::WorkloadLogs {
+            namespace,
+            release,
+            container,
+        } => {
+            validate_dns_label("namespace", namespace)?;
+            validate_dns_label("release", release)?;
+            validate_dns_label("container", container)?;
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend([
+                "logs".into(),
+                format!("deployment/{release}"),
+                "--namespace".into(),
+                namespace.clone(),
+                "--container".into(),
+                container.clone(),
+                "--tail=100".into(),
+            ]);
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
         K3sRequest::Hostname => Ok(bounded_process(
             config,
             vec!["hostname".to_string()],

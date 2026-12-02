@@ -76,6 +76,37 @@ pub enum K3sRequest {
         condition: String,
         timeout_secs: u64,
     },
+    BuildBaseImage {
+        from: String,
+        image: String,
+        workdir: String,
+        stage: PathBuf,
+    },
+    ExportBaseImage {
+        image: String,
+        stage: PathBuf,
+    },
+    ReadOciEntry {
+        archive: PathBuf,
+        entry: String,
+    },
+    PublishOciArchive {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    ImportOciArchive {
+        archive: PathBuf,
+    },
+    ListLocalOciImages,
+    PinLocalOciImage {
+        source: String,
+        reference: String,
+    },
+    WorkloadLogs {
+        namespace: String,
+        release: String,
+        container: String,
+    },
     PostgresSchema {
         database: String,
         pod: String,

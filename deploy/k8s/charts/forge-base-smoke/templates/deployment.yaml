@@ -1,0 +1,60 @@
+{{- $name := required "baseImage.name is required" .Values.baseImage.name -}}
+{{- $digest := required "baseImage.digest is required for the smoke workload" .Values.baseImage.digest -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
+{{- fail "baseImage.digest must be a SHA-256 manifest digest" -}}
+{{- end -}}
+{{- $image := printf "%s@%s" (first (splitList ":" $name)) $digest -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: forge-base-smoke
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: forge-base-smoke
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- range .Values.smoke.checks }}
+        - name: {{ .name | quote }}
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: {{ .command | toJson }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+        {{- end }}
+        - name: hello
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: {{ required "smoke.hello.command is required" .Values.smoke.hello.command | toJson }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: keep-alive
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: {{ required "smoke.keepAlive.command is required" .Values.smoke.keepAlive.command | toJson }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 100m, memory: 32Mi}

@@ -11,6 +11,7 @@ use forge_core::command::{validate_descriptors, DescribeCommand};
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_k8s::assembly::register as register_k8s;
+use forge_k8s::base_image;
 use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, K8sResponse,
     CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_HELM_TEMPLATE, ROUTE_HELM_UNINSTALL,
@@ -18,6 +19,9 @@ use forge_k8s::bridge::{
     ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN,
     ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SCHEMA_APPLY, ROUTE_POSTGRES_SCHEMA_PREVIEW,
     ROUTE_POSTGRES_SQL,
+};
+use forge_k8s::bridge::{
+    ROUTE_BASE_IMAGE_BUILD, ROUTE_BASE_IMAGE_IMPORT, ROUTE_BASE_IMAGE_PLAN, ROUTE_WORKLOAD_LOGS,
 };
 use forge_k8s::bridge::{
     ROUTE_HELM_STATUS, ROUTE_LOAD_BALANCER_PLAN, ROUTE_MCP_VERIFY_SECRET, ROUTE_REMOVE_FIXTURE,
@@ -56,6 +60,10 @@ fn usage() -> &'static str {
   forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
   forge-k8s mcp-verifier-secret --namespace <ns> --name <secret> --file <tokens.json> [--config <config.yaml>]
+  forge-k8s base-image plan --file <values.yaml>
+  forge-k8s base-image build --file <values.yaml> --archive <absolute-path.tar>
+  forge-k8s base-image import --file <values.yaml> --archive <absolute-path.tar>
+  forge-k8s workload-logs --namespace <ns> --release <name> --container <name> [--config <config.yaml>]
   forge-k8s load-balancer plan --file <values.yaml> [--check-cluster] [--config <config.yaml>]
   forge-k8s load-balancer <apply|rollback> --file <values.yaml> --provider-file <tunnel.yaml> --api-token-file <path> [--config <config.yaml>]
   forge-k8s tunnel-origin --file <route.yaml> --api-token-file <path> [--apply] [--restore] [--config <config.yaml>]
@@ -347,6 +355,73 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "base-image" | "workload-logs" => {
+            let mut caller = K8sCallerContext::read_only();
+            let (route, payload) = if cmd == "workload-logs" {
+                (
+                    ROUTE_WORKLOAD_LOGS,
+                    K8sPayload::WorkloadLogs {
+                        namespace: flag_value(&args, "--namespace")
+                            .ok_or("missing --namespace")?
+                            .into(),
+                        release: flag_value(&args, "--release")
+                            .ok_or("missing --release")?
+                            .into(),
+                        container: flag_value(&args, "--container")
+                            .ok_or("missing --container")?
+                            .into(),
+                    },
+                )
+            } else {
+                let file = || {
+                    flag_value(&args, "--file")
+                        .map(PathBuf::from)
+                        .ok_or("missing --file")
+                };
+                let archive = || {
+                    flag_value(&args, "--archive")
+                        .map(PathBuf::from)
+                        .ok_or("missing --archive")
+                };
+                match args.get(1).map(String::as_str) {
+                    Some("plan") => (ROUTE_BASE_IMAGE_PLAN, K8sPayload::BaseImagePlan(file()?)),
+                    Some("build") => {
+                        caller.allow_mutation = true;
+                        (
+                            ROUTE_BASE_IMAGE_BUILD,
+                            K8sPayload::BaseImageBuild(base_image::BuildInput {
+                                file: file()?,
+                                archive: archive()?,
+                            }),
+                        )
+                    }
+                    Some("import") => {
+                        caller.allow_mutation = true;
+                        (
+                            ROUTE_BASE_IMAGE_IMPORT,
+                            K8sPayload::BaseImageImport(base_image::BuildInput {
+                                file: file()?,
+                                archive: archive()?,
+                            }),
+                        )
+                    }
+                    _ => return Err("expected plan, build or import".into()),
+                }
+            };
+            let ctx = K8sBridgeContext { caller, state };
+            let request = Envelope::new(header(route, cmd)?, payload);
+            let result = bridge
+                .dispatch(request, &ctx)
+                .map_err(|err| err.to_string())?;
+            match result.payload {
+                K8sResponse::WorkloadLogs(logs) => print!("{logs}"),
+                K8sResponse::BaseImageImported => println!("Imported OCI archive into K3s."),
+                response => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&response).map_err(|err| err.to_string())?
+                ),
+            }
         }
         "load-balancer" => {
             let file = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);

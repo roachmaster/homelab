@@ -51,6 +51,23 @@ static INSTALL_K3S_ARGS: &[ArgumentDescriptor] = &[
     },
 ];
 
+static BASE_IMAGE_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
+    name: "file",
+    help: "YAML with a pinned base image, local name and working directory.",
+    data_type: DataType::Path,
+    presence: Presence::Required,
+}];
+
+static BASE_IMAGE_BUILD_ARGS: &[ArgumentDescriptor] = &[
+    BASE_IMAGE_ARGS[0],
+    ArgumentDescriptor {
+        name: "archive",
+        help: "Absolute path for the resulting OCI tar archive.",
+        data_type: DataType::Path,
+        presence: Presence::Required,
+    },
+];
+
 static LOAD_BALANCER_PLAN_ARGS: &[ArgumentDescriptor] = &[
     ArgumentDescriptor {
         name: "file",
@@ -262,6 +279,16 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         name: "helm.postgres_install",
         help: "Preflight and install the PostgreSQL release pinned by the chart lock.",
         arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.base_image_plan",
+        help: "Render a pinned base image declaration locally.",
+        arguments: BASE_IMAGE_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.base_image_build",
+        help: "Build the declared OCI image and import it into the local K3s node.",
+        arguments: BASE_IMAGE_BUILD_ARGS,
     },
     CommandDescriptor {
         name: "k3s.load_balancer_plan",

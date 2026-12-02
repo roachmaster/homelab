@@ -168,3 +168,16 @@ challenge. Rollback checks the staged rule and does not require a running
 Service. The gateway release and Cloudflare management credentials were
 unavailable for live publication. Evidence is in
 `/mnt/data/homelab-build/codex-mcp-k3s-iac-evidence-20261202`.
+
+## Forge base image (December 2)
+
+The tracked `deploy/k8s/environments/mission-control/forge-base.yaml` drives
+the Forge OCI build and the smoke Helm release. Buildah built the image from a
+pinned Rust 1.97.1 Bookworm parent. A clean rebuild matched the manifest digest.
+Forge verified the OCI archive and registered the digest reference in K3s.
+
+The `cicd/forge-base-smoke` Deployment is running. Its init containers
+passed the uname, Cargo, rustc, Git, curl, Make and tar checks and printed
+`Hello world`. The main container runs `sleep infinity`. The image archive
+and verification logs are in
+`/mnt/data/homelab-build/codex-forge-base-evidence-20261202`.

@@ -1,5 +1,6 @@
 //! Header-routed `Bridge`, typed `Payload`, and namespace/mutation `AdmissionPolicy`.
 
+use crate::base_image;
 use crate::config::K8sConfig;
 use crate::error::K8sError;
 use crate::helm::parse::HelmReleaseStatus;
@@ -59,6 +60,10 @@ pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
 pub const ROUTE_POSTGRES_SQL: &str = "k3s.postgres_sql";
 pub const ROUTE_REMOVE_FIXTURE: &str = "k3s.remove_fixture";
 pub const ROUTE_MCP_VERIFY_SECRET: &str = "k3s.mcp_verifier_secret";
+pub const ROUTE_BASE_IMAGE_PLAN: &str = "k3s.base_image_plan";
+pub const ROUTE_BASE_IMAGE_BUILD: &str = "k3s.base_image_build";
+pub const ROUTE_BASE_IMAGE_IMPORT: &str = "k3s.base_image_import";
+pub const ROUTE_WORKLOAD_LOGS: &str = "k3s.workload_logs";
 pub const ROUTE_LOAD_BALANCER_PLAN: &str = "k3s.load_balancer_plan";
 pub const ROUTE_TUNNEL_PLAN: &str = "cloudflare.tunnel_origin_plan";
 pub const ROUTE_TUNNEL_APPLY: &str = "cloudflare.tunnel_origin_apply";
@@ -82,6 +87,10 @@ pub enum K8sKind {
     HelmTemplate,
     RemoveFixture,
     McpVerifierSecret,
+    BaseImagePlan,
+    BaseImageBuild,
+    BaseImageImport,
+    WorkloadLogs,
     LoadBalancerPlan,
     TunnelPlan,
     TunnelApply,
@@ -111,6 +120,14 @@ pub enum K8sPayload {
     HelmTemplate(HelmTemplateInput),
     RemoveFixture(String),
     McpVerifierSecret(Verifiers),
+    BaseImagePlan(PathBuf),
+    BaseImageBuild(base_image::BuildInput),
+    BaseImageImport(base_image::BuildInput),
+    WorkloadLogs {
+        namespace: String,
+        release: String,
+        container: String,
+    },
     LoadBalancerPlan(load_balancer::PlanInput),
     TunnelPlan(TunnelInput),
     TunnelApply(TunnelInput),
@@ -141,6 +158,10 @@ impl Payload for K8sPayload {
             Self::HelmTemplate(_) => K8sKind::HelmTemplate,
             Self::RemoveFixture(_) => K8sKind::RemoveFixture,
             Self::McpVerifierSecret(_) => K8sKind::McpVerifierSecret,
+            Self::BaseImagePlan(_) => K8sKind::BaseImagePlan,
+            Self::BaseImageBuild(_) => K8sKind::BaseImageBuild,
+            Self::BaseImageImport(_) => K8sKind::BaseImageImport,
+            Self::WorkloadLogs { .. } => K8sKind::WorkloadLogs,
             Self::LoadBalancerPlan(_) => K8sKind::LoadBalancerPlan,
             Self::TunnelPlan(_) => K8sKind::TunnelPlan,
             Self::TunnelApply(_) => K8sKind::TunnelApply,
@@ -172,6 +193,9 @@ pub enum K8sResponse {
     HelmTemplate(HelmTemplateReport),
     RemoveFixture,
     McpVerifierSecret,
+    BaseImage(base_image::Report),
+    BaseImageImported,
+    WorkloadLogs(String),
     LoadBalancerPlan(load_balancer::Report),
     Tunnel(TunnelReport),
     Postgres(PostgresReport),
@@ -318,6 +342,8 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             dest,
             ROUTE_K3S_NAMESPACES
                 | ROUTE_K3S_INSTALL
+                | ROUTE_BASE_IMAGE_BUILD
+                | ROUTE_BASE_IMAGE_IMPORT
                 | ROUTE_REMOVE_FIXTURE
                 | ROUTE_MCP_VERIFY_SECRET
                 | ROUTE_TUNNEL_APPLY
@@ -448,6 +474,66 @@ where
             }
             mcp_release::publish_verifiers(ctx.state.fs.as_ref(), &ctx.state.k3s, input)?;
             Ok(K8sResponse::McpVerifierSecret)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_BASE_IMAGE_PLAN, CONTRACT_VERSION)?,
+        K8sKind::BaseImagePlan,
+        |payload, ctx| {
+            let K8sPayload::BaseImagePlan(file) = payload else {
+                unreachable!()
+            };
+            base_image::plan(ctx.state.fs.as_ref(), &file).map(K8sResponse::BaseImage)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_BASE_IMAGE_BUILD, CONTRACT_VERSION)?,
+        K8sKind::BaseImageBuild,
+        |payload, ctx| {
+            let K8sPayload::BaseImageBuild(input) = payload else {
+                unreachable!()
+            };
+            base_image::build(ctx.state.fs.as_ref(), &ctx.state.k3s, input)
+                .map(K8sResponse::BaseImage)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_BASE_IMAGE_IMPORT, CONTRACT_VERSION)?,
+        K8sKind::BaseImageImport,
+        |payload, ctx| {
+            let K8sPayload::BaseImageImport(input) = payload else {
+                unreachable!()
+            };
+            base_image::import(ctx.state.fs.as_ref(), &ctx.state.k3s, input)?;
+            Ok(K8sResponse::BaseImageImported)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_WORKLOAD_LOGS, CONTRACT_VERSION)?,
+        K8sKind::WorkloadLogs,
+        |payload, ctx| {
+            let K8sPayload::WorkloadLogs {
+                namespace,
+                release,
+                container,
+            } = payload
+            else {
+                unreachable!()
+            };
+            check_allowed_namespace(&ctx.state.config.k3s.allowed_namespaces, &namespace)?;
+            let response = ctx.state.k3s.execute(K3sRequest::WorkloadLogs {
+                namespace,
+                release,
+                container,
+            })?;
+            if response.exit_code != 0 {
+                return Err(K8sError::CommandFailed {
+                    command: "inspect workload logs".into(),
+                    exit_code: response.exit_code,
+                    stderr: response.stderr,
+                });
+            }
+            Ok(K8sResponse::WorkloadLogs(response.stdout_str()))
         },
     )?;
     builder.register(

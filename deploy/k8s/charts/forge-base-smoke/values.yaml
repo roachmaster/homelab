@@ -1,0 +1,5 @@
+baseImage: {}
+smoke:
+  checks: []
+  hello: {}
+  keepAlive: {}
