@@ -3,7 +3,6 @@ name: Rust CI
 on:
   push:
     branches: [main, validation/forge-ide-ui]
-    paths: ['Makefile', 'src/rust/**', 'src/python/game-assets/**', 'src/python/pixel-art/**', 'deploy/mission-control/**', '.github/workflows/rust.yml']
   # Every admitted agent PR requires these checks, including docs-only changes.
   pull_request: {}
   workflow_dispatch:
@@ -20,15 +19,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      RUSTUP_TOOLCHAIN: stable
+      RUSTUP_TOOLCHAIN: 1.97.1
       CARGO_TERM_COLOR: always
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
           persist-credentials: false
-      - name: Select stable Rust and check components
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Select pinned Rust toolchain and check components
+        run: rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
       - name: Add the browser WASM target and check Node
         run: |
           rustup target add wasm32-unknown-unknown
@@ -48,28 +46,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            postgresql-16 postgresql-client-16 libpq-dev python3-psycopg2 python3-yaml
+            postgresql-16 postgresql-client-16 libpq-dev
           test -x /usr/lib/postgresql/16/bin/initdb
           command -v pg_config
-          python3 -B -c "import psycopg2, yaml"
       - name: Verify game asset cooking and pixel-art exports
         run: |
-          python3 -B -m unittest discover -s src/python/game-assets/tests -v
-          python3 -B -m unittest discover -s src/python/pixel-art/tests -v
+          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-cook
       - name: Authoritative shared repository quality gates
         run: make ci
       - name: Verify Mission Control portal backend suites (zero silent skips)
         if: github.event_name != 'pull_request'
-        run: python3 -B deploy/mission-control/backend-suites.py
+        run: make backend-suites
 
   pr-fast-gate:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      RUSTUP_TOOLCHAIN: stable
+      RUSTUP_TOOLCHAIN: 1.97.1
       CARGO_TERM_COLOR: always
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
         with:
@@ -78,22 +73,23 @@ jobs:
       - name: Configure external build output
         run: |
           printf 'CARGO_TARGET_DIR=%s/forge-pr-fast-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Select stable Rust and check components
+      - name: Select pinned Rust toolchain and check components
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
           rustup target add wasm32-unknown-unknown
           cargo fetch --manifest-path src/rust/Cargo.toml --locked
           node --version
-      - name: Install game asset cooker and YAML prerequisites
+      - name: Install game asset cooker prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgdk-pixbuf2.0-bin librsvg2-common imagemagick python3-yaml
+            libgdk-pixbuf2.0-bin librsvg2-common imagemagick
       - name: Formatting, portal style, and DAG guard
         run: |
           make fmt-check
           make portal-style-check
           make check-deps
+          make check-process-exec
       - name: Generate YAML AST graph and run selective dead-code analysis
         env:
           BASE_REF: origin/${{ github.base_ref }}...HEAD
@@ -107,30 +103,31 @@ jobs:
           BASE_REF: origin/${{ github.base_ref }}...HEAD
           REFRESH_AST: "0"
         run: |
+          full_fallback=0
           run_selective() {
             local mode="$1"
+            if [ "$full_fallback" -eq 1 ]; then
+              return 0
+            fi
             set +e
-            python3 -B src/rust/scripts/affected_build.py "$mode"
+            cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
             local rc=$?
             set -e
             if [ "$rc" -eq 0 ]; then
               return 0
             fi
             if [ "$rc" -eq 3 ]; then
-              python3 -B - "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode" <<'PY'
-          import pathlib, sys
-          sys.path.insert(0, "src/rust/scripts")
-          import yaml_io
-          plan = yaml_io.load_yaml(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if plan.get("incomplete_graph"):
-              print(f"FAIL: {sys.argv[2]} refused due to incomplete AST graph: {plan.get('graph_incomplete_reasons')}", file=sys.stderr)
-              sys.exit(3)
-          print(
-              f"NOTICE: {sys.argv[2]} conservatively deferred to authoritative full `check` job "
-              f"(reasons={plan.get('invalidation_reasons')}, global={plan.get('global_files')}, unmapped={plan.get('unmapped_files')})."
-          )
-          PY
-              return $?
+              set +e
+              cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
+              local check_rc=$?
+              set -e
+              if [ "$check_rc" -eq 4 ]; then
+                full_fallback=1
+                make ci
+                make backend-suites SCOPE=branch
+                return $?
+              fi
+              return "$check_rc"
             fi
             return "$rc"
           }

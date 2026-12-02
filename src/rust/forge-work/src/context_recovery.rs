@@ -692,20 +692,23 @@ fn retry(
             }
             event = Some(reserved);
         }
-        let receipt = flow.decisions().resume_native_retry(
-            &ResumeRequest {
-                project_alias: project.to_string(),
-                task_id,
-                expected_revision,
-                idempotency_key: idempotency_key.to_string(),
-                agent_profile: text(&p, "author_profile").to_string(),
-                reconciliation_receipt_id,
-                note,
-                allowed_modes: vec!["implement".to_string()],
-                recipe_digest: recipe.digest.clone(),
-                actor: context_recovery_actor(),
+        let receipt = tx.transition(
+            crate::workflow_transition::WorkflowTransition::ResumeNativeRetry {
+                request: &ResumeRequest {
+                    project_alias: project.to_string(),
+                    task_id,
+                    expected_revision,
+                    idempotency_key: idempotency_key.to_string(),
+                    agent_profile: text(&p, "author_profile").to_string(),
+                    reconciliation_receipt_id,
+                    note,
+                    allowed_modes: vec!["implement".to_string()],
+                    recipe_digest: recipe.digest.clone(),
+                    actor: context_recovery_actor(),
+                },
+                recipe: &recipe,
+                authority: &authority,
             },
-            &authority,
         )?;
         let mut intent = json!({
             "policy": spec.policy,
@@ -850,22 +853,5 @@ impl RunOnceHook for PeerFeedbackRecoveryProvider {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn constants_match_python() {
-        assert_eq!(RECOVERY_POLICY, "forge-native-feedback-recovery-v1");
-        assert_eq!(PEER_POLICY, "forge-native-peer-feedback-recovery-v1");
-        assert_eq!(MAX_RECOVERIES, 20);
-        assert_eq!(BACKOFF_SECONDS, 60);
-        assert_eq!(context_recovery_actor().id, "context-recovery");
-    }
-
-    #[test]
-    fn key_shape() {
-        assert!(valid_key("feedback-delivery-abc.1"));
-        assert!(!valid_key(""));
-        assert!(!valid_key("has space"));
-    }
-}
+#[path = "context_recovery_test.rs"]
+mod tests;

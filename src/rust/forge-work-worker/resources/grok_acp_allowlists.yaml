@@ -1,0 +1,150 @@
+nested_string_arrays:
+  - name: GIT_FIXED_SUBCOMMANDS
+    entries:
+      - items: [status]
+      - items: [status, --short]
+      - items: [status, --short, --branch]
+      - items: [branch, --show-current]
+      - items: [rev-parse, HEAD]
+      - items: [worktree, list]
+      - items: [ls-files]
+string_arrays:
+  - name: GIT_DIFF_FLAGS
+    items:
+      - --stat
+      - --name-only
+      - --check
+  - name: MAKE_TARGETS
+    items:
+      - ci-preflight
+      - ci
+      - ui-qa
+  - name: CARGO_SUBCOMMANDS
+    items:
+      - check
+      - build
+      - test
+      - clippy
+      - fmt
+  - name: CARGO_FLAGS
+    items:
+      - --workspace
+      - --all-targets
+      - --all-features
+      - --locked
+      - --offline
+      - --release
+      - --check
+      - --all
+      - --
+      - --nocapture
+      - --exact
+  - name: TERMINAL_FIELDS
+    items:
+      - command
+      - cwd
+      - timeout_ms
+      - max_output_chars
+      - description
+  - name: PATH_FIELDS
+    items:
+      - target_file
+      - target_directory
+      - relative_workspace_path
+      - file_path
+      - path
+  - name: GREP_BOOL_FIELDS
+    items:
+      - -i
+      - multiline
+      - case_sensitive
+  - name: GREP_PATTERN_FIELDS
+    items:
+      - include_pattern
+      - exclude_pattern
+      - glob
+  - name: STOP_REASONS
+    pub_super: true
+    items:
+      - end_turn
+      - cancelled
+      - max_tokens
+      - max_turn_requests
+      - refusal
+  - name: NATIVE_TOOL_KEYS
+    pub_super: true
+    items:
+      - namespace
+      - name
+      - version
+      - kind
+      - label
+      - read_only
+      - input
+  - name: NATIVE_METADATA_REQUIRED_KEYS
+    pub_super: true
+    items:
+      - namespace
+      - name
+      - version
+  - name: DENIED_WORKSPACE_SEGMENTS
+    pub_super: true
+    items:
+      - .git
+      - .grok
+      - .claude
+      - .cursor
+      - .envrc
+int_bounds:
+  - name: GREP_INT_BOUNDS
+    entries:
+      - key: head_limit
+        min: 1
+        max: 10000
+      - key: -A
+        min: 0
+        max: 4096
+file_tools:
+  - name: read_file
+    write: false
+    fields:
+      - target_file
+      - offset
+      - limit
+  - name: list_dir
+    write: false
+    fields:
+      - target_directory
+      - relative_workspace_path
+      - path
+  - name: grep
+    write: false
+    fields:
+      - pattern
+      - path
+      - glob
+      - head_limit
+      - -A
+      - -i
+      - type
+      - multiline
+      - include_pattern
+      - exclude_pattern
+      - case_sensitive
+  - name: write
+    write: true
+    fields:
+      - file_path
+      - target_file
+      - path
+      - contents
+      - content
+  - name: search_replace
+    write: true
+    fields:
+      - file_path
+      - target_file
+      - path
+      - old_string
+      - new_string
+      - replace_all

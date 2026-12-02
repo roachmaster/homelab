@@ -87,6 +87,11 @@ impl WorkKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorkPayload {
     Submit(SubmitRequest),
+    /// Internal receipt lookup; shares the Submit admission policy and route.
+    /// No public JSON command selects this payload.
+    SubmitReplay(SubmitRequest),
+    /// Internal exact receipt query on the corresponding normal control route.
+    ControlReplay(crate::control_replay::ControlReplayRequest),
     Get {
         project_alias: String,
         task_id: Uuid,
@@ -128,6 +133,7 @@ pub enum WorkPayload {
         view: String,
         cursor_token: Option<String>,
         delivery_enabled: bool,
+        limit_bytes: i64,
     },
     ApproveExternalPlanOverride(ExternalOverrideRequest),
     RecoverExternalReviewInfrastructure(ExternalRecoveryRequest),
@@ -138,7 +144,13 @@ impl Payload for WorkPayload {
 
     fn kind(&self) -> WorkKind {
         match self {
-            WorkPayload::Submit(_) => WorkKind::Submit,
+            WorkPayload::Submit(_) | WorkPayload::SubmitReplay(_) => WorkKind::Submit,
+            WorkPayload::ControlReplay(request) => match request.action {
+                crate::control_replay::ControlReplayAction::Resume => WorkKind::Resume,
+                crate::control_replay::ControlReplayAction::PlanDecide => WorkKind::PlanDecide,
+                crate::control_replay::ControlReplayAction::ReviewDecide => WorkKind::ReviewDecide,
+                crate::control_replay::ControlReplayAction::Repair => WorkKind::Repair,
+            },
             WorkPayload::Get { .. } => WorkKind::Get,
             WorkPayload::List { .. } => WorkKind::List,
             WorkPayload::Events { .. } => WorkKind::Events,
@@ -166,58 +178,5 @@ pub fn route_key(kind: WorkKind) -> Result<RouteKey, WorkError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const KINDS: [WorkKind; 15] = [
-        WorkKind::Submit,
-        WorkKind::Get,
-        WorkKind::List,
-        WorkKind::Events,
-        WorkKind::Cancel,
-        WorkKind::Result,
-        WorkKind::Accept,
-        WorkKind::Resume,
-        WorkKind::PlanDecide,
-        WorkKind::ReviewDecide,
-        WorkKind::Repair,
-        WorkKind::PublicationRetry,
-        WorkKind::CicdStageLog,
-        WorkKind::ApproveExternalPlanOverride,
-        WorkKind::RecoverExternalReviewInfrastructure,
-    ];
-
-    #[test]
-    fn destinations_are_exact() {
-        let expected = [
-            "work.submit",
-            "work.get",
-            "work.list",
-            "work.events",
-            "work.cancel",
-            "work.result",
-            "work.accept",
-            "work.resume",
-            "work.plan_decide",
-            "work.review_decide",
-            "work.repair",
-            "work.publication_retry",
-            "work.cicd_stage_log",
-            "work.approve_external_plan_override",
-            "work.recover_external_review_infrastructure",
-        ];
-        for (kind, destination) in KINDS.iter().zip(expected.iter()) {
-            assert_eq!(kind.destination(), *destination);
-            assert!(route_key(*kind).is_ok());
-        }
-    }
-
-    #[test]
-    fn category_counts_are_5_4_6() {
-        let count =
-            |category: WorkCategory| KINDS.iter().filter(|k| k.category() == category).count();
-        assert_eq!(count(WorkCategory::Read), 5);
-        assert_eq!(count(WorkCategory::Control), 4);
-        assert_eq!(count(WorkCategory::Decision), 6);
-    }
-}
+#[path = "work_payload_test.rs"]
+mod tests;

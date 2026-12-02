@@ -1,0 +1,37 @@
+string_arrays:
+  - name: VALID_DELIVERY_STATUSES
+    len: 5
+    items:
+      - pending
+      - leased
+      - consumed
+      - failed
+      - dead_lettered
+
+enums:
+  - name: JenkinsEventKind
+    error: "Invalid Jenkins event_kind"
+    variants:
+      - { name: BuildQueued, wire: build_queued }
+      - { name: BuildStarted, wire: build_started }
+      - { name: BuildCompleted, wire: build_completed }
+      - { name: StageStarted, wire: stage_started }
+      - { name: StageCompleted, wire: stage_completed }
+
+  - name: JenkinsBuildResult
+    error: "Invalid Jenkins build_result"
+    variants:
+      - { name: Success, wire: success }
+      - { name: Failure, wire: failure }
+      - { name: Unstable, wire: unstable }
+      - { name: Aborted, wire: aborted }
+      - { name: NotBuilt, wire: not_built }
+
+  - name: JenkinsStageStatus
+    error: "Invalid Jenkins stage_status"
+    variants:
+      - { name: Success, wire: success }
+      - { name: Failure, wire: failure }
+      - { name: Unstable, wire: unstable }
+      - { name: Aborted, wire: aborted }
+      - { name: Skipped, wire: skipped }

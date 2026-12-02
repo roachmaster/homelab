@@ -1,0 +1,679 @@
+type: object
+allow_unknown: false
+fields:
+  family:
+    schema: text
+    required: true
+  type_prefix:
+    schema: text
+    required: true
+  doc:
+    schema: text
+    required: true
+  policy_bin_dir:
+    schema: bool
+    required: false
+  programs:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          field:
+            schema: text
+            required: true
+          const_name:
+            schema: text
+            required: true
+          default:
+            schema: text
+            required: true
+    required: true
+  enums:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          doc:
+            schema: text
+            required: true
+          derive_default:
+            schema: bool
+            required: false
+          variants:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  default:
+                    schema: bool
+                    required: false
+            required: true
+          str_method:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                fn_name:
+                  schema: text
+                  required: true
+                arms:
+                  schema:
+                    type: list
+                    item:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        variant:
+                          schema: text
+                          required: true
+                        value:
+                          schema: text
+                          required: true
+                  required: true
+            required: false
+    required: false
+  structs:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          doc:
+            schema: text
+            required: true
+          copy:
+            schema: bool
+            required: false
+          derive_default:
+            schema: bool
+            required: false
+          fields:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: true
+          constructors:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  fn_name:
+                    schema: text
+                    required: true
+                  params:
+                    schema:
+                      type: list
+                      item:
+                        type: object
+                        allow_unknown: false
+                        fields:
+                          name:
+                            schema: text
+                            required: true
+                          rust_type:
+                            schema: text
+                            required: true
+                          init_expr:
+                            schema: text
+                            required: false
+                    required: true
+                  field_inits:
+                    schema:
+                      type: list
+                      item:
+                        type: object
+                        allow_unknown: false
+                        fields:
+                          name:
+                            schema: text
+                            required: true
+                          expr:
+                            schema: text
+                            required: true
+                    required: false
+            required: false
+    required: false
+  builders:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          program_field:
+            schema: text
+            required: true
+          pre_params:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: false
+          options_type:
+            schema: text
+            required: false
+          options_by_ref:
+            schema: bool
+            required: false
+          post_params:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: false
+          cwd_field:
+            schema: text
+            required: false
+          validations:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  flag_safe_token:
+                    schema: bool
+                    required: false
+                  optional_flag_safe_token:
+                    schema: bool
+                    required: false
+                  optional_non_empty_path:
+                    schema: bool
+                    required: false
+                  extra_args:
+                    schema: bool
+                    required: false
+                  field:
+                    schema: text
+                    required: false
+                  error_field:
+                    schema: text
+                    required: false
+            required: false
+          argv_steps:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  literal:
+                    schema: text
+                    required: false
+                  param_to_string:
+                    schema: text
+                    required: false
+                  optional_string:
+                    schema: text
+                    required: false
+                  optional_path:
+                    schema: text
+                    required: false
+                  required_string:
+                    schema: text
+                    required: false
+                  bool_flag:
+                    schema: bool
+                    required: false
+                  required_enum_str:
+                    schema: bool
+                    required: false
+                  enum_variant_flag:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        pattern:
+                          schema: text
+                          required: true
+                        flag:
+                          schema: text
+                          required: true
+                    required: false
+                  param_bool_flag:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        flag:
+                          schema: text
+                          required: true
+                    required: false
+                  extend_args:
+                    schema: text
+                    required: false
+                  helper_argv_fn:
+                    schema: text
+                    required: false
+                  field:
+                    schema: text
+                    required: false
+                  flag:
+                    schema: text
+                    required: false
+                  method:
+                    schema: text
+                    required: false
+            required: false
+    required: false
+  ops:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          builder_name:
+            schema: text
+            required: false
+          doc:
+            schema: text
+            required: true
+          program_field:
+            schema: text
+            required: true
+          options_type:
+            schema: text
+            required: false
+          options_copy:
+            schema: bool
+            required: false
+          options_by_ref:
+            schema: bool
+            required: false
+          no_options:
+            schema: bool
+            required: false
+          skip_options_struct:
+            schema: bool
+            required: false
+          delegate_builder:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                fn_name:
+                  schema: text
+                  required: true
+                call_args:
+                  schema: text
+                  required: true
+            required: false
+          params:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: false
+          options_fields:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  rust_type:
+                    schema: text
+                    required: true
+            required: false
+          fixed_args:
+            schema:
+              type: list
+              item: text
+            required: false
+          require_any_bool:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                fields:
+                  schema:
+                    type: list
+                    item: text
+                  required: true
+                error:
+                  schema: text
+                  required: true
+            required: false
+          override_flag:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                field:
+                  schema: text
+                  required: true
+                flag:
+                  schema: text
+                  required: true
+            required: false
+          bool_flags:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  field:
+                    schema: text
+                    required: true
+                  flag:
+                    schema: text
+                    required: true
+            required: false
+          optional_value_args:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  field:
+                    schema: text
+                    required: true
+                  flag:
+                    schema: text
+                    required: false
+                  validate_non_empty:
+                    schema: bool
+                    required: true
+            required: false
+          extra_args_field:
+            schema: text
+            required: false
+          return_raw_response:
+            schema: bool
+            required: false
+          return_success_bool:
+            schema: bool
+            required: false
+          cwd_field:
+            schema: text
+            required: false
+          stdin_bytes_field:
+            schema: text
+            required: false
+          validations:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  non_empty_path:
+                    schema: bool
+                    required: false
+                  flag_safe_token:
+                    schema: bool
+                    required: false
+                  optional_non_empty_path:
+                    schema: bool
+                    required: false
+                  extra_args:
+                    schema: bool
+                    required: false
+                  non_empty_list:
+                    schema: bool
+                    required: false
+                  list_flag_safe_tokens:
+                    schema: bool
+                    required: false
+                  list_kv_assignments:
+                    schema: bool
+                    required: false
+                  non_zero_param:
+                    schema: bool
+                    required: false
+                  mutually_exclusive_bools:
+                    schema: bool
+                    required: false
+                  require_any_option:
+                    schema: bool
+                    required: false
+                  reject_option_value:
+                    schema: bool
+                    required: false
+                  optional_non_empty_arg:
+                    schema: bool
+                    required: false
+                  optional_flag_safe_token:
+                    schema: bool
+                    required: false
+                  list_non_empty_args:
+                    schema: bool
+                    required: false
+                  non_zero_field:
+                    schema: bool
+                    required: false
+                  helper_validate_fn:
+                    schema: text
+                    required: false
+                  field:
+                    schema: text
+                    required: false
+                  fields:
+                    schema:
+                      type: list
+                      item: text
+                    required: false
+                  other_field:
+                    schema: text
+                    required: false
+                  literal_value:
+                    schema: text
+                    required: false
+                  error_field:
+                    schema: text
+                    required: false
+                  error:
+                    schema: text
+                    required: false
+                  key_field:
+                    schema: text
+                    required: false
+                  value_field:
+                    schema: text
+                    required: false
+            required: false
+          argv_steps:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  literal:
+                    schema: text
+                    required: false
+                  bool_flag:
+                    schema: bool
+                    required: false
+                  optional_octal_mode:
+                    schema: bool
+                    required: false
+                  required_path:
+                    schema: text
+                    required: false
+                  required_string:
+                    schema: text
+                    required: false
+                  optional_path:
+                    schema: text
+                    required: false
+                  extend_args:
+                    schema: text
+                    required: false
+                  helper_argv_fn:
+                    schema: text
+                    required: false
+                  kv_assignments:
+                    schema: text
+                    required: false
+                  param_enum_str:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        method:
+                          schema: text
+                          required: true
+                    required: false
+                  param_display:
+                    schema: text
+                    required: false
+                  optional_display:
+                    schema: text
+                    required: false
+                  optional_string:
+                    schema: text
+                    required: false
+                  optional_enum_str:
+                    schema: bool
+                    required: false
+                  required_enum_str:
+                    schema: bool
+                    required: false
+                  enum_variant_flag:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        pattern:
+                          schema: text
+                          required: true
+                        flag:
+                          schema: text
+                          required: true
+                    required: false
+                  required_display:
+                    schema: text
+                    required: false
+                  joined_enum_list:
+                    schema: bool
+                    required: false
+                  repeated_string:
+                    schema: text
+                    required: false
+                  sep:
+                    schema: text
+                    required: false
+                  if_some_literals:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        literals:
+                          schema:
+                            type: list
+                            item: text
+                          required: true
+                    required: false
+                  bool_literals:
+                    schema:
+                      type: object
+                      allow_unknown: false
+                      fields:
+                        field:
+                          schema: text
+                          required: true
+                        literals:
+                          schema:
+                            type: list
+                            item: text
+                          required: true
+                    required: false
+                  method:
+                    schema: text
+                    required: false
+                  field:
+                    schema: text
+                    required: false
+                  flag:
+                    schema: text
+                    required: false
+                  error_field:
+                    schema: text
+                    required: false
+                  key_field:
+                    schema: text
+                    required: false
+                  value_field:
+                    schema: text
+                    required: false
+            required: false
+    required: true

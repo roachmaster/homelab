@@ -1,0 +1,117 @@
+family: procps
+type_prefix: Procps
+doc: "`pgrep` and `pkill` process lookup and signaling"
+programs:
+  - field: pgrep_program
+    const_name: DEFAULT_PGREP_PROGRAM
+    default: pgrep
+  - field: pkill_program
+    const_name: DEFAULT_PKILL_PROGRAM
+    default: pkill
+enums:
+  - name: ProcpsSignal
+    doc: "Signal flag passed to `pkill` (for example `-KILL`, `-TERM`)."
+    variants:
+      - name: Term
+      - name: Kill
+      - name: Int
+      - name: Hup
+      - name: Usr1
+      - name: Usr2
+    str_method:
+      fn_name: as_flag
+      arms:
+        - variant: Term
+          value: "-TERM"
+        - variant: Kill
+          value: "-KILL"
+        - variant: Int
+          value: "-INT"
+        - variant: Hup
+          value: "-HUP"
+        - variant: Usr1
+          value: "-USR1"
+        - variant: Usr2
+          value: "-USR2"
+ops:
+  - name: pgrep
+    doc: "`pgrep`"
+    program_field: pgrep_program
+    options_type: PgrepOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    options_fields:
+      - name: uid
+        rust_type: "Option<u32>"
+      - name: full
+        rust_type: bool
+      - name: pattern
+        rust_type: "Option<String>"
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - require_any_option: true
+        fields:
+          - uid
+          - pattern
+        error: "procps.pgrep requires uid or pattern"
+      - optional_non_empty_arg: true
+        field: pattern
+        error_field: "procps.pgrep.pattern"
+      - extra_args: true
+        field: extra_args
+        error_field: "procps.pgrep.extra_args"
+    argv_steps:
+      - optional_display: uid
+        flag: "-u"
+      - bool_flag: true
+        field: full
+        flag: "-f"
+      - optional_string: pattern
+      - extend_args: extra_args
+  - name: pkill
+    doc: "`pkill`"
+    program_field: pkill_program
+    options_type: PkillOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    options_fields:
+      - name: signal
+        rust_type: "Option<ProcpsSignal>"
+      - name: uid
+        rust_type: "Option<u32>"
+      - name: full
+        rust_type: bool
+      - name: pattern
+        rust_type: "Option<String>"
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - reject_option_value: true
+        field: uid
+        literal_value: "0"
+        error: "procps.pkill refuses uid 0"
+      - require_any_option: true
+        fields:
+          - uid
+          - pattern
+        error: "procps.pkill requires uid or pattern"
+      - optional_non_empty_arg: true
+        field: pattern
+        error_field: "procps.pkill.pattern"
+      - extra_args: true
+        field: extra_args
+        error_field: "procps.pkill.extra_args"
+    argv_steps:
+      - optional_enum_str: true
+        field: signal
+        method: as_flag
+      - optional_display: uid
+        flag: "-u"
+      - bool_flag: true
+        field: full
+        flag: "-f"
+      - optional_string: pattern
+      - extend_args: extra_args

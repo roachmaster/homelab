@@ -3,14 +3,22 @@
 //! Only built with the `provisioning` feature; the library default
 //! tree is unchanged.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
+};
+use forge_core::io_client::IoClient;
 use sha2::{Digest, Sha256};
+
+pub const MAX_PROVISIONING_OUTPUT: usize = 4 * 1024 * 1024;
 
 pub fn sha256_hex(raw: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -48,10 +56,77 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
+/// Build the universal `forge-process` request for `run_env`.
+pub fn run_env_request(
+    argv: &[String],
+    timeout_seconds: u64,
+    extra_env: &[(String, String)],
+) -> ProcessRequest {
+    let map: BTreeMap<String, String> = extra_env.iter().cloned().collect();
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: None,
+        env: EnvPolicy::InheritWith(map),
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: Some(MAX_PROVISIONING_OUTPUT),
+            max_stderr: Some(MAX_PROVISIONING_OUTPUT),
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(timeout_seconds.max(1))),
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
+    }
+}
+
 /// subprocess.run(check=True) with combined output (the scripts'
 /// run() shape): Ok(stdout) on exit 0, Err(message) otherwise.
 pub fn run(argv: &[String], timeout_seconds: u64) -> Result<String, String> {
     run_env(argv, timeout_seconds, &[])
+}
+
+pub fn run_env_with<P>(
+    client: &P,
+    argv: &[String],
+    timeout_seconds: u64,
+    extra_env: &[(String, String)],
+) -> Result<String, String>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
+{
+    let req = run_env_request(argv, timeout_seconds, extra_env);
+    let program = argv.first().map(String::as_str).unwrap_or("");
+    let resp = client.execute(req).map_err(|err| match err {
+        ProcessError::TimedOut { .. } => format!("Command {program} timed out"),
+        other => format!("{program}: {other}"),
+    })?;
+    if resp.stdout_truncated || resp.stderr_truncated {
+        return Err("Provisioning output exceeds limit".to_string());
+    }
+    if resp.status.success() {
+        Ok(String::from_utf8_lossy(&resp.stdout).into_owned())
+    } else {
+        Err(format!(
+            "Command {program} exited with {}: {}",
+            resp.status,
+            String::from_utf8_lossy(&resp.stderr)
+                .chars()
+                .take(512)
+                .collect::<String>()
+        ))
+    }
+}
+
+/// Execute `run_env` via the core process facade.
+pub fn run_env_with_facade(
+    facade: &FacadeProvider,
+    argv: &[String],
+    timeout_seconds: u64,
+    extra_env: &[(String, String)],
+) -> Result<String, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    run_env_with(client.raw().as_ref(), argv, timeout_seconds, extra_env)
 }
 
 pub fn run_env(
@@ -59,54 +134,87 @@ pub fn run_env(
     timeout_seconds: u64,
     extra_env: &[(String, String)],
 ) -> Result<String, String> {
-    let mut command = Command::new(&argv[0]);
-    command
-        .args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in extra_env {
-        command.env(key, value);
+    run_env_with(
+        &SystemProcessClient::new(ProcessConfig::default()),
+        argv,
+        timeout_seconds,
+        extra_env,
+    )
+}
+
+/// Build the cleared-environment Jenkins command request (retires `/usr/bin/env -i`),
+/// dropping privileges via explicit `UnixCredentials::uid_gid_only(uid, gid)`.
+pub fn jenkins_cleared_request(
+    argv: &[String],
+    jenkins_home: &str,
+    uid: u32,
+    gid: u32,
+) -> ProcessRequest {
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: None,
+        env: EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: BTreeMap::from([
+                ("HOME".to_string(), jenkins_home.to_string()),
+                (
+                    "PATH".to_string(),
+                    "/usr/local/bin:/usr/bin:/bin".to_string(),
+                ),
+                ("LANG".to_string(), "C.UTF-8".to_string()),
+            ]),
+        },
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: Some(MAX_PROVISIONING_OUTPUT),
+            max_stderr: Some(MAX_PROVISIONING_OUTPUT),
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(60)),
+        teardown: TeardownPolicy::KillChild,
+        credentials: Some(UnixCredentials::uid_gid_only(uid, gid)),
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("{}: {error}", argv[0]))?;
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
-                use std::io::Read;
-                if let Some(mut pipe) = child.stdout.take() {
-                    let _ = pipe.read_to_end(&mut stdout);
-                }
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_end(&mut stderr);
-                }
-                if status.success() {
-                    return Ok(String::from_utf8_lossy(&stdout).into_owned());
-                }
-                return Err(format!(
-                    "Command {} exited with {status}: {}",
-                    argv.join(" "),
-                    String::from_utf8_lossy(&stderr)
-                        .chars()
-                        .take(512)
-                        .collect::<String>()
-                ));
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("Command {} timed out", argv.join(" ")));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error.to_string()),
-        }
+}
+
+/// Execute a prepared cleared-environment Jenkins request via any process
+/// `IoClient`, checking `expected_codes` and combining stdout + stderr.
+pub fn run_cleared_with<P>(
+    client: &P,
+    request: ProcessRequest,
+    expected_codes: &[i32],
+) -> Result<String, String>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
+{
+    let argv_label = request.argv.join(" ");
+    let resp = client.execute(request).map_err(|err| err.to_string())?;
+    if resp.stdout_truncated || resp.stderr_truncated {
+        return Err("Provisioning output exceeds limit".to_string());
     }
+    let code = resp.status.code().unwrap_or(-1);
+    let mut combined = resp.stdout;
+    combined.extend_from_slice(&resp.stderr);
+    if !expected_codes.contains(&code) {
+        return Err(format!(
+            "Command {argv_label} exited with {code}: {}",
+            String::from_utf8_lossy(&combined)
+                .chars()
+                .take(512)
+                .collect::<String>()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&combined).into_owned())
+}
+
+/// Execute a prepared cleared-environment Jenkins request via the core process facade.
+pub fn run_cleared_with_facade(
+    facade: &FacadeProvider,
+    request: ProcessRequest,
+    expected_codes: &[i32],
+) -> Result<String, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    run_cleared_with(client.raw().as_ref(), request, expected_codes)
 }
 
 /// Read a private owned file with the scripts' fstat discipline
@@ -358,3 +466,7 @@ fn urlencoding(value: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "provisioning_test.rs"]
+mod tests;

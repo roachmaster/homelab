@@ -33,7 +33,7 @@ impl McpServer {
         }
     }
 
-    async fn execute(&self, request: McRequest) -> Result<forge_mcp::McResponse, McError> {
+    pub async fn execute(&self, request: McRequest) -> Result<forge_mcp::McResponse, McError> {
         self.backend.execute(request).await
     }
 }
@@ -234,3 +234,7 @@ impl ServerHandler for McpServer {
 pub fn _unused(_: Value) {
     let _ = json!({});
 }
+
+#[cfg(test)]
+#[path = "server_test.rs"]
+mod tests;

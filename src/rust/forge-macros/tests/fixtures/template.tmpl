@@ -1,0 +1,19 @@
+pub struct {{{struct_name}}} {
+    target: String,
+}
+
+impl {{{struct_name}}} {
+    pub const DEFAULT_COUNT: i64 = {{{default_count}}};
+    pub const ENABLED: bool = {{{enabled}}};
+    pub const TAGS: &[&str] = &[{{#tags}}"{{{.}}}", {{/tags}}];
+
+    pub fn new(target: &str) -> Self {
+        Self {
+            target: target.to_owned(),
+        }
+    }
+
+    pub fn format(&self) -> String {
+        format!("{{{prefix}}}, {}!", self.target)
+    }
+}

@@ -1,0 +1,776 @@
+use crate::process::{
+    self, spy_process, BootError, DynProcessIo, EnvPolicy, ProcessError, ProcessRequest,
+    ProcessResponse, ProcessSpyIoClient, ProcessSpyRecorder, SharedProcessIo,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
+use crate::tool::{
+    build_bounded_request, default_tool_teardown, validate_program, validate_tool_bounds,
+    DEFAULT_TOOL_MAX_STDERR, DEFAULT_TOOL_MAX_STDOUT,
+};
+use forge_core::bootstrap::PreparedGroup;
+use forge_core::io_client::IoClient;
+use forge_core::provider::Factory;
+use std::sync::Arc;
+
+/// Binding identifier published when the `{{{family}}}` client is enabled in `FacadeConfig`.
+pub const {{{family.upper_snake_case()}}}_BINDING: &str = "forge.clients.{{{family}}}";
+/// Registry group identifier for standalone `{{{family}}}::register`.
+pub const {{{family.upper_snake_case()}}}_GROUP_ID: &str = "forge.clients.{{{family}}}";
+
+{{#programs}}
+/// Default `{{{default}}}` executable resolved by the process host.
+pub const {{{const_name}}}: &str = "{{{default}}}";
+{{/programs}}
+
+/// Execution policy for `{{{type_prefix}}}Client` ({{{doc}}}).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct {{{type_prefix}}}Policy {
+{{#programs}}
+    pub {{{field}}}: String,
+{{/programs}}
+    pub max_stdout: usize,
+    pub max_stderr: usize,
+    pub discard_stderr: bool,
+    pub env: EnvPolicy,
+    pub teardown: TeardownPolicy,
+}
+
+impl Default for {{{type_prefix}}}Policy {
+    fn default() -> Self {
+        Self {
+{{#programs}}
+            {{{field}}}: {{{const_name}}}.to_string(),
+{{/programs}}
+            max_stdout: DEFAULT_TOOL_MAX_STDOUT,
+            max_stderr: DEFAULT_TOOL_MAX_STDERR,
+            discard_stderr: false,
+            env: EnvPolicy::Inherit,
+            teardown: default_tool_teardown(),
+        }
+    }
+}
+
+impl {{{type_prefix}}}Policy {
+{{#policy_bin_dir}}
+    /// Point managed executables at binaries inside `bin_dir`.
+    pub fn with_bin_dir(mut self, bin_dir: &std::path::Path) -> Self {
+{{#programs}}
+        self.{{{field}}} = bin_dir
+            .join({{{const_name}}})
+            .to_string_lossy()
+            .into_owned();
+{{/programs}}
+        self
+    }
+
+{{/policy_bin_dir}}
+{{#programs}}
+    pub fn with_{{{field}}}(mut self, program: impl Into<String>) -> Self {
+        self.{{{field}}} = program.into();
+        self
+    }
+
+{{/programs}}
+    pub fn with_max_stdout(mut self, max_stdout: usize) -> Self {
+        self.max_stdout = max_stdout;
+        self
+    }
+
+    pub fn with_max_stderr(mut self, max_stderr: usize) -> Self {
+        self.max_stderr = max_stderr;
+        self
+    }
+
+    pub fn with_env(mut self, env: EnvPolicy) -> Self {
+        self.env = env;
+        self
+    }
+
+    pub fn with_teardown(mut self, teardown: TeardownPolicy) -> Self {
+        self.teardown = teardown;
+        self
+    }
+
+    /// Pure freeze-time policy validation against `process::Config`.
+    pub fn validate(&self, proc_cfg: &process::Config) -> Result<(), String> {
+{{#programs}}
+        validate_program("{{{family}}}.policy.{{{field}}}", &self.{{{field}}})?;
+{{/programs}}
+        validate_tool_bounds(
+            "{{{family}}}",
+            proc_cfg,
+            self.max_stdout,
+            self.max_stderr,
+            self.teardown,
+        )
+    }
+}
+
+{{#enums}}
+/// {{{doc}}}
+#[derive(Clone, Copy, Debug, {{#derive_default}}Default, {{/derive_default}}PartialEq, Eq)]
+pub enum {{{name}}} {
+{{#variants}}
+{{#default}}
+    #[default]
+{{/default}}
+    {{{name}}},
+{{/variants}}
+}
+
+{{#str_method}}
+impl {{{name}}} {
+    pub const fn {{{fn_name}}}(self) -> &'static str {
+        match self {
+{{#arms}}
+            Self::{{{variant}}} => "{{{value}}}",
+{{/arms}}
+        }
+    }
+}
+{{/str_method}}
+
+{{/enums}}
+{{#structs}}
+/// {{{doc}}}
+#[derive(Clone, {{#copy}}Copy, {{/copy}}Debug, {{#derive_default}}Default, {{/derive_default}}PartialEq, Eq)]
+pub struct {{{name}}} {
+{{#fields}}
+    pub {{{name}}}: {{{rust_type}}},
+{{/fields}}
+}
+
+{{#constructors}}
+impl {{{name}}} {
+    pub fn {{{fn_name}}}({{#params}}{{{name}}}: {{{rust_type}}}, {{/params}}) -> Self {
+        Self {
+{{#field_inits}}
+            {{{name}}}: {{{expr}}},
+{{/field_inits}}
+{{^field_inits}}
+{{#params}}
+            {{{name}}}: {{#init_expr}}{{{ . }}}{{/init_expr}},
+{{/params}}
+{{/field_inits}}
+        }
+    }
+}
+{{/constructors}}
+
+{{/structs}}
+{{#ops}}
+{{^no_options}}
+{{^skip_options_struct}}
+{{#options_type}}
+/// Typed options for {{{doc}}}.
+#[derive(Clone, {{#options_copy}}Copy, {{/options_copy}}Debug, Default, PartialEq, Eq)]
+pub struct {{{ . }}} {
+{{#options_fields}}
+    pub {{{name}}}: {{{rust_type}}},
+{{/options_fields}}
+}
+
+{{/options_type}}
+{{/skip_options_struct}}
+{{/no_options}}
+{{/ops}}
+/// Bounded `{{{family}}}` client decorating any `forge-clients::process` `IoClient`.
+#[derive(Clone, Debug)]
+pub struct {{{type_prefix}}}Client<P = SystemProcessClient> {
+    client: P,
+    policy: {{{type_prefix}}}Policy,
+}
+
+impl Default for {{{type_prefix}}}Client<SystemProcessClient> {
+    fn default() -> Self {
+        Self::new(SystemProcessClient::default(), {{{type_prefix}}}Policy::default())
+    }
+}
+
+impl {{{type_prefix}}}Client<SharedProcessIo> {
+    pub fn from_shared_io(io: Arc<DynProcessIo>, policy: {{{type_prefix}}}Policy) -> Self {
+        Self::new(SharedProcessIo::new(io), policy)
+    }
+}
+
+impl<P> {{{type_prefix}}}Client<P> {
+    pub fn new(client: P, policy: {{{type_prefix}}}Policy) -> Self {
+        Self { client, policy }
+    }
+
+    pub fn with_default_policy(client: P) -> Self {
+        Self::new(client, {{{type_prefix}}}Policy::default())
+    }
+
+    pub fn policy(&self) -> &{{{type_prefix}}}Policy {
+        &self.policy
+    }
+
+    pub fn client(&self) -> &P {
+        &self.client
+    }
+
+{{#builders}}
+    pub fn build_{{{name}}}_request(
+        &self,
+        {{#pre_params}}{{{name}}}: {{{rust_type}}},
+        {{/pre_params}}{{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#post_params}}{{{name}}}: {{{rust_type}}},
+        {{/post_params}}timeout: TimeoutPolicy,
+    ) -> Result<ProcessRequest, ProcessError> {
+{{#validations}}
+{{#flag_safe_token}}
+        crate::tool::validate_flag_safe_token("{{{error_field}}}", &options.{{{field}}})?;
+{{/flag_safe_token}}
+{{#optional_flag_safe_token}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_flag_safe_token("{{{error_field}}}", value)?;
+        }
+{{/optional_flag_safe_token}}
+{{#optional_non_empty_path}}
+        if let Some(path) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_path("{{{error_field}}}", path)?;
+        }
+{{/optional_non_empty_path}}
+{{#extra_args}}
+        crate::tool::validate_extra_args("{{{error_field}}}", &options.{{{field}}})?;
+{{/extra_args}}
+{{/validations}}
+
+        let mut argv = vec![self.policy.{{{program_field}}}.clone()];
+{{#argv_steps}}
+{{#literal}}
+        argv.push("{{{ . }}}".to_string());
+{{/literal}}
+{{#param_to_string}}
+        argv.push({{{ . }}}.to_string());
+{{/param_to_string}}
+{{#optional_string}}
+        if let Some(value) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.clone());
+        }
+{{/optional_string}}
+{{#required_string}}
+        argv.push(options.{{{ . }}}.clone());
+{{/required_string}}
+{{#optional_path}}
+        if let Some(path) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(path.to_string_lossy().into_owned());
+        }
+{{/optional_path}}
+{{#bool_flag}}
+        if options.{{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/bool_flag}}
+{{#required_enum_str}}
+        argv.push(options.{{{field}}}.{{{method}}}().to_string());
+{{/required_enum_str}}
+{{#enum_variant_flag}}
+        if matches!(options.{{{field}}}, {{{pattern}}}) {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/enum_variant_flag}}
+{{#param_bool_flag}}
+        if {{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/param_bool_flag}}
+{{#extend_args}}
+        argv.extend(options.{{{ . }}}.iter().cloned());
+{{/extend_args}}
+{{#helper_argv_fn}}
+        helpers::{{{ . }}}(&mut argv, options)?;
+{{/helper_argv_fn}}
+{{/argv_steps}}
+
+        Ok(build_bounded_request(
+            argv,
+            {{#cwd_field}}options.{{{ . }}}.clone(){{/cwd_field}}{{^cwd_field}}None{{/cwd_field}},
+            self.policy.env.clone(),
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        ))
+    }
+
+{{/builders}}
+{{#ops}}
+{{^delegate_builder}}
+{{#no_options}}
+    pub fn build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(&self, timeout: TimeoutPolicy) -> ProcessRequest {
+        let mut argv = vec![self.policy.{{{program_field}}}.clone()];
+{{#argv_steps}}
+{{#literal}}
+        argv.push("{{{ . }}}".to_string());
+{{/literal}}
+{{/argv_steps}}
+        build_bounded_request(
+            argv,
+            None,
+            self.policy.env.clone(),
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        )
+    }
+
+{{/no_options}}
+{{^no_options}}
+    pub fn build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(
+        &self,
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}timeout: TimeoutPolicy,
+    ) -> Result<ProcessRequest, ProcessError> {
+{{#require_any_bool}}
+        if ![{{#fields}}options.{{{ . }}}, {{/fields}}].contains(&true) {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/require_any_bool}}
+{{#optional_value_args}}
+{{#validate_non_empty}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_arg("{{{family}}}.{{{field}}}", value)?;
+        }
+{{/validate_non_empty}}
+{{/optional_value_args}}
+{{#extra_args_field}}
+        crate::tool::validate_extra_args("{{{family}}}.{{{ . }}}", &options.{{{ . }}})?;
+{{/extra_args_field}}
+{{#validations}}
+{{#non_empty_path}}
+        crate::tool::validate_non_empty_path("{{{error_field}}}", &options.{{{field}}})?;
+{{/non_empty_path}}
+{{#flag_safe_token}}
+        crate::tool::validate_flag_safe_token("{{{error_field}}}", &options.{{{field}}})?;
+{{/flag_safe_token}}
+{{#optional_non_empty_path}}
+        if let Some(path) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_path("{{{error_field}}}", path)?;
+        }
+{{/optional_non_empty_path}}
+{{#extra_args}}
+        crate::tool::validate_extra_args("{{{error_field}}}", &options.{{{field}}})?;
+{{/extra_args}}
+{{#non_empty_list}}
+        if options.{{{field}}}.is_empty() {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/non_empty_list}}
+{{#list_flag_safe_tokens}}
+        for item in &options.{{{field}}} {
+            crate::tool::validate_flag_safe_token("{{{error_field}}}", item)?;
+        }
+{{/list_flag_safe_tokens}}
+{{#list_kv_assignments}}
+        for item in &options.{{{field}}} {
+            crate::tool::validate_kv_assignment("{{{error_field}}}", &item.{{{key_field}}}, &item.{{{value_field}}})?;
+        }
+{{/list_kv_assignments}}
+{{#non_zero_param}}
+        if {{{field}}} == 0 {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/non_zero_param}}
+{{#mutually_exclusive_bools}}
+        if options.{{{field}}} && options.{{{other_field}}} {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/mutually_exclusive_bools}}
+{{#require_any_option}}
+        if ![{{#fields}}options.{{{ . }}}.is_some(), {{/fields}}].contains(&true) {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/require_any_option}}
+{{#reject_option_value}}
+        if options.{{{field}}} == Some({{{literal_value}}}) {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/reject_option_value}}
+{{#optional_non_empty_arg}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_non_empty_arg("{{{error_field}}}", value)?;
+        }
+{{/optional_non_empty_arg}}
+{{#optional_flag_safe_token}}
+        if let Some(value) = &options.{{{field}}} {
+            crate::tool::validate_flag_safe_token("{{{error_field}}}", value)?;
+        }
+{{/optional_flag_safe_token}}
+{{#list_non_empty_args}}
+        for item in &options.{{{field}}} {
+            crate::tool::validate_non_empty_arg("{{{error_field}}}", item)?;
+        }
+{{/list_non_empty_args}}
+{{#non_zero_field}}
+        if options.{{{field}}} == 0 {
+            return Err(ProcessError::InvalidRequest("{{{error}}}".into()));
+        }
+{{/non_zero_field}}
+{{#helper_validate_fn}}
+        helpers::{{{ . }}}(options)?;
+{{/helper_validate_fn}}
+{{/validations}}
+
+        let mut argv = vec![self.policy.{{{program_field}}}.clone()];
+{{#argv_steps}}
+{{#literal}}
+        argv.push("{{{ . }}}".to_string());
+{{/literal}}
+{{#bool_flag}}
+        if options.{{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/bool_flag}}
+{{#bool_literals}}
+        if options.{{{field}}} {
+{{#literals}}
+            argv.push("{{{ . }}}".to_string());
+{{/literals}}
+        }
+{{/bool_literals}}
+{{#optional_octal_mode}}
+        if let Some(mode) = options.{{{field}}} {
+            let formatted = crate::tool::format_octal_mode("{{{error_field}}}", mode)?;
+            argv.push("{{{flag}}}".to_string());
+            argv.push(formatted);
+        }
+{{/optional_octal_mode}}
+{{#required_path}}
+        argv.push(options.{{{ . }}}.to_string_lossy().into_owned());
+{{/required_path}}
+{{#required_string}}
+        argv.push(options.{{{ . }}}.clone());
+{{/required_string}}
+{{#required_display}}
+        argv.push(options.{{{ . }}}.to_string());
+{{/required_display}}
+{{#optional_path}}
+        if let Some(path) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(path.to_string_lossy().into_owned());
+        }
+{{/optional_path}}
+{{#kv_assignments}}
+        for item in &options.{{{ . }}} {
+            let mut assignment = String::with_capacity(item.{{{key_field}}}.len() + 1 + item.{{{value_field}}}.len());
+            assignment.push_str(&item.{{{key_field}}});
+            assignment.push('=');
+            assignment.push_str(&item.{{{value_field}}});
+            argv.push(assignment);
+        }
+{{/kv_assignments}}
+{{#extend_args}}
+        argv.extend(options.{{{ . }}}.iter().cloned());
+{{/extend_args}}
+{{#helper_argv_fn}}
+        helpers::{{{ . }}}(&mut argv, options)?;
+{{/helper_argv_fn}}
+{{#param_enum_str}}
+        argv.push({{{field}}}.{{{method}}}().to_string());
+{{/param_enum_str}}
+{{#param_display}}
+        argv.push({{{ . }}}.to_string());
+{{/param_display}}
+{{#optional_display}}
+        if let Some(value) = options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.to_string());
+        }
+{{/optional_display}}
+{{#optional_string}}
+        if let Some(value) = &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.clone());
+        }
+{{/optional_string}}
+{{#optional_enum_str}}
+        if let Some(value) = options.{{{field}}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.{{{method}}}().to_string());
+        }
+{{/optional_enum_str}}
+{{#required_enum_str}}
+        argv.push(options.{{{field}}}.{{{method}}}().to_string());
+{{/required_enum_str}}
+{{#enum_variant_flag}}
+        if matches!(options.{{{field}}}, {{{pattern}}}) {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/enum_variant_flag}}
+{{#joined_enum_list}}
+        if !options.{{{field}}}.is_empty() {
+            let items: Vec<&'static str> = options.{{{field}}}.iter().map(|item| item.{{{method}}}()).collect();
+            argv.push("{{{flag}}}".to_string());
+            argv.push(items.join("{{{sep}}}"));
+        }
+{{/joined_enum_list}}
+{{#repeated_string}}
+        for item in &options.{{{ . }}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(item.clone());
+        }
+{{/repeated_string}}
+{{#if_some_literals}}
+        if options.{{{field}}}.is_some() {
+{{#literals}}
+            argv.push("{{{ . }}}".to_string());
+{{/literals}}
+        }
+{{/if_some_literals}}
+{{/argv_steps}}
+{{#fixed_args}}
+        argv.push("{{{ . }}}".to_string());
+{{/fixed_args}}
+{{#override_flag}}
+        if options.{{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        } else {
+{{#bool_flags}}
+            if options.{{{field}}} {
+                argv.push("{{{flag}}}".to_string());
+            }
+{{/bool_flags}}
+        }
+{{/override_flag}}
+{{^override_flag}}
+{{#bool_flags}}
+        if options.{{{field}}} {
+            argv.push("{{{flag}}}".to_string());
+        }
+{{/bool_flags}}
+{{/override_flag}}
+{{#optional_value_args}}
+        if let Some(value) = &options.{{{field}}} {
+{{#flag}}
+            argv.push("{{{ . }}}".to_string());
+{{/flag}}
+            argv.push(value.clone());
+        }
+{{/optional_value_args}}
+{{#extra_args_field}}
+        argv.extend(options.{{{ . }}}.iter().cloned());
+{{/extra_args_field}}
+
+{{#stdin_bytes_field}}
+        let stdin = match &options.{{{ . }}} {
+            Some(body) => crate::process::StdinPolicy::Bytes(body.clone()),
+            None => crate::process::StdinPolicy::Null,
+        };
+        Ok(crate::tool::build_bounded_request_with_stdin(
+            argv,
+            {{#cwd_field}}options.{{{ . }}}.clone(){{/cwd_field}}{{^cwd_field}}None{{/cwd_field}},
+            self.policy.env.clone(),
+            stdin,
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        ))
+{{/stdin_bytes_field}}
+{{^stdin_bytes_field}}
+        Ok(build_bounded_request(
+            argv,
+            {{#cwd_field}}options.{{{ . }}}.clone(){{/cwd_field}}{{^cwd_field}}None{{/cwd_field}},
+            self.policy.env.clone(),
+            self.policy.max_stdout,
+            self.policy.max_stderr,
+            self.policy.discard_stderr,
+            timeout,
+            self.policy.teardown,
+        ))
+{{/stdin_bytes_field}}
+    }
+
+{{/no_options}}
+{{/delegate_builder}}
+{{/ops}}
+}
+
+impl<P> {{{type_prefix}}}Client<P>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+{{#ops}}
+    pub fn {{{name}}}(
+        &self,
+{{^no_options}}
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}
+{{/no_options}}
+        timeout: TimeoutPolicy,
+    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError> {
+{{#delegate_builder}}
+        let req = self.build_{{{fn_name}}}_request({{{call_args}}}, timeout)?;
+{{/delegate_builder}}
+{{^delegate_builder}}
+{{#no_options}}
+        let req = self.build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request(timeout);
+{{/no_options}}
+{{^no_options}}
+        let req = self.build_{{#builder_name}}{{{ . }}}{{/builder_name}}{{^builder_name}}{{{name}}}{{/builder_name}}_request({{#options_type}}options, {{/options_type}}{{#params}}{{{name}}}, {{/params}}timeout)?;
+{{/no_options}}
+{{/delegate_builder}}
+{{#return_raw_response}}
+        self.client.execute(req)
+{{/return_raw_response}}
+{{#return_success_bool}}
+        self.client.execute(req).map(|response| response.status.success())
+{{/return_success_bool}}
+{{^return_raw_response}}
+{{^return_success_bool}}
+        self.client.execute(req).map(crate::tool::BoundedText::from)
+{{/return_success_bool}}
+{{/return_raw_response}}
+    }
+
+{{/ops}}
+}
+
+pub type Boxed{{{type_prefix}}}Client = {{{type_prefix}}}Client<SharedProcessIo>;
+
+/// Composed dyn-compatible ops trait for `{{{family}}}`.
+pub trait {{{type_prefix}}}Ops: Send + Sync {
+    fn policy(&self) -> &{{{type_prefix}}}Policy;
+
+{{#ops}}
+    fn {{{name}}}(
+        &self,
+{{^no_options}}
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}
+{{/no_options}}
+        timeout: TimeoutPolicy,
+    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError>;
+{{/ops}}
+}
+
+impl<P> {{{type_prefix}}}Ops for {{{type_prefix}}}Client<P>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + Send
+        + Sync,
+{
+    fn policy(&self) -> &{{{type_prefix}}}Policy {
+        self.policy()
+    }
+
+{{#ops}}
+    fn {{{name}}}(
+        &self,
+{{^no_options}}
+        {{#options_type}}options: {{#options_by_ref}}&{{/options_by_ref}}{{{ . }}},
+        {{/options_type}}{{#params}}{{{name}}}: {{{rust_type}}},
+        {{/params}}
+{{/no_options}}
+        timeout: TimeoutPolicy,
+    ) -> Result<{{#return_raw_response}}ProcessResponse{{/return_raw_response}}{{#return_success_bool}}bool{{/return_success_bool}}{{^return_raw_response}}{{^return_success_bool}}crate::tool::BoundedText{{/return_success_bool}}{{/return_raw_response}}, ProcessError> {
+{{#no_options}}
+        self.{{{name}}}(timeout)
+{{/no_options}}
+{{^no_options}}
+        self.{{{name}}}({{#options_type}}options, {{/options_type}}{{#params}}{{{name}}}, {{/params}}timeout)
+{{/no_options}}
+    }
+{{/ops}}
+}
+
+pub type {{{type_prefix}}}SpyClient<C = SystemProcessClient> =
+    {{{type_prefix}}}Client<ProcessSpyIoClient<C>>;
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub type Memory{{{type_prefix}}}Client =
+    {{{type_prefix}}}Client<crate::process::boot::memory::MemoryProcessClient>;
+
+#[derive(Clone, Debug)]
+pub struct {{{type_prefix}}}Factory<P = SystemProcessClient> {
+    client: P,
+    policy: {{{type_prefix}}}Policy,
+}
+
+impl<P> {{{type_prefix}}}Factory<P> {
+    pub fn new(client: P, policy: {{{type_prefix}}}Policy) -> Self {
+        Self { client, policy }
+    }
+}
+
+impl<P: Clone> Factory<{{{type_prefix}}}Client<P>> for {{{type_prefix}}}Factory<P> {
+    type Error = BootError;
+
+    fn create(&self) -> Result<{{{type_prefix}}}Client<P>, Self::Error> {
+        Ok({{{type_prefix}}}Client::new(
+            self.client.clone(),
+            self.policy.clone(),
+        ))
+    }
+}
+
+pub fn register(
+    process_config: process::Config,
+    policy: {{{type_prefix}}}Policy,
+) -> Result<PreparedGroup<{{{type_prefix}}}Factory<SystemProcessClient>>, BootError> {
+    process_config.validate()?;
+    let client = SystemProcessClient::new(process_config.clone());
+    register_with(process_config, client, policy)
+}
+
+pub fn register_with<P>(
+    process_config: process::Config,
+    client: P,
+    policy: {{{type_prefix}}}Policy,
+) -> Result<PreparedGroup<{{{type_prefix}}}Factory<P>>, BootError> {
+    process_config.validate()?;
+    policy
+        .validate(&process_config)
+        .map_err(BootError::Configuration)?;
+    PreparedGroup::new(
+        {{{family.upper_snake_case()}}}_GROUP_ID,
+        &[{{{family.upper_snake_case()}}}_BINDING],
+        &[],
+        {{{type_prefix}}}Factory::new(client, policy),
+    )
+    .map_err(BootError::Registration)
+}
+
+pub fn spy_{{{family}}}<C>(
+    inner: C,
+    recorder: ProcessSpyRecorder,
+    policy: {{{type_prefix}}}Policy,
+) -> {{{type_prefix}}}SpyClient<C>
+where
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>,
+{
+    {{{type_prefix}}}Client::new(spy_process(inner, recorder), policy)
+}
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub fn memory_{{{family}}}(
+    double: crate::process::boot::memory::MemoryProcessClient,
+    policy: {{{type_prefix}}}Policy,
+) -> Memory{{{type_prefix}}}Client {
+    {{{type_prefix}}}Client::new(double, policy)
+}

@@ -207,8 +207,19 @@ pub fn persist_identity_snapshot_bounded(
     private_regular(&lock, owner).map_err(invalid)?;
     lock.try_lock().map_err(|_| IdentityStoreError::Busy)?;
     let result = publish_locked(path, parent, name, &raw, maximum, owner, &directory);
-    drop(lock);
-    result
+    finish_snapshot_write(&lock, result)
+}
+
+fn finish_snapshot_write(
+    lock: &File,
+    result: Result<(), IdentityStoreError>,
+) -> Result<(), IdentityStoreError> {
+    // Closing our handle alone leaves the lock held when another thread's
+    // fork temporarily inherited its open file description before exec.
+    let unlocked = lock
+        .unlock()
+        .map_err(|error| IdentityStoreError::Invalid(error.to_string()));
+    result.and(unlocked)
 }
 
 fn publish_locked(
@@ -280,42 +291,5 @@ fn publish_locked(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn owner() -> u32 {
-        std::fs::metadata("/proc/self").unwrap().uid()
-    }
-
-    #[test]
-    fn persist_then_read_round_trips_and_replays() {
-        let root =
-            std::env::temp_dir().join(format!("forge-identity-store-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let path = root.join("scope").join("verification-identity.json");
-        let value = json!({"version": "v", "n": 1});
-        persist_identity_snapshot(&path, &value, owner()).unwrap();
-        assert_eq!(read_identity_snapshot(&path, owner()).unwrap(), value);
-        // Equal replay is admitted; a changed identity is not.
-        persist_identity_snapshot(&path, &value, owner()).unwrap();
-        let changed = json!({"version": "v", "n": 2});
-        match persist_identity_snapshot(&path, &changed, owner()) {
-            Err(IdentityStoreError::Invalid(message)) => {
-                assert_eq!(
-                    message,
-                    "Existing verification generation cannot change identity"
-                )
-            }
-            other => panic!("expected identity-change rejection, got {other:?}"),
-        }
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn scope_rejects_relative_and_parent_paths() {
-        assert!(scope(Path::new("relative.json"), 1024).is_err());
-        assert!(scope(Path::new("/tmp/../etc.json"), 1024).is_err());
-        assert!(scope(Path::new("/tmp/x.json"), 0).is_err());
-    }
-}
+#[path = "identity_store_test.rs"]
+mod tests;

@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "forge-hello.fullname" . }}-service-contract
+  annotations:
+    {{- include "forge-hello.contractAnnotations" . | nindent 4 }}
+  labels:
+    {{- include "forge-hello.labels" . | nindent 4 }}
+    forge.mission-control/contract: service
+data:
+  contract.yaml: |
+    schema_version: {{ .Values.contract.schemaVersion | quote }}
+    owner: {{ .Values.contract.owner | quote }}
+    release:
+      helm_name: {{ .Release.Name | quote }}
+      helm_namespace: {{ .Release.Namespace | quote }}
+      release_id: {{ .Values.release.id | quote }}
+      chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
+      app_version: {{ .Chart.AppVersion | quote }}
+    runtime:
+      image: {{ include "forge-hello.image" . | quote }}
+      stateless: true
+    health:
+      enabled: true
+      liveness_path: {{ .Values.contract.livenessPath | quote }}
+      readiness_path: {{ .Values.contract.readinessPath | quote }}
+    resources:
+      {{- toYaml .Values.resources | nindent 6 }}

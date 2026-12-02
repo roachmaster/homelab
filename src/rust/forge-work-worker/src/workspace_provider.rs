@@ -516,14 +516,5 @@ impl WorkspacePort for WorkspaceProvider {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shapes() {
-        assert!(is_sha("0123456789abcdef0123456789abcdef01234567"));
-        assert!(!is_sha("0123456789ABCDEF0123456789abcdef01234567"));
-        assert!(is_digest(&"a".repeat(64)));
-        assert!(!is_digest(&"a".repeat(63)));
-    }
-}
+#[path = "workspace_provider_test.rs"]
+mod tests;

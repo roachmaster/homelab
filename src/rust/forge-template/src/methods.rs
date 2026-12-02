@@ -13,7 +13,7 @@ enum Method {
     },
 }
 
-/// Explicit method membership, local to the caller. Defaults contain the 38
+/// Explicit method membership, local to the caller. Defaults contain the 41
 /// documented builtins; empty registries contain none. Duplicates never replace.
 /// Custom callbacks are trusted synchronous Rust code: limits cannot preempt,
 /// undo effects, prevent callback allocations, or catch panics. Prefer pure
@@ -82,8 +82,8 @@ impl MethodRegistry {
             Some(Method::Builtin) => {
                 let expected = match name {
                     "replace" => 2,
-                    "default" | "contains" | "starts_with" | "ends_with" | "join" | "at"
-                    | "get" | "has" | "add" | "subtract" | "multiply" | "divide" => 1,
+                    "default" | "contains" | "starts_with" | "ends_with" | "join" | "doc_lines"
+                    | "at" | "get" | "has" | "add" | "subtract" | "multiply" | "divide" => 1,
                     _ => 0,
                 };
                 if count != expected {

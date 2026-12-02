@@ -2,9 +2,8 @@
 //! store ports (work_worker_store's delivery family over
 //! forge_coding_reconciler_api). A fresh session per call, so
 //! the ports can be shared with the workers' heartbeat
-//! threads. No live smoke test exists (muse_events has no
-//! USAGE on the reconciler API); the SQL transcribes the
-//! Python calls.
+//! threads. Disposable PostgreSQL tests exercise actual scalar decoding and
+//! lease fences; production credentials and services are not test fixtures.
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -61,10 +60,15 @@ fn coerce_uuid(job: &Value, key: &str) -> Result<Uuid, ProviderError> {
     Uuid::parse_str(text).map_err(|_| ProviderError::Other(format!("Invalid {key}: not a uuid")))
 }
 
-fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i64, Uuid), ProviderError> {
+fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i32, Uuid), ProviderError> {
+    let generation = job["generation"]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| ProviderError::Other("Invalid delivery lease generation".into()))?;
     Ok((
         coerce_uuid(job, key)?,
-        job["generation"].as_i64().unwrap_or_default(),
+        generation,
         coerce_uuid(job, "lease_token")?,
     ))
 }
@@ -93,7 +97,7 @@ fn resolve_open_native_retries(
         .map(|row| row.get::<_, bool>("present"))
         .unwrap_or(false);
     if present {
-        tx.call_json(
+        tx.call_scalar::<i32>(
             "SELECT forge_coding_reconciler_api.retry_event_resolve_open_scope($1, 'native_workflow', $2)",
             &[&project, &workflow_uuid],
         )?;
@@ -244,9 +248,14 @@ impl PgDeliveryWorkers {
         name: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
     ) -> Result<bool, ProviderError> {
-        Ok(self
-            .delivery_call(name, params)?
-            .is_some_and(|value| value == Value::Bool(true)))
+        let placeholders = (1..=params.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let select = format!("SELECT forge_coding_reconciler_api.{name}({placeholders})");
+        let mut api = self.api().map_err(provider_error)?;
+        api.call_bool_params(&select, params)
+            .map_err(provider_error)
     }
 }
 
@@ -258,8 +267,7 @@ impl DeliveryStorePort for PgDeliveryWorkers {
         if owner != self.config.owner {
             return Ok(false);
         }
-        let value = self.delivery_call("delivery_available", &[&owner])?;
-        Ok(value == Some(Value::Bool(true)))
+        self.delivery_bool("delivery_available", &[&owner])
     }
 
     fn delivery_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError> {
@@ -475,11 +483,10 @@ impl PgDeliveryWorkers {
                 if !present {
                     return Ok(false);
                 }
-                let value = tx.call_json(
+                tx.call_bool(
                     "SELECT forge_coding_reconciler_api.post_merge_available($1)",
                     &[&owner],
-                )?;
-                Ok(value == Some(Value::Bool(true)))
+                )
             })
             .map_err(provider_error)?;
         Ok(available)
@@ -518,3 +525,7 @@ impl StageEvidencePort for PgDeliveryWorkers {
         self.record_jenkins_stage_evidence(evidence, chunks)
     }
 }
+
+#[cfg(test)]
+#[path = "delivery_workers_adapter_scalar_test.rs"]
+mod scalar_tests;

@@ -1,0 +1,135 @@
+enums:
+  - name: WorkTaskKind
+    has_default: true
+    has_impl: true
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    has_value: true
+    has_parse: true
+    variants:
+      - name: Feature
+        default: true
+        wire: feature
+      - name: Defect
+        wire: defect
+  - name: WorkDefectSeverity
+    has_default: false
+    has_impl: true
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    has_value: true
+    has_display: true
+    variants:
+      - name: Low
+        wire: low
+      - name: Medium
+        wire: medium
+      - name: High
+        wire: high
+      - name: Critical
+        wire: critical
+  - name: WorkMode
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Plan
+        label: Plan
+      - name: Review
+        label: Review
+      - name: Implement
+        label: Implement
+  - name: WorkPlanDecision
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Resume
+      - name: Revise
+      - name: Cancel
+  - name: WorkReviewDecision
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Approve
+      - name: Repair
+      - name: Escalate
+      - name: RetryInfrastructure
+      - name: Cancel
+  - name: WorkFindingCategory
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Source
+      - name: Infrastructure
+      - name: Quota
+      - name: Authentication
+      - name: Permission
+      - name: Scope
+  - name: WorkFindingStatus
+    has_default: true
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Open
+        default: true
+      - name: Verified
+  - name: PipelineStageState
+    doc:
+      - "One Jenkins pipeline stage's projected state. The server projection"
+      - "derives these from the frozen gate plan, the run's Jenkins events, and"
+      - "the terminal hosted observation; `unknown` means the records cannot"
+      - "establish the stage's state, never a guess."
+    has_default: true
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Waiting
+      - name: Running
+      - name: Passed
+      - name: Failed
+      - name: Skipped
+      - name: NotRun
+      - name: Unknown
+        default: true
+  - name: PipelineAvailability
+    has_default: true
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: NoRun
+        default: true
+      - name: StageDataUnavailable
+      - name: Partial
+      - name: Available
+  - name: PipelinePhase
+    has_default: true
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Preparing
+      - name: Running
+      - name: Finalizing
+      - name: Complete
+      - name: Unknown
+        default: true

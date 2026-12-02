@@ -60,9 +60,9 @@ its database credential and project configuration. The preview process reads
 the signing key and artifact directory. Each listener binds to loopback.
 
 ```sh
-python3 -B deploy/mission-control/studio/studio.py api --config /etc/forge/studio.json
-python3 -B deploy/mission-control/studio/studio.py worker --config /etc/forge/studio.json
-python3 -B deploy/mission-control/studio/studio.py preview --config /etc/forge/studio.json
+forge-studio api --config /etc/forge/studio.json
+forge-studio worker --config /etc/forge/studio.json
+forge-studio preview --config /etc/forge/studio.json
 ```
 
 Studio accepts the versioned Forge envelope at the private
@@ -80,11 +80,10 @@ The first implementation limits retained builds per project to 256 by
 default, configurable with `max_builds_per_project`. Artifact retention
 and reclamation are operational follow-up.
 
-Run the disposable integration fixture with Git, PostgreSQL tools, and
-`psycopg2` installed. It uses its own Unix socket and temporary database.
+Run the Rust unit and disposable integration tests (`src/rust/forge-studio`):
 
 ```sh
-python3 -B -m unittest discover -s deploy/mission-control/studio -v
+cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-studio
 ```
 
 The suite can also exercise the Rust web host with the real Studio service.

@@ -1,0 +1,85 @@
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Ty {
+    Uuid,
+    Text,
+    Bool,
+    Int,
+    Int4,
+    Json,
+    Ts,
+}
+
+const INT4_COLUMNS: &[(&str, &[&str])] = &[
+{{#int4_columns}}
+    ({{{table.rust_str()}}}, &[{{#columns}}{{{.rust_str()}}}, {{/columns}}]),
+{{/int4_columns}}
+];
+
+const JSON_COLUMNS: &[(&str, &[&str])] = &[
+{{#json_columns}}
+    ({{{table.rust_str()}}}, &[{{#columns}}{{{.rust_str()}}}, {{/columns}}]),
+{{/json_columns}}
+];
+
+const TEXT_COLUMNS: &[&str] = &[
+{{#text_columns}}
+    {{{.rust_str()}}},
+{{/text_columns}}
+];
+
+const UUID_EXACT_COLUMNS: &[&str] = &[
+{{#uuid_exact_columns}}
+    {{{.rust_str()}}},
+{{/uuid_exact_columns}}
+];
+
+{{#table_lists}}
+const {{name.rust_ident()}}: &[&str] = &[
+{{#tables}}
+    {{{.rust_str()}}},
+{{/tables}}
+];
+
+{{/table_lists}}
+pub(super) fn is_int4_column(table: &str, column: &str) -> bool {
+    INT4_COLUMNS
+        .iter()
+        .any(|(t, cols)| *t == table && cols.contains(&column))
+}
+
+pub(super) fn col_type(table: &str, column: &str, value: &serde_json::Value) -> Ty {
+    if is_int4_column(table, column) {
+        return Ty::Int4;
+    }
+    if JSON_COLUMNS
+        .iter()
+        .any(|(t, cols)| *t == table && cols.contains(&column))
+    {
+        return Ty::Json;
+    }
+    if TEXT_COLUMNS.contains(&column) {
+        return Ty::Text;
+    }
+    if UUID_EXACT_COLUMNS.contains(&column) || column.ends_with("_id") {
+        return Ty::Uuid;
+    }
+    if column.ends_with("_at") {
+        return Ty::Ts;
+    }
+    match value {
+        serde_json::Value::Bool(_) => Ty::Bool,
+        serde_json::Value::Number(_) => Ty::Int,
+        serde_json::Value::Object(_) | serde_json::Value::Array(_) => Ty::Json,
+        _ => Ty::Text,
+    }
+}
+
+pub(super) fn placeholder(index: usize, ty: Ty) -> String {
+    let suffix = match ty {
+{{#casts}}
+        Ty::{{variant.rust_ident()}} => {{{cast.rust_str()}}},
+{{/casts}}
+        _ => "",
+    };
+    format!("${index}{suffix}")
+}

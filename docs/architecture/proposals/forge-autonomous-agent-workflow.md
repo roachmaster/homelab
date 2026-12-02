@@ -231,7 +231,8 @@ current `forge-coding-v7` profiles and add:
 {
   "project_workflows": {
     "homelab": {
-      "author_profile": "agy-primary",
+      "author_profile": "grok-primary",
+      "additional_author_profiles": ["agy-primary"],
       "reviewer_profile": "codex-primary",
       "max_plan_revisions": 3,
       "auto_merge": true,
@@ -240,6 +241,14 @@ current `forge-coding-v7` profiles and add:
   }
 }
 ```
+
+With this configuration an operator can choose Grok or AGY for each new
+assignment. Grok is the default. The selected author plans and implements on
+its own feature branch, and Codex independently reviews the work. The portal
+requests `workflow_options_version: 1` in `work_catalog` to get the additional
+authors and their policy identities. It submits the identity that belongs to
+the selected author. Older catalog requests still receive the default policy.
+Existing assignments continue with the roles recorded at admission.
 
 The coding-worker configuration also selects
 `"autonomous_projects": ["homelab"]`; the publication configuration selects

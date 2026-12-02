@@ -1,0 +1,590 @@
+//! Tier 2 component tests (run in `make ci`): exact argv sequences, zero shells,
+//! failure/rollback/cleanup guarantees across all k3s and Helm Tasks using Memory & Spy IoClients.
+
+use forge_clients::fs::{FsOps, FsService, MemoryFsClient};
+use forge_clients::process::boot::memory::MemoryProcessClient;
+use forge_clients::process::{
+    spy_process, ProcessOps, ProcessService, ProcessSpyRecorder, StdinPolicy,
+};
+use forge_core::task::Task;
+use forge_k8s::config::K8sConfig;
+use forge_k8s::error::K8sError;
+use forge_k8s::helm::tasks::{
+    HelmStatusInput, HelmStatusTask, HelmTemplateInput, HelmTemplateTask, HelmUninstallInput,
+    HelmUninstallTask, HelmUpgradeInstallInput, HelmUpgradeInstallTask,
+};
+use forge_k8s::k3s::tasks::{
+    HelmInstallCliInput, HelmInstallCliTask, K3sInstallInput, K3sInstallTask, K3sKubeconfigInput,
+    K3sKubeconfigTask, K3sNamespacesInput, K3sNamespacesTask, K3sResourcesTask, K3sStatusTask,
+    BASELINE_NAMESPACES,
+};
+use forge_k8s::port::{
+    CliHelmClient, CliK3sClient, HttpProbeRequest, MemoryHttpProbeClient, NoopSleeper,
+    TcpHttpProbeClient,
+};
+use forge_k8s::verify::health::{HelmServiceHealthInput, HelmServiceHealthTask};
+use forge_k8s::verify::smoke::{LiveK3sSmokeInput, LiveK3sSmokeTask};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+
+const SAMPLE_VALID_MANIFEST: &str = r#"
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forge-hello-forge-hello
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forge-hello-forge-hello-service-contract
+  annotations:
+    forge.mission-control/contract-version: "forge-hello-service/v1"
+  labels:
+    forge.mission-control/contract: service
+data:
+  contract.yaml: |
+    schema_version: "forge-hello-service/v1"
+    health:
+      enabled: true
+      liveness_path: "/healthz"
+      readiness_path: "/readyz"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge-hello-forge-hello
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: forge-hello-service
+          image: "ghcr.io/homelab-forge/forge-hello-service@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+          readinessProbe:
+            httpGet:
+              path: /readyz
+          resources:
+            requests:
+              cpu: 25m
+            limits:
+              cpu: 200m
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forge-hello-forge-hello
+spec:
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forge-hello-forge-hello
+spec:
+  podSelector: {}
+"#;
+
+fn make_spy_clients(
+    config: &K8sConfig,
+) -> (
+    MemoryProcessClient,
+    ProcessSpyRecorder,
+    CliK3sClient,
+    CliHelmClient,
+) {
+    let mem = MemoryProcessClient::new();
+    let rec = ProcessSpyRecorder::new();
+    let spy = spy_process(mem.clone(), rec.clone());
+    let proc_ops: Arc<dyn ProcessOps> = Arc::new(ProcessService::from_io(spy));
+    let k3s = CliK3sClient::new(config.k3s.clone(), Arc::clone(&proc_ops));
+    let helm = CliHelmClient::new(config.helm.clone(), proc_ops);
+    (mem, rec, k3s, helm)
+}
+
+fn assert_no_shell(rec: &ProcessSpyRecorder) {
+    for entry in rec.entries() {
+        assert_ne!(
+            entry.request.argv[0], "sh",
+            "no shell allowed: {:?}",
+            entry.request.argv
+        );
+        assert_ne!(
+            entry.request.argv[0], "bash",
+            "no shell allowed: {:?}",
+            entry.request.argv
+        );
+    }
+}
+
+#[test]
+fn k3s_install_fresh_and_idempotent_and_timeout_paths() {
+    let mut cfg = K8sConfig::default();
+    cfg.k3s.max_readiness_attempts = 2;
+
+    // 1. Missing /mnt/data fails closed without running curl.
+    let (mem, rec, k3s, _) = make_spy_clients(&cfg);
+    let fs_empty = MemoryFsClient::new();
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_empty));
+    mem.push_exit(0, b"mission-control\n", b""); // hostname
+    let err = K3sInstallTask::with_sleeper(cfg.k3s.clone(), k3s, fs_ops, Arc::new(NoopSleeper))
+        .run(K3sInstallInput::default())
+        .unwrap_err();
+    assert!(matches!(err, K8sError::NotReady(_)));
+    assert_eq!(rec.entries().len(), 1);
+
+    // 2. Already installed -> short-circuits cleanly via k3s --version.
+    let (mem, rec, k3s, _) = make_spy_clients(&cfg);
+    let fs_installed = MemoryFsClient::new();
+    fs_installed.seed_dir("/mnt/data");
+    fs_installed.seed_executable("k3s", "/usr/local/bin/k3s");
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_installed));
+    mem.push_exit(0, b"mission-control\n", b"");
+    mem.push_exit(0, b"k3s version v1.35.1\n", b"");
+    let report = K3sInstallTask::with_sleeper(cfg.k3s.clone(), k3s, fs_ops, Arc::new(NoopSleeper))
+        .run(K3sInstallInput::default())
+        .unwrap();
+    assert!(report.already_installed);
+    assert_eq!(report.ready_attempts, 0);
+    assert_no_shell(&rec);
+
+    // 3. Fresh install polls until Ready without shell pipelines.
+    let (mem, rec, k3s, _) = make_spy_clients(&cfg);
+    let fs_fresh = MemoryFsClient::new();
+    fs_fresh.seed_dir("/mnt/data");
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_fresh.clone()));
+    mem.push_exit(0, b"mission-control\n", b""); // hostname
+    mem.push_exit(0, b"#!/installer\n", b""); // curl -fsSL
+    mem.push_exit(0, b"", b""); // chmod 0755
+    mem.push_exit(0, b"", b""); // sudo -n installer server ...
+    mem.push_exit(0, b"", b""); // sudo -n systemctl enable k3s
+    mem.push_exit(0, b"active", b""); // systemctl status k3s
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"False"}]}}]}"#, b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
+    mem.push_exit(0, b"k3s version v1.35.1\n", b"");
+    let report = K3sInstallTask::with_sleeper(
+        cfg.k3s.clone(),
+        k3s,
+        Arc::clone(&fs_ops),
+        Arc::new(NoopSleeper),
+    )
+    .run(K3sInstallInput::default())
+    .unwrap();
+    assert!(!report.already_installed);
+    assert_eq!(report.ready_attempts, 2);
+    assert!(fs_ops
+        .read_bytes(PathBuf::from("/tmp/forge-k3s-installer"))
+        .is_ok());
+    assert_no_shell(&rec);
+
+    // 4. Readiness timeout collects journalctl tail before failing.
+    let (mem, rec, k3s, _) = make_spy_clients(&cfg);
+    let fs_timeout = MemoryFsClient::new();
+    fs_timeout.seed_dir("/mnt/data");
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_timeout));
+    mem.push_exit(0, b"mission-control\n", b"");
+    mem.push_exit(0, b"installer", b"");
+    mem.push_exit(0, b"", b"");
+    mem.push_exit(0, b"", b"");
+    mem.push_exit(0, b"", b"");
+    mem.push_exit(0, b"activating", b"");
+    mem.push_exit(0, r#"{"items":[]}"#, b"");
+    mem.push_exit(0, r#"{"items":[]}"#, b"");
+    mem.push_exit(0, b"journal-line-1\n", b"");
+    let err = K3sInstallTask::with_sleeper(cfg.k3s.clone(), k3s, fs_ops, Arc::new(NoopSleeper))
+        .run(K3sInstallInput::default())
+        .unwrap_err();
+    assert!(matches!(err, K8sError::NotReady(msg) if msg.contains("journal-line-1")));
+    assert_no_shell(&rec);
+}
+
+#[test]
+fn helm_install_cli_kubeconfig_namespaces_status_and_resources_work_without_shell() {
+    let cfg = K8sConfig::default();
+
+    // install-helm behavioral port
+    let (mem, rec, k3s, helm) = make_spy_clients(&cfg);
+    mem.push_exit(0, b"mission-control\n", b""); // hostname
+    mem.push_exit(0, b"", b""); // apt update
+    mem.push_exit(0, b"", b""); // apt install prereqs
+    mem.push_exit(0, b"ARMORED-GPG", b""); // curl gpgkey
+    mem.push_exit(0, b"DEARMORED-BYTES", b""); // gpg --dearmor (stdin=ARMORED-GPG)
+    mem.push_exit(0, b"", b""); // sudo -n tee keyring
+    mem.push_exit(0, b"", b""); // sudo -n tee apt list
+    mem.push_exit(0, b"", b""); // apt update
+    mem.push_exit(0, b"", b""); // apt install helm
+    mem.push_exit(0, b"v3.20.0\n", b""); // helm version
+    let install_report = HelmInstallCliTask::new(k3s.clone(), helm)
+        .run(HelmInstallCliInput::default())
+        .unwrap();
+    assert_eq!(install_report.helm_version, "v3.20.0");
+    assert_no_shell(&rec);
+    assert_eq!(
+        rec.entries()[4].request.stdin,
+        StdinPolicy::Bytes(b"ARMORED-GPG".to_vec())
+    );
+    assert_eq!(
+        rec.entries()[5].request.stdin,
+        StdinPolicy::Bytes(b"DEARMORED-BYTES".to_vec())
+    );
+
+    // kubeconfig behavioral port
+    let (mem, rec, k3s, _) = make_spy_clients(&cfg);
+    let fs_mem = MemoryFsClient::new();
+    fs_mem.seed_file(
+        "/etc/rancher/k3s/k3s.yaml",
+        b"clusters:\n- cluster:\n    server: https://127.0.0.1:6443\n",
+    );
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_mem));
+    mem.push_exit(0, b"mission-control\n", b"");
+    let kc = K3sKubeconfigTask::new(k3s, fs_ops)
+        .run(K3sKubeconfigInput {
+            source_path: PathBuf::from("/etc/rancher/k3s/k3s.yaml"),
+            api_host: "192.168.4.142".into(),
+        })
+        .unwrap();
+    assert!(kc.kubeconfig_yaml.contains("https://192.168.4.142:6443"));
+    assert_no_shell(&rec);
+
+    // namespaces behavioral port
+    let (mem, rec, k3s, _) = make_spy_clients(&cfg);
+    mem.push_exit(0, b"mission-control\n", b"");
+    for ns in BASELINE_NAMESPACES {
+        mem.push_exit(
+            0,
+            format!("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: {ns}\n"),
+            b"",
+        );
+        mem.push_exit(0, b"namespace created\n", b"");
+    }
+    mem.push_exit(
+        0,
+        r#"{"items":[{"metadata":{"name":"mission-control"}},{"metadata":{"name":"queue"}}]}"#,
+        b"",
+    );
+    let ns_report = K3sNamespacesTask::new(k3s.clone())
+        .run(K3sNamespacesInput::default())
+        .unwrap();
+    assert_eq!(ns_report.applied.len(), BASELINE_NAMESPACES.len());
+    assert_no_shell(&rec);
+
+    // status + resources
+    let (mem, _, k3s, _) = make_spy_clients(&cfg);
+    mem.push_exit(0, b"mission-control\n", b"");
+    mem.push_exit(0, b"active (running)", b"");
+    mem.push_exit(0, b"mission-control Ready", b"");
+    mem.push_exit(0, b"k3s version v1.35.1", b"");
+    let status = K3sStatusTask::new(k3s).run(()).unwrap();
+    assert!(status.kubectl_available && status.k3s_available);
+
+    let (mem, _, k3s, _) = make_spy_clients(&cfg);
+    mem.push_exit(0, b"mission-control\n", b"");
+    mem.push_exit(0, b"nodes", b"");
+    mem.push_exit(0, b"namespaces", b"");
+    mem.push_exit(0, b"local-path", b"");
+    mem.push_exit(0, b"pods", b"");
+    mem.push_exit(0, b"svc", b"");
+    let res = K3sResourcesTask::new(k3s).run(()).unwrap();
+    assert_eq!(res.storage_classes, "local-path");
+}
+
+#[test]
+fn helm_upgrade_install_enforces_dry_run_preflight_and_aborts_before_mutation() {
+    let cfg = K8sConfig::default();
+
+    // Preflight fails -> real apply MUST NEVER be invoked.
+    let (mem, rec, _, helm) = make_spy_clients(&cfg);
+    mem.push_exit(1, b"", b"rendered invalid chart");
+    let err = HelmUpgradeInstallTask::new(cfg.helm.clone(), helm)
+        .run(HelmUpgradeInstallInput {
+            release: "forge-hello".into(),
+            chart_dir: PathBuf::from("forge-hello"),
+            namespace: "mission-control".into(),
+            values_files: vec![],
+            set_values: BTreeMap::new(),
+            set_string_values: BTreeMap::new(),
+            dry_run: false,
+            atomic: true,
+            wait: true,
+            timeout_secs: 60,
+            create_namespace: false,
+        })
+        .unwrap_err();
+    assert!(matches!(err, K8sError::CommandFailed { .. }));
+    assert_eq!(rec.entries().len(), 1);
+    assert!(rec.entries()[0]
+        .request
+        .argv
+        .contains(&"--dry-run".to_string()));
+
+    // Preflight passes -> real apply follows, plus template, status, uninstall work.
+    let (mem, rec, _, helm) = make_spy_clients(&cfg);
+    mem.push_exit(0, b"dry-run ok", b"");
+    mem.push_exit(0, b"deployed rev 1", b"");
+    let up = HelmUpgradeInstallTask::new(cfg.helm.clone(), helm.clone())
+        .run(HelmUpgradeInstallInput {
+            release: "forge-hello".into(),
+            chart_dir: PathBuf::from("forge-hello"),
+            namespace: "mission-control".into(),
+            values_files: vec![],
+            set_values: BTreeMap::new(),
+            set_string_values: BTreeMap::new(),
+            dry_run: false,
+            atomic: true,
+            wait: true,
+            timeout_secs: 60,
+            create_namespace: false,
+        })
+        .unwrap();
+    assert!(up.preflight_executed && !up.dry_run_only);
+    assert_eq!(rec.entries().len(), 2);
+    assert!(rec.entries()[0]
+        .request
+        .argv
+        .contains(&"--dry-run".to_string()));
+    assert!(!rec.entries()[1]
+        .request
+        .argv
+        .contains(&"--dry-run".to_string()));
+
+    mem.push_exit(0, SAMPLE_VALID_MANIFEST, b"");
+    let tmpl = HelmTemplateTask::new(cfg.helm.clone(), helm.clone())
+        .run(HelmTemplateInput {
+            release: "forge-hello".into(),
+            chart_dir: PathBuf::from("forge-hello"),
+            namespace: "mission-control".into(),
+            values_files: vec![],
+            set_values: BTreeMap::new(),
+            set_string_values: BTreeMap::new(),
+        })
+        .unwrap();
+    assert_eq!(tmpl.document_count, 5);
+
+    mem.push_exit(0, r#"{"name":"forge-hello","namespace":"mission-control","version":1,"info":{"status":"deployed"}}"#, b"");
+    let st = HelmStatusTask::new(helm.clone())
+        .run(HelmStatusInput {
+            release: "forge-hello".into(),
+            namespace: "mission-control".into(),
+        })
+        .unwrap();
+    assert_eq!(st.status, "deployed");
+
+    mem.push_exit(0, b"release uninstalled", b"");
+    let un = HelmUninstallTask::new(helm)
+        .run(HelmUninstallInput {
+            release: "forge-hello".into(),
+            namespace: "mission-control".into(),
+            ignore_not_found: true,
+            wait: true,
+            timeout_secs: 60,
+        })
+        .unwrap();
+    assert_eq!(un.release, "forge-hello");
+}
+
+fn push_healthy_service_checks(mem: &MemoryProcessClient) {
+    mem.push_exit(0, r#"{"name":"hello-smoke","namespace":"forge-hello-smoke-1","version":1,"info":{"status":"deployed"}}"#, b"");
+    mem.push_exit(0, b"default\n", b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"hello-smoke-forge-hello","generation":1},"spec":{"replicas":1},"status":{"observedGeneration":1,"availableReplicas":1,"updatedReplicas":1}}]}"#, b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"hello-smoke-forge-hello-abc"},"status":{"phase":"Running","containerStatuses":[{"ready":true,"restartCount":0}]}}]}"#, b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"hello-smoke-forge-hello"},"spec":{"type":"ClusterIP","clusterIP":"10.43.0.10","ports":[{"port":80}]}}]}"#, b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"hello-smoke-forge-hello"},"subsets":[{"addresses":[{"ip":"10.42.0.9"}]}]}]}"#, b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"hello-smoke-forge-hello-service-contract","labels":{"forge.mission-control/contract":"service"},"annotations":{"forge.mission-control/contract-version":"forge-hello-service/v1"}},"data":{"contract.yaml":"schema_version: forge-hello-service/v1"}}]}"#, b"");
+}
+
+#[test]
+fn service_health_and_gated_live_smoke_prove_receipts_and_fail_closed_cleanup() {
+    let cfg = K8sConfig::default();
+
+    // 1. LiveK3sSmokeTask fails closed before touching any port when opt_in_live_cluster = false.
+    let (_, rec, k3s, helm) = make_spy_clients(&cfg);
+    let http = MemoryHttpProbeClient::new();
+    let fs_mem = MemoryFsClient::new();
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_mem));
+    let smoke_input = LiveK3sSmokeInput {
+        opt_in_live_cluster: false,
+        release: "hello-smoke".into(),
+        namespace: "forge-hello-smoke-1".into(),
+        chart_dir: PathBuf::from("forge-hello"),
+        values_files: vec![],
+        set_values: BTreeMap::new(),
+        set_string_values: BTreeMap::new(),
+        probe_host: "127.0.0.1".into(),
+        probe_port: 8080,
+        probe_timeout_ms: 1000,
+        wait_timeout_secs: 60,
+        require_pinned_digest: true,
+        require_network_policy: true,
+        keep_namespace: false,
+        receipt_output_path: Some(PathBuf::from("/tmp/smoke-receipt.json")),
+    };
+    let err = LiveK3sSmokeTask::new(cfg.helm.clone(), k3s, helm, http, fs_ops)
+        .run(smoke_input.clone())
+        .unwrap_err();
+    assert!(matches!(err, K8sError::Admission(_)));
+    assert!(rec.entries().is_empty());
+
+    // 2. Opt-in happy path runs contract -> nodes -> ns -> dry-run/install -> wait -> probes -> health -> receipt -> cleanup.
+    let (mem, rec, k3s, helm) = make_spy_clients(&cfg);
+    let http = MemoryHttpProbeClient::new();
+    let fs_mem = MemoryFsClient::new();
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(fs_mem.clone()));
+    mem.push_exit(0, b"lint ok", b""); // helm lint
+    mem.push_exit(0, SAMPLE_VALID_MANIFEST, b""); // helm template
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b""); // get nodes
+    mem.push_exit(0, b"namespace/forge-hello-smoke-1 created", b""); // create ns
+    mem.push_exit(0, b"dry-run ok", b""); // upgrade --dry-run
+    mem.push_exit(0, b"deployed", b""); // upgrade
+    mem.push_exit(0, b"condition met", b""); // kubectl wait
+    push_healthy_service_checks(&mem);
+    mem.push_exit(0, b"uninstalled", b""); // helm uninstall
+    mem.push_exit(0, b"deleted", b""); // delete ns
+
+    http.push_ok(200, r#"{"status":"alive"}"#);
+    http.push_ok(200, r#"{"status":"ready"}"#);
+    http.push_ok(
+        200,
+        r#"{"service":"forge-hello-service","version":"0.1.0","release_id":"rel-1","status":"ok"}"#,
+    );
+
+    let mut opt_in = smoke_input.clone();
+    opt_in.opt_in_live_cluster = true;
+    let report = LiveK3sSmokeTask::new(
+        cfg.helm.clone(),
+        k3s,
+        helm,
+        http.clone(),
+        Arc::clone(&fs_ops),
+    )
+    .run(opt_in.clone())
+    .unwrap();
+    assert!(report.cleanup_confirmed);
+    assert_eq!(report.hello_status, "ok");
+    assert_eq!(report.health_report.health.status, "healthy");
+    assert_eq!(http.recorded_requests().len(), 3);
+    assert!(fs_ops
+        .read_bytes(PathBuf::from("/tmp/smoke-receipt.json"))
+        .is_ok());
+    assert_no_shell(&rec);
+
+    // 3. Probe failure STILL triggers guaranteed uninstall + delete namespace before returning error.
+    let (mem, rec, k3s, helm) = make_spy_clients(&cfg);
+    let http = MemoryHttpProbeClient::new();
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(MemoryFsClient::new()));
+    mem.push_exit(0, b"lint ok", b"");
+    mem.push_exit(0, SAMPLE_VALID_MANIFEST, b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
+    mem.push_exit(0, b"created", b"");
+    mem.push_exit(0, b"dry-run ok", b"");
+    mem.push_exit(0, b"deployed", b"");
+    mem.push_exit(0, b"condition met", b"");
+    http.push_ok(503, r#"{"status":"not_ready"}"#); // /healthz fails!
+    mem.push_exit(0, b"uninstalled", b""); // cleanup still runs!
+    mem.push_exit(0, b"deleted", b"");
+    let err = LiveK3sSmokeTask::new(cfg.helm.clone(), k3s, helm, http, fs_ops)
+        .run(opt_in.clone())
+        .unwrap_err();
+    assert!(matches!(err, K8sError::HttpProbe(_)));
+    let entries = rec.entries();
+    assert_eq!(
+        entries.last().unwrap().request.argv[1..4],
+        [
+            "--kubeconfig",
+            "/etc/rancher/k3s/k3s.yaml",
+            "--request-timeout=10s"
+        ]
+    );
+    assert!(entries
+        .last()
+        .unwrap()
+        .request
+        .argv
+        .contains(&"delete".to_string()));
+
+    // 4. Cleanup failure fails closed with CleanupFailed even when probes passed.
+    let (mem, _, k3s, helm) = make_spy_clients(&cfg);
+    let http = MemoryHttpProbeClient::new();
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(MemoryFsClient::new()));
+    mem.push_exit(0, b"lint ok", b"");
+    mem.push_exit(0, SAMPLE_VALID_MANIFEST, b"");
+    mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
+    mem.push_exit(0, b"created", b"");
+    mem.push_exit(0, b"dry-run ok", b"");
+    mem.push_exit(0, b"deployed", b"");
+    mem.push_exit(0, b"condition met", b"");
+    push_healthy_service_checks(&mem);
+    mem.push_exit(0, b"uninstalled", b"");
+    mem.push_exit(1, b"", b"namespace stuck terminating"); // delete fails!
+    http.push_ok(200, r#"{"status":"alive"}"#);
+    http.push_ok(200, r#"{"status":"ready"}"#);
+    http.push_ok(200, r#"{"service":"forge-hello-service","status":"ok"}"#);
+    let err = LiveK3sSmokeTask::new(cfg.helm.clone(), k3s, helm, http, fs_ops)
+        .run(opt_in)
+        .unwrap_err();
+    assert!(matches!(err, K8sError::CleanupFailed(_)));
+
+    // 5. Standalone read-only degraded health verdict check.
+    let (mem, _, k3s, helm) = make_spy_clients(&cfg);
+    mem.push_exit(0, r#"{"name":"hello-smoke","namespace":"mission-control","version":1,"info":{"status":"deployed"}}"#, b"");
+    mem.push_exit(0, b"default\n", b"");
+    mem.push_exit(0, r#"{"items":[]}"#, b"");
+    mem.push_exit(0, r#"{"items":[]}"#, b"");
+    mem.push_exit(0, r#"{"items":[]}"#, b"");
+    mem.push_exit(0, r#"{"items":[]}"#, b"");
+    mem.push_exit(0, r#"{"items":[]}"#, b"");
+    let degraded = HelmServiceHealthTask::new(helm, k3s)
+        .run(HelmServiceHealthInput {
+            release: "hello-smoke".into(),
+            namespace: "mission-control".into(),
+            label_selector: None,
+        })
+        .unwrap();
+    assert_eq!(degraded.health.status, "degraded");
+    assert!(degraded
+        .health
+        .failed_checks
+        .contains(&"contract/missing-configmap".to_string()));
+}
+
+#[test]
+fn tcp_http_probe_client_reads_real_loopback_http_response() {
+    use forge_core::io_client::IoClient;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 512];
+        let _ = stream.read(&mut buf).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"status\":\"ok\"}")
+            .unwrap();
+    });
+
+    let resp = TcpHttpProbeClient::new()
+        .execute(HttpProbeRequest {
+            host: "127.0.0.1".into(),
+            port: addr.port(),
+            path: "/hello".into(),
+            timeout_ms: 2_000,
+        })
+        .unwrap();
+    assert_eq!(resp.status_code, 200);
+    assert_eq!(resp.body, "{\"status\":\"ok\"}");
+    handle.join().unwrap();
+}

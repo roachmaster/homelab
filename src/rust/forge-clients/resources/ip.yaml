@@ -1,0 +1,166 @@
+family: ip
+type_prefix: Ip
+doc: "`ip` (iproute2) network interface and route management"
+programs:
+  - field: program
+    const_name: DEFAULT_IP_PROGRAM
+    default: ip
+enums:
+  - name: IpLinkState
+    doc: "Target link administrative state for `ip link set`."
+    variants:
+      - name: Up
+      - name: Down
+    str_method:
+      fn_name: as_flag
+      arms:
+        - variant: Up
+          value: up
+        - variant: Down
+          value: down
+structs:
+  - name: IpInterfaceFilter
+    doc: "Typed options for `ip addr show`, `ip link show`, and `ip route show`."
+    derive_default: true
+    fields:
+      - name: interface
+        rust_type: "Option<String>"
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: IpAddrModifyOptions
+    doc: "Typed options for `ip addr add` and `ip addr del`."
+    fields:
+      - name: interface
+        rust_type: String
+      - name: address
+        rust_type: String
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: IpLinkSetOptions
+    doc: "Typed options for `ip link set dev <interface> <up|down>`."
+    fields:
+      - name: interface
+        rust_type: String
+      - name: state
+        rust_type: IpLinkState
+      - name: extra_args
+        rust_type: "Vec<String>"
+builders:
+  - name: show
+    program_field: program
+    pre_params:
+      - name: object
+        rust_type: "&str"
+    options_type: IpInterfaceFilter
+    options_by_ref: true
+    validations:
+      - optional_flag_safe_token: true
+        field: interface
+        error_field: "ip.interface"
+      - extra_args: true
+        field: extra_args
+        error_field: "ip.extra_args"
+    argv_steps:
+      - param_to_string: object
+      - literal: "show"
+      - optional_string: interface
+        flag: "dev"
+      - extend_args: extra_args
+  - name: addr_modify
+    program_field: program
+    pre_params:
+      - name: verb
+        rust_type: "&str"
+    options_type: IpAddrModifyOptions
+    options_by_ref: true
+    validations:
+      - flag_safe_token: true
+        field: interface
+        error_field: "ip.addr.interface"
+      - flag_safe_token: true
+        field: address
+        error_field: "ip.addr.address"
+      - extra_args: true
+        field: extra_args
+        error_field: "ip.addr.extra_args"
+    argv_steps:
+      - literal: "addr"
+      - param_to_string: verb
+      - required_string: address
+      - literal: "dev"
+      - required_string: interface
+      - extend_args: extra_args
+ops:
+  - name: addr_show
+    doc: "`ip addr show`"
+    program_field: program
+    options_type: IpInterfaceFilter
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: show
+      call_args: "\"addr\", options"
+  - name: addr_add
+    doc: "`ip addr add`"
+    program_field: program
+    options_type: IpAddrModifyOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: addr_modify
+      call_args: "\"add\", options"
+  - name: addr_del
+    doc: "`ip addr del`"
+    program_field: program
+    options_type: IpAddrModifyOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: addr_modify
+      call_args: "\"del\", options"
+  - name: link_show
+    doc: "`ip link show`"
+    program_field: program
+    options_type: IpInterfaceFilter
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: show
+      call_args: "\"link\", options"
+  - name: link_set
+    doc: "`ip link set dev <interface> <up|down>`"
+    program_field: program
+    options_type: IpLinkSetOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    validations:
+      - flag_safe_token: true
+        field: interface
+        error_field: "ip.link.interface"
+      - extra_args: true
+        field: extra_args
+        error_field: "ip.link.extra_args"
+    argv_steps:
+      - literal: "link"
+      - literal: "set"
+      - literal: "dev"
+      - required_string: interface
+      - required_enum_str: true
+        field: state
+        method: as_flag
+      - extend_args: extra_args
+  - name: route_show
+    doc: "`ip route show`"
+    program_field: program
+    options_type: IpInterfaceFilter
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: show
+      call_args: "\"route\", options"

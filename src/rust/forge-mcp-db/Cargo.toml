@@ -5,7 +5,11 @@ edition = "2021"
 publish = false
 description = "Homelab MCP server: read-only PostgreSQL tools over MCP Streamable HTTP, with static bearer tokens, a built-in OAuth 2.1 authorization server and connection presence (Rust port of deploy/mission-control/mcp-postgres)."
 
+[features]
+test-doubles = []
+
 [dependencies]
+forge-core.workspace = true
 serde_json = "1"
 sha2 = "0.10"
 base64 = "0.22"

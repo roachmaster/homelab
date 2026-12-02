@@ -1,0 +1,40 @@
+[package]
+name = "forge-scene"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+description = "Build-time scene codegen (schema + template + data) and a typed BDD layer"
+
+[[bin]]
+name = "forge-scene"
+path = "src/bin/forge-scene.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-template.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "=0.10.0"
+
+[dev-dependencies]
+forge-ci-service = { path = "../forge-ci-service", features = ["test-doubles"] }
+forge-k8s = { path = "../forge-k8s", features = ["test-doubles"] }
+forge-mcp-db = { path = "../forge-mcp-db", features = ["test-doubles"] }
+forge-core.workspace = true
+forge-foundation.workspace = true
+forge-jobs = { path = "../forge-jobs", features = ["test-doubles"] }
+forge-jenkins = { path = "../forge-jenkins", features = ["test-doubles"] }
+forge-local = { path = "../forge-local" }
+forge-work-worker = { path = "../forge-work-worker", features = ["test-doubles"] }
+forge-work = { path = "../forge-work", features = ["test-doubles"] }
+forge-work-publication = { path = "../forge-work-publication", features = ["test-doubles"] }
+forge-usage = { path = "../forge-usage", features = ["test-doubles"] }
+forge-mcp = { path = "../forge-mcp", features = ["test-doubles"] }
+forge-mcp-host = { path = "../forge-mcp-host", features = ["test-doubles"] }
+forge-repo-tools = { path = "../forge-repo-tools", features = ["test-doubles"] }
+forge-clients = { path = "../forge-clients", features = ["process", "process-streaming", "git", "disk", "fs", "node", "test-doubles"] }
+tokio = { version = "1", features = ["rt"] }
+uuid = { version = "1", features = ["v4", "v5"] }

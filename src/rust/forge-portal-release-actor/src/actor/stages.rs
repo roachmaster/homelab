@@ -1,0 +1,857 @@
+//! portal_release_actor.py). State, plans and jobs are JSON values,
+//! exactly as the durable state.json holds them.
+
+use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Instant, SystemTime};
+
+use serde_json::{json, Map, Value};
+
+use crate::config::{
+    artifact_commands_for_profile, canonical, decode, is_gate_ref, is_sha40, is_sha64, main_checks,
+    read_root, safe_relative, sha, v3_main_checks, v3_main_phases, write_root, ActorConfig, CORE,
+    IDENTITY, POLICY, UNIT,
+};
+use crate::system::{portal_probe_factory, SystemPort};
+
+use super::ops::collect_directories;
+use super::*;
+
+impl PortalReleaseActor {
+    pub fn new(config: ActorConfig, system: Box<dyn SystemPort>) -> PortalReleaseActor {
+        let base = Instant::now();
+        PortalReleaseActor {
+            config,
+            system,
+            read: Arc::new(read_root),
+            write: Arc::new(write_root),
+            probe_factory: portal_probe_factory(),
+            public_directory: None,
+            clock: Arc::new(|| {
+                SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map(|duration| duration.as_secs_f64())
+                    .unwrap_or(0.0)
+            }),
+            monotonic: Arc::new(move || base.elapsed().as_secs_f64()),
+            sleep: Arc::new(|seconds| {
+                std::thread::sleep(std::time::Duration::from_secs_f64(seconds.max(0.0)))
+            }),
+            authority: None,
+        }
+    }
+
+    pub(super) fn authorize(
+        &self,
+        job: &Value,
+        start: bool,
+        plan_sha256: Option<&str>,
+    ) -> Result<(), String> {
+        let authority = self
+            .authority
+            .clone()
+            .ok_or_else(|| "Release lease or capability is no longer current".to_string())?;
+        // The authorizer is the system port by default (Python:
+        // authorizer or system.authorize).
+        if !self.system.authorize(job, &authority, start, plan_sha256)? {
+            return Err("Release lease or capability is no longer current".to_string());
+        }
+        Ok(())
+    }
+
+    pub(super) fn job(&self, job: &Value) -> Result<Map<String, Value>, String> {
+        let object = job
+            .as_object()
+            .ok_or_else(|| "Unexpected release identity fields".to_string())?;
+        if object.len() != IDENTITY.len() || !IDENTITY.iter().all(|name| object.contains_key(*name))
+        {
+            return Err("Unexpected release identity fields".to_string());
+        }
+        if get_str(job, "owner_id") != Some(self.config.owner.as_str())
+            || get_str(job, "project_alias") != Some(self.config.project_alias.as_str())
+        {
+            return Err("Release scope denied".to_string());
+        }
+        for name in ["release_id", "verification_id", "ci_action_id"] {
+            let value = get_str(job, name).ok_or("Invalid release UUID")?;
+            if !is_canonical_uuid(value) {
+                return Err("Invalid release UUID".to_string());
+            }
+        }
+        for (name, check) in [
+            ("commit_sha", is_sha40 as fn(&str) -> bool),
+            ("tree_sha", is_sha40),
+            ("ci_receipt_sha256", is_sha64),
+            ("gate_manifest_sha256", is_gate_ref),
+        ] {
+            let value = get_str(job, name).ok_or("Invalid release source digest")?;
+            if !check(value) {
+                return Err("Invalid release source digest".to_string());
+            }
+        }
+        Ok(object.clone())
+    }
+
+    pub(super) fn paths(&self, job: &Value) -> (PathBuf, PathBuf) {
+        let release_id = get_str(job, "release_id").unwrap_or("");
+        let commit = get_str(job, "commit_sha").unwrap_or("");
+        let state = self.config.state_root.join(release_id);
+        let release = self
+            .config
+            .releases_root
+            .join(format!("portal-auto-{commit}-{release_id}"));
+        (state, release)
+    }
+
+    pub(super) fn save(&self, directory: &Path, state: &Map<String, Value>) -> Result<(), String> {
+        let mut raw = canonical(&Value::Object(state.clone()));
+        raw.push(b'\n');
+        (self.write)(&directory.join("state.json"), &raw, 0o600, 0)
+    }
+
+    pub(super) fn diagnostic(
+        &self,
+        directory: &Path,
+        state: &mut Map<String, Value>,
+        stage: &str,
+    ) -> Result<(), String> {
+        const STAGES: [&str; 12] = [
+            "activation_intent",
+            "service_reload",
+            "service_restart",
+            "startup_identity_pending",
+            "startup_identity_timeout",
+            "startup_identity_read_failed",
+            "startup_command_mismatch",
+            "startup_config_mismatch",
+            "startup_process_mismatch",
+            "live_health",
+            "live_health_failed",
+            "activation_call_failed",
+        ];
+        if !STAGES.contains(&stage) {
+            return Err("Unknown private activation diagnostic stage".to_string());
+        }
+        state.insert(
+            "activation_diagnostic_stage".to_string(),
+            Value::String(stage.to_string()),
+        );
+        self.save(directory, state)
+    }
+
+    pub(super) fn current(&self) -> Result<Map<String, Value>, String> {
+        let mut current = self.system.current()?;
+        let binary = get_str(&Value::Object(current.clone()), "binary")
+            .unwrap_or("")
+            .to_string();
+        let config_path = get_str(&Value::Object(current.clone()), "config")
+            .unwrap_or("")
+            .to_string();
+        let binary_path = PathBuf::from(&binary);
+        let config = PathBuf::from(&config_path);
+        let inside_releases = binary_path.strip_prefix(&self.config.releases_root).is_ok();
+        if !inside_releases || config.parent() != Some(self.config.web_config_root.as_path()) {
+            return Err("Portal command escaped configured release boundary".to_string());
+        }
+        let raw = (self.read)(&config, 0)?;
+        let value = decode(&raw)?;
+        if get_str(&value, "bind") != Some("127.0.0.1:8788")
+            || get_str(&value, "public_origin") != Some("https://portal.thedevex.com")
+            || get_str(&value, "session_auth") != Some("trusted_proxy")
+        {
+            return Err("Portal admission configuration changed".to_string());
+        }
+        let override_raw = (self.read)(&self.config.override_path, 0)?;
+        current.insert("config_sha256".to_string(), Value::String(sha(&raw)));
+        current.insert(
+            "override".to_string(),
+            Value::String(String::from_utf8_lossy(&override_raw).into_owned()),
+        );
+        current.insert(
+            "override_sha256".to_string(),
+            Value::String(sha(&override_raw)),
+        );
+        current.insert("value".to_string(), value);
+        Ok(current)
+    }
+
+    pub(super) fn proof(
+        &self,
+        job: &Value,
+    ) -> Result<(PathBuf, String, Map<String, Value>), String> {
+        let ci_action = get_str(job, "ci_action_id").unwrap_or("");
+        let raw = (self.read)(
+            &self
+                .config
+                .ci_results_root
+                .join(format!("{ci_action}.json")),
+            0,
+        )?;
+        let result = decode(&raw)?;
+        if sha(&raw) != get_str(job, "ci_receipt_sha256").unwrap_or("") {
+            return Err("CI result digest mismatch".to_string());
+        }
+        let profile = get_str(&result, "verification_profile").unwrap_or("");
+        if !matches!(
+            profile,
+            "forge-sdlc-jenkins-v2" | "forge-sdlc-jenkins-v3" | "forge-sdlc-jenkins-v4"
+        ) {
+            return Err("Unsupported full main proof".to_string());
+        }
+        let version: i64 = if profile == "forge-sdlc-jenkins-v4" {
+            4
+        } else if profile == "forge-sdlc-jenkins-v3" {
+            3
+        } else {
+            2
+        };
+        let commands = if version == 4 {
+            forge_jenkins::native_policy::native_phases_for_scope("main")?
+                .into_iter()
+                .map(|p| p.argv)
+                .collect()
+        } else if version == 3 {
+            v3_main_checks()
+        } else {
+            main_checks()
+        };
+        if version >= 3 {
+            let phases = if version == 4 {
+                forge_jenkins::native_policy::native_phases_for_scope("main")?.into_iter().enumerate().map(|(index,p)|json!({"index":index,"phase_id":p.phase_id,"kind":p.kind,"argv":p.argv,"returncode":0})).collect()
+            } else {
+                v3_main_phases()
+            };
+            let kinds: BTreeSet<String> = phases
+                .iter()
+                .filter_map(|row| row.get("kind").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            let expected_kinds: Vec<Value> = kinds
+                .iter()
+                .map(|kind| Value::String(kind.clone()))
+                .collect();
+            if result.get("phase_results") != Some(&Value::Array(phases))
+                || result.get("failure_kind") != Some(&Value::Null)
+                || result.get("passed_kinds") != Some(&Value::Array(expected_kinds))
+            {
+                return Err("Release requires every exact protected v3 phase".to_string());
+            }
+        }
+        let expected: [(&str, Value); 8] = [
+            ("action_id", Value::String(ci_action.to_string())),
+            (
+                "candidate_commit",
+                Value::String(get_str(job, "commit_sha").unwrap_or("").to_string()),
+            ),
+            (
+                "candidate_tree",
+                Value::String(get_str(job, "tree_sha").unwrap_or("").to_string()),
+            ),
+            (
+                "expected_main",
+                Value::String(get_str(job, "commit_sha").unwrap_or("").to_string()),
+            ),
+            (
+                "gate_manifest_sha256",
+                Value::String(
+                    get_str(job, "gate_manifest_sha256")
+                        .unwrap_or("")
+                        .to_string(),
+                ),
+            ),
+            ("branch_scope", Value::String("main".to_string())),
+            ("verification_profile", Value::String(profile.to_string())),
+            ("status", Value::String("passed".to_string())),
+        ];
+        let checks_expected: Vec<Value> = commands
+            .iter()
+            .enumerate()
+            .map(|(index, argv)| {
+                json!({
+                    "index": index,
+                    "argv": argv,
+                    "returncode": 0,
+                })
+            })
+            .collect();
+        let checks_ok = result
+            .get("checks")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter().all(|row| {
+                    row.get("index").map(Value::is_i64).unwrap_or(false)
+                        && row.get("returncode").map(Value::is_i64).unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+        if expected
+            .iter()
+            .any(|(key, value)| result.get(*key) != Some(value))
+            || result.get("version") != Some(&json!(version))
+            || !result.get("version").map(Value::is_i64).unwrap_or(false)
+            || result.get("cleanup_confirmed") != Some(&Value::Bool(true))
+            || result.get("checks") != Some(&Value::Array(checks_expected))
+            || !checks_ok
+            || result.get("coverage")
+                != Some(&json!({
+                    "scope": "main",
+                    "browser": "required",
+                    "database": "required_zero_skips",
+                    "backend_suites": if version==4 {"rust"} else {"all_four"},
+                }))
+        {
+            return Err("Release requires exact full main verification and cleanup".to_string());
+        }
+        let export = result
+            .get("artifact_export")
+            .ok_or_else(|| "Main verification has no trusted deployment artifacts".to_string())?;
+        if export.get("version") != Some(&json!(1))
+            || get_str(export, "policy") != Some("forge-portal-artifact-v1")
+            || get_str(export, "action_id") != Some(ci_action)
+            || get_str(export, "source_commit") != get_str(job, "commit_sha")
+            || get_str(export, "source_tree") != get_str(job, "tree_sha")
+        {
+            return Err("Main verification has no trusted deployment artifacts".to_string());
+        }
+        let root = self
+            .config
+            .ci_results_root
+            .join(format!("{ci_action}.artifacts"));
+        let manifest_raw = (self.read)(&root.join("manifest.json"), 0)?;
+        if sha(&manifest_raw) != get_str(export, "manifest_sha256").unwrap_or("") {
+            return Err("Artifact manifest digest mismatch".to_string());
+        }
+        let manifest = decode(&manifest_raw)?;
+        let manifest_keys: BTreeSet<&String> = manifest
+            .as_object()
+            .map(|object| object.keys().collect())
+            .unwrap_or_default();
+        if manifest_keys.len() != 8
+            || manifest.get("version") != Some(&json!(1))
+            || get_str(&manifest, "policy") != Some("forge-portal-artifact-v1")
+            || get_str(&manifest, "action_id") != Some(ci_action)
+            || get_str(&manifest, "source_commit") != get_str(job, "commit_sha")
+            || get_str(&manifest, "source_tree") != get_str(job, "tree_sha")
+            || manifest.get("commands")
+                != Some(&Value::Array(artifact_commands_for_profile(profile)))
+            || manifest.get("request_sha256") != result.get("request_sha256")
+        {
+            return Err("Artifact provenance mismatch".to_string());
+        }
+        let files = manifest
+            .get("files")
+            .and_then(Value::as_array)
+            .filter(|files| (7..=4096).contains(&files.len()))
+            .ok_or_else(|| "Invalid artifact inventory".to_string())?;
+        let mut inventory = Map::new();
+        let mut total: i64 = 0;
+        for item in files {
+            if !item.is_object() {
+                return Err("Invalid artifact entry".to_string());
+            }
+            let name = safe_relative(
+                item.get("path")
+                    .ok_or_else(|| "Invalid artifact entry".to_string())?,
+            )?;
+            let keys: BTreeSet<&String> = item.as_object().unwrap().keys().collect();
+            let executable_expected = name == "bin/forge-ide-web-host";
+            if keys.len() != 4
+                || !item.get("byte_count").map(Value::is_i64).unwrap_or(false)
+                || !item
+                    .get("executable")
+                    .map(Value::is_boolean)
+                    .unwrap_or(false)
+                || item.get("executable") != Some(&Value::Bool(executable_expected))
+                || inventory.contains_key(&name)
+                || !(executable_expected || name.starts_with("assets/"))
+            {
+                return Err("Artifact exceeds portal-only boundary".to_string());
+            }
+            let raw = (self.read)(&root.join(&name), 128 * 1024 * 1024)?;
+            if sha(&raw) != item.get("sha256").and_then(Value::as_str).unwrap_or("")
+                || raw.len() as i64 != item.get("byte_count").and_then(Value::as_i64).unwrap_or(-1)
+            {
+                return Err("Artifact file digest mismatch".to_string());
+            }
+            total += raw.len() as i64;
+            if total > 256 * 1024 * 1024 {
+                return Err("Portal packet exceeds bound".to_string());
+            }
+            inventory.insert(
+                name,
+                json!({
+                    "sha256": sha(&raw),
+                    "byte_count": raw.len(),
+                    "executable": executable_expected,
+                }),
+            );
+        }
+        if export.get("file_count") != Some(&json!(inventory.len()))
+            || export.get("total_bytes") != Some(&json!(total))
+        {
+            return Err("Artifact inventory accounting mismatch".to_string());
+        }
+        let mut required: Vec<String> = vec![
+            "bin/forge-ide-web-host".to_string(),
+            "assets/manifest.json".to_string(),
+        ];
+        required.extend(CORE.iter().map(|name| format!("assets/{name}")));
+        if required.iter().any(|name| !inventory.contains_key(name)) {
+            return Err("Incomplete portal packet".to_string());
+        }
+        let assets = decode(&(self.read)(&root.join("assets/manifest.json"), 0)?)?;
+        if assets.get("format_version") != Some(&json!(1))
+            || assets.get("abi_version") != Some(&json!(self.config.expected_abi))
+        {
+            return Err("Portal asset ABI mismatch".to_string());
+        }
+        for item in assets
+            .get("files")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+        {
+            let relative = safe_relative(
+                item.get("path")
+                    .ok_or_else(|| "Portal manifest file mismatch".to_string())?,
+            )?;
+            let name = format!("assets/{relative}");
+            if inventory.get(&name).and_then(|entry| entry.get("sha256")) != item.get("sha256") {
+                return Err("Portal manifest file mismatch".to_string());
+            }
+        }
+        Ok((
+            root,
+            get_str(export, "manifest_sha256").unwrap_or("").to_string(),
+            inventory,
+        ))
+    }
+}
+
+impl PortalReleaseActor {
+    pub(super) fn public_parent(&self, root: &Path, directory: &Path) -> Result<(), String> {
+        if let Some(injected) = &self.public_directory {
+            return injected(root, directory);
+        }
+        if directory.strip_prefix(root).is_err() {
+            return Err("Public artifact escaped its release".to_string());
+        }
+        std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
+        let relative = directory.strip_prefix(root).unwrap();
+        let mut current = root.to_path_buf();
+        let mut chain = vec![root.to_path_buf()];
+        for part in relative.components() {
+            current.push(part);
+            chain.push(current.clone());
+        }
+        for path in chain {
+            std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+            let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+            use std::os::unix::fs::MetadataExt;
+            if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+                return Err("Unsafe public artifact directory".to_string());
+            }
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn archive(&self, current: &Map<String, Value>) -> Result<(), String> {
+        let assets = current
+            .get("value")
+            .and_then(|value| get_str(value, "assets"))
+            .ok_or("Old replay source no longer matches its manifest")?
+            .to_string();
+        let root = PathBuf::from(&assets).join("game-assets");
+        let manifest_raw = (self.read)(&root.join("manifest.json"), 0)?;
+        let manifest = decode(&manifest_raw)?;
+        let digest = sha(&manifest_raw);
+        let old = self.config.replay_archive_root.join(&digest);
+        for name in [
+            "manifest.json",
+            "levels/room-one.json",
+            "levels/traversal-yard.json",
+        ] {
+            let raw = if name == "manifest.json" {
+                manifest_raw.clone()
+            } else {
+                let raw = (self.read)(&root.join(name), 0)?;
+                let key = if name.ends_with("room-one.json") {
+                    "room-one"
+                } else {
+                    "traversal-yard"
+                };
+                let entry = manifest
+                    .get("entries")
+                    .and_then(|entries| entries.get(key))
+                    .ok_or("Old replay source no longer matches its manifest")?;
+                if get_str(entry, "path") != Some(name)
+                    || entry.get("sha256").and_then(Value::as_str) != Some(sha(&raw).as_str())
+                {
+                    return Err("Old replay source no longer matches its manifest".to_string());
+                }
+                raw
+            };
+            let target = old.join(name);
+            self.public_parent(&self.config.replay_archive_root, target.parent().unwrap())?;
+            if target.exists() {
+                if (self.read)(&target, 0)? != raw {
+                    return Err("Retained replay archive conflict".to_string());
+                }
+            } else {
+                (self.write)(&target, &raw, 0o444, 0)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn plan(&mut self, job: &Value) -> Result<Map<String, Value>, String> {
+        let job = Value::Object(self.job(job)?);
+        let (directory, release) = self.paths(&job);
+        let path = directory.join("state.json");
+        if path.exists() {
+            let state = map_of(&decode(&(self.read)(&path, 0)?)?);
+            if state.get("job") != Some(&job) {
+                return Err("Release identity replay conflict".to_string());
+            }
+            if let Some(outcome) = state.get("outcome") {
+                return Ok(map_of(outcome));
+            }
+            if matches!(
+                get_str(&Value::Object(state.clone()), "phase"),
+                Some("staging" | "candidate")
+            ) {
+                let plan = state.get("plan").cloned().unwrap_or(Value::Null);
+                return self.reconcile(&job, &plan);
+            }
+            return Ok(json!({"status": "planned", "plan": state.get("plan").cloned().unwrap_or(Value::Null)})
+                .as_object()
+                .unwrap()
+                .clone());
+        }
+        let (packet, manifest_sha, inventory) = self.proof(&job)?;
+        let current = self.current()?;
+        let mut public = Map::new();
+        public.insert("version".to_string(), json!(1));
+        public.insert("policy".to_string(), Value::String(POLICY.to_string()));
+        for (key, value) in job.as_object().unwrap() {
+            public.insert(key.clone(), value.clone());
+        }
+        public.insert(
+            "artifact_manifest_sha256".to_string(),
+            Value::String(manifest_sha),
+        );
+        let plan_sha = sha(&canonical(&Value::Object(public.clone())));
+        public.insert("plan_sha256".to_string(), Value::String(plan_sha));
+        let mut state = Map::new();
+        state.insert("job".to_string(), job.clone());
+        state.insert("plan".to_string(), Value::Object(public.clone()));
+        state.insert("phase".to_string(), Value::String("staging".to_string()));
+        state.insert("before".to_string(), Value::Object(current));
+        state.insert(
+            "release".to_string(),
+            Value::String(release.to_string_lossy().into_owned()),
+        );
+        state.insert("inventory".to_string(), Value::Object(inventory));
+        state.insert("restart_requested".to_string(), json!(false));
+        state.insert("rollback_restart_requested".to_string(), json!(false));
+        state.insert("rollback_restart_attempts".to_string(), json!(0));
+        self.save(&directory, &state)?;
+        if self.system.main_head(&self.config)? != get_str(&job, "commit_sha").unwrap_or("") {
+            return self.receipt(
+                &directory,
+                &mut state,
+                "superseded",
+                ReceiptEvidence {
+                    health: false,
+                    rollback: false,
+                    entry: false,
+                },
+                "Main advanced before release preparation; portal was not changed.",
+            );
+        }
+        self.finish_stage(&directory, &mut state, &packet)
+    }
+
+    pub(super) fn finish_stage(
+        &mut self,
+        directory: &Path,
+        state: &mut Map<String, Value>,
+        packet: &Path,
+    ) -> Result<Map<String, Value>, String> {
+        use std::os::unix::fs::PermissionsExt;
+        let release =
+            PathBuf::from(get_str(&Value::Object(state.clone()), "release").unwrap_or(""));
+        let web_gid = nix::unistd::Group::from_name(&self.config.web_group)
+            .ok()
+            .flatten()
+            .map(|group| group.gid.as_raw())
+            .ok_or_else(|| "Unknown web group".to_string())?;
+        std::fs::create_dir_all(&release).map_err(|error| error.to_string())?;
+        std::fs::set_permissions(&release, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+        let inventory = map_of(state.get("inventory").unwrap_or(&Value::Null));
+        for (name, expected) in &inventory {
+            let raw = (self.read)(&packet.join(name), 128 * 1024 * 1024)?;
+            if sha(&raw) != expected.get("sha256").and_then(Value::as_str).unwrap_or("") {
+                return Err("Sealed packet changed".to_string());
+            }
+            let target = release.join(name);
+            self.public_parent(&release, target.parent().unwrap())?;
+            if target.exists() {
+                if (self.read)(&target, 128 * 1024 * 1024)? != raw {
+                    return Err("Release staging conflict".to_string());
+                }
+            } else {
+                let mode = if expected.get("executable") == Some(&Value::Bool(true)) {
+                    0o555
+                } else {
+                    0o444
+                };
+                (self.write)(&target, &raw, mode, 0)?;
+            }
+        }
+        let mut directories: Vec<PathBuf> = Vec::new();
+        collect_directories(&release, &mut directories);
+        directories.sort_by(|a, b| b.cmp(a));
+        for path in &directories {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555))
+                .map_err(|error| error.to_string())?;
+        }
+        std::fs::set_permissions(&release, std::fs::Permissions::from_mode(0o555))
+            .map_err(|error| error.to_string())?;
+        let before = map_of(state.get("before").unwrap_or(&Value::Null));
+        self.archive(&before)?;
+        let mut config = map_of(before.get("value").unwrap_or(&Value::Null));
+        if let Some(presence) = &self.config.mcp_presence {
+            if !config.get("work").map(Value::is_object).unwrap_or(false) {
+                return Err("MCP presence requires the existing scoped Work relay".to_string());
+            }
+            let mut work = map_of(config.get("work").unwrap());
+            work.insert("mcp_presence".to_string(), Value::Object(presence.clone()));
+            config.insert("work".to_string(), Value::Object(work));
+        }
+        config.insert(
+            "assets".to_string(),
+            Value::String(release.join("assets").to_string_lossy().into_owned()),
+        );
+        config.insert(
+            "cooked_replay_archive".to_string(),
+            Value::String(
+                self.config
+                    .replay_archive_root
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        );
+        let job = state.get("job").cloned().unwrap_or(Value::Null);
+        let release_id = get_str(&job, "release_id").unwrap_or("");
+        let mut live_raw = canonical(&Value::Object(config.clone()));
+        live_raw.push(b'\n');
+        let live_path = self
+            .config
+            .web_config_root
+            .join(format!("automatic-{release_id}.json"));
+        (self.write)(&live_path, &live_raw, 0o640, web_gid)?;
+        let mut candidate = config.clone();
+        candidate.insert(
+            "bind".to_string(),
+            Value::String(format!("127.0.0.1:{}", self.config.candidate_port)),
+        );
+        let mut candidate_raw = canonical(&Value::Object(candidate.clone()));
+        candidate_raw.push(b'\n');
+        let candidate_path = self
+            .config
+            .web_config_root
+            .join(format!("candidate-{release_id}.json"));
+        (self.write)(&candidate_path, &candidate_raw, 0o640, web_gid)?;
+        state.insert(
+            "live_config".to_string(),
+            Value::String(live_path.to_string_lossy().into_owned()),
+        );
+        state.insert(
+            "live_config_sha256".to_string(),
+            Value::String(sha(&live_raw)),
+        );
+        state.insert("phase".to_string(), Value::String("candidate".to_string()));
+        self.save(directory, state)?;
+        let probe_failed = (|| -> Result<(), String> {
+            self.system.candidate_start(
+                &self.config,
+                release_id,
+                &release.join("bin/forge-ide-web-host"),
+                &candidate_path,
+            )?;
+            let inventory = state.get("inventory").cloned().unwrap_or(Value::Null);
+            self.health(&candidate, &inventory)
+        })()
+        .is_err();
+        let _ = self.system.candidate_stop(release_id);
+        if probe_failed {
+            let current = self.current()?;
+            let before = map_of(state.get("before").unwrap_or(&Value::Null));
+            if current.get("binary") != before.get("binary")
+                || current.get("override_sha256") != before.get("override_sha256")
+                || current.get("config_sha256") != before.get("config_sha256")
+            {
+                return self.receipt(
+                    directory,
+                    state,
+                    "failed",
+                    ReceiptEvidence {
+                        health: false,
+                        rollback: false,
+                        entry: false,
+                    },
+                    "Candidate failed; an independent portal change was preserved.",
+                );
+            }
+            let old_assets = PathBuf::from(
+                before
+                    .get("value")
+                    .and_then(|value| get_str(value, "assets"))
+                    .unwrap_or(""),
+            );
+            let mut old_inventory = Map::new();
+            for name in CORE {
+                let raw = (self.read)(&old_assets.join(name), 8 * 1024 * 1024)?;
+                old_inventory.insert(format!("assets/{name}"), json!({"sha256": sha(&raw)}));
+            }
+            let before_value = before.get("value").cloned().unwrap_or(Value::Null);
+            self.live_health(&map_of(&before_value), &Value::Object(old_inventory))?;
+            return self.receipt(
+                directory,
+                state,
+                "failed",
+                ReceiptEvidence { health: true, rollback: true, entry: true },
+                "Candidate health failed; the existing healthy portal was retained without a restart.",
+            );
+        }
+        state.insert("phase".to_string(), Value::String("prepared".to_string()));
+        self.save(directory, state)?;
+        Ok(
+            json!({"status": "planned", "plan": state.get("plan").cloned().unwrap_or(Value::Null)})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+    }
+
+    pub(super) fn health(
+        &self,
+        config: &Map<String, Value>,
+        inventory: &Value,
+    ) -> Result<(), String> {
+        let bind = get_str(&Value::Object(config.clone()), "bind")
+            .unwrap_or("")
+            .to_string();
+        let port: u32 = bind
+            .split(':')
+            .next_back()
+            .and_then(|part| part.parse().ok())
+            .ok_or("Portal health verification failed")?;
+        let origin = get_str(&Value::Object(config.clone()), "public_origin")
+            .unwrap_or("")
+            .to_string();
+        let deadline = (self.monotonic)() + 60.0;
+        loop {
+            let mut probe = (self.probe_factory)(&origin, port);
+            match probe.check(inventory, &self.config.project_alias) {
+                Ok(_) => return Ok(()),
+                Err(_) => {
+                    if (self.monotonic)() >= deadline {
+                        return Err("Portal health verification failed".to_string());
+                    }
+                    (self.sleep)(0.5);
+                }
+            }
+        }
+    }
+
+    pub(super) fn live_health(
+        &self,
+        config: &Map<String, Value>,
+        inventory: &Value,
+    ) -> Result<(), String> {
+        self.health(config, inventory)?;
+        self.system.ensure_entry_bridge()?;
+        let mut entry = config.clone();
+        entry.insert(
+            "bind".to_string(),
+            Value::String(format!("127.0.0.1:{}", crate::config::ENTRY_PORT)),
+        );
+        self.health(&entry, inventory)
+    }
+
+    pub(super) fn load(
+        &self,
+        job: &Value,
+        public: &Value,
+    ) -> Result<(PathBuf, Map<String, Value>), String> {
+        let (directory, _) = self.paths(job);
+        let state = map_of(&decode(&(self.read)(&directory.join("state.json"), 0)?)?);
+        if state.get("job") != Some(job)
+            || canonical(public) != canonical(state.get("plan").unwrap_or(&Value::Null))
+        {
+            return Err("Release plan replay conflict".to_string());
+        }
+        Ok((directory, state))
+    }
+
+    pub(super) fn receipt(
+        &self,
+        directory: &Path,
+        state: &mut Map<String, Value>,
+        status: &str,
+        evidence: ReceiptEvidence,
+        summary: &str,
+    ) -> Result<Map<String, Value>, String> {
+        let ReceiptEvidence {
+            health,
+            rollback,
+            entry,
+        } = evidence;
+        let plan = map_of(state.get("plan").unwrap_or(&Value::Null));
+        let mut body = Map::new();
+        body.insert("version".to_string(), json!(1));
+        body.insert("policy".to_string(), Value::String(POLICY.to_string()));
+        body.insert("status".to_string(), Value::String(status.to_string()));
+        body.insert(
+            "job".to_string(),
+            state.get("job").cloned().unwrap_or(Value::Null),
+        );
+        body.insert(
+            "plan_sha256".to_string(),
+            plan.get("plan_sha256").cloned().unwrap_or(Value::Null),
+        );
+        body.insert("health_confirmed".to_string(), json!(health));
+        body.insert("cleanup_confirmed".to_string(), json!(true));
+        body.insert("rollback_confirmed".to_string(), json!(rollback));
+        body.insert("entry_bridge_confirmed".to_string(), json!(entry));
+        body.insert("unit".to_string(), Value::String(UNIT.to_string()));
+        let mut raw = canonical(&Value::Object(body));
+        raw.push(b'\n');
+        (self.write)(&directory.join("activation.json"), &raw, 0o600, 0)?;
+        let mut receipt = plan.clone();
+        receipt.insert("unit".to_string(), Value::String(UNIT.to_string()));
+        receipt.insert("health_confirmed".to_string(), json!(health));
+        receipt.insert("cleanup_confirmed".to_string(), json!(true));
+        receipt.insert("rollback_confirmed".to_string(), json!(rollback));
+        receipt.insert("entry_bridge_confirmed".to_string(), json!(entry));
+        receipt.insert(
+            "activation_receipt_sha256".to_string(),
+            Value::String(sha(&raw)),
+        );
+        let outcome = json!({
+            "status": status,
+            "receipt": receipt,
+            "summary": summary,
+        });
+        state.insert("outcome".to_string(), outcome.clone());
+        state.insert("phase".to_string(), Value::String(status.to_string()));
+        self.save(directory, state)?;
+        Ok(map_of(&outcome))
+    }
+}

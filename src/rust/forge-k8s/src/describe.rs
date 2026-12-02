@@ -1,0 +1,226 @@
+//! Static `DescribeCommand` catalog for `forge-k8s` operations without executing I/O.
+
+use forge_core::command::{
+    ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence,
+};
+
+static NO_ARGS: &[ArgumentDescriptor] = &[];
+
+static KUBECONFIG_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "source_path",
+        help: "Path to cluster kubeconfig file (e.g. /etc/rancher/k3s/k3s.yaml).",
+        data_type: DataType::Path,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "api_host",
+        help: "API host or LAN IP replacing loopback 127.0.0.1.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+];
+
+static NAMESPACES_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
+    name: "namespaces",
+    help: "Comma-separated baseline namespaces (empty uses Mission Control default list).",
+    data_type: DataType::Text,
+    presence: Presence::Optional { default: Some("") },
+}];
+
+static INSTALL_K3S_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "installer_url",
+        help: "HTTPS URL for k3s install binary/script.",
+        data_type: DataType::Text,
+        presence: Presence::Optional {
+            default: Some("https://get.k3s.io"),
+        },
+    },
+    ArgumentDescriptor {
+        name: "installer_sha256",
+        help: "Optional expected SHA-256 hex digest of fetched installer.",
+        data_type: DataType::Text,
+        presence: Presence::Optional { default: None },
+    },
+];
+
+static HELM_TEMPLATE_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "release",
+        help: "Helm release name (RFC-1123 DNS label).",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "chart_dir",
+        help: "Chart directory relative to configured chart_root.",
+        data_type: DataType::Path,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "namespace",
+        help: "Target Kubernetes namespace.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+];
+
+static HELM_UPGRADE_INSTALL_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "release",
+        help: "Helm release name (RFC-1123 DNS label).",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "chart_dir",
+        help: "Chart directory relative to configured chart_root.",
+        data_type: DataType::Path,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "namespace",
+        help: "Target Kubernetes namespace.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "dry_run",
+        help: "When true, run dry-run only without mutating cluster state.",
+        data_type: DataType::Bool,
+        presence: Presence::Optional {
+            default: Some("false"),
+        },
+    },
+];
+
+static HELM_UNINSTALL_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "release",
+        help: "Helm release name to uninstall.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "namespace",
+        help: "Target Kubernetes namespace.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+];
+
+static RELEASE_NS_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "release",
+        help: "Helm release name.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "namespace",
+        help: "Target Kubernetes namespace.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+];
+
+static LIVE_SMOKE_ARGS: &[ArgumentDescriptor] = &[
+    ArgumentDescriptor {
+        name: "opt_in_live_cluster",
+        help: "Explicit opt-in boolean required before touching a live cluster.",
+        data_type: DataType::Bool,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "namespace",
+        help: "Isolated ephemeral timestamped smoke namespace.",
+        data_type: DataType::Text,
+        presence: Presence::Required,
+    },
+    ArgumentDescriptor {
+        name: "chart_dir",
+        help: "Chart directory relative to configured chart_root.",
+        data_type: DataType::Path,
+        presence: Presence::Required,
+    },
+];
+
+static DESCRIPTORS: &[CommandDescriptor] = &[
+    CommandDescriptor {
+        name: "k3s.status",
+        help: "Inspect host k3s systemd status, nodes, and CLI version.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.resources",
+        help:
+            "Inspect nodes, namespaces, storageclasses, pods, and services across all namespaces.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.namespaces",
+        help: "Create or update baseline cluster namespaces cleanly over kubectl.",
+        arguments: NAMESPACES_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.kubeconfig",
+        help: "Read cluster kubeconfig via FsOps and rewrite loopback 127.0.0.1 to LAN API host.",
+        arguments: KUBECONFIG_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.install",
+        help: "Install single-node k3s server with explicit checksum and Ready node polling.",
+        arguments: INSTALL_K3S_ARGS,
+    },
+    CommandDescriptor {
+        name: "helm.install_cli",
+        help: "Install Helm CLI via apt and GPG keyring without shell pipelines.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "helm.template",
+        help: "Render Helm chart manifests locally with validated arguments.",
+        arguments: HELM_TEMPLATE_ARGS,
+    },
+    CommandDescriptor {
+        name: "helm.upgrade_install",
+        help: "Run dry-run preflight and install or upgrade a Helm release.",
+        arguments: HELM_UPGRADE_INSTALL_ARGS,
+    },
+    CommandDescriptor {
+        name: "helm.uninstall",
+        help: "Uninstall a Helm release from an allowed namespace.",
+        arguments: HELM_UNINSTALL_ARGS,
+    },
+    CommandDescriptor {
+        name: "helm.status",
+        help: "Inspect deployed Helm release status as structured JSON.",
+        arguments: RELEASE_NS_ARGS,
+    },
+    CommandDescriptor {
+        name: "helm.contract_check",
+        help: "Lint and template a chart and verify Forge security, probe, and contract metadata.",
+        arguments: HELM_TEMPLATE_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.service_health",
+        help: "Inspect read-only deployed workload, pod, endpoint, and service-contract health.",
+        arguments: RELEASE_NS_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.live_smoke",
+        help: "Run gated ephemeral live-cluster smoke test with guaranteed namespace cleanup.",
+        arguments: LIVE_SMOKE_ARGS,
+    },
+];
+
+/// Static command descriptor catalog for `forge-k8s` operations.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct K8sCommandCatalog;
+
+impl DescribeCommand for K8sCommandCatalog {
+    fn descriptors(&self) -> &'static [CommandDescriptor] {
+        DESCRIPTORS
+    }
+}

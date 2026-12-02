@@ -1,0 +1,22 @@
+use super::*;
+
+#[test]
+fn binding_keeps_operator_paths_and_cache_settings_and_pins_each_artifact() {
+    let bundle = Bundle {
+        public: b"verifier".to_vec(),
+        child: b"child".to_vec(),
+        policy: serde_json::to_vec(&native_policy_descriptor()).unwrap(),
+        binary_name: "forge-native-ci-check",
+        release: PathBuf::from("/opt/forge-ci/fixture"),
+    };
+    let mut config = json!({"cargo_cache":{"enabled":true},"work_root":"/example"});
+    bundle.bind(&mut config).unwrap();
+    assert_eq!(config["cargo_cache"]["enabled"], true);
+    assert_eq!(config["work_root"], "/example");
+    assert_eq!(config["result_version"], 4);
+    assert_eq!(config["verifier_sha256"], sha256_hex(b"verifier"));
+    assert_eq!(config["child_sha256"], sha256_hex(b"child"));
+    assert_eq!(config["policy_sha256"], sha256_hex(&bundle.policy));
+    assert_eq!(config["policy_path"], "/opt/forge-ci/fixture/policy.json");
+    assert_eq!(config["verification_profile"], NATIVE_PROFILE);
+}

@@ -1,0 +1,10 @@
+/// The public failure reasons a defect rejection may carry
+/// (work_api.failure_reason republishes exactly these for
+/// invalid_request).
+pub const FAILURE_REASONS: [&str; 15] = [
+{{#failure_reasons}}
+{{#is_defect}}
+    {{{wire.rust_str()}}},
+{{/is_defect}}
+{{/failure_reasons}}
+];

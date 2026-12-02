@@ -11,6 +11,7 @@
 
 pub mod artifact_identity;
 pub mod artifact_source;
+pub mod boot;
 pub mod ci_contract;
 pub mod ci_phases;
 pub mod cicd_artifacts;
@@ -22,6 +23,7 @@ pub mod durable_files;
 pub mod external_delivery;
 pub mod external_identity;
 pub mod external_verification;
+mod historical_ast;
 pub mod hosted_checks;
 pub mod identity_contract;
 pub mod identity_store;
@@ -44,5 +46,4 @@ pub mod strict_json;
 pub mod trusted_delivery;
 pub mod trusted_delivery_provider;
 pub mod verification;
-pub mod verification_init;
 pub mod verifier_parity;

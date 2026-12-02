@@ -1,0 +1,219 @@
+type: object
+allow_unknown: false
+fields:
+  enums:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          visibility:
+            schema: text
+            required: false
+          derives:
+            schema:
+              type: list
+              item: text
+            required: true
+          name:
+            schema: text
+            required: true
+          variants:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  id:
+                    schema: text
+                    required: false
+            required: true
+          id_method:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                visibility:
+                  schema: text
+                  required: false
+                name:
+                  schema: text
+                  required: true
+            required: false
+          bool_methods:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  visibility:
+                    schema: text
+                    required: false
+                  name:
+                    schema: text
+                    required: true
+                  variants:
+                    schema:
+                      type: list
+                      item: text
+                    required: true
+            required: false
+    required: false
+  pair_maps:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          left_type:
+            schema: text
+            required: true
+          right_type:
+            schema: text
+            required: true
+          pairs:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  left:
+                    schema: text
+                    required: true
+                  right:
+                    schema: text
+                    required: true
+            required: true
+          forward_fn:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                visibility:
+                  schema: text
+                  required: false
+                name:
+                  schema: text
+                  required: true
+                param:
+                  schema: text
+                  required: true
+            required: true
+          reverse_fn:
+            schema:
+              type: object
+              allow_unknown: false
+              fields:
+                visibility:
+                  schema: text
+                  required: false
+                name:
+                  schema: text
+                  required: true
+                param:
+                  schema: text
+                  required: true
+                return_type:
+                  schema: text
+                  required: true
+                map_call:
+                  schema: text
+                  required: true
+                fallback_expr:
+                  schema: text
+                  required: true
+            required: false
+    required: false
+  badge_fns:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          visibility:
+            schema: text
+            required: false
+          name:
+            schema: text
+            required: true
+          param:
+            schema: text
+            required: true
+          param_type:
+            schema: text
+            required: true
+          use_param_label:
+            schema: bool
+            required: false
+          arms:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  pattern:
+                    schema: text
+                    required: true
+                  label:
+                    schema: text
+                    required: false
+                  tone:
+                    schema: text
+                    required: true
+            required: true
+          default_tone:
+            schema: text
+            required: false
+    required: false
+  match_fns:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          visibility:
+            schema: text
+            required: false
+          name:
+            schema: text
+            required: true
+          param:
+            schema: text
+            required: true
+          param_type:
+            schema: text
+            required: true
+          return_type:
+            schema: text
+            required: true
+          arms:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  patterns:
+                    schema:
+                      type: list
+                      item: text
+                    required: true
+                  expr:
+                    schema: text
+                    required: true
+            required: true
+          wildcard_expr:
+            schema: text
+            required: false
+    required: false

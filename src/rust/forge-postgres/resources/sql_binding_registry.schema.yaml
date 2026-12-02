@@ -1,0 +1,75 @@
+type: object
+allow_unknown: false
+fields:
+  int4_columns:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          table:
+            schema: text
+            required: true
+          columns:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: true
+  json_columns:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          table:
+            schema: text
+            required: true
+          columns:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false
+  text_columns:
+    schema:
+      type: list
+      item: text
+    required: true
+  uuid_exact_columns:
+    schema:
+      type: list
+      item: text
+    required: true
+  casts:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          variant:
+            schema: text
+            required: true
+          cast:
+            schema: text
+            required: true
+    required: true
+  table_lists:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          tables:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false

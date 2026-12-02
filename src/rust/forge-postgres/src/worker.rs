@@ -76,8 +76,50 @@ pub struct Claim {
 }
 
 impl Claim {
-    /// Decodes the claim payload: string fields via as_str, uuid fields via as_str + Uuid::parse_str, recipe cloned from the payload; every missing or mistyped required field is a Protocol error naming the field. Optional context fields decode leniently (absent or mistyped reads as None), mirroring the Python Lease's .get() reads.
+    /// Decode a claim without normalizing malformed continuation authority
+    /// into an absent field. Optional null remains absent; supplied identities
+    /// must already be canonical before the typed lease contract runs.
     pub fn from_json(payload: serde_json::Value) -> Result<Claim, AdapterError> {
+        for field in [
+            "attempt_id",
+            "attempt_token",
+            "incarnation",
+            "resume_attempt_id",
+            "plan_decision_id",
+            "feedback_id",
+            "repair_source_review_id",
+            "scope_plan_decision_id",
+            "parent_task_id",
+            "workflow_id",
+            "workflow_review_id",
+            "workflow_feedback_review_id",
+        ] {
+            if let Some(value) = payload.get(field).filter(|value| !value.is_null()) {
+                let text = value
+                    .as_str()
+                    .ok_or_else(|| AdapterError::Protocol(format!("{field} invalid")))?;
+                if Uuid::parse_str(text)
+                    .ok()
+                    .is_none_or(|id| id.to_string() != text)
+                {
+                    return Err(AdapterError::Protocol(format!("{field} invalid")));
+                }
+            }
+        }
+        for field in [
+            "resume_workspace_digest",
+            "feedback_sha256",
+            "repair_candidate_commit",
+            "review_target_sha256",
+            "workflow_feedback_sha256",
+        ] {
+            if payload
+                .get(field)
+                .is_some_and(|value| !value.is_null() && !value.is_string())
+            {
+                return Err(AdapterError::Protocol(format!("{field} invalid")));
+            }
+        }
         Ok(Claim {
             task_id: req_str(&payload, "task_id")?,
             project_alias: req_str(&payload, "project_alias")?,
@@ -345,37 +387,45 @@ impl WorkerApi {
         allowed_profiles: &[String],
     ) -> Result<Option<Claim>, AdapterError> {
         let profiles: Vec<&str> = allowed_profiles.iter().map(String::as_str).collect();
-        let payload = self.session.call_json(
-            "SELECT forge_coding_worker_api.claim($1, $2, $3)",
-            &[&worker_id, &incarnation, &profiles],
-        )?;
-        let Some(payload) = payload else {
-            return Ok(None);
-        };
-        let mut claim = Claim::from_json(payload)?;
-        // The defect metadata rides a separate schema-53 read
-        // (WorkStore claim does the same): probe for the function
-        // exactly as renew_status probes its typed form, and keep
-        // the feature/None defaults when it is absent.
-        let has_read_defect = self.session.call_bool(
-            "SELECT to_regprocedure($1) IS NOT NULL",
-            &[&"forge_coding_worker_api.read_defect(uuid,uuid)"],
-        )?;
-        if has_read_defect {
-            if let Some(metadata) = self.session.call_json(
-                "SELECT forge_coding_worker_api.read_defect($1, $2)",
-                &[&claim.attempt_id, &claim.attempt_token],
-            )? {
-                if let Some(kind) = metadata.get("task_kind").and_then(Value::as_str) {
-                    claim.task_kind = kind.to_string();
+        // Admission and all effect-free contract reads/validation commit
+        // together. A malformed future lease cannot leave an orphan attempt.
+        self.session.in_tx(|tx| {
+            let payload = tx.call_json(
+                "SELECT forge_coding_worker_api.claim($1, $2, $3)",
+                &[&worker_id, &incarnation, &profiles],
+            )?;
+            let Some(payload) = payload else {
+                return Ok(None);
+            };
+            let mut claim = Claim::from_json(payload)?;
+            // The defect metadata rides a separate schema-53 read
+            // (WorkStore claim does the same): probe for the function
+            // exactly as renew_status probes its typed form, and keep
+            // the feature/None defaults when it is absent.
+            let has_read_defect = tx.call_bool(
+                "SELECT to_regprocedure($1) IS NOT NULL",
+                &[&"forge_coding_worker_api.read_defect(uuid,uuid)"],
+            )?;
+            if has_read_defect {
+                if let Some(metadata) = tx.call_json(
+                    "SELECT forge_coding_worker_api.read_defect($1, $2)",
+                    &[&claim.attempt_id, &claim.attempt_token],
+                )? {
+                    if let Some(kind) = metadata.get("task_kind").and_then(Value::as_str) {
+                        claim.task_kind = kind.to_string();
+                    }
+                    claim.defect = metadata
+                        .get("defect")
+                        .cloned()
+                        .filter(|value| !value.is_null());
                 }
-                claim.defect = metadata
-                    .get("defect")
-                    .cloned()
-                    .filter(|value| !value.is_null());
             }
-        }
-        Ok(Some(claim))
+            forge_work_worker::worker::validate_lease(&crate::worker_adapter::claim_to_lease(
+                claim.clone(),
+            ))
+            .map_err(|_| AdapterError::Protocol("Invalid claimed coding lease".into()))?;
+            Ok(Some(claim))
+        })
     }
 
     /// Renews the lease for the given claim.
@@ -480,7 +530,7 @@ impl WorkerApi {
                 &[&REVIEW_ADMISSION_LOCK_SALT],
             )?;
             tx.call_json(
-                "SELECT forge_coding_worker_api.queue_review($1, $2, $3)",
+                "SELECT to_jsonb(forge_coding_worker_api.queue_review($1, $2, $3))",
                 &[&claim.attempt_id, &claim.attempt_token, &receipt_id],
             )
         })?;
@@ -583,190 +633,5 @@ impl WorkerApi {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn full_payload() -> Value {
-        json!({
-            "task_id": "task-1",
-            "project_alias": "homelab",
-            "base_revision": "a3ec03b",
-            "mode": "implement",
-            "agent_profile": "muse-db-primary",
-            "prompt": "do the thing",
-            "acceptance_criteria": "it works",
-            "recipe": {"id": "rust-ci"},
-            "attempt_id": "11111111-1111-1111-1111-111111111111",
-            "attempt_token": "22222222-2222-2222-2222-222222222222",
-            "worker_id": "worker-1",
-            "incarnation": "33333333-3333-3333-3333-333333333333",
-            "lease_expires_at": "2026-11-27T05:00:00Z",
-            "deadline_at": "2026-11-28T05:00:00Z",
-            "unit_name": "forge-coding-worker"
-        })
-    }
-
-    #[test]
-    fn from_json_decodes_full_payload() {
-        let claim = Claim::from_json(full_payload()).unwrap();
-        assert_eq!(claim.task_id, "task-1");
-        assert_eq!(
-            claim.attempt_id.to_string(),
-            "11111111-1111-1111-1111-111111111111"
-        );
-        assert_eq!(claim.resume_attempt_id, None);
-        assert_eq!(claim.workflow_id, None);
-    }
-
-    #[test]
-    fn from_json_decodes_optional_context() {
-        let mut payload = full_payload();
-        payload["resume_attempt_id"] = json!("44444444-4444-4444-4444-444444444444");
-        payload["feedback_sha256"] = json!("ab12");
-        payload["workflow_review_id"] = json!("55555555-5555-5555-5555-555555555555");
-        let claim = Claim::from_json(payload).unwrap();
-        assert_eq!(
-            claim.resume_attempt_id.map(|u| u.to_string()).as_deref(),
-            Some("44444444-4444-4444-4444-444444444444")
-        );
-        assert_eq!(claim.feedback_sha256.as_deref(), Some("ab12"));
-        assert_eq!(
-            claim.workflow_review_id.map(|u| u.to_string()).as_deref(),
-            Some("55555555-5555-5555-5555-555555555555")
-        );
-    }
-
-    #[test]
-    fn from_json_missing_field_is_protocol() {
-        let mut payload = full_payload();
-        payload.as_object_mut().unwrap().remove("task_id");
-        assert!(matches!(
-            Claim::from_json(payload),
-            Err(AdapterError::Protocol(_))
-        ));
-    }
-
-    #[test]
-    fn from_json_malformed_uuid_is_protocol() {
-        let mut payload = full_payload();
-        payload["attempt_id"] = json!("not-a-uuid");
-        assert!(matches!(
-            Claim::from_json(payload),
-            Err(AdapterError::Protocol(_))
-        ));
-    }
-
-    #[test]
-    fn renew_status_parse() {
-        assert!(matches!(
-            RenewStatus::parse("renewed"),
-            Ok(RenewStatus::Renewed)
-        ));
-        assert!(matches!(
-            RenewStatus::parse("lease_expired"),
-            Ok(RenewStatus::LeaseExpired)
-        ));
-        assert!(matches!(
-            RenewStatus::parse("deadline_exceeded"),
-            Ok(RenewStatus::DeadlineExceeded)
-        ));
-        assert!(matches!(
-            RenewStatus::parse("task_cancelled"),
-            Ok(RenewStatus::TaskCancelled)
-        ));
-        assert!(matches!(
-            RenewStatus::parse("task_gone"),
-            Ok(RenewStatus::TaskGone)
-        ));
-        assert!(matches!(
-            RenewStatus::parse("bogus"),
-            Err(AdapterError::Protocol(_))
-        ));
-    }
-
-    #[test]
-    fn renew_deadline_decodes() {
-        let decoded = RenewDeadline::from_json(json!({
-            "status": "renewed",
-            "deadline_at": "2026-11-28T05:00:00Z",
-            "extended": true
-        }))
-        .unwrap();
-        assert_eq!(decoded.status, RenewStatus::Renewed);
-        assert_eq!(decoded.deadline_at.as_deref(), Some("2026-11-28T05:00:00Z"));
-        assert!(decoded.extended);
-    }
-
-    #[test]
-    fn publish_receipt_decodes_with_and_without_result() {
-        let with = PublishReceipt::from_json(json!({
-            "task_id": "11111111-1111-1111-1111-111111111111",
-            "project_alias": "homelab",
-            "attempt_id": "22222222-2222-2222-2222-222222222222",
-            "outcome": "awaiting_review",
-            "outcome_digest": "deadbeef",
-            "revision": 7,
-            "status": "awaiting_review",
-            "result": {
-                "attempt_id": "22222222-2222-2222-2222-222222222222",
-                "sha256": "cafe",
-                "byte_count": 42,
-                "chunk_count": 1
-            }
-        }))
-        .unwrap();
-        assert_eq!(with.revision, 7);
-        assert_eq!(with.result.as_ref().map(|r| r.byte_count), Some(42));
-        let mut bare = json!({
-            "task_id": "11111111-1111-1111-1111-111111111111",
-            "project_alias": "homelab",
-            "attempt_id": "22222222-2222-2222-2222-222222222222",
-            "outcome": "failed",
-            "outcome_digest": "deadbeef",
-            "revision": 8,
-            "status": "failed",
-            "result": null
-        });
-        let without = PublishReceipt::from_json(bare.clone()).unwrap();
-        assert_eq!(without.result, None);
-        bare.as_object_mut().unwrap().remove("outcome_digest");
-        assert!(matches!(
-            PublishReceipt::from_json(bare),
-            Err(AdapterError::Protocol(_))
-        ));
-    }
-
-    #[test]
-    fn exact_key_shapes_serialize() {
-        let manifest = ResultManifest {
-            sha256: "ab".to_string(),
-            byte_count: 3,
-            chunk_count: 1,
-        };
-        assert_eq!(
-            manifest.to_json(),
-            json!({"sha256": "ab", "byte_count": 3, "chunk_count": 1})
-        );
-        let proof = StopProof {
-            unit_name: "forge-coding-worker-x".to_string(),
-            scope_stopped: true,
-            source: "systemd".to_string(),
-            checked_at: "2026-11-27T05:00:00Z".to_string(),
-        };
-        assert_eq!(
-            proof.to_json(),
-            json!({"unit_name": "forge-coding-worker-x", "scope_stopped": true, "source": "systemd", "checked_at": "2026-11-27T05:00:00Z"})
-        );
-        let profile = AdvertisedProfile {
-            alias: "codex-primary".to_string(),
-            backend: "codex".to_string(),
-            model: "gpt-5".to_string(),
-            modes: vec!["plan".to_string(), "implement".to_string()],
-        };
-        assert_eq!(
-            profile.to_json(),
-            json!({"alias": "codex-primary", "backend": "codex", "model": "gpt-5", "modes": ["plan", "implement"]})
-        );
-    }
-}
+#[path = "worker_test.rs"]
+mod tests;

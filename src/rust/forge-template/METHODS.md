@@ -1,7 +1,7 @@
 # Template methods and built-in functions
 
 Methods are the Forge extension to ordinary Mustache-like interpolation. The
-**38 historical built-in names**, receiver/argument behavior and useful edge cases
+**41 documented built-in names**, receiver/argument behavior and useful edge cases
 are implemented here, alongside explicit application-defined methods. This is
 original code, not a copied private implementation. The [renderer README](README.md)
 defines the remaining template/schema differences and resource boundaries.
@@ -35,13 +35,16 @@ Raw `{{{...}}}` / `{{& ...}}` bypass that pass. Neither is a source-language enc
 
 ## Complete built-in inventory
 
-`MethodRegistry::new()` / `default()` contain precisely these 38 names.
+`MethodRegistry::new()` / `default()` contain precisely these 41 names.
 `names()` lists registered names in deterministic sorted order.
 
 | Names | Arguments | Receivers and result |
 | --- | --- | --- |
 | `snake_case`, `pascal_case`, `camel_case`, `kebab_case`, `upper_snake_case`, `to_SCREAMING_SNAKE_CASE` | none | Text → text. Unicode alphanumeric words, punctuation separators, lowercase/uppercase and acronym boundaries. Last two names are equivalent. |
 | `to_uppercase`, `to_lowercase`, `trim` | none | Text → Unicode uppercase/lowercase or Unicode-whitespace-trimmed text. |
+| `rust_str` | none | Text → Rust double-quoted string literal (`"..."`), escaping `\`, `"`, `\n`, `\r`, `\t`, `\0`, and ASCII controls (`\u{...}`). Pair with raw `{{{...}}}` to avoid HTML escaping. |
+| `doc_lines` | one text prefix | List of texts → newline-joined lines prefixed by `prefix`, emitting `prefix.trim_end_matches(' ')` on empty elements. Rejects newlines in elements. |
+| `rust_ident` | none | Text → text unchanged after validating a non-empty ASCII Rust identifier (`[A-Za-z_][A-Za-z0-9_]*`, excluding `_` and Rust keywords). |
 | `length` | none | Text/list/object/null → integer. Text counts Unicode scalar characters, not bytes/graphemes; null gives zero. |
 | `is_empty` | none | Any → bool. True for null/empty text/list/object; false for other scalar values. |
 | `is_null` | none | Any → bool. True only for null. |

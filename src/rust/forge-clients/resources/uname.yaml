@@ -1,0 +1,40 @@
+family: uname
+type_prefix: Uname
+doc: uname host identification
+programs:
+  - field: program
+    const_name: DEFAULT_UNAME_PROGRAM
+    default: uname
+ops:
+  - name: query
+    doc: "`uname` host queries (`-s`, `-r`, `-m`, or `-a`)"
+    program_field: program
+    options_type: UnameQueryOptions
+    options_copy: true
+    options_by_ref: false
+    options_fields:
+      - name: kernel_name
+        rust_type: bool
+      - name: kernel_release
+        rust_type: bool
+      - name: machine
+        rust_type: bool
+      - name: all
+        rust_type: bool
+    require_any_bool:
+      fields:
+        - all
+        - kernel_name
+        - kernel_release
+        - machine
+      error: uname.query requires at least one field flag
+    override_flag:
+      field: all
+      flag: "-a"
+    bool_flags:
+      - field: kernel_name
+        flag: "-s"
+      - field: kernel_release
+        flag: "-r"
+      - field: machine
+        flag: "-m"

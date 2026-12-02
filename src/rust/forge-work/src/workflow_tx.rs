@@ -5,12 +5,8 @@
 //! SQL JSON documents (to_jsonb), so timestamps and uuids arrive
 //! as strings exactly as the Python dict rows carry them.
 //!
-//! The base store's resume/plan_decide/review_decide run through
-//! the existing WorkDecisionPort in their own transactions (the
-//! S0 composition); the Bound*Authority validation the Python
-//! performs inside those calls is performed by the workflow
-//! service against this port before delegating, and the decision
-//! port re-validates the task under its own lock.
+//! Closed workflow transitions execute under this exact SQL transaction and its
+//! scope-bound authority; public store ports cannot grant workflow authority.
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -57,6 +53,15 @@ pub enum BusyCheck {
 }
 
 pub trait WorkflowTx: RetryEvents {
+    /// Native transitions are unavailable unless the adapter explicitly supports
+    /// the current-transaction capability. Never fall back to another session.
+    fn transition(
+        &mut self,
+        _operation: crate::workflow_transition::WorkflowTransition<'_>,
+    ) -> Result<Value, WorkError> {
+        Err(WorkError::rejected(503, "unavailable"))
+    }
+
     /// The transaction's scope token: Bound*Authority structs
     /// capture it at mint time and validate() compares it,
     /// standing in for the Python cursor identity check.

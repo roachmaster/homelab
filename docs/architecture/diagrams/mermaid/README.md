@@ -255,18 +255,18 @@ must be reported rather than claiming synchronous callbacks can be forcibly canc
 
 The canonical renderer for these SVGs is **`mermaid-rs-renderer` 0.3.1 (`mmdr`)**, a native Mermaid parser/layout renderer supporting class, sequence and flowchart diagrams. It is not the official browser renderer and does not promise pixel parity with it. We use a deliberately small syntax subset and separately validate it with official **Mermaid 12.2.0**. No repository contents are sent to a rendering service. The official CLI was not usable in the restricted authoring host; no browser isolation was disabled. [Renderer documentation](https://docs.rs/mermaid-rs-renderer/0.3.1/mermaid_rs_renderer/), [Mermaid class syntax](https://mermaid.js.org/syntax/classDiagram.html), [sequence syntax](https://mermaid.js.org/syntax/sequenceDiagram.html).
 
-From the repository root, with Rust/Cargo, Python3, Node24 (24.15 or newer) and DejaVu Sans available:
+From the repository root, with Rust/Cargo, Node 24 (24.15 or newer) and DejaVu Sans available:
 
 ```bash
 D=docs/architecture/diagrams/mermaid
 # Documentation tools only; neither modifies the application Cargo workspace.
 cargo install mermaid-rs-renderer --version 0.3.1 --locked --root "$D/.tools"
 npm --prefix "$D" ci --ignore-scripts --no-audit --no-fund
-python3 "$D/render.py" --renderer "$D/.tools/bin/mmdr" --png-dir "$D/previews"
-python3 "$D/render.py" --renderer "$D/.tools/bin/mmdr" --check
+cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-doc-tools --bin forge-doc-tools -- mermaid-render --renderer "$D/.tools/bin/mmdr" --png-dir "$D/previews"
+cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-doc-tools --bin forge-doc-tools -- mermaid-render --renderer "$D/.tools/bin/mmdr" --check
 ```
 
-`render.py` first runs the official grammar validator, then generates all registered SVGs in a temporary directory. It rejects active/external SVG references before writing the images and [hash manifest](render-manifest.json). `--check` independently rerenders and compares exact bytes and input hashes without changing tracked files. Fonts/platform changes can change layout: review the difference, do not silently bless it. PNGs are local previews; scalable SVGs are committed. Keep sources, configuration, manifest and images in the same change. **Inspect every render** for lost labels, clipping, ordering and semantics; parser success and matching hashes alone cannot prove visual correctness. Do not hand-edit generated SVGs.
+`forge-doc-tools mermaid-render` first runs the official grammar validator, then generates all registered SVGs in a temporary directory. It rejects active/external SVG references before writing the images and [hash manifest](render-manifest.json). `--check` independently rerenders and compares exact bytes and input hashes without changing tracked files. Fonts/platform changes can change layout: review the difference, do not silently bless it. PNGs are local previews; scalable SVGs are committed. Keep sources, configuration, manifest and images in the same change. **Inspect every render** for lost labels, clipping, ordering and semantics; parser success and matching hashes alone cannot prove visual correctness. Do not hand-edit generated SVGs.
 
 ## Implemented Forge IDE
 

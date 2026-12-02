@@ -7,23 +7,24 @@
 //! carries only VerificationFailure, so those codes are
 //! projected into the failure report instead.
 
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use forge_clients::process::{
+    EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent, StreamKind,
+    StreamSpawnRequest, SystemProcessSession,
+};
 use forge_work_worker::cli_argv::CHILD_STATE;
 use forge_work_worker::lease::Lease;
 use forge_work_worker::ports_runtime::SupervisorPort;
-use forge_work_worker::process::terminate_and_reap;
 use forge_work_worker::review_ports::{ChecksPort, ReviewError, VerificationFailure};
 use forge_work_worker::supervisor::unit_name;
 use forge_work_worker::types::Invocation;
@@ -32,7 +33,7 @@ use forge_work_worker::workspace::WorkspaceLease;
 use crate::publication_clients::{uuid, PublicationError};
 use crate::publication_config::PublicationConfig;
 use crate::verification::{project_verification, VerificationMetadata, VerificationReport};
-use crate::verification_init::verification_argv;
+use forge_work_worker::attempt_helper;
 
 const O_NOFOLLOW: i32 = 0o400000;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
@@ -47,46 +48,6 @@ fn exclusive_output(path: &Path) -> std::io::Result<File> {
         .open(path)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     Ok(file)
-}
-
-fn python_repr(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::new();
-    out.push(quote);
-    for ch in text.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            ch if ch == quote => {
-                out.push('\\');
-                out.push(ch);
-            }
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch => out.push(ch),
-        }
-    }
-    out.push(quote);
-    out
-}
-
-fn checks_repr(checks: &[Vec<String>]) -> String {
-    let commands: Vec<String> = checks
-        .iter()
-        .map(|command| {
-            let parts: Vec<String> = command.iter().map(|part| python_repr(part)).collect();
-            if parts.len() == 1 {
-                format!("({},)", parts[0])
-            } else {
-                format!("({})", parts.join(", "))
-            }
-        })
-        .collect();
-    format!("[{}]", commands.join(", "))
 }
 
 fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
@@ -194,33 +155,17 @@ impl IsolatedCheckRunner {
             }
             let _ = std::fs::create_dir(&support);
         }
-        let script = directory.join("verify.py");
-        let script_text = format!(
-            "import os,shutil,subprocess,sys\n\
-             os.environ['GIT_CONFIG_NOSYSTEM']='1'\n\
-             os.environ['GIT_CONFIG_GLOBAL']='/dev/null'\n\
-             os.environ['GIT_OPTIONAL_LOCKS']='0'\n\
-             os.environ['PYTHONDONTWRITEBYTECODE']='1'\n\
-             os.environ['QA_OUTPUT_ROOT']='/run/forge-coding-attempt/qa'\n\
-             if shutil.which('rustc'):\n\
-             \x20version=subprocess.run(['rustc','--version'],capture_output=True,text=True,check=False)\n\
-             \x20print('FORGE_VERIFIER_TOOLCHAIN '+version.stdout.strip()[:128],flush=True)\n\
-             commands={}\n\
-             for index,command in enumerate(commands):\n\
-             \x20print('FORGE_CHECK_START '+str(index),flush=True)\n\
-             \x20try:\n\
-             \x20 result=subprocess.run(command,stdin=subprocess.DEVNULL,check=False,timeout=1800)\n\
-             \x20except OSError:\n\
-             \x20 print('Required fixed verification executable is unavailable.',flush=True);sys.exit(127)\n\
-             \x20if result.returncode:\n\
-             \x20 sys.exit(result.returncode if result.returncode>0 else 128-result.returncode)\n\
-             \x20print('FORGE_CHECK_PASS '+str(index),flush=True)\n",
-            checks_repr(&self.config.checks)
-        );
-        std::fs::write(&script, script_text)
-            .map_err(|_| fail_report(&self.config.checks, "verification_process_unavailable"))?;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o444))
-            .map_err(|_| fail_report(&self.config.checks, "verification_process_unavailable"))?;
+        let unavailable = || fail_report(&self.config.checks, "verification_process_unavailable");
+        let helper =
+            attempt_helper::stage(&directory, attempt_helper::CHECKS).map_err(|_| unavailable())?;
+        let plan = directory.join("checks.json");
+        let mut output = exclusive_output(&plan).map_err(|_| unavailable())?;
+        serde_json::to_writer(&mut output, &self.config.checks).map_err(|_| unavailable())?;
+        output
+            .set_permissions(std::fs::Permissions::from_mode(0o444))
+            .map_err(|_| unavailable())?;
+        output.sync_all().map_err(|_| unavailable())?;
+        drop(output);
         let workspace = WorkspaceLease {
             path: repository.to_path_buf(),
             repository: project_root.clone(),
@@ -233,14 +178,8 @@ impl IsolatedCheckRunner {
             source_repository: None,
             execution_branch: None,
         };
-        let verify_argv = verification_argv(&[
-            "/usr/bin/python3".to_string(),
-            "-B".to_string(),
-            format!("{CHILD_STATE}/verify.py"),
-        ])
-        .map_err(|_| fail_report(&self.config.checks, "verification_process_unavailable"))?;
         let invocation = Invocation {
-            argv: verify_argv,
+            argv: vec![format!("{CHILD_STATE}/{}", attempt_helper::CHECKS)],
             stdin: Vec::new(),
             backend: "verification".to_string(),
             cwd: repository.to_path_buf(),
@@ -249,7 +188,7 @@ impl IsolatedCheckRunner {
             implement: true,
             session: None,
             plan_file: None,
-            readonly_files: vec![script.clone()],
+            readonly_files: vec![helper, plan],
             external_sandbox: false,
             native_auth: None,
             transport: None,
@@ -303,8 +242,8 @@ impl IsolatedCheckRunner {
         let mut failure: Option<PublicationError> = None;
         let mut returncode: i64 = -1;
         let mut log: Option<File> = None;
-        let mut process: Option<Child> = None;
-        let mut outcome = || {
+        let mut process: Option<Box<dyn ProcessHandle>> = None;
+        let outcome = || {
             if stop.load(Ordering::SeqCst) {
                 failure = Some(PublicationError::Code("publication_lease_lost".to_string()));
                 return;
@@ -320,18 +259,21 @@ impl IsolatedCheckRunner {
                     return;
                 }
             }
-            let spawned = Command::new(&argv[0])
-                .args(&argv[1..])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("LANG", "C.UTF-8")
-                .process_group(0)
-                .spawn();
-            let mut child = match spawned {
-                Ok(child) => child,
+            let env_vars = BTreeMap::from([
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("LANG".to_string(), "C.UTF-8".to_string()),
+            ]);
+            let mut handle = match SystemProcessSession::default().spawn(StreamSpawnRequest {
+                argv,
+                cwd: None,
+                env: EnvPolicy::Cleared {
+                    retain: Vec::new(),
+                    set: env_vars,
+                },
+                piped_stdin: false,
+                credentials: None,
+            }) {
+                Ok(handle) => handle,
                 Err(_) => {
                     failure = Some(PublicationError::Code(
                         "verification_process_unavailable".to_string(),
@@ -339,87 +281,64 @@ impl IsolatedCheckRunner {
                     return;
                 }
             };
-            let (sender, receiver) = mpsc::channel::<(&'static str, Vec<u8>)>();
-            let mut threads = Vec::new();
-            if let Some(mut stdout) = child.stdout.take() {
-                let sender = sender.clone();
-                threads.push(std::thread::spawn(move || {
-                    use std::io::Read;
-                    let mut buffer = [0u8; 65536];
-                    loop {
-                        match stdout.read(&mut buffer) {
-                            Ok(0) | Err(_) => break,
-                            Ok(count) => {
-                                if sender.send(("stdout", buffer[..count].to_vec())).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }));
-            }
-            if let Some(mut stderr) = child.stderr.take() {
-                let sender = sender.clone();
-                threads.push(std::thread::spawn(move || {
-                    use std::io::Read;
-                    let mut buffer = [0u8; 65536];
-                    loop {
-                        match stderr.read(&mut buffer) {
-                            Ok(0) | Err(_) => break,
-                            Ok(count) => {
-                                if sender.send(("stderr", buffer[..count].to_vec())).is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }));
-            }
-            drop(sender);
             let deadline = Instant::now() + Duration::from_secs_f64(self.timeout);
             let mut open = true;
-            while open {
+            let mut open_streams = 2usize;
+            while open && open_streams > 0 {
                 if stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
                     failure = Some(PublicationError::Code(
                         "verification_timeout_or_cancelled".to_string(),
                     ));
                     break;
                 }
-                match receiver.recv_timeout(Duration::from_millis(200)) {
-                    Ok((stream, data)) => {
-                        total += data.len();
-                        if total > MAX_OUTPUT_BYTES {
-                            failure = Some(PublicationError::Code(
-                                "verification_output_limit".to_string(),
-                            ));
-                            break;
-                        }
-                        if let Some(file) = log.as_mut() {
-                            let _ = file.write_all(&data);
-                        }
-                        evidence.update(&data);
-                        metadata.feed(stream, &data);
-                        captured.extend_from_slice(&data);
-                        if captured.len() > CAPTURE_TAIL_BYTES {
-                            let excess = captured.len() - CAPTURE_TAIL_BYTES;
-                            captured.drain(..excess);
-                        }
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if child
-                            .try_wait()
-                            .map(|status| status.is_some())
-                            .unwrap_or(false)
-                        {
+                let next = match handle.recv_timeout(Duration::from_millis(200)) {
+                    Some(ev) => Some(ev),
+                    None => {
+                        if handle.try_wait().map(|s| s.is_some()).unwrap_or(false) {
                             // Give the reader threads a brief
                             // window to flush the tail.
-                            match receiver.recv_timeout(Duration::from_millis(50)) {
-                                Ok(_) => {}
-                                Err(_) => open = false,
+                            let tail = handle.recv_timeout(Duration::from_millis(50));
+                            if tail.is_none() {
+                                open = false;
+                            }
+                            tail
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some((kind, event)) = next {
+                    match event {
+                        StreamEvent::Chunk(data) => {
+                            let stream = match kind {
+                                StreamKind::Stdout => "stdout",
+                                StreamKind::Stderr => "stderr",
+                            };
+                            total += data.len();
+                            if total > MAX_OUTPUT_BYTES {
+                                failure = Some(PublicationError::Code(
+                                    "verification_output_limit".to_string(),
+                                ));
+                                break;
+                            }
+                            if let Some(file) = log.as_mut() {
+                                let _ = file.write_all(&data);
+                            }
+                            evidence.update(&data);
+                            metadata.feed(stream, &data);
+                            captured.extend_from_slice(&data);
+                            if captured.len() > CAPTURE_TAIL_BYTES {
+                                let excess = captured.len() - CAPTURE_TAIL_BYTES;
+                                captured.drain(..excess);
+                            }
+                        }
+                        StreamEvent::Eof => {
+                            open_streams = open_streams.saturating_sub(1);
+                            if open_streams == 0 {
+                                open = false;
                             }
                         }
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => open = false,
                 }
             }
             // Python waits up to 15s for the exit; a process
@@ -427,9 +346,12 @@ impl IsolatedCheckRunner {
             // path with returncode unset.
             let wait_deadline = Instant::now() + Duration::from_secs(15);
             loop {
-                match child.try_wait() {
+                match handle.try_wait() {
                     Ok(Some(status)) => {
-                        returncode = status.code().map(|code| code as i64).unwrap_or(-1);
+                        returncode = match status {
+                            ExitStatus::Exited(code) => code as i64,
+                            ExitStatus::Signaled(_) => -1,
+                        };
                         if returncode != 0 && failure.is_none() {
                             failure =
                                 Some(PublicationError::Code("verification_failed".to_string()));
@@ -457,13 +379,15 @@ impl IsolatedCheckRunner {
                     }
                 }
             }
-            process = Some(child);
+            process = Some(handle);
         };
         outcome();
         // finally: stop the scope and reap the process.
         let proof = self.supervisor.stop(&unit);
         let reaped = match process.as_mut() {
-            Some(child) => terminate_and_reap(child, 2.0, 2.0).unwrap_or(false),
+            Some(handle) => handle
+                .terminate_and_reap(Duration::from_secs(2), Duration::from_secs(2))
+                .unwrap_or(false),
             None => true,
         };
         let cleanup = reaped && proof.map(|proof| proof.scope_stopped).unwrap_or(false);

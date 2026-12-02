@@ -1,0 +1,23 @@
+int4_columns:
+  - table: forge_external_workflow.workflows
+    columns: [plan_revisions, code_revisions]
+  - table: forge_external_workflow.actions
+    columns: [generation, checkpoint_generation]
+  - table: forge_external_workflow.plan_approve_overrides
+    columns: [prior_plan_revisions]
+text_columns:
+  - owner_id
+  - worker_id
+uuid_exact_columns:
+  - id
+casts:
+  - variant: Ts
+    cast: "::timestamptz"
+  - variant: Int
+    cast: "::bigint"
+  - variant: Int4
+    cast: "::integer"
+  - variant: Json
+    cast: "::jsonb"
+  - variant: Uuid
+    cast: "::uuid"

@@ -1,10 +1,6 @@
-//! The coordinator's WorkflowDecisionPort over PgWorkStore:
-//! plan_decide / review_decide / resume delegate to the S0
-//! ports (each in its own transaction, per the fused-store
-//! split) and the Python receipt document is reconstructed from
-//! the ControlOutcome - plus, for review_decide, the repair
-//! task id the schedule_repair function persisted on the local
-//! review row.
+//! Legacy standalone WorkflowDecisionPort over PgWorkStore, retained for public
+//! constructor compatibility. Native workflow services use WorkflowTx::transition
+//! on the current transaction; these methods cannot supply managed authority.
 
 use serde_json::{json, Value};
 use tokio_postgres::types::ToSql;

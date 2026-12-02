@@ -60,7 +60,7 @@ use forge_work_publication::native_jenkins::{
     SharedNativeCi,
 };
 use forge_work_publication::native_repair::BranchFirstRepairProvider;
-use forge_work_publication::post_merge::PostMergeWorker;
+use forge_work_publication::post_merge::{PostMergeWorker, StageEvidenceContext};
 use forge_work_publication::post_merge_provider::PostMergeProviderFactory;
 use forge_work_publication::publication::PublicationWorker;
 use forge_work_publication::publication_checks::IsolatedCheckRunner;
@@ -89,13 +89,14 @@ use crate::worker_composition::{passfile_password, pg_config_for};
 type FactoryResult<T> = Result<T, String>;
 
 fn executor() -> Box<dyn CommandExecutor> {
-    Box::new(ProcessCommandExecutor)
+    Box::new(ProcessCommandExecutor::default())
 }
 
 fn provider_string(error: ProviderError) -> String {
     match error {
         ProviderError::Publication(publication) => publication.to_string(),
         ProviderError::Other(message) => message,
+        ProviderError::SourceArtifacts(error) => error.code,
     }
 }
 
@@ -155,56 +156,61 @@ fn supervisor(worker: &WorkerConfig) -> FactoryResult<Box<dyn SupervisorPort + S
     ))))
 }
 
-/// Bounded raw git for the artifact/delivery ports (the host's
-/// _git with an explicit timeout).
+/// Execute a bounded git query through any universal process `IoClient` using
+/// studio-grade `GitPolicy` and an explicit caller timeout bound.
+pub fn git_bytes_timeout_with<P>(
+    client: &P,
+    repo: &Path,
+    args: &[&str],
+    timeout_seconds: f64,
+) -> Result<Vec<u8>, String>
+where
+    P: forge_core::io_client::IoClient<
+            Request = forge_clients::process::ProcessRequest,
+            Response = forge_clients::process::ProcessResponse,
+            Error = forge_clients::process::ProcessError,
+        > + Clone,
+{
+    let secs = if timeout_seconds.is_finite() {
+        timeout_seconds.max(0.1)
+    } else {
+        0.1
+    };
+    let git = forge_clients::git::GitClient::with_default_policy(client.clone());
+    git.run_bytes_with_timeout(repo, args, Duration::from_secs_f64(secs))
+        .map_err(|err| match err {
+            forge_clients::git::GitError::Process(
+                forge_clients::process::ProcessError::TimedOut { .. },
+            ) => "git timed out".to_string(),
+            forge_clients::git::GitError::NonZero { status, stderr, .. } => {
+                format!("git exited with {status}: {stderr}")
+            }
+            other => other.to_string(),
+        })
+}
+
+/// Execute a bounded git query through the core process facade using
+/// studio-grade `GitPolicy` and an explicit caller timeout bound.
+pub fn git_bytes_timeout_with_facade(
+    facade: &forge_clients::boot::FacadeProvider,
+    repo: &Path,
+    args: &[&str],
+    timeout_seconds: f64,
+) -> Result<Vec<u8>, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    let shared = forge_clients::process::SharedProcessIo::new(Arc::clone(client.raw()));
+    git_bytes_timeout_with(&shared, repo, args, timeout_seconds)
+}
+
+/// Bounded git for the artifact/delivery ports (the host's
+/// _git with an explicit timeout) via `forge_clients::git::GitClient`.
 fn git_bytes_timeout(repo: &Path, args: &[&str], timeout_seconds: f64) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let mut child = std::process::Command::new("/usr/bin/git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
-    let stdout_thread = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut bytes);
-        bytes
-    });
-    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
-    let stderr_thread = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = std::time::Instant::now() + Duration::from_secs_f64(timeout_seconds.max(0.0));
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let stdout = stdout_thread.join().unwrap_or_default();
-                let stderr = stderr_thread.join().unwrap_or_default();
-                if status.success() {
-                    return Ok(stdout);
-                }
-                return Err(format!(
-                    "git exited with {status}: {}",
-                    String::from_utf8_lossy(&stderr)
-                ));
-            }
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("git timed out".to_string());
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
+    git_bytes_timeout_with(
+        &forge_clients::process::SystemProcessClient::new(forge_clients::process::Config::default()),
+        repo,
+        args,
+        timeout_seconds,
+    )
 }
 
 fn git_port() -> Arc<dyn GitArtifactGitPort + Send + Sync> {
@@ -319,8 +325,12 @@ fn validate_factory_selection(
     }
     if (config.delivery_enabled
         && (!config.post_merge_enabled
-            || !["forge-sdlc-jenkins-v2", "forge-sdlc-jenkins-v3"]
-                .contains(&config.jenkins_verification_profile.as_str())))
+            || ![
+                "forge-sdlc-jenkins-v2",
+                "forge-sdlc-jenkins-v3",
+                "forge-sdlc-jenkins-v4",
+            ]
+            .contains(&config.jenkins_verification_profile.as_str())))
         || ((config.release_enabled || config.source_observation_enabled)
             && !config.delivery_enabled)
     {
@@ -474,6 +484,43 @@ fn jenkins_events(
     ))
 }
 
+struct SharedJenkinsObserver(Arc<Mutex<Box<dyn JenkinsObserverPort>>>);
+
+impl JenkinsObserverPort for SharedJenkinsObserver {
+    fn find(
+        &mut self,
+        job: &str,
+        expected: &Value,
+    ) -> Result<
+        Option<(String, Value)>,
+        forge_work_publication::jenkins_observer::JenkinsObserverError,
+    > {
+        self.0
+            .lock()
+            .map_err(|_| {
+                forge_work_publication::jenkins_observer::JenkinsObserverError::Unavailable(
+                    "observer lock unavailable".into(),
+                )
+            })?
+            .find(job, expected)
+    }
+    fn assert_scope(
+        &mut self,
+        job: &str,
+        endpoint: &str,
+        parameters: &[String],
+    ) -> Result<(), forge_work_publication::jenkins_observer::JenkinsObserverError> {
+        self.0
+            .lock()
+            .map_err(|_| {
+                forge_work_publication::jenkins_observer::JenkinsObserverError::Unavailable(
+                    "observer lock unavailable".into(),
+                )
+            })?
+            .assert_scope(job, endpoint, parameters)
+    }
+}
+
 /// default_store_factory's handle set plus the factory's create():
 /// build the fully composed publication worker.
 pub fn create_publication_worker(
@@ -482,6 +529,12 @@ pub fn create_publication_worker(
     observer: Option<Box<dyn JenkinsObserverPort>>,
 ) -> FactoryResult<PublicationWorker> {
     validate_factory_selection(config, observer.is_some())?;
+    let observer = observer.map(|port| Arc::new(Mutex::new(port)));
+    let selected_observer = || {
+        observer.as_ref().map(|port| {
+            Box::new(SharedJenkinsObserver(Arc::clone(port))) as Box<dyn JenkinsObserverPort>
+        })
+    };
     let state_root = config.state_root();
     if !state_root.exists() {
         use std::os::unix::fs::DirBuilderExt;
@@ -556,7 +609,7 @@ pub fn create_publication_worker(
             identity_provider: make_identity_provider(config)?,
             branch_provider: make_branch_provider(config, &pg)?
                 .map(|provider| Box::new(provider) as Box<dyn BranchProviderObject>),
-            observer,
+            observer: selected_observer(),
             jenkins_execute: executor(),
             execute: executor(),
             git_port: git_port(),
@@ -699,7 +752,7 @@ pub fn create_publication_worker(
         let provider = PostMergeProviderFactory {
             config: config.clone(),
         }
-        .create(executor(), executor(), git_port())
+        .create_with_observer(executor(), executor(), git_port(), selected_observer())
         .map_err(provider_string)?;
         if config.source_observation_enabled {
             // A second delivery port over the same validated
@@ -716,7 +769,7 @@ pub fn create_publication_worker(
             selected.state_root = state_root.join("native-ci");
             let delivery = DeliveryProviderFactory {
                 config: selected,
-                observer: None,
+                observer: selected_observer(),
             }
             .create(executor(), executor(), git_port())
             .map_err(|error| error.to_string())?;
@@ -733,8 +786,14 @@ pub fn create_publication_worker(
         } else {
             delivery_store.clone()
         };
+        let stage_evidence = StageEvidenceContext {
+            results_root: Some(provider.delivery.config.results_root.clone()),
+            job_name: provider.delivery.config.jenkins_job.clone(),
+            port: Box::new(PgDeliveryWorkers::new(pg.clone())),
+        };
         let mut worker =
             PostMergeWorker::new(config.clone(), post_merge_store, Box::new(provider))?;
+        worker.stage_evidence = Some(stage_evidence);
         worker.stop = Arc::clone(&stop);
         post_merge = Some(worker);
     }
@@ -803,3 +862,53 @@ pub fn load_publication_config(path: &Path) -> FactoryResult<PublicationConfig> 
         Some(path.to_path_buf()),
     )
 }
+
+/// Compose the standalone external delivery daemon with its own configured
+/// reconciler identity, the same pinned provider and the optional read observer.
+pub fn external_delivery_worker(
+    config: DeliveryConfig,
+    observer: Option<Box<dyn JenkinsObserverPort>>,
+    stop: Arc<AtomicBool>,
+) -> Result<forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker, String> {
+    use crate::external_delivery_adapter::PgExternalDeliveryStore;
+    use forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker;
+    let pg = PgConfig {
+        host: config.database["host"]
+            .as_str()
+            .ok_or("Missing reconciler host")?
+            .into(),
+        port: u16::try_from(
+            config.database["port"]
+                .as_u64()
+                .ok_or("Missing reconciler port")?,
+        )
+        .map_err(|_| "Invalid port")?,
+        dbname: config.database["name"]
+            .as_str()
+            .ok_or("Missing reconciler database")?
+            .into(),
+        user: config.database["user"]
+            .as_str()
+            .ok_or("Missing reconciler role")?
+            .into(),
+        password: None,
+        owner: config.owner.clone(),
+        connect_timeout: Duration::from_secs(4),
+        statement_timeout: Duration::from_secs(10),
+    };
+    let dao = PgExternalDeliveryStore::new(pg, &config.owner).map_err(|e| e.to_string())?;
+    let worker_id = config.worker_id.clone();
+    let delivery = DeliveryProviderFactory { config, observer }
+        .create(executor(), executor(), git_port())
+        .map_err(|e| e.to_string())?;
+    Ok(ExternalDeliveryWorker {
+        dao: std::rc::Rc::new(std::cell::RefCell::new(Box::new(dao))),
+        delivery,
+        worker_id,
+        stop,
+    })
+}
+
+#[cfg(test)]
+#[path = "publication_composition_observer_test.rs"]
+mod observer_tests;

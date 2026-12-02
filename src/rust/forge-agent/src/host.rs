@@ -6,6 +6,8 @@ use crate::{
     dispatch::{Codec, Service},
     AppError,
 };
+use forge_clients::boot::{register, CoreMode, FacadeConfig, FacadeProvider};
+use forge_clients::node::NodeConfig;
 use forge_core::bootstrap::Registry;
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, Envelope, Header, Payload, RouteKey};
@@ -33,7 +35,6 @@ use forge_remote_https::{
     ide::{register_ide_client, IdeClientConfig},
     register_client,
 };
-use forge_system::node::{self, NodeClient, NodeCommand, NodeConfig, NodeResponse, NodeTask};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -41,24 +42,19 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-struct Observation(Singleton<NodeTask<NodeClient>>);
+struct Observation(FacadeProvider);
 impl IoClient for Observation {
     type Request = ReadNodeInfo;
     type Response = NodeInfo;
     type Error = RemoteError;
     fn execute(&self, _: ReadNodeInfo) -> Result<NodeInfo, RemoteError> {
-        let task = self.0.acquire().unwrap_or_else(|n| match n {});
-        match task
-            .run(NodeCommand::Info)
-            .map_err(|_| RemoteError::Unavailable)?
-        {
-            NodeResponse::Info(v) => Ok(NodeInfo {
-                node: v.id,
-                target_os: v.target_os.into(),
-                target_arch: v.target_arch.into(),
-            }),
-            _ => Err(RemoteError::InvalidResponse),
-        }
+        let node = self.0.node().map_err(|_| RemoteError::Unavailable)?;
+        let v = node.info().map_err(|_| RemoteError::Unavailable)?;
+        Ok(NodeInfo {
+            node: v.id,
+            target_os: v.target_os.into(),
+            target_arch: v.target_arch.into(),
+        })
     }
 }
 struct Sources(BTreeMap<ProjectAlias, Singleton<forge_ide::source::SourceTask<NativeFiles>>>);
@@ -128,9 +124,11 @@ where
     }
     let staged = Registry::new()
         .register(
-            node::register(NodeConfig::Local {
-                id: target.node().into(),
-            })
+            register(
+                FacadeConfig::empty().with_node(CoreMode::production(NodeConfig::Local {
+                    id: target.node().into(),
+                })),
+            )
             .map_err(assembly)?,
         )
         .map_err(assembly)?
@@ -156,12 +154,10 @@ where
         .map_err(assembly)?
         .into_factories();
     #[cfg(unix)]
-    let ((((), node), projects), writer_factories) = clients;
+    let ((((), facade_factory), projects), writer_factories) = clients;
     #[cfg(not(unix))]
-    let (((), node), projects) = clients;
-    let observation = Observation(Singleton::new(NodeTask::new(
-        node.client.create().map_err(assembly)?,
-    )));
+    let (((), facade_factory), projects) = clients;
+    let observation = Observation(facade_factory.create().map_err(assembly)?);
     let mut handles = BTreeMap::new();
     let mut sources = BTreeMap::new();
     for (alias, factory) in projects.into_factories() {

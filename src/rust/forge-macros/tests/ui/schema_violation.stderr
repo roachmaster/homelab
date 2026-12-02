@@ -1,0 +1,5 @@
+error: fixtures/bad_data.yaml (validated against fixtures/schema.yaml): template schema at $.default_count: expected i64
+ --> tests/ui/schema_violation.rs:2:5
+  |
+2 |     "fixtures/bad_data.yaml",
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^

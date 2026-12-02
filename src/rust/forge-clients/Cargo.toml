@@ -1,0 +1,173 @@
+[package]
+name = "forge-clients"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+description = "Unified IoClient facade crate for Forge providing feature-gated process, git, disk, node, and tool command family clients over boot-selected Production, Memory, or Spy cores."
+
+[features]
+default = []
+unix-signals = ["dep:nix"]
+process = ["unix-signals"]
+process-streaming = ["process"]
+git = ["process"]
+cargo = ["process"]
+make = ["process"]
+nodejs = ["process"]
+pg = ["process"]
+systemd = ["process"]
+ssh = ["process"]
+rclone = ["process"]
+trunk = ["process"]
+python = ["process"]
+rustc = ["process"]
+ip = ["process"]
+fifo = ["process"]
+kill = ["process"]
+gh = ["process"]
+procps = ["process"]
+ss = ["process"]
+gpg = ["process"]
+apt = ["process"]
+uname = ["process"]
+disk = []
+fs = []
+node = []
+test-doubles = []
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-core.workspace = true
+forge-macros.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["process", "signal"], optional = true }
+
+[[test]]
+name = "boot_conformance"
+path = "tests/boot_conformance.rs"
+required-features = ["process", "process-streaming", "git", "disk", "fs", "node", "test-doubles"]
+
+[[test]]
+name = "tool_families_conformance"
+path = "tests/tool_families_conformance.rs"
+required-features = [
+    "cargo",
+    "make",
+    "nodejs",
+    "pg",
+    "systemd",
+    "ssh",
+    "rclone",
+    "trunk",
+    "python",
+    "rustc",
+    "ip",
+    "fifo",
+    "kill",
+    "gh",
+    "procps",
+    "ss",
+    "gpg",
+    "apt",
+    "uname",
+    "test-doubles",
+]
+
+[[test]]
+name = "uname_unit"
+path = "tests/uname_unit.rs"
+required-features = ["uname", "test-doubles"]
+
+[[test]]
+name = "fifo_unit"
+path = "tests/fifo_unit.rs"
+required-features = ["fifo", "test-doubles"]
+
+[[test]]
+name = "ss_unit"
+path = "tests/ss_unit.rs"
+required-features = ["ss", "test-doubles"]
+
+[[test]]
+name = "gpg_unit"
+path = "tests/gpg_unit.rs"
+required-features = ["gpg", "test-doubles"]
+
+[[test]]
+name = "trunk_unit"
+path = "tests/trunk_unit.rs"
+required-features = ["trunk", "test-doubles"]
+
+[[test]]
+name = "make_unit"
+path = "tests/make_unit.rs"
+required-features = ["make", "test-doubles"]
+
+[[test]]
+name = "kill_unit"
+path = "tests/kill_unit.rs"
+required-features = ["kill", "test-doubles"]
+
+[[test]]
+name = "python_unit"
+path = "tests/python_unit.rs"
+required-features = ["python", "test-doubles"]
+
+[[test]]
+name = "nodejs_unit"
+path = "tests/nodejs_unit.rs"
+required-features = ["nodejs", "test-doubles"]
+
+[[test]]
+name = "procps_unit"
+path = "tests/procps_unit.rs"
+required-features = ["procps", "test-doubles"]
+
+[[test]]
+name = "apt_unit"
+path = "tests/apt_unit.rs"
+required-features = ["apt", "test-doubles"]
+
+[[test]]
+name = "gh_unit"
+path = "tests/gh_unit.rs"
+required-features = ["gh", "test-doubles"]
+
+[[test]]
+name = "rustc_unit"
+path = "tests/rustc_unit.rs"
+required-features = ["rustc", "test-doubles"]
+
+[[test]]
+name = "ip_unit"
+path = "tests/ip_unit.rs"
+required-features = ["ip", "test-doubles"]
+
+[[test]]
+name = "systemd_unit"
+path = "tests/systemd_unit.rs"
+required-features = ["systemd", "test-doubles"]
+
+[[test]]
+name = "rclone_unit"
+path = "tests/rclone_unit.rs"
+required-features = ["rclone", "test-doubles"]
+
+[[test]]
+name = "cargo_unit"
+path = "tests/cargo_unit.rs"
+required-features = ["cargo", "test-doubles"]
+
+[[test]]
+name = "ssh_unit"
+path = "tests/ssh_unit.rs"
+required-features = ["ssh", "test-doubles"]
+
+[[test]]
+name = "pg_unit"
+path = "tests/pg_unit.rs"
+required-features = ["pg", "test-doubles"]

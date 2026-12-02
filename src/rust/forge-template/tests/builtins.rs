@@ -316,6 +316,27 @@ fn cases() -> Vec<Case> {
             input: text("2.5"),
             expected: Value::Float(2.5),
         },
+        Case {
+            method: "rust_str",
+            arguments: "",
+            arity: 0,
+            input: text("a\"b\\c\nd"),
+            expected: text("\"a\\\"b\\\\c\\nd\""),
+        },
+        Case {
+            method: "doc_lines",
+            arguments: "\"/// \"",
+            arity: 1,
+            input: Value::List(vec![text("first"), text(""), text("second")]),
+            expected: text("/// first\n///\n/// second"),
+        },
+        Case {
+            method: "rust_ident",
+            arguments: "",
+            arity: 0,
+            input: text("NodeTask_1"),
+            expected: text("NodeTask_1"),
+        },
     ]
 }
 
@@ -327,12 +348,12 @@ fn assert_method_error(error: TemplateError, method: &str) {
 }
 
 #[test]
-fn all_38_registered_builtins_have_typed_happy_path_coverage() {
+fn all_41_registered_builtins_have_typed_happy_path_coverage() {
     let methods = MethodRegistry::new();
     let registered: BTreeSet<_> = methods.names().collect();
     let cases = cases();
     let exercised: BTreeSet<_> = cases.iter().map(|case| case.method).collect();
-    assert_eq!(registered.len(), 38);
+    assert_eq!(registered.len(), 41);
     assert_eq!(exercised, registered);
     for case in cases {
         assert_eq!(
@@ -958,6 +979,83 @@ fn list_containment_compares_scalar_types_and_does_not_coerce() {
         assert_eq!(
             evaluate(receiver, expression).unwrap(),
             Value::Bool(expected)
+        );
+    }
+}
+
+#[test]
+fn rust_str_escapes_rust_literal_controls_and_preserves_verbatim_in_raw_tags() {
+    let schema = Schema::Object {
+        fields: [(
+            "help".into(),
+            Field {
+                schema: Schema::Text,
+                required: true,
+            },
+        )]
+        .into(),
+        allow_unknown: false,
+    };
+    let value = object(&[(
+        "help",
+        text("Read <tag> & 'quote' \"hi\"\\path\nline2\r\t\0\x07 — ok"),
+    )]);
+    assert_eq!(
+        render("{{{help.rust_str()}}}", &value, &schema).unwrap(),
+        "\"Read <tag> & 'quote' \\\"hi\\\"\\\\path\\nline2\\r\\t\\0\\u{7} — ok\""
+    );
+    assert_method_error(
+        evaluate(Value::Int(1), "rust_str()").unwrap_err(),
+        "rust_str",
+    );
+}
+
+#[test]
+fn doc_lines_formats_nonempty_and_blank_lines_and_rejects_newlines_or_non_text() {
+    let schema = Schema::List(Box::new(Schema::Text));
+    assert_eq!(
+        render(
+            "{{{ .doc_lines(\"    /// \") }}}",
+            &Value::List(vec![]),
+            &schema
+        )
+        .unwrap(),
+        ""
+    );
+    assert_eq!(
+        render(
+            "{{{ .doc_lines(\"    /// \") }}}",
+            &Value::List(vec![text("Line 1"), text(""), text("Line 2")]),
+            &schema
+        )
+        .unwrap(),
+        "    /// Line 1\n    ///\n    /// Line 2"
+    );
+    assert_method_error(
+        evaluate(Value::List(vec![text("a\nb")]), "doc_lines(\"/// \")").unwrap_err(),
+        "doc_lines",
+    );
+    assert_method_error(
+        evaluate(Value::List(vec![Value::Int(1)]), "doc_lines(\"/// \")").unwrap_err(),
+        "doc_lines",
+    );
+    assert_method_error(
+        evaluate(text("not a list"), "doc_lines(\"/// \")").unwrap_err(),
+        "doc_lines",
+    );
+}
+
+#[test]
+fn rust_ident_accepts_valid_identifiers_and_rejects_invalid_and_keywords() {
+    for valid in ["Catalog", "_helper", "Node_1", "self_check"] {
+        assert_eq!(evaluate(text(valid), "rust_ident()").unwrap(), text(valid));
+    }
+    for invalid in [
+        "", "_", "1abc", "a-b", "a.b", "café", "fn", "match", "Self", "try", "yield", "gen",
+    ] {
+        assert_method_error(
+            evaluate(text(invalid), "rust_ident()").unwrap_err(),
+            "rust_ident",
         );
     }
 }

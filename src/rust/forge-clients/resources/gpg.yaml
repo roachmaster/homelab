@@ -1,0 +1,43 @@
+family: gpg
+type_prefix: Gpg
+doc: "`gpg` batch inspection"
+programs:
+  - field: program
+    const_name: DEFAULT_GPG_PROGRAM
+    default: gpg
+ops:
+  - name: show_keys
+    doc: "`gpg --batch --show-keys`"
+    program_field: program
+    options_type: GpgShowKeysOptions
+    options_copy: false
+    options_by_ref: true
+    options_fields:
+      - name: key_path
+        rust_type: "std::path::PathBuf"
+      - name: with_colons
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - non_empty_path: true
+        field: key_path
+        error_field: "gpg.show_keys.key_path"
+      - extra_args: true
+        field: extra_args
+        error_field: "gpg.show_keys.extra_args"
+    argv_steps:
+      - literal: "--batch"
+      - literal: "--show-keys"
+      - bool_flag: true
+        field: with_colons
+        flag: "--with-colons"
+      - required_path: key_path
+      - extend_args: extra_args
+  - name: version
+    doc: "`gpg --version`"
+    program_field: program
+    no_options: true
+    return_raw_response: true
+    argv_steps:
+      - literal: "--version"

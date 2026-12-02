@@ -1,0 +1,31 @@
+owner:
+  name: Catalog
+  declare: true
+
+commands:
+  - name: "node.info"
+    help: "Read a configured remote node through admitted HTTPS."
+    arguments:
+      - name: "node"
+        help: "Configured node name, not an endpoint URL."
+        data_type: Text
+        required: true
+  - name: "ide.inspect"
+    help: "Inspect an authorized server-owned project alias."
+    arguments:
+      - name: "node"
+        help: "Configured node name."
+        data_type: Text
+        required: true
+      - name: "project"
+        help: "Server-owned project alias, not a filesystem path."
+        data_type: Text
+        required: true
+
+extra_arguments:
+  - const_name: HELP
+    name: "--help / -h"
+    help: "Show usage without opening config or connecting."
+    data_type: Bool
+    required: false
+    default: "false"

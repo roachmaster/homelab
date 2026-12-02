@@ -1,0 +1,10 @@
+owner:
+  name: DiscoverCommands
+  declare: true
+  doc:
+    - "Description is reusable without the Task execution stereotype."
+
+commands:
+  - name: "system.commands"
+    help: "List this application's registered commands"
+    arguments: []

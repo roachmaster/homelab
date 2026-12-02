@@ -1,0 +1,445 @@
+allowed_edges:
+  - { source: forge-ci-verifier, target: forge-core, kind: normal }
+  - { source: forge-ci-verifier, target: forge-jenkins, kind: normal }
+  - { source: forge-ci-verifier, target: forge-scene, kind: dev }
+  - { source: forge-ci-service, target: forge-core, kind: normal }
+  - { source: forge-ci-service, target: forge-clients, kind: normal }
+  - { source: forge-ci-service, target: forge-clients, kind: dev }
+  - { source: forge-ci-service, target: forge-jenkins, kind: normal }
+  - { source: forge-ci-service, target: forge-scene, kind: dev }
+  - { source: forge-k8s, target: forge-core, kind: normal }
+  - { source: forge-k8s, target: forge-clients, kind: normal }
+  - { source: forge-k8s, target: forge-clients, kind: dev }
+  - { source: forge-jenkins, target: forge-core, kind: normal }
+  - { source: forge-jenkins, target: forge-macros, kind: normal }
+  - { source: forge-jenkins, target: forge-clients, kind: normal }
+  - { source: forge-jenkins, target: forge-clients, kind: dev }
+  - { source: forge-usage, target: forge-core, kind: normal }
+  - { source: forge-portal-release-actor, target: forge-core, kind: normal }
+  - { source: forge-portal-release-actor, target: forge-jenkins, kind: normal }
+  - { source: forge-portal-release-actor, target: forge-clients, kind: normal }
+  - { source: forge-portal-release-actor, target: forge-clients, kind: dev }
+  - { source: forge-portal-release-actor, target: forge-scene, kind: dev }
+  - { source: forge-agent-driver, target: forge-core, kind: normal }
+  - { source: forge-agent-driver, target: forge-clients, kind: normal }
+  - { source: forge-agent-driver, target: forge-clients, kind: dev }
+  - { source: forge-agent-driver, target: forge-scene, kind: dev }
+  - { source: forge-services, target: forge-core, kind: normal }
+  - { source: forge-services, target: forge-clients, kind: normal }
+  - { source: forge-services, target: forge-clients, kind: dev }
+  - { source: forge-services, target: forge-scene, kind: dev }
+  - { source: forge-studio, target: forge-core, kind: normal }
+  - { source: forge-studio, target: forge-clients, kind: normal }
+  - { source: forge-studio, target: forge-clients, kind: dev }
+  - { source: forge-studio, target: forge-scene, kind: dev }
+  - { source: forge-clients, target: forge-core, kind: normal }
+  - { source: forge-clients, target: forge-macros, kind: normal }
+  - { source: forge-mcp-db, target: forge-core, kind: normal }
+  - { source: forge-ide-ui, target: forge-macros, kind: normal }
+  - { source: forge-ide-web, target: forge-ide-ui, kind: normal }
+  - { source: forge-ide-web, target: forge-core, kind: normal }
+  - { source: forge-ide-web, target: forge-template, kind: normal }
+  - { source: forge-ide-web, target: forge-game-runtime, kind: normal }
+  - { source: forge-ide-web-host, target: forge-core, kind: normal }
+  - { source: forge-ide-web-host, target: forge-macros, kind: normal }
+  - { source: forge-ide-web-host, target: forge-ide, kind: normal }
+  - { source: forge-ide-web-host, target: forge-ide-ui, kind: normal }
+  - { source: forge-ide-web-host, target: forge-remote, kind: normal }
+  - { source: forge-ide-web-host, target: forge-remote-https, kind: normal }
+  - { source: forge-ide-web-host, target: forge-ide-ui, kind: build }
+  - { source: forge-ide-web-host, target: forge-scene, kind: dev }
+  - { source: forge-jobs, target: forge-core, kind: normal }
+  - { source: forge-foundation, target: forge-core, kind: normal }
+  - { source: forge-scene, target: forge-template, kind: normal }
+  - { source: forge-scene, target: forge-ci-service, kind: dev }
+  - { source: forge-scene, target: forge-k8s, kind: dev }
+  - { source: forge-scene, target: forge-mcp-db, kind: dev }
+  - { source: forge-scene, target: forge-core, kind: dev }
+  - { source: forge-scene, target: forge-foundation, kind: dev }
+  - { source: forge-scene, target: forge-jobs, kind: dev }
+  - { source: forge-scene, target: forge-jenkins, kind: dev }
+  - { source: forge-scene, target: forge-local, kind: dev }
+  - { source: forge-scene, target: forge-mcp, kind: dev }
+  - { source: forge-scene, target: forge-mcp-host, kind: dev }
+  - { source: forge-scene, target: forge-work-worker, kind: dev }
+  - { source: forge-scene, target: forge-work, kind: dev }
+  - { source: forge-scene, target: forge-work-publication, kind: dev }
+  - { source: forge-scene, target: forge-usage, kind: dev }
+  - { source: forge-scene, target: forge-repo-tools, kind: dev }
+  - { source: forge-scene, target: forge-clients, kind: dev }
+  - { source: forge-agent, target: forge-core, kind: normal }
+  - { source: forge-agent, target: forge-macros, kind: normal }
+  - { source: forge-agent, target: forge-clients, kind: normal }
+  - { source: forge-agent, target: forge-ide, kind: normal }
+  - { source: forge-agent, target: forge-remote, kind: normal }
+  - { source: forge-agent, target: forge-remote-https, kind: normal }
+  - { source: forge-remote, target: forge-core, kind: normal }
+  - { source: forge-remote-https, target: forge-remote, kind: normal }
+  - { source: forge-remote-https, target: forge-core, kind: normal }
+  - { source: forge-remote-https, target: forge-ide, kind: normal }
+  - { source: forge-remote-https, target: forge-clients, kind: dev }
+  - { source: forge-remote-https, target: forge-core, kind: dev }
+  - { source: forge-ide, target: forge-core, kind: normal }
+  - { source: forge-ide, target: forge-macros, kind: normal }
+  - { source: forge-ide, target: forge-remote, kind: normal }
+  - { source: forge-template, target: forge-core, kind: normal }
+  - { source: forge-template, target: forge-core, kind: dev }
+  - { source: forge-macros, target: forge-template, kind: normal }
+  - { source: forge-system, target: forge-clients, kind: normal }
+  - { source: forge-system, target: forge-core, kind: normal }
+  - { source: forge-local, target: forge-jenkins, kind: normal }
+  - { source: forge-local, target: forge-core, kind: normal }
+  - { source: forge-local, target: forge-macros, kind: normal }
+  - { source: forge-local, target: forge-clients, kind: normal }
+  - { source: forge-terminal, target: forge-jenkins, kind: normal }
+  - { source: forge-terminal, target: forge-local, kind: normal }
+  - { source: forge-terminal, target: forge-core, kind: normal }
+  - { source: forge-terminal, target: forge-jobs, kind: normal }
+  - { source: forge-mcp, target: forge-core, kind: normal }
+  - { source: forge-mcp-host, target: forge-core, kind: normal }
+  - { source: forge-mcp-host, target: forge-mcp, kind: normal }
+  - { source: forge-postgres, target: forge-mcp-db, kind: dev }
+  - { source: forge-postgres, target: forge-scene, kind: dev }
+  - { source: forge-postgres, target: forge-core, kind: normal }
+  - { source: forge-postgres, target: forge-macros, kind: normal }
+  - { source: forge-postgres, target: forge-clients, kind: normal }
+  - { source: forge-postgres, target: forge-clients, kind: dev }
+  - { source: forge-postgres, target: forge-work, kind: normal }
+  - { source: forge-postgres, target: forge-work-worker, kind: normal }
+  - { source: forge-postgres, target: forge-work-publication, kind: normal }
+  - { source: forge-postgres, target: forge-jenkins, kind: normal }
+  - { source: forge-postgres, target: forge-usage, kind: normal }
+  - { source: forge-work, target: forge-core, kind: normal }
+  - { source: forge-work, target: forge-macros, kind: normal }
+  - { source: forge-work-worker, target: forge-core, kind: normal }
+  - { source: forge-work-worker, target: forge-macros, kind: normal }
+  - { source: forge-work-worker, target: forge-clients, kind: normal }
+  - { source: forge-work-worker, target: forge-clients, kind: dev }
+  - { source: forge-work-worker, target: forge-usage, kind: normal }
+  - { source: forge-work-worker, target: forge-jenkins, kind: normal }
+  - { source: forge-work-publication, target: forge-core, kind: normal }
+  - { source: forge-work-publication, target: forge-macros, kind: normal }
+  - { source: forge-work-publication, target: forge-clients, kind: normal }
+  - { source: forge-work-publication, target: forge-clients, kind: dev }
+  - { source: forge-work-publication, target: forge-work, kind: normal }
+  - { source: forge-work-publication, target: forge-work-worker, kind: normal }
+  - { source: forge-work-publication, target: forge-jenkins, kind: normal }
+  - { source: forge-host, target: forge-core, kind: normal }
+  - { source: forge-host, target: forge-work, kind: normal }
+  - { source: forge-host, target: forge-work-worker, kind: normal }
+  - { source: forge-host, target: forge-work-publication, kind: normal }
+  - { source: forge-host, target: forge-jenkins, kind: normal }
+  - { source: forge-host, target: forge-usage, kind: normal }
+  - { source: forge-host, target: forge-postgres, kind: normal }
+  - { source: forge-host, target: forge-postgres, kind: dev }
+  - { source: forge-host, target: forge-work, kind: dev }
+  - { source: forge-host, target: forge-scene, kind: dev }
+  - { source: forge-design-forge, target: forge-core, kind: normal }
+  - { source: forge-design-forge, target: forge-scene, kind: dev }
+  - { source: forge-doc-tools, target: forge-core, kind: normal }
+  - { source: forge-doc-tools, target: forge-clients, kind: normal }
+  - { source: forge-doc-tools, target: forge-clients, kind: dev }
+  - { source: forge-doc-tools, target: forge-scene, kind: dev }
+  - { source: forge-asset-cook, target: forge-core, kind: normal }
+  - { source: forge-asset-cook, target: forge-clients, kind: normal }
+  - { source: forge-asset-cook, target: forge-clients, kind: dev }
+  - { source: forge-asset-cook, target: forge-scene, kind: dev }
+  - { source: forge-repo-tools, target: forge-core, kind: normal }
+  - { source: forge-repo-tools, target: forge-macros, kind: normal }
+  - { source: forge-repo-tools, target: forge-clients, kind: normal }
+  - { source: forge-repo-tools, target: forge-clients, kind: dev }
+
+workspace_members:
+  - forge-ci-verifier
+  - forge-ci-service
+  - forge-k8s
+  - forge-hello-service
+  - forge-jenkins
+  - forge-usage
+  - forge-agent-driver
+  - forge-services
+  - forge-portal-release-actor
+  - forge-studio
+  - forge-mcp-db
+  - forge-ide-ui
+  - forge-ide-web
+  - forge-ide-web-host
+  - forge-game-runtime
+  - forge-jobs
+  - forge-core
+  - forge-clients
+  - forge-foundation
+  - forge-scene
+  - forge-agent
+  - forge-remote
+  - forge-remote-https
+  - forge-ide
+  - forge-template
+  - forge-macros
+  - forge-system
+  - forge-local
+  - forge-terminal
+  - forge-mcp
+  - forge-mcp-host
+  - forge-postgres
+  - forge-work
+  - forge-work-worker
+  - forge-work-publication
+  - forge-host
+  - forge-design-forge
+  - forge-doc-tools
+  - forge-asset-cook
+  - forge-repo-tools
+
+external_allowed:
+  - kind: normal
+    package: forge-ci-verifier
+    crates: [serde, serde_json, sha2, uuid, nix, ctrlc]
+  - kind: normal
+    package: forge-ci-service
+    crates: [serde, serde_json, sha2, uuid, ctrlc]
+  - kind: normal
+    package: forge-k8s
+    crates: [serde, serde_json, serde_yaml_ng, sha2]
+  - kind: normal
+    package: forge-hello-service
+    crates: [serde, serde_json, ctrlc]
+  - kind: normal
+    package: forge-jenkins
+    crates: [serde, serde_json, sha2, url, base64, ureq, nix, serde_yaml_ng]
+  - kind: normal
+    package: forge-usage
+    crates: [serde, serde_json, sha2]
+  - kind: normal
+    package: forge-agent-driver
+    crates: [serde, serde_json, serde_yaml_ng, nix]
+  - kind: normal
+    package: forge-services
+    crates: [serde, serde_yaml_ng, nix]
+  - kind: normal
+    package: forge-portal-release-actor
+    crates: [serde_json, sha2, nix]
+  - kind: normal
+    package: forge-studio
+    crates: [serde, serde_json, sha2, tokio, tokio-postgres, uuid]
+  - kind: normal
+    package: forge-mcp-db
+    crates: [serde_json, sha2, base64, tokio, tokio-postgres, rusqlite, nix, uuid, chrono]
+  - kind: normal
+    package: forge-host
+    crates: [serde_json, ctrlc, ureq]
+  - kind: normal
+    package: forge-ide-ui
+    crates: [serde]
+  - kind: normal
+    package: forge-terminal
+    crates: [ctrlc, nix, serde, serde_json]
+  - kind: normal
+    package: forge-jobs
+    crates: [cap-std, serde, serde_json]
+  - kind: normal
+    package: forge-scene
+    crates: [serde, serde_json, serde_yaml_ng]
+  - kind: normal
+    package: forge-ide-web
+    crates: [serde, serde_json, serde_yaml_ng, sha2]
+  - kind: normal
+    package: forge-ide-web-host
+    crates: [serde, serde_json, httparse, getrandom, subtle, sha2, ctrlc, hyper, hyper-util, http-body-util, tokio]
+  - kind: normal
+    package: forge-agent
+    crates: [serde, serde_json, ctrlc]
+  - kind: normal
+    package: forge-remote-https
+    crates: [hyper, hyper-util, http-body-util, tokio, tokio-rustls, rustls, serde, serde_json]
+  - kind: normal
+    package: forge-ide
+    crates: [cap-std, cap-fs-ext, syn, proc-macro2, quote, serde, serde_yaml_ng, sha2, nix, serde_json]
+  - kind: normal
+    package: forge-mcp
+    crates: [serde, serde_json]
+  - kind: normal
+    package: forge-mcp-host
+    crates: [tokio, rmcp, serde, serde_json, reqwest, tokio-postgres, uuid, axum]
+  - kind: normal
+    package: forge-postgres
+    crates: [bytes, futures-util, chrono, nix, serde_json, sha2, tokio, tokio-postgres, uuid]
+  - kind: normal
+    package: forge-work
+    crates: [serde_json, sha2, uuid]
+  - kind: normal
+    package: forge-clients
+    crates: [nix]
+  - kind: normal
+    package: forge-work-worker
+    crates: [serde_json, sha2, uuid, nix]
+  - kind: normal
+    package: forge-work-publication
+    crates: [serde, serde_json, sha2, uuid, base64, rustpython-parser]
+  - kind: normal
+    package: forge-design-forge
+    crates: [serde, serde_json, ureq]
+  - kind: normal
+    package: forge-doc-tools
+    crates: [serde, serde_json, sha2]
+  - kind: normal
+    package: forge-asset-cook
+    crates: [serde, serde_json, sha2]
+  - kind: normal
+    package: forge-repo-tools
+    crates: [proc-macro2, quote, serde, serde_json, serde_yaml_ng, sha2, syn]
+  - kind: normal
+    package: forge-macros
+    crates: [proc-macro2, quote, syn, serde_yaml_ng]
+  - kind: dev
+    package: forge-macros
+    crates: [trybuild]
+  - kind: dev
+    package: forge-scene
+    crates: [uuid, tokio]
+  - kind: dev
+    package: forge-ide-ui
+    crates: [serde_json]
+  - kind: dev
+    package: forge-ide-web-host
+    crates: [rcgen]
+  - kind: dev
+    package: forge-agent
+    crates: [rcgen, nix, rustls]
+  - kind: dev
+    package: forge-remote-https
+    crates: [rcgen]
+  - kind: build
+    package: forge-ide-web-host
+    crates: [serde, serde_json, sha2]
+
+wasm_playtest_profile:
+  - forge-game-runtime
+  - sha2
+  - cfg-if
+  - digest
+  - block-buffer
+  - generic-array
+  - typenum
+  - crypto-common
+
+consumer_profiles:
+  - package: forge-template
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-template, forge-core]
+        message: Renderer public assembly must depend only on the forge-core contracts
+  - package: forge-template
+    extra_args: [--features, cli]
+    checks:
+      - kind: Exact
+        crates: [forge-template, forge-core]
+        message: Template CLI must add no crate beyond the core contracts
+  - package: forge-ide
+    extra_args: []
+    checks:
+      - kind: ForbidAny
+        crates: [serde, serde_yaml_ng]
+        message: IDE default library includes presentation
+      - kind: RequireAll
+        crates: [syn, cap-std, cap-fs-ext]
+        message: IDE lacks real parser/rooted native boundary
+      - kind: ExactForgeSubset
+        crates: [forge-ide, forge-core]
+        message: IDE default has unexpected Forge dependencies
+  - package: forge-ide
+    extra_args: [--features, cli]
+    checks:
+      - kind: RequireAll
+        crates: [serde_yaml_ng]
+        message: IDE CLI lacks required YAML contract
+  - package: forge-remote
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-remote, forge-core]
+        message: Remote conversation port includes a transport/codec or implementation
+  - package: forge-remote-https
+    extra_args: []
+    checks:
+      - kind: RequireAll
+        crates: [rustls, hyper, tokio, serde_json]
+        message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
+      - kind: ForbidAny
+        crates: [rcgen, forge-clients, forge-system, forge-ide, forge-agent]
+        message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
+  - package: forge-ide
+    extra_args: [--features, remote]
+    checks:
+      - kind: RequireAll
+        crates: [forge-remote]
+        message: IDE remote contract must remain transport and presentation free
+      - kind: ForbidAny
+        crates: [serde_json, rustls, hyper, forge-agent, serde_yaml_ng]
+        message: IDE remote contract must remain transport and presentation free
+  - package: forge-agent
+    extra_args: []
+    checks:
+      - kind: RequireAll
+        crates: [forge-ide, forge-remote-https, ctrlc]
+        message: Agent must explicitly select its capabilities
+  - package: forge-terminal
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-core, forge-clients, forge-local, forge-terminal]
+        message: Local terminal consumer has unexpected package dependencies
+  - package: forge-terminal
+    extra_args: [--features, disk]
+    checks:
+      - kind: Exact
+        crates: [forge-core, forge-clients, forge-local, forge-terminal]
+        message: Local terminal consumer has unexpected package dependencies
+  - package: forge-terminal
+    extra_args: [--features, jobs]
+    checks:
+      - kind: Exact
+        crates: [forge-core, forge-clients, forge-local, forge-terminal]
+        message: Local terminal consumer has unexpected package dependencies
+  - package: forge-terminal
+    extra_args: [--features, durable-jobs]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs]
+        message: Durable jobs terminal consumer has unexpected Forge dependencies
+      - kind: RequireAll
+        crates: [ctrlc, nix]
+        message: Durable terminal must select native operator and worker shutdown adapters
+  - package: forge-terminal
+    extra_args: [--all-features]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs, forge-jenkins]
+        message: Durable jobs terminal consumer has unexpected Forge dependencies
+      - kind: RequireAll
+        crates: [ctrlc, nix]
+        message: Durable terminal must select native operator and worker shutdown adapters
+  - package: forge-jenkins
+    extra_args: []
+    checks:
+      - kind: ForbidAny
+        crates: [ureq]
+        message: Jenkins default library unexpectedly requires native HTTP
+  - package: forge-terminal
+    extra_args: [--features, jenkins]
+    checks:
+      - kind: RequireAll
+        crates: [forge-jenkins, ureq]
+        message: Selected Jenkins terminal must include its chosen HTTP adapter
+      - kind: ExactForgeSubset
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jenkins]
+        message: Jenkins terminal changed unrelated Forge dependency edges
+
+local_feature_profiles:
+  - extra_args: []
+    expected_features: []
+  - extra_args: [--features, jobs]
+    expected_features: [jobs]
+  - extra_args: [--features, disk]
+    expected_features: [disk]

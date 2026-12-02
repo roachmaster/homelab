@@ -1,0 +1,19 @@
+{{#string_arrays}}
+const {{name.rust_ident()}}: &[&str] = &[
+{{#items}}
+    {{{.rust_str()}}},
+{{/items}}
+];
+
+{{/string_arrays}}
+{{#status_reasons}}
+fn {{fn_name.rust_ident()}}(status: u16) -> &'static str {
+    match status {
+{{#entries}}
+        {{status}} => {{{reason.rust_str()}}},
+{{/entries}}
+        _ => {{{default_reason.rust_str()}}},
+    }
+}
+
+{{/status_reasons}}

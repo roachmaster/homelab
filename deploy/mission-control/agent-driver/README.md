@@ -8,11 +8,12 @@ From the Homelab checkout on Mission Control, run:
 
 ```bash
 sudo deploy/mission-control/agent-driver/setup-user.sh
-sudo python3 -B deploy/mission-control/agent-driver/benchmark.py --check
-sudo python3 -B deploy/mission-control/agent-driver/benchmark.py
+sudo forge-agent-driver --check
+sudo forge-agent-driver
 ```
 
-Python 3 and PyYAML must be installed. The benchmark reads the existing adapter
+Install or build the `forge-agent-driver` Rust binary (`src/rust/forge-agent-driver`)
+next to `cases.yaml`. The benchmark reads the existing adapter
 credential as root. Each fixture command runs under the dedicated non-login
 `forge-agent-driver` account without supplementary groups. The benchmark translates
 the supported command grammar into fixed executable arguments, runs in a read-only

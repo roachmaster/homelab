@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "forge-hello.fullname" . }}
+  annotations:
+    {{- include "forge-hello.contractAnnotations" . | nindent 4 }}
+  labels:
+    {{- include "forge-hello.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "forge-hello.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "forge-hello.contractAnnotations" . | nindent 8 }}
+      labels:
+        {{- include "forge-hello.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "forge-hello.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: forge-hello-service
+          image: {{ include "forge-hello.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: FORGE_BIND_ADDR
+              value: {{ printf "0.0.0.0:%d" (int .Values.service.targetPort) | quote }}
+            - name: FORGE_SERVICE_NAME
+              value: "forge-hello-service"
+            - name: FORGE_RELEASE_ID
+              value: {{ .Values.release.id | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

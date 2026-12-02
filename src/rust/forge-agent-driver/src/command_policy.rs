@@ -6,10 +6,15 @@
 //! lexing, exactly as upstream, so the lexer's escape paths are
 //! unreachable in practice.
 
-use std::io::Write;
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
+    SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
+};
+use forge_core::io_client::IoClient;
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandError(pub String);
@@ -213,86 +218,66 @@ pub enum ExecuteError {
     Io(std::io::Error),
 }
 
-/// Run the argv pipeline as (uid, gid) in directory, feeding each
-/// stage the previous stage's stdout (execute in command_policy.py).
-/// Supplementary groups are not cleared (CommandExt::groups is
-/// unstable in this toolchain) — the recorded divergence shared with
-/// the S6 process factory.
-pub fn execute(
+/// Build the universal `forge-process` request for one stage of an agent-driver
+/// fixture pipeline.
+pub fn stage_request(
+    argv: &[String],
+    directory: &Path,
+    uid: u32,
+    gid: u32,
+    stdin_bytes: Vec<u8>,
+) -> ProcessRequest {
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: Some(directory.to_path_buf()),
+        env: EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: BTreeMap::from([
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("LC_ALL".to_string(), "C".to_string()),
+                ("HOME".to_string(), "/nonexistent".to_string()),
+            ]),
+        },
+        stdin: StdinPolicy::Bytes(stdin_bytes),
+        stdio: StdioPolicy::Capture {
+            max_stdout: None,
+            max_stderr: None,
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(5)),
+        teardown: TeardownPolicy::KillChild,
+        credentials: Some(UnixCredentials::uid_gid_only(uid, gid)),
+    }
+}
+
+/// Execute the argv pipeline through any universal process `IoClient`.
+pub fn execute_with<C>(
+    client: &C,
     commands: &[Vec<String>],
     directory: &Path,
     uid: u32,
     gid: u32,
-) -> Result<(i32, String, String), ExecuteError> {
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
+) -> Result<(i32, String, String), ExecuteError>
+where
+    C: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
+{
     let mut previous: Vec<u8> = Vec::new();
     for argv in commands {
-        let mut command = Command::new(&argv[0]);
-        command
-            .args(&argv[1..])
-            .current_dir(directory)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_clear()
-            .envs([
-                ("PATH", "/usr/bin:/bin"),
-                ("LC_ALL", "C"),
-                ("HOME", "/nonexistent"),
-            ])
-            .uid(uid)
-            .gid(gid);
-        let mut child = command.spawn().map_err(ExecuteError::Io)?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(&previous);
-            drop(stdin);
-        }
-        let mut stdout_pipe = child.stdout.take();
-        let out_thread = std::thread::spawn(move || {
-            use std::io::Read;
-            let mut data = Vec::new();
-            if let Some(pipe) = stdout_pipe.as_mut() {
-                let _ = pipe.read_to_end(&mut data);
-            }
-            data
-        });
-        let mut stderr_pipe = child.stderr.take();
-        let err_thread = std::thread::spawn(move || {
-            use std::io::Read;
-            let mut data = Vec::new();
-            if let Some(pipe) = stderr_pipe.as_mut() {
-                let _ = pipe.read_to_end(&mut data);
-            }
-            data
-        });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(ExecuteError::Timeout);
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => return Err(ExecuteError::Io(error)),
-            }
-        };
-        let stdout = out_thread.join().unwrap_or_default();
-        let stderr = err_thread.join().unwrap_or_default();
-        let code = status
-            .code()
-            .unwrap_or_else(|| status.signal().map(|s| -s).unwrap_or(-1));
+        let req = stage_request(argv, directory, uid, gid, previous);
+        let response = client.execute(req).map_err(|err| match err {
+            ProcessError::TimedOut { .. } => ExecuteError::Timeout,
+            other => ExecuteError::Io(std::io::Error::other(other.to_string())),
+        })?;
+        let code = response.status.code_or_neg_signal();
         if code != 0 {
             return Ok((
                 code,
-                String::from_utf8_lossy(&stdout).into_owned(),
-                String::from_utf8_lossy(&stderr).into_owned(),
+                String::from_utf8_lossy(&response.stdout).into_owned(),
+                String::from_utf8_lossy(&response.stderr).into_owned(),
             ));
         }
-        previous = stdout;
+        previous = response.stdout;
     }
     Ok((
         0,
@@ -301,75 +286,39 @@ pub fn execute(
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn files() -> Vec<String> {
-        vec!["notes.txt".to_string(), "names.txt".to_string()]
-    }
-
-    #[test]
-    fn grammar_translations() {
-        assert_eq!(
-            parse_command("wc -l notes.txt", &files()).unwrap(),
-            vec![vec!["/usr/bin/wc", "-l", "--", "notes.txt"]]
-        );
-        assert_eq!(
-            parse_command("sort -u names.txt | uniq", &files()).unwrap(),
-            vec![
-                vec!["/usr/bin/sort", "-u", "--", "names.txt"],
-                vec!["/usr/bin/uniq"]
-            ]
-        );
-        assert_eq!(
-            parse_command("grep -n 'beta: 1' names.txt", &files()).unwrap(),
-            vec![vec!["/usr/bin/grep", "-n", "--", "beta: 1", "names.txt"]]
-        );
-        assert_eq!(
-            parse_command("cut -d, -f2 names.txt", &files()).unwrap(),
-            vec![vec![
-                "/usr/bin/cut",
-                "-d",
-                ",",
-                "-f",
-                "2",
-                "--",
-                "names.txt"
-            ]]
-        );
-        assert_eq!(
-            parse_command("head -n 12 notes.txt", &files()).unwrap(),
-            vec![vec!["/usr/bin/head", "-n", "12", "--", "notes.txt"]]
-        );
-    }
-
-    #[test]
-    fn grammar_rejections() {
-        assert!(parse_command("wc -l notes.txt; rm x", &files()).is_err());
-        assert!(parse_command("wc -l $HOME", &files()).is_err());
-        assert!(parse_command("wc -l other.txt", &files()).is_err());
-        assert!(parse_command("sort names.txt | sort", &files()).is_err());
-        assert!(parse_command("head -n 0 notes.txt", &files()).is_err());
-        assert!(parse_command("grep -x beta names.txt", &files()).is_err());
-    }
-
-    #[test]
-    fn execute_runs_pipeline() {
-        let directory =
-            std::env::temp_dir().join(format!("forge-driver-test-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("names.txt"), "beta\nalpha\nbeta\n").unwrap();
-        let commands = parse_command("sort names.txt | uniq", &files()).unwrap();
-        let (code, stdout, _) = execute(
-            &commands,
-            &directory,
-            nix::unistd::geteuid().as_raw(),
-            nix::unistd::getegid().as_raw(),
-        )
-        .unwrap();
-        assert_eq!(code, 0);
-        assert_eq!(stdout, "alpha\nbeta\n");
-        std::fs::remove_dir_all(&directory).ok();
-    }
+/// Execute the argv pipeline through the core process facade.
+pub fn execute_with_facade(
+    facade: &FacadeProvider,
+    commands: &[Vec<String>],
+    directory: &Path,
+    uid: u32,
+    gid: u32,
+) -> Result<(i32, String, String), ExecuteError> {
+    let client = facade
+        .process()
+        .map_err(|err| ExecuteError::Io(std::io::Error::other(err.to_string())))?;
+    execute_with(client.raw().as_ref(), commands, directory, uid, gid)
 }
+
+/// Run the argv pipeline as (uid, gid) in directory, feeding each
+/// stage the previous stage's stdout (execute in command_policy.py).
+/// Supplementary groups are not cleared (expressed via
+/// `UnixCredentials::clear_supplementary_groups: false`).
+pub fn execute(
+    commands: &[Vec<String>],
+    directory: &Path,
+    uid: u32,
+    gid: u32,
+) -> Result<(i32, String, String), ExecuteError> {
+    execute_with(
+        &SystemProcessClient::default(),
+        commands,
+        directory,
+        uid,
+        gid,
+    )
+}
+
+#[cfg(test)]
+#[path = "command_policy_test.rs"]
+mod tests;

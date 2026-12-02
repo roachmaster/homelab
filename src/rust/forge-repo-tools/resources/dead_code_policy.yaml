@@ -1,0 +1,39 @@
+string_lists:
+  - visibility: pub
+    name: DEAD_CODE_CLIPPY_ARGS
+    items:
+      - "--"
+      - "-A"
+      - "clippy::all"
+      - "-D"
+      - "dead_code"
+      - "-D"
+      - "unused_imports"
+      - "-D"
+      - "unused_variables"
+      - "-D"
+      - "unused_mut"
+
+  - name: INTERNAL_PORTAL_PUB_CRATES
+    items:
+      - forge-ide-ui
+      - forge-ide-web
+      - forge-ide-web-host
+      - forge-remote
+      - forge-ide
+
+profile_tables:
+  - name: MINIMAL_NO_DEFAULT_PROFILES
+    entries:
+      - package: forge-ide
+        args: []
+      - package: forge-ide
+        args: ["--features", "remote"]
+      - package: forge-remote-https
+        args: []
+      - package: forge-ide-web
+        args: []
+      - package: forge-template
+        args: []
+      - package: forge-terminal
+        args: []

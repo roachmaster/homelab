@@ -7,16 +7,23 @@ after green tests, and agent-managed local caches. Native workers cannot commit
 or push; Plan/review remain read-only. Older `forge/agent/*` defaults below are
 compatibility bindings requiring receipt-preserving reconciliation before author
 work. The named **legacy machinery-owned publication exception** retains
-`forge/task-<publication-id>` in `work_publication_clients.py:branch_name()` for
+`forge/task-<publication-id>` in `forge-work-publication/src/publication_clients.rs` (`branch_name`) for
 explicit ephemeral policy, legacy identities or missing persistent resolution.
 Preserve frozen receipts; this documentation grants no new permissions.
 
-**Operating note — 26 November 2026:** the event/API runner is deliberately
-stopped and disabled at boot. Coding, publication and external-delivery workers
-are separate services and remain active; this is not a full queue/workflow pause.
-The live database reports schema40. Consolidated source in PR29 adds schema41
-branch/stage contracts and ABI16, with qualification/rollout still outstanding.
-See the [current system picture](../../../docs/design/implementation-status.md).
+**Runtime checkpoint, November 28, 2026.** Main runs the Rust binaries (`forge-runner`,
+`forge-coding-worker`, `forge-publication-worker`, `forge-external-delivery`,
+`forge-gpu-worker`, `forge-pg-proxy`, `forge-ci-verifier`, `forge-mcp-db`) after the
+`deploy/` Python cutover (`b3ab834d`). Workspace
+tabs persist in PostgreSQL through the Rust runner. In dispatch mode it accepts
+standalone GPU submissions at `/v1/runs`, reads their status and events, and
+serves the bounded synchronous `/v1/chat/completions` relay for standalone
+requests. The GPU worker runs on Forge, calls the local model server, and
+publishes its result under the claim's attempt token. The Mission Control
+runner completes the run and publishes its final event. The optional
+PostgreSQL proxy and the external-delivery service each have a separate
+native executable.
+The [agent work log](../../../AGENT_WORK.md) records test and deployment status.
 
 [AGY quota handoff to Codex](../../../docs/architecture/agent-quota-handoff.md)
 describes optional source-bound author delegation, retained Plans/workspaces,
@@ -48,21 +55,21 @@ sequenceDiagram
 
 ## Install and verify
 
+The runner unit selects `/opt/homelab-forge/event-current/bin/forge-runner`.
+The same immutable release supplies the coding worker, publisher, portal
+release actor, and attempt helpers. First-install provisioning validates the
+release files and PostgreSQL grants, and reuses the existing runner token.
+
 ```bash
+sudo deploy/mission-control/agent-runner/setup-runner.sh --check
 sudo deploy/mission-control/agent-runner/setup-runner.sh
-sudo deploy/mission-control/agent-runner/connect-ide.py
 sudo journalctl -u forge-agent-runner.service
 ```
 
-The setup script checks the database, installs the Ubuntu psycopg2 package when
-needed, and installs the native service. systemd supplies separate incoming and
-outgoing bearer credentials. The incoming credential is created under
-`/etc/homelab-forge/agent-runner/`. Keep it on Mission Control.
-
-The IDE connection script updates the existing chat relay endpoint, restarts the
-web host, and checks an authenticated chat plus its database events. It restores
-the previous configuration if verification fails. To reconnect the IDE directly
-to Forge, run `sudo deploy/mission-control/agent-runner/connect-ide.py --rollback`.
+For an existing installation, stage the release, drain native actions, and
+change all six systemd selectors together with the release actor configuration.
+Confirm the actual process paths and authenticated portal calls before resuming
+admissions. The selected database transport remains direct PostgreSQL.
 
 ## Local API
 
@@ -93,8 +100,8 @@ Legacy `status_filter: null` and exact raw status filters retain their existing
 ungrouped/created-ascending behavior. Task details, event history and normal
 Cancel controls retain their independent guards. The generated portal defaults
 to Active, with Needs attention and History available in its task-view selector;
-raw task status remains available in the reader. Deploy the matching Python list
-contract and ABI13 host/WASM/generated assets together. This is source support,
+raw task status remains available in the reader. Deploy the matching Rust runner list
+contract and ABI19 host/WASM/generated assets together. This is source support,
 not an assertion that the live portal has been upgraded.
 
 ## Independent reviewer approval completeness
@@ -154,7 +161,7 @@ Payloads are observational data. These routes cannot grant a review approval,
 satisfy exact-source Jenkins checks, create a build or authorize a main merge.
 The existing Rust Jenkins `IoClient`, trusted delivery workers and immutable
 verification receipts retain that authority. The preview-by-default
-`jenkins_emit_tool.py` bridge verifies an operator-selected HMAC when configured,
+`jenkins-emit-tool` binary (`src/rust/forge-jenkins`) verifies an operator-selected HMAC when configured,
 translates a bounded webhook, and emits only through the authenticated front door.
 No public unauthenticated webhook endpoint is added.
 
@@ -232,14 +239,14 @@ checkpoints in a transaction. The retained tombstone prevents stale writes from
 recreating the chat. Unlinked legacy run snapshots retain their independent
 scope.
 
-## Mail
+## Mail in the schema 54 deployment
 
 Mail uses `ide.mail.list`, `ide.mail.open`, `ide.mail.send`, `ide.mail.retry`,
-and the opt-in `ide.mail.archive` operation on the same versioned dispatch endpoint. Apply migration `0007` and install the
-packages in `requirements-mail-tokenizer.txt` from its hashed wheel set in the
-runner's Python environment. Install the matching Forge adapter and worker,
-configure `gpt-oss-120b` with its Mail profile, then enable `chat.mail_enabled`
-on the web host with workspace persistence and asynchronous dispatch enabled.
+and the opt-in `ide.mail.archive` operation on the same versioned dispatch
+endpoint. The previous release used a Python Harmony wheel to count the tokens
+in its pinned Mail profile. The native GPU worker supports that profile on the
+inference side. The coordinator must qualify the matching offline token counts
+and queue admission before selecting native Mail.
 
 The `gpt-oss-120b-harmony-v1` profile uses a 4,096-token context with 1,024 tokens
 reserved for generation (including reasoning), a 16-token operating margin and
@@ -275,28 +282,9 @@ KV cache; saved text is replayed instead.
 
 ### Monitor the Mail model on Forge
 
-As the user running `forge-llama.service` on Forge, install
-`monitor-forge-mail.py` as `~/.local/bin/forge-mail-monitor.py`. Add this line to
-that user's crontab to take five-second samples during each minute.
-
-```cron
-* * * * * /usr/bin/python3 -B "$HOME/.local/bin/forge-mail-monitor.py" --duration 55 --interval 5 >/dev/null 2>&1
-```
-
-The sampler writes UTC JSON lines to `~/.local/state/forge-mail-monitor/telemetry.jsonl`
-while the service's GPT-OSS 120B process loads or has a backend connection.
-It skips a ready, idle model. Use `--duration 1 --interval 1 --include-idle` for
-an immediate snapshot of a resident model, or use `--duration 10 --interval 5
---include-idle` to include interval rates. The default PCI device is Forge's
-Intel Arc and the disk defaults to the model's backing block device.
-
-A private directory and a lock keep simultaneous invocations from writing
-over each other. The sampler retains the current log and two rotations up to
-8 MiB each. CPU percentages for llama and the service cgroup use 100% per
-logical CPU. GPU engine percentages describe the model's DRM client, while
-GT activity covers the device. Missing kernel counters are omitted or `null`.
-The sampler reads process, kernel and loopback health data without accessing
-Mail contents, PostgreSQL or bearer tokens.
+The legacy Python `monitor-forge-mail.py` cron sampler was retired with the
+`deploy/` Python cutover (`b3ab834d`). Telemetry previously sampled GPU DRM,
+disk, and loopback health without accessing Mail contents, PostgreSQL, or bearer tokens.
 
 ## Event and recovery behavior
 
@@ -307,8 +295,8 @@ handoffs remain configured and enabled. Current grants, independent review,
 protected checks, merge controls and monotonic retry allowances still apply.
 The default selector, `strict-defaults-v1`, retains legacy behavior.
 
-Policy-rollover incidents have a private operator recovery command in
-`work_external_recovery.py policy-continuation`. Run it from the immutable
+Policy-rollover incidents have a private operator recovery path in
+`forge-work/src/external_recovery.rs` (`policy-continuation`). Run it from the immutable
 deployed release with `--config`, `--project`, `--workflow` and
 `--deployed-fix-revision` to inspect its source fingerprint. Explicit execution
 also requires `--source-sha256`, `--idempotency-key`, `--note` and `--execute`.
@@ -329,7 +317,7 @@ candidate. WorkerDB decodes and validates that contract inside the claim
 transaction, so a decoder rejection rolls back its reservation and started event.
 The worker validates the same contract before processing.
 
-`work_external_recovery.py unstarted-plan` is a private, bounded repair for an
+`unstarted-plan` (`forge-work/src/external_recovery.rs`) is a private, bounded repair for an
 initial policy-continuation Plan claim rejected before launch. It requires a
 genuine stopped-scope receipt and an operator attestation that the absent,
 pristine workspace was explicitly materialized and digested after the failure.
@@ -344,7 +332,7 @@ the old Plan-phase note is retained in history but omitted from the implementati
 prompt and artifacts. Notes from later implementation attempts and immutable
 repair/peer-review packets retain their existing validation and delivery.
 
-`work_external_recovery.py approved-plan-direction` is a private, once-only
+`approved-plan-direction` (`forge-work/src/external_recovery.rs`) is a private, once-only
 recovery for the first implementation after the above unstarted-Plan recovery.
 It requires that original recovery history, the same independently approved
 Plan, the exact old note, genuine stopped/reconciled workspace evidence, and
@@ -401,8 +389,8 @@ model IDs and must include the default when set. The catalog offers only the
 default when the list is omitted. The API can accept new jobs while Forge is
 offline.
 
-Install `forge_gpu_worker.py` and `model_adapter.py` under
-`~/.local/lib/forge-gpu-worker/` on Forge with psycopg2 available to Python.
+Build the `forge-host` binary `forge-gpu-worker` for the Forge host and install it
+as `~/.local/lib/forge-gpu-worker/forge-gpu-worker`.
 Install `forge-gpu-worker.service` as a user unit. The unit expects
 `forge-postgres-tunnel.service` to forward Forge loopback port 15432 to
 Mission Control PostgreSQL, and `forge-llama.service` to serve the authenticated
@@ -451,11 +439,10 @@ Mail, Chat persistence, and GPU flags.
   `repair_policy`, plus `profiles` (max 64, mapping each profile alias to `{backend, model,
   resource_profile}` plus optional `label`). Profiles using
   `resource_profile: "forge-coding-v5"` pin immutable recipe version `2` with
-  `policy_digest` from `work_policy.py`; legacy version `1` fixtures remain
+  `policy_digest` from `forge-work/src/execution_policy.rs`; legacy version `1` fixtures remain
   readable/admissible but are never claimed by workers.
 - Set `FORGE_RUNNER_USAGE_CONFIG` independently to enable `ide.usage.*` through
-  `UsageServiceFactory(config, lambda cfg: UsageStore(cfg, store.connect))`
-  (when `usage_api.py` is installed). It may point to the same trusted config
+  `forge-usage` (`UsageService` / `forge-postgres` usage adapter). It may point to the same trusted config
   file, but is never implicitly enabled by `FORGE_RUNNER_WORK_CONFIG`.
 - When disabled, startup performs no work/usage config file reads, database
   connections, or CLI actions; supported `ide.work.*` / `ide.usage.*` routes
@@ -615,7 +602,7 @@ review compares the complete change against actual main, including inherited
 unapproved code. Migration25 supplies these events, merge-failure transitions and
 the authenticated build-context reader without changing frozen execution recipes.
 The worker's optional `build_results_root` injects a validated artifact reader;
-`build_info.py status` and paginated `logs` expose only that repair's sanitized
+`forge-build-info status` and paginated `logs` (`src/rust/forge-work-worker/src/bin/forge-build-info.rs`) expose only that repair's sanitized
 immutable evidence. The raw results directory is masked from the model.
 Migration24's scoped context/status APIs supply actual workflow/task correlation
 and cancellation state without granting reconciler table access. Journals precede
@@ -768,7 +755,7 @@ command runner. The agent uses the provisioned command helper in its attempt
 scratch to publish a public plan first, then observable milestone summaries.
 The trusted parent validates strict bounded reports and persists idempotent
 checkpoint events; database credentials and attempt tokens remain parent-owned.
-The installer includes the self-contained `work_progress.py` runtime module.
+The installer provisions the `forge-report-progress` binary (`src/rust/forge-work-worker/src/bin/forge-report-progress.rs`).
 
 The portal reads whitelisted public progress through `ide.work.events`, keeps the
 current attempt's plan and latest20 milestones, and loads finished-task history.
@@ -937,29 +924,18 @@ cumulative multi-turn usage is never double-counted. Existing one-shot
 `account/rateLimits/read` allowance collection and `SIGTERM`→`SIGKILL` cgroup/process-group
 cleanup remain unchanged.
 
-Tests use owned fake Python children and disposable PostgreSQL16, with no model
-turns or production database changes:
+Tests use in-memory Rust port doubles and disposable PostgreSQL 16 (on `main`),
+with no model turns or production database changes:
 
 ```sh
-python3 -B -m unittest discover -s deploy/mission-control/agent-runner -p 'test*.py' -v
+make backend-suites SCOPE=branch
 ```
 
-### Muse email transport (operator-invoked)
+### Muse email transport (retired Python helper)
 
-`muse_email_tool.py` is a small email transport using the connected Gmail account
-through model-free Codex app-server stdio Apps/MCP calls. `preview` is the default;
-`send` is explicit. Operator configuration must supply the expected sender
-(for example, `owner@example.test`) and permitted recipients. The fixed native
-adapter owns the Gmail server/tool allowlist. The CLI requests
-`roachmaster@muse.ai` by default, subject to that explicit recipient policy.
-`profile`, `reconcile` and receipt-bound `read-replies` provide bounded
-inspection; a lost send response never causes an automatic resend. Replies remain
-untrusted data and cannot approve work or execute code.
-
-This transport adds no PostgreSQL outbox, background reply worker, new coding
-backend or automatic workflow stage. The design distinguishes the implemented
-receipt boundary from that future integration, with sequence diagrams and
-failure semantics: [Muse email transport](../../../docs/architecture/muse-email-transport.md).
+The legacy `muse_email_tool.py` CLI was retired with the `deploy/` Python cutover
+(`b3ab834d`). The design record remains in
+[Muse email transport](../../../docs/architecture/muse-email-transport.md).
 
 ### Grok opt-in provider (policy9 / migration0018)
 
@@ -981,7 +957,7 @@ MCP servers and marketplace installs. The immutable config disables `.envrc`
 loading; the outer supervisor forwards no parent API-key environment.
 
 The optional worker field `"grok_transport": "acp-constrained-v1"` selects the
-constrained ACP1 broker in `work_grok_acp.py`. It belongs only in a newly staged
+constrained ACP1 broker in `forge-work-worker/src/grok_acp.rs`. It belongs only in a newly staged
 Grok worker config. Its default is `headless-v1`; API catalogs, frozen recipes,
 historical configs and other providers retain their existing identities. The
 worker composition root injects the selected factory; selection performs no
@@ -1067,3 +1043,23 @@ Read-only correlation CI/CD stage projections and bounded Errors/Tests/Console l
 are exposed through `ide.work.catalog`, `ide.work.get`, and `ide.work.cicd.stage_log`
 backed by `forge_agent.jenkins_stage_results` and `jenkins_stage_log_chunks`.
 Live migration 0041 activation and portal deployment remain separate authorized steps.
+
+
+Failed-main repair author selection is optional and separate from normal project
+admission. Configure `"delivery_repair_authors": {"homelab": "codex-author"}` alongside
+`"workflow_policy_compatibility": "forge-frozen-workflow-roles-v1"`. The selected
+author must be enabled, native, distinct from the independent reviewer, and use
+its explicitly owned feature branch. The repair policy derives from the project's
+normal policy, changing only its author and corresponding Plan/implementation
+recipes; its complete digest and role snapshot freeze at normal task admission.
+Project default authors, reviewer selection and existing budgets remain unchanged.
+
+Only the factory-selected repair consumer can use this policy through its
+leased delivery operation. Public task submission cannot select the repair
+snapshot. An already saved exact old-policy repair request retains its original
+identity and can finish normal admission once; new requests use the selected
+repair author. Existing workflows retain their snapshots and spent budgets.
+An absent map preserves the original routing. `delivery_repair_projects` still
+controls whether repair admission runs, so an API configuration can stage the
+selector while that list remains empty. This option does not select a Rust worker
+or authorize a proxy cutover; Rust repair routing needs separate implementation.

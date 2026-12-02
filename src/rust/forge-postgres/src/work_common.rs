@@ -40,16 +40,43 @@ pub(crate) fn run_tx<T>(
     store: &crate::work_store::PgWorkStore,
     body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
 ) -> Result<T, forge_work::WorkError> {
+    run_tx_mode(store, false, body)
+}
+
+pub(crate) fn run_read_tx<T>(
+    store: &crate::work_store::PgWorkStore,
+    body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
+) -> Result<T, forge_work::WorkError> {
+    run_tx_mode(store, true, body)
+}
+
+fn run_tx_mode<T>(
+    store: &crate::work_store::PgWorkStore,
+    repeatable: bool,
+    body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
+) -> Result<T, forge_work::WorkError> {
+    run_session_tx(&mut store.session()?, repeatable, body)
+}
+
+pub(crate) fn run_session_tx<T>(
+    session: &mut crate::PgSession,
+    repeatable: bool,
+    body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
+) -> Result<T, forge_work::WorkError> {
     const MARKER: &str = "forge-work: parked WorkError";
-    let mut session = store.session()?;
     let slot: std::cell::RefCell<Option<forge_work::WorkError>> = std::cell::RefCell::new(None);
-    let out = session.in_tx(|tx| match body(tx) {
+    let transaction = |tx: &mut crate::tx::Tx<'_, '_>| match body(tx) {
         Ok(value) => Ok(value),
         Err(error) => {
             *slot.borrow_mut() = Some(error);
             Err(crate::error::AdapterError::Protocol(MARKER.to_string()))
         }
-    });
+    };
+    let out = if repeatable {
+        session.in_tx_repeatable(transaction)
+    } else {
+        session.in_tx(transaction)
+    };
     match out {
         Ok(value) => Ok(value),
         Err(adapter) => match slot.into_inner() {
@@ -210,42 +237,5 @@ pub(crate) fn notify(tx: &mut crate::tx::Tx<'_, '_>) -> Result<(), forge_work::W
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn intent_digest_matches_python_canonical_form() {
-        // Python: sha256_canonical({"b": 1, "a": {"d": [true, None], "c": "x"}})
-        // canonical bytes: {"a":{"c":"x","d":[true,null]},"b":1}
-        let value = serde_json::json!({"b": 1, "a": {"d": [true, null], "c": "x"}});
-        let mut hasher = Sha256::new();
-        hasher.update(br#"{"a":{"c":"x","d":[true,null]},"b":1}"#);
-        let expected = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        assert_eq!(intent_digest(&value), expected);
-    }
-
-    #[test]
-    fn prepare_title_takes_first_line_collapsed() {
-        assert_eq!(
-            prepare_title("  \n  Fix   the\tthing  \nsecond line").expect("title"),
-            "Fix the thing"
-        );
-        assert!(prepare_title("  \n\n").is_err());
-    }
-
-    #[test]
-    fn format_ts_seconds_and_micros() {
-        let plain = DateTime::parse_from_rfc3339("2026-11-26T12:00:00Z")
-            .expect("ts")
-            .with_timezone(&Utc);
-        assert_eq!(format_ts(plain), "2026-11-26T12:00:00Z");
-        let micros = DateTime::parse_from_rfc3339("2026-11-26T12:00:00.123456Z")
-            .expect("ts")
-            .with_timezone(&Utc);
-        assert_eq!(format_ts(micros), "2026-11-26T12:00:00.123456Z");
-    }
-}
+#[path = "work_common_test.rs"]
+mod tests;

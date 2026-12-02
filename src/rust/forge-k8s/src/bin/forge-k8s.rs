@@ -1,0 +1,282 @@
+//! Thin CLI composition root for `forge-k8s` operating through `PreparedGroup`,
+//! `Registry::freeze()`, `FacadeProvider`, `Singleton` providers, and `Bridge`.
+
+use forge_clients::boot::{FsCoreMode, ProcessCoreMode};
+use forge_clients::fs::{FsConfig, FsOps, FsService, SystemFsClient};
+use forge_clients::process::boot::Config as ProcessConfig;
+use forge_clients::process::{ProcessOps, ProcessService};
+use forge_clients::{register as register_clients, FacadeConfig};
+use forge_core::bootstrap::Registry;
+use forge_core::command::{validate_descriptors, DescribeCommand};
+use forge_core::ingress::{Envelope, Header, RouteKey};
+use forge_core::provider::{Factory, InstanceProvider, Singleton};
+use forge_k8s::assembly::register as register_k8s;
+use forge_k8s::bridge::{
+    build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, CONTRACT_VERSION,
+    ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES, ROUTE_K3S_SERVICE_HEALTH,
+    ROUTE_K3S_STATUS,
+};
+use forge_k8s::config::K8sConfig;
+use forge_k8s::describe::K8sCommandCatalog;
+use forge_k8s::port::{CliHelmClient, CliK3sClient, TcpHttpProbeClient};
+use forge_k8s::verify::contract::HelmContractCheckInput;
+use forge_k8s::verify::health::HelmServiceHealthInput;
+use forge_k8s::verify::smoke::LiveK3sSmokeInput;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+fn usage() -> &'static str {
+    "Usage:
+  forge-k8s describe
+  forge-k8s validate-config <config.yaml>
+  forge-k8s status [--config <config.yaml>]
+  forge-k8s resources [--config <config.yaml>]
+  forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--no-digest-check] [--config <config.yaml>]
+  forge-k8s health --release <name> --namespace <ns> [--config <config.yaml>]
+  forge-k8s live-smoke --i-understand-live-cluster --namespace <ns> --release <name> --chart <dir> --host <host> --port <port> [--config <config.yaml>]"
+}
+
+fn load_config(fs: &dyn FsOps, path: Option<&str>) -> Result<K8sConfig, String> {
+    let Some(p) = path else {
+        let cfg = K8sConfig::default();
+        cfg.validate().map_err(|e| e.to_string())?;
+        return Ok(cfg);
+    };
+    let bytes = fs.read_bytes(PathBuf::from(p)).map_err(|e| e.to_string())?;
+    let raw = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+    K8sConfig::from_yaml_str(&raw).map_err(|e| e.to_string())
+}
+
+fn build_state(
+    config: K8sConfig,
+) -> Result<K8sBridgeState<CliK3sClient, CliHelmClient, TcpHttpProbeClient>, String> {
+    let clients_cfg = FacadeConfig::default()
+        .with_process(ProcessCoreMode::production(ProcessConfig::default()))
+        .with_fs(FsCoreMode::production(FsConfig::default()));
+    let clients_group = register_clients(clients_cfg).map_err(|e| e.to_string())?;
+    let k8s_group = register_k8s(config.clone()).map_err(|e| e.to_string())?;
+
+    let registry = Registry::new()
+        .register(clients_group)
+        .map_err(|r| r.reason().to_string())?
+        .register(k8s_group)
+        .map_err(|r| r.reason().to_string())?;
+    let frozen = registry.freeze().map_err(|f| f.reason().to_string())?;
+    let (((), facade_factory), k8s_factories) = frozen.into_factories();
+
+    let facade = facade_factory.create().map_err(|e| e.to_string())?;
+    let proc_ops: Arc<dyn ProcessOps> = Arc::new(ProcessService::new(Arc::clone(
+        facade.process().map_err(|e| e.to_string())?.raw(),
+    )));
+    let fs_ops: Arc<dyn FsOps> = Arc::new(FsService::new(Arc::clone(
+        facade.fs().map_err(|e| e.to_string())?.raw(),
+    )));
+
+    let k3s_provider = Singleton::new(
+        k8s_factories
+            .k3s
+            .bind(Arc::clone(&proc_ops))
+            .create()
+            .map_err(|e| e.to_string())?,
+    );
+    let helm_provider = Singleton::new(
+        k8s_factories
+            .helm
+            .bind(Arc::clone(&proc_ops))
+            .create()
+            .map_err(|e| e.to_string())?,
+    );
+    let k3s = k3s_provider.acquire().unwrap().clone();
+    let helm = helm_provider.acquire().unwrap().clone();
+    Ok(K8sBridgeState::new(
+        config,
+        k3s,
+        helm,
+        TcpHttpProbeClient::new(),
+        fs_ops,
+    ))
+}
+
+fn flag_value<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
+    args.windows(2).find(|w| w[0] == key).map(|w| w[1].as_str())
+}
+
+fn header(route: &str, id: &str) -> Result<Header, String> {
+    let key = RouteKey::new(route, CONTRACT_VERSION).map_err(|e| e.to_string())?;
+    Header::new(key, id).map_err(|e| e.to_string())
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(String::as_str) else {
+        return Err(usage().to_string());
+    };
+    if cmd == "-h" || cmd == "--help" {
+        println!("{}", usage());
+        return Ok(());
+    }
+    if cmd == "describe" {
+        let catalog = K8sCommandCatalog;
+        validate_descriptors(catalog.descriptors()).map_err(|e| e.to_string())?;
+        let rows: Vec<serde_json::Value> = catalog
+            .descriptors()
+            .iter()
+            .map(|d| serde_json::json!({ "name": d.name, "help": d.help, "arg_count": d.arguments.len() }))
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+
+    let bootstrap_fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    if cmd == "validate-config" {
+        let path = args.get(1).ok_or_else(|| usage().to_string())?;
+        let cfg = load_config(&bootstrap_fs, Some(path))?;
+        println!(
+            "valid config: node={} chart_root={}",
+            cfg.k3s.node_name,
+            cfg.helm.chart_root.display()
+        );
+        return Ok(());
+    }
+
+    let config = load_config(&bootstrap_fs, flag_value(&args, "--config"))?;
+    let bridge = build_bridge(&config).map_err(|e| e.to_string())?;
+    let state = build_state(config)?;
+
+    match cmd {
+        "status" => {
+            let env = Envelope::new(
+                header(ROUTE_K3S_STATUS, "cli-status")?,
+                K8sPayload::K3sStatus,
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext::read_only(),
+                state,
+            };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
+        "resources" => {
+            let env = Envelope::new(
+                header(ROUTE_K3S_RESOURCES, "cli-resources")?,
+                K8sPayload::K3sResources,
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext::read_only(),
+                state,
+            };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
+        "helm-contract" => {
+            let release = flag_value(&args, "--release").ok_or("missing --release")?;
+            let chart = flag_value(&args, "--chart").ok_or("missing --chart")?;
+            let namespace = flag_value(&args, "--namespace").unwrap_or("mission-control");
+            let mut input = HelmContractCheckInput::for_chart(release, chart, namespace);
+            if args.iter().any(|a| a == "--no-digest-check") {
+                input.require_pinned_digest = false;
+            }
+            let env = Envelope::new(
+                header(ROUTE_HELM_CONTRACT_CHECK, "cli-contract")?,
+                K8sPayload::HelmContractCheck(input),
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext::read_only(),
+                state,
+            };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
+        "health" => {
+            let release = flag_value(&args, "--release").ok_or("missing --release")?;
+            let namespace = flag_value(&args, "--namespace").unwrap_or("mission-control");
+            let env = Envelope::new(
+                header(ROUTE_K3S_SERVICE_HEALTH, "cli-health")?,
+                K8sPayload::K3sServiceHealth(HelmServiceHealthInput {
+                    release: release.to_string(),
+                    namespace: namespace.to_string(),
+                    label_selector: None,
+                }),
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext::read_only(),
+                state,
+            };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
+        "live-smoke" => {
+            let opt_in = args.iter().any(|a| a == "--i-understand-live-cluster");
+            let namespace = flag_value(&args, "--namespace").ok_or("missing --namespace")?;
+            let release = flag_value(&args, "--release").ok_or("missing --release")?;
+            let chart = flag_value(&args, "--chart").ok_or("missing --chart")?;
+            let host = flag_value(&args, "--host").unwrap_or("127.0.0.1");
+            let port: u16 = flag_value(&args, "--port")
+                .unwrap_or("8080")
+                .parse()
+                .map_err(|e| format!("invalid --port: {e}"))?;
+            let env = Envelope::new(
+                header(ROUTE_K3S_LIVE_SMOKE, "cli-smoke")?,
+                K8sPayload::K3sLiveSmoke(LiveK3sSmokeInput {
+                    opt_in_live_cluster: opt_in,
+                    release: release.to_string(),
+                    namespace: namespace.to_string(),
+                    chart_dir: PathBuf::from(chart),
+                    values_files: Vec::new(),
+                    set_values: BTreeMap::new(),
+                    set_string_values: BTreeMap::new(),
+                    probe_host: host.to_string(),
+                    probe_port: port,
+                    probe_timeout_ms: 3_000,
+                    wait_timeout_secs: 90,
+                    require_pinned_digest: true,
+                    require_network_policy: true,
+                    keep_namespace: false,
+                    receipt_output_path: None,
+                }),
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext {
+                    authenticated: true,
+                    target_namespace: Some(namespace.to_string()),
+                    allow_mutation: true,
+                    allow_dry_run_only: false,
+                    allow_ephemeral_smoke_namespace: true,
+                },
+                state,
+            };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
+        _ => return Err(usage().to_string()),
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    if let Err(err) = run() {
+        eprintln!("forge-k8s: {err}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
