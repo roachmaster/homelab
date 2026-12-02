@@ -1,11 +1,12 @@
 //! Ingest operator-supplied PostgreSQL scripts through the existing K3s port.
 
+use super::postgres_schema::{render_tables, Table};
 use crate::error::K8sError;
 use crate::port::{K3sRequest, K3sResponse};
 use forge_clients::fs::{FsOps, FsRequest, FsResponse};
 use forge_core::{io_client::IoClient, task::Task};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024;
@@ -16,10 +17,29 @@ fn default_database() -> String {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Script {
+struct PostgresYaml {
     #[serde(default = "default_database")]
     database: String,
-    sql: String,
+    sql: Option<String>,
+    tables: Option<Vec<Table>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostgresRenderReport {
+    pub database: String,
+    pub sql: String,
+}
+
+pub struct PostgresRenderTask(pub Arc<dyn FsOps>);
+
+impl Task for PostgresRenderTask {
+    type Input = PathBuf;
+    type Output = PostgresRenderReport;
+    type Error = K8sError;
+
+    fn run(&self, path: PathBuf) -> Result<PostgresRenderReport, K8sError> {
+        read_script(self.0.as_ref(), &path)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,52 +68,7 @@ where
     type Error = K8sError;
 
     fn run(&self, path: PathBuf) -> Result<PostgresSqlReport, K8sError> {
-        let extension = match path.extension().and_then(|ext| ext.to_str()) {
-            Some(extension @ ("sql" | "yaml" | "yml")) => extension,
-            _ => {
-                return Err(K8sError::Validation(
-                    "expected a .sql, .yaml, or .yml file".into(),
-                ))
-            }
-        };
-        if !self.fs.is_file(path.clone())? {
-            return Err(K8sError::Validation(
-                "expected a regular PostgreSQL input file".into(),
-            ));
-        }
-        let FsResponse::Len(length) = self.fs.execute(FsRequest::FileLen(path.clone()))? else {
-            return Err(K8sError::Io("expected SQL input file length".into()));
-        };
-        if length > MAX_INPUT_BYTES {
-            return Err(K8sError::Validation(
-                "PostgreSQL input exceeds 8 MiB".into(),
-            ));
-        }
-
-        let bytes = self.fs.read_bytes(path.clone())?;
-        if bytes.len() as u64 > MAX_INPUT_BYTES {
-            return Err(K8sError::Validation(
-                "PostgreSQL input exceeds 8 MiB".into(),
-            ));
-        }
-        let script = if extension == "sql" {
-            Script {
-                database: default_database(),
-                sql: String::from_utf8(bytes)
-                    .map_err(|_| K8sError::Parse("SQL file must be UTF-8".into()))?,
-            }
-        } else {
-            serde_yaml_ng::from_slice(&bytes).map_err(|err| {
-                K8sError::Parse(format!("PostgreSQL YAML at {}: {err}", path.display()))
-            })?
-        };
-        validate_database(&script.database)?;
-        if script.sql.trim().is_empty() || script.sql.contains('\0') {
-            return Err(K8sError::Validation(
-                "expected nonempty SQL without NUL bytes".into(),
-            ));
-        }
-
+        let script = read_script(self.fs.as_ref(), &path)?;
         let response = self.client.execute(K3sRequest::PostgresSql {
             database: script.database.clone(),
             sql: script.sql.into_bytes(),
@@ -110,6 +85,68 @@ where
             output: response.stdout_str(),
         })
     }
+}
+
+fn read_script(fs: &dyn FsOps, path: &Path) -> Result<PostgresRenderReport, K8sError> {
+    let extension = match path.extension().and_then(|ext| ext.to_str()) {
+        Some(extension @ ("sql" | "yaml" | "yml")) => extension,
+        _ => {
+            return Err(K8sError::Validation(
+                "expected a .sql, .yaml, or .yml file".into(),
+            ))
+        }
+    };
+    if !fs.is_file(path.to_path_buf())? {
+        return Err(K8sError::Validation(
+            "expected a regular PostgreSQL input file".into(),
+        ));
+    }
+    let FsResponse::Len(length) = fs.execute(FsRequest::FileLen(path.to_path_buf()))? else {
+        return Err(K8sError::Io("expected SQL input file length".into()));
+    };
+    if length > MAX_INPUT_BYTES {
+        return Err(K8sError::Validation(
+            "PostgreSQL input exceeds 8 MiB".into(),
+        ));
+    }
+
+    let bytes = fs.read_bytes(path.to_path_buf())?;
+    if bytes.len() as u64 > MAX_INPUT_BYTES {
+        return Err(K8sError::Validation(
+            "PostgreSQL input exceeds 8 MiB".into(),
+        ));
+    }
+    let script = if extension == "sql" {
+        PostgresRenderReport {
+            database: default_database(),
+            sql: String::from_utf8(bytes)
+                .map_err(|_| K8sError::Parse("SQL file must be UTF-8".into()))?,
+        }
+    } else {
+        let document: PostgresYaml = serde_yaml_ng::from_slice(&bytes).map_err(|err| {
+            K8sError::Parse(format!("PostgreSQL YAML at {}: {err}", path.display()))
+        })?;
+        let sql = match (document.sql, document.tables) {
+            (Some(sql), None) => sql,
+            (None, Some(tables)) => render_tables(&tables)?,
+            _ => {
+                return Err(K8sError::Validation(
+                    "PostgreSQL YAML requires either tables or sql".into(),
+                ))
+            }
+        };
+        PostgresRenderReport {
+            database: document.database,
+            sql,
+        }
+    };
+    validate_database(&script.database)?;
+    if script.sql.trim().is_empty() || script.sql.contains('\0') {
+        return Err(K8sError::Validation(
+            "expected nonempty SQL without NUL bytes".into(),
+        ));
+    }
+    Ok(script)
 }
 
 pub(crate) fn validate_database(database: &str) -> Result<(), K8sError> {

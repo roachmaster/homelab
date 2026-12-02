@@ -74,3 +74,9 @@ PostgreSQL pod with `ON_ERROR_STOP` and a single transaction. A live YAML
 check returned the expected row. A rejected plain SQL script rolled back its
 schema creation. Evidence is in
 `/mnt/data/homelab-build/codex-postgres-sql-evidence-20261202`.
+
+`forge-k8s postgres-render --file` renders declarative PostgreSQL table YAML
+to SQL locally. `postgres-sql` uses the same renderer before applying the
+original YAML. The live checks created a session-local table from YAML and
+confirmed rollback of rendered DDL on a deliberate SQL error. Evidence is in
+`/mnt/data/homelab-build/codex-postgres-render-evidence-20261202`.

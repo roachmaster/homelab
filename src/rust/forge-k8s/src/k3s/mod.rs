@@ -2,5 +2,6 @@
 
 pub mod args;
 pub mod parse;
+mod postgres_schema;
 pub mod postgres_sql;
 pub mod tasks;

@@ -65,6 +65,41 @@ checks the lock, dry-runs against K3s, and creates the initial release with Helm
 readiness wait. Helm rejects an existing release name. PostgreSQL uses an 8 GiB
 `local-path` claim and the in-cluster endpoint `postgres.database.svc:5432`.
 
+### Render a declarative PostgreSQL schema
+
+Save a table definition as `schema.yaml`.
+
+```yaml
+database: homelab
+tables:
+  - name: notes
+    columns:
+      - { name: id, type: bigint, identity: true }
+      - { name: title, type: text, not_null: true }
+    primary_key: [id]
+```
+
+Preview or save the generated SQL without connecting to the database.
+
+```sh
+forge-k8s postgres-render --file schema.yaml
+forge-k8s postgres-render --file schema.yaml > schema.sql
+```
+
+Apply the original YAML to keep its database selection. Forge uses the same
+renderer for preview and apply.
+
+```sh
+sudo forge-k8s postgres-sql --file schema.yaml
+```
+
+The renderer creates tables. An existing table causes an error, which rolls
+back the transaction. Specify `schema` on a table to use an existing namespace
+other than `public`. Supported column types are `smallint`, `integer`, `bigint`,
+`text`, `boolean`, `numeric`, `uuid`, `date`, `timestamp`, `timestamptz`, and
+`jsonb`. Identity columns require an integer type. A YAML file can contain
+either declarative `tables` or an explicit `sql` block.
+
 ### Run SQL against the installed PostgreSQL release
 
 Save the SQL as a UTF-8 `.sql` file or use a YAML document like this:

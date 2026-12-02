@@ -12,10 +12,10 @@ use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_k8s::assembly::register as register_k8s;
 use forge_k8s::bridge::{
-    build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, CONTRACT_VERSION,
-    ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES,
-    ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN,
-    ROUTE_POSTGRES_SQL,
+    build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, K8sResponse,
+    CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE,
+    ROUTE_K3S_RESOURCES, ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL,
+    ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SQL,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
@@ -38,6 +38,7 @@ fn usage() -> &'static str {
   forge-k8s status [--config <config.yaml>]
   forge-k8s postgres-plan [--config <config.yaml>]
   forge-k8s postgres-install [--config <config.yaml>]
+  forge-k8s postgres-render --file <schema.yaml> [--config <config.yaml>]
   forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
   forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--no-digest-check] [--config <config.yaml>]
@@ -201,21 +202,32 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
         }
-        "postgres-sql" => {
-            let path = flag_value(&args, "--file").ok_or("missing --file")?;
-            let env = Envelope::new(
-                header(ROUTE_POSTGRES_SQL, cmd)?,
-                K8sPayload::PostgresSql(PathBuf::from(path)),
-            );
-            let ctx = K8sBridgeContext {
-                caller: K8sCallerContext::mutating_namespace(POSTGRES_NAMESPACE),
-                state,
+        "postgres-render" | "postgres-sql" => {
+            let path = PathBuf::from(flag_value(&args, "--file").ok_or("missing --file")?);
+            let (route, payload, caller) = if cmd == "postgres-render" {
+                (
+                    ROUTE_POSTGRES_RENDER,
+                    K8sPayload::PostgresRender(path),
+                    K8sCallerContext::read_only(),
+                )
+            } else {
+                (
+                    ROUTE_POSTGRES_SQL,
+                    K8sPayload::PostgresSql(path),
+                    K8sCallerContext::mutating_namespace(POSTGRES_NAMESPACE),
+                )
             };
+            let env = Envelope::new(header(route, cmd)?, payload);
+            let ctx = K8sBridgeContext { caller, state };
             let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
-            );
+            if let K8sResponse::PostgresRender(report) = &out.payload {
+                print!("{}", report.sql);
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+                );
+            }
         }
         "postgres-plan" | "postgres-install" => {
             let (route, payload, caller) = if cmd == "postgres-plan" {

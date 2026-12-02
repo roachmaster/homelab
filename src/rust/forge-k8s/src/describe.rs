@@ -185,12 +185,21 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "k3s.postgres_render",
+        help: "Render a declarative PostgreSQL file to SQL without connecting to the database.",
+        arguments: &[ArgumentDescriptor {
+            name: "file",
+            help: "Path to YAML table definitions to render.",
+            data_type: DataType::Path,
+            presence: Presence::Required,
+        }],
+    },
+    CommandDescriptor {
         name: "k3s.postgres_sql",
         help: "Run a SQL or YAML script against PostgreSQL in the database namespace.",
         arguments: &[ArgumentDescriptor {
             name: "file",
-            help:
-                "Path to a UTF-8 .sql file or a YAML document containing sql and optional database.",
+            help: "Path to UTF-8 SQL or YAML containing tables or SQL and an optional database.",
             data_type: DataType::Path,
             presence: Presence::Required,
         }],

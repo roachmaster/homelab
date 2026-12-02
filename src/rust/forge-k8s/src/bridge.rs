@@ -9,7 +9,9 @@ use crate::helm::tasks::{
     HelmUninstallInput, HelmUninstallReport, HelmUninstallTask, HelmUpgradeInstallInput,
     HelmUpgradeInstallReport, HelmUpgradeInstallTask,
 };
-use crate::k3s::postgres_sql::{PostgresSqlReport, PostgresSqlTask};
+use crate::k3s::postgres_sql::{
+    PostgresRenderReport, PostgresRenderTask, PostgresSqlReport, PostgresSqlTask,
+};
 use crate::k3s::tasks::{
     HelmInstallCliInput, HelmInstallCliReport, HelmInstallCliTask, K3sInstallInput,
     K3sInstallReport, K3sInstallTask, K3sKubeconfigInput, K3sKubeconfigReport, K3sKubeconfigTask,
@@ -48,6 +50,7 @@ pub const ROUTE_K3S_INSTALL: &str = "k3s.install";
 pub const ROUTE_HELM_INSTALL_CLI: &str = "helm.install_cli";
 pub const ROUTE_POSTGRES_PLAN: &str = "helm.postgres_plan";
 pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
+pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SQL: &str = "k3s.postgres_sql";
 pub const ROUTE_HELM_TEMPLATE: &str = "helm.template";
 pub const ROUTE_HELM_UPGRADE_INSTALL: &str = "helm.upgrade_install";
@@ -69,6 +72,7 @@ pub enum K8sKind {
     HelmTemplate,
     PostgresPlan,
     PostgresInstall,
+    PostgresRender,
     PostgresSql,
     HelmUpgradeInstall,
     HelmUninstall,
@@ -90,6 +94,7 @@ pub enum K8sPayload {
     HelmTemplate(HelmTemplateInput),
     PostgresPlan,
     PostgresInstall,
+    PostgresRender(PathBuf),
     PostgresSql(PathBuf),
     HelmUpgradeInstall(HelmUpgradeInstallInput),
     HelmUninstall(HelmUninstallInput),
@@ -113,6 +118,7 @@ impl Payload for K8sPayload {
             Self::HelmTemplate(_) => K8sKind::HelmTemplate,
             Self::PostgresPlan => K8sKind::PostgresPlan,
             Self::PostgresInstall => K8sKind::PostgresInstall,
+            Self::PostgresRender(_) => K8sKind::PostgresRender,
             Self::PostgresSql(_) => K8sKind::PostgresSql,
             Self::HelmUpgradeInstall(_) => K8sKind::HelmUpgradeInstall,
             Self::HelmUninstall(_) => K8sKind::HelmUninstall,
@@ -135,6 +141,7 @@ pub enum K8sResponse {
     HelmInstallCli(HelmInstallCliReport),
     HelmTemplate(HelmTemplateReport),
     Postgres(PostgresReport),
+    PostgresRender(PostgresRenderReport),
     PostgresSql(PostgresSqlReport),
     HelmUpgradeInstall(HelmUpgradeInstallReport),
     HelmUninstall(HelmUninstallReport),
@@ -437,6 +444,16 @@ where
                     .run(input)
                     .map(K8sResponse::HelmInstallCli)
             }
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_POSTGRES_RENDER, CONTRACT_VERSION)?,
+        K8sKind::PostgresRender,
+        |payload, ctx| match payload {
+            K8sPayload::PostgresRender(path) => PostgresRenderTask(Arc::clone(&ctx.state.fs))
+                .run(path)
+                .map(K8sResponse::PostgresRender),
             _ => unreachable!("bridge guarantees variant match"),
         },
     )?;
