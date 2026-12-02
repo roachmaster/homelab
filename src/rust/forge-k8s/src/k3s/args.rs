@@ -261,7 +261,7 @@ pub fn build_k3s_process_request(
             ]);
             let mut request = bounded_process(config, argv, StdinPolicy::Bytes(sql.clone()));
             request.env = EnvPolicy::Cleared {
-                retain: vec!["PATH".into(), "LANG".into(), "LC_ALL".into()],
+                retain: vec!["PATH".into(), "HOME".into(), "LANG".into(), "LC_ALL".into()],
                 set: Default::default(),
             };
             Ok(request)
