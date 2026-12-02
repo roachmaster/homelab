@@ -85,6 +85,12 @@ fn native_ci_gate_contract() {
             ensure(
                 unscoped.is_empty(),
                 format!("native main plan still unconditionally schedules workspace compilation: {unscoped:?}"),
+            )?;
+            let selection = plan.phases.iter().position(|phase| phase.phase_id == "affected-crate-plan");
+            let compilation = plan.phases.iter().position(|phase| phase.kind == "compilation");
+            ensure(
+                matches!((selection, compilation), (Some(selection), Some(compilation)) if selection < compilation),
+                "native main plan must select affected crates before compiling",
             )
         });
 

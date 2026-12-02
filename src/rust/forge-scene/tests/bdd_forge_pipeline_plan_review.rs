@@ -48,7 +48,7 @@ fn admitted_plan() -> Result<Value, String> {
     parse_review_target(&target, &sha256_hex(&target)).map_err(|error| format!("{error:?}"))
 }
 
-fn vague_revision(target: &Value) -> Result<Vec<u8>, String> {
+fn verdict_payload(target: &Value, decision: &str, findings: Value) -> Result<Vec<u8>, String> {
     serde_json::to_vec(&json!({
         "version": 1,
         "workflow_id": target["workflow_id"],
@@ -59,9 +59,9 @@ fn vague_revision(target: &Value) -> Result<Vec<u8>, String> {
         "source_result_sha256": target["source_result_sha256"],
         "source_revision": target["source_revision"],
         "context_sha256": target["_context_sha256"],
-        "decision": "revise",
-        "summary": "I prefer another approach.",
-        "findings": [{"finding_id": "f1", "category": "source", "summary": "Use a different approach."}],
+        "decision": decision,
+        "summary": "Review of the proposed gateway rollout.",
+        "findings": findings,
         "attested_finding_ids": [],
     }))
     .map_err(|error| error.to_string())
@@ -76,17 +76,32 @@ fn live_plan_review_requires_actionable_findings() {
         })
         .when("the reviewer submits a revise verdict with a finding that supplies no requirement or resolution condition", |world, _| {
             world.verdict = Some(validate_live_review_verdict(
-                &vague_revision(&world.target)?,
+                &verdict_payload(
+                    &world.target,
+                    "revise",
+                    json!([{"finding_id": "f1", "category": "source", "summary": "Use a different approach."}]),
+                )?,
                 &world.target,
             ));
             Ok(())
         })
         .then("the live review contract rejects the verdict before it can request another plan", |world, _| {
             ensure(
-                world.verdict.as_ref().is_some_and(Result::is_err),
-                "the live plan review accepted a vague objection as a valid revision request",
+                matches!(
+                    world.verdict.as_ref(),
+                    Some(Err(error)) if error.check.as_deref() == Some("verdict.plan.actionable_findings")
+                ),
+                "the live plan review did not reject the vague objection as an unactionable revision request",
             )
         });
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.scenarios, 1);
+}
+
+#[test]
+fn bound_plan_approval_without_findings_is_admitted() {
+    let target = admitted_plan().unwrap();
+    let raw = verdict_payload(&target, "approve", json!([])).unwrap();
+    let verdict = validate_live_review_verdict(&raw, &target).unwrap();
+    assert_eq!(verdict["decision"], "approve");
 }

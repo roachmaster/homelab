@@ -45,8 +45,20 @@ fn stale_main_evidence_retries_the_active_event() {
                 .filter_map(|(kind, request)| (kind == "verify").then_some(request))
                 .collect();
             ensure(
-                requests.iter().all(|request| request["candidate_commit"] == state.job["merge_commit"]),
-                "a retry changed the intended merged source",
+                requests.iter().all(|request| {
+                    request["candidate_commit"] == state.job["merge_commit"]
+                        && request["candidate_tree"] == state.job["merge_tree"]
+                        && request["workflow_id"] == state.job["workflow_id"]
+                        && request["correlation_id"] == state.job["correlation_id"]
+                }),
+                "a retry changed the intended source or event identity",
+            )?;
+            ensure(
+                requests.len() == 2
+                    && requests[0]["action_id"].is_string()
+                    && requests[1]["action_id"].is_string()
+                    && requests[0]["action_id"] != requests[1]["action_id"],
+                "verification reused the cancelled provider action",
             )
         });
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));

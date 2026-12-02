@@ -143,7 +143,7 @@ fn completed_build_alone_cannot_stage_a_release() {
             });
             world.rejected = matches!(
                 bridge.dispatch(Envelope::new(header, payload), &context),
-                Err(DispatchError::Handler(K8sError::Validation(_))),
+                Err(DispatchError::Handler(K8sError::Validation(reason))) if reason.contains("smoke"),
             );
             Ok(())
         })
