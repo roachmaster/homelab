@@ -65,6 +65,28 @@ checks the lock, dry-runs against K3s, and creates the initial release with Helm
 readiness wait. Helm rejects an existing release name. PostgreSQL uses an 8 GiB
 `local-path` claim and the in-cluster endpoint `postgres.database.svc:5432`.
 
+### Run SQL against the installed PostgreSQL release
+
+Save the SQL as a UTF-8 `.sql` file or use a YAML document like this:
+
+```yaml
+database: homelab
+sql: |
+  SELECT current_database(), current_user;
+```
+
+```sh
+sudo forge-k8s postgres-sql --file query.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+Both formats default to the `homelab` database. YAML can select another
+database on the same PostgreSQL instance. Forge streams the file contents
+to `psql` in the `database/postgres-0` pod and returns its output. Use trusted
+files up to 8 MiB. Forge supplies a single transaction and stops on SQL errors.
+Leave transaction and connection control to Forge. Use statements supported
+inside a transaction and leave out psql commands that reconnect or run external
+programs. Check database state before retrying after a connection failure.
+
 ## Hello-World Proof Loop
 
 1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).

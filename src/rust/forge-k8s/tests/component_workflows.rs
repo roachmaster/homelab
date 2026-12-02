@@ -13,6 +13,7 @@ use forge_k8s::helm::tasks::{
     HelmStatusInput, HelmStatusTask, HelmTemplateInput, HelmTemplateTask, HelmUninstallInput,
     HelmUninstallTask, HelmUpgradeInstallInput, HelmUpgradeInstallTask,
 };
+use forge_k8s::k3s::postgres_sql::PostgresSqlTask;
 use forge_k8s::k3s::tasks::{
     HelmInstallCliInput, HelmInstallCliTask, K3sInstallInput, K3sInstallTask, K3sKubeconfigInput,
     K3sKubeconfigTask, K3sNamespacesInput, K3sNamespacesTask, K3sResourcesTask, K3sStatusTask,
@@ -130,6 +131,63 @@ fn assert_no_shell(rec: &ProcessSpyRecorder) {
             entry.request.argv
         );
     }
+}
+
+#[test]
+fn postgres_sql_sends_yaml_and_plain_sql_to_psql_stdin() {
+    let (process, requests, k3s, _) = make_spy_clients(&K8sConfig::default());
+    let fs = MemoryFsClient::new();
+    fs.seed_file("/ingest.yaml", b"database: app_db\nsql: |\n  SELECT 42;\n");
+    fs.seed_file("/ingest.sql", b"SELECT 42;\n");
+    fs.seed_file(
+        "/invalid.yaml",
+        b"database: postgresql://wrong-host/db\nsql: SELECT 42;",
+    );
+    let task = PostgresSqlTask::new(k3s, Arc::new(FsService::from_io(fs)));
+
+    assert!(matches!(
+        task.run("/invalid.yaml".into()),
+        Err(K8sError::Validation(_))
+    ));
+    assert!(requests.entries().is_empty());
+
+    for (path, database) in [("/ingest.yaml", "app_db"), ("/ingest.sql", "homelab")] {
+        process.push_exit(0, b"42\n", b"");
+        let result = task.run(path.into()).unwrap();
+        assert_eq!(result.database, database);
+        assert_eq!(result.output, "42\n");
+        let entries = requests.entries();
+        let request = &entries.last().unwrap().request;
+        assert_eq!(request.stdin, StdinPolicy::Bytes(b"SELECT 42;\n".to_vec()));
+        assert!(request.argv.windows(7).any(|args| args
+            == [
+                "exec",
+                "--namespace",
+                "database",
+                "postgres-0",
+                "--container=postgres",
+                "--stdin",
+                "--"
+            ]));
+        assert!(request
+            .argv
+            .iter()
+            .any(|arg| arg == "--host=/var/run/postgresql"));
+        assert_eq!(
+            &request.argv[request.argv.len() - 4..],
+            [
+                format!("--dbname={database}"),
+                "--set=ON_ERROR_STOP=1".into(),
+                "--single-transaction".into(),
+                "--file=-".into(),
+            ]
+        );
+    }
+    process.push_exit(3, b"", b"division by zero");
+    assert!(matches!(
+        task.run("/ingest.sql".into()),
+        Err(K8sError::CommandFailed { exit_code: 3, .. })
+    ));
 }
 
 #[test]

@@ -15,6 +15,7 @@ use forge_k8s::bridge::{
     build_bridge, K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sPayload, CONTRACT_VERSION,
     ROUTE_HELM_CONTRACT_CHECK, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES,
     ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN,
+    ROUTE_POSTGRES_SQL,
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
@@ -37,6 +38,7 @@ fn usage() -> &'static str {
   forge-k8s status [--config <config.yaml>]
   forge-k8s postgres-plan [--config <config.yaml>]
   forge-k8s postgres-install [--config <config.yaml>]
+  forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
   forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--no-digest-check] [--config <config.yaml>]
   forge-k8s health --release <name> --namespace <ns> [--config <config.yaml>]
@@ -194,6 +196,22 @@ fn run() -> Result<(), String> {
             let cleanup = fs.execute(FsRequest::RemoveDirAll(staging));
             let out = result.map_err(|e| e.to_string())?;
             cleanup.map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
+            );
+        }
+        "postgres-sql" => {
+            let path = flag_value(&args, "--file").ok_or("missing --file")?;
+            let env = Envelope::new(
+                header(ROUTE_POSTGRES_SQL, cmd)?,
+                K8sPayload::PostgresSql(PathBuf::from(path)),
+            );
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext::mutating_namespace(POSTGRES_NAMESPACE),
+                state,
+            };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?

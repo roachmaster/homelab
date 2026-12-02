@@ -2,6 +2,8 @@
 
 use crate::config::K3sConfig;
 use crate::error::K8sError;
+use crate::helm::postgres::POSTGRES_NAMESPACE;
+use crate::k3s::postgres_sql::validate_database;
 use crate::port::K3sRequest;
 use crate::validation::{
     validate_dns_label, validate_https_url, validate_k3s_version, validate_label_selector,
@@ -30,6 +32,10 @@ fn bounded_process(config: &K3sConfig, argv: Vec<String>, stdin: StdinPolicy) ->
 }
 
 fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
+    kubectl_argv(config, config.request_timeout_secs)
+}
+
+fn kubectl_argv(config: &K3sConfig, request_timeout_secs: u64) -> Result<Vec<String>, K8sError> {
     let mut argv = vec!["kubectl".to_string()];
     if let Some(kubeconfig) = &config.kubeconfig_path {
         validate_no_parent_traversal("kubeconfig_path", kubeconfig)?;
@@ -41,10 +47,7 @@ fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
         argv.push("--context".to_string());
         argv.push(ctx.clone());
     }
-    argv.push(format!(
-        "--request-timeout={}s",
-        config.request_timeout_secs
-    ));
+    argv.push(format!("--request-timeout={request_timeout_secs}s"));
     Ok(argv)
 }
 
@@ -223,6 +226,45 @@ pub fn build_k3s_process_request(
                 format!("--timeout={}s", (*timeout_secs).clamp(5, 600)),
             ]);
             Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
+        K3sRequest::PostgresSql { database, sql } => {
+            validate_database(database)?;
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "PostgreSQL SQL import requires an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.pop();
+            argv.push(format!(
+                "--request-timeout={}s",
+                config.command_timeout_secs
+            ));
+            argv.extend([
+                "exec".into(),
+                "--namespace".into(),
+                POSTGRES_NAMESPACE.into(),
+                "postgres-0".into(),
+                "--container=postgres".into(),
+                "--stdin".into(),
+                "--".into(),
+                "psql".into(),
+                "--no-psqlrc".into(),
+                "--no-password".into(),
+                "--host=/var/run/postgresql".into(),
+                "--port=5432".into(),
+                "--username=postgres".into(),
+                format!("--dbname={database}"),
+                "--set=ON_ERROR_STOP=1".into(),
+                "--single-transaction".into(),
+                "--file=-".into(),
+            ]);
+            let mut request = bounded_process(config, argv, StdinPolicy::Bytes(sql.clone()));
+            request.env = EnvPolicy::Cleared {
+                retain: vec!["PATH".into(), "LANG".into(), "LC_ALL".into()],
+                set: Default::default(),
+            };
+            Ok(request)
         }
         K3sRequest::FetchUrl { url } => {
             validate_https_url("url", url)?;

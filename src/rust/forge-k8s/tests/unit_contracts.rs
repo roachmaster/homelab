@@ -361,6 +361,31 @@ fn postgres_install_rejects_other_namespace_authority_before_helm_io() {
 }
 
 #[test]
+fn postgres_sql_requires_mutating_k3s_database_scope() {
+    let cfg = K8sConfig::default();
+    let bridge = build_bridge(&cfg).unwrap();
+    let route = RouteKey::new(forge_k8s::bridge::ROUTE_POSTGRES_SQL, CONTRACT_VERSION).unwrap();
+    for caller in [
+        K8sCallerContext::mutating_namespace("storage"),
+        K8sCallerContext {
+            target_namespace: Some("database".into()),
+            ..K8sCallerContext::read_only()
+        },
+    ] {
+        let (process, context) = make_bridge_ctx(&cfg, caller);
+        let envelope = Envelope::new(
+            Header::new(route.clone(), "sql-denied").unwrap(),
+            K8sPayload::PostgresSql("/unused.sql".into()),
+        );
+        assert!(matches!(
+            bridge.dispatch(envelope, &context),
+            Err(DispatchError::Admission(_))
+        ));
+        assert!(process.recorded_requests().is_empty());
+    }
+}
+
+#[test]
 fn bridge_rejects_unauthenticated_disallowed_namespace_mutation_and_mismatch_with_zero_io() {
     let cfg = K8sConfig::default();
     let bridge = build_bridge(&cfg).unwrap();

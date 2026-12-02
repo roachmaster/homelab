@@ -65,3 +65,12 @@ verifies it against the lock. Kubernetes holds the generated credentials.
 Two real Forge plans matched and a changed data file was denied before Helm
 could install. Evidence is in
 `/mnt/data/homelab-build/codex-postgres-helm-evidence-20261202`.
+
+## PostgreSQL SQL ingestion (December 2)
+
+`forge-k8s postgres-sql --file` accepts UTF-8 SQL or a YAML document carrying
+the script and an optional database name. It streams the SQL to the
+PostgreSQL pod with `ON_ERROR_STOP` and a single transaction. A live YAML
+check returned the expected row. A rejected plain SQL script rolled back its
+schema creation. Evidence is in
+`/mnt/data/homelab-build/codex-postgres-sql-evidence-20261202`.

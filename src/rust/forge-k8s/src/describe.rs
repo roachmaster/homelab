@@ -185,6 +185,17 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "k3s.postgres_sql",
+        help: "Run a SQL or YAML script against PostgreSQL in the database namespace.",
+        arguments: &[ArgumentDescriptor {
+            name: "file",
+            help:
+                "Path to a UTF-8 .sql file or a YAML document containing sql and optional database.",
+            data_type: DataType::Path,
+            presence: Presence::Required,
+        }],
+    },
+    CommandDescriptor {
         name: "helm.postgres_plan",
         help: "Find the latest PostgreSQL chart and stage its lock, overrides, and render.",
         arguments: NO_ARGS,
