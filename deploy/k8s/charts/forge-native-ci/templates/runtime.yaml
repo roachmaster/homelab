@@ -186,6 +186,16 @@ spec:
             - {name: run, mountPath: /run}
             - {name: verifier, mountPath: /verifier}
             - {name: runtime, mountPath: /runtime}
+        - name: protect-shared-temp
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/chmod", "1777", "/tmp"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
         {{- if $registry }}
         - name: verify-registry
           image: {{ .Values.image | quote }}
