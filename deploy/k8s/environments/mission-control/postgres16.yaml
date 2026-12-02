@@ -10,3 +10,34 @@ persistence:
   subPath: forge-agent
 service:
   type: ClusterIP
+podSecurityContext:
+  supplementalGroups: [111]
+config:
+  extraConfig:
+    - "unix_socket_directories = '/var/run/postgresql,/run/mission-control-postgresql'"
+    - "ident_file = '/etc/forge-pg-ident.conf'"
+  pgHbaConfig: |
+    local all postgres peer
+    local forge_agent forge_agent,forge_coding_worker,forge_coding_reconciler,homelab_mcp peer map=mission_control
+    local all all reject
+    host forge_agent forge_gpu_worker,muse_events 127.0.0.1/32 scram-sha-256
+    host all all all reject
+extraVolumes:
+  - name: mission-control-postgresql
+    hostPath:
+      path: /run/postgresql
+      type: Directory
+  - name: mission-control-identities
+    configMap:
+      name: postgres16-host-identities
+extraVolumeMounts:
+  - name: mission-control-postgresql
+    mountPath: /run/mission-control-postgresql
+  - name: mission-control-identities
+    subPath: passwd
+    mountPath: /etc/passwd
+    readOnly: true
+  - name: mission-control-identities
+    subPath: pg_ident.conf
+    mountPath: /etc/forge-pg-ident.conf
+    readOnly: true

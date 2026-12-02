@@ -73,19 +73,23 @@ declares dedicated node-local storage with a `Retain` policy and denies
 incoming pod traffic during rehearsal. The target uses its own volume
 and service in the `database` namespace.
 
-Use the archive pinned in `charts/postgres-release/chart.lock.yaml`.
-Run from the repository root on Mission Control.
+The production `postgres16.yaml` values publish a local peer-authenticated
+socket at `/run/postgresql/.s.PGSQL.5432` using the identities from the guard
+chart. Apply these values after the standalone service that previously
+owned that socket has been stopped and masked. Use the archive pinned in
+`charts/postgres-release/chart.lock.yaml` from the Mission Control checkout.
 
 ```sh
 sudo forge-k8s helm-apply --release postgres16-guard --namespace database --chart postgres16-guard --config /etc/rancher/k3s/forge-k8s.yaml
 sudo forge-k8s helm-apply --release postgres16 --namespace database --chart postgres-release/postgres-0.22.1.tgz --values deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
-sudo forge-k8s postgres-schema-apply --pod postgres16-0 --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
-The schema apply rehearses provisioning with empty tables. A live migration
-requires a current backup and restore check with production data and roles,
-then a verified switch for the services using the host PostgreSQL socket.
-Keep the host cluster serving those clients until the switch is verified.
+Forge took a private snapshot of the quiesced source and restored the
+database and roles with `postgres-host-migrate`. It retained the previous
+target as `forge_agent_rehearsal`. Forge compared exact counts for all
+73 tables. `postgres-host-fence` rechecked the source and target counts and
+stopped and masked the old service. The old data directory and private
+snapshot are available for recovery.
 
 ### Render a declarative PostgreSQL schema
 

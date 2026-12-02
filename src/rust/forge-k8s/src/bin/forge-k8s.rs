@@ -17,8 +17,9 @@ use forge_k8s::bridge::{
     CONTRACT_VERSION, ROUTE_HELM_CONTRACT_CHECK, ROUTE_HELM_TEMPLATE, ROUTE_HELM_UNINSTALL,
     ROUTE_HELM_UPGRADE_INSTALL, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_RESOURCES,
     ROUTE_K3S_SERVICE_HEALTH, ROUTE_K3S_STATUS, ROUTE_POSTGRES_HOST_CLIENTS_STOP,
-    ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_RENDER,
-    ROUTE_POSTGRES_SCHEMA_APPLY, ROUTE_POSTGRES_SCHEMA_PREVIEW, ROUTE_POSTGRES_SQL,
+    ROUTE_POSTGRES_HOST_FENCE, ROUTE_POSTGRES_HOST_MIGRATE, ROUTE_POSTGRES_INSTALL,
+    ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_RENDER, ROUTE_POSTGRES_SCHEMA_APPLY,
+    ROUTE_POSTGRES_SCHEMA_PREVIEW, ROUTE_POSTGRES_SQL,
 };
 use forge_k8s::bridge::{
     ROUTE_BASE_IMAGE_BUILD, ROUTE_BASE_IMAGE_IMPORT, ROUTE_BASE_IMAGE_PLAN, ROUTE_WORKLOAD_LOGS,
@@ -51,6 +52,8 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
+  forge-k8s postgres-host-fence --config <config.yaml>
+  forge-k8s postgres-host-migrate --config <config.yaml>
   forge-k8s postgres-host-clients-stop
   forge-k8s postgres-plan [--config <config.yaml>]
   forge-k8s postgres-install [--config <config.yaml>]
@@ -233,6 +236,37 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "postgres-host-migrate" | "postgres-host-fence" => {
+            if args.len() != 3 || args[1] != "--config" {
+                return Err(format!("usage: forge-k8s {cmd} --config <config.yaml>"));
+            }
+            let (route, payload) = if cmd == "postgres-host-migrate" {
+                (ROUTE_POSTGRES_HOST_MIGRATE, K8sPayload::MigrateHostPostgres)
+            } else {
+                (
+                    ROUTE_POSTGRES_HOST_FENCE,
+                    K8sPayload::FenceHostPostgresSource,
+                )
+            };
+            let env = Envelope::new(header(route, cmd)?, payload);
+            let ctx = K8sBridgeContext {
+                caller: K8sCallerContext {
+                    allow_mutation: true,
+                    ..K8sCallerContext::read_only()
+                },
+                state,
+            };
+            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            if matches!(out.payload, K8sResponse::HostPostgresSourceFenced) {
+                println!("Stopped and masked the old host PostgreSQL service.");
+            }
+            if let K8sResponse::HostPostgresMigrated(backup) = out.payload {
+                println!(
+                    "Verified PostgreSQL migration. Private backup at {}",
+                    backup.display()
+                );
+            }
         }
         "postgres-host-clients-stop" => {
             if args.len() != 1 {

@@ -39,6 +39,15 @@ impl KubectlOutput {
 pub enum K3sRequest {
     Hostname,
     StopHostPostgresClients,
+    FenceHostPostgresSource,
+    RestoreHostPostgresArchive(Vec<u8>),
+    HostPostgresDump {
+        globals: bool,
+    },
+    HostPostgresQuery {
+        database: String,
+        sql: Vec<u8>,
+    },
     K3sVersion,
     SystemctlEnableAndStart {
         service: String,

@@ -13,6 +13,7 @@ pub mod error;
 pub mod helm;
 pub mod k3s;
 pub mod port;
+mod postgres_host_migration;
 pub mod recorded;
 pub mod validation;
 pub mod verify;

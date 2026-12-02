@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres16-host-identities
+data:
+  passwd: |
+    root:x:0:0:root:/root:/bin/sh
+    postgres:x:999:999:PostgreSQL:/var/lib/postgresql:/bin/sh
+    homelab_mcp:x:988:982::/nonexistent:/usr/sbin/nologin
+    forge_agent:x:994:985::/nonexistent:/usr/sbin/nologin
+    lrocha:x:1000:1000::/nonexistent:/usr/sbin/nologin
+  pg_ident.conf: |
+    mission_control forge_agent forge_agent
+    mission_control lrocha forge_coding_worker
+    mission_control lrocha forge_coding_reconciler
+    mission_control homelab_mcp homelab_mcp

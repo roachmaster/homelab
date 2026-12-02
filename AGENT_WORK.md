@@ -217,3 +217,18 @@ reported inactive and the host PostgreSQL cluster reported zero client
 sessions. Their boot settings remain enabled. The host database is still
 running. Evidence is under
 `/mnt/data/homelab-build/codex-postgres-client-stop-evidence-20261202`.
+
+## PostgreSQL data migrated to K3s (December 2)
+
+Forge restored the production `forge_agent` database and roles into
+`database/postgres16`. Exact row counts matched across 73 tables. The
+root-private migration backup is
+`/mnt/data/forge-homelab/postgres-k3s-migration-20261202/snapshot-3710529-0`.
+
+Forge stopped and masked the standalone PostgreSQL 16 service, preserving its
+data directory. The K3s pod now serves the original `/run/postgresql` socket
+with the Forge peer map. The runner, coding worker, coding reconciler and MCP
+role login checks passed. An unauthorized PostgreSQL administrator login
+failed. The six previously stopped services remain off. The historical
+loopback TCP route was not switched. Evidence is under
+`/mnt/data/homelab-build/codex-postgres-live-migration-20261202`.

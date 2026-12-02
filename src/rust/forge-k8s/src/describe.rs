@@ -219,6 +219,16 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "postgres.host_fence",
+        help: "Verify matching K3s data and stop the quiesced Mission Control PostgreSQL service.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
+        name: "postgres.host_migrate",
+        help: "Back up the quiesced Mission Control database and restore it to its PostgreSQL 16 K3s target.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
         name: "postgres.host_clients_stop",
         help: "Stop the Mission Control host services that use the legacy PostgreSQL database.",
         arguments: NO_ARGS,

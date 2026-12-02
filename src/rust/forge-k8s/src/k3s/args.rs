@@ -248,6 +248,126 @@ pub fn build_k3s_process_request(
             ]);
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
+        K3sRequest::HostPostgresDump { .. } | K3sRequest::HostPostgresQuery { .. } => {
+            let mut argv = ["/usr/bin/sudo", "-n", "-u", "postgres", "--"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let stdin = match req {
+                K3sRequest::HostPostgresDump { globals: true } => {
+                    argv.extend(
+                        [
+                            "/usr/lib/postgresql/16/bin/pg_dumpall",
+                            "--globals-only",
+                            "--quote-all-identifiers",
+                            "--host=/var/run/postgresql",
+                            "--port=5432",
+                            "--no-password",
+                        ]
+                        .map(str::to_owned),
+                    );
+                    StdinPolicy::Null
+                }
+                K3sRequest::HostPostgresDump { globals: false } => {
+                    argv.extend(
+                        [
+                            "/usr/lib/postgresql/16/bin/pg_dump",
+                            "--format=custom",
+                            "--host=/var/run/postgresql",
+                            "--port=5432",
+                            "--no-password",
+                            "--dbname=forge_agent",
+                        ]
+                        .map(str::to_owned),
+                    );
+                    StdinPolicy::Null
+                }
+                K3sRequest::HostPostgresQuery { database, sql } => {
+                    validate_database(database)?;
+                    argv.extend(
+                        [
+                            "/usr/lib/postgresql/16/bin/psql",
+                            "--no-psqlrc",
+                            "--no-password",
+                            "--host=/var/run/postgresql",
+                            "--port=5432",
+                            "-At",
+                            "-v",
+                            "ON_ERROR_STOP=1",
+                        ]
+                        .map(str::to_owned),
+                    );
+                    argv.push(format!("--dbname={database}"));
+                    argv.push("--file=-".into());
+                    StdinPolicy::Bytes(sql.clone())
+                }
+                _ => unreachable!(),
+            };
+            let mut dump_config = config.clone();
+            dump_config.max_capture_bytes = 128 * 1024 * 1024;
+            let mut request = bounded_process(&dump_config, argv, stdin);
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
+        K3sRequest::RestoreHostPostgresArchive(archive) => {
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "PostgreSQL restore requires an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_argv(config, 180)?;
+            argv.extend(
+                [
+                    "exec",
+                    "--namespace",
+                    POSTGRES_NAMESPACE,
+                    "postgres16-0",
+                    "--container=postgres",
+                    "--stdin",
+                    "--",
+                    "pg_restore",
+                    "--no-password",
+                    "--host=/var/run/postgresql",
+                    "--port=5432",
+                    "--username=postgres",
+                    "--dbname=postgres",
+                    "--create",
+                    "--exit-on-error",
+                ]
+                .map(str::to_owned),
+            );
+            let mut request = bounded_process(config, argv, StdinPolicy::Bytes(archive.clone()));
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(180));
+            request.env = EnvPolicy::Cleared {
+                retain: vec!["PATH".into(), "HOME".into()],
+                set: [("KUBECTL_REMOTE_COMMAND_WEBSOCKETS".into(), "false".into())].into(),
+            };
+            Ok(request)
+        }
+        K3sRequest::FenceHostPostgresSource => {
+            let mut request = bounded_process(
+                config,
+                [
+                    "/usr/bin/systemctl",
+                    "--no-ask-password",
+                    "mask",
+                    "--now",
+                    "postgresql@16-main.service",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                StdinPolicy::Null,
+            );
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(120));
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
         K3sRequest::StopHostPostgresClients => {
             let argv = [
                 "/usr/bin/systemctl",
