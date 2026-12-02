@@ -28,7 +28,9 @@ use forge_k8s::bridge::{
     ROUTE_HELM_STATUS, ROUTE_LOAD_BALANCER_PLAN, ROUTE_MCP_VERIFY_SECRET, ROUTE_REMOVE_FIXTURE,
     ROUTE_TUNNEL_APPLY, ROUTE_TUNNEL_PLAN,
 };
-use forge_k8s::bridge::{ROUTE_TCP_FORWARD_APPLY, ROUTE_TCP_FORWARD_PLAN};
+use forge_k8s::bridge::{
+    ROUTE_POSTGRES_MANAGER_CREDENTIALS, ROUTE_TCP_FORWARD_APPLY, ROUTE_TCP_FORWARD_PLAN,
+};
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
 use forge_k8s::helm::postgres::POSTGRES_NAMESPACE;
@@ -53,6 +55,7 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
+  forge-k8s postgres-manager-credentials --config <config.yaml>
   forge-k8s postgres-tcp-forward <plan|apply> --file <values.yaml> --config <config.yaml>
   forge-k8s postgres-host-fence --config <config.yaml>
   forge-k8s postgres-host-migrate --config <config.yaml>
@@ -238,6 +241,26 @@ fn run() -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
+        }
+        "postgres-manager-credentials" => {
+            flag_value(&args, "--config").ok_or("missing --config")?;
+            let envelope = Envelope::new(
+                header(ROUTE_POSTGRES_MANAGER_CREDENTIALS, cmd)?,
+                K8sPayload::PostgresManagerCredentials,
+            );
+            let caller = K8sCallerContext {
+                target_namespace: Some(POSTGRES_NAMESPACE.into()),
+                ..K8sCallerContext::read_only()
+            };
+            let out = bridge
+                .dispatch(envelope, &K8sBridgeContext { caller, state })
+                .map_err(|err| err.to_string())?;
+            if let K8sResponse::PostgresManagerCredentials(data) = out.payload {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&data).map_err(|_| "cannot serialize handoff")?
+                );
+            }
         }
         "postgres-tcp-forward" => {
             use forge_k8s::tcp_forward::Action;

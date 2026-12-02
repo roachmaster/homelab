@@ -18,11 +18,16 @@ hostTcpForward:
   service: postgres16
   # kube-proxy presents node-originated traffic as the flannel bridge IP.
   source: 10.42.0.1
+podAnnotations:
+  forge.thedevex.com/tls-config: manager-v1
 podSecurityContext:
   supplementalGroups: [111]
 config:
   extraConfig:
     - "unix_socket_directories = '/var/run/postgresql,/run/mission-control-postgresql'"
+    - "ssl = on"
+    - "ssl_cert_file = '/etc/forge-manager-tls/server.crt'"
+    - "ssl_key_file = '/etc/forge-manager-tls/server.key'"
     - "ident_file = '/etc/forge-pg-ident.conf'"
   pgHbaConfig: |
     local all postgres peer
@@ -30,6 +35,7 @@ config:
     local all all reject
     host forge_agent forge_gpu_worker,muse_events 127.0.0.1/32 scram-sha-256
     host forge_agent forge_gpu_worker,muse_events 10.42.0.1/32 scram-sha-256
+    hostssl forge_agent forge_pg_manager 10.42.0.0/24 scram-sha-256
     host all all all reject
 extraVolumes:
   - name: mission-control-postgresql
@@ -39,7 +45,15 @@ extraVolumes:
   - name: mission-control-identities
     configMap:
       name: postgres16-host-identities
+  - name: postgres-manager-tls
+    secret:
+      secretName: postgres-manager
+      defaultMode: 0440
+      items:
+        - {key: tlsCertificate, path: server.crt}
+        - {key: tlsKey, path: server.key}
 extraVolumeMounts:
+  - {name: postgres-manager-tls, mountPath: /etc/forge-manager-tls, readOnly: true}
   - name: mission-control-postgresql
     mountPath: /run/mission-control-postgresql
   - name: mission-control-identities

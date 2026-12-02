@@ -226,6 +226,11 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "postgres.manager_credentials",
+        help: "Read the private PostgreSQL manager handoff from its namespace-scoped Secret.",
+        arguments: NO_ARGS,
+    },
+    CommandDescriptor {
         name: "postgres.tcp_forward_plan",
         help: "Resolve the declared private PostgreSQL TCP route to its ready K3s Service.",
         arguments: TCP_FORWARD_ARGS,

@@ -112,6 +112,33 @@ sudo forge-k8s postgres-tcp-forward apply --file deploy/k8s/environments/mission
 The socket is enabled at boot. Reapply the route if the Service is replaced
 and receives a different ClusterIP.
 
+### Mission Control headless PostgreSQL manager
+
+The `postgres-manager` Helm chart runs a TCP proxy for the PostgreSQL 16
+Service. Mission Control publishes the proxy on its LAN address,
+`192.168.4.162:6432`, and the chart limits access to the local subnet.
+PostgreSQL terminates TLS and authenticates the dedicated `forge_pg_manager`
+role with SCRAM. The role can manage objects in `forge_agent` through
+`forge_agent_owner`. Other PostgreSQL databases and superuser operations
+are outside this role's scope.
+
+Apply the manager chart first so it can provision the TLS Secret and database
+role. Then apply the PostgreSQL 16 Helm values using the command above to
+activate TLS and its manager-only rule.
+
+```sh
+sudo forge-k8s helm-apply --release postgres-manager --namespace database --chart postgres-manager --values deploy/k8s/environments/mission-control/postgres-manager.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+`forge-k8s postgres-manager-credentials` reads the manager password and public
+certificate from Kubernetes. Export them to a private file and transfer the
+certificate to the client through a trusted channel. Use the LAN IP with
+`sslmode=verify-full` and the supplied certificate as `sslrootcert`.
+
+```sh
+psql "host=192.168.4.162 port=6432 dbname=forge_agent user=forge_pg_manager sslmode=verify-full sslrootcert=/path/to/ca.crt"
+```
+
 ### Render a declarative PostgreSQL schema
 
 Save a table definition as `schema.yaml`.

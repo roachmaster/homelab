@@ -57,6 +57,7 @@ pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
 pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
 pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
+pub const ROUTE_POSTGRES_MANAGER_CREDENTIALS: &str = "postgres.manager_credentials";
 pub const ROUTE_TCP_FORWARD_PLAN: &str = "postgres.tcp_forward_plan";
 pub const ROUTE_TCP_FORWARD_APPLY: &str = "postgres.tcp_forward_apply";
 pub const ROUTE_POSTGRES_HOST_FENCE: &str = "postgres.host_fence";
@@ -105,6 +106,7 @@ pub enum K8sKind {
     PostgresSql,
     StopHostPostgresClients,
     MigrateHostPostgres,
+    PostgresManagerCredentials,
     TcpForwardPlan,
     TcpForwardApply,
     FenceHostPostgresSource,
@@ -147,6 +149,7 @@ pub enum K8sPayload {
     PostgresSql(PathBuf),
     StopHostPostgresClients,
     MigrateHostPostgres,
+    PostgresManagerCredentials,
     TcpForward(PathBuf, crate::tcp_forward::Action),
     FenceHostPostgresSource,
     PostgresSchema(PathBuf, SchemaAction),
@@ -184,6 +187,7 @@ impl Payload for K8sPayload {
             Self::PostgresRender(_) => K8sKind::PostgresRender,
             Self::PostgresSql(_) => K8sKind::PostgresSql,
             Self::FenceHostPostgresSource => K8sKind::FenceHostPostgresSource,
+            Self::PostgresManagerCredentials => K8sKind::PostgresManagerCredentials,
             Self::TcpForward(_, crate::tcp_forward::Action::Plan) => K8sKind::TcpForwardPlan,
             Self::TcpForward(_, crate::tcp_forward::Action::Apply) => K8sKind::TcpForwardApply,
             Self::MigrateHostPostgres => K8sKind::MigrateHostPostgres,
@@ -223,6 +227,7 @@ pub enum K8sResponse {
     HostPostgresClientsStopped,
     HostPostgresMigrated(PathBuf),
     TcpForward(crate::tcp_forward::Report),
+    PostgresManagerCredentials(PostgresManagerCredentials),
     HostPostgresSourceFenced,
     PostgresSchema(SchemaReport),
     HelmUpgradeInstall(HelmUpgradeInstallReport),
@@ -231,6 +236,19 @@ pub enum K8sResponse {
     HelmContractCheck(HelmContractReport),
     K3sServiceHealth(HelmServiceHealthReport),
     K3sLiveSmoke(LiveK3sSmokeReport),
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostgresManagerCredentials {
+    database_password: String,
+    certificate: String,
+}
+
+impl fmt::Debug for PostgresManagerCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PostgresManagerCredentials([redacted])")
+    }
 }
 
 /// Host-verified authorization context checked independently by [`K8sAdmissionPolicy`].
@@ -344,6 +362,18 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             } else {
                 Err(AdmissionDenied)
             };
+        }
+        if dest == ROUTE_POSTGRES_MANAGER_CREDENTIALS
+            && (caller.target_namespace.as_deref() != Some(POSTGRES_NAMESPACE)
+                || !context
+                    .state
+                    .config
+                    .k3s
+                    .allowed_namespaces
+                    .iter()
+                    .any(|ns| ns == POSTGRES_NAMESPACE))
+        {
+            return Err(AdmissionDenied);
         }
         if matches!(dest, ROUTE_POSTGRES_SQL | ROUTE_POSTGRES_SCHEMA_APPLY) {
             return if caller.allow_mutation
@@ -668,6 +698,35 @@ where
                     .map(K8sResponse::K3sKubeconfig)
             }
             _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_POSTGRES_MANAGER_CREDENTIALS, CONTRACT_VERSION)?,
+        K8sKind::PostgresManagerCredentials,
+        |_payload, ctx| {
+            let response = ctx
+                .state
+                .k3s
+                .execute(K3sRequest::ReadPostgresManagerCredentials)?;
+            if response.exit_code != 0 {
+                return Err(K8sError::NotReady(
+                    "PostgreSQL manager credentials are unavailable".into(),
+                ));
+            }
+            let credentials: PostgresManagerCredentials = serde_json::from_slice(&response.stdout)
+                .map_err(|_| {
+                    K8sError::Validation("invalid PostgreSQL manager credential response".into())
+                })?;
+            if credentials.database_password.is_empty()
+                || !credentials
+                    .certificate
+                    .starts_with("-----BEGIN CERTIFICATE-----")
+            {
+                return Err(K8sError::Validation(
+                    "incomplete PostgreSQL manager credentials".into(),
+                ));
+            }
+            Ok(K8sResponse::PostgresManagerCredentials(credentials))
         },
     )?;
     for (route, kind) in [

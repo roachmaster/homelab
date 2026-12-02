@@ -376,6 +376,19 @@ pub fn build_k3s_process_request(
             };
             Ok(request)
         }
+        K3sRequest::ReadPostgresManagerCredentials => {
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "PostgreSQL manager credentials require an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend([
+                "get", "secret/postgres-manager", "--namespace", POSTGRES_NAMESPACE, "--output",
+                r#"go-template={{printf "{\"databasePassword\":%q,\"certificate\":%q}" (.data.databasePassword | base64decode) (.data.tlsCertificate | base64decode)}}"#,
+            ].map(str::to_owned));
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
         K3sRequest::StopHostPostgresClients => {
             let argv = [
                 "/usr/bin/systemctl",

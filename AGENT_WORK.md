@@ -246,3 +246,20 @@ Both roles received a SCRAM-SHA-256 challenge. The admin role was rejected
 over TCP and the node LAN address had no listener. The original Unix socket
 still authenticates the runner role against K3s. Evidence is under
 `/mnt/data/homelab-build/codex-k3s-postgres-tcp-20261202`.
+
+## Headless Mission Control PostgreSQL manager (December 2)
+
+Forge deployed `database/postgres-manager` as an HAProxy TCP pod on
+`192.168.4.162:6432`. It uses the declared LAN subnet and K3s
+NetworkPolicies to reach only PostgreSQL 16 and cluster DNS. The dedicated
+`forge_pg_manager` role authenticates with SCRAM over mandatory TLS and
+can assume `forge_agent_owner` in the production database.
+
+The Mission Control LAN address accepted a `verify-full` login over TLS 1.3.
+The role assumed the database owner and has no PostgreSQL superuser flag.
+Plaintext and the PostgreSQL superuser were denied. The established Unix
+socket and loopback TCP listener remained available. Credentials and the
+public certificate are in the local operator's private
+`~/.config/forge/postgres-manager/` folder. The canceled pgAdmin draft left
+an unused retained claim. Evidence is under
+`/mnt/data/homelab-build/codex-postgres-manager-20261202`.
