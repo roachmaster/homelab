@@ -332,3 +332,19 @@ main binary and the protected CI smoke receipt. The v5 planner does not
 authorize execution or merge. Its gates still need trusted execution and
 receipt wiring. Evidence is under
 `/mnt/data/homelab-build/codex-forge-ci-service.Y5pRDW`.
+
+## Forge CI on K3s (December 2)
+
+K3s is the default deployment target for new Homelab microservices.
+Forge installed `cicd/forge-ci-preview` from an isolated Bookworm build
+of `690598b1`. Its init containers checked the pinned digest and its Ready
+probe passed an authenticated v5 main plan request. The v4 verifier
+remains healthy on host loopback. Production execution still depends on
+the host verifier and the reviewed release path.
+
+The kubelet retains five 10 MiB log files per container. Forge installed
+`cicd/forge-ci-log-retention` to expire host CI run output after 14 days.
+New verification binaries also enforce 8 MiB per run and a total of
+32 files and 128 MiB. Protected results and the CI ledger are separate.
+Deployment evidence is in
+`/mnt/data/homelab-build/forge-ci-preview-wCB5LSnP`.

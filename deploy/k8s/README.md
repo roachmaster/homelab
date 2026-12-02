@@ -376,11 +376,25 @@ release `forge-ci`.
 The pod serves `ci.pipeline.plan@1` at `POST /forge/v1/dispatch` on its
 loopback listener. The bearer token comes from its own Helm-managed Secret.
 The request payload is `{"scope":"branch"}` or `{"scope":"main"}`. The
-response gives the ordered gates from the rendered policy. `/readyz` checks
-the local listener. `/health` requires the bearer and reports the service mode.
+response gives the ordered gates from the rendered policy. Kubernetes checks
+readiness using an authenticated main plan request. `/readyz` checks the
+listener. `/health` requires the bearer and reports the service mode.
 Planning mode denies verification submissions and has no verifier process,
 database mount or Kubernetes API credential. The host verifier is still the
 execution service for admitted v4 actions.
+
+Mission Control's isolated preview uses release `forge-ci-preview` in
+`cicd` and overlays `forge-ci-preview.yaml` after `forge-ci.yaml`. Forge
+built its pinned feature snapshot in the shared Bookworm base image.
+The preview uses pod loopback and its own Secret.
+
+The Mission Control kubelet rotates container logs at 10 MiB and retains
+five files per container. The CI service caps captured run output at 8 MiB
+per run, with up to 32 files and 128 MiB retained by verification daemons
+built from this release. It prunes on startup and after each run. The
+`forge-ci-log-retention` CronJob expires captured host run output after
+14 days while v4 execution runs on the host. The ledger and protected
+verifier receipts have separate storage.
 
 ## Hello-World Proof Loop
 
