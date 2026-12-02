@@ -373,6 +373,68 @@ files before retrying. Request IDs correlate calls. A retry can issue another
 credential. If the credential changed and the handoff is unavailable, revoke
 and reissue it or initiate a new rotation when allowed.
 
+## Authenticated PostgreSQL administration
+
+The MCP server dispatches PostgreSQL operations through its existing bearer
+authentication at `POST /forge/v1/dispatch`. The versioned
+`Forge-Destination` header selects a typed Bridge binding. The payload supplies
+the target and arguments. Each grant authorizes one verified subject on one
+schema and table for a defined list of destinations.
+
+Enable the gateway by adding a `postgres_admin` block to the host's protected
+`server.json`. The example subject is a placeholder for an existing token ID.
+
+```json
+{
+  "postgres_admin": {
+    "dsn": "host=/var/run/postgresql dbname=homelab user=homelab_mcp_writer",
+    "grants": [
+      {
+        "subject": "static:000000000001",
+        "target": {"schema": "app", "table": "notes"},
+        "destinations": [
+          "postgres.table.create",
+          "postgres.column.add",
+          "postgres.row.delete"
+        ]
+      }
+    ]
+  }
+}
+```
+
+Use `static:<token-id>` or `oauth:<client-id>` for the subject. An OAuth client
+grant applies to every token authenticated as that client. Remove a grant from
+the server configuration and restart the service to remove that access. The
+writer DSN selects the database and accepts one local socket or numeric
+loopback address. Provision a dedicated PostgreSQL login with permissions
+limited to its intended objects. Table creation requires `CREATE` in the
+target schema. Column addition requires table ownership. Deletion requires
+`DELETE` on the table and `SELECT` on its primary-key columns. The gateway
+rejects superusers, roles that can create databases or roles, roles that can
+bypass row-level security, and roles with server-wide write or file access.
+
+Send `Authorization: Bearer …`, `Content-Type: application/json`,
+`Forge-Envelope-Version: 1`, `Forge-Contract-Version: 1`, a unique
+`Forge-Request-Id`, and one of the following `Forge-Destination` values.
+
+| Forge-Destination | JSON envelope | Result |
+|---|---|---|
+| `postgres.table.create` | `{"payload":{"target":{"schema":"app","table":"notes"},"columns":[{"name":"id","type":"bigint","identity":true}],"primary_key":["id"]}}` | 201 with `{"created":true}` |
+| `postgres.column.add` | `{"payload":{"target":{"schema":"app","table":"notes"},"column":{"name":"archived_at","type":"timestamptz"}}}` | 200 with `{"added":true}` |
+| `postgres.row.delete` | `{"payload":{"target":{"schema":"app","table":"notes"},"key":{"id":42}}}` | 200 with `{"deleted":true,"key":{"id":"42"}}`, or `{"deleted":false,"key":null}` |
+
+A delete requires every column of the database's primary key. Forge binds the
+values and returns the actual deleted key as text. Supported key types include
+integer types, UUID, text, varchar, boolean and numeric. Delete targets must be
+ordinary non-partitioned tables without row-level security, application DELETE
+triggers or rules, or foreign-key actions that modify dependent rows. Creation
+and column addition accept the same column type names as
+`forge-k8s postgres-render`. Forge runs each operation in one transaction.
+Request IDs correlate calls. If a commit response is lost, inspect the target
+before retrying.
+
+
 ## Tests
 
 ```bash

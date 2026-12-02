@@ -6,6 +6,8 @@ use std::fmt;
 
 use serde_json::Value;
 
+pub use crate::postgres_admin::Config as PostgresAdminConfig;
+
 use crate::presence::{validate_config as validate_presence, PresenceConfig, PresenceError};
 
 #[derive(Debug, Clone)]
@@ -92,9 +94,10 @@ pub struct Config {
     pub rate_limit: RateLimit,
     pub oauth: OAuthConfig,
     pub presence: PresenceConfig,
+    pub postgres_admin: Option<PostgresAdminConfig>,
 }
 
-const TOP_LEVEL_KEYS: [&str; 17] = [
+const TOP_LEVEL_KEYS: [&str; 18] = [
     "listen",
     "allowed_hosts",
     "allowed_origins",
@@ -112,6 +115,7 @@ const TOP_LEVEL_KEYS: [&str; 17] = [
     "rate_limit",
     "oauth",
     "presence",
+    "postgres_admin",
 ];
 
 const OAUTH_KEYS: [&str; 9] = [
@@ -365,6 +369,11 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         rate_limit: merge_rate_limit(&RateLimit::default(), object.get("rate_limit")),
         oauth,
         presence,
+        postgres_admin: object
+            .get("postgres_admin")
+            .map(crate::postgres_admin::Config::load)
+            .transpose()
+            .map_err(|message| ConfigError(message.into()))?,
     })
 }
 

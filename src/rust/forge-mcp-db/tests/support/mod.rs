@@ -48,6 +48,7 @@ pub fn app(client: Arc<TaskReadClient>) -> McpApp {
         rate_limit: RateLimit::default(),
         oauth: OAuthConfig::default(),
         presence: PresenceConfig::default(),
+        postgres_admin: None,
     };
     McpApp::new(
         Arc::new(config),

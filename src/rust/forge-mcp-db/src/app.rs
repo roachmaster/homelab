@@ -321,6 +321,19 @@ pub struct McpApp {
 }
 
 impl McpApp {
+    pub(crate) fn postgres_dispatch(
+        &self,
+        config: &crate::postgres_admin::Config,
+        principal: &Principal,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> (u16, Value) {
+        let Some(_slot) = self.slots.acquire(Duration::from_secs(2)) else {
+            return (503, json!({"error": "postgres_query_capacity_unavailable"}));
+        };
+        crate::postgres_admin::dispatch(config, principal, headers, body)
+    }
+
     pub fn new(
         config: Arc<Config>,
         auth: Arc<dyn Authenticator>,

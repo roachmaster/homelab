@@ -16,16 +16,9 @@ use crate::credential_command::{
     bridge, Context, CredentialBridge, Delivery, Handoff, Kind, Request, Response,
 };
 use crate::credential_store::{CredentialStore, StoreError};
+use crate::dispatch_wire::{BODY_LIMIT, PATH};
 
-const PATH: &str = "/forge/v1/dispatch";
 const HEADER_LIMIT: u64 = 8192;
-const BODY_LIMIT: usize = 8192;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRequest<T> {
-    payload: T,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,15 +71,7 @@ type HttpFailure = (u16, &'static str);
 const BAD: HttpFailure = (400, "invalid credential request");
 
 fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, HttpFailure> {
-    // Serde structs also accept arrays. Keep this wire contract object-only,
-    // then decode the original bytes so duplicate fields still fail.
-    let wire: Value = serde_json::from_slice(body).map_err(|_| BAD)?;
-    if !wire.get("payload").is_some_and(Value::is_object) {
-        return Err(BAD);
-    }
-    serde_json::from_slice::<WireRequest<T>>(body)
-        .map(|request| request.payload)
-        .map_err(|_| BAD)
+    crate::dispatch_wire::decode(body).map_err(|()| BAD)
 }
 
 fn request(

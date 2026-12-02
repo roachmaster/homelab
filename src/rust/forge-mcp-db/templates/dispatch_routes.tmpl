@@ -12,7 +12,7 @@ impl Kind {
             Self::{{kind.rust_ident()}} => {{{destination.rust_str()}}},
 {{/routes}}
         };
-        RouteKey::new(destination, 1).expect("valid credential route")
+        RouteKey::new(destination, 1).expect("valid dispatch route")
     }
 
     pub(crate) fn from_destination(destination: &str) -> Option<Self> {

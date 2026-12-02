@@ -1,0 +1,4 @@
+routes:
+  - {kind: CreateTable, destination: postgres.table.create}
+  - {kind: AddColumn, destination: postgres.column.add}
+  - {kind: DeleteRow, destination: postgres.row.delete}

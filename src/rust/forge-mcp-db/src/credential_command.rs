@@ -11,8 +11,8 @@ use crate::util::token_hex;
 
 forge_macros::render_template!(
     "contracts/mcp_credentials.yaml",
-    "forge-mcp-db/templates/credential_routing.tmpl",
-    "contracts/mcp_credentials.schema.yaml",
+    "forge-mcp-db/templates/dispatch_routes.tmpl",
+    "contracts/mcp_dispatch_routes.schema.yaml",
 );
 
 pub enum Handoff {

@@ -118,3 +118,15 @@ idempotent revocation, unprivileged peer denial and failed-handoff cleanup.
 The optional admin unit awaits the reviewed MCP release. The public MCP
 service remains active. Evidence is in
 `/mnt/data/homelab-build/codex-mcp-admin-evidence-20261202`.
+
+## Authenticated PostgreSQL administration (December 2)
+
+The MCP candidate uses bearer authentication on `POST /forge/v1/dispatch`.
+The YAML contract binds table creation, column addition and primary-key
+deletion. Operator configuration grants a verified subject access to named
+destinations and an exact schema/table. A separate restricted local database
+login performs the operations. A disposable PostgreSQL 16 HTTP exercise
+verified all three operations, composite keys, authentication and table
+authorization, PostgreSQL privilege denial, and the cascade guard. The live
+service has no new role or grant. Evidence is in
+`/mnt/data/homelab-build/codex-mcp-admin-evidence-20261202`.
