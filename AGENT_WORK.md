@@ -4,8 +4,9 @@
 
 The first checkpoint is strictly above 70% line coverage for each
 measured crate in the branch workspace suite. The merge gate stays
-strictly above 85%. Twelve of 38 crates were at or below the checkpoint
-in the last complete workspace report at `24244f57`.
+strictly above 85%. The fresh baseline at `6ff3f8ea` measured 140,311 of
+207,031 lines (67.77%), with 2,264 tests passed and three ignored.
+Twelve of 38 crates were at or below the checkpoint.
 
 - Grok owns the `forge-clients` filesystem and typed client batch on
   `feature/grok`. Forge launched `forge-grok-coverage-implement-03`.
@@ -14,7 +15,8 @@ in the last complete workspace report at `24244f57`.
   (51.52%). Other crates' tests also exercise the client in the workspace
   suite. Forge launched `forge-grok-coverage-implement-04` and
   `forge-grok-coverage-baseline-05` for the `forge-mcp-db` app and
-  dispatch admission batch.
+  dispatch admission batch. The baseline passed 58 tests at 5,705/8,708
+  (65.51%).
 - Antigravity owns the `forge-ci-verifier` source observation and
   process result batch on `feature/agy`. Forge launched
   `forge-agy-coverage-implement-03`. Baseline job
@@ -22,12 +24,24 @@ in the last complete workspace report at `24244f57`.
   (69.40%). Its next job, `forge-agy-coverage-implement-04`, covers
   `forge-asset-cook` showcase and raster outputs. Baseline job
   `forge-agy-coverage-baseline-04` passed 11 tests at 3,021/4,608
-  (65.56%).
-- Codex verifies the receipts and owns the small design and MCP
-  contract batches and consolidated workspace measurement. Baselines
-  and verification use the existing Cargo caches. Retain the branch
-  PostgreSQL setting. SQL transaction tests use the sanctioned main
-  disposable PG16 configuration.
+  (65.56%). The verifier assignment timed out before editing and
+  restarted with the narrower `forge-agy-coverage-implement-05`.
+  The asset job saved its patch before timing out. Forge is building
+  and testing it in `forge-agy-coverage-verify-03`.
+- Codex integrated Grok's previously verified reservation tests and
+  Antigravity's runner tests at `706e4fcf`. Publication and worker
+  regressions passed 438 tests. The publication fixtures are each
+  under 750 lines.
+- The focused coverage results from `fdabd8c1` put `forge-services`
+  at 810/1,106 (73.24%), `forge-design-forge` at 714/995 (71.76%),
+  and `forge-mcp` at 246/333 (73.87%). The service manager reached
+  261 additional production lines in this run. Workspace measurement
+  will confirm each threshold. The later MCP error test passed all
+  11 package tests.
+- The PostgreSQL publication wiring test at `f425e0e0` rejects
+  inconsistent configuration before creating state or connecting.
+  SQL transaction tests remain in the sanctioned disposable PG16
+  pipeline using `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`.
 
 Persisted job values and measurement evidence are in
 `/mnt/data/homelab-build/forge-agent-coverage-70.mij4MNg3`.
