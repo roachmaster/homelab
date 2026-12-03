@@ -8,6 +8,31 @@ strictly above 85%. The fresh baseline at `6ff3f8ea` measured 140,311 of
 207,031 lines (67.77%), with 2,264 tests passed and three ignored.
 Twelve of 38 crates were at or below the checkpoint.
 
+- Matched workspace checkpoint `d73bd711` measured 142,131 of
+  207,713 lines (68.43%). It passed 2,281 tests with zero failures and
+  three ignored. Thirty-one of 38 measured crates cleared 70%.
+  Asset cook (73.83%), services (73.24%), design forge (71.76%),
+  MCP (83.15%) and the MCP host (71.20%) crossed the threshold.
+  The workspace reports, exact source, and per-crate counts are in
+  `workspace-before.csv` and `workspace-after.csv` in the evidence
+  directory below.
+- Later verified provider batches are integrated separately from
+  this checkpoint. Grok's filesystem tests passed 33 tests in
+  `forge-grok-coverage-verify-02`, raising standalone client coverage
+  from 51.52% to 65.15%. The unchanged filesystem client gained
+  200 lines. The new tests also contributed 858 measured lines.
+  Antigravity's CI verifier passed 43 tests in
+  `forge-agy-coverage-verify-02`, raising standalone coverage from
+  69.40% to 71.42% and reaching 73 additional production source lines.
+  The next workspace run includes those commits, the Antigravity
+  runner HTTP tests, and Codex's Studio and MCP database admission tests.
+- The active provider jobs continue on their own PVCs. Grok is on
+  Studio artifacts (`implement-05`) and a narrow MCP database task
+  submission retry (`implement-06`). Antigravity is on the agent
+  driver runtime port (`implement-07`). The original Grok MCP DB
+  attempt timed out after writing module declarations alone. Its
+  incomplete diff remains on the PVC.
+
 - Grok owns the `forge-clients` filesystem and typed client batch on
   `feature/grok`. Forge launched `forge-grok-coverage-implement-03`.
   Baseline job `forge-grok-coverage-baseline-04` passed 27 tests with the
