@@ -1,6 +1,8 @@
-//! Inference request admission before accessing the store.
+//! Inference admission, completion and replay through a scripted I/O adapter.
 
 use super::*;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 
 const RUN: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -101,4 +103,168 @@ fn event_cursor_limits_are_enforced_by_the_real_route() {
     }
     assert_eq!(cursor("").unwrap(), (0, 0));
     assert_eq!(cursor("wait=20&after=42").unwrap(), (42, 20));
+}
+
+enum Step {
+    Submit { sync: bool },
+    Lookup { after: Option<i64>, page: Value },
+}
+
+struct InferenceFixture {
+    steps: RefCell<VecDeque<Step>>,
+    elapsed: Cell<Duration>,
+    started: Instant,
+}
+
+impl InferenceFixture {
+    fn new(steps: impl IntoIterator<Item = Step>) -> Self {
+        Self {
+            steps: RefCell::new(steps.into_iter().collect()),
+            elapsed: Cell::default(),
+            started: Instant::now(),
+        }
+    }
+
+    fn request(&self, request: &Request) -> Result<(u16, Value), WorkError> {
+        let result = route_with(self, request, "fixture-model").expect("recognized route");
+        assert!(self.steps.borrow().is_empty(), "unconsumed fixture calls");
+        result
+    }
+}
+
+impl InferenceIo for InferenceFixture {
+    fn submit(
+        &self,
+        body: &Value,
+        key: Option<&str>,
+        default: &str,
+        sync: bool,
+    ) -> Result<Value, WorkError> {
+        let Some(Step::Submit { sync: expected }) = self.steps.borrow_mut().pop_front() else {
+            panic!("unexpected inference submission");
+        };
+        assert_eq!(sync, expected);
+        assert_eq!(default, "fixture-model");
+        assert_eq!(key, Some("fixture-idempotency"));
+        assert_eq!(
+            *body,
+            json!({"messages":[{"role":"user","content":"hello"}]})
+        );
+        Ok(json!({"run_id":RUN,"status":"queued"}))
+    }
+
+    fn lookup(&self, id: &str, after: Option<i64>) -> Result<Value, WorkError> {
+        let Some(Step::Lookup {
+            after: expected,
+            page,
+        }) = self.steps.borrow_mut().pop_front()
+        else {
+            panic!("unexpected inference lookup");
+        };
+        assert_eq!(id, RUN);
+        assert_eq!(after, expected);
+        Ok(page)
+    }
+
+    fn now(&self) -> Instant {
+        self.started + self.elapsed.get()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        assert!(!duration.is_zero());
+        assert!(duration <= Duration::from_millis(250));
+        self.elapsed.set(self.elapsed.get() + duration);
+    }
+}
+
+fn submit(path: &str) -> Request {
+    let mut request = request("POST", path);
+    request.headers = vec![("Idempotency-Key".into(), "fixture-idempotency".into())];
+    request.body = br#"{"messages":[{"role":"user","content":"hello"}]}"#.to_vec();
+    request
+}
+
+#[test]
+fn asynchronous_submission_returns_its_admitted_identity_without_polling() {
+    let io = InferenceFixture::new([Step::Submit { sync: false }]);
+    let (status, body) = io.request(&submit("/v1/runs")).unwrap();
+    assert_eq!(status, 202);
+    assert_eq!(body, json!({"run_id":RUN,"status":"queued"}));
+    assert_eq!(io.elapsed.get(), Duration::ZERO);
+}
+
+#[test]
+fn synchronous_submission_maps_completion_and_output_limit_after_a_poll() {
+    let io = InferenceFixture::new([
+        Step::Submit { sync: true },
+        Step::Lookup {
+            after: None,
+            page: json!({"status":"running"}),
+        },
+        Step::Lookup {
+            after: None,
+            page: json!({"status":"completed","answer":"partial \n","model":"fixture-model","finish_reason":"length"}),
+        },
+    ]);
+    let (status, body) = io.request(&submit("/v1/chat/completions")).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(
+        body,
+        json!({"run_id":RUN,"model":"fixture-model","choices":[{
+            "message":{"role":"assistant","content":"partial\n\n[Answer cut off at the output limit.]"},
+            "finish_reason":"length"
+        }]})
+    );
+    assert_eq!(io.elapsed.get(), Duration::from_millis(250));
+}
+
+#[test]
+fn synchronous_submission_reports_terminal_failure_and_bounded_pending() {
+    let io = InferenceFixture::new([
+        Step::Submit { sync: true },
+        Step::Lookup {
+            after: None,
+            page: json!({"status":"cancelled"}),
+        },
+    ]);
+    let (status, body) = io.request(&submit("/v1/chat/completions")).unwrap();
+    assert_eq!(
+        (status, body),
+        (502, json!({"run_id":RUN,"error":"cancelled"}))
+    );
+
+    let pending =
+        std::iter::once(Step::Submit { sync: true }).chain((0..=52).map(|_| Step::Lookup {
+            after: None,
+            page: json!({"status":"running"}),
+        }));
+    let io = InferenceFixture::new(pending);
+    let (status, body) = io.request(&submit("/v1/chat/completions")).unwrap();
+    assert_eq!(
+        (status, body),
+        (504, json!({"run_id":RUN,"error":"reply_pending"}))
+    );
+    assert_eq!(io.elapsed.get(), Duration::from_secs(13));
+}
+
+#[test]
+fn event_replay_preserves_the_cursor_and_ends_on_event_or_terminal_run() {
+    for page in [
+        json!({"status":"running","events":[{"sequence":8}]}),
+        json!({"status":"failed","events":[]}),
+    ] {
+        let io = InferenceFixture::new([
+            Step::Lookup {
+                after: Some(7),
+                page: json!({"status":"running","events":[]}),
+            },
+            Step::Lookup {
+                after: Some(7),
+                page: page.clone(),
+            },
+        ]);
+        let request = request("GET", &format!("/v1/runs/{RUN}/events?after=7&wait=2"));
+        assert_eq!(io.request(&request).unwrap(), (200, page));
+        assert_eq!(io.elapsed.get(), Duration::from_millis(250));
+    }
 }
