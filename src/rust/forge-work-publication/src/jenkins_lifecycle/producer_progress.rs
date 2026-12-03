@@ -133,49 +133,65 @@ impl LifecycleProducer {
             return (Vec::new(), new_state);
         }
         let raw = &raw[..(info.len() as i64 - offset).min(raw.len() as i64) as usize];
-        let manifest = binding.get("native_gate_manifest_sha256");
+        let Some(manifest) = binding["request"]
+            .get("gate_manifest_sha256")
+            .or_else(|| binding.get("native_gate_manifest_sha256"))
+            .and_then(Value::as_str)
+        else {
+            return (Vec::new(), new_state);
+        };
         let mut records = Vec::new();
         let mut consumed: i64 = 0;
-        let lines: Vec<&[u8]> = raw.split(|byte| *byte == b'\n').collect();
-        for (index, line) in lines.iter().enumerate() {
-            if index == lines.len() - 1 {
-                // No trailing newline: the verifier may still be writing.
+        let mut lines = raw.split_inclusive(|byte| *byte == b'\n');
+        if offset == 0 {
+            let Some(header) = lines.next().filter(|line| line.ends_with(b"\n")) else {
+                return (records, new_state);
+            };
+            let Ok(header_value) = serde_json::from_slice::<Value>(header) else {
+                return (records, new_state);
+            };
+            if !header_value.is_object()
+                || header_value.get("kind").is_some()
+                || header_value["action_id"].as_str() != Some(action_id.as_str())
+                || header_value["gate_manifest_sha256"].as_str() != Some(manifest)
+            {
+                return (records, new_state);
+            }
+            consumed = header.len() as i64;
+        }
+        for line in lines {
+            if !line.ends_with(b"\n") {
+                // The verifier may still be writing this record.
                 break;
             }
-            consumed += line.len() as i64 + 1;
-            if line.iter().all(|byte| byte.is_ascii_whitespace()) {
-                continue;
-            }
+            let record_offset = offset + consumed;
+            consumed += line.len() as i64;
             let Ok(record) = serde_json::from_slice::<Value>(line) else {
                 continue;
             };
             let Some(record) = record.as_object() else {
                 continue;
             };
-            if offset == 0 && consumed == line.len() as i64 + 1 && !record.contains_key("kind") {
-                // Header line: must bind the file to this action and manifest.
-                if record.get("action_id").and_then(Value::as_str) != Some(action_id.as_str())
-                    || record.get("gate_manifest_sha256") != manifest
-                {
-                    return (Vec::new(), new_state);
-                }
+            if record.get("action_id").is_some_and(|action| {
+                !action.is_null() && action.as_str() != Some(action_id.as_str())
+            }) || record
+                .get("gate_manifest_sha256")
+                .is_some_and(|gate| gate.as_str() != Some(manifest))
+            {
                 continue;
-            }
-            if let Some(record_action) = record.get("action_id") {
-                if !record_action.is_null() && record_action.as_str() != Some(action_id.as_str()) {
-                    continue;
-                }
             }
             let kind = record.get("kind").and_then(Value::as_str);
             if kind != Some(STAGE_STARTED) && kind != Some(STAGE_COMPLETED) {
                 continue;
             }
-            let record_index = record.get("index").and_then(Value::as_i64);
-            let Some(record_index) = record_index.filter(|index| *index >= 0) else {
+            if !record
+                .get("index")
+                .and_then(Value::as_i64)
+                .is_some_and(|index| index >= 0)
+            {
                 continue;
-            };
-            let _ = record_index;
-            records.push((offset + consumed - line.len() as i64 - 1, record.clone()));
+            }
+            records.push((record_offset, record.clone()));
         }
         new_state.offset = offset + consumed;
         (records, new_state)
@@ -242,7 +258,10 @@ impl LifecycleProducer {
                 if !emitted.contains_key(&delivery_id) && !intents.contains_key(&delivery_id) {
                     let Some(build_number) = journal.get("build_number").filter(|v| !v.is_null())
                     else {
-                        continue;
+                        // Keep this record pending until the durable intent can
+                        // include the observed build number.
+                        new_state.offset = *record_offset;
+                        break;
                     };
                     let payload = self.stage_payload(
                         &identity,

@@ -821,7 +821,11 @@ impl PostMergeWorker {
         if let Err(error) = outcome {
             if !lost.load(Ordering::SeqCst) && !self.stop.load(Ordering::SeqCst) {
                 let code = error_code(&error, "post_merge_observation_unavailable");
-                let mut receipt = job.get("receipt").cloned().unwrap_or_else(|| json!({}));
+                let mut receipt = job
+                    .get("receipt")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 if request.is_some() {
                     if let Some(object) = receipt.as_object_mut() {
                         let marker = if retry_available(job)
