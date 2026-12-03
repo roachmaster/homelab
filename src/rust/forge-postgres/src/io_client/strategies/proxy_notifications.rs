@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use futures_util::future::{select, Either};
 use tokio::runtime::Runtime;
 use tokio_postgres::{AsyncMessage, Config};
 
@@ -40,15 +41,10 @@ pub(super) fn listen(
         };
         let command = format!("LISTEN {channel}");
         let setup = tokio::time::timeout(Duration::from_secs(5), client.batch_execute(&command));
-        tokio::pin!(messages);
-        tokio::select! {
-            _ = &mut messages => {}
-            result = setup => {
-                if result.is_ok_and(|result| result.is_ok()) {
-                    ready(true);
-                    messages.await;
-                }
-            }
+        futures_util::pin_mut!(messages, setup);
+        if let Either::Right((Ok(Ok(())), messages)) = select(messages, setup).await {
+            ready(true);
+            messages.await;
         }
         ready(false);
     });

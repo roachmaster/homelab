@@ -7,6 +7,7 @@
 //! `IoClient`, and exports in-memory doubles under `boot::memory`.
 
 mod admin;
+mod ci_event_delivery;
 mod connection;
 mod crud;
 mod gpu;
@@ -62,3 +63,5 @@ pub(crate) use gpu::{compose_gpu_store, gpu_passfile_config};
 pub use registration::{
     CiEventStoreFactory as JenkinsStoreFactory, CI_EVENT_STORE_BINDING as JENKINS_STORE_BINDING,
 };
+
+pub(crate) use ci_event_delivery::{compose_ci_events, SharedCiObserver};
