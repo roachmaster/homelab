@@ -1,0 +1,9 @@
+role: agent-proxy
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+
+agentProxy:
+  mode: smoke
+  agent: agy
+  workspaceSize: 5Gi
+  cliSource: /home/lrocha/.local/bin/agy
+  cliSha256: f3f384bd2c15a74a036ebc3b0a2f48695cc6e56523ba0f9524fb6e4c4adb3baa

@@ -1,3 +1,4 @@
+{{- if ne .Values.role "agent-proxy" -}}
 {{- include "forge-runtime.validate" . -}}
 {{- $portal := eq .Values.role "portal" -}}
 {{- $ci := eq .Values.role "ci" -}}
@@ -368,3 +369,4 @@ spec:
                     - {key: operator.header, path: operator.header}
                     {{- end }}
         {{- end }}
+{{- end }}

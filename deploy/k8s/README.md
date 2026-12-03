@@ -344,6 +344,27 @@ change requires a pod rollout because Forge reads the token at startup.
 The pod checks its loopback health endpoint and uses the database Unix
 socket. The role deployment does not require migration 55.
 
+### Agent proxy smoke workspaces
+
+The `forge-grok-proxy-smoke` and `forge-agy-proxy-smoke` releases in `cicd`
+select `FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
+`forge-workspace-local` claim. Startup fetches only the agent's Homelab
+branch from the Mission Control checkout's fetched origin refs and
+fast-forwards the PVC checkout. Refresh the origin refs on the node before
+creating or replacing the pods to pick up newer commits.
+
+The init containers install the checksum-pinned CLI in `/workspace/bin`
+and copy only the named provider login files into `/workspace/home` with
+mode `0600`. Forge logs the checkout identity, the credential file modes,
+and the result of a bounded CLI version check. The running pod keeps the
+claim mounted read-only. The smoke deployment uses a base-image keepalive,
+denies ingress and egress, and has no Service or event-stream credentials.
+
+Render and apply chart `forge-runtime` using the correspondingly named
+values file under `environments/mission-control`. Use `forge-k8s
+workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
+`cli-version` to see the smoke evidence.
+
 ### Portal role
 
 The `forge-portal.yaml` declaration pins the binary and matching ABI asset

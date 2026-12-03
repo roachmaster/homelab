@@ -414,3 +414,19 @@ plus PostgreSQL peer setup and explicit owner enrollment. The worker
 consumer is selectable at Forge worker startup and its exact PostgreSQL
 claim passed in the disposable database. The shared-artifact release
 producer still needs its production binding.
+
+## Grok and Antigravity proxy smoke workspaces (December 3)
+
+Forge deployed `forge-grok-proxy-smoke` and `forge-agy-proxy-smoke` in
+`cicd` with the shared base image and separate retained 5 GiB claims.
+The claims hold the `feature/grok` and `feature/agy` Homelab checkouts,
+their checksummed CLIs, and private provider credential files. The running
+smoke containers mount the claims read-only.
+
+Both releases reached Ready after the offline version checks. Forge then
+replaced both pods and verified the same checkout inodes, Git refs, CLI
+versions and credential modes. The pods use a keepalive for this proof and
+have a deny-all NetworkPolicy. Startup uses the local checkout's fetched
+origin refs. Provider authentication and task processing remain future
+integration checks. Evidence is under
+`/mnt/data/homelab-build/forge-agent-proxy-smoke.zn3EWUT7`.
