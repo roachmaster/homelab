@@ -13,11 +13,13 @@ targets and dependency-unified features, offline and locked, with
 | `6ff3f8ea` | 140,311 | 66,720 | 207,031 | 67.77% | 2,264 | 26/38 |
 | `d73bd711` | 142,131 | 65,582 | 207,713 | 68.43% | 2,281 | 31/38 |
 | `fda0e161` | 144,676 | 64,692 | 209,368 | 69.10% | 2,302 | 33/38 |
+| `f82d77e8` | 147,705 | 63,299 | 211,004 | 70.00% | 2,337 | 36/38 |
 
-All three matching suites passed with three ignored tests each.
-The last run reached 1,926 additional lines in unchanged production
-files. Thirteen previously covered lines in those files did not run.
-The 2,337 extra measured lines include added test fixtures.
+All four matching suites passed with three ignored tests each.
+The exact last ratio was 70.00104%. The second integrated run at
+`fda0e161` reached 1,926 additional lines in unchanged production files.
+Thirteen previously covered lines in those files did not run. The
+2,337 additional measured lines in that comparison include test fixtures.
 
 - Grok's filesystem patch passed its 33-test package suite, from
   51.52% to 65.15%. Other workspace suites bring the measured client
@@ -28,15 +30,25 @@ The 2,337 extra measured lines include added test fixtures.
   suites. Its asset cooker reached 73.83%. The resumed agent-driver
   candidate passed 13 Forge tests at 74.18%, up from 51.01%.
   It tests runtime selection, the result ledger and runtime restoration.
-- The next matched workspace run uses `f82d77e8`. It includes those
-  later provider batches, the real runner inference and GPU proxy
-  decisions, five daemon assemblies, and Studio's HTTP and worker
-  paths over typed store I/O. The focused host suite passed 29 tests.
-  Studio passed 26 tests with `test-doubles`.
-- Grok's Studio artifact candidate remains on its PVC at
-  `forge-grok-coverage-implement-05`. Antigravity's branch-compatible
-  proof batch is `forge-agy-coverage-implement-09`, with the PostgreSQL
-  baseline in `forge-agy-coverage-baseline-08`.
+- The matched workspace run at `f82d77e8` includes the benchmark,
+  MCP database, host, and Studio service and worker updates. It measures
+  `forge-host` at 76.79%, `forge-mcp-db` at 73.40%, and
+  `forge-agent-driver` at 74.11%. Studio and PostgreSQL remain below 70%
+  in this snapshot.
+- Grok's Studio artifact candidate passed 17 tests in
+  `forge-grok-coverage-verify-04` and added 160 covered lines in unchanged
+  artifact code. The isolated package rose from 31.43% to 49.32%.
+  With the integrated service and worker tests, the focused package
+  run reaches 72.73%. The next workspace snapshot includes this
+  batch and the branch-compatible PostgreSQL proxy and proof tests.
+- The focused host run reached 78.71% with the GPU startup tests.
+  The opt-in native `forge-ide-web` generator passed 40 tests at
+  93.39%. Forge boot check passed 137 tests across 48 suites.
+- Antigravity's PostgreSQL proof retry saved one guarded-file unit test
+  on the retained candidate. The integrated test passes locally.
+  The agent fixed an extra blank line on its PVC, and Forge started
+  `forge-agy-coverage-verify-07`. Grok's Studio startup assignment
+  is still running as `forge-grok-coverage-implement-07`.
 - PostgreSQL workflow transactions, the Jenkins store, delivery
   transactions, and SQL-backed catalog reads require the sanctioned
   disposable PG16 backend pipeline with
