@@ -381,11 +381,16 @@ fast-forward. The modes operate offline and keep publication separate.
 ### Agent crate coverage jobs
 
 The `forge-agent-coverage` chart uses each agent's retained workspace PVC.
-The two tracked `forge-*-coverage.yaml` declarations select the crate and
-assignment. A baseline job mounts the checkout read-only and runs the
+The two tracked `forge-*-coverage.yaml` declarations supply the defaults.
+Set `crate` and `assignment` in a values overlay for the next batch. The
+chart validates the crate against the selected agent's assignments. Use
+the same crate for the baseline, implementation, and verification
+phases. A baseline job mounts the checkout read-only and runs the
 locked offline build, tests, and package coverage with the pinned Rust
 toolchain. It records the source and keeps the report and Cargo cache
-under `/workspace/coverage` on that agent's PVC.
+under `/workspace/coverage` on that agent's PVC. The clients job enables
+the features selected by the workspace so its filesystem and streaming
+tests run.
 
 The implementation phase clones the assigned branch into a separate
 candidate on the same PVC. The native CLI can edit its assigned crate.

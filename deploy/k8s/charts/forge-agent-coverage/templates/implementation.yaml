@@ -1,9 +1,8 @@
 {{- if has .Values.phase (list "implement" "login") -}}
-{{- $agents := dict "grok" "forge-work-publication" "agy" "forge-work-worker" -}}
 {{- $agent := default "" .Values.agent -}}
-{{- $crate := get $agents $agent -}}
+{{- $crate := include "forge-agent-coverage.crate" . -}}
 {{- $login := eq .Values.phase "login" -}}
-{{- if or (not $crate) (and $login (ne $agent "grok")) (ne .Release.Namespace "cicd") (not (regexMatch (printf "^forge-%s-coverage-%s-[0-9]+$" $agent .Values.phase) .Release.Name)) -}}
+{{- if or (and $login (ne $agent "grok")) (ne .Release.Namespace "cicd") (not (regexMatch (printf "^forge-%s-coverage-%s-[0-9]+$" $agent .Values.phase) .Release.Name)) -}}
 {{- fail "implementation requires the agent's named coverage release in cicd" -}}
 {{- end -}}
 {{- $image := required "specify the shared Forge base image" .Values.image -}}

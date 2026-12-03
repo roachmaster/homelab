@@ -1,9 +1,8 @@
 {{- if not (has .Values.phase (list "implement" "login")) -}}
-{{- $agents := dict "grok" "forge-work-publication" "agy" "forge-work-worker" -}}
 {{- $agent := default "" .Values.agent -}}
-{{- $crate := get $agents $agent -}}
+{{- $crate := include "forge-agent-coverage.crate" . -}}
 {{- $phase := default "" .Values.phase -}}
-{{- if or (not $crate) (not (has $phase (list "baseline" "verify"))) (ne .Release.Namespace "cicd") -}}
+{{- if or (not (has $phase (list "baseline" "verify"))) (ne .Release.Namespace "cicd") -}}
 {{- fail "coverage requires an assigned agent and an offline phase in cicd" -}}
 {{- end -}}
 {{- if not (regexMatch (printf "^forge-%s-coverage-%s-[0-9]+$" $agent $phase) .Release.Name) -}}
@@ -18,6 +17,9 @@
 {{- $cargo := printf "%s/bin/cargo" $rust -}}
 {{- $report := printf "%s/%s.txt" $root .Release.Name -}}
 {{- $common := list "--manifest-path" "src/rust/Cargo.toml" "--offline" "--locked" "--jobs" "2" "-p" $crate -}}
+{{- if eq $crate "forge-clients" -}}
+{{- $common = concat $common (list "--features" "disk,fs,git,jetstream,node,process-streaming,test-doubles") -}}
+{{- end -}}
 {{- $checkout := "homelab" -}}
 {{- if eq $phase "verify" -}}
 {{- $run := required "specify the candidate implementation release" .Values.candidate -}}

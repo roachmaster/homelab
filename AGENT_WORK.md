@@ -1,5 +1,30 @@
 # Current Homelab handoff
 
+## First per-crate coverage threshold (December 3)
+
+The first checkpoint is strictly above 70% line coverage for each
+measured crate in the branch workspace suite. The merge gate stays
+strictly above 85%. Twelve of 38 crates were at or below the checkpoint
+in the last complete workspace report at `24244f57`.
+
+- Grok owns the `forge-clients` filesystem and typed client batch on
+  `feature/grok`. Forge launched `forge-grok-coverage-implement-03`.
+  Baseline job `forge-grok-coverage-baseline-04` selects the workspace's
+  union of client features. The earlier default-feature package run
+  omitted the filesystem tests and is excluded from this comparison.
+- Antigravity owns the `forge-ci-verifier` source observation and
+  process result batch on `feature/agy`. Forge launched
+  `forge-agy-coverage-implement-03` and
+  `forge-agy-coverage-baseline-03`.
+- Codex verifies the receipts and owns the small design and MCP
+  contract batches and consolidated workspace measurement. Baselines
+  and verification use the existing Cargo caches. Retain the branch
+  PostgreSQL setting. SQL transaction tests use the sanctioned main
+  disposable PG16 configuration.
+
+Persisted job values and measurement evidence are in
+`/mnt/data/homelab-build/forge-agent-coverage-70.mij4MNg3`.
+
 ## Agent coverage execution (December 3)
 
 Forge launched package CI and native implementation Jobs in `cicd` on
