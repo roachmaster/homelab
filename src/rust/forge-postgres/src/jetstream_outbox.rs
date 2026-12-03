@@ -1,7 +1,8 @@
 //! Scoped PostgreSQL implementation of the JetStream outbox port.
 
+use crate::boot::DatabaseSessionFactory;
 use crate::io_client::DatabaseRow;
-use crate::{AdapterError, PgConfig, PgSession, PgSessionFactory};
+use crate::{AdapterError, DatabaseSession, PgConfig};
 use forge_core::{io_client::IoClient, provider::Factory};
 use forge_work::event_delivery::{
     DeliveryError, DeliveryEvent, DeliveryKind, OutboxRequest, OutboxResponse,
@@ -13,15 +14,19 @@ use uuid::Uuid;
 /// The session identity fences publication receipts across independent relays.
 /// A reconnect keeps the identity so it can retry its own pending reservations.
 pub struct PgOutbox {
-    factory: PgSessionFactory,
-    session: Mutex<Option<PgSession>>,
+    factory: DatabaseSessionFactory,
+    session: Mutex<Option<DatabaseSession>>,
     relay_session: Uuid,
 }
 
 impl PgOutbox {
     pub fn new(config: PgConfig) -> Self {
+        Self::with_sessions(DatabaseSessionFactory::new(config))
+    }
+
+    pub fn with_sessions(factory: DatabaseSessionFactory) -> Self {
         Self {
-            factory: PgSessionFactory::new(config),
+            factory,
             session: Mutex::new(None),
             relay_session: Uuid::new_v4(),
         }
@@ -29,7 +34,7 @@ impl PgOutbox {
 
     fn with_session<T>(
         &self,
-        operation: impl FnOnce(&mut PgSession) -> Result<T, AdapterError>,
+        operation: impl FnOnce(&mut DatabaseSession) -> Result<T, AdapterError>,
     ) -> Result<T, DeliveryError> {
         let mut slot = self
             .session
@@ -135,6 +140,7 @@ mod tests {
     use super::*;
     use crate::pg_fixture::{pg16_available, DisposablePostgresCluster};
     use crate::worker::{AdvertisedProfile, AdvertisedProject, PgTaskClaim, WorkerApi};
+    use crate::PgSession;
     use forge_work::event_delivery::{
         consumer::{ClaimDisposition, ClaimTask},
         PublishReceipt, RELEASE_STREAM, TASK_STREAM,

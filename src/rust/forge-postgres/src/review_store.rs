@@ -8,8 +8,8 @@
 //! connection-class (AdapterError::Unavailable), which is
 //! exactly the set Python replays a finish receipt on.
 
+use crate::boot::DatabaseSessionFactory;
 use crate::error::AdapterError;
-use crate::factory::PgSessionFactory;
 use crate::reconciler::ReconcilerApi;
 use forge_core::provider::Factory;
 use forge_work::feedback::validate_findings;
@@ -63,11 +63,11 @@ fn job_uuid(job: &Value, key: &str) -> Result<Uuid, StoreFailure> {
 
 /// ReviewStorePort over per-call reconciler sessions.
 pub struct PgReviewStore {
-    factory: PgSessionFactory,
+    factory: DatabaseSessionFactory,
 }
 
 impl PgReviewStore {
-    pub fn new(factory: PgSessionFactory) -> Self {
+    pub fn new(factory: DatabaseSessionFactory) -> Self {
         Self { factory }
     }
 

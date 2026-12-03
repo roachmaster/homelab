@@ -74,11 +74,11 @@ use forge_work_publication::source_revision::VerifiedSourceSyncProvider;
 use forge_work_publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
 use forge_work_publication::trusted_delivery_provider::DeliveryProviderFactory;
 
-use crate::client::PgSession;
+use crate::boot::open_session;
+use crate::boot::DatabaseSessionFactory;
 use crate::config::PgConfig;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
 use crate::external_delivery_adapter::PgBranchProvider;
-use crate::factory::PgSessionFactory;
 use crate::jenkins_store_adapter::PgJenkinsStore;
 use crate::publication_store_adapter::{
     PgNativeCiStore, PgPublicationStore, RetryingPublicationListener,
@@ -278,7 +278,7 @@ fn make_branch_provider(
         return Ok(None);
     }
     let policy = config.resolved_branch_policy()?;
-    let session = PgSession::connect(pg.clone()).map_err(|error| error.to_string())?;
+    let session = open_session(pg.clone()).map_err(|error| error.to_string())?;
     Ok(Some(AgentBranchProvider::new(
         policy,
         PgBranchProvider::new(session),
@@ -683,7 +683,7 @@ pub fn create_publication_worker(
     review_config.native_delivery_mode = config.native_delivery_mode.clone();
     let reviewer = ReviewWorker::new(
         review_config,
-        Arc::new(PgReviewStore::new(PgSessionFactory::new(pg.clone()))),
+        Arc::new(PgReviewStore::new(DatabaseSessionFactory::new(pg.clone()))),
         Box::new(snapshots.clone()),
         Box::new(make_git(config, None)),
         reviewer_checks,

@@ -5,6 +5,7 @@
 //! threads. Disposable PostgreSQL tests exercise actual scalar decoding and
 //! lease fences; production credentials and services are not test fixtures.
 
+use forge_core::provider::Factory;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -15,22 +16,26 @@ use forge_work_publication::delivery_stores::{
 use forge_work_publication::post_merge::verification_action_id;
 use forge_work_publication::publication_clients::ProviderError;
 
-use crate::client::PgSession;
+use crate::boot::DatabaseSessionFactory;
 use crate::config::PgConfig;
 use crate::error::AdapterError;
 use crate::reconciler::ReconcilerApi;
 
 pub struct PgDeliveryWorkers {
-    config: PgConfig,
+    sessions: DatabaseSessionFactory,
 }
 
 impl PgDeliveryWorkers {
     pub fn new(config: PgConfig) -> Self {
-        PgDeliveryWorkers { config }
+        Self::with_sessions(DatabaseSessionFactory::new(config))
+    }
+
+    pub fn with_sessions(sessions: DatabaseSessionFactory) -> Self {
+        Self { sessions }
     }
 
     fn api(&self) -> Result<ReconcilerApi, AdapterError> {
-        Ok(ReconcilerApi::new(PgSession::connect(self.config.clone())?))
+        Ok(ReconcilerApi::new(self.sessions.create()?))
     }
 }
 
@@ -157,7 +162,7 @@ impl MergeStorePort for PgDeliveryWorkers {
         let token = coerce_uuid(job, "lease_token")?;
         let project = job["project_alias"].as_str().map(str::to_string);
         let workflow = job["workflow_id"].as_str().map(str::to_string);
-        let mut session = PgSession::connect(self.config.clone()).map_err(provider_error)?;
+        let mut session = self.sessions.create().map_err(provider_error)?;
         let result = session
             .in_tx(|tx| {
                 let result = tx.call_json(
@@ -194,7 +199,7 @@ impl MergeStorePort for PgDeliveryWorkers {
             .map_err(|error| NativeMergeFailureError::Other(format!("{error:?}")))?;
         let project = job["project_alias"].as_str().map(str::to_string);
         let workflow = job["workflow_id"].as_str().map(str::to_string);
-        let mut session = PgSession::connect(self.config.clone()).map_err(|error| match error {
+        let mut session = self.sessions.create().map_err(|error| match error {
             AdapterError::OutcomeConflict(_) => NativeMergeFailureError::Conflict,
             AdapterError::Unavailable(message) => NativeMergeFailureError::Connection(message),
             other => NativeMergeFailureError::Other(other.to_string()),
@@ -346,7 +351,7 @@ impl DeliveryStorePort for PgDeliveryWorkers {
         // Python compares the selected owner to the store's
         // owner first; the session's configured owner is the
         // store owner here.
-        if owner != self.config.owner {
+        if owner != self.sessions.config().owner {
             return Ok(false);
         }
         self.delivery_bool("delivery_available", &[&owner])
@@ -514,10 +519,10 @@ impl PgDeliveryWorkers {
     /// Opt-in startup probe; an unprovisioned historical
     /// schema stays inert (post_merge_available).
     pub fn post_merge_available(&self, owner: &str) -> Result<bool, ProviderError> {
-        if owner != self.config.owner {
+        if owner != self.sessions.config().owner {
             return Ok(false);
         }
-        let mut session = PgSession::connect(self.config.clone()).map_err(provider_error)?;
+        let mut session = self.sessions.create().map_err(provider_error)?;
         let available = session
             .in_tx(|tx| {
                 let rows = tx.query_rows(

@@ -1,62 +1,27 @@
-//! Executes prepared proxy queries in a bounded owner-scoped PostgreSQL transaction.
+//! Native execution of admitted, owner-scoped proxy queries.
 
-use super::config::passwords;
-use super::{ProxyConfig, ProxyError};
+use crate::io_client::{ProxyNotice, ProxyNotificationClient};
+use crate::io_client::{ProxyQuery, ProxyRows};
+use crate::proxy::{ProxyConfig, ProxyError};
 use forge_core::io_client::IoClient;
 use futures_util::TryStreamExt;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 use tokio_postgres::types::ToSql;
 
-/// An admitted statement and its bound owner scope. A write includes its audit record.
-pub struct ProxyQuery {
-    pub role: String,
-    pub owner: String,
-    pub sql: String,
-    pub params: Vec<Option<String>>,
-    pub audit: Option<ProxyAudit>,
-}
-
-/// Audit identity and redacted arguments for a write in the same transaction.
-pub struct ProxyAudit {
-    pub actor: String,
-    pub caller: String,
-    pub operation: String,
-    pub args: Value,
-}
-
-/// Collects streamed rows within the proxy's response limits.
-#[derive(Default)]
-pub struct ProxyRows {
-    rows: Vec<Value>,
-    bytes: usize,
-}
-
-impl ProxyRows {
-    pub fn push(&mut self, value: Value) -> Result<(), ProxyError> {
-        let bytes = self.bytes.saturating_add(value.to_string().len() + 1);
-        if bytes > 16 * 1024 * 1024 || self.rows.len() >= 10000 {
-            return Err(ProxyError::TooLarge);
-        }
-        self.bytes = bytes;
-        self.rows.push(value);
-        Ok(())
-    }
-
-    pub(super) fn into_values(self) -> Vec<Value> {
-        self.rows
-    }
-}
-
-pub(super) struct PgProxyDatabase {
+pub(crate) struct PgProxyDatabase {
     config: ProxyConfig,
     passwords: BTreeMap<String, String>,
-    pub(super) runtime: Arc<tokio::runtime::Runtime>,
+    runtime: tokio::runtime::Runtime,
 }
 
 impl PgProxyDatabase {
-    pub(super) fn new(config: ProxyConfig) -> Result<Self, ProxyError> {
-        let passwords = passwords(&config)?;
+    pub(crate) fn new(
+        config: ProxyConfig,
+        passwords: BTreeMap<String, String>,
+    ) -> Result<Self, ProxyError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -65,11 +30,11 @@ impl PgProxyDatabase {
         Ok(Self {
             config,
             passwords,
-            runtime: Arc::new(runtime),
+            runtime,
         })
     }
 
-    pub(super) fn pg_config(&self, role: &str) -> tokio_postgres::Config {
+    fn pg_config(&self, role: &str) -> tokio_postgres::Config {
         let mut config = tokio_postgres::Config::new();
         config
             .host(&self.config.host)
@@ -94,13 +59,15 @@ impl PgProxyDatabase {
         ),
         ProxyError,
     > {
-        let (client, connection) = crate::io_client::open(&self.pg_config(role))
+        let (client, connection) = super::open(&self.pg_config(role))
             .await
             .map_err(|_| ProxyError::Database)?;
         Ok((client, self.runtime.spawn(connection)))
     }
+}
 
-    pub(super) fn health(&self) -> bool {
+impl ProxyNotificationClient for PgProxyDatabase {
+    fn health(&self) -> bool {
         self.runtime.block_on(async {
             let Ok((client, driver)) = self.connection("forge_pg_proxy").await else {
                 return false;
@@ -113,6 +80,22 @@ impl PgProxyDatabase {
             let _ = driver.await;
             ok
         })
+    }
+    fn listen(
+        &self,
+        channel: &str,
+        stop: &AtomicBool,
+        notice: &(dyn Fn(ProxyNotice) + Send + Sync),
+        ready: &(dyn Fn(bool) + Send + Sync),
+    ) {
+        super::proxy_notifications::listen(
+            &self.runtime,
+            &self.pg_config("forge_pg_proxy"),
+            channel,
+            stop,
+            notice,
+            ready,
+        );
     }
 }
 

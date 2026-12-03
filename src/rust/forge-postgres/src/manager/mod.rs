@@ -24,3 +24,9 @@ pub use work_store::{PgWorkStore, ReviewPolicy};
 mod work_catalog;
 pub(crate) use work_catalog::{branch_row_dto, bridge_catalog, profile_label};
 pub use work_catalog::{PgPolicyIdentity, PgWorkCatalog};
+
+pub use strategies::{PgPostfixEventLock, PgPostfixLedger};
+
+pub use strategies::{PgJenkinsListener, PgJenkinsStore};
+
+pub use strategies::{job_from_json, DirectGpuStore};

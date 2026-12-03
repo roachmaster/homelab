@@ -354,7 +354,7 @@ impl RenewDeadline {
 
 /// Typed calls over forge_coding_worker_api, one function per method, mirroring WorkerDB's worker role.
 pub struct WorkerApi {
-    session: crate::client::PgSession,
+    session: crate::dao::DatabaseSession,
 }
 
 /// Binds notification claims to the worker identity that was just advertised.
@@ -430,7 +430,7 @@ fn decode_claim(tx: &mut crate::tx::Tx<'_, '_>, payload: Value) -> Result<Claim,
 
 impl WorkerApi {
     /// Creates a new WorkerApi instance.
-    pub fn new(session: crate::client::PgSession) -> Self {
+    pub fn new(session: crate::dao::DatabaseSession) -> Self {
         WorkerApi { session }
     }
 

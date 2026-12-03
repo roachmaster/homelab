@@ -1,4 +1,4 @@
-use crate::client::PgSession;
+use crate::dao::DatabaseSession;
 use crate::error::AdapterError;
 use serde_json::Value;
 use uuid::Uuid;
@@ -48,12 +48,12 @@ impl RecoveryLease {
 }
 
 pub struct ReconcilerApi {
-    session: PgSession,
+    session: DatabaseSession,
 }
 
 impl ReconcilerApi {
     /// Create a new ReconcilerApi instance.
-    pub fn new(session: PgSession) -> Self {
+    pub fn new(session: DatabaseSession) -> Self {
         ReconcilerApi { session }
     }
 

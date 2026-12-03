@@ -1,6 +1,7 @@
 //! Host-selected JetStream task delivery with PostgreSQL claim authority.
 
-use crate::{worker::PgTaskClaim, worker_composition::pg_config_for, PgSession, WorkerApi};
+use crate::boot::open_session;
+use crate::{worker::PgTaskClaim, worker_composition::pg_config_for, WorkerApi};
 use forge_clients::jetstream::{
     AcknowledgeClient, Credentials, JetStreamSession, PullClient, PullRequest, TASK_STREAM,
 };
@@ -47,7 +48,7 @@ impl WorkerDelivery {
             "_INBOX.FORGE.WORKER",
         )
         .map_err(protocol)?;
-        let store = PgSession::connect(pg_config_for(config, false))
+        let store = open_session(pg_config_for(config, false))
             .map(WorkerApi::new)
             .map_err(crate::worker_adapter::map_err)?;
         Ok(Self {

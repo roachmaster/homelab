@@ -9,7 +9,13 @@
 mod admin;
 mod connection;
 mod crud;
+mod gpu;
+mod notifications;
+mod postfix_ledger;
+mod proxy_transport;
 mod registration;
+mod session;
+mod session_registration;
 #[cfg(test)]
 mod tests;
 mod work_store;
@@ -40,3 +46,15 @@ pub use registration::{
 pub(crate) use workflow_transactions::{native_statements, native_transactions};
 
 pub(crate) use work_store::pg_work_store;
+
+pub use session::{open_session, DatabaseSessionFactory};
+
+pub(crate) use postfix_ledger::compose_postfix_ledger;
+
+pub(crate) use notifications::wake_provider;
+
+pub use session_registration::{register_reconciler, register_worker};
+
+pub(crate) use proxy_transport::proxy_clients;
+
+pub(crate) use gpu::{compose_gpu_store, gpu_passfile_config};

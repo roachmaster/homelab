@@ -2,7 +2,11 @@
 
 mod admin;
 mod connection;
+mod held_query;
 mod native;
+mod notifications;
+mod proxy_notifications;
+mod proxy_query;
 #[cfg(test)]
 mod scripted;
 mod session;
@@ -17,6 +21,10 @@ pub(crate) use native::NativeCrudClient;
 #[cfg(test)]
 pub(crate) use scripted::ScriptedCrudClient;
 
-pub(crate) use workflow_transaction::{NativeStatements, NativeTransactionClient};
+pub(crate) use workflow_transaction::NativeTransactionClient;
 
-pub use session::PgSession;
+pub(crate) use held_query::NativeHeldRead;
+
+pub(crate) use notifications::NativeWakeProvider;
+
+pub(crate) use proxy_query::PgProxyDatabase;

@@ -36,6 +36,24 @@ scripted checks cover scope rejection, transaction identity, preserved
 domain errors, and catalog projection from typed rows. PostgreSQL
 locking and commit behavior stay in the disposable PG16 suite.
 
+## PostgreSQL session migration
+
+The remaining stores acquire typed sessions through the boot factory.
+Worker and reconciler handles retain their separately scoped sessions.
+Jenkins, publication, delivery and GPU operations can substitute a
+session provider. The outbox reconnects with its original relay identity.
+
+The native PostgreSQL strategies own the driver, transactions, held
+reads and LISTEN connections. Jenkins bindings and the post-fix evidence
+query live in the DAO. The post-fix manager owns the guard until workflow
+recovery ends, and the proxy retains caller-scoped cursors and queue limits.
+Public session and store aliases forward to the new implementations.
+
+Branch tests exercise Jenkins emission and replay, outbox reconnect,
+notification cancellation and post-fix guard ownership through injected
+clients. Native SQL, LISTEN delivery and database lock behavior require
+the disposable PG16 main suite.
+
 ## December 3 coverage assignments
 
 Use the common Codex source in each agent's assigned PVC checkout.

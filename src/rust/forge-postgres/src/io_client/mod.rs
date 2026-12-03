@@ -1,8 +1,13 @@
-//! Client contract used by the PostgreSQL CRUD DAO.
+//! PostgreSQL statement, session, and subscription client contracts.
 
 mod admin_request;
 mod database_row;
+mod held_query;
+mod notifications;
+mod proxy_notifications;
+mod proxy_query;
 mod request;
+mod session;
 mod statements;
 mod strategies;
 #[cfg(test)]
@@ -28,11 +33,23 @@ pub use database_row::{Column, ColumnError, DatabaseRow};
 pub use statements::{
     Statement, StatementClient, StatementKind, StatementProvider, StatementResult,
 };
-pub(crate) use strategies::{NativeStatements, NativeTransactionClient};
-pub(crate) use transactions::execute_transaction;
+pub(crate) use strategies::NativeTransactionClient;
+pub(crate) use transactions::{complete_transaction, execute_transaction};
 pub use transactions::{TransactionBody, TransactionClient, TransactionMode};
 
-pub use strategies::PgSession;
+pub use crate::dao::DatabaseSession as PgSession;
+pub use session::{SessionClient, SessionProvider};
 
 #[cfg(test)]
 pub(crate) use tests::scripted_workflow::{ScriptedReads, ScriptedTransactions, Step};
+
+pub(crate) use held_query::{HeldObservation, HeldQuery, HeldReadClient};
+pub(crate) use strategies::NativeHeldRead;
+
+pub(crate) use notifications::{Wake, WakeChannel, WakeProvider, WakeSubscription};
+pub(crate) use strategies::NativeWakeProvider;
+
+pub(crate) use proxy_notifications::{ProxyNotice, ProxyNotificationClient};
+pub(crate) use proxy_query::ProxyQueryClient;
+pub use proxy_query::{ProxyAudit, ProxyQuery, ProxyRows};
+pub(crate) use strategies::PgProxyDatabase;

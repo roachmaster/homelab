@@ -1,8 +1,11 @@
 //! Authenticates callers, admits their requests, and dispatches prepared queries.
 
 use super::config::{authenticate, token_hash};
-use super::database::{PgProxyDatabase, ProxyAudit, ProxyQuery, ProxyRows};
 use super::{Caller, OperationPlan, ProxyConfig, ProxyError};
+use crate::boot::proxy_clients;
+#[cfg(any(test, feature = "test-doubles"))]
+use crate::io_client::ProxyRows;
+use crate::io_client::{ProxyAudit, ProxyNotificationClient, ProxyQuery, ProxyQueryClient};
 use forge_core::{bootstrap::PreparedGroup, io_client::IoClient, provider::Factory};
 use serde_json::{json, Value};
 use std::sync::{
@@ -10,12 +13,9 @@ use std::sync::{
     Arc, Mutex,
 };
 
-type QueryClient =
-    dyn IoClient<Request = ProxyQuery, Response = ProxyRows, Error = ProxyError> + Send + Sync;
-
 pub struct ProxyFactory {
     config: ProxyConfig,
-    query_client: Option<Arc<QueryClient>>,
+    query_client: Option<Arc<ProxyQueryClient>>,
 }
 
 impl ProxyFactory {
@@ -69,8 +69,8 @@ pub struct ProxyCommand {
 pub struct Proxy {
     pub(crate) config: ProxyConfig,
     credentials: Vec<(Caller, [u8; 32])>,
-    database: Arc<QueryClient>,
-    native_database: Option<Arc<PgProxyDatabase>>,
+    database: Arc<ProxyQueryClient>,
+    notifications: Option<Arc<dyn ProxyNotificationClient>>,
     write: Mutex<()>,
     closed: AtomicBool,
     active: Mutex<usize>,
@@ -83,7 +83,7 @@ impl Proxy {
 
     fn build(
         config: ProxyConfig,
-        query_client: Option<Arc<QueryClient>>,
+        query_client: Option<Arc<ProxyQueryClient>>,
     ) -> Result<Self, ProxyError> {
         let mut credentials = Vec::new();
         for (caller, path) in &config.callers {
@@ -93,18 +93,18 @@ impl Proxy {
             }
             credentials.push((caller.clone(), hash));
         }
-        let (database, native_database) = match query_client {
+        let (database, notifications) = match query_client {
             Some(client) => (client, None),
             None => {
-                let postgres = Arc::new(PgProxyDatabase::new(config.clone())?);
-                (postgres.clone() as Arc<QueryClient>, Some(postgres))
+                let (queries, notifications) = proxy_clients(config.clone())?;
+                (queries, Some(notifications))
             }
         };
         Ok(Self {
             config,
             credentials,
             database,
-            native_database,
+            notifications,
             write: Mutex::new(()),
             closed: AtomicBool::new(false),
             active: Mutex::new(0),
@@ -121,11 +121,11 @@ impl Proxy {
 
     pub fn health(&self) -> bool {
         !self.closed.load(Ordering::Acquire)
-            && self.native_database().is_some_and(PgProxyDatabase::health)
+            && self.notifications().is_some_and(|client| client.health())
     }
 
-    pub(super) fn native_database(&self) -> Option<&PgProxyDatabase> {
-        self.native_database.as_deref()
+    pub(super) fn notifications(&self) -> Option<&Arc<dyn ProxyNotificationClient>> {
+        self.notifications.as_ref()
     }
 
     fn perform(&self, caller: &Caller, plan: OperationPlan) -> Result<Value, ProxyError> {

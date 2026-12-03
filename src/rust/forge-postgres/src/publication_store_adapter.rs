@@ -3,6 +3,7 @@
 //! event / stage evidence methods) and the publication claim
 //! store, over forge_coding_reconciler_api.
 
+use forge_core::provider::Factory;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -10,24 +11,29 @@ use forge_work_publication::native_jenkins::NativeCiStorePort;
 use forge_work_publication::publication::PublicationClaimPort;
 use forge_work_publication::publication_clients::{ProviderError, PublicationError};
 
-use crate::client::PgSession;
+use crate::boot::{wake_provider, DatabaseSessionFactory};
 use crate::config::PgConfig;
 use crate::error::AdapterError;
+use crate::io_client::{Wake, WakeChannel, WakeProvider, WakeSubscription};
 use crate::reconciler::ReconcilerApi;
 
 pub const REVIEW_ADMISSION_LOCK_SALT: i64 = 731_492_647_451;
 
 pub struct PgNativeCiStore {
-    config: PgConfig,
+    sessions: DatabaseSessionFactory,
 }
 
 impl PgNativeCiStore {
     pub fn new(config: PgConfig) -> Self {
-        PgNativeCiStore { config }
+        Self::with_sessions(DatabaseSessionFactory::new(config))
+    }
+
+    pub fn with_sessions(sessions: DatabaseSessionFactory) -> Self {
+        Self { sessions }
     }
 
     fn api(&self) -> Result<ReconcilerApi, AdapterError> {
-        Ok(ReconcilerApi::new(PgSession::connect(self.config.clone())?))
+        Ok(ReconcilerApi::new(self.sessions.create()?))
     }
 }
 
@@ -120,7 +126,7 @@ impl PgNativeCiStore {
         let valid = shape_ok
             && value["version"].is_i64()
             && value["version"].as_i64() == Some(1)
-            && text(&value, "owner_id") == self.config.owner
+            && text(&value, "owner_id") == self.sessions.config().owner
             && text(&value, "project_alias") == project
             && text(&value, "task_id") == task.to_string()
             && text(&value, "attempt_id") == attempt.to_string()
@@ -247,16 +253,20 @@ impl NativeCiStorePort for PgNativeCiStore {
 }
 
 pub struct PgPublicationStore {
-    config: PgConfig,
+    sessions: DatabaseSessionFactory,
 }
 
 impl PgPublicationStore {
     pub fn new(config: PgConfig) -> Self {
-        PgPublicationStore { config }
+        Self::with_sessions(DatabaseSessionFactory::new(config))
+    }
+
+    pub fn with_sessions(sessions: DatabaseSessionFactory) -> Self {
+        Self { sessions }
     }
 
     fn api(&self) -> Result<ReconcilerApi, AdapterError> {
-        Ok(ReconcilerApi::new(PgSession::connect(self.config.clone())?))
+        Ok(ReconcilerApi::new(self.sessions.create()?))
     }
 
     fn claim_with_lock(
@@ -265,9 +275,9 @@ impl PgPublicationStore {
         worker_id: &str,
     ) -> Result<Option<Value>, ProviderError> {
         let worker_id = validate_identifier_provider(worker_id, "worker_id")?;
-        let owner = self.config.owner.clone();
+        let owner = self.sessions.config().owner.clone();
         let salt = REVIEW_ADMISSION_LOCK_SALT;
-        let mut session = PgSession::connect(self.config.clone()).map_err(adapter_provider)?;
+        let mut session = self.sessions.create().map_err(adapter_provider)?;
         session
             .in_tx(|tx| {
                 let lock_params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
@@ -397,89 +407,34 @@ impl PublicationClaimPort for PgPublicationStore {
     }
 }
 
-/// The publication worker's queue listener (WorkerDB.listen/wait
-/// over NOTIFY_CHANNEL "forge_coding_jobs"): a dedicated connection
-/// whose notifications wake the run loop. Mirrors PgJenkinsListener.
+/// Dedicated wakeup subscription for the publication worker.
 pub struct PgPublicationListener {
-    _runtime: tokio::runtime::Runtime,
-    _client: tokio_postgres::Client,
-    _driver: tokio::task::JoinHandle<()>,
-    receiver: std::sync::mpsc::Receiver<()>,
+    subscription: Box<dyn WakeSubscription>,
 }
 
 impl PgPublicationListener {
     pub fn connect(config: &PgConfig) -> Result<Self, AdapterError> {
-        Self::listen(config, "LISTEN forge_coding_jobs")
+        Self::subscribe(wake_provider(config.clone(), WakeChannel::Publication).as_ref())
     }
 
-    pub(crate) fn gpu(config: &PgConfig) -> Result<Self, AdapterError> {
-        Self::listen(config, "LISTEN forge_agent_jobs")
-    }
-
-    fn listen(config: &PgConfig, sql: &'static str) -> Result<Self, AdapterError> {
-        use std::task::Poll;
-        use tokio_postgres::AsyncMessage;
-
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
-        let (client, connection) = runtime
-            .block_on(crate::io_client::open(&config.to_tokio_config()))
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
-        let (sender, receiver) = std::sync::mpsc::channel::<()>();
-        let driver = runtime.spawn(async move {
-            let mut connection = connection;
-            let _ = std::future::poll_fn(|cx| loop {
-                match connection.poll_message(cx) {
-                    Poll::Ready(Some(Ok(AsyncMessage::Notification(_)))) => {
-                        let _ = sender.send(());
-                    }
-                    Poll::Ready(Some(Ok(_))) => continue,
-                    Poll::Ready(Some(Err(_))) | Poll::Ready(None) => {
-                        return Poll::Ready(());
-                    }
-                    Poll::Pending => return Poll::Pending,
-                }
-            })
-            .await;
-        });
-        runtime
-            .block_on(client.simple_query(sql))
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+    fn subscribe(provider: &dyn WakeProvider) -> Result<Self, AdapterError> {
         Ok(Self {
-            _runtime: runtime,
-            _client: client,
-            _driver: driver,
-            receiver,
+            subscription: provider.subscribe()?,
         })
     }
 }
 
 impl forge_work_publication::publication::PublicationListenerPort for PgPublicationListener {
     fn wait(&mut self, seconds: f64) -> bool {
-        use std::time::{Duration, Instant};
-        let deadline = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return false;
-        }
-        match self.receiver.recv_timeout(remaining) {
-            Ok(()) => {
-                while self.receiver.try_recv().is_ok() {}
-                true
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => false,
-        }
+        let timeout = std::time::Duration::from_secs_f64(seconds.max(0.0));
+        !timeout.is_zero() && self.subscription.wait(timeout) == Wake::Signal
     }
 }
 
 impl PgPublicationStore {
     /// Open the dedicated LISTEN connection for the run loop.
     pub fn listener(&self) -> Result<PgPublicationListener, AdapterError> {
-        PgPublicationListener::connect(&self.config)
+        PgPublicationListener::connect(self.sessions.config())
     }
 }
 
@@ -488,25 +443,23 @@ impl PgPublicationStore {
 /// failed connect waits out the interval and retries on the next
 /// wait, so the worker polls at the same cadence meanwhile.
 pub struct RetryingPublicationListener {
-    config: PgConfig,
+    provider: std::sync::Arc<dyn WakeProvider>,
     inner: Option<PgPublicationListener>,
-    connect: fn(&PgConfig) -> Result<PgPublicationListener, AdapterError>,
 }
 
 impl RetryingPublicationListener {
     pub(crate) fn for_gpu(config: PgConfig) -> Self {
-        Self {
-            config,
-            inner: None,
-            connect: PgPublicationListener::gpu,
-        }
+        Self::with_provider(wake_provider(config, WakeChannel::Gpu))
     }
 
-    pub fn new(config: PgConfig) -> RetryingPublicationListener {
-        RetryingPublicationListener {
-            config,
+    pub fn new(config: PgConfig) -> Self {
+        Self::with_provider(wake_provider(config, WakeChannel::Publication))
+    }
+
+    pub(crate) fn with_provider(provider: std::sync::Arc<dyn WakeProvider>) -> Self {
+        Self {
+            provider,
             inner: None,
-            connect: PgPublicationListener::connect,
         }
     }
 }
@@ -514,7 +467,7 @@ impl RetryingPublicationListener {
 impl forge_work_publication::publication::PublicationListenerPort for RetryingPublicationListener {
     fn wait(&mut self, seconds: f64) -> bool {
         if self.inner.is_none() {
-            match (self.connect)(&self.config) {
+            match PgPublicationListener::subscribe(self.provider.as_ref()) {
                 Ok(listener) => self.inner = Some(listener),
                 Err(_) => {
                     std::thread::sleep(std::time::Duration::from_secs_f64(seconds.max(0.0)));

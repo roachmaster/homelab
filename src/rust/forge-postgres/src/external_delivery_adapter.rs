@@ -12,6 +12,7 @@
 //! The external delivery lease and receipt round trip is exercised against
 //! disposable PostgreSQL as the real scoped reconciler role.
 
+use forge_core::provider::Factory;
 use forge_work_publication::external_delivery::{
     BranchUpsert, DeliveryStoreError, ExternalDeliveryLease, ExternalDeliveryStorePort,
 };
@@ -20,8 +21,9 @@ use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
-use crate::client::PgSession;
+use crate::boot::DatabaseSessionFactory;
 use crate::config::PgConfig;
+use crate::dao::DatabaseSession;
 use crate::error::AdapterError;
 
 fn stale(error: &AdapterError) -> bool {
@@ -49,19 +51,26 @@ fn parse_uuid(value: &str) -> Result<Uuid, DeliveryStoreError> {
 /// The ExternalDeliveryStore adapter: one fresh connection per
 /// call, each in a transaction with the Python store's timeouts.
 pub struct PgExternalDeliveryStore {
-    config: PgConfig,
+    sessions: DatabaseSessionFactory,
     owner: String,
 }
 
 impl PgExternalDeliveryStore {
     pub fn new(config: PgConfig, owner: &str) -> Result<Self, DeliveryStoreError> {
+        Self::with_sessions(DatabaseSessionFactory::new(config), owner)
+    }
+
+    pub fn with_sessions(
+        sessions: DatabaseSessionFactory,
+        owner: &str,
+    ) -> Result<Self, DeliveryStoreError> {
         if owner.trim().is_empty() {
             return Err(DeliveryStoreError::Store(
                 "Invalid delivery scope".to_string(),
             ));
         }
         Ok(PgExternalDeliveryStore {
-            config,
+            sessions,
             owner: owner.to_string(),
         })
     }
@@ -73,7 +82,9 @@ impl PgExternalDeliveryStore {
         params: &[&(dyn ToSql + Sync)],
         delivery: bool,
     ) -> Result<Option<Value>, DeliveryStoreError> {
-        let mut session = PgSession::connect(self.config.clone())
+        let mut session = self
+            .sessions
+            .create()
             .map_err(|error| map_delivery_error(error, delivery))?;
         let placeholders = (1..=params.len())
             .map(|index| format!("${index}"))
@@ -280,26 +291,33 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
 /// ExternalDeliveryStoreFactory analogue: creates a store per
 /// call from the held configuration.
 pub struct PgExternalDeliveryStoreFactory {
-    config: PgConfig,
+    sessions: DatabaseSessionFactory,
     owner: String,
 }
 
 impl PgExternalDeliveryStoreFactory {
     pub fn new(config: PgConfig, owner: &str) -> Result<Self, DeliveryStoreError> {
+        Self::with_sessions(DatabaseSessionFactory::new(config), owner)
+    }
+
+    pub fn with_sessions(
+        sessions: DatabaseSessionFactory,
+        owner: &str,
+    ) -> Result<Self, DeliveryStoreError> {
         if owner.trim().is_empty() {
             return Err(DeliveryStoreError::Store(
                 "Invalid delivery scope".to_string(),
             ));
         }
         Ok(PgExternalDeliveryStoreFactory {
-            config,
+            sessions,
             owner: owner.to_string(),
         })
     }
 
     pub fn create(&self) -> PgExternalDeliveryStore {
         PgExternalDeliveryStore {
-            config: self.config.clone(),
+            sessions: self.sessions.clone(),
             owner: self.owner.clone(),
         }
     }
@@ -322,11 +340,11 @@ fn opt_uuid(value: Option<&str>, label: &str) -> Result<Option<Uuid>, BranchErro
 /// BranchProviderPort over a held session: the reconciler API
 /// reads the coding owner from the session's set_config envelope.
 pub struct PgBranchProvider {
-    session: PgSession,
+    session: DatabaseSession,
 }
 
 impl PgBranchProvider {
-    pub fn new(session: PgSession) -> Self {
+    pub fn new(session: DatabaseSession) -> Self {
         PgBranchProvider { session }
     }
 

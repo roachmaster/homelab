@@ -46,7 +46,7 @@ fn terminal_merge_retry_settlement_decodes_integer_in_its_transaction() {
         user: "forge_coding_reconciler".into(),
         ..PgConfig::new("fixture")
     };
-    let mut session = PgSession::connect(config).unwrap();
+    let mut session = crate::boot::open_session(config).unwrap();
     let before = runtime.block_on(async {
         cluster
             .connect("postgres")

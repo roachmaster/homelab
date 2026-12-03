@@ -8,6 +8,7 @@
 //! statement_timeout 10s, lock_timeout 4s (the session applies the
 //! statement timeout; lock timeout rides the session options).
 
+use crate::boot::open_session;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,9 +20,9 @@ use forge_work_worker::ports_runtime::CommandGitRunner;
 use forge_work_worker::ports_worker::{ExternalContextPort, PeerContextPort, ReviewContextPort};
 use forge_work_worker::worker::StoreHandles;
 
-use crate::client::PgSession;
 use crate::config::PgConfig;
 use crate::context_providers::{BuildContextProvider, PeerContextProvider, ReviewContextProvider};
+use crate::dao::DatabaseSession;
 use crate::error::AdapterError;
 use crate::external_context::{ExternalContextProvider, ExternalGitPort};
 use crate::reconciler::ReconcilerApi;
@@ -100,8 +101,8 @@ pub fn pg_config_for(config: &WorkerConfig, reconciler: bool) -> PgConfig {
     }
 }
 
-fn session(config: &WorkerConfig, reconciler: bool) -> Result<PgSession, AdapterError> {
-    PgSession::connect(pg_config_for(config, reconciler))
+fn session(config: &WorkerConfig, reconciler: bool) -> Result<DatabaseSession, AdapterError> {
+    open_session(pg_config_for(config, reconciler))
 }
 
 fn worker_api(config: &WorkerConfig) -> Result<WorkerApi, WorkerError> {

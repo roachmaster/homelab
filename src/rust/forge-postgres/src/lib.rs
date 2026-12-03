@@ -18,8 +18,6 @@ pub mod inference_runs;
 pub mod io_client;
 pub use io_client::open as open_native_session;
 pub mod jenkins_store_adapter;
-#[cfg(test)]
-mod jenkins_store_adapter_test;
 pub mod jetstream_outbox;
 #[cfg(feature = "jetstream")]
 pub mod jetstream_worker;
@@ -81,8 +79,9 @@ mod workspace_snapshot;
 pub mod workspace_store;
 
 pub use branch::{AgentBranch, AgentBranchUpsert};
-pub use client::PgSession;
 pub use config::PgConfig;
+pub use dao::DatabaseSession;
+pub use dao::DatabaseSession as PgSession;
 pub use error::AdapterError;
 pub use factory::PgSessionFactory;
 pub use reconciler::{ReconcilerApi, RecoveryLease};

@@ -9,6 +9,7 @@
 //! transaction shape: owner advisory lock, covered-profile lookup,
 //! inserts, pg_notify.
 
+use forge_core::provider::Factory;
 use std::cell::RefCell;
 
 use forge_usage::collector::UsagePollStore;
@@ -21,8 +22,9 @@ use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
-use crate::client::PgSession;
+use crate::boot::DatabaseSessionFactory;
 use crate::config::PgConfig;
+use crate::dao::DatabaseSession;
 use crate::error::AdapterError;
 
 fn unavailable(error: AdapterError) -> UsageStoreError {
@@ -82,19 +84,23 @@ SELECT json_build_object(
 ) AS doc";
 
 pub struct PgUsageStore {
-    pg_config: PgConfig,
+    sessions: DatabaseSessionFactory,
 }
 
 impl PgUsageStore {
     pub fn new(pg_config: PgConfig) -> PgUsageStore {
-        PgUsageStore { pg_config }
+        Self::with_sessions(DatabaseSessionFactory::new(pg_config))
+    }
+
+    pub fn with_sessions(sessions: DatabaseSessionFactory) -> Self {
+        Self { sessions }
     }
 
     fn transact<T>(
         &self,
         f: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, UsageStoreError>,
     ) -> StoreResult<T> {
-        let mut session = PgSession::connect(self.pg_config.clone()).map_err(unavailable)?;
+        let mut session = self.sessions.create().map_err(unavailable)?;
         let parked: RefCell<Option<UsageStoreError>> = RefCell::new(None);
         let result = session.in_tx(|tx| {
             let park = |error: UsageStoreError| {
@@ -120,7 +126,7 @@ impl UsageStorePort for PgUsageStore {
         profiles: &[String],
         project_alias: &str,
     ) -> StoreResult<OverviewData> {
-        let mut session = PgSession::connect(self.pg_config.clone()).map_err(unavailable)?;
+        let mut session = self.sessions.create().map_err(unavailable)?;
         let freshness = WORKER_FRESHNESS_SECONDS as i32;
         let params: [&(dyn ToSql + Sync); 4] = [&owner, &profiles, &freshness, &project_alias];
         let rows = session
@@ -271,16 +277,20 @@ impl UsageStorePort for PgUsageStore {
 /// The collector's poll store over forge_coding_worker_api (the
 /// usage surface of PgWorkerStore's role connection).
 pub struct PgUsagePollStore {
-    pg_config: PgConfig,
+    sessions: DatabaseSessionFactory,
 }
 
 impl PgUsagePollStore {
     pub fn new(pg_config: PgConfig) -> PgUsagePollStore {
-        PgUsagePollStore { pg_config }
+        Self::with_sessions(DatabaseSessionFactory::new(pg_config))
     }
 
-    fn session(&self) -> Result<PgSession, String> {
-        PgSession::connect(self.pg_config.clone()).map_err(|error| error.to_string())
+    pub fn with_sessions(sessions: DatabaseSessionFactory) -> Self {
+        Self { sessions }
+    }
+
+    fn session(&self) -> Result<DatabaseSession, String> {
+        self.sessions.create().map_err(|error| error.to_string())
     }
 }
 

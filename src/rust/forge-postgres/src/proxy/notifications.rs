@@ -81,70 +81,32 @@ impl Notifications {
     }
 
     pub fn start(proxy: &Proxy) -> Result<Self, ProxyError> {
-        let database = proxy.native_database().ok_or(ProxyError::Database)?;
+        let client = proxy.notifications().ok_or(ProxyError::Database)?;
         let mut hub = Self::new();
         for name in channel_names().map(str::to_owned) {
             let shared = hub.shared.clone();
-            let config = database.pg_config("forge_pg_proxy");
-            let runtime = database.runtime.clone();
+            let client = Arc::clone(client);
             hub.threads.push(std::thread::spawn(move || {
                 while !shared.stop.load(Ordering::Acquire) {
-                    runtime.block_on(async {
-                        let Ok((client, mut connection)) = crate::io_client::open(&config).await
-                        else {
-                            return;
-                        };
-                        let signal = shared.clone();
-                        let label = name.clone();
-                        let messages = async move {
-                            while !signal.stop.load(Ordering::Acquire) {
-                                let message = tokio::time::timeout(
-                                    Duration::from_millis(250),
-                                    std::future::poll_fn(|cx| connection.poll_message(cx)),
-                                )
-                                .await;
-                                match message {
-                                    Ok(Some(Ok(tokio_postgres::AsyncMessage::Notification(
-                                        note,
-                                    )))) => {
-                                        record_notification(
-                                            &signal,
-                                            &label,
-                                            note.channel(),
-                                            note.payload(),
-                                            note.process_id(),
-                                        );
-                                    }
-                                    Ok(Some(Err(_))) | Ok(None) => break,
-                                    _ => {}
-                                }
-                            }
-                        };
-                        let driver = tokio::spawn(messages);
-                        let command = format!("LISTEN {name}");
-                        if tokio::time::timeout(
-                            Duration::from_secs(5),
-                            client.batch_execute(&command),
-                        )
-                        .await
-                        .is_ok_and(|r| r.is_ok())
-                        {
+                    client.listen(
+                        &name,
+                        &shared.stop,
+                        &|note| {
+                            record_notification(
+                                &shared,
+                                &name,
+                                &note.channel,
+                                &note.payload,
+                                note.pid,
+                            )
+                        },
+                        &|ready| {
                             if let Ok(mut state) = shared.state.lock() {
-                                state.channels.get_mut(&name).unwrap().ready = true;
+                                state.channels.get_mut(&name).unwrap().ready = ready;
                                 shared.wake.notify_all();
                             }
-                            while !shared.stop.load(Ordering::Acquire) && !driver.is_finished() {
-                                tokio::time::sleep(Duration::from_millis(100)).await;
-                            }
-                        }
-                        driver.abort();
-                        let _ = driver.await;
-                        drop(client);
-                        if let Ok(mut state) = shared.state.lock() {
-                            state.channels.get_mut(&name).unwrap().ready = false;
-                            shared.wake.notify_all();
-                        }
-                    });
+                        },
+                    );
                     for _ in 0..20 {
                         if shared.stop.load(Ordering::Acquire) {
                             break;

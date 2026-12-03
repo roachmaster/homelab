@@ -10,8 +10,9 @@
 //! checkpoint(uuid,integer,uuid,jsonb),
 //! finish(uuid,integer,uuid,text,jsonb,text)).
 
-use crate::client::PgSession;
+use crate::boot::open_session;
 use crate::config::PgConfig;
+use crate::dao::DatabaseSession;
 use crate::error::AdapterError;
 use forge_work::WorkError;
 use forge_work_publication::delivery_repair::{bounded, DeliveryRepairStorePort};
@@ -20,13 +21,13 @@ use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
 pub struct PgDeliveryRepairStore {
-    session: PgSession,
+    session: DatabaseSession,
 }
 
 impl PgDeliveryRepairStore {
     pub fn connect(config: PgConfig) -> Result<PgDeliveryRepairStore, AdapterError> {
         Ok(PgDeliveryRepairStore {
-            session: PgSession::connect(config)?,
+            session: open_session(config)?,
         })
     }
 }

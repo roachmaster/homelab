@@ -12,15 +12,15 @@ use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
-use crate::factory::PgSessionFactory;
+use crate::boot::DatabaseSessionFactory;
 use crate::work_common::work_err;
 
 pub struct PgRetryEvidence {
-    factory: PgSessionFactory,
+    factory: DatabaseSessionFactory,
 }
 
 impl PgRetryEvidence {
-    pub fn new(factory: PgSessionFactory) -> Self {
+    pub fn new(factory: DatabaseSessionFactory) -> Self {
         Self { factory }
     }
 }

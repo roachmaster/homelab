@@ -24,9 +24,16 @@ pub(crate) fn execute_transaction<T>(
     mode: TransactionMode,
     action: impl FnOnce(&mut Tx<'_, '_>) -> Result<T, AdapterError>,
 ) -> Result<T, AdapterError> {
+    complete_transaction(action, |callback| client.execute(mode, callback))
+}
+
+pub(crate) fn complete_transaction<T>(
+    action: impl FnOnce(&mut Tx<'_, '_>) -> Result<T, AdapterError>,
+    run: impl FnOnce(&mut TransactionBody<'_>) -> Result<(), AdapterError>,
+) -> Result<T, AdapterError> {
     let mut action = Some(action);
     let mut result = None;
-    client.execute(mode, &mut |tx| {
+    run(&mut |tx| {
         let run = action.take().ok_or_else(invalid_callback)?;
         result = Some(run(tx)?);
         Ok(())

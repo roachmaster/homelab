@@ -4,10 +4,10 @@
 #[path = "memory.rs"]
 pub mod memory;
 
-use crate::client::PgSession;
+use super::DatabaseSessionFactory;
 use crate::config::PgConfig;
+use crate::dao::DatabaseSession;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
-use crate::factory::PgSessionFactory;
 use crate::gpu_adapter::DirectGpuStore;
 use crate::jenkins_store_adapter::PgJenkinsStore;
 use crate::proxy::{Proxy, ProxyConfig, ProxyFactory};
@@ -209,11 +209,11 @@ impl SessionFactory {
     }
 }
 
-impl Factory<PgSession> for SessionFactory {
+impl Factory<DatabaseSession> for SessionFactory {
     type Error = BootError;
 
-    fn create(&self) -> Result<PgSession, Self::Error> {
-        PgSessionFactory::new(self.config.clone())
+    fn create(&self) -> Result<DatabaseSession, Self::Error> {
+        DatabaseSessionFactory::new(self.config.clone())
             .create()
             .map_err(|err| BootError::Construction(err.to_string()))
     }
@@ -259,7 +259,7 @@ impl Factory<PgReviewStore> for ReviewStoreFactory {
     type Error = BootError;
 
     fn create(&self) -> Result<PgReviewStore, Self::Error> {
-        Ok(PgReviewStore::new(PgSessionFactory::new(
+        Ok(PgReviewStore::new(DatabaseSessionFactory::new(
             self.config.clone(),
         )))
     }
