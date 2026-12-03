@@ -27,6 +27,6 @@ pub use work_catalog::{PgPolicyIdentity, PgWorkCatalog};
 
 pub use strategies::{PgPostfixEventLock, PgPostfixLedger};
 
-pub use strategies::{PgJenkinsListener, PgJenkinsStore};
+pub use strategies::{PgCiEventListener, PgCiEventStore};
 
 pub use strategies::{job_from_json, DirectGpuStore};

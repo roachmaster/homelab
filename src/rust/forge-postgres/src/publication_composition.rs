@@ -76,10 +76,10 @@ use forge_work_publication::trusted_delivery_provider::DeliveryProviderFactory;
 
 use crate::boot::open_session;
 use crate::boot::DatabaseSessionFactory;
+use crate::ci_event_store::PgCiEventStore;
 use crate::config::PgConfig;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
 use crate::external_delivery_adapter::PgBranchProvider;
-use crate::jenkins_store_adapter::PgJenkinsStore;
 use crate::publication_store_adapter::{
     PgNativeCiStore, PgPublicationStore, RetryingPublicationListener,
 };
@@ -435,7 +435,7 @@ fn jenkins_events(
     };
     let store_config = selected.clone();
     let store_factory: forge_jenkins::consumer::StoreFactory = Arc::new(move || {
-        Box::new(PgJenkinsStore::new(store_config.clone(), pg.clone())) as Box<dyn JenkinsStorePort>
+        Box::new(PgCiEventStore::new(store_config.clone(), pg.clone())) as Box<dyn JenkinsStorePort>
     });
     let build_service = || -> FactoryResult<JenkinsService> {
         create_jenkins_service(

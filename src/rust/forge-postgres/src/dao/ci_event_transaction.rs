@@ -10,11 +10,11 @@ use crate::boot::DatabaseSessionFactory;
 use crate::error::AdapterError;
 use crate::tx::Tx;
 
-pub(crate) struct JenkinsTransactions {
+pub(crate) struct CiEventTransactions {
     sessions: DatabaseSessionFactory,
 }
 
-impl JenkinsTransactions {
+impl CiEventTransactions {
     pub(crate) fn new(sessions: DatabaseSessionFactory) -> Self {
         Self { sessions }
     }

@@ -40,16 +40,19 @@ locking and commit behavior stay in the disposable PG16 suite.
 
 The remaining stores acquire typed sessions through the boot factory.
 Worker and reconciler handles retain their separately scoped sessions.
-Jenkins, publication, delivery and GPU operations can substitute a
+CI event, publication, delivery and GPU operations can substitute a
 session provider. The outbox reconnects with its original relay identity.
 
 The native PostgreSQL strategies own the driver, transactions, held
-reads and LISTEN connections. Jenkins bindings and the post-fix evidence
+reads and LISTEN connections. CI event bindings and the post-fix evidence
 query live in the DAO. The post-fix manager owns the guard until workflow
 recovery ends, and the proxy retains caller-scoped cursors and queue limits.
-Public session and store aliases forward to the new implementations.
+Publication dispatches to `forge-ci-service` when its CI service client is
+configured. The PostgreSQL CI event store keeps the existing event contract
+and SQL object names for persisted history. Public session and store aliases
+forward to the current implementations.
 
-Branch tests exercise Jenkins emission and replay, outbox reconnect,
+Branch tests exercise CI event emission and replay, outbox reconnect,
 notification cancellation and post-fix guard ownership through injected
 clients. Native SQL, LISTEN delivery and database lock behavior require
 the disposable PG16 main suite.

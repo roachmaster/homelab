@@ -6,7 +6,7 @@ use forge_jenkins::{
     store::{JenkinsStoreError, JenkinsStorePort},
 };
 use forge_postgres::{
-    jenkins_store_adapter::PgJenkinsStore,
+    ci_event_store::PgCiEventStore,
     pg_fixture::{pg16_available, DisposablePostgresCluster},
     PgConfig,
 };
@@ -15,7 +15,7 @@ use uuid::Uuid;
 struct Fixture {
     cluster: DisposablePostgresCluster,
     runtime: tokio::runtime::Runtime,
-    store: PgJenkinsStore,
+    store: PgCiEventStore,
 }
 impl Fixture {
     fn start() -> Option<Self> {
@@ -47,7 +47,7 @@ impl Fixture {
             user: "forge_agent".into(),
             ..PgConfig::new("fixture")
         };
-        let store = PgJenkinsStore::new(config, pg);
+        let store = PgCiEventStore::new(config, pg);
         Some(Self {
             cluster,
             runtime,

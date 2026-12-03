@@ -5,11 +5,11 @@
 pub mod memory;
 
 use super::DatabaseSessionFactory;
+use crate::ci_event_store::PgCiEventStore;
 use crate::config::PgConfig;
 use crate::dao::DatabaseSession;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
 use crate::gpu_adapter::DirectGpuStore;
-use crate::jenkins_store_adapter::PgJenkinsStore;
 use crate::proxy::{Proxy, ProxyConfig, ProxyFactory};
 use crate::publication_store_adapter::PgPublicationStore;
 use crate::review_store::PgReviewStore;
@@ -37,7 +37,7 @@ pub const WORK_STORE_BINDING: &str = forge_work::boot::STORE_BINDING;
 pub const WORK_EXTERNAL_BINDING: &str = forge_work::boot::EXTERNAL_BINDING;
 pub const WORKER_STORE_BINDING: &str = forge_work_worker::boot::STORE_BINDING;
 pub const PUBLICATION_STORE_BINDING: &str = forge_work_publication::boot::STORE_BINDING;
-pub const JENKINS_STORE_BINDING: &str = forge_jenkins::boot::STORE_BINDING;
+pub const CI_EVENT_STORE_BINDING: &str = forge_jenkins::boot::STORE_BINDING;
 pub const USAGE_STORE_BINDING: &str = forge_usage::boot::STORE_BINDING;
 
 /// Prepared filesystem read/write request for `candidate_source` and `model_route_proofs`.
@@ -293,18 +293,18 @@ impl Factory<PgUsageStore> for UsageStoreFactory {
     }
 }
 
-/// Repeatable `Factory` for `PgJenkinsStore`.
+/// Repeatable `Factory` for `PgCiEventStore`.
 #[derive(Clone, Debug)]
-pub struct JenkinsStoreFactory {
+pub struct CiEventStoreFactory {
     jenkins: JenkinsConfig,
     pg: PgConfig,
 }
 
-impl Factory<PgJenkinsStore> for JenkinsStoreFactory {
+impl Factory<PgCiEventStore> for CiEventStoreFactory {
     type Error = BootError;
 
-    fn create(&self) -> Result<PgJenkinsStore, Self::Error> {
-        Ok(PgJenkinsStore::new(self.jenkins.clone(), self.pg.clone()))
+    fn create(&self) -> Result<PgCiEventStore, Self::Error> {
+        Ok(PgCiEventStore::new(self.jenkins.clone(), self.pg.clone()))
     }
 }
 
@@ -376,7 +376,7 @@ pub struct Factories {
     pub review_store: ReviewStoreFactory,
     pub gpu_store: GpuStoreFactory,
     pub usage_store: UsageStoreFactory,
-    pub jenkins_store: Option<JenkinsStoreFactory>,
+    pub jenkins_store: Option<CiEventStoreFactory>,
     pub proxy: Option<ProxyBootFactory>,
     pub fs: ProofFsFactory,
 }
@@ -409,7 +409,7 @@ fn register_with_requires(
     requires: &[&str],
 ) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
-    let jenkins_store = config.jenkins.map(|jenkins| JenkinsStoreFactory {
+    let jenkins_store = config.jenkins.map(|jenkins| CiEventStoreFactory {
         jenkins,
         pg: config.reconciler.clone(),
     });
@@ -425,7 +425,7 @@ fn register_with_requires(
             WORK_EXTERNAL_BINDING,
             WORKER_STORE_BINDING,
             PUBLICATION_STORE_BINDING,
-            JENKINS_STORE_BINDING,
+            CI_EVENT_STORE_BINDING,
             USAGE_STORE_BINDING,
         ],
         requires,
@@ -487,7 +487,7 @@ where
             WORK_EXTERNAL_BINDING,
             WORKER_STORE_BINDING,
             PUBLICATION_STORE_BINDING,
-            JENKINS_STORE_BINDING,
+            CI_EVENT_STORE_BINDING,
             USAGE_STORE_BINDING,
         ],
         &[],

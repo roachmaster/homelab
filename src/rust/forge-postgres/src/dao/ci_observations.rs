@@ -5,7 +5,7 @@ use forge_jenkins::{events::JenkinsEventRecord, store::JenkinsStoreError};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::jenkins_transaction::db;
+use super::ci_event_transaction::db;
 use crate::tx::Tx;
 
 pub(crate) struct ObservationWrite<'a> {

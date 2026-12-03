@@ -3,12 +3,12 @@
 mod admin;
 mod admin_statements;
 pub(crate) mod catalog;
+pub(crate) mod ci_event_transaction;
+pub(crate) mod ci_events;
+pub(crate) mod ci_observations;
 mod exact_delete;
 mod execute;
 mod gpu_worker;
-pub(crate) mod jenkins_events;
-pub(crate) mod jenkins_observations;
-pub(crate) mod jenkins_transaction;
 mod postfix_ledger;
 mod repair_receipt;
 mod session;

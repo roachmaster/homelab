@@ -1,4 +1,4 @@
-//! Jenkins event admission, replay, delivery, and observation policy.
+//! Forge CI event admission, replay, delivery, and observation policy.
 
 use crate::io_client::DatabaseRow;
 use forge_jenkins::config::JenkinsConfig;
@@ -18,11 +18,11 @@ use uuid::Uuid;
 use crate::boot::{wake_provider, DatabaseSessionFactory};
 use crate::config::PgConfig;
 use crate::dao::{
-    jenkins_events, jenkins_observations,
-    jenkins_transaction::{bind, db, lock_owner, lock_project, JenkinsTransactions},
+    ci_event_transaction::{bind, db, lock_owner, lock_project, CiEventTransactions},
+    ci_events, ci_observations,
 };
 use crate::io_client::{WakeChannel, WakeProvider};
-use crate::manager::PgJenkinsListener;
+use crate::manager::PgCiEventListener;
 
 fn row_json(row: &DatabaseRow) -> Value {
     row.get::<_, Value>("j")
@@ -43,22 +43,22 @@ fn pg_timestamp(value: &str) -> Result<chrono::DateTime<chrono::Utc>, JenkinsSto
         .map_err(|_| JenkinsStoreError::Value("Invalid Jenkins timestamp".into()))
 }
 
-pub struct PgJenkinsStore {
+pub struct PgCiEventStore {
     config: JenkinsConfig,
-    transactions: JenkinsTransactions,
+    transactions: CiEventTransactions,
     notifications: std::sync::Arc<dyn WakeProvider>,
 }
 
-impl PgJenkinsStore {
+impl PgCiEventStore {
     pub fn new(config: JenkinsConfig, pg_config: PgConfig) -> Self {
         Self::with_sessions(config, DatabaseSessionFactory::new(pg_config))
     }
 
     pub fn with_sessions(config: JenkinsConfig, sessions: DatabaseSessionFactory) -> Self {
-        let notifications = wake_provider(sessions.config().clone(), WakeChannel::Jenkins);
+        let notifications = wake_provider(sessions.config().clone(), WakeChannel::CiEvents);
         Self {
             config,
-            transactions: JenkinsTransactions::new(sessions),
+            transactions: CiEventTransactions::new(sessions),
             notifications,
         }
     }
@@ -88,7 +88,7 @@ impl PgJenkinsStore {
     }
 }
 
-impl JenkinsStorePort for PgJenkinsStore {
+impl JenkinsStorePort for PgCiEventStore {
     fn owner(&self) -> &str {
         &self.config.owner
     }
@@ -125,7 +125,7 @@ impl JenkinsStorePort for PgJenkinsStore {
             // Capacity is owner-wide. Always take this before the project sequence lock.
             lock_owner(tx, &config.owner)?;
             lock_project(tx, &config.owner, &event.project_alias)?;
-            if let Some(stored) = jenkins_events::existing(tx, &config.owner, event)? {
+            if let Some(stored) = ci_events::existing(tx, &config.owner, event)? {
                 if !same_semantic_event(event, &stored) {
                     return Err(JenkinsStoreError::rejected(409, "idempotency_conflict"));
                 }
@@ -133,7 +133,7 @@ impl JenkinsStorePort for PgJenkinsStore {
                 let event_uuid = Uuid::parse_str(&event_id).map_err(|_| {
                     JenkinsStoreError::Unavailable("stored event_id is not a uuid".into())
                 })?;
-                let count = jenkins_events::delivery_count(tx, event_uuid)?;
+                let count = ci_events::delivery_count(tx, event_uuid)?;
                 return Ok(json!({
                     "event_id": event_id,
                     "project_alias": stored["project_alias"],
@@ -143,13 +143,13 @@ impl JenkinsStorePort for PgJenkinsStore {
                     "deliveries_queued": count,
                 }));
             }
-            let pending = jenkins_events::pending_count(tx, &config.owner)?;
+            let pending = ci_events::pending_count(tx, &config.owner)?;
             if pending + subscribers.len() as i64 > config.max_pending_deliveries {
                 return Err(JenkinsStoreError::rejected(503, "queue_full"));
             }
-            let input = jenkins_events::EventInsert {
+            let input = ci_events::EventInsert {
                 owner: &config.owner,
-                sequence: jenkins_events::next_sequence(tx, &config.owner, &event.project_alias)?,
+                sequence: ci_events::next_sequence(tx, &config.owner, &event.project_alias)?,
                 event,
                 build_number,
                 duration_ms,
@@ -158,16 +158,16 @@ impl JenkinsStorePort for PgJenkinsStore {
                 action_id,
                 digest: &digest,
             };
-            let inserted = jenkins_events::insert(tx, &input)?;
+            let inserted = ci_events::insert(tx, &input)?;
             let event_id: String = inserted.get("event_id");
             let event_uuid = Uuid::parse_str(&event_id).map_err(|_| {
                 JenkinsStoreError::Unavailable("inserted event_id is not a uuid".into())
             })?;
             for subscriber in &subscribers {
                 let max_attempts = pg_int4(subscriber.max_attempts, "max_attempts")?;
-                jenkins_events::enqueue(tx, &input, event_uuid, &subscriber.name, max_attempts)?;
+                ci_events::enqueue(tx, &input, event_uuid, &subscriber.name, max_attempts)?;
             }
-            jenkins_events::notify(tx)?;
+            ci_events::notify(tx)?;
             Ok(json!({
                 "event_id": event_id,
                 "project_alias": inserted.get::<_, String>("project_alias"),
@@ -662,7 +662,7 @@ impl JenkinsStorePort for PgJenkinsStore {
             .map(|value| pg_int4(value, "duration_ms"))
             .transpose()?;
         let occurred_at = pg_timestamp(&event.occurred_at)?;
-        let input = jenkins_observations::ObservationWrite {
+        let input = ci_observations::ObservationWrite {
             owner: &self.config.owner,
             key: &obs_key,
             event_id: event_uuid,
@@ -673,7 +673,7 @@ impl JenkinsStorePort for PgJenkinsStore {
         };
         let applied = self
             .transactions
-            .run(|tx| jenkins_observations::upsert(tx, &input))?;
+            .run(|tx| ci_observations::upsert(tx, &input))?;
         Ok(json!({ "observation_key": obs_key, "applied": applied }))
     }
 
@@ -691,7 +691,7 @@ impl JenkinsStorePort for PgJenkinsStore {
             return Err(JenkinsStoreError::rejected(403, "denied"));
         }
         let stored = self.transactions.run(|tx| {
-            jenkins_observations::get(
+            ci_observations::get(
                 tx,
                 &self.config.owner,
                 project_alias,
@@ -727,7 +727,7 @@ impl JenkinsStorePort for PgJenkinsStore {
     }
 
     fn listen(&mut self) -> Result<Box<dyn JenkinsListener>, JenkinsStoreError> {
-        Ok(Box::new(PgJenkinsListener::subscribe(
+        Ok(Box::new(PgCiEventListener::subscribe(
             self.notifications.as_ref(),
         )?))
     }

@@ -1,6 +1,7 @@
 pub mod boot;
 pub mod branch;
 pub mod candidate_source;
+pub mod ci_event_store;
 pub mod client;
 pub mod config;
 pub mod context_providers;

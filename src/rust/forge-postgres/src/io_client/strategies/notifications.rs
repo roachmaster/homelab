@@ -29,7 +29,7 @@ fn unavailable(error: impl std::fmt::Display) -> AdapterError {
 impl WakeProvider for NativeWakeProvider {
     fn subscribe(&self) -> Result<Box<dyn WakeSubscription>, AdapterError> {
         let channel = match self.channel {
-            WakeChannel::Jenkins => forge_jenkins::store::NOTIFY_CHANNEL,
+            WakeChannel::CiEvents => forge_jenkins::store::NOTIFY_CHANNEL,
             WakeChannel::Publication => "forge_coding_jobs",
             WakeChannel::Gpu => "forge_agent_jobs",
         };

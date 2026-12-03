@@ -3,7 +3,7 @@
 mod admin;
 mod guards;
 
-mod jenkins_listener;
+mod ci_event_listener;
 mod postfix_ledger;
 
-mod jenkins_store;
+mod ci_event_store;

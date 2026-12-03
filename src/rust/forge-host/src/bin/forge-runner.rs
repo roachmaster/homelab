@@ -100,7 +100,7 @@ fn main() {
             let store_factory: forge_jenkins::consumer::StoreFactory = Arc::new(move || {
                 let pg =
                     runner_pg_config(&store_config.owner).expect("runner database configuration");
-                Box::new(forge_postgres::jenkins_store_adapter::PgJenkinsStore::new(
+                Box::new(forge_postgres::ci_event_store::PgCiEventStore::new(
                     store_config.clone(),
                     pg,
                 )) as Box<dyn forge_jenkins::store::JenkinsStorePort>

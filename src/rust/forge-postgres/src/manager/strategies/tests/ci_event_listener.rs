@@ -9,7 +9,7 @@ use forge_jenkins::store::JenkinsListener;
 
 use crate::error::AdapterError;
 use crate::io_client::{Wake, WakeProvider, WakeSubscription};
-use crate::manager::PgJenkinsListener;
+use crate::manager::PgCiEventListener;
 
 struct SelectedWakeups {
     wakes: Vec<Wake>,
@@ -45,7 +45,7 @@ impl WakeSubscription for SelectedSubscription {
 #[test]
 fn stop_and_zero_duration_leave_pending_notifications_untouched() {
     let stop = Arc::new(AtomicBool::new(true));
-    let mut listener = PgJenkinsListener::subscribe(&SelectedWakeups {
+    let mut listener = PgCiEventListener::subscribe(&SelectedWakeups {
         wakes: vec![Wake::Signal, Wake::Disconnected],
         stop: stop.clone(),
     })
@@ -60,7 +60,7 @@ fn stop_and_zero_duration_leave_pending_notifications_untouched() {
 #[test]
 fn cancellation_after_a_wait_slice_stops_before_the_next_signal() {
     let stop = Arc::new(AtomicBool::new(false));
-    let mut listener = PgJenkinsListener::subscribe(&SelectedWakeups {
+    let mut listener = PgCiEventListener::subscribe(&SelectedWakeups {
         wakes: vec![Wake::Timeout, Wake::Signal],
         stop: stop.clone(),
     })

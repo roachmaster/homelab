@@ -34,11 +34,11 @@ pub use crud::{register_crud, CrudConfig, CrudFactory, CrudGrant};
 pub use registration::memory;
 
 pub use registration::{
-    register, register_with, register_with_facade, BootError, Config, DeliveryStoreFactory,
-    Factories, GenericFactories, GpuStoreFactory, InjectedFactory, JenkinsStoreFactory,
+    register, register_with, register_with_facade, BootError, CiEventStoreFactory, Config,
+    DeliveryStoreFactory, Factories, GenericFactories, GpuStoreFactory, InjectedFactory,
     ProofFsFactory, ProofFsRequest, ProofFsResponse, ProxyBootFactory, PublicationStoreFactory,
     ReviewStoreFactory, SessionFactory, SystemProofFs, UsageStoreFactory, WorkStoreFactory,
-    FS_BINDING, GROUP_ID, JENKINS_STORE_BINDING, PROXY_BINDING, PUBLICATION_STORE_BINDING,
+    CI_EVENT_STORE_BINDING, FS_BINDING, GROUP_ID, PROXY_BINDING, PUBLICATION_STORE_BINDING,
     RECONCILER_SESSION_BINDING, USAGE_STORE_BINDING, WORKER_SESSION_BINDING, WORKER_STORE_BINDING,
     WORK_EXTERNAL_BINDING, WORK_STORE_BINDING,
 };
@@ -58,3 +58,7 @@ pub use session_registration::{register_reconciler, register_worker};
 pub(crate) use proxy_transport::proxy_clients;
 
 pub(crate) use gpu::{compose_gpu_store, gpu_passfile_config};
+
+pub use registration::{
+    CiEventStoreFactory as JenkinsStoreFactory, CI_EVENT_STORE_BINDING as JENKINS_STORE_BINDING,
+};

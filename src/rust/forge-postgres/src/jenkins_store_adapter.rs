@@ -1,3 +1,5 @@
-//! Public exports for Jenkins event storage and wakeups.
+//! Compatibility exports for existing CI event store callers.
 
-pub use crate::manager::{PgJenkinsListener, PgJenkinsStore};
+pub use crate::ci_event_store::{
+    PgCiEventListener as PgJenkinsListener, PgCiEventStore as PgJenkinsStore,
+};

@@ -1,11 +1,11 @@
 //! Concrete CRUD plan strategies.
 
 mod admin;
+mod ci_event_listener;
+mod ci_event_store;
 mod delete;
 mod gpu_store;
 mod insert;
-mod jenkins_listener;
-mod jenkins_store;
 mod postfix_ledger;
 mod read;
 mod revision_update;
@@ -20,8 +20,8 @@ pub(super) use revision_update::RevisionUpdate;
 
 pub use postfix_ledger::{PgPostfixEventLock, PgPostfixLedger};
 
-pub use jenkins_listener::PgJenkinsListener;
+pub use ci_event_listener::PgCiEventListener;
 
-pub use jenkins_store::PgJenkinsStore;
+pub use ci_event_store::PgCiEventStore;
 
 pub use gpu_store::{job_from_json, DirectGpuStore};

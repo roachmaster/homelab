@@ -1,5 +1,5 @@
+use crate::ci_event_store::PgCiEventStore;
 use crate::config::PgConfig;
-use crate::jenkins_store_adapter::PgJenkinsStore;
 use forge_jenkins::config::{parse_jenkins_config, JenkinsConfig};
 use forge_jenkins::events::{JenkinsEventEmit, JenkinsEventEmitParams};
 use forge_jenkins::store::{JenkinsStoreError, JenkinsStorePort};
@@ -42,11 +42,11 @@ fn event() -> JenkinsEventEmit {
     .unwrap()
 }
 
-fn without_database() -> PgJenkinsStore {
+fn without_database() -> PgCiEventStore {
     // An unavailable connection cannot masquerade as a validation rejection.
     let mut pg = PgConfig::new("fixture-owner");
     pg.host.clear();
-    PgJenkinsStore::new(config(), pg)
+    PgCiEventStore::new(config(), pg)
 }
 
 #[test]
@@ -231,13 +231,13 @@ mod emission {
         ]
     }
 
-    fn fixture(config: JenkinsConfig) -> (PgJenkinsStore, Arc<ScriptedTransactions>) {
+    fn fixture(config: JenkinsConfig) -> (PgCiEventStore, Arc<ScriptedTransactions>) {
         let transactions = Arc::new(ScriptedTransactions::default());
         let factory = DatabaseSessionFactory::with_provider(
             PgConfig::new("fixture-owner"),
             Arc::new(Sessions(transactions.clone())),
         );
-        (PgJenkinsStore::with_sessions(config, factory), transactions)
+        (PgCiEventStore::with_sessions(config, factory), transactions)
     }
 
     #[test]

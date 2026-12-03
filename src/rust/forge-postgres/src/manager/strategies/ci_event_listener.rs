@@ -1,4 +1,4 @@
-//! Jenkins wakeup policy and cooperative cancellation.
+//! Forge CI wakeup policy and cooperative cancellation.
 
 use forge_jenkins::store::{JenkinsListener, JenkinsStoreError};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,13 +10,13 @@ use crate::error::AdapterError;
 use crate::io_client::{Wake, WakeChannel, WakeProvider, WakeSubscription};
 
 /// Waits for Jenkins events while honoring the caller's stop flag.
-pub struct PgJenkinsListener {
+pub struct PgCiEventListener {
     subscription: Box<dyn WakeSubscription>,
 }
 
-impl PgJenkinsListener {
+impl PgCiEventListener {
     pub fn connect(config: &PgConfig) -> Result<Self, JenkinsStoreError> {
-        Self::subscribe(wake_provider(config.clone(), WakeChannel::Jenkins).as_ref())
+        Self::subscribe(wake_provider(config.clone(), WakeChannel::CiEvents).as_ref())
     }
 
     pub(crate) fn subscribe(provider: &dyn WakeProvider) -> Result<Self, JenkinsStoreError> {
@@ -31,7 +31,7 @@ impl PgJenkinsListener {
     }
 }
 
-impl JenkinsListener for PgJenkinsListener {
+impl JenkinsListener for PgCiEventListener {
     fn wait_for_signal(&mut self, timeout_seconds: f64, stop: Option<&AtomicBool>) -> bool {
         let deadline = Instant::now() + Duration::from_secs_f64(timeout_seconds.max(0.0));
         loop {

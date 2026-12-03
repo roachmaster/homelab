@@ -6,7 +6,7 @@ use crate::error::AdapterError;
 
 #[derive(Clone, Copy)]
 pub(crate) enum WakeChannel {
-    Jenkins,
+    CiEvents,
     Publication,
     Gpu,
 }

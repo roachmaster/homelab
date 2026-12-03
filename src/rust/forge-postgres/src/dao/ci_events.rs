@@ -8,7 +8,7 @@ use forge_jenkins::{
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::jenkins_transaction::db;
+use super::ci_event_transaction::db;
 use crate::io_client::DatabaseRow;
 use crate::tx::Tx;
 
