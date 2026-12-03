@@ -8,7 +8,9 @@
 use crate::config::WorkerConfig;
 use crate::error::WorkerError;
 use crate::ports_runtime::ConsumerCachePort;
+use crate::process_exec::{ProcessOutput, ProcessRequest, SystemProcessExec};
 use crate::workspace::WorkspaceLease;
+use forge_core::io_client::IoClient;
 use nix::fcntl::{openat, AtFlags, OFlag};
 use nix::sys::stat::{fstatat, Mode};
 use std::collections::BTreeSet;
@@ -104,10 +106,13 @@ fn mkdir_700(parent: &OwnedFd, name: &str) -> Result<(), WorkerError> {
     }
 }
 
+type ProcessClient =
+    dyn IoClient<Request = ProcessRequest, Response = ProcessOutput, Error = WorkerError>;
+
 /// The consumer variant of the git helper: no hooks flag,
 /// optional locks off, unchecked exit (the caller inspects the
 /// return code), 15-second bound.
-fn git(root: &Path, args: &[&str]) -> Result<(i32, Vec<u8>), WorkerError> {
+fn git(process: &ProcessClient, root: &Path, args: &[&str]) -> Result<(i32, Vec<u8>), WorkerError> {
     let unverified = || cache_error("Consumer cache preparation could not be verified.");
     let mut argv: Vec<String> = vec![
         "/usr/bin/git".to_string(),
@@ -115,7 +120,7 @@ fn git(root: &Path, args: &[&str]) -> Result<(i32, Vec<u8>), WorkerError> {
         root.to_string_lossy().into_owned(),
     ];
     argv.extend(args.iter().map(|arg| arg.to_string()));
-    let request = crate::process_exec::ProcessRequest::cleared(
+    let request = ProcessRequest::cleared(
         argv,
         15,
         &["PATH", "LANG", "LC_ALL", "SYSTEMROOT"],
@@ -126,9 +131,7 @@ fn git(root: &Path, args: &[&str]) -> Result<(i32, Vec<u8>), WorkerError> {
             ("GIT_TERMINAL_PROMPT", "0"),
         ],
     );
-    let output =
-        forge_core::io_client::IoClient::execute(&crate::process_exec::SystemProcessExec, request)
-            .map_err(|_| unverified())?;
+    let output = process.execute(request).map_err(|_| unverified())?;
     Ok((output.exit_code, output.stdout))
 }
 
@@ -157,6 +160,7 @@ impl ConsumerCacheProvider {
         &self,
         workspace: &WorkspaceLease,
         scratch: &Path,
+        process: &ProcessClient,
     ) -> Result<Vec<(PathBuf, PathBuf)>, WorkerError> {
         let root = absolute(&workspace.path)?;
         let scratch = absolute(scratch)?;
@@ -188,8 +192,10 @@ impl ConsumerCacheProvider {
                 .into_owned();
             empty_directory(&parent_fd, &target_name)?;
             empty_directory(&scratch_fd, name)?;
-            let (tracked_rc, tracked_out) = git(&root, &["ls-files", "-z", "--", relative])?;
+            let (tracked_rc, tracked_out) =
+                git(process, &root, &["ls-files", "-z", "--", relative])?;
             let (ignored_rc, _) = git(
+                process,
                 &root,
                 &["check-ignore", "--quiet", "--", &format!("{relative}/")],
             )?;
@@ -227,7 +233,7 @@ impl ConsumerCachePort for ConsumerCacheProvider {
         workspace: &WorkspaceLease,
         scratch: &Path,
     ) -> Result<Vec<(PathBuf, PathBuf)>, WorkerError> {
-        self.prepare_pairs(workspace, scratch)
+        self.prepare_pairs(workspace, scratch, &SystemProcessExec)
     }
 }
 
@@ -264,7 +270,7 @@ impl ConsumerCachePort for ScopedConsumerCacheProvider {
         if !self.repositories.contains(&key) {
             return Ok(Vec::new());
         }
-        self.provider.prepare_pairs(workspace, scratch)
+        self.provider.prepare(workspace, scratch)
     }
 }
 
@@ -280,3 +286,7 @@ pub fn configured_consumer_caches(
     };
     ScopedConsumerCacheProvider::new(selected)
 }
+
+#[cfg(test)]
+#[path = "consumer_cache_test.rs"]
+mod tests;

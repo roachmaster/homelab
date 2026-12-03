@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::os::fd::{AsRawFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -121,12 +122,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+struct ActiveExchange {
+    request_fd: RawFd,
+    stream: TcpStream,
+}
+
 /// Bounded calls to the model adapter on the current host's
 /// loopback (model_adapter.ModelAdapter over std TcpStream).
 pub struct HttpModelAdapter {
     token: String,
     port: u16,
-    socket: Mutex<Option<TcpStream>>,
+    socket: Mutex<Option<ActiveExchange>>,
 }
 
 impl HttpModelAdapter {
@@ -166,8 +172,9 @@ impl HttpModelAdapter {
         })?;
         let _ = stream.set_read_timeout(Some(timeout));
         let _ = stream.set_write_timeout(Some(timeout));
-        use std::os::fd::AsRawFd;
-        let fd = stream.as_raw_fd();
+        // The original stream keeps this descriptor reserved until cleanup.
+        // Its duplicate has a different descriptor.
+        let request_fd = stream.as_raw_fd();
         {
             let mut slot = lock(&self.socket);
             if let Some(stop) = stop {
@@ -176,7 +183,10 @@ impl HttpModelAdapter {
                 }
             }
             if let Ok(clone) = stream.try_clone() {
-                *slot = Some(clone);
+                *slot = Some(ActiveExchange {
+                    request_fd,
+                    stream: clone,
+                });
             }
         }
         let result = self.exchange(&mut stream, method, path, body, &unavailable);
@@ -184,8 +194,7 @@ impl HttpModelAdapter {
             let mut slot = lock(&self.socket);
             if slot
                 .as_ref()
-                .map(|held| held.as_raw_fd() == fd)
-                .unwrap_or(false)
+                .is_some_and(|active| active.request_fd == request_fd)
             {
                 *slot = None;
             }
@@ -404,8 +413,8 @@ impl ModelAdapterPort for HttpModelAdapter {
 
     fn interrupt(&self) {
         let slot = lock(&self.socket);
-        if let Some(stream) = slot.as_ref() {
-            let _ = stream.shutdown(Shutdown::Both);
+        if let Some(active) = slot.as_ref() {
+            let _ = active.stream.shutdown(Shutdown::Both);
         }
     }
 }
@@ -416,6 +425,7 @@ pub struct ForgeGpuWorker {
     adapter: Arc<dyn ModelAdapterPort>,
     model_retry_at: BTreeMap<String, f64>,
     clock: Arc<dyn Fn() -> f64 + Send + Sync>,
+    renew_interval: Duration,
 }
 
 impl ForgeGpuWorker {
@@ -425,6 +435,7 @@ impl ForgeGpuWorker {
             adapter,
             model_retry_at: BTreeMap::new(),
             clock: crate::worker::monotonic_clock(),
+            renew_interval: Duration::from_secs_f64(RENEW_SECONDS),
         }
     }
 
@@ -527,7 +538,7 @@ impl ForgeGpuWorker {
         });
         let mut result: Result<(), WorkerError> = Ok(());
         let mut outcome: Option<Value> = None;
-        let mut next_renew = std::time::Instant::now() + Duration::from_secs_f64(RENEW_SECONDS);
+        let mut next_renew = std::time::Instant::now() + self.renew_interval;
         while !shutdown.is_set() {
             let remaining = next_renew.saturating_duration_since(std::time::Instant::now());
             match rx.recv_timeout(remaining.min(Duration::from_millis(250))) {
@@ -539,7 +550,7 @@ impl ForgeGpuWorker {
                     if std::time::Instant::now() < next_renew {
                         continue;
                     }
-                    next_renew = std::time::Instant::now() + Duration::from_secs_f64(RENEW_SECONDS);
+                    next_renew = std::time::Instant::now() + self.renew_interval;
                     match self.store.renew(&job.run_id, &job.attempt_token) {
                         Ok(true) => {
                             if let Err(error) = self.store.advertise(&job.model, true) {
@@ -638,3 +649,7 @@ fn generate_outcome(adapter: &dyn ModelAdapterPort, job: &GpuJob, stop: &StopFla
 #[cfg(test)]
 #[path = "gpu_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gpu_workflow_test.rs"]
+mod workflow_tests;
