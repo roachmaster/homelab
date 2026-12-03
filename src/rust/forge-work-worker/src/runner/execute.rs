@@ -543,6 +543,10 @@ impl CommandRunnerProvider {
                     }
                 }
             }
+            if !interrupted && stop.is_set() {
+                interrupted = true;
+                let _ = self.supervisor.stop(&lease.unit_name);
+            }
             // Bounded wait for the launcher (process.wait(15)).
             let wait_limit = self.clock.now() + Duration::from_secs(15);
             let mut returncode: Option<i32> = None;
@@ -587,7 +591,7 @@ impl CommandRunnerProvider {
                 state.reaped = terminate_opt(&mut state.process);
             }
             if let Some(progress) = &mut state.progress {
-                if errors.is_empty() && !interrupted {
+                if errors.is_empty() && !interrupted && !stop.is_set() {
                     match progress.poll() {
                         Ok(()) => {}
                         Err(ProgressFailure::Invalid) => errors.push(failed(
@@ -618,7 +622,11 @@ impl CommandRunnerProvider {
                 return Ok(self.settle(state, invocation, workspace, stop, conversation, outcome));
             }
             let outcome = parser
-                .finish(returncode.unwrap_or(-1), proof.clone(), interrupted)
+                .finish(
+                    returncode.unwrap_or(-1),
+                    proof.clone(),
+                    interrupted || stop.is_set(),
+                )
                 .map_err(BodyError::Execution)?;
             let can_fallback = invocation.backend == "codex"
                 && conversation.is_some()

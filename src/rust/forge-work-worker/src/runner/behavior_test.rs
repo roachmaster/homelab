@@ -391,3 +391,27 @@ fn changed_workspace_prevents_retry_of_a_stale_conversation() {
     assert_eq!(f.process.recorded_spawns().len(), 1);
     assert_eq!(f.calls.borrow().stops, [f.lease.unit_name.as_str()]);
 }
+
+#[test]
+fn cancellation_in_the_final_output_batch_cannot_return_a_reviewable_result() {
+    for (scope_stopped, expected) in [(true, "cancelled"), (false, "needs_reconcile")] {
+        let f = Fixture::new();
+        let mut runner = f.runner(scope_stopped, true);
+        runner.prepare().unwrap();
+        // MemoryProcessSession drains the final result and both EOFs in
+        // one batch. Cancellation can arrive during its activity callback.
+        f.emit(StreamKind::Stdout, complete(WARM), 0);
+        let stop = StopFlag::new();
+        let requested = stop.clone();
+        let callbacks = RunCallbacks {
+            report_activity: Some(Box::new(move || requested.set())),
+            ..Default::default()
+        };
+        let outcome = f.run(&mut runner, callbacks, &stop);
+        assert_eq!(outcome.status, expected);
+        assert_eq!(outcome.stop_proof.scope_stopped, scope_stopped);
+        assert!(outcome.text.is_empty());
+        assert!(f.calls.borrow().remembered.is_empty());
+        assert_eq!(f.process.recorded_spawns().len(), 1);
+    }
+}
