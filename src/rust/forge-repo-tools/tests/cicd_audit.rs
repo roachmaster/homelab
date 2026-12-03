@@ -588,6 +588,10 @@ fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_
     );
 
     let pg_root = repo_root().join("src/rust/forge-postgres");
+    let fixture_sources = [
+        pg_root.join("src/io_client/tests/pg_fixture.rs"),
+        pg_root.join("src/io_client/tests/pg_fixture_checks.rs"),
+    ];
     for subdir in ["src", "tests"] {
         let mut stack = vec![pg_root.join(subdir)];
         while let Some(dir) = stack.pop() {
@@ -597,10 +601,7 @@ fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_
                 if path.is_dir() {
                     stack.push(path);
                 } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
-                    && !matches!(
-                        path.file_name().and_then(|n| n.to_str()),
-                        Some("pg_fixture.rs" | "pg_fixture_test.rs")
-                    )
+                    && !fixture_sources.contains(&path)
                 {
                     let text = fs::read_to_string(&path).unwrap();
                     assert!(
