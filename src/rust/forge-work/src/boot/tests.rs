@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-work`.
+
 use super::*;
 use crate::boot::memory::{FakeCatalog, FakeExternalClient, FakeStoreClient, MemorySeed};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

@@ -1,3 +1,5 @@
+//! In-memory boot clients and registrar for `forge-mcp`.
+
 use super::*;
 use crate::contract::{EventView, WorkView, WorkflowView};
 use std::collections::BTreeMap;

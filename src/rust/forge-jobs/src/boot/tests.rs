@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-jobs`.
+
 use super::*;
 use crate::boot::memory::{MemoryJobStore, MemorySeed};
 use crate::State;

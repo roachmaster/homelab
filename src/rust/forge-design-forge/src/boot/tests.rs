@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-design-forge`.
+
 use super::*;
 use crate::boot::memory::{MemoryFsClient, MemoryLlmClient, MemorySeed};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

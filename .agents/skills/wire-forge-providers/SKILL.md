@@ -12,8 +12,12 @@ the same typed port without changing business logic or request routing.
 
 ## Wire the normal application path
 
-Keep the composition entry point in `boot/mod.rs`. Put capability-specific
-registrars, factories, memory clients, and tests in nearby files under `boot/`.
+Use `boot/mod.rs` for module declarations, imports, and re-exports. Define
+configuration and factory types, registrars, construction logic, memory clients,
+and tests in sibling files under `boot/`.
+Keep rendered items in the facade to those same declarations and references.
+Keep each boot source file cohesive and at most 750 lines, including its docs.
+Use module doc comments to describe each file's responsibility.
 
 1. **Choose the port and scope.** Use the consumer-owned contract and record who
    configures, constructs, acquires, and releases the dependency. Prefer an

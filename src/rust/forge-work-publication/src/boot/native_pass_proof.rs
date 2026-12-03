@@ -1,3 +1,5 @@
+//! Boot registrar and factory for saved native CI pass proofs.
+
 use std::convert::Infallible;
 
 use forge_core::bootstrap::PreparedGroup;

@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-host`.
+
 use super::*;
 use crate::boot::memory::{assemble_in_memory, sample_config, MemorySeed};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

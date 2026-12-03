@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-mcp-host`.
+
 use super::*;
 use crate::boot::memory::{register_mission_control, MemoryClient, MemorySeed};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

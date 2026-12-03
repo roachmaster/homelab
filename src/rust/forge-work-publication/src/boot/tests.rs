@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-work-publication`.
+
 use super::*;
 use crate::boot::memory::{
     FakeStore, MemoryArtifactSource, MemoryPublicationFs, MemorySeed, StubExec,

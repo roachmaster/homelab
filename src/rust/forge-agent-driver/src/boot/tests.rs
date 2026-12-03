@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-agent-driver`.
+
 use super::*;
 use crate::boot::memory::{MemoryBenchmarkClient, MemoryCommandPolicyClient, MemorySeed};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

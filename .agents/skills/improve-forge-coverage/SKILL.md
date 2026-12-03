@@ -27,7 +27,7 @@ Use the same toolchain, coverage target directory, and report settings for the e
 
 Composition selects the typed `IoClient` and supplies it to the factory. The factory binds it to a typed `InstanceProvider`. That provider is the service locator for the bound client and defines its acquisition scope. The consumer acquires the client, makes the decisions, and sends prepared requests through it. In tests, select the scripted client through the same construction path.
 
-Use `boot/mod.rs` as the composition module. Put capability-specific registrars and factories in files under `boot/` and export the entry points from `boot/mod.rs`. Register and freeze before creating the consumer.
+Keep module declarations, imports, and re-exports in `boot/mod.rs`. Define the configuration, registrar, and factory in sibling files under `boot/`. Register and freeze before creating the consumer.
 
 - Call the real consumer, provider, or command path. Replace its injected `IoClient` or existing consumer-owned port with the repository's memory, spy, or scripted implementation. A higher-level double that replaces the target provider bypasses that provider's production decisions.
 - Let the fixture implement I/O and storage. Script exact requests and responses or maintain the storage state the provider reads and writes. Reject unexpected requests. Keep authorization, selection, retry, and workflow transition decisions in production code.

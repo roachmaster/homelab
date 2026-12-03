@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-studio`.
+
 use super::*;
 use crate::boot::memory::{MemorySeed, MemoryStudioArtifacts, MemoryStudioStore};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

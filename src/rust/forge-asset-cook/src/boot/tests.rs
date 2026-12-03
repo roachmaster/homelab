@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-asset-cook`.
+
 use super::*;
 use crate::boot::memory::{MemoryAssetFs, MemoryRasterProcess, MemorySeed};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

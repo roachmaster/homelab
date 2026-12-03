@@ -1,3 +1,5 @@
+//! In-memory boot clients and registrar for `forge-portal-release-actor`.
+
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

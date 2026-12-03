@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-mcp`.
+
 use super::*;
 use crate::boot::memory::{FakePort, MemorySeed};
 use crate::contract::WorkView;

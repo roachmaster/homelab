@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-mcp-db`.
+
 use super::*;
 use crate::backend::Cell;
 use crate::boot::memory::{

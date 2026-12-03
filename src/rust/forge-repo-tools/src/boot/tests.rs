@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-repo-tools`.
+
 use super::*;
 use crate::boot::memory::{MemoryQaDriver, MemoryRepoFs, MemoryRepoProcess, MemorySeed};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
