@@ -20,9 +20,16 @@ only in that agent's crate.
   and 189 tests with 16,073 of 21,095 lines covered (76.19%).
   Unchanged `runner/invocation.rs` gained 12 covered lines and
   `cli_parser.rs` gained 45. The patch remains on its PVC.
-- Grok's saved sign-in was rejected before any coding turn. The
-  device authorization needs the account owner. Its offline build,
-  test and coverage baseline are complete.
+- Grok's device approval was saved to its PVC. The smoke pod replacement
+  preserved the refreshed credential. `forge-grok-coverage-implement-02`
+  added three tests for persistent branch reservation, lease-fenced push
+  and replay, unrelated remote heads, and workflow ownership.
+  `forge-grok-coverage-verify-01` passed the all-targets build and 249
+  tests. It covered 19,389 of 27,647 lines (70.13%), up from 69.86%.
+  Unchanged production files gained 74 covered lines, including 72 in
+  `native_jenkins/publish.rs`. The candidate remains on Grok's PVC.
+  Its 896-line source publication fixture still exceeds the 750-line
+  layout target.
 
 These runs use Rust 1.97.1, cargo-llvm-cov 0.9.2, default package targets,
 and the branch PostgreSQL fixture setting. Workspace BDD coverage stays a
