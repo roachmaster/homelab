@@ -399,6 +399,14 @@ impl World {
     }
 
     fn native_store_with_repair_policy(&self, repair_policy: Value) -> WorkflowStore {
+        self.native_store_with_retry_events(repair_policy, false)
+    }
+
+    fn native_store_with_retry_events(
+        &self,
+        repair_policy: Value,
+        retry_events: bool,
+    ) -> WorkflowStore {
         let profile = |model: &str| CatalogProfile {
             execution_enabled: true,
             backend: "antigravity".to_string(),
@@ -434,7 +442,7 @@ impl World {
             Box::new(SagaTxFactory { db: self.db() }),
             Box::new(SagaDecisions),
             Box::new(native_matcher),
-            false,
+            retry_events,
         )
     }
 

@@ -38,11 +38,13 @@ pub struct SagaDb {
     pub receipts: BTreeMap<String, Value>,
     pub feedback: BTreeMap<String, Value>,
     pub owner_capability: Option<Value>,
+    pub workflow_tx_owner: Option<String>,
     pub job_notifications: usize,
     pub publications: BTreeMap<String, Value>,
     pub events: Vec<Value>,
     pub retry_events: BTreeMap<String, Value>,
     pub readiness: Vec<Value>,
+    pub peer_verdict_scan: Vec<Value>,
     pub assignments: BTreeMap<String, Value>,
     pub workflow_tasks: Vec<Value>,
     pub ext_artifacts: BTreeMap<String, Value>,
@@ -283,6 +285,52 @@ pub fn apply_resume_transition(
     Ok(json!({"status": "resumed", "task_id": request.task_id.to_string()}))
 }
 
+fn apply_recorded_resume_transition(
+    db: &mut SagaDb,
+    request: &ResumeRequest,
+    recipe: &PinnedRecipe,
+) -> Result<Value, WorkError> {
+    let workspace = db
+        .receipts
+        .get(&request.reconciliation_receipt_id.to_string())
+        .map(|row| row["workspace_digest"].clone())
+        .ok_or_else(|| WorkError::rejected(409, "reconcile_required"))?;
+    apply_resume_transition(db, request, recipe)?;
+    let task = db.tasks.get_mut(&request.task_id.to_string()).unwrap();
+    task["pinned_recipe"] = recipe.to_dict();
+    task["resume_workspace_digest"] = workspace.clone();
+    task["legacy_resume_note"] = json!(request.note);
+    task["review_required"] = json!(task["mode"] == "implement");
+    db.events.last_mut().unwrap()["payload"]["workspace_digest"] = workspace;
+    let control = db
+        .control_receipts
+        .get_mut(&format!(
+            "{}:{}:{}",
+            request.project_alias, request.task_id, request.idempotency_key
+        ))
+        .unwrap();
+    control["intent_digest"] = json!(forge_work::control_replay::resume(request).intent_digest);
+    let receipt = control["receipt_json"].clone();
+    db.job_notifications += 1;
+    Ok(receipt)
+}
+
+fn feedback_retry_actions(db: &SagaDb, workflow_id: Uuid) -> impl Iterator<Item = &Value> {
+    db.actions.values().filter(move |row| {
+        uuid_of(row, "workflow_id") == Some(workflow_id)
+            && text(row, "kind") == "decide"
+            && ["feedback-delivery-retry:", "peer-feedback-delivery-retry:"]
+                .iter()
+                .any(|prefix| text(row, "source_key").starts_with(prefix))
+    })
+}
+
+fn feedback_backoff_cutoff(db: &SagaDb) -> String {
+    let seconds = (7200 + db.clock - 60).max(0) as u64;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    format!("2026-11-27T{hours:02}:{minutes:02}:{seconds:02}+00:00")
+}
+
 /// Mirror `forge-postgres::work_admission_submit::submit` over `SagaDb` with
 /// transactional rollback on error: checks current `main_head` (or latest completed
 /// merge commit in `db.actions`) against `request.base_revision` and rejects stale
@@ -467,16 +515,121 @@ fn uuid_of(row: &Value, key: &str) -> Option<Uuid> {
 pub struct SagaTx {
     pub db: SharedDb,
     scope: u64,
+    owner: String,
     savepoints: Vec<(String, SagaDb)>,
 }
 
 impl SagaTx {
     pub fn new(db: SharedDb, scope: u64) -> Self {
+        let owner = lock_db(&db)
+            .workflow_tx_owner
+            .clone()
+            .unwrap_or_else(|| "saga-harness".to_string());
         SagaTx {
             db,
             scope,
+            owner,
             savepoints: Vec::new(),
         }
+    }
+    fn insert_verification_retry(
+        &mut self,
+        request: &forge_work::decision_requests::ReviewDecideRequest,
+        task: &Value,
+        review: &Value,
+    ) -> Result<Value, WorkError> {
+        let prior_retries = number(review, "infrastructure_retries").unwrap_or(0);
+        let revision = request.expected_revision + 1;
+        let id = Uuid::new_v4();
+        {
+            let mut db = lock_db(&self.db);
+            let next_review_no = db
+                .reviews
+                .values()
+                .filter(|row| {
+                    row["task_id"] == task["id"]
+                        && row["project_alias"] == task["project_alias"]
+                        && row["owner_id"] == task["owner_id"]
+                })
+                .filter_map(|row| number(row, "review_no"))
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let mut row = json!({
+                "review_id": id.to_string(),
+                "previous_review_id": request.review_id.to_string(),
+                "source_revision": revision,
+                "review_no": next_review_no,
+                "infrastructure_retries": prior_retries + 1,
+                "status": "pending",
+                "summary": request.note,
+            });
+            for column in [
+                "owner_id",
+                "project_alias",
+                "task_id",
+                "attempt_id",
+                "plan_decision_id",
+                "scope_plan_decision_id",
+                "reconciliation_receipt_id",
+                "base_revision",
+                "workspace_digest",
+                "parent_result_sha256",
+                "round",
+                "stagnant_rounds",
+                "candidate_commit",
+                "phase",
+                "owner_decision",
+                "verification",
+                "target_publication_id",
+                "source_publication_id",
+                "gate_manifest_sha256",
+            ] {
+                row[column] = review[column].clone();
+            }
+            db.reviews.insert(id.to_string(), row);
+            let updated_at = db.now_iso();
+            apply_set(
+                db.tasks.get_mut(&request.task_id.to_string()).unwrap(),
+                &json!({
+                    "revision": revision, "updated_at": updated_at,
+                }),
+            );
+        }
+        let receipt = json!({
+            "project_alias": request.project_alias, "task_id": request.task_id.to_string(),
+            "base_revision": request.expected_revision, "revision": revision,
+            "status": task["status"], "review_id": id.to_string(),
+        });
+        let intent = forge_work::owner_reverification::request_digest(&json!({
+            "project_alias": request.project_alias, "task_id": request.task_id.to_string(),
+            "expected_revision": request.expected_revision, "review_id": request.review_id.to_string(),
+            "decision": request.decision.as_str(), "agent_profile": request.agent_profile,
+            "note": request.note, "findings": request.findings,
+            "verified_finding_ids": request.verified_finding_ids,
+        }));
+        self.insert_control_receipt(
+            &request.project_alias,
+            request.task_id,
+            "review_decide",
+            &request.idempotency_key,
+            &intent,
+            request.expected_revision,
+            revision,
+            &receipt,
+        )?;
+        self.insert_event(
+            &request.project_alias,
+            request.task_id,
+            "checkpoint",
+            receipt.clone(),
+            &request.actor,
+            None,
+            None,
+            false,
+        )?;
+        self.notify_jobs()?;
+        Ok(receipt)
     }
 }
 
@@ -531,6 +684,10 @@ impl RetryEvents for SagaTx {
             .retry_events
             .get_mut(&event_id.to_string())
             .ok_or_else(|| WorkError::rejected(404, "not_found"))?;
+        if number(row, "limit").is_some_and(|limit| number(row, "used").unwrap_or(0) >= limit) {
+            row["status"] = json!("exhausted");
+            return Ok(row.clone());
+        }
         row["status"] = json!("reserved");
         row["action_key"] = json!(action_key);
         row["used"] = json!(number(row, "used").unwrap_or(0) + 1);
@@ -543,7 +700,7 @@ impl RetryEvents for SagaTx {
         kind: &str,
         source_id: &str,
         _digest: &str,
-        _phase_id: Option<&str>,
+        phase_id: Option<&str>,
     ) -> Result<Value, WorkError> {
         let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
         let key = db
@@ -555,8 +712,11 @@ impl RetryEvents for SagaTx {
                     && text(row, "scope_kind") == scope.scope_kind
                     && text(row, "scope_id") == scope.scope_id.to_string()
                     && text(row, "kind") == kind
-                    && text(row, "source_id") == source_id
-                    && matches!(text(row, "status"), "open" | "reserved")
+                    && match phase_id {
+                        Some(phase) => text(row, "phase_id") == phase,
+                        None => text(row, "source_id") == source_id,
+                    }
+                    && matches!(text(row, "status"), "open" | "reserved" | "exhausted")
             })
             .map(|(key, _)| key.clone())
             .ok_or_else(|| WorkError::rejected(404, "not_found"))?;
@@ -699,6 +859,34 @@ impl WorkflowTx for SagaTx {
                 let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
                 apply_resume_transition(&mut db, request, recipe)
             }
+            forge_work::workflow_transition::WorkflowTransition::ResumeCorrected {
+                request,
+                authority,
+                recipe,
+            } => {
+                let mut db = lock_db(&self.db);
+                let task = db
+                    .tasks
+                    .get(&request.task_id.to_string())
+                    .ok_or_else(|| WorkError::not_found("task"))?;
+                authority.validate(task, "reviewer_correction")?;
+                let workflow = db.workflows.get(&authority.workflow_id.to_string());
+                let review = db.workflow_reviews.get(&authority.peer_id.to_string());
+                if !workflow.is_some_and(|row| {
+                    row["enabled"] == true
+                        && row["phase"] == "code_review"
+                        && row["project_alias"] == request.project_alias
+                        && row["owner_id"] == task["owner_id"]
+                }) || !review.is_some_and(|row| {
+                    row["status"] == "reviewing"
+                        && row["target_sha256"] == authority.target_sha256
+                        && uuid_of(row, "reviewer_task_id") == Some(request.task_id)
+                }) || recipe.digest != request.recipe_digest
+                {
+                    return Err(WorkError::rejected(403, "denied"));
+                }
+                apply_recorded_resume_transition(&mut db, request, recipe)
+            }
             forge_work::workflow_transition::WorkflowTransition::ResumeNativeRetry {
                 request,
                 authority,
@@ -716,7 +904,7 @@ impl WorkflowTx for SagaTx {
                     return Err(WorkError::rejected(409, "result_mismatch"));
                 }
                 let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
-                apply_resume_transition(&mut db, request, recipe)
+                apply_recorded_resume_transition(&mut db, request, recipe)
             }
             forge_work::workflow_transition::WorkflowTransition::Plan {
                 request,
@@ -886,97 +1074,55 @@ impl WorkflowTx for SagaTx {
                 if limit.is_some_and(|max| prior_retries >= max) {
                     return Err(WorkError::rejected(409, "not_reviewable"));
                 }
-                let revision = request.expected_revision + 1;
-                let id = Uuid::new_v4();
-                {
-                    let mut db = lock_db(&self.db);
-                    let next_review_no = db
-                        .reviews
-                        .values()
-                        .filter(|row| {
-                            row["task_id"] == task["id"]
-                                && row["project_alias"] == task["project_alias"]
-                                && row["owner_id"] == task["owner_id"]
-                        })
-                        .filter_map(|row| number(row, "review_no"))
-                        .max()
-                        .unwrap_or(0)
-                        + 1;
-                    let mut row = json!({
-                        "review_id": id.to_string(),
-                        "previous_review_id": request.review_id.to_string(),
-                        "source_revision": revision,
-                        "review_no": next_review_no,
-                        "infrastructure_retries": prior_retries + 1,
-                        "status": "pending",
-                        "summary": request.note,
-                    });
-                    for column in [
-                        "owner_id",
-                        "project_alias",
-                        "task_id",
-                        "attempt_id",
-                        "plan_decision_id",
-                        "scope_plan_decision_id",
-                        "reconciliation_receipt_id",
-                        "base_revision",
-                        "workspace_digest",
-                        "parent_result_sha256",
-                        "round",
-                        "stagnant_rounds",
-                        "candidate_commit",
-                        "phase",
-                        "owner_decision",
-                        "verification",
-                        "target_publication_id",
-                        "source_publication_id",
-                        "gate_manifest_sha256",
-                    ] {
-                        row[column] = review[column].clone();
-                    }
-                    db.reviews.insert(id.to_string(), row);
-                    let updated_at = db.now_iso();
-                    apply_set(
-                        db.tasks.get_mut(&request.task_id.to_string()).unwrap(),
-                        &json!({
-                            "revision": revision, "updated_at": updated_at,
-                        }),
-                    );
-                }
-                let receipt = json!({
-                    "project_alias": request.project_alias, "task_id": request.task_id.to_string(),
-                    "base_revision": request.expected_revision, "revision": revision,
-                    "status": task["status"], "review_id": id.to_string(),
-                });
-                let intent = forge_work::owner_reverification::request_digest(&json!({
-                    "project_alias": request.project_alias, "task_id": request.task_id.to_string(),
-                    "expected_revision": request.expected_revision, "review_id": request.review_id.to_string(),
-                    "decision": request.decision.as_str(), "agent_profile": request.agent_profile,
-                    "note": request.note, "findings": request.findings,
-                    "verified_finding_ids": request.verified_finding_ids,
-                }));
-                self.insert_control_receipt(
-                    &request.project_alias,
+                self.insert_verification_retry(request, &task, &review)
+            }
+            forge_work::workflow_transition::WorkflowTransition::ReviewPostfix {
+                request,
+                authority,
+            } => {
+                let task = self
+                    .task_in_project(&request.project_alias, request.task_id, true)?
+                    .filter(|row| row["owner_id"] == self.owner)
+                    .ok_or_else(|| WorkError::not_found("task"))?;
+                authority.validate_review_decision(request.decision, request.review_id)?;
+                let review = self
+                    .review_row(request.review_id, true)?
+                    .filter(|row| {
+                        row["task_id"] == task["id"]
+                            && row["project_alias"] == task["project_alias"]
+                            && row["owner_id"] == task["owner_id"]
+                    })
+                    .ok_or_else(|| WorkError::rejected(409, "not_reviewable"))?;
+                let max_review_no = self
+                    .latest_review(&request.project_alias, request.task_id)?
+                    .and_then(|row| number(&row, "review_no"));
+                authority.validate_append_rows(&task, &review, max_review_no)?;
+                let root = uuid_of(&task, "repair_root_task_id").unwrap_or(request.task_id);
+                self.budget(&request.project_alias, root)?
+                    .ok_or_else(|| WorkError::rejected(409, "not_reviewable"))?;
+                self.insert_verification_retry(request, &task, &review)
+            }
+            forge_work::workflow_transition::WorkflowTransition::ReviewOwner {
+                request,
+                authority,
+            } => {
+                let task = self
+                    .task_in_project(&request.project_alias, request.task_id, true)?
+                    .ok_or_else(|| WorkError::not_found("task"))?;
+                authority.validate_review_decision(request.decision, request.review_id)?;
+                authority.validate(&task, "code")?;
+                let review = self
+                    .review_row(request.review_id, true)?
+                    .ok_or_else(|| WorkError::not_found("review"))?;
+                let max_review_no = self
+                    .latest_review(&request.project_alias, request.task_id)?
+                    .and_then(|row| number(&row, "review_no"));
+                let attempt = self.attempt(
                     request.task_id,
-                    "review_decide",
-                    &request.idempotency_key,
-                    &intent,
-                    request.expected_revision,
-                    revision,
-                    &receipt,
+                    uuid_of(&task, "latest_attempt_id").unwrap_or_default(),
                 )?;
-                self.insert_event(
-                    &request.project_alias,
-                    request.task_id,
-                    "checkpoint",
-                    receipt.clone(),
-                    &request.actor,
-                    None,
-                    None,
-                    false,
-                )?;
-                self.notify_jobs()?;
-                Ok(receipt)
+                authority.validate_append_rows(&task, &review, max_review_no, attempt.as_ref())?;
+                self.insert_verification_retry(request, &task, &review)
             }
             forge_work::workflow_transition::WorkflowTransition::Review {
                 request,
@@ -1084,7 +1230,7 @@ impl WorkflowTx for SagaTx {
         self.scope
     }
     fn owner(&self) -> &str {
-        "saga-harness"
+        &self.owner
     }
     fn project_lock(&mut self, _project: &str) -> Result<(), WorkError> {
         Ok(())
@@ -1424,8 +1570,21 @@ impl WorkflowTx for SagaTx {
             .filter(|row| text(row, "project_alias") == project && text(row, "status") == "queued")
             .count() as i64)
     }
-    fn max_review_no(&mut self, _project: &str, _task_id: Uuid) -> Result<Option<i64>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::max_review_no not yet live")
+    fn max_review_no(&mut self, project: &str, task_id: Uuid) -> Result<Option<i64>, WorkError> {
+        let db = lock_db(&self.db);
+        let Some(task) = db.tasks.get(&task_id.to_string()) else {
+            return Ok(None);
+        };
+        Ok(db
+            .reviews
+            .values()
+            .filter(|row| {
+                row["owner_id"] == task["owner_id"]
+                    && text(row, "project_alias") == project
+                    && uuid_of(row, "task_id") == Some(task_id)
+            })
+            .filter_map(|row| number(row, "review_no"))
+            .max())
     }
     fn review_identity(
         &mut self,
@@ -1890,9 +2049,41 @@ impl WorkflowTx for SagaTx {
     fn workflow_busy(
         &mut self,
         workflow_id: Uuid,
-        _check: forge_work::workflow_tx::BusyCheck,
+        check: forge_work::workflow_tx::BusyCheck,
     ) -> Result<bool, WorkError> {
         let db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        if matches!(check, forge_work::workflow_tx::BusyCheck::NativeCiRecovery) {
+            let in_workflow = |row: &Value| uuid_of(row, "workflow_id") == Some(workflow_id);
+            let attached =
+                |row: &Value| db.tasks.get(text(row, "task_id")).is_some_and(in_workflow);
+            return Ok(db.tasks.values().any(|row| {
+                in_workflow(row)
+                    && matches!(
+                        text(row, "status"),
+                        "queued"
+                            | "running"
+                            | "cancel_requested"
+                            | "failed"
+                            | "needs_reconcile"
+                            | "quota_blocked"
+                            | "blocked_auth"
+                            | "blocked_permission"
+                            | "cancelled"
+                    )
+            }) || db.attempts.values().any(|row| {
+                attached(row)
+                    && (text(row, "phase") != "stopped"
+                        || row["reservation_active"] == true
+                        || !row["lease_expires_at"].is_null())
+            }) || db.actions.values().any(|row| {
+                in_workflow(row) && matches!(text(row, "status"), "pending" | "leased")
+            }) || db.reviews.values().any(|row| {
+                attached(row) && matches!(text(row, "status"), "pending" | "checking")
+            }) || db.publications.values().any(|row| {
+                attached(row)
+                    && matches!(text(row, "status"), "pending" | "checking" | "publishing")
+            }));
+        }
         let task_ids: Vec<String> = db
             .tasks
             .values()
@@ -2019,13 +2210,23 @@ impl WorkflowTx for SagaTx {
     }
     fn action_by_source_review(
         &mut self,
-        _workflow_id: Uuid,
-        _review_id: Uuid,
-        _kind: &str,
-        _source_key: &str,
+        workflow_id: Uuid,
+        review_id: Uuid,
+        kind: &str,
+        source_key: &str,
         _for_update: bool,
     ) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::action_by_source_review not yet live")
+        let db = lock_db(&self.db);
+        Ok(db
+            .actions
+            .values()
+            .find(|row| {
+                uuid_of(row, "workflow_id") == Some(workflow_id)
+                    && uuid_of(row, "workflow_review_id") == Some(review_id)
+                    && text(row, "kind") == kind
+                    && text(row, "source_key") == source_key
+            })
+            .cloned())
     }
     fn insert_workflow_review(&mut self, row: &Value) -> Result<Uuid, WorkError> {
         let id = row["workflow_review_id"]
@@ -2045,11 +2246,52 @@ impl WorkflowTx for SagaTx {
     }
     fn insert_readiness_successor(
         &mut self,
-        _review_id: Uuid,
-        _receipt_id: Uuid,
-        _summary: &str,
+        review_id: Uuid,
+        receipt_id: Uuid,
+        summary: &str,
     ) -> Result<Uuid, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::insert_readiness_successor not yet live")
+        let mut db = lock_db(&self.db);
+        let source = db
+            .reviews
+            .get(&review_id.to_string())
+            .ok_or_else(|| WorkError::store("insert_readiness_successor returned no id"))?;
+        let id = Uuid::new_v4();
+        let mut successor = json!({
+            "review_id": id.to_string(),
+            "reconciliation_receipt_id": receipt_id.to_string(),
+            "previous_review_id": review_id.to_string(),
+            "review_no": number(source, "review_no").unwrap_or(0) + 1,
+            "status": "pending",
+            "summary": summary,
+        });
+        for column in [
+            "owner_id",
+            "project_alias",
+            "task_id",
+            "attempt_id",
+            "plan_decision_id",
+            "scope_plan_decision_id",
+            "base_revision",
+            "workspace_digest",
+            "parent_result_sha256",
+            "source_revision",
+            "round",
+            "stagnant_rounds",
+            "infrastructure_retries",
+            "findings",
+            "verified_finding_ids",
+            "verification",
+            "phase",
+            "owner_decision",
+        ] {
+            successor[column] = source[column].clone();
+        }
+        if let Some(verification) = successor["verification"].as_object_mut() {
+            verification.remove("failure_stage");
+            verification.remove("exception_type");
+        }
+        db.reviews.insert(id.to_string(), successor);
+        Ok(id)
     }
     fn model_route_actions(
         &mut self,
@@ -2259,31 +2501,83 @@ impl WorkflowTx for SagaTx {
     }
     fn correction_receipt(
         &mut self,
-        _project: &str,
-        _task_id: Uuid,
-        _attempt_id: Uuid,
-        _task_revision: i64,
-        _receipt_id: Option<Uuid>,
+        project: &str,
+        task_id: Uuid,
+        attempt_id: Uuid,
+        task_revision: i64,
+        receipt_id: Option<Uuid>,
     ) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::correction_receipt not yet live")
+        let db = lock_db(&self.db);
+        Ok(db
+            .receipts
+            .values()
+            .filter(|row| {
+                row["owner_id"] == "owner"
+                    && row["project_alias"] == project
+                    && uuid_of(row, "task_id") == Some(task_id)
+                    && uuid_of(row, "attempt_id") == Some(attempt_id)
+                    && number(row, "task_revision") == Some(task_revision)
+                    && receipt_id.is_none_or(|id| uuid_of(row, "receipt_id") == Some(id))
+            })
+            .max_by(|left, right| text(left, "created_at").cmp(text(right, "created_at")))
+            .cloned())
     }
-    fn any_live_attempt(&mut self, _workflow_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::any_live_attempt not yet live")
+    fn any_live_attempt(&mut self, workflow_id: Uuid) -> Result<bool, WorkError> {
+        let db = lock_db(&self.db);
+        Ok(db.attempts.values().any(|row| {
+            let task = db.tasks.get(text(row, "task_id"));
+            task.is_some_and(|task| uuid_of(task, "workflow_id") == Some(workflow_id))
+                && (row["reservation_active"] == true || !row["lease_expires_at"].is_null())
+        }))
     }
     fn correction_busy(
         &mut self,
-        _workflow_id: Uuid,
-        _action_id: Option<Uuid>,
+        workflow_id: Uuid,
+        action_id: Option<Uuid>,
     ) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::correction_busy not yet live")
+        let db = lock_db(&self.db);
+        let matching_task = |task: &Value| uuid_of(task, "workflow_id") == Some(workflow_id);
+        let attached = |row: &Value| {
+            db.tasks
+                .get(text(row, "task_id"))
+                .is_some_and(matching_task)
+        };
+        Ok(db.tasks.values().any(|row| {
+            matching_task(row)
+                && matches!(
+                    text(row, "status"),
+                    "queued" | "running" | "cancel_requested"
+                )
+        }) || db.actions.values().any(|row| {
+            uuid_of(row, "workflow_id") == Some(workflow_id)
+                && matches!(text(row, "status"), "pending" | "leased")
+                && !action_id.is_some_and(|id| uuid_of(row, "action_id") == Some(id))
+        }) || db.publications.values().any(|row| {
+            attached(row) && matches!(text(row, "status"), "pending" | "checking" | "publishing")
+        }) || db
+            .reviews
+            .values()
+            .any(|row| attached(row) && matches!(text(row, "status"), "pending" | "checking")))
     }
     fn correction_replay_actions(
         &mut self,
-        _workflow_id: Uuid,
-        _task_id: Uuid,
-        _idempotency_key: &str,
+        workflow_id: Uuid,
+        task_id: Uuid,
+        idempotency_key: &str,
     ) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::correction_replay_actions not yet live")
+        let db = lock_db(&self.db);
+        Ok(db
+            .actions
+            .values()
+            .filter(|row| {
+                uuid_of(row, "workflow_id") == Some(workflow_id)
+                    && text(row, "source_key").starts_with("peer-reviewer-correction:")
+                    && uuid_of(&row["intent"]["request"], "task_id") == Some(task_id)
+                    && row["intent"]["request"]["idempotency_key"] == idempotency_key
+            })
+            .take(2)
+            .cloned()
+            .collect())
     }
     fn superseding_available(&mut self) -> Result<bool, WorkError> {
         Ok(false)
@@ -2308,11 +2602,24 @@ impl WorkflowTx for SagaTx {
     }
     fn feedback_packet(
         &mut self,
-        _feedback_id: Uuid,
-        _project: &str,
-        _task_id: Uuid,
+        feedback_id: Uuid,
+        project: &str,
+        task_id: Uuid,
     ) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::feedback_packet not yet live")
+        let db = lock_db(&self.db);
+        let owner = db
+            .tasks
+            .get(&task_id.to_string())
+            .map(|row| &row["owner_id"]);
+        Ok(db
+            .feedback
+            .get(&feedback_id.to_string())
+            .filter(|row| {
+                uuid_of(row, "task_id") == Some(task_id)
+                    && row["project_alias"] == project
+                    && owner == Some(&row["owner_id"])
+            })
+            .cloned())
     }
     fn feedback_review(
         &mut self,
@@ -2335,30 +2642,70 @@ impl WorkflowTx for SagaTx {
             })
             .cloned())
     }
-    fn recovery_busy(&mut self, _workflow_id: Uuid, _task_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::recovery_busy not yet live")
+    fn recovery_busy(&mut self, workflow_id: Uuid, task_id: Uuid) -> Result<bool, WorkError> {
+        if self.any_live_attempt(workflow_id)? || self.correction_busy(workflow_id, None)? {
+            return Ok(true);
+        }
+        let db = lock_db(&self.db);
+        Ok(db.tasks.values().any(|row| {
+            uuid_of(row, "id") != Some(task_id)
+                && uuid_of(row, "workflow_id") == Some(workflow_id)
+                && matches!(
+                    text(row, "status"),
+                    "failed"
+                        | "needs_reconcile"
+                        | "quota_blocked"
+                        | "blocked_auth"
+                        | "blocked_permission"
+                        | "cancelled"
+                )
+        }))
     }
-    fn recovery_budget(&mut self, _workflow_id: Uuid) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::recovery_budget not yet live")
+    fn recovery_budget(&mut self, workflow_id: Uuid) -> Result<Value, WorkError> {
+        let db = lock_db(&self.db);
+        let actions: Vec<_> = feedback_retry_actions(&db, workflow_id).collect();
+        let ready = actions
+            .iter()
+            .map(|row| text(row, "created_at"))
+            .max()
+            .is_none_or(|last| last <= feedback_backoff_cutoff(&db).as_str());
+        Ok(json!({"used": actions.len(), "ready": ready}))
     }
-    fn recovery_attempt_ready(&mut self, _finished_at: &str) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::recovery_attempt_ready not yet live")
+    fn recovery_attempt_ready(&mut self, finished_at: &str) -> Result<bool, WorkError> {
+        Ok(finished_at <= feedback_backoff_cutoff(&lock_db(&self.db)).as_str())
     }
     fn feedback_resume_used(
         &mut self,
-        _workflow_id: Uuid,
-        _feedback_id: &str,
+        workflow_id: Uuid,
+        feedback_id: &str,
     ) -> Result<i64, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::feedback_resume_used not yet live")
+        let db = lock_db(&self.db);
+        Ok(feedback_retry_actions(&db, workflow_id)
+            .filter(|row| {
+                row["status"] == "completed" && row["intent"]["feedback_id"] == feedback_id
+            })
+            .count() as i64)
     }
     fn needs_reconcile_witness(
         &mut self,
-        _project: &str,
-        _task_id: Uuid,
-        _attempt_id: &str,
-        _finished_at: &str,
+        project: &str,
+        task_id: Uuid,
+        attempt_id: &str,
+        finished_at: &str,
     ) -> Result<Option<Uuid>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::needs_reconcile_witness not yet live")
+        let db = lock_db(&self.db);
+        Ok(db
+            .events
+            .iter()
+            .filter(|row| {
+                row["project_alias"] == project
+                    && uuid_of(row, "task_id") == Some(task_id)
+                    && row["kind"] == "needs_reconcile"
+                    && row["payload"]["attempt_id"] == attempt_id
+                    && text(row, "occurred_at") >= finished_at
+            })
+            .max_by_key(|row| number(row, "sequence"))
+            .and_then(|row| uuid_of(row, "event_id")))
     }
     fn previous_attempt_id(
         &mut self,
@@ -2508,12 +2855,22 @@ impl WorkflowTx for SagaTx {
     }
     fn receipt_review_actions(
         &mut self,
-        _project: &str,
-        _workflow_id: Uuid,
-        _review_id: &str,
-        _policies: &[String],
+        project: &str,
+        workflow_id: Uuid,
+        review_id: &str,
+        policies: &[String],
     ) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::receipt_review_actions not yet live")
+        let db = lock_db(&self.db);
+        Ok(workflow_decide_rows(&db, workflow_id)
+            .filter(|row| {
+                text(row, "project_alias") == project
+                    && text(&row["finish_receipt"]["receipt"], "review_id") == review_id
+                    && policies
+                        .iter()
+                        .any(|policy| text(&row["intent"], "policy") == policy)
+            })
+            .cloned()
+            .collect())
     }
     fn latest_review(&mut self, project: &str, task_id: Uuid) -> Result<Option<Value>, WorkError> {
         let db = lock_db(&self.db);
@@ -2948,7 +3305,7 @@ impl WorkflowTxFactory for SagaTxFactory {
         Ok(out)
     }
     fn peer_verdict_candidates(&self) -> Result<Vec<Value>, WorkError> {
-        Ok(Vec::new())
+        Ok(lock_db(&self.db).peer_verdict_scan.clone())
     }
     fn preparation_candidates(&self) -> Result<Vec<Value>, WorkError> {
         Ok(Vec::new())
@@ -2972,8 +3329,65 @@ impl WorkflowTxFactory for SagaTxFactory {
     fn superseding_candidates(&self) -> Result<Vec<Value>, WorkError> {
         Ok(Vec::new())
     }
-    fn feedback_recovery_candidates(&self, _summaries: &[String]) -> Result<Vec<Value>, WorkError> {
-        Ok(Vec::new())
+    fn feedback_recovery_candidates(&self, summaries: &[String]) -> Result<Vec<Value>, WorkError> {
+        let db = lock_db(&self.db);
+        let mut candidates = Vec::new();
+        for task in db.tasks.values().filter(|row| {
+            row["owner_id"] == "owner"
+                && row["workflow_required"] == true
+                && row["mode"] == "implement"
+                && row["status"] == "needs_reconcile"
+                && !row["feedback_id"].is_null()
+        }) {
+            let Some(workflow) = db.workflows.get(text(task, "workflow_id")) else {
+                continue;
+            };
+            if !matches!(
+                text(workflow, "phase"),
+                "implement" | "repair" | "escalated"
+            ) || workflow["project_alias"] != task["project_alias"]
+                || workflow["owner_id"] != task["owner_id"]
+            {
+                continue;
+            }
+            let Some(attempt) = db.attempts.get(text(task, "latest_attempt_id")) else {
+                continue;
+            };
+            if attempt["task_id"] != task["id"]
+                || attempt["outcome"] != "needs_reconcile"
+                || attempt["phase"] != "stopped"
+                || attempt["reservation_active"] != false
+                || !attempt["lease_expires_at"].is_null()
+                || !attempt["result_sha256"].is_null()
+                || !summaries
+                    .iter()
+                    .any(|summary| attempt["summary"] == *summary)
+            {
+                continue;
+            }
+            for receipt in db.receipts.values().filter(|row| {
+                row["project_alias"] == task["project_alias"]
+                    && row["owner_id"] == task["owner_id"]
+                    && row["task_id"] == task["id"]
+                    && row["task_revision"] == task["revision"]
+                    && row["attempt_id"] == attempt["attempt_id"]
+            }) {
+                candidates.push((
+                    text(receipt, "created_at"),
+                    json!({
+                        "project_alias": task["project_alias"], "id": task["id"],
+                        "revision": task["revision"], "receipt_id": receipt["receipt_id"],
+                        "attempt_id": attempt["attempt_id"],
+                    }),
+                ));
+            }
+        }
+        candidates.sort_by(|left, right| right.0.cmp(left.0));
+        Ok(candidates
+            .into_iter()
+            .take(64)
+            .map(|(_, row)| row)
+            .collect())
     }
 }
 

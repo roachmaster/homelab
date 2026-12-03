@@ -248,3 +248,6 @@ fn native_owner_verification_retry_contract() {
     let report = verify(FEATURE, &steps).unwrap();
     assert_eq!(report.scenarios, 9);
 }
+
+#[path = "reverification.rs"]
+mod reverification;

@@ -1,3 +1,6 @@
+#[path = "native_ci_recovery.rs"]
+mod native_ci_recovery;
+
 use super::*;
 use forge_work::owner_control::{owner_source_key, OwnerControlProvider, OWNER_CODE_FOLLOWUP};
 use forge_work::reviewer_correction::ReviewerCorrectionResume;
@@ -380,3 +383,9 @@ mod verification;
 
 #[path = "followup.rs"]
 mod followup;
+
+#[path = "reviewer_correction.rs"]
+mod reviewer_correction;
+
+#[path = "feedback_recovery.rs"]
+mod feedback_recovery;

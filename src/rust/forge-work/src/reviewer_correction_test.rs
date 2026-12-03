@@ -45,5 +45,7 @@ fn resume_digest_shape() {
         "reconciliation_receipt_id": "22222222-2222-2222-2222-222222222222",
         "note": "note",
     });
-    assert_eq!(digest_from_resume_request(&doc), Some(digest));
+    let current = sha256_canonical(&doc);
+    assert_ne!(digest, current);
+    assert_eq!(digests_from_resume_request(&doc), Some((digest, current)));
 }
