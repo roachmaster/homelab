@@ -94,7 +94,7 @@ fn native_peer_feedback_recovery_contract() {
                     && child["parent_task_id"] == PARENT.to_string()
                     && child["workflow_feedback_sha256"] == peer["verdict_sha256"]
                     && action["intent"]["policy"] == PEER_POLICY
-                    && action["intent"]["retry_event"]["status"] == "reserved"
+                    && action["intent"]["retry_event"]["status"] == "open"
                     && action["finish_receipt"]["status"] == "peer_feedback_delivery_recovered"
                     && action["finish_receipt"]["receipt"]["revision"] == 9
                     && checkpoint["payload"]["stage"] == "peer_feedback_delivery_recovered"

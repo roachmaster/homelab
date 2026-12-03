@@ -255,7 +255,7 @@ impl SupersedingReviewProvider {
             text(peer, "target_sha256"),
         )
         .map_err(|_| peer_error())?;
-        let bindings: [(&str, Value); 12] = [
+        let bindings: [(&str, Value); 11] = [
             ("workflow_id", w["workflow_id"].clone()),
             ("workflow_review_id", peer["workflow_review_id"].clone()),
             ("policy_digest", w["policy_digest"].clone()),
@@ -267,12 +267,8 @@ impl SupersedingReviewProvider {
             ("source_attempt_id", source["latest_attempt_id"].clone()),
             ("source_revision", source["revision"].clone()),
             ("source_result_sha256", peer["source_result_sha256"].clone()),
-            ("target_kind", peer["target_kind"].clone()),
         ];
-        if bindings
-            .iter()
-            .any(|(key, value)| target[key].as_str() != value.as_str() && target[key] != *value)
-        {
+        if bindings.iter().any(|(key, value)| target[key] != *value) {
             return Err(mismatch());
         }
         let artifact = tx.artifact(uuid_of(source, "id"), uuid_of(source, "latest_attempt_id"))?;

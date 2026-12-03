@@ -1,7 +1,13 @@
+#[path = "superseding_review.rs"]
+mod superseding_review;
+
 #[path = "native_ci_recovery.rs"]
 mod native_ci_recovery;
 
 use super::*;
+
+#[path = "policy_incident.rs"]
+mod policy_incident;
 use forge_work::owner_control::{owner_source_key, OwnerControlProvider, OWNER_CODE_FOLLOWUP};
 use forge_work::reviewer_correction::ReviewerCorrectionResume;
 use saga_harness::{lock_db, SagaDb};

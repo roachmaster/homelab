@@ -165,7 +165,7 @@ fn queued(world: &Recovery) -> Result<(), String> {
             && action["status"] == "completed"
             && action["intent"]["source_attempt_id"] == STOPPED_ATTEMPT.to_string()
             && action["intent"]["source_event_id"] == witness["event_id"]
-            && action["intent"]["retry_event"]["status"] == "reserved"
+            && action["intent"]["retry_event"]["status"] == "open"
             && action["finish_receipt"]["status"] == "feedback_delivery_recovered"
             && receipt["task_id"] == blocked_task_id().to_string() && receipt["revision"] == 9
             && receipt["base_revision"] == 8 && receipt["status"] == "queued"

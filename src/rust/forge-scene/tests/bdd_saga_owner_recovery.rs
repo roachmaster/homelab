@@ -267,6 +267,14 @@ impl ExternalGrantProvider for SagaGrants {
 }
 
 fn external_store(db: &SharedDb) -> ExternalWorkflowStore {
+    external_store_with_grants(db, false, None)
+}
+
+fn external_store_with_grants(
+    db: &SharedDb,
+    retry_events: bool,
+    grants: Option<Arc<dyn ExternalGrantProvider>>,
+) -> ExternalWorkflowStore {
     let policy = ExternalWorkflowPolicy::new(
         AUTHOR,
         REVIEWER,
@@ -305,8 +313,8 @@ fn external_store(db: &SharedDb) -> ExternalWorkflowStore {
         Arc::new(ExternalSagaTxFactory { db: db.clone() }),
         profiles,
         "content-v2".to_string(),
-        false,
-        None,
+        retry_events,
+        grants,
         Some(Arc::new(SagaGrants)),
         None,
     )
@@ -801,3 +809,6 @@ fn saga_owner_recovery_feature() {
 
 #[path = "saga_owner_control/cases.rs"]
 mod owner_control_cases;
+
+#[path = "saga_owner_control/external_recovery.rs"]
+mod external_recovery_cases;

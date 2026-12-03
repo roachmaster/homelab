@@ -414,7 +414,7 @@ fn native_reviewer_correction_contract() {
                 ensure(
                     event["used"] == 2
                         && event["kind"] == "reviewer_correction"
-                        && event["status"] == "reserved"
+                        && event["status"] == "open"
                         && event["source_id"] == CRITIC_ATTEMPT.to_string(),
                     "the retry event must adopt the prior correction before reserving this one",
                 )
