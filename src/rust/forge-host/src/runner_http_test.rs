@@ -1,3 +1,5 @@
+//! Tests the runner's authenticated dispatch and listener lifecycle.
+
 use super::*;
 
 fn headers(pairs: &[(&str, &str)]) -> Headers {
@@ -300,6 +302,83 @@ fn failure_envelope(kind: &str, request_id: &str, code: &str) -> Value {
             "code": code,
         },
     })
+}
+
+#[test]
+fn jenkins_and_usage_replies_keep_their_route_specific_envelopes() {
+    let auth = bearer_auth(FAKE_TOKEN);
+    for (destination, kind, valid, failure) in [
+        (
+            "ci.jenkins.events.list",
+            "jenkins_failed",
+            br#"{"project_alias":"homelab"}"#.as_slice(),
+            br#"{"project_alias":1}"#.as_slice(),
+        ),
+        (
+            "ide.usage.overview",
+            "usage_failed",
+            br#"{"kind":"usage_overview","request_id":"req-1","project_alias":"homelab"}"#
+                .as_slice(),
+            br#"{"kind":"usage_overview","request_id":"unbound","project_alias":"homelab"}"#
+                .as_slice(),
+        ),
+    ] {
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("Forge-Envelope-Version", "1"),
+            ("Forge-Contract-Version", "1"),
+            ("Forge-Destination", destination),
+            ("Forge-Request-Id", "req-1"),
+        ];
+        for (body, status, code) in [
+            (valid, 503, "unavailable"),
+            (failure, 400, "invalid_request"),
+            (b"invalid", 400, "invalid_request"),
+        ] {
+            assert_eq!(
+                send_json_request("POST", DISPATCH_PATH, &headers, body, true, None),
+                (status, failure_envelope(kind, "req-1", code))
+            );
+        }
+    }
+}
+
+#[test]
+fn serving_a_health_request_and_stopping_releases_the_loopback_listener() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut client = TcpStream::connect(addr).unwrap();
+    let timeout = Some(Duration::from_secs(2));
+    client.set_read_timeout(timeout).unwrap();
+    client.set_write_timeout(timeout).unwrap();
+    write!(
+        client,
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {FAKE_TOKEN}\r\n\r\n"
+    )
+    .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_in_server = Arc::clone(&stop);
+    let server = std::thread::spawn(move || {
+        serve(
+            listener,
+            Arc::new(fixture_services()),
+            Arc::new(FAKE_TOKEN.into()),
+            Arc::new(AtomicBool::new(true)),
+            stop_in_server,
+        );
+    });
+    let mut response = Vec::new();
+    let read = client.read_to_end(&mut response);
+    stop.store(true, Ordering::SeqCst);
+    server.join().unwrap();
+    read.unwrap();
+    let (status, _) = parse_http_response(&response);
+    assert_eq!(status, 200);
+    assert!(
+        TcpStream::connect(addr).is_err(),
+        "stopped server left a listener"
+    );
 }
 
 #[test]
