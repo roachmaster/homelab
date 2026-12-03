@@ -71,6 +71,10 @@ impl PgStudioStoreClient {
     pub fn store(&self) -> &Store {
         &self.store
     }
+
+    pub fn into_store(self) -> Store {
+        self.store
+    }
 }
 
 impl IoClient for PgStudioStoreClient {
@@ -273,7 +277,7 @@ impl Error for BootError {
 /// Repeatable `Factory` for `PgStudioStoreClient`.
 #[derive(Clone)]
 pub struct StoreFactory {
-    dsn: String,
+    pub(super) dsn: String,
 }
 
 impl Factory<PgStudioStoreClient> for StoreFactory {

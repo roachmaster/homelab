@@ -10,7 +10,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use forge_studio::artifact;
+use forge_studio::boot::assemble_store;
 use forge_studio::service::{parse_strict_json, Catalog, Service};
+#[cfg(test)]
 use forge_studio::store::Store;
 use serde_json::{json, Value};
 
@@ -375,7 +377,8 @@ fn run() -> Result<(), String> {
             let directory = config_path_value(&config, "artifact_directory")?
                 .canonicalize()
                 .map_err(|error| error.to_string())?;
-            worker::run(&Store::new(dsn), &catalog, &directory);
+            let store = assemble_store(dsn).map_err(|error| error.to_string())?;
+            worker::run(&store, &catalog, &directory);
             Ok(())
         }
         "api" => {
@@ -404,7 +407,7 @@ fn run() -> Result<(), String> {
             authorization.extend_from_slice(&token);
             let server = ApiServer {
                 service: Service {
-                    store: Store::new(dsn),
+                    store: assemble_store(dsn).map_err(|error| error.to_string())?,
                     catalog,
                     preview_origin,
                     signing_key: secret(&config_path_value(&config, "preview_key_file")?)?,

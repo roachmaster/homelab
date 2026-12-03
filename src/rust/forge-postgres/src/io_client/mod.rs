@@ -14,6 +14,7 @@ pub use request::CrudParameter;
 pub(crate) use request::CrudParameter;
 pub use request::CrudQuery;
 pub(crate) use request::{CrudClient, CrudConnection};
+pub use strategies::open;
 #[cfg(test)]
 pub(crate) use strategies::ScriptedCrudClient;
-pub(crate) use strategies::{open, NativeAdminClient, NativeCrudClient};
+pub(crate) use strategies::{NativeAdminClient, NativeCrudClient};

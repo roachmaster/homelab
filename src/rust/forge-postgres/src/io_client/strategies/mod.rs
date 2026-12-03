@@ -10,7 +10,7 @@ mod tests;
 mod transaction;
 
 pub(crate) use admin::NativeAdminClient;
-pub(crate) use connection::open;
+pub use connection::open;
 pub(crate) use native::NativeCrudClient;
 #[cfg(test)]
 pub(crate) use scripted::ScriptedCrudClient;

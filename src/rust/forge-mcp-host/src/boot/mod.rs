@@ -11,7 +11,11 @@ mod registration;
 pub use registration::memory;
 
 pub use registration::{
-    assemble, register, register_with, BootError, Config, Factories, GenericFactories,
-    InjectedClientFactory, LiveClientFactory, LiveIoClient, ServerFactory, ServerRecipe, GROUP_ID,
-    LIVE_CLIENT_BINDING, SERVER_BINDING,
+    assemble, assemble_with_reads, register, register_with, BootError, Config, Factories,
+    GenericFactories, InjectedClientFactory, LiveClientFactory, LiveIoClient, ServerFactory,
+    ServerRecipe, GROUP_ID, LIVE_CLIENT_BINDING, SERVER_BINDING,
 };
+
+#[cfg(test)]
+#[path = "tests/live_reads.rs"]
+mod live_read_tests;

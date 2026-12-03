@@ -932,6 +932,7 @@ dependencies = [
  "axum",
  "forge-core",
  "forge-mcp",
+ "forge-postgres",
  "reqwest",
  "rmcp",
  "serde",
@@ -1067,6 +1068,7 @@ version = "0.1.0"
 dependencies = [
  "forge-clients",
  "forge-core",
+ "forge-postgres",
  "forge-scene",
  "serde",
  "serde_json",

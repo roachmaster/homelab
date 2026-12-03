@@ -5,11 +5,16 @@
 //! text is constructed around the client's statement.
 
 use std::fmt;
-use std::str::FromStr;
+use std::sync::Arc;
+
+use forge_core::io_client::IoClient;
 
 use serde_json::Value;
 use tokio_postgres::types::{FromSql, Kind, Type};
-use tokio_postgres::{Config as PgConfig, NoTls, Row};
+use tokio_postgres::Row;
+
+mod strategies;
+pub(crate) use strategies::NativeQueryClient;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -40,10 +45,9 @@ pub struct QueryOutcome {
     pub has_more: bool,
 }
 
+#[derive(Clone)]
 pub struct Backend {
-    dsn: String,
-    timeout_ms: i64,
-    password_file: Option<std::path::PathBuf>,
+    client: Arc<QueryClient>,
 }
 
 /// A bound parameter for the internal statements (the client's
@@ -54,30 +58,34 @@ pub enum Param {
     Int(i64),
 }
 
-fn db_error_text(error: &tokio_postgres::Error) -> String {
-    if let Some(db) = error.as_db_error() {
-        format!("{}: ERROR:  {}", db.code().code(), db.message())
-    } else {
-        "database is unavailable".to_string()
-    }
+/// Prepared read-only SQL query at the backend I/O boundary.
+#[derive(Clone, Debug)]
+pub struct SqlQueryRequest {
+    pub sql: String,
+    pub params: Vec<Param>,
+    pub limit: i64,
+    pub offset: i64,
+    pub server_side: bool,
 }
+
+pub type QueryClient = dyn IoClient<Request = SqlQueryRequest, Response = QueryOutcome, Error = ToolError>
+    + Send
+    + Sync;
 
 impl Backend {
     pub fn new(dsn: String, statement_timeout_ms: i64) -> Self {
-        Backend {
+        Self::with_client(Arc::new(NativeQueryClient::new(
             dsn,
-            timeout_ms: statement_timeout_ms,
-            password_file: None,
-        }
+            statement_timeout_ms,
+            None,
+        )))
     }
 
-    pub fn with_password_file(mut self, path: Option<std::path::PathBuf>) -> Self {
-        self.password_file = path;
-        self
+    pub fn with_client(client: Arc<QueryClient>) -> Self {
+        Self { client }
     }
 
-    /// Return (columns, rows, has_more) for up to `limit` rows
-    /// starting at `offset`.
+    /// Return columns, rows, and whether there are more rows beyond this page.
     pub fn run(
         &self,
         sql: &str,
@@ -86,162 +94,13 @@ impl Backend {
         offset: i64,
         server_side: bool,
     ) -> Result<QueryOutcome, ToolError> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| ToolError("database is unavailable".to_string()))?;
-        runtime.block_on(self.run_async(sql, params, limit, offset, server_side))
-    }
-
-    async fn run_async(
-        &self,
-        sql: &str,
-        params: &[Param],
-        limit: i64,
-        offset: i64,
-        server_side: bool,
-    ) -> Result<QueryOutcome, ToolError> {
-        let mut config = PgConfig::from_str(&self.dsn)
-            .map_err(|_| ToolError("database is unavailable".to_string()))?;
-        if let Some(path) = &self.password_file {
-            let password = crate::credential_file::read(path)
-                .map_err(|_| ToolError("database credentials are unavailable".into()))?;
-            config.password(password);
-        }
-        config.connect_timeout(std::time::Duration::from_secs(5));
-        config.application_name("homelab-mcp-postgres");
-        config.options(format!(
-            "-c statement_timeout={} -c lock_timeout={} \
-             -c idle_in_transaction_session_timeout={} \
-             -c default_transaction_read_only=on",
-            self.timeout_ms,
-            self.timeout_ms.min(2000),
-            self.timeout_ms + 5000
-        ));
-        let (mut client, connection) = config
-            .connect(NoTls)
-            .await
-            .map_err(|_| ToolError("database is unavailable".to_string()))?;
-        let driver = tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        let outcome = self
-            .run_in_transaction(&mut client, sql, params, limit, offset, server_side)
-            .await;
-        drop(client);
-        driver.abort();
-        outcome
-    }
-
-    async fn run_in_transaction(
-        &self,
-        client: &mut tokio_postgres::Client,
-        sql: &str,
-        params: &[Param],
-        limit: i64,
-        offset: i64,
-        server_side: bool,
-    ) -> Result<QueryOutcome, ToolError> {
-        let tx = client
-            .transaction()
-            .await
-            .map_err(|error| ToolError(db_error_text(&error)))?;
-        let result = async {
-            let statement = tx
-                .prepare(sql)
-                .await
-                .map_err(|error| ToolError(db_error_text(&error)))?;
-            let columns: Vec<String> = statement
-                .columns()
-                .iter()
-                .map(|column| column.name().to_string())
-                .collect();
-            if columns.is_empty() {
-                return Ok(QueryOutcome {
-                    columns,
-                    rows: Vec::new(),
-                    has_more: false,
-                });
-            }
-            if server_side {
-                let portal = tx
-                    .bind(&statement, &[])
-                    .await
-                    .map_err(|error| ToolError(db_error_text(&error)))?;
-                let mut skipped = 0i64;
-                while skipped < offset {
-                    let chunk = ((offset - skipped).min(50_000)) as i32;
-                    let batch = tx
-                        .query_portal(&portal, chunk)
-                        .await
-                        .map_err(|error| ToolError(db_error_text(&error)))?;
-                    if batch.is_empty() {
-                        break;
-                    }
-                    skipped += batch.len() as i64;
-                }
-                let fetched = tx
-                    .query_portal(&portal, (limit + 1) as i32)
-                    .await
-                    .map_err(|error| ToolError(db_error_text(&error)))?;
-                let has_more = fetched.len() as i64 > limit;
-                let rows = fetched
-                    .iter()
-                    .take(limit as usize)
-                    .map(row_to_cells)
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(QueryOutcome {
-                    columns,
-                    rows,
-                    has_more,
-                })
-            } else {
-                if offset != 0 {
-                    return Err(ToolError(
-                        "this statement does not support pagination".to_string(),
-                    ));
-                }
-                // The two internal statements take parameters;
-                // the client's own statements take none.
-                let text_params: Vec<Option<String>> = params
-                    .iter()
-                    .map(|param| match param {
-                        Param::Text(value) => value.clone(),
-                        Param::Int(_) => None,
-                    })
-                    .collect();
-                let refs: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = params
-                    .iter()
-                    .enumerate()
-                    .map(
-                        |(index, param)| -> &(dyn tokio_postgres::types::ToSql + Sync) {
-                            match param {
-                                Param::Text(_) => &text_params[index],
-                                Param::Int(value) => value,
-                            }
-                        },
-                    )
-                    .collect();
-                let fetched = tx
-                    .query(&statement, refs.as_slice())
-                    .await
-                    .map_err(|error| ToolError(db_error_text(&error)))?;
-                let has_more = fetched.len() as i64 > limit;
-                let rows = fetched
-                    .iter()
-                    .take(limit as usize)
-                    .map(row_to_cells)
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(QueryOutcome {
-                    columns,
-                    rows,
-                    has_more,
-                })
-            }
-        }
-        .await;
-        let _ = tx.rollback().await;
-        result
+        self.client.execute(SqlQueryRequest {
+            sql: sql.to_owned(),
+            params: params.to_vec(),
+            limit,
+            offset,
+            server_side,
+        })
     }
 }
 

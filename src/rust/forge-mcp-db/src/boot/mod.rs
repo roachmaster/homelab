@@ -4,7 +4,10 @@
 //! (`SqlQueryRequest`), `auth` (`TokenStoreRequest`), and `oauth`
 //! (`OAuthStoreRequest`), keeping the HTTP listener in the thin binary.
 
+mod query_backend;
 mod registration;
+
+pub use query_backend::{assemble_backend, assemble_backend_with};
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub use registration::memory;

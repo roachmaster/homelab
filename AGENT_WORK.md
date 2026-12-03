@@ -18,6 +18,13 @@ dedicated role before deployment. Its real SQL test is part of the main
 PG16 fixture suite. The PostgreSQL boot and CRUD scenarios run from
 `forge-scene` in both backend gate scopes.
 
+The MCP database gateway, live MCP host, and Studio API and worker
+construct their database clients through their boot registries. The MCP
+gateway injects prepared SQL queries, the host injects typed async reads,
+and Studio injects its existing store client. These native strategies share
+the driver dial in `forge-postgres`; each retains its own role and session
+settings. `forge-repo audit-postgres-connections src/rust` locates the dial.
+
 ## December 3 coverage assignments
 
 Use the common Codex source in each agent's assigned PVC checkout.

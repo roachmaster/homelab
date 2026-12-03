@@ -6,6 +6,9 @@
 //! and `register_with`, and provides in-memory doubles under `boot::memory`.
 
 mod registration;
+mod store;
+
+pub use store::assemble_store;
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub use registration::memory;

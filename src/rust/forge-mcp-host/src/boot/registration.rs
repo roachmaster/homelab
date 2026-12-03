@@ -1,6 +1,6 @@
 //! MCP host client and server registration.
 
-use crate::{Backend, FakePort, LivePort, McpServer};
+use crate::{Backend, FakePort, LivePort, McpServer, ReadClient};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, Singleton};
@@ -28,7 +28,7 @@ impl LiveIoClient {
     }
 
     pub fn into_backend(self) -> Backend {
-        Backend::Live(LivePort::new(None, String::new(), None))
+        Backend::Live(Arc::unwrap_or_clone(self.port))
     }
 }
 
@@ -126,6 +126,7 @@ impl Error for BootError {
 /// Repeatable `Factory` for `LiveIoClient`.
 #[derive(Clone)]
 pub struct LiveClientFactory {
+    reads: Option<Arc<dyn ReadClient>>,
     pg_dsn: Option<String>,
     dispatch_url: String,
     token: Option<String>,
@@ -135,16 +136,22 @@ impl Factory<LiveIoClient> for LiveClientFactory {
     type Error = BootError;
 
     fn create(&self) -> Result<LiveIoClient, Self::Error> {
-        if self.pg_dsn.is_none() && self.token.is_none() {
+        if self.reads.is_none() && self.pg_dsn.is_none() && self.token.is_none() {
             return Err(BootError::Construction(
                 "live MCP client requires pg_dsn or dispatch token".into(),
             ));
         }
-        Ok(LiveIoClient::new(LivePort::new(
-            self.pg_dsn.clone(),
-            self.dispatch_url.clone(),
-            self.token.clone(),
-        )))
+        let port = match &self.reads {
+            Some(reads) => {
+                LivePort::with_reads(reads.clone(), self.dispatch_url.clone(), self.token.clone())
+            }
+            None => LivePort::new(
+                self.pg_dsn.clone(),
+                self.dispatch_url.clone(),
+                self.token.clone(),
+            ),
+        };
+        Ok(LiveIoClient::new(port))
     }
 }
 
@@ -205,6 +212,13 @@ pub struct GenericFactories<C> {
 
 /// Effect-free production registrar for `forge-mcp-host`.
 pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
+    register_live(config, None)
+}
+
+fn register_live(
+    config: Config,
+    reads: Option<Arc<dyn ReadClient>>,
+) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
     let requires: &[&str] = if config.require_mission_control {
         &[MISSION_CONTROL_BINDING]
@@ -217,6 +231,7 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
         requires,
         Factories {
             live_client: LiveClientFactory {
+                reads,
                 pg_dsn: config.pg_dsn,
                 dispatch_url: config.dispatch_url,
                 token: config.token,
@@ -253,22 +268,30 @@ where
 
 /// Assemble a host-scoped `Singleton<McpServer>` through `Registry::new()...freeze()?`.
 pub fn assemble(config: Config) -> Result<Singleton<McpServer>, BootError> {
-    let pg_dsn = config.pg_dsn.clone();
-    let dispatch_url = config.dispatch_url.clone();
-    let token = config.token.clone();
-    let mut standalone = config;
-    standalone.require_mission_control = false;
+    assemble_live(config, None)
+}
+
+/// Assembles the live server with a host-supplied read client.
+pub fn assemble_with_reads(
+    config: Config,
+    reads: Arc<dyn ReadClient>,
+) -> Result<Singleton<McpServer>, BootError> {
+    assemble_live(config, Some(reads))
+}
+
+fn assemble_live(
+    mut config: Config,
+    reads: Option<Arc<dyn ReadClient>>,
+) -> Result<Singleton<McpServer>, BootError> {
+    config.require_mission_control = false;
     let frozen = Registry::new()
-        .register(register(standalone)?)
+        .register(register_live(config, reads)?)
         .map_err(|rejected| BootError::Registration(rejected.reason().clone()))?
         .freeze()
         .map_err(|rejected| BootError::Construction(rejected.reason().to_string()))?;
     let ((), factories) = frozen.into_factories();
-    let _client = factories.live_client.create()?;
-    let server = factories
-        .server
-        .bind(Backend::Live(LivePort::new(pg_dsn, dispatch_url, token)))
-        .create()?;
+    let backend = factories.live_client.create()?.into_backend();
+    let server = factories.server.bind(backend).create()?;
     Ok(Singleton::new(server))
 }
 

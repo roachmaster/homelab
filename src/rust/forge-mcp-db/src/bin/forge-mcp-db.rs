@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use forge_mcp_db::app::{Authenticator, McpApp};
 use forge_mcp_db::auth::{BearerTokenAuth, FailureLimiter};
-use forge_mcp_db::backend::Backend;
+use forge_mcp_db::boot::assemble_backend;
 use forge_mcp_db::config::load_config;
 use forge_mcp_db::oauth::{DualAuth, OAuthServer};
 use forge_mcp_db::presence::create_provider;
@@ -111,8 +111,15 @@ fn main() {
         rate.lockout_seconds,
         rate.global_failures_per_minute,
     ));
-    let backend = Backend::new(config.dsn.clone(), config.statement_timeout_ms)
-        .with_password_file(config.dsn_password_file.clone());
+    let backend = assemble_backend(
+        config.dsn.clone(),
+        config.statement_timeout_ms,
+        config.dsn_password_file.clone(),
+    )
+    .unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
     let mut app = McpApp::new(config.clone(), auth, backend, limiter);
     app.presence = presence;
     app.oauth = oauth;

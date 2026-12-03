@@ -5,7 +5,7 @@
 pub mod memory;
 
 use crate::auth::{read_store, Principal, TokenFileError};
-use crate::backend::{Backend, Param, QueryOutcome, ToolError};
+use crate::backend::{Backend, QueryOutcome, ToolError};
 use crate::task_read::{TaskReadClient, TaskReader, TaskReaderFactory};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
@@ -25,15 +25,7 @@ pub const OAUTH_BINDING: &str = "forge.mcp_db.oauth";
 /// Optional external PostgreSQL session binding when composed inside a larger host.
 pub const PG_SESSION_BINDING: &str = "forge.postgres.reconciler_session";
 
-/// Prepared read-only SQL query request for `Backend`.
-#[derive(Clone, Debug)]
-pub struct SqlQueryRequest {
-    pub sql: String,
-    pub params: Vec<Param>,
-    pub limit: i64,
-    pub offset: i64,
-    pub server_side: bool,
-}
+pub use crate::backend::SqlQueryRequest;
 
 /// Read-only SQL query `IoClient` adapter wrapping `Arc<Backend>` (kept distinct
 /// from `Backend`'s `IoClient<Request = TaskRead>` impl in `task_read.rs`).
@@ -261,23 +253,7 @@ impl Error for BootError {
     }
 }
 
-/// Repeatable `Factory` for the PostgreSQL `Backend`.
-#[derive(Clone, Debug)]
-pub struct BackendFactory {
-    dsn: String,
-    statement_timeout_ms: i64,
-}
-
-impl Factory<Arc<Backend>> for BackendFactory {
-    type Error = BootError;
-
-    fn create(&self) -> Result<Arc<Backend>, Self::Error> {
-        Ok(Arc::new(Backend::new(
-            self.dsn.clone(),
-            self.statement_timeout_ms,
-        )))
-    }
-}
+pub use super::query_backend::BackendFactory;
 
 /// 2-stage recipe for `TaskReader`; binds any `Arc<TaskReadClient>` after freeze.
 #[derive(Clone, Copy, Debug, Default)]
@@ -409,10 +385,7 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
         ],
         requires,
         Factories {
-            backend: BackendFactory {
-                dsn: config.dsn,
-                statement_timeout_ms: config.statement_timeout_ms,
-            },
+            backend: BackendFactory::native(config.dsn, config.statement_timeout_ms, None),
             task_read: TaskReadRecipe,
             auth: AuthFactory {
                 token_file: config.token_file,

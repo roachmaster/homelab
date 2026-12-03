@@ -30,6 +30,7 @@ allowed_edges:
   - { source: forge-services, target: forge-clients, kind: dev }
   - { source: forge-services, target: forge-scene, kind: dev }
   - { source: forge-studio, target: forge-core, kind: normal }
+  - { source: forge-studio, target: forge-postgres, kind: normal }
   - { source: forge-studio, target: forge-clients, kind: normal }
   - { source: forge-studio, target: forge-clients, kind: dev }
   - { source: forge-studio, target: forge-scene, kind: dev }
@@ -103,6 +104,7 @@ allowed_edges:
   - { source: forge-terminal, target: forge-jobs, kind: normal }
   - { source: forge-mcp, target: forge-core, kind: normal }
   - { source: forge-mcp-host, target: forge-core, kind: normal }
+  - { source: forge-mcp-host, target: forge-postgres, kind: normal }
   - { source: forge-mcp-host, target: forge-mcp, kind: normal }
   - { source: forge-postgres, target: forge-core, kind: normal }
   - { source: forge-postgres, target: forge-macros, kind: normal }
