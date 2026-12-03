@@ -5,6 +5,7 @@
 //! synchronous `Task` units with `DescribeCommand` metadata, effect-free
 //! `PreparedGroup` bootstrap registration, and header-routed `Bridge` admission.
 
+pub mod agent_smoke;
 pub mod assembly;
 pub mod bridge;
 pub mod config;

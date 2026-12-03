@@ -365,6 +365,15 @@ values file under `environments/mission-control`. Use `forge-k8s
 workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
 `cli-version` to see the smoke evidence.
 
+`forge-k8s agent-smoke-check <grok|agy>` runs the CLI version and help
+commands in the live container and reports the current branch, clean
+worktree status and Codex ancestry. An optional `agentProxy.codex` block
+selects a local Codex commit to fetch from the node's Git object store.
+`mode: merge` checks the assigned branch, tracked worktree and index and
+previews the merge before updating the PVC checkout. `mode: fetch`
+stages the source ref for reconciliation while preserving the assigned
+branch tip. Both modes operate offline and keep publication separate.
+
 ### Portal role
 
 The `forge-portal.yaml` declaration pins the binary and matching ABI asset

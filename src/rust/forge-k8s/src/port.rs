@@ -152,6 +152,10 @@ pub enum K3sRequest {
         release: String,
         container: String,
     },
+    AgentSmokeExec {
+        agent: crate::agent_smoke::Agent,
+        probe: crate::agent_smoke::Probe,
+    },
     PostgresSchema {
         database: String,
         pod: String,

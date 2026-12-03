@@ -230,6 +230,23 @@ pub fn build_k3s_process_request(
                 None,
             ))
         }
+        K3sRequest::AgentSmokeExec { agent, probe } => {
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend([
+                "exec".into(),
+                format!("deployment/forge-{}-proxy-smoke", agent.name()),
+                "--namespace".into(),
+                crate::agent_smoke::NAMESPACE.into(),
+                "--container".into(),
+                "smoke".into(),
+                "--".into(),
+                "/usr/bin/timeout".into(),
+                "--kill-after=2s".into(),
+                "20s".into(),
+            ]);
+            argv.extend(probe.argv(*agent));
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
         K3sRequest::WorkloadLogs {
             namespace,
             release,

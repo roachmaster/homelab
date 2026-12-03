@@ -263,6 +263,16 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: NO_ARGS,
     },
     CommandDescriptor {
+        name: "k3s.agent_smoke_check",
+        help: "Run fixed CLI and Git probes inside the selected agent smoke pod.",
+        arguments: &[ArgumentDescriptor {
+            name: "agent",
+            help: "Agent smoke workspace identity (grok or agy).",
+            data_type: DataType::Text,
+            presence: Presence::Required,
+        }],
+    },
+    CommandDescriptor {
         name: "k3s.namespaces",
         help: "Create or update baseline cluster namespaces cleanly over kubectl.",
         arguments: NAMESPACES_ARGS,

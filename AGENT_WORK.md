@@ -430,3 +430,19 @@ have a deny-all NetworkPolicy. Startup uses the local checkout's fetched
 origin refs. Provider authentication and task processing remain future
 integration checks. Evidence is under
 `/mnt/data/homelab-build/forge-agent-proxy-smoke.zn3EWUT7`.
+
+## Agent pod CLI checks and Codex sync (December 3)
+
+`forge-k8s agent-smoke-check` runs fixed CLI and Git probes in the two
+smoke pods. The Antigravity checkout fast-forwarded from `768ffc18` to
+the local Codex snapshot `1003352c`. The Grok merge preview found 27
+conflicting files, including four modify/delete conflicts. Its PVC fetched
+the same Codex ref for reconciliation while retaining `feature/grok` at
+`86ecb03a`. GitHub branch publication remains separate.
+
+Both live containers passed CLI version and help and reported clean
+worktrees. Antigravity required a 512 MiB exec container limit. The
+replacement pod passed the same checks with the integrated source.
+
+Evidence and the full conflict list are under
+`/mnt/data/homelab-build/forge-agent-pod-check.V3rBUL0k`.

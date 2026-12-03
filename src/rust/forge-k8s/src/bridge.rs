@@ -1,6 +1,6 @@
 //! Header-routed `Bridge`, typed `Payload`, and namespace/mutation `AdmissionPolicy`.
 
-use crate::base_image;
+use crate::{agent_smoke, base_image};
 use crate::config::K8sConfig;
 use crate::error::K8sError;
 use crate::helm::parse::HelmReleaseStatus;
@@ -76,6 +76,7 @@ pub const ROUTE_BASE_IMAGE_PLAN: &str = "k3s.base_image_plan";
 pub const ROUTE_BASE_IMAGE_BUILD: &str = "k3s.base_image_build";
 pub const ROUTE_BASE_IMAGE_IMPORT: &str = "k3s.base_image_import";
 pub const ROUTE_WORKLOAD_LOGS: &str = "k3s.workload_logs";
+pub const ROUTE_AGENT_SMOKE_CHECK: &str = "k3s.agent_smoke_check";
 pub const ROUTE_LOAD_BALANCER_PLAN: &str = "k3s.load_balancer_plan";
 pub const ROUTE_TUNNEL_PLAN: &str = "cloudflare.tunnel_origin_plan";
 pub const ROUTE_TUNNEL_APPLY: &str = "cloudflare.tunnel_origin_apply";
@@ -105,6 +106,7 @@ pub enum K8sKind {
     BaseImageBuild,
     BaseImageImport,
     WorkloadLogs,
+    AgentSmokeCheck,
     LoadBalancerPlan,
     TunnelPlan,
     TunnelApply,
@@ -155,6 +157,7 @@ pub enum K8sPayload {
         release: String,
         container: String,
     },
+    AgentSmokeCheck(agent_smoke::Agent),
     LoadBalancerPlan(load_balancer::PlanInput),
     TunnelPlan(TunnelInput),
     TunnelApply(TunnelInput),
@@ -198,6 +201,7 @@ impl Payload for K8sPayload {
             Self::BaseImageBuild(_) => K8sKind::BaseImageBuild,
             Self::BaseImageImport(_) => K8sKind::BaseImageImport,
             Self::WorkloadLogs { .. } => K8sKind::WorkloadLogs,
+            Self::AgentSmokeCheck(_) => K8sKind::AgentSmokeCheck,
             Self::LoadBalancerPlan(_) => K8sKind::LoadBalancerPlan,
             Self::TunnelPlan(_) => K8sKind::TunnelPlan,
             Self::TunnelApply(_) => K8sKind::TunnelApply,
@@ -242,6 +246,7 @@ pub enum K8sResponse {
     BaseImage(base_image::Report),
     BaseImageImported,
     WorkloadLogs(String),
+    AgentSmokeCheck(agent_smoke::Report),
     LoadBalancerPlan(load_balancer::Report),
     Tunnel(TunnelReport),
     Postgres(PostgresReport),
@@ -493,6 +498,17 @@ where
                 &path,
             )?;
             Ok(K8sResponse::JetStreamConfigured(report))
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_AGENT_SMOKE_CHECK, CONTRACT_VERSION)?,
+        K8sKind::AgentSmokeCheck,
+        |payload, ctx| {
+            let K8sPayload::AgentSmokeCheck(agent) = payload else {
+                unreachable!()
+            };
+            check_allowed_namespace(&ctx.state.config.k3s.allowed_namespaces, agent_smoke::NAMESPACE)?;
+            agent_smoke::check(&ctx.state.k3s, agent).map(K8sResponse::AgentSmokeCheck)
         },
     )?;
     builder.register(

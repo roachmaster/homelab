@@ -50,6 +50,11 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             return Err(AdmissionDenied);
         }
         let dest = header.route().destination();
+        if dest == super::ROUTE_AGENT_SMOKE_CHECK
+            && caller.target_namespace.as_deref() != Some(crate::agent_smoke::NAMESPACE)
+        {
+            return Err(AdmissionDenied);
+        }
         if dest == super::ROUTE_JETSTREAM_CONFIGURE {
             return if caller.allow_mutation
                 && caller.target_namespace.as_deref() == Some(crate::jetstream::NAMESPACE)

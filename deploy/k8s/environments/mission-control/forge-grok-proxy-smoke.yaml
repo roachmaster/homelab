@@ -7,3 +7,6 @@ agentProxy:
   workspaceSize: 5Gi
   cliSource: /home/lrocha/.local/bin/grok-bin-1.0.92
   cliSha256: add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
+  codex:
+    mode: fetch
+    commit: "1003352c41f381d6376107afd4e28f95f27adeeb"

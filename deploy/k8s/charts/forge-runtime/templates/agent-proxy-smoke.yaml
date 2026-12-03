@@ -18,6 +18,13 @@
 {{- $repo := "/workspace/homelab" -}}
 {{- $branch := printf "feature/%s" $agent -}}
 {{- $trackingRef := printf "refs/remotes/origin/%s" $branch -}}
+{{- $codex := default dict $smoke.codex -}}
+{{- $codexRef := "refs/remotes/codex/feature/codex" -}}
+{{- if $codex -}}
+{{- if or (not (has $codex.mode (list "fetch" "merge"))) (not (regexMatch "^[0-9a-f]{40}$" (default "" $codex.commit))) -}}
+{{- fail "Codex synchronization requires a mode and an exact source commit" -}}
+{{- end -}}
+{{- end -}}
 {{- $cli := printf "/workspace/bin/%s" $agent -}}
 {{- $cliPattern := ternary "^/home/lrocha/[.]local/bin/grok-bin-[0-9]+[.][0-9]+[.][0-9]+$" "^/home/lrocha/[.]local/bin/agy$" (eq $agent "grok") -}}
 {{- if not (regexMatch $cliPattern (default "" $smoke.cliSource)) -}}
@@ -33,11 +40,26 @@
     (dict "name" "fetch-branch" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $trackingRef $trackingRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
     (dict "name" "checkout-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "merge" "--ff-only" "--no-stat" $trackingRef))
     (dict "name" "track-branch" "command" (list "/usr/bin/git" "-C" $repo "branch" (printf "--set-upstream-to=origin/%s" $branch) $branch))
+    (dict "name" "select-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "switch" "--no-guess" $branch))
+-}}
+{{- if $codex -}}
+{{- $init = append $init (dict "name" "fetch-codex" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $codex.commit $codexRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true)) -}}
+{{- if eq $codex.mode "merge" -}}
+{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
+{{- $init = concat $init (list
+    (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
+    (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
+    (dict "name" "preview-codex-merge" "command" (concat $git (list "merge-tree" "--write-tree" "HEAD" $codexRef)))
+    (dict "name" "merge-codex" "command" (concat $git (list "-c" (printf "user.name=Forge %s smoke workspace" $agent) "-c" (printf "user.email=%s-smoke@localhost" $agent) "merge" "--no-edit" "--no-gpg-sign" $codexRef)))
+) -}}
+{{- end -}}
+{{- end -}}
+{{- $init = concat $init (list
     (dict "name" "checkout-proof" "command" (list "/usr/bin/git" "-C" $repo "log" "-1" "--format=Homelab checkout: %H %D"))
     (dict "name" "volume-proof" "command" (list "/usr/bin/stat" "-c" "PVC checkout: device=%d inode=%i" $repo))
     (dict "name" "install-cli" "command" (list "/usr/bin/install" "-C" "-m" "0700" "-T" "/seed/cli" $cli) "mount" (dict "name" "cli-source" "mountPath" "/seed/cli" "readOnly" true))
     (dict "name" "verify-cli" "command" (list "/usr/bin/sha256sum" "--check" "--strict" "/seed/checksums/cli.sha256") "mount" (dict "name" "checksums" "mountPath" "/seed/checksums" "readOnly" true))
--}}
+) -}}
 {{- range $index, $relative := $credentialPaths -}}
 {{- $name := printf "credential-%d" $index -}}
 {{- $destination := printf "%s/%s" $home $relative -}}
@@ -139,7 +161,9 @@ spec:
           securityContext: {{ $restricted | toJson }}
           resources:
             requests: {cpu: 5m, memory: 8Mi}
-            limits: {cpu: 100m, memory: 32Mi}
+            limits:
+              cpu: {{ ternary "500m" "100m" (eq $agent "agy") | quote }}
+              memory: {{ ternary "512Mi" "32Mi" (eq $agent "agy") | quote }}
           volumeMounts:
             - {name: workspace, mountPath: /workspace, readOnly: true}
       volumes:
