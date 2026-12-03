@@ -9,4 +9,4 @@ agentProxy:
   cliSha256: f3f384bd2c15a74a036ebc3b0a2f48695cc6e56523ba0f9524fb6e4c4adb3baa
   codex:
     mode: merge
-    commit: "1003352c41f381d6376107afd4e28f95f27adeeb"
+    commit: "0ea416eaec5975e012d798aa047d352c02a28e2a"

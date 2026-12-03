@@ -21,8 +21,11 @@
 {{- $codex := default dict $smoke.codex -}}
 {{- $codexRef := "refs/remotes/codex/feature/codex" -}}
 {{- if $codex -}}
-{{- if or (not (has $codex.mode (list "fetch" "merge"))) (not (regexMatch "^[0-9a-f]{40}$" (default "" $codex.commit))) -}}
+{{- if or (not (has $codex.mode (list "fetch" "merge" "source-tree"))) (not (regexMatch "^[0-9a-f]{40}$" (default "" $codex.commit))) -}}
 {{- fail "Codex synchronization requires a mode and an exact source commit" -}}
+{{- end -}}
+{{- if and (eq $codex.mode "source-tree") (not (regexMatch "^[0-9a-f]{40}$" (default "" $codex.reconciliationCommit))) -}}
+{{- fail "source-tree synchronization requires an exact reconciliation commit" -}}
 {{- end -}}
 {{- end -}}
 {{- $cli := printf "/workspace/bin/%s" $agent -}}
@@ -43,9 +46,9 @@
     (dict "name" "select-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "switch" "--no-guess" $branch))
 -}}
 {{- if $codex -}}
+{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
 {{- $init = append $init (dict "name" "fetch-codex" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $codex.commit $codexRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true)) -}}
 {{- if eq $codex.mode "merge" -}}
-{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
 {{- $init = concat $init (list
     (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
     (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
@@ -53,9 +56,22 @@
     (dict "name" "merge-codex" "command" (concat $git (list "-c" (printf "user.name=Forge %s smoke workspace" $agent) "-c" (printf "user.email=%s-smoke@localhost" $agent) "merge" "--no-edit" "--no-gpg-sign" $codexRef)))
 ) -}}
 {{- end -}}
+{{- if eq $codex.mode "source-tree" -}}
+{{- $reconciled := "refs/remotes/codex/reconciled" -}}
+{{- $init = concat $init (list
+    (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
+    (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
+    (dict "name" "fetch-reconciled" "command" (concat $git (list "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $codex.reconciliationCommit $reconciled))) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
+    (dict "name" "verify-agent-ancestry" "command" (concat $git (list "merge-base" "--is-ancestor" $trackingRef $reconciled)))
+    (dict "name" "verify-codex-ancestry" "command" (concat $git (list "merge-base" "--is-ancestor" $codexRef $reconciled)))
+    (dict "name" "verify-codex-tree" "command" (concat $git (list "diff-tree" "--quiet" "--ignore-submodules=none" $codexRef $reconciled)))
+    (dict "name" "adopt-codex-tree" "command" (concat $git (list "merge" "--ff-only" "--no-stat" $reconciled)))
+) -}}
+{{- end -}}
 {{- end -}}
 {{- $init = concat $init (list
     (dict "name" "checkout-proof" "command" (list "/usr/bin/git" "-C" $repo "log" "-1" "--format=Homelab checkout: %H %D"))
+    (dict "name" "tree-proof" "command" (list "/usr/bin/git" "-C" $repo "rev-parse" "HEAD^{tree}"))
     (dict "name" "volume-proof" "command" (list "/usr/bin/stat" "-c" "PVC checkout: device=%d inode=%i" $repo))
     (dict "name" "install-cli" "command" (list "/usr/bin/install" "-C" "-m" "0700" "-T" "/seed/cli" $cli) "mount" (dict "name" "cli-source" "mountPath" "/seed/cli" "readOnly" true))
     (dict "name" "verify-cli" "command" (list "/usr/bin/sha256sum" "--check" "--strict" "/seed/checksums/cli.sha256") "mount" (dict "name" "checksums" "mountPath" "/seed/checksums" "readOnly" true))

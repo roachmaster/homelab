@@ -321,6 +321,26 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
         assert!(policy["ingress"].as_sequence().unwrap().is_empty());
         assert!(policy["egress"].as_sequence().unwrap().is_empty());
 
+        if agent == "grok" {
+            let init = pod["initContainers"].as_sequence().unwrap();
+            let stage = |name: &str| init.iter().position(|item| item["name"] == name).unwrap();
+            let adopt = stage("adopt-codex-tree");
+            for check in [
+                "clean-worktree",
+                "clean-index",
+                "verify-agent-ancestry",
+                "verify-codex-ancestry",
+                "verify-codex-tree",
+            ] {
+                assert!(
+                    stage(check) < adopt,
+                    "{check} must precede the fast-forward"
+                );
+            }
+            let command = init[adopt]["command"].as_sequence().unwrap();
+            assert!(command.iter().any(|arg| arg == "--ff-only"));
+        }
+
         let other_agent = if agent == "grok" { "agy" } else { "grok" };
         let error = task
             .run(HelmTemplateInput {

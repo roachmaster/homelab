@@ -372,7 +372,10 @@ selects a local Codex commit to fetch from the node's Git object store.
 `mode: merge` checks the assigned branch, tracked worktree and index and
 previews the merge before updating the PVC checkout. `mode: fetch`
 stages the source ref for reconciliation while preserving the assigned
-branch tip. Both modes operate offline and keep publication separate.
+branch tip. `mode: source-tree` accepts an explicitly selected local
+reconciliation commit after checking that it preserves both histories
+and has the exact Codex tree. The assigned checkout advances only by
+fast-forward. The modes operate offline and keep publication separate.
 
 ### Portal role
 
