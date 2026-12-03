@@ -589,3 +589,7 @@ pub fn asset(content: &[u8], path: &str) -> Option<(String, Vec<u8>)> {
 #[cfg(test)]
 #[path = "artifact_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "artifact_contract_test.rs"]
+mod contract_tests;
