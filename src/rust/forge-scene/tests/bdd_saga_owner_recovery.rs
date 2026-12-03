@@ -395,6 +395,10 @@ impl World {
     }
 
     fn native_store(&self) -> WorkflowStore {
+        self.native_store_with_repair_policy(json!({}))
+    }
+
+    fn native_store_with_repair_policy(&self, repair_policy: Value) -> WorkflowStore {
         let profile = |model: &str| CatalogProfile {
             execution_enabled: true,
             backend: "antigravity".to_string(),
@@ -421,7 +425,7 @@ impl World {
                 ProjectWorkflowPolicy::new("agy-author", "codex-reviewer", 3, false)
                     .expect("the project policy is valid"),
             )],
-            repair_policy: json!({}),
+            repair_policy,
             workflow_policy_compatibility: "forge-autonomy-v1".to_string(),
         };
         WorkflowStore::new(
@@ -786,3 +790,6 @@ fn saga_owner_recovery_feature() {
     .unwrap_or_else(|errors| panic!("saga_owner_recovery.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 2);
 }
+
+#[path = "saga_owner_control/cases.rs"]
+mod owner_control_cases;
