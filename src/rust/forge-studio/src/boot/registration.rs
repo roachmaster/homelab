@@ -38,12 +38,22 @@ pub enum StudioStoreRequest {
         build_id: String,
     },
     Claim,
+    Renew(Box<BuildRow>),
+    Finish {
+        claim: Box<BuildRow>,
+        artifact: Option<(String, i64)>,
+    },
 }
 
 /// Typed outcome from a `StudioStoreRequest`.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Keep the existing owned BuildRow response compatible without boxing each store reply"
+)]
 pub enum StudioStoreResponse {
     Build(Option<BuildRow>),
+    LeaseUpdated(bool),
 }
 
 /// Production Studio PostgreSQL `IoClient` adapter wrapping `crate::store::Store`.
@@ -111,6 +121,17 @@ impl IoClient for Store {
                 .cancel(&project, &build_id)
                 .map(|build| StudioStoreResponse::Build(Some(build))),
             StudioStoreRequest::Claim => self.claim().map(StudioStoreResponse::Build),
+            StudioStoreRequest::Renew(claim) => {
+                self.renew(&claim).map(StudioStoreResponse::LeaseUpdated)
+            }
+            StudioStoreRequest::Finish { claim, artifact } => self
+                .finish(
+                    &claim,
+                    artifact
+                        .as_ref()
+                        .map(|(digest, size)| (digest.as_str(), *size)),
+                )
+                .map(StudioStoreResponse::LeaseUpdated),
         }
     }
 }

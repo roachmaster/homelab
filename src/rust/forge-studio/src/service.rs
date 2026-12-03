@@ -257,8 +257,10 @@ where
     S: IoClient<Request = StudioStoreRequest, Response = StudioStoreResponse, Error = StoreError>,
 {
     fn load_build(&self, request: StudioStoreRequest) -> ServiceResult<BuildRow> {
-        let StudioStoreResponse::Build(build) = self.store.execute(request)?;
-        build.ok_or_else(not_found)
+        match self.store.execute(request)? {
+            StudioStoreResponse::Build(build) => build.ok_or_else(not_found),
+            StudioStoreResponse::LeaseUpdated(_) => Err(Rejected::new(503, "unavailable")),
+        }
     }
 
     fn artifact_view(&self, row: &BuildRow) -> Value {
