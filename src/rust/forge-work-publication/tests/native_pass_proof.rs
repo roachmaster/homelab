@@ -4,16 +4,21 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use forge_core::bootstrap::{RegistrationError, Registry};
 use forge_core::io_client::IoClient;
-use forge_core::provider::{Factory, InstanceProvider, Singleton};
+use forge_core::provider::Factory;
 use forge_work::canonical::sha256_hex;
 use forge_work::native_ci_completion::{NativePostfixPassEvidence, PostfixPassProofPort};
 use forge_work::WorkError;
+use forge_work_publication::boot::{
+    register_native_pass_proof, register_native_pass_proof_with, BootError,
+    NATIVE_PASS_PROOF_BINDING, NATIVE_PASS_PROOF_GROUP_ID,
+};
 use forge_work_publication::ci_contract::CiGateContractFactory;
 use forge_work_publication::ci_phases::{event_stage_evidence, EVENT_PROFILE};
 use forge_work_publication::durable_files::{durable_json, effective_uid};
 use forge_work_publication::native_ci_proofs::{
-    NativePostfixPassConfig, NativePostfixPassFactory, PassProofRead, ProtectedPassProofFiles,
+    NativePostfixPassConfig, PassProofRead, ProtectedPassProofFiles,
 };
 use forge_work_publication::trusted_delivery::native_action_id;
 use forge_work_publication::verification::check_id;
@@ -322,21 +327,52 @@ impl Fixture {
 
     fn run(&mut self, allowed_reads: usize) -> Result<NativePostfixPassEvidence, WorkError> {
         let script = Rc::new(RefCell::new(self.reads.drain(..allowed_reads).collect()));
-        let factory = NativePostfixPassFactory::with_client(
-            self.config.clone(),
-            ScriptedFiles(Rc::clone(&script)),
-        );
-        let provider = Singleton::new(factory.create().unwrap());
+        let group =
+            register_native_pass_proof_with(self.config.clone(), ScriptedFiles(Rc::clone(&script)))
+                .unwrap();
+        let frozen = Registry::new().register(group).unwrap().freeze().unwrap();
+        let ((), factory) = frozen.into_factories();
+        let proof = factory.create().unwrap();
         assert_eq!(script.borrow().len(), allowed_reads);
-        let result = provider.acquire().unwrap().acquire(
-            &self.review,
-            &self.task,
-            &self.workflow,
-            &self.helper_sha,
-        );
+        let result = proof.acquire(&self.review, &self.task, &self.workflow, &self.helper_sha);
         assert!(script.borrow().is_empty(), "expected reads were skipped");
         result
     }
+}
+
+#[test]
+fn boot_validates_scope_and_preserves_the_selected_binding() {
+    let mut fixture = Fixture::new();
+    let mut invalid = fixture.config.clone();
+    invalid.results_root = "/proof-test/../results".into();
+    assert_eq!(
+        register_native_pass_proof(invalid).unwrap_err(),
+        BootError::Configuration("Invalid private post-fix pass proof scope".into())
+    );
+
+    let group = register_native_pass_proof(fixture.config.clone()).unwrap();
+    let pending = Registry::new().register(group).unwrap();
+    assert!(pending.contains_binding(NATIVE_PASS_PROOF_BINDING));
+    let duplicate = register_native_pass_proof(fixture.config).unwrap();
+    let (pending, _, error) = pending.register(duplicate).unwrap_err().into_parts();
+    assert_eq!(
+        error,
+        RegistrationError::DuplicateGroup(NATIVE_PASS_PROOF_GROUP_ID.into())
+    );
+    let ((), factory) = pending.freeze().unwrap().into_factories();
+    let verifier = factory.create().unwrap();
+    fixture.task["owner_id"] = json!("another-owner");
+    assert_eq!(
+        verifier
+            .acquire(
+                &fixture.review,
+                &fixture.task,
+                &fixture.workflow,
+                &fixture.helper_sha
+            )
+            .unwrap_err(),
+        WorkError::store("Historical CI source scope changed")
+    );
 }
 
 #[test]

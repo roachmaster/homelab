@@ -1,9 +1,8 @@
 use std::collections::HashSet;
-use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 
 use forge_core::io_client::IoClient;
-use forge_core::provider::Factory;
+use forge_core::provider::{InstanceProvider, Singleton};
 use forge_work::native_ci_completion::{NativePostfixPassEvidence, PostfixPassProofPort};
 use forge_work::WorkError;
 use serde_json::{json, Value};
@@ -36,21 +35,27 @@ impl NativePostfixPassConfig {
         results_root: PathBuf,
         worker_uid: u32,
     ) -> Result<Self, String> {
+        let config = Self {
+            state_root,
+            spool_root,
+            results_root,
+            worker_uid,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let valid = |path: &Path| {
             path.is_absolute()
                 && !path
                     .components()
                     .any(|part| part == std::path::Component::ParentDir)
         };
-        if !valid(&state_root) || !valid(&spool_root) || !valid(&results_root) {
+        if !valid(&self.state_root) || !valid(&self.spool_root) || !valid(&self.results_root) {
             return Err("Invalid private post-fix pass proof scope".to_string());
         }
-        Ok(Self {
-            state_root,
-            spool_root,
-            results_root,
-            worker_uid,
-        })
+        Ok(())
     }
 }
 
@@ -95,42 +100,19 @@ impl IoClient for ProtectedPassProofFiles {
     }
 }
 
-/// Builds the proof provider with a ready reader. Construction performs no reads.
-pub struct NativePostfixPassFactory<C = ProtectedPassProofFiles> {
-    config: NativePostfixPassConfig,
-    files: C,
-}
-
-impl NativePostfixPassFactory {
-    pub fn new(config: NativePostfixPassConfig) -> Self {
-        Self::with_client(config, ProtectedPassProofFiles)
-    }
-}
-
-impl<C> NativePostfixPassFactory<C> {
-    pub fn with_client(config: NativePostfixPassConfig, files: C) -> Self {
-        Self { config, files }
-    }
-}
-
-impl<C> Factory<NativePostfixPassProof<C>> for NativePostfixPassFactory<C>
-where
-    C: IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError> + Clone,
-{
-    type Error = Infallible;
-
-    fn create(&self) -> Result<NativePostfixPassProof<C>, Self::Error> {
-        Ok(NativePostfixPassProof {
-            config: self.config.clone(),
-            files: self.files.clone(),
-        })
-    }
-}
-
 /// Verifies saved CI evidence for the completion resolver.
 pub struct NativePostfixPassProof<C = ProtectedPassProofFiles> {
     config: NativePostfixPassConfig,
-    files: C,
+    file_provider: Singleton<C>,
+}
+
+impl<C> NativePostfixPassProof<C> {
+    pub(crate) fn new(config: NativePostfixPassConfig, file_provider: Singleton<C>) -> Self {
+        Self {
+            config,
+            file_provider,
+        }
+    }
 }
 
 impl<C> PostfixPassProofPort for NativePostfixPassProof<C>
@@ -164,8 +146,9 @@ where
         {
             return Err(store("Historical CI source scope changed"));
         }
+        let Ok(files) = self.file_provider.acquire();
         let local = |path: &Path| -> Result<Vec<u8>, WorkError> {
-            self.files.execute(PassProofRead::WorkerOwned {
+            files.execute(PassProofRead::WorkerOwned {
                 path: path.to_path_buf(),
                 owner_uid: c.worker_uid,
             })
@@ -236,7 +219,7 @@ where
         let helper_path = Path::new("/opt/forge-ci")
             .join(format!("native-verifier-{}", &expected_helper_sha[..16]))
             .join("verify-candidate.py");
-        let helper_raw = self.files.execute(PassProofRead::RootOwned {
+        let helper_raw = files.execute(PassProofRead::RootOwned {
             path: helper_path,
             maximum_bytes: 2 * 1024 * 1024,
         })?;
@@ -289,7 +272,7 @@ where
             return Err(store("Submitted CI request changed"));
         }
         let request_sha = sha256_of(&submitted_raw);
-        let root_raw = self.files.execute(PassProofRead::RootOwned {
+        let root_raw = files.execute(PassProofRead::RootOwned {
             path: c.results_root.join(format!("{action}.json")),
             maximum_bytes: 262144,
         })?;

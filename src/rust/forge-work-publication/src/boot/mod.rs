@@ -12,6 +12,7 @@
 pub mod fs;
 #[cfg(any(test, feature = "test-doubles"))]
 pub mod memory;
+mod native_pass_proof;
 
 use crate::artifact_source::SourceLimits;
 use crate::delivery_stores::{DeliveryStorePort, DeliveryVerificationStore, MergeStorePort};
@@ -36,6 +37,10 @@ use std::sync::Arc;
 
 pub use fs::{
     PublicationFsError, PublicationFsRequest, PublicationFsResponse, SystemPublicationFs,
+};
+pub use native_pass_proof::{
+    register_native_pass_proof, register_native_pass_proof_with, NativePostfixPassFactory,
+    NATIVE_PASS_PROOF_BINDING, NATIVE_PASS_PROOF_GROUP_ID,
 };
 
 pub const GROUP_ID: &str = "forge.work_publication";

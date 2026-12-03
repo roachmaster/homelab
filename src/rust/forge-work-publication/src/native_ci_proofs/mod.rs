@@ -619,8 +619,7 @@ mod postfix_proof;
 mod stopped_proof;
 
 pub use pass_proof::{
-    NativePostfixPassConfig, NativePostfixPassFactory, NativePostfixPassProof, PassProofRead,
-    ProtectedPassProofFiles,
+    NativePostfixPassConfig, NativePostfixPassProof, PassProofRead, ProtectedPassProofFiles,
 };
 pub use postfix_proof::{NativePostfixProof, NativePostfixProofConfig};
 pub use stopped_proof::{NativeCiProofConfig, NativeCiStoppedProof};
