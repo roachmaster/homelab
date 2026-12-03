@@ -23,7 +23,11 @@
 {{- end -}}
 {{- $ips = append $ips $ip -}}
 {{- end -}}
-{{- $candidate := printf "coverage/%s" .Release.Name -}}
+{{- $resume := default "" .Values.resumeCandidate -}}
+{{- if and $resume (or $login (not (regexMatch (printf "^forge-%s-coverage-implement-[0-9]+$" $agent) $resume))) -}}
+{{- fail "resume requires a candidate from the selected agent" -}}
+{{- end -}}
+{{- $candidate := printf "coverage/%s" (default .Release.Name $resume) -}}
 {{- $repo := "/workspace/homelab" -}}
 {{- $cratePath := printf "%s/src/rust/%s" $repo $crate -}}
 {{- $cli := printf "/agent-bin/%s" $agent -}}
@@ -136,7 +140,21 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       initContainers:
         {{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) }}
-        {{- if not $login }}
+        {{- if $resume }}
+        - name: source
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          workingDir: /seed
+          command: ["/usr/bin/git", "--no-optional-locks", "rev-parse", "--verify", {{ printf "refs/heads/%s" $branch | quote }}]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: GIT_CONFIG_NOSYSTEM, value: "1"}
+            - {name: GIT_CONFIG_GLOBAL, value: /dev/null}
+          securityContext: {{ $restricted | toJson }}
+          volumeMounts:
+            - {name: workspace, mountPath: /seed, subPath: {{ $candidate | quote }}, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        {{- else if not $login }}
         - name: source
           image: {{ $image | quote }}
           imagePullPolicy: Never

@@ -398,6 +398,9 @@ Its job uses the declared HTTPS provider addresses and a private in-memory
 copy of the provider login files. Use a local values overlay for the
 resolved addresses and phase. The verify phase selects the candidate
 release, checks the diff and repeats the offline baseline commands.
+After a timed-out implementation has stopped, use `resumeCandidate`
+with the same agent and crate to continue its existing checkout. The
+new job checks the branch and writes to the saved candidate directory.
 
 Use `forge-k8s helm-apply` with a release name of
 `forge-<agent>-coverage-<phase>-<run>` in `cicd`. Check builds, tests,
