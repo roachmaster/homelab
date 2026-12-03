@@ -1,0 +1,54 @@
+unit_packages:
+  - forge-agent-driver
+  - forge-asset-cook
+  - forge-ci-verifier
+  - forge-design-forge
+  - forge-doc-tools
+  - forge-host
+  - forge-ide-web-host
+  - forge-jenkins
+  - forge-jobs
+  - forge-mcp
+  - forge-mcp-db
+  - forge-mcp-host
+  - forge-portal-release-actor
+  - forge-postgres
+  - forge-repo-tools
+  - forge-services
+  - forge-studio
+  - forge-usage
+  - forge-work
+  - forge-work-publication
+  - forge-work-worker
+external_boot_packages:
+  - forge-ci-service
+  - forge-clients
+  - forge-hello-service
+integration_suites:
+  - { package: forge-agent-driver, target: bdd_boot }
+  - { package: forge-asset-cook, target: bdd_boot }
+  - { package: forge-ci-verifier, target: bdd_boot }
+  - { package: forge-clients, target: boot_conformance }
+  - { package: forge-clients, target: tool_families_conformance }
+  - { package: forge-design-forge, target: bdd_boot }
+  - { package: forge-doc-tools, target: bdd_boot }
+  - { package: forge-hello-service, target: http_contract }
+  - { package: forge-host, target: bdd_boot }
+  - { package: forge-ide-web-host, target: bdd_boot }
+  - { package: forge-portal-release-actor, target: bdd_boot }
+  - { package: forge-postgres, target: bdd_boot }
+  - { package: forge-scene, target: bdd_forge_ci_service }
+  - { package: forge-scene, target: bdd_forge_jenkins_boot }
+  - { package: forge-scene, target: bdd_forge_jobs_boot }
+  - { package: forge-scene, target: bdd_forge_k8s_helm }
+  - { package: forge-scene, target: bdd_forge_mcp_boot }
+  - { package: forge-scene, target: bdd_forge_mcp_db_boot }
+  - { package: forge-scene, target: bdd_forge_mcp_host_boot }
+  - { package: forge-scene, target: bdd_forge_repo_boot }
+  - { package: forge-scene, target: bdd_forge_system_local }
+  - { package: forge-scene, target: bdd_forge_usage_boot }
+  - { package: forge-scene, target: bdd_forge_work_boot }
+  - { package: forge-scene, target: bdd_forge_work_worker_boot }
+  - { package: forge-services, target: bdd_boot }
+  - { package: forge-studio, target: bdd_boot }
+  - { package: forge-work-publication, target: native_pass_proof }

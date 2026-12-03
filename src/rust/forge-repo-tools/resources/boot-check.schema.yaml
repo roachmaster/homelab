@@ -1,0 +1,23 @@
+type: object
+allow_unknown: false
+fields:
+  unit_packages:
+    schema:
+      type: list
+      item: text
+    required: true
+  external_boot_packages:
+    schema:
+      type: list
+      item: text
+    required: true
+  integration_suites:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          package: { schema: text, required: true }
+          target: { schema: text, required: true }
+    required: true

@@ -5,6 +5,7 @@ use crate::affected_build::{
     check_affected_plan_deferral, run_affected, AffectedOptions, AffectedRunOutcome,
 };
 use crate::ast_graph::write_ast_graph;
+use crate::boot_check::{check_boot, BootReceipt};
 use crate::cargo_tools::{run_cargo_helper, CargoHelperOptions, CargoHelperOutcome};
 use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
 use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
@@ -263,6 +264,10 @@ where
         opts: &CargoHelperOptions,
     ) -> Result<CargoHelperOutcome, RepoToolError> {
         run_cargo_helper(&self.fs, &self.proc, &self.rust_root, mode, opts)
+    }
+
+    pub fn check_boot(&self, root: Option<&Path>) -> Result<Vec<BootReceipt>, RepoToolError> {
+        check_boot(&self.fs, &self.proc, root.unwrap_or(&self.rust_root))
     }
 
     pub fn build_ui_assets(

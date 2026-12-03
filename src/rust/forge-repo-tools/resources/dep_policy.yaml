@@ -152,6 +152,7 @@ allowed_edges:
   - { source: forge-repo-tools, target: forge-macros, kind: normal }
   - { source: forge-repo-tools, target: forge-clients, kind: normal }
   - { source: forge-repo-tools, target: forge-clients, kind: dev }
+  - { source: forge-hello-service, target: forge-core, kind: normal }
 
 workspace_members:
   - forge-ci-verifier

@@ -1,9 +1,11 @@
 //! Loopback HTTP contract tests for `forge-hello-service`.
 
-use forge_hello_service::{parse_args, HelloConfig, HelloServer};
+use forge_core::bootstrap::Registry;
+use forge_core::provider::Factory;
+use forge_hello_service::{boot, parse_args, HelloConfig};
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::Duration;
 
@@ -35,7 +37,7 @@ fn hello_healthz_and_readyz_contract() {
         release_id: "rel-test-42".to_string(),
         ..Default::default()
     };
-    let server = HelloServer::bind(cfg).unwrap();
+    let server = boot::assemble(cfg).unwrap();
     let addr = server.addr();
 
     let runner = server.clone();
@@ -72,6 +74,26 @@ fn hello_healthz_and_readyz_contract() {
 
     server.shutdown();
     handle.join().unwrap();
+}
+
+#[test]
+fn boot_defers_the_listener_until_creation() {
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let cfg = HelloConfig {
+        bind_addr: occupied.local_addr().unwrap(),
+        ..HelloConfig::default()
+    };
+    let frozen = Registry::new()
+        .register(boot::register(cfg).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((), factory) = frozen.into_factories();
+    assert!(matches!(factory.create(), Err(error) if error.starts_with("bind ")));
+    let addr = occupied.local_addr().unwrap();
+    drop(occupied);
+    let server = factory.create().unwrap();
+    assert_eq!(server.addr(), addr);
 }
 
 #[test]

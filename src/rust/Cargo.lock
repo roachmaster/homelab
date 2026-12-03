@@ -741,6 +741,7 @@ name = "forge-hello-service"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-core",
  "serde",
  "serde_json",
 ]

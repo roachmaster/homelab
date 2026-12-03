@@ -1,0 +1,11 @@
+const UNIT_PACKAGES: &[&str] = &[
+{{#unit_packages}}    {{{.rust_str()}}},
+{{/unit_packages}}];
+
+const EXTERNAL_BOOT_PACKAGES: &[&str] = &[
+{{#external_boot_packages}}    {{{.rust_str()}}},
+{{/external_boot_packages}}];
+
+const INTEGRATION_SUITES: &[(&str, &str)] = &[
+{{#integration_suites}}    ({{{package.rust_str()}}}, {{{target.rust_str()}}}),
+{{/integration_suites}}];

@@ -1,6 +1,6 @@
 //! Thin entrypoint for `forge-hello-service`.
 
-use forge_hello_service::{parse_args, HelloServer};
+use forge_hello_service::{boot, parse_args};
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 
@@ -18,9 +18,7 @@ fn run() -> Result<(), String> {
     if let Ok(release_id) = std::env::var("FORGE_RELEASE_ID") {
         config.release_id = release_id;
     }
-    config.validate()?;
-
-    let server = HelloServer::bind(config)?;
+    let server = boot::assemble(config)?;
     let ready = server.ready_flag();
     let stop = server.stop_flag();
     ctrlc::set_handler(move || {
