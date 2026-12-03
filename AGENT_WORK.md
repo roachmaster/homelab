@@ -10,15 +10,18 @@ take separate branch-compatible portions of PostgreSQL.
 | Agent | Branch | Assignment |
 | --- | --- | --- |
 | Antigravity | `feature/agy` | Publication composition and the selected observer or store factory |
-| Grok | `feature/grok` | Typed PostgreSQL proxy plans, owner scope, and request bounds |
+| Grok | `feature/grok` | Typed PostgreSQL proxy plans and request behavior through a scripted query client |
 
 Forge uses one-time coverage Jobs for the December 4 baseline,
 implementation, and verification. The planned starts are 08:15, 09:00,
 and 09:30 UTC. Verify each candidate on its own PVC. Use the same
 workspace configuration for the consolidated comparison.
 
-The PostgreSQL SQL assertions belong to the fail-closed PG16 main
-pipeline. When the 70% floor clears, start the 80% wave in ascending
+Branch tests use `register_proxy_with` to keep the real proxy and
+substitute only its prepared-query `IoClient`. The database double
+returns bounded rows or typed errors and records requested audit
+effects. The PostgreSQL SQL assertions belong to the fail-closed PG16
+main pipeline. When the 70% floor clears, start the 80% wave in ascending
 order of workspace line coverage. The current first three eligible
 crates are `forge-mcp-host` (71.20%), `forge-ci-verifier` (71.42%), and
 `forge-design-forge` (71.76%). The existing merge gate stays above 85%.

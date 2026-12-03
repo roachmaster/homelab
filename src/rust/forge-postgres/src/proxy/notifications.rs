@@ -81,11 +81,12 @@ impl Notifications {
     }
 
     pub fn start(proxy: &Proxy) -> Result<Self, ProxyError> {
+        let database = proxy.native_database().ok_or(ProxyError::Database)?;
         let mut hub = Self::new();
         for name in channel_names().map(str::to_owned) {
             let shared = hub.shared.clone();
-            let config = proxy.pg_config("forge_pg_proxy");
-            let runtime = proxy.runtime.clone();
+            let config = database.pg_config("forge_pg_proxy");
+            let runtime = database.runtime.clone();
             hub.threads.push(std::thread::spawn(move || {
                 while !shared.stop.load(Ordering::Acquire) {
                     runtime.block_on(async {

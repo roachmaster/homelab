@@ -107,3 +107,6 @@ fn http_proxy_rejects_authentication_document_and_role_errors_before_sql() {
         assert_eq!(actual, (status, json!({"error":code})));
     }
 }
+
+#[path = "query_test.rs"]
+mod query_tests;

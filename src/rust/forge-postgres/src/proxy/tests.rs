@@ -34,9 +34,10 @@ impl ConfigFixture {
         }
     }
     pub(super) fn ready(&self) -> Proxy {
-        ProxyFactory::new(ProxyConfig::parse(&self.value).unwrap())
-            .create()
-            .unwrap()
+        ProxyFactory::new(self.config()).create().unwrap()
+    }
+    pub(super) fn config(&self) -> ProxyConfig {
+        ProxyConfig::parse(&self.value).unwrap()
     }
 }
 impl Drop for ConfigFixture {
