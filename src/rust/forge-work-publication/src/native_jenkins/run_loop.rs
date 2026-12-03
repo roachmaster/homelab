@@ -94,7 +94,9 @@ impl NativeJenkinsVerification {
                     _ => Err(DeliveryError::LeaseLost),
                 }
             };
-            let result = self.delivery.verify(&binding["request"], &require_lease);
+            let result =
+                self.transport
+                    .observe(&mut self.delivery, &binding["request"], &require_lease);
             match result {
                 Ok(result) => {
                     let directory = self
@@ -110,7 +112,11 @@ impl NativeJenkinsVerification {
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     if status == "passed" || status == "failed" {
-                        self.persist_stage_artifacts(binding, &result);
+                        self.persist_stage_artifacts(
+                            binding,
+                            &result,
+                            store_cell.borrow_mut().as_mut(),
+                        );
                         let mut report = self
                             .report(binding, &result, None, None)
                             .map_err(NativeRunError::Publication)?;
@@ -312,7 +318,9 @@ impl NativeJenkinsVerification {
                     Err(error) => Err(DeliveryError::Publication(error)),
                 }
             };
-            let observed = self.delivery.verify(&binding["request"], &require_source);
+            let observed =
+                self.transport
+                    .observe(&mut self.delivery, &binding["request"], &require_source);
             if inactive.get() {
                 let _ = self.cancel_once(&binding);
                 self.store = store_cell.into_inner();

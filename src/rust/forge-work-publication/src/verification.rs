@@ -535,7 +535,10 @@ pub fn project_verification(
         .as_ref()
         .and_then(|(_, bracket)| bracket.clone())
         .unwrap_or_else(|| code.unwrap_or("verification_failed").to_string());
-    let active_command = &commands[active as usize];
+    let active_command = commands
+        .get(active as usize)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let identity = json!({
         "check": check_id(active_command, active as usize),
         "category": category,
