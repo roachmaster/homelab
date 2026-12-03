@@ -505,3 +505,7 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "forge-studio/wire_test.rs"]
+mod wire_tests;
