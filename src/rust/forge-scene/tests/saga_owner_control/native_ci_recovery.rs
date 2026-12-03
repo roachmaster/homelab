@@ -464,7 +464,7 @@ fn native_ci_recovery_contract() {
         .then("verification is rejected with status {} and code {} without effects", |world, args| {
             let status = args[0].parse().map_err(|_| "invalid status".to_string())?;
             ensure(world.result.as_ref() == Some(&Err(WorkError::rejected(status, &args[1]))),
-                &format!("expected {status} {}, got {:?}", args[1], world.result))?;
+                format!("expected {status} {}, got {:?}", args[1], world.result))?;
             ensure(world.snapshot() == world.baseline, "the rejected transition must leave no persistent effects")?;
             if world.postfix && world.observed.borrow().proof_calls == 1
                 && world.first.is_none() {

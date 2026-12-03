@@ -109,7 +109,7 @@ fn native_peer_feedback_recovery_contract() {
         .then("peer recovery reports a result mismatch without effects", |world, _| {
             ensure(
                 world.result.as_ref() == Some(&Err(WorkError::rejected(409, "result_mismatch"))),
-                &format!("expected result mismatch, got {:?}", world.result),
+                format!("expected result mismatch, got {:?}", world.result),
             )?;
             ensure(snapshot(world.db()) == world.before, "rejected peer recovery must have no effects")
         });

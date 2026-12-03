@@ -287,7 +287,7 @@ fn native_feedback_recovery_contract() {
         .then("the recovery is rejected with status {} and code {} without effects", |world, args| {
             let status = args[0].parse().map_err(|_| "invalid status".to_string())?;
             ensure(world.result.as_ref() == Some(&Err(WorkError::rejected(status, &args[1]))),
-                &format!("expected {status} {}, got {:?}", args[1], world.result))?;
+                format!("expected {status} {}, got {:?}", args[1], world.result))?;
             ensure(snapshot(world.db()) == world.before,
                 "recovery refusal must leave the workflow state and consumed allowance unchanged")
         });

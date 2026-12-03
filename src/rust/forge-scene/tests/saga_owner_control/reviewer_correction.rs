@@ -265,7 +265,7 @@ fn queued(world: &Correction, expected_number: i64) -> Result<(), String> {
 fn rejected(world: &Correction, status: u16, code: &str) -> Result<(), String> {
     ensure(
         world.result.as_ref() == Some(&Err(WorkError::rejected(status, code))),
-        &format!("expected {status} {code}, got {:?}", world.result),
+        format!("expected {status} {code}, got {:?}", world.result),
     )?;
     let state = lock_db(world.db());
     ensure(
