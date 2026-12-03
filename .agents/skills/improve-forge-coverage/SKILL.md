@@ -23,7 +23,9 @@ forge-repo rust-ast src/rust --format json > "$coverage_evidence/ast.json"
 
 Use the same toolchain, coverage target directory, and report settings for the export. Run the repository's Forge binary from the assigned build cache or its normal Cargo entry point.
 
-## Put the double at the I/O boundary
+## Infinitesimal IO Client Factory Provider Design Pattern
+
+Composition selects a configured factory and the typed `IoClient`. The factory builds the real provider with that client. The provider makes the decisions and sends prepared requests through the client. In tests, select the scripted client through the same construction path.
 
 - Call the real consumer, provider, or command path. Replace its injected `IoClient` or existing consumer-owned port with the repository's memory, spy, or scripted implementation. A higher-level double that replaces the target provider bypasses that provider's production decisions.
 - Let the fixture implement I/O and storage. Script exact requests and responses or maintain the storage state the provider reads and writes. Reject unexpected requests. Keep authorization, selection, retry, and workflow transition decisions in production code.
@@ -32,8 +34,10 @@ Use the same toolchain, coverage target directory, and report settings for the e
 
 The [Native Jenkins lifecycle fixture](../../../src/rust/forge-work-publication/src/native_jenkins/lifecycle_tests.rs) shows this pattern with a real provider, a scripted store and transport, and a controlled clock. It verifies one saved action across pending observations, cancellation, and durable evidence.
 
+For protected proofs, select the byte reader at composition and inject it through the factory. The proof provider hashes, decodes, and validates the evidence. Use the production client for ownership and filesystem checks and a scripted `IoClient` for the provider's decision tests. The [native pass proof tests](../../../src/rust/forge-work-publication/tests/native_pass_proof.rs) construct the real provider with this pattern.
+
 ## Verify and record
 
 Run focused tests first. Run matched consolidated coverage after a coherent batch. Report covered, uncovered, and total measured lines and the newly exercised production spans. Account for measured test code and changes to the denominator. Keep required CI gates and coverage exclusions intact.
 
-For SQL transactions, use the sanctioned disposable PostgreSQL pipeline with `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`. Branch doubles still exercise callers' decisions and storage contracts. Report which SQL assertions ran and which fixture-dependent behavior remains. Apply the same rule to protected verifier and receipt fixtures.
+For SQL transaction semantics, use the sanctioned disposable PostgreSQL pipeline with `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`. Exercise Rust decisions and storage contracts through typed doubles in the branch suite. Report which SQL assertions ran and which database behaviors still need the disposable fixture.
