@@ -1,4 +1,8 @@
+//! Tests Studio admission and response rendering with scripted store calls.
+
 use super::*;
+use std::cell::RefCell;
+use std::collections::VecDeque;
 
 #[test]
 fn strict_json_rejects_duplicates() {
@@ -212,4 +216,188 @@ fn build_view_binds_a_completed_artifact_to_its_preview_token() {
         token,
         None
     ));
+}
+
+const BUILD: &str = "12345678-1234-1234-1234-123456789012";
+
+type StoreStep = (StudioStoreRequest, Result<StudioStoreResponse, StoreError>);
+
+#[derive(Default)]
+struct ScriptedStore(RefCell<VecDeque<StoreStep>>);
+
+impl IoClient for ScriptedStore {
+    type Request = StudioStoreRequest;
+    type Response = StudioStoreResponse;
+    type Error = StoreError;
+
+    fn execute(&self, request: StudioStoreRequest) -> Result<StudioStoreResponse, StoreError> {
+        let (expected, reply) = self
+            .0
+            .borrow_mut()
+            .pop_front()
+            .expect("unexpected store call");
+        assert_eq!(request, expected);
+        reply
+    }
+}
+
+fn scripted_service(steps: impl IntoIterator<Item = StoreStep>) -> Service<ScriptedStore> {
+    let declared = studio_with_catalog(vec![studio_project("alpha", &"a".repeat(40))]);
+    Service {
+        store: ScriptedStore(RefCell::new(steps.into_iter().collect())),
+        catalog: declared.catalog,
+        preview_origin: declared.preview_origin,
+        signing_key: declared.signing_key,
+    }
+}
+
+fn row(state: &str, sequence: i32) -> BuildRow {
+    BuildRow {
+        build_id: BUILD.into(),
+        node_alias: "local".into(),
+        project_alias: "alpha".into(),
+        revision: "a".repeat(40),
+        profile: PROFILE.into(),
+        source_recipe: "internal-recipe".into(),
+        intent_key: "internal-intent".into(),
+        state: state.into(),
+        attempts: 1,
+        attempt_token: Some("internal-attempt".into()),
+        artifact_digest: None,
+        artifact_bytes: None,
+        events: vec![crate::store::EventRow {
+            sequence,
+            state: state.into(),
+        }],
+    }
+}
+
+fn status_request(after_sequence: i32) -> StudioStoreRequest {
+    StudioStoreRequest::Status {
+        node_alias: "local".into(),
+        project_alias: "alpha".into(),
+        build_id: BUILD.into(),
+        after_sequence,
+    }
+}
+
+fn build_request(kind: &str) -> Value {
+    json!({"kind":kind,"request_id":"wire-1",
+        "project":{"node":"local","project":"alpha"},"build_id":BUILD})
+}
+
+#[test]
+fn dispatch_binds_build_intent_and_catalog_revision_before_rendering_the_receipt() {
+    let revision = "a".repeat(40);
+    let service = scripted_service([(
+        StudioStoreRequest::Submit {
+            project: ("local".into(), "alpha".into()),
+            revision: revision.clone(),
+            profile: PROFILE.into(),
+            intent: "fixture-submit".into(),
+            max_builds: 256,
+            approved_revision: revision.clone(),
+            source_recipe: artifact::sha256_hex(
+                br#"[1, "static-web", "/owned/repository", "dist"]"#,
+            ),
+        },
+        Ok(StudioStoreResponse::Build(Some(row("queued", 1)))),
+    )]);
+    let (status, receipt) = service
+        .dispatch(
+            "game.build.submit",
+            "wire-1",
+            &json!({"kind":"game_build_submit","request_id":"wire-1",
+            "project":{"node":"local","project":"alpha"},"revision":revision,
+            "profile":"static-web","idempotency_key":"fixture-submit"}),
+        )
+        .unwrap_or_else(|error| panic!("submit rejected: {}", error.code));
+    assert_eq!(status, 202);
+    assert_eq!(
+        receipt,
+        json!({"kind":"game_build_submitted","request_id":"wire-1",
+        "build":{"build_id":BUILD,"project":{"node":"local","project":"alpha"},
+            "revision":revision,"profile":"static-web","state":"queued",
+            "events":[{"sequence":1,"state":"queued"}],"artifact":null}})
+    );
+    assert!(service.store.0.borrow().is_empty());
+}
+
+#[test]
+fn dispatch_replays_status_after_the_declared_cursor_and_cancels_the_same_build() {
+    let service = scripted_service([
+        (
+            status_request(3),
+            Ok(StudioStoreResponse::Build(Some(row("building", 4)))),
+        ),
+        (
+            StudioStoreRequest::Cancel {
+                project: ("local".into(), "alpha".into()),
+                build_id: BUILD.into(),
+            },
+            Ok(StudioStoreResponse::Build(Some(row("cancelled", 5)))),
+        ),
+    ]);
+    let mut status_request = build_request("game_build_get");
+    status_request["after_sequence"] = json!(3);
+    let (status, body) = service
+        .dispatch("game.build.get", "wire-1", &status_request)
+        .unwrap_or_else(|error| panic!("status rejected: {}", error.code));
+    assert_eq!(status, 200);
+    assert_eq!(body["kind"], "game_build_status");
+    assert_eq!(
+        body["build"]["events"],
+        json!([{"sequence":4,"state":"building"}])
+    );
+    let (status, body) = service
+        .dispatch(
+            "game.build.cancel",
+            "wire-1",
+            &build_request("game_build_cancel"),
+        )
+        .unwrap_or_else(|error| panic!("cancel rejected: {}", error.code));
+    assert_eq!(status, 200);
+    assert_eq!(body["kind"], "game_build_cancelled");
+    assert_eq!(
+        body["build"]["events"],
+        json!([{"sequence":5,"state":"cancelled"}])
+    );
+    assert!(service.store.0.borrow().is_empty());
+}
+
+#[test]
+fn dispatch_preserves_artifact_absence_and_masks_store_diagnostics() {
+    let digest = "d".repeat(64);
+    let mut completed = row("succeeded", 2);
+    completed.artifact_digest = Some(digest.clone());
+    completed.artifact_bytes = Some(24);
+    let service = scripted_service([
+        (
+            status_request(0),
+            Ok(StudioStoreResponse::Build(Some(row("queued", 1)))),
+        ),
+        (
+            status_request(0),
+            Err(StoreError::Db("private fixture diagnostic".into())),
+        ),
+        (
+            status_request(0),
+            Ok(StudioStoreResponse::Build(Some(completed))),
+        ),
+    ]);
+    let request = build_request("game_artifact_get");
+    for (status, code) in [(404, "not_found"), (503, "unavailable")] {
+        let rejected = service
+            .dispatch("game.artifact.get", "wire-1", &request)
+            .expect_err("artifact lookup rejected");
+        assert_eq!((rejected.status, rejected.code.as_str()), (status, code));
+    }
+    let (status, body) = service
+        .dispatch("game.artifact.get", "wire-1", &request)
+        .unwrap_or_else(|error| panic!("artifact rejected: {}", error.code));
+    assert_eq!(status, 200);
+    assert_eq!(body["kind"], "game_artifact_opened");
+    assert_eq!(body["artifact"]["sha256"], digest);
+    assert_eq!(body["artifact"]["bytes"], 24);
+    assert!(service.store.0.borrow().is_empty());
 }

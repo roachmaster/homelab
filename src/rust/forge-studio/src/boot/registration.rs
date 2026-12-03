@@ -18,11 +18,24 @@ pub const ARTIFACT_BINDING: &str = "forge.studio.artifact";
 /// Prepared Studio store operation over `forge_game`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StudioStoreRequest {
+    Submit {
+        project: (String, String),
+        revision: String,
+        profile: String,
+        intent: String,
+        max_builds: i32,
+        approved_revision: String,
+        source_recipe: String,
+    },
     Status {
         node_alias: String,
         project_alias: String,
         build_id: String,
         after_sequence: i32,
+    },
+    Cancel {
+        project: (String, String),
+        build_id: String,
     },
     Claim,
 }
@@ -56,17 +69,48 @@ impl IoClient for PgStudioStoreClient {
     type Error = StoreError;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        self.store.execute(request)
+    }
+}
+
+impl IoClient for Store {
+    type Request = StudioStoreRequest;
+    type Response = StudioStoreResponse;
+    type Error = StoreError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
         match request {
+            StudioStoreRequest::Submit {
+                project,
+                revision,
+                profile,
+                intent,
+                max_builds,
+                approved_revision,
+                source_recipe,
+            } => self
+                .submit(
+                    &project,
+                    &revision,
+                    &profile,
+                    &intent,
+                    max_builds,
+                    &approved_revision,
+                    &source_recipe,
+                )
+                .map(|build| StudioStoreResponse::Build(Some(build))),
             StudioStoreRequest::Status {
                 node_alias,
                 project_alias,
                 build_id,
                 after_sequence,
             } => self
-                .store
                 .status(&(node_alias, project_alias), &build_id, after_sequence)
                 .map(|b| StudioStoreResponse::Build(Some(b))),
-            StudioStoreRequest::Claim => self.store.claim().map(StudioStoreResponse::Build),
+            StudioStoreRequest::Cancel { project, build_id } => self
+                .cancel(&project, &build_id)
+                .map(|build| StudioStoreResponse::Build(Some(build))),
+            StudioStoreRequest::Claim => self.claim().map(StudioStoreResponse::Build),
         }
     }
 }

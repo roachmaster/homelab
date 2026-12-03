@@ -39,6 +39,9 @@ impl IoClient for MemoryStudioStore {
             StudioStoreRequest::Claim => {
                 Ok(StudioStoreResponse::Build(builds.values().next().cloned()))
             }
+            StudioStoreRequest::Submit { .. } | StudioStoreRequest::Cancel { .. } => {
+                Err(StoreError::rejected(501, "fixture_mutation_unscripted"))
+            }
         }
     }
 }
