@@ -6,11 +6,13 @@ publish = false
 description = "Homelab MCP server: read-only PostgreSQL tools over MCP Streamable HTTP, with static bearer tokens, a built-in OAuth 2.1 authorization server and connection presence (Rust port of deploy/mission-control/mcp-postgres)."
 
 [features]
-test-doubles = []
+test-doubles = ["forge-postgres/test-doubles"]
+test-support = ["forge-postgres/test-support"]
 
 [dependencies]
 forge-core.workspace = true
 forge-mcp.workspace = true
+forge-postgres.workspace = true
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 forge-macros.workspace = true
 serde = { version = "1", features = ["derive"] }
@@ -23,6 +25,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 nix = { version = "0.30", features = ["fs", "user", "socket"] }
+
+[dev-dependencies]
+forge-postgres = { workspace = true, features = ["test-doubles"] }
 
 [[bin]]
 name = "forge-mcp-db"

@@ -1,6 +1,7 @@
 //! Typed database administration through verified MCP identities.
 
 mod db;
+mod rows;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -8,6 +9,8 @@ use std::str::FromStr;
 
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Envelope, Header, Payload, RouteKey};
+use forge_postgres::boot::CrudConfig;
+use forge_postgres::task::{CrudError, CrudOutcome, CrudRequest, CrudTask};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio_postgres::config::Host;
@@ -28,7 +31,11 @@ pub struct Config {
     password_file: Option<PathBuf>,
     #[serde(default)]
     transport: Transport,
+    #[serde(default)]
     grants: Vec<Grant>,
+    row_crud: Option<rows::Config>,
+    #[serde(skip)]
+    row_task: Option<CrudConfig>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -58,7 +65,7 @@ struct Grant {
 
 impl Config {
     pub(crate) fn load(value: &Value) -> Result<Self, &'static str> {
-        let config: Self = serde_json::from_value(value.clone())
+        let mut config: Self = serde_json::from_value(value.clone())
             .map_err(|_| "postgres_admin requires a DSN and explicit grants")?;
         let pg = tokio_postgres::Config::from_str(&config.dsn)
             .map_err(|_| "invalid postgres_admin DSN")?;
@@ -89,34 +96,44 @@ impl Config {
         {
             return Err("postgres_admin requires a local host or K3s Service DNS with a password file, database and dedicated user");
         }
-        if config.grants.is_empty() {
+        if config.grants.is_empty() && config.row_crud.is_none() {
             return Err("postgres_admin requires at least one grant");
         }
         for grant in &config.grants {
-            let valid_subject = grant
-                .subject
-                .strip_prefix("static:")
-                .is_some_and(crate::auth::is_token_id)
-                || grant.subject.strip_prefix("oauth:").is_some_and(|id| {
-                    !id.is_empty()
-                        && id.len() <= 128
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-                });
-            if !valid_subject
+            if !valid_grant_subject(&grant.subject)
                 || grant.target.qualified().is_err()
                 || grant.destinations.is_empty()
-                || grant
-                    .destinations
-                    .iter()
-                    .any(|name| Kind::from_destination(name).is_none())
+                || grant.destinations.iter().any(|name| {
+                    Kind::from_destination(name).is_none_or(|kind| kind.operation().is_some())
+                })
             {
                 return Err("invalid postgres_admin grant");
             }
         }
+        config.row_task = config
+            .row_crud
+            .take()
+            .map(|rows| rows.bind(pg, config.password_file.clone()))
+            .transpose()?;
         Ok(config)
     }
+
+    pub(crate) fn assemble_rows(&self) -> Option<CrudTask> {
+        self.row_task.clone().map(rows::assemble)
+    }
+}
+
+fn valid_grant_subject(subject: &str) -> bool {
+    subject
+        .strip_prefix("static:")
+        .is_some_and(crate::auth::is_token_id)
+        || subject.strip_prefix("oauth:").is_some_and(|id| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        })
 }
 
 fn is_service_dns(host: &str) -> bool {
@@ -206,6 +223,7 @@ enum Request {
     CreateTable(CreateTable),
     AddColumn(AddColumn),
     DeleteRow(DeleteRow),
+    Crud(CrudRequest),
 }
 
 impl Payload for Request {
@@ -216,6 +234,7 @@ impl Payload for Request {
             Self::CreateTable(_) => Kind::CreateTable,
             Self::AddColumn(_) => Kind::AddColumn,
             Self::DeleteRow(_) => Kind::DeleteRow,
+            Self::Crud(request) => rows::kind(request.action.operation()),
         }
     }
 }
@@ -228,6 +247,8 @@ enum Failure {
     Conflict,
     Unavailable,
     CommitUncertain,
+    MethodNotAllowed,
+    Crud(CrudError),
 }
 
 impl Failure {
@@ -242,6 +263,12 @@ impl Failure {
                 503,
                 "PostgreSQL commit outcome unknown; inspect before retrying",
             ),
+            Self::MethodNotAllowed => (405, "method_not_allowed"),
+            Self::Crud(CrudError::Invalid) => (400, "invalid PostgreSQL row CRUD request"),
+            Self::Crud(CrudError::Denied) => return Self::Denied.response(),
+            Self::Crud(CrudError::Conflict) => return Self::Conflict.response(),
+            Self::Crud(CrudError::Unavailable) => return Self::Unavailable.response(),
+            Self::Crud(CrudError::CommitUncertain) => return Self::CommitUncertain.response(),
         };
         (status, json!({"error": error}))
     }
@@ -251,11 +278,13 @@ enum Outcome {
     TableCreated,
     ColumnAdded,
     RowDeleted(Option<BTreeMap<String, String>>),
+    Crud(CrudOutcome),
 }
 
 struct Context<'a> {
     config: &'a Config,
     principal: &'a Principal,
+    rows: Option<&'a CrudTask>,
 }
 
 impl Context<'_> {
@@ -277,6 +306,16 @@ struct Admission;
 
 impl AdmissionPolicy<Context<'_>> for Admission {
     fn admit(&self, header: &Header, ctx: &Context<'_>) -> Result<(), AdmissionDenied> {
+        if let Some(operation) =
+            Kind::from_destination(header.route().destination()).and_then(Kind::operation)
+        {
+            return ctx
+                .rows
+                .zip(ctx.principal.subject.as_deref())
+                .filter(|(task, subject)| task.admits(subject, operation))
+                .map(|_| ())
+                .ok_or(AdmissionDenied);
+        }
         if ctx.config.grants.iter().any(|grant| {
             ctx.principal.subject.as_ref() == Some(&grant.subject)
                 && grant.destinations.contains(header.route().destination())
@@ -323,10 +362,34 @@ fn bridge<'a>() -> Bridge<'static, Request, Context<'a>, Outcome, Failure, Admis
             db::delete_row(ctx.config, request).map(Outcome::RowDeleted)
         })
         .expect("unique delete-row route");
+    for kind in [
+        Kind::CrudCreate,
+        Kind::CrudRead,
+        Kind::CrudUpdate,
+        Kind::CrudDelete,
+    ] {
+        routes
+            .register(kind.route(), kind, |request, ctx| {
+                let Request::Crud(request) = request else {
+                    unreachable!()
+                };
+                let (task, subject) = ctx
+                    .rows
+                    .zip(ctx.principal.subject.as_deref())
+                    .ok_or(Failure::Denied)?;
+                rows::run(task, subject, request).map(Outcome::Crud)
+            })
+            .expect("unique CRUD route");
+    }
     Bridge::new(routes.freeze(), Admission)
 }
 
-fn envelope(headers: &[(String, String)], body: &[u8]) -> Result<Envelope<Request>, Failure> {
+fn envelope(
+    method: &str,
+    query: Option<&str>,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> Result<Envelope<Request>, Failure> {
     const INVALID: Failure = Failure::Invalid("invalid Forge dispatch metadata or payload");
     const ROUTING_HEADERS: [&str; 5] = [
         "forge-envelope-version",
@@ -349,6 +412,9 @@ fn envelope(headers: &[(String, String)], body: &[u8]) -> Result<Envelope<Reques
         return Err(INVALID);
     }
     let kind = Kind::from_destination(single("Forge-Destination")?).ok_or(Failure::Unknown)?;
+    if kind.method() != method {
+        return Err(Failure::MethodNotAllowed);
+    }
     let mut header = Header::new(kind.route(), single("Forge-Request-Id")?).map_err(|_| INVALID)?;
     if !header_get_all(headers, "Forge-Correlation-Id").is_empty() {
         header = header
@@ -359,21 +425,31 @@ fn envelope(headers: &[(String, String)], body: &[u8]) -> Result<Envelope<Reques
         Kind::CreateTable => Request::CreateTable(decode(body).map_err(|()| INVALID)?),
         Kind::AddColumn => Request::AddColumn(decode(body).map_err(|()| INVALID)?),
         Kind::DeleteRow => Request::DeleteRow(decode(body).map_err(|()| INVALID)?),
+        Kind::CrudCreate | Kind::CrudRead | Kind::CrudUpdate | Kind::CrudDelete => Request::Crud(
+            rows::decode_request(kind.operation().ok_or(INVALID)?, query, body)?,
+        ),
     };
     Ok(Envelope::new(header, request))
 }
 
 pub(crate) fn dispatch(
     config: &Config,
+    rows: Option<&CrudTask>,
     principal: &Principal,
+    method: &str,
+    query: Option<&str>,
     headers: &[(String, String)],
     body: &[u8],
 ) -> (u16, Value) {
-    let envelope = match envelope(headers, body) {
+    let envelope = match envelope(method, query, headers, body) {
         Ok(envelope) => envelope,
         Err(error) => return error.response(),
     };
-    let ctx = Context { config, principal };
+    let ctx = Context {
+        config,
+        principal,
+        rows,
+    };
     match bridge()
         .dispatch(envelope, &ctx)
         .map(|response| response.payload)
@@ -381,6 +457,7 @@ pub(crate) fn dispatch(
         Ok(Outcome::TableCreated) => (201, json!({"created": true})),
         Ok(Outcome::ColumnAdded) => (200, json!({"added": true})),
         Ok(Outcome::RowDeleted(key)) => (200, json!({"deleted": key.is_some(), "key": key})),
+        Ok(Outcome::Crud(outcome)) => rows::response(outcome),
         Err(DispatchError::Admission(_)) => Failure::Denied.response(),
         Err(DispatchError::UnknownRoute(_)) => Failure::Unknown.response(),
         Err(DispatchError::PayloadMismatch(_)) => {

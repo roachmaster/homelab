@@ -38,6 +38,8 @@ allowed_edges:
   - { source: forge-mcp-db, target: forge-core, kind: normal }
   - { source: forge-mcp-db, target: forge-mcp, kind: normal }
   - { source: forge-mcp-db, target: forge-macros, kind: normal }
+  - { source: forge-mcp-db, target: forge-postgres, kind: normal }
+  - { source: forge-mcp-db, target: forge-postgres, kind: dev }
   - { source: forge-ide-ui, target: forge-macros, kind: normal }
   - { source: forge-ide-web, target: forge-ide-ui, kind: normal }
   - { source: forge-ide-web, target: forge-core, kind: normal }
@@ -57,6 +59,7 @@ allowed_edges:
   - { source: forge-scene, target: forge-ci-service, kind: dev }
   - { source: forge-scene, target: forge-k8s, kind: dev }
   - { source: forge-scene, target: forge-mcp-db, kind: dev }
+  - { source: forge-scene, target: forge-postgres, kind: dev }
   - { source: forge-scene, target: forge-core, kind: dev }
   - { source: forge-scene, target: forge-foundation, kind: dev }
   - { source: forge-scene, target: forge-jobs, kind: dev }
@@ -101,8 +104,6 @@ allowed_edges:
   - { source: forge-mcp, target: forge-core, kind: normal }
   - { source: forge-mcp-host, target: forge-core, kind: normal }
   - { source: forge-mcp-host, target: forge-mcp, kind: normal }
-  - { source: forge-postgres, target: forge-mcp-db, kind: dev }
-  - { source: forge-postgres, target: forge-scene, kind: dev }
   - { source: forge-postgres, target: forge-core, kind: normal }
   - { source: forge-postgres, target: forge-macros, kind: normal }
   - { source: forge-postgres, target: forge-clients, kind: normal }

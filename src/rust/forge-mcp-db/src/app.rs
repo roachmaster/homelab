@@ -14,6 +14,7 @@ use crate::config::Config;
 use crate::sql_guard::{check_read_only, first_word, strip_literals, GuardError};
 
 mod pages;
+mod postgres;
 
 pub const SERVER_NAME: &str = "homelab-mcp-postgres";
 pub const SERVER_VERSION: &str = "0.1.0";
@@ -315,6 +316,7 @@ pub struct McpApp {
     pub config: Arc<Config>,
     pub auth: Arc<dyn Authenticator>,
     pub backend: Backend,
+    postgres_rows: Option<forge_postgres::task::CrudTask>,
     task_reader: Option<crate::task_read::TaskReader>,
     task_submitter: Option<crate::task_submit::Submitter>,
     pub limiter: Arc<FailureLimiter>,
@@ -328,19 +330,6 @@ pub struct McpApp {
 }
 
 impl McpApp {
-    pub(crate) fn postgres_dispatch(
-        &self,
-        config: &crate::postgres_admin::Config,
-        principal: &Principal,
-        headers: &[(String, String)],
-        body: &[u8],
-    ) -> (u16, Value) {
-        let Some(_slot) = self.slots.acquire(Duration::from_secs(2)) else {
-            return (503, json!({"error": "postgres_query_capacity_unavailable"}));
-        };
-        crate::postgres_admin::dispatch(config, principal, headers, body)
-    }
-
     pub fn new(
         config: Arc<Config>,
         auth: Arc<dyn Authenticator>,
@@ -352,7 +341,12 @@ impl McpApp {
             .task_submit
             .clone()
             .map(crate::task_submit::Submitter::new);
+        let postgres_rows = config
+            .postgres_admin
+            .as_ref()
+            .and_then(crate::postgres_admin::Config::assemble_rows);
         McpApp {
+            postgres_rows,
             login_limiter: Arc::new(FailureLimiter::new(
                 login.failures,
                 login.window_seconds,

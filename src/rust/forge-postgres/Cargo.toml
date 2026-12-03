@@ -43,14 +43,7 @@ uuid = { version = "1", features = ["v4", "v5"] }
 nix = { version = "0.31", features = ["fs", "user", "signal"] }
 
 [dev-dependencies]
-forge-mcp-db.workspace = true
 forge-clients = { path = "../forge-clients", features = ["process", "git", "test-doubles"] }
-forge-scene = { path = "../forge-scene" }
-
-[[test]]
-name = "bdd_boot"
-path = "tests/bdd_boot.rs"
-required-features = ["test-doubles"]
 
 [[bin]]
 name = "forge-pg-proxy"

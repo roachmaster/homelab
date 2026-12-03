@@ -615,7 +615,7 @@ fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_
 }
 
 #[test]
-fn branch_backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
+fn backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
     let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
     let section = makefile
         .split("\nbackend-suites:")
@@ -623,8 +623,8 @@ fn branch_backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
         .and_then(|rest| rest.split("\nci-preflight:").next())
         .expect("Makefile backend-suites: section exists");
     assert!(
-        section.contains("-p forge-postgres --features test-doubles --test bdd_boot"),
-        "backend-suites SCOPE=branch must run forge-postgres bdd_boot with test-doubles"
+        section.contains("-p forge-scene --test bdd_forge_postgres_boot"),
+        "backend-suites must run the PostgreSQL boot and CRUD BDD target"
     );
     assert!(
         section.matches("check-test-summary").count() >= 2,

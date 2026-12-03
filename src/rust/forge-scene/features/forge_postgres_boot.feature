@@ -1,5 +1,5 @@
 # Postgres boot module registration, upstream store bindings, and ProofFs double.
-# Bindings: forge-postgres/tests/bdd_boot.rs.
+# Bindings: forge-scene/tests/bdd_forge_postgres_boot.rs.
 
 Feature: Postgres boot module provides all store bindings without eager I/O
   The Postgres boot module validates connection parameters purely, provides all

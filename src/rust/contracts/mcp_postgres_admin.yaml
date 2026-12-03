@@ -2,3 +2,7 @@ routes:
   - {kind: CreateTable, destination: postgres.table.create}
   - {kind: AddColumn, destination: postgres.column.add}
   - {kind: DeleteRow, destination: postgres.row.delete}
+  - {kind: CrudCreate, destination: postgres.crud.create}
+  - {kind: CrudRead, destination: postgres.crud.read}
+  - {kind: CrudUpdate, destination: postgres.crud.update}
+  - {kind: CrudDelete, destination: postgres.crud.delete}

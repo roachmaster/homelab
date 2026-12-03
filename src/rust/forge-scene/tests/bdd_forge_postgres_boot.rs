@@ -8,7 +8,10 @@ use forge_postgres::boot::{
 use forge_scene::bdd::{ensure, verify, Steps};
 use std::path::PathBuf;
 
-const FEATURE: &str = include_str!("../../forge-scene/features/forge_postgres_boot.feature");
+#[path = "bdd_forge_postgres_boot/crud.rs"]
+mod crud;
+
+const FEATURE: &str = include_str!("../features/forge_postgres_boot.feature");
 
 #[derive(Default)]
 struct World {

@@ -1,8 +1,9 @@
-use super::*;
+use super::super::*;
 use crate::app::Authenticator;
 use crate::auth::FailureLimiter;
 use crate::backend::Backend;
 use crate::config::load_config;
+use std::io::Read;
 use std::net::Shutdown;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -356,5 +357,8 @@ fn forge_route_checks_auth_method_content_type_and_destination_in_order() {
     assert_eq!(denied.status, 403, "{}", denied.body);
 }
 
-#[path = "http_oauth_test.rs"]
+#[path = "oauth.rs"]
 mod oauth;
+
+#[path = "crud.rs"]
+mod crud;

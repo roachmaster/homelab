@@ -37,15 +37,22 @@ fn exact_grants_and_header_variant_mismatch_precede_database_access() {
     let body = br#"{"payload":{"target":{"schema":"app","table":"messages"},"key":{"id":1}}}"#;
     let delete = headers("postgres.row.delete");
     let no_grant = principal("static:bbbbbbbbbbbb");
-    assert_eq!(dispatch(&config, &no_grant, &delete, body).0, 403);
+    assert_eq!(
+        dispatch(&config, None, &no_grant, "POST", None, &delete, body).0,
+        403
+    );
     let allowed = principal(subject);
     let wrong_table = br#"{"payload":{"target":{"schema":"app","table":"other"},"key":{"id":1}}}"#;
-    assert_eq!(dispatch(&config, &allowed, &delete, wrong_table).0, 403);
-    let mut wrong = envelope(&delete, body).unwrap();
+    assert_eq!(
+        dispatch(&config, None, &allowed, "POST", None, &delete, wrong_table).0,
+        403
+    );
+    let mut wrong = envelope("POST", None, &delete, body).unwrap();
     wrong.header = Header::new(Kind::AddColumn.route(), "mismatched").unwrap();
     let ctx = Context {
         config: &config,
         principal: &allowed,
+        rows: None,
     };
     assert!(matches!(
         bridge().dispatch(wrong, &ctx),
@@ -56,12 +63,12 @@ fn exact_grants_and_header_variant_mismatch_precede_database_access() {
 #[test]
 fn reject_positional_columns_duplicate_keys_and_unknown_metadata() {
     let create = headers("postgres.table.create");
-    assert!(envelope(&create, br#"{"payload":{"target":{"schema":"app","table":"messages"},"columns":[["id","integer",false,false]]}}"#).is_err());
+    assert!(envelope("POST", None, &create, br#"{"payload":{"target":{"schema":"app","table":"messages"},"columns":[["id","integer",false,false]]}}"#).is_err());
     let mut delete = headers("postgres.row.delete");
     let duplicate =
         br#"{"payload":{"target":{"schema":"app","table":"messages"},"key":{"id":1,"id":2}}}"#;
-    assert!(envelope(&delete, duplicate).is_err());
+    assert!(envelope("POST", None, &delete, duplicate).is_err());
     delete.push(("Forge-Subject".into(), "static:aaaaaaaaaaaa".into()));
     let valid = br#"{"payload":{"target":{"schema":"app","table":"messages"},"key":{"id":1}}}"#;
-    assert!(envelope(&delete, valid).is_err());
+    assert!(envelope("POST", None, &delete, valid).is_err());
 }

@@ -5,16 +5,14 @@
 //! and the route table. OAuth routes arrive with the OAuth
 //! module.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::app::{
-    error_response, McpApp, MAX_BODY_BYTES, MCP_PATH, PRESENCE_PATH, PROTOCOL_VERSIONS,
-};
+use crate::app::{error_response, McpApp, MCP_PATH, PRESENCE_PATH, PROTOCOL_VERSIONS};
 use crate::auth::{header_get, header_get_all, Principal};
 use crate::dispatch_wire;
 
@@ -80,79 +78,10 @@ fn handle_connection(stream: TcpStream, app: Arc<McpApp>) {
     }
 }
 
+mod forge_dispatch;
+mod framing;
+
 impl Conn {
-    fn read_request(&mut self) -> bool {
-        let mut line = String::new();
-        match self.reader.read_line(&mut line) {
-            Ok(0) | Err(_) => return false,
-            Ok(_) => {}
-        }
-        let mut parts = line.trim_end().split(' ');
-        let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
-            return false;
-        };
-        self.method = method.to_string();
-        self.path = path.to_string();
-        self.headers = Vec::new();
-        loop {
-            let mut header_line = String::new();
-            match self.reader.read_line(&mut header_line) {
-                Ok(0) | Err(_) => return false,
-                Ok(_) => {}
-            }
-            let header_line = header_line.trim_end();
-            if header_line.is_empty() {
-                break;
-            }
-            if self.headers.len() > 256 {
-                return false;
-            }
-            if let Some((name, value)) = header_line.split_once(':') {
-                self.headers
-                    .push((name.trim().to_string(), value.trim().to_string()));
-            }
-        }
-        true
-    }
-
-    /// consume_request_body(): drain Content-Length bytes so a
-    /// reused keep-alive connection stays aligned.
-    fn consume_body(&mut self) -> BodyResult {
-        if let Some(result) = &self.body_cache {
-            return result.clone();
-        }
-        let result = self.read_body();
-        if result.0.is_none() {
-            self.close_connection = true;
-        }
-        self.body_cache = Some(result.clone());
-        result
-    }
-
-    fn read_body(&mut self) -> BodyResult {
-        let transfer = header_get(&self.headers, "Transfer-Encoding")
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase();
-        if !transfer.is_empty() && transfer != "identity" {
-            return (None, Some("missing"));
-        }
-        let Some(raw_length) = header_get(&self.headers, "Content-Length") else {
-            return (Some(Vec::new()), None);
-        };
-        let Ok(length) = raw_length.trim().parse::<i64>() else {
-            return (None, Some("missing"));
-        };
-        if length < 0 || length as usize > MAX_BODY_BYTES {
-            return (None, Some("too_large"));
-        }
-        let mut data = vec![0u8; length as usize];
-        match self.reader.read_exact(&mut data) {
-            Ok(()) => (Some(data), None),
-            Err(_) => (None, Some("unreadable")),
-        }
-    }
-
     fn send_json(&mut self, status: u16, body: Option<&Value>, extra: &[(&str, String)]) {
         self.consume_body();
         let data = body
@@ -328,7 +257,13 @@ impl Conn {
     }
 
     fn dispatch(&mut self) {
-        if self.path == dispatch_wire::PATH {
+        if self.path == dispatch_wire::PATH
+            || (self.method == "GET"
+                && self
+                    .path
+                    .split_once('?')
+                    .is_some_and(|(path, _)| path == dispatch_wire::PATH))
+        {
             self.forge_dispatch();
             return;
         }
@@ -349,79 +284,6 @@ impl Conn {
                 self.send_json(501, Some(&json!({"error": "not_implemented"})), &[]);
             }
         }
-    }
-
-    fn forge_dispatch(&mut self) {
-        // Reject ambiguous framing before the shared body reader consumes it.
-        let lengths = header_get_all(&self.headers, "Content-Length");
-        let length = match lengths.as_slice() {
-            [] => Some(0),
-            [length] if length.bytes().all(|byte| byte.is_ascii_digit()) => {
-                length.parse::<usize>().ok()
-            }
-            _ => None,
-        };
-        if length.is_none()
-            || header_get(&self.headers, "Transfer-Encoding").is_some()
-            || header_get(&self.headers, "Expect").is_some()
-        {
-            self.close_connection = true;
-            self.body_cache = Some((None, Some("invalid")));
-            self.send_json(400, Some(&json!({"error": "invalid_request_framing"})), &[]);
-            return;
-        }
-        if length.is_some_and(|length| length > dispatch_wire::BODY_LIMIT) {
-            self.close_connection = true;
-            self.body_cache = Some((None, Some("too_large")));
-            self.send_json(413, Some(&json!({"error": "request_too_large"})), &[]);
-            return;
-        }
-        let app = Arc::clone(&self.app);
-        let Some(config) = app.config.postgres_admin.as_ref() else {
-            self.send_json(404, Some(&json!({"error": "not_found"})), &[]);
-            return;
-        };
-        if ["Host", "Origin", "Authorization"]
-            .iter()
-            .any(|name| header_get_all(&self.headers, name).len() > 1)
-        {
-            self.send_json(
-                400,
-                Some(&json!({"error": "ambiguous_request_headers"})),
-                &[],
-            );
-            return;
-        }
-        if !self.admit() {
-            return;
-        }
-        let Some(principal) = self.authenticate() else {
-            return;
-        };
-        if self.method != "POST" {
-            self.send_json(
-                405,
-                Some(&json!({"error": "method_not_allowed"})),
-                &[("Allow", "POST".into())],
-            );
-            return;
-        }
-        let content_type = header_get_all(&self.headers, "Content-Type");
-        if content_type.as_slice() != ["application/json"] {
-            self.send_json(
-                415,
-                Some(&json!({"error": "expected_application_json"})),
-                &[],
-            );
-            return;
-        }
-        let (body, _) = self.consume_body();
-        let Some(body) = body else {
-            self.send_json(400, Some(&json!({"error": "invalid_request_body"})), &[]);
-            return;
-        };
-        let (status, result) = app.postgres_dispatch(config, &principal, &self.headers, &body);
-        self.send_json(status, Some(&result), &[]);
     }
 
     fn do_get(&mut self) {
@@ -860,5 +722,4 @@ impl Conn {
 }
 
 #[cfg(test)]
-#[path = "http_test.rs"]
 mod tests;

@@ -23,6 +23,7 @@ serde_yaml_ng = "=0.10.0"
 forge-ci-service = { path = "../forge-ci-service", features = ["test-doubles"] }
 forge-k8s = { path = "../forge-k8s", features = ["test-doubles"] }
 forge-mcp-db = { path = "../forge-mcp-db", features = ["test-doubles"] }
+forge-postgres = { workspace = true, features = ["test-doubles"] }
 forge-core.workspace = true
 forge-foundation.workspace = true
 forge-jobs = { path = "../forge-jobs", features = ["test-doubles"] }

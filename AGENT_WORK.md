@@ -1,5 +1,18 @@
 # Current Homelab handoff
 
+## PostgreSQL row CRUD
+
+`forge-mcp-db` serves the four `postgres.crud.*` destinations on the
+existing authenticated Forge dispatch path when `postgres_admin.row_crud`
+is configured. The PostgreSQL backend renders resource policies from
+`resources/crud_policies.yaml` and uses the Task, manager, DAO, and
+selected I/O client. Each module and strategy group owns its tests.
+
+The initial `agent_labels` resource needs a provisioned table and a
+dedicated role before deployment. Its real SQL test is part of the main
+PG16 fixture suite. The PostgreSQL boot and CRUD scenarios run from
+`forge-scene` in both backend gate scopes.
+
 ## December 3 coverage assignments
 
 Use the common Codex source in each agent's assigned PVC checkout.

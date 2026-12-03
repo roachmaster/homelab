@@ -36,7 +36,6 @@ integration_suites:
   - { package: forge-host, target: bdd_boot }
   - { package: forge-ide-web-host, target: bdd_boot }
   - { package: forge-portal-release-actor, target: bdd_boot }
-  - { package: forge-postgres, target: bdd_boot }
   - { package: forge-scene, target: bdd_forge_ci_service }
   - { package: forge-scene, target: bdd_forge_jenkins_boot }
   - { package: forge-scene, target: bdd_forge_jobs_boot }
@@ -44,6 +43,7 @@ integration_suites:
   - { package: forge-scene, target: bdd_forge_mcp_boot }
   - { package: forge-scene, target: bdd_forge_mcp_db_boot }
   - { package: forge-scene, target: bdd_forge_mcp_host_boot }
+  - { package: forge-scene, target: bdd_forge_postgres_boot }
   - { package: forge-scene, target: bdd_forge_repo_boot }
   - { package: forge-scene, target: bdd_forge_system_local }
   - { package: forge-scene, target: bdd_forge_usage_boot }

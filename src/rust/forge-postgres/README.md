@@ -28,6 +28,55 @@ locations. A file can also depend on concrete `PgSession` or `Tx` operations
 without opening a socket itself. Those callers need a separate migration
 to the manager and DAO boundary.
 
+## Declared row CRUD
+
+The MCP service's authenticated `/forge/v1/dispatch` gateway binds one row
+CRUD destination to each supported method. Older schema-administration
+destinations still accept POST under their separate grants.
+
+| Method | Destination | Operation arguments |
+| --- | --- | --- |
+| POST | `postgres.crud.create` | `resource`, UUID `id`, object of text `fields` |
+| GET | `postgres.crud.read` | Query parameters `resource` and optional `id`, or `after` and `limit` for a page |
+| PATCH | `postgres.crud.update` | `resource`, UUID `id`, `expected_revision`, text `fields` |
+| DELETE | `postgres.crud.delete` | `resource`, UUID `id` |
+
+Use the normal Forge route headers with contract version 1. The mutation
+arguments belong in a JSON `payload` object. GET accepts an empty body.
+Only the owner derived from the configured grant can access the row. An
+update whose key and expected revision match no visible row returns 409.
+
+`resources/crud_policies.yaml` declares the table, allowed columns, and
+strategy IDs. The render macro compiles it into the strategy catalog.
+The opt-in `postgres_admin.row_crud` server settings bind a profile and
+grant operations to authenticated subjects. This example grants Alice's
+static token identity all four operations on a prepared table.
+
+```json
+{
+  "postgres_admin": {
+    "dsn": "host=/run/postgresql dbname=forge_agent user=forge_row_crud",
+    "row_crud": {
+      "profile": "agent_store",
+      "grants": [
+        {
+          "subject": "static:aaaaaaaaaaaa",
+          "resource": "agent_labels",
+          "owner": "alice",
+          "operations": ["create", "read", "update", "delete"]
+        }
+      ]
+    }
+  }
+}
+```
+
+The declared `agent_labels` table uses a UUID primary key, text owner,
+bigint revision, bounded non-null text label, and nullable timestamp
+`deleted_at`. The main PG16 test creates that schema in its disposable
+fixture. Deployments need a provisioned table and a dedicated role with
+the table grants required by the enabled strategies.
+
 ## Proxy operation
 
 `forge-pg-proxy --config /etc/homelab-forge/forge-pg-proxy/config.json` is the
