@@ -8,8 +8,7 @@ use crate::progress::{ProgressFailure, ProgressReader};
 use crate::types::{CliOutcome, Invocation, StopProof};
 use crate::workspace::WorkspaceLease;
 use forge_clients::process::{
-    EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent, StreamKind,
-    StreamSpawnRequest, SystemProcessSession,
+    EnvPolicy, ExitStatus, ProcessHandle, StreamEvent, StreamKind, StreamSpawnRequest,
 };
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -337,11 +336,11 @@ impl CommandRunnerProvider {
         let max_wall = policy_document(POLICY_ID)["max_wall_seconds"]
             .as_u64()
             .unwrap_or(1800);
-        let started = Instant::now();
+        let started = self.clock.now();
         let mut deadline = started + Duration::from_secs(max_wall + 15);
         let outer_deadline =
             started + Duration::from_secs((EXTENDED_WALL_BOUND_SECONDS + 15) as u64);
-        let mut next_hint = Instant::now();
+        let mut next_hint = self.clock.now();
         let mut used_fallback = false;
         loop {
             let expected = if invocation.backend == "grok" && invocation.transport.is_none() {
@@ -363,7 +362,7 @@ impl CommandRunnerProvider {
                 ("PATH".to_string(), "/usr/bin:/bin".to_string()),
                 ("LANG".to_string(), "C.UTF-8".to_string()),
             ]);
-            let mut handle = match SystemProcessSession::default().spawn(StreamSpawnRequest {
+            let mut handle = match self.process_sessions.spawn(StreamSpawnRequest {
                 argv: command,
                 cwd: None,
                 env: EnvPolicy::Cleared {
@@ -410,11 +409,11 @@ impl CommandRunnerProvider {
             state.process = Some(handle);
             let mut stdin_done = false;
             let mut cleanup_deadline: Option<Instant> = None;
-            let mut next_progress = Instant::now();
+            let mut next_progress = self.clock.now();
             let mut reads = 2usize;
             while reads > 0 {
                 if let Some(progress) = &mut state.progress {
-                    if errors.is_empty() && !stop.is_set() && Instant::now() >= next_progress {
+                    if errors.is_empty() && !stop.is_set() && self.clock.now() >= next_progress {
                         match progress.poll() {
                             Ok(()) => {}
                             Err(ProgressFailure::Invalid) => errors.push(failed(
@@ -424,22 +423,22 @@ impl CommandRunnerProvider {
                                 "Agent progress persistence is uncertain; review is required.",
                             )),
                         }
-                        next_progress = Instant::now() + Duration::from_secs(1);
+                        next_progress = self.clock.now() + Duration::from_secs(1);
                     }
                 }
                 if let Some(hint) = &mut callbacks.deadline_hint {
-                    if Instant::now() >= next_hint {
+                    if self.clock.now() >= next_hint {
                         if let Some(remaining) = hint() {
                             if remaining > 0.0 {
                                 let candidate =
-                                    Instant::now() + Duration::from_secs_f64(remaining + 15.0);
+                                    self.clock.now() + Duration::from_secs_f64(remaining + 15.0);
                                 deadline = deadline.max(outer_deadline.min(candidate));
                             }
                         }
-                        next_hint = Instant::now() + Duration::from_secs(1);
+                        next_hint = self.clock.now() + Duration::from_secs(1);
                     }
                 }
-                if Instant::now() >= deadline && errors.is_empty() {
+                if self.clock.now() >= deadline && errors.is_empty() {
                     errors.push(failed(
                         "Agent exceeded its declared wall-time resource bound.",
                     ));
@@ -447,10 +446,10 @@ impl CommandRunnerProvider {
                 if (stop.is_set() || !errors.is_empty()) && !interrupted {
                     interrupted = true;
                     let _ = self.supervisor.stop(&lease.unit_name);
-                    cleanup_deadline = Some(Instant::now() + Duration::from_secs(20));
+                    cleanup_deadline = Some(self.clock.now() + Duration::from_secs(20));
                 }
                 if let Some(limit) = cleanup_deadline {
-                    if Instant::now() >= limit {
+                    if self.clock.now() >= limit {
                         break;
                     }
                 }
@@ -545,7 +544,7 @@ impl CommandRunnerProvider {
                 }
             }
             // Bounded wait for the launcher (process.wait(15)).
-            let wait_limit = Instant::now() + Duration::from_secs(15);
+            let wait_limit = self.clock.now() + Duration::from_secs(15);
             let mut returncode: Option<i32> = None;
             let map_code = |status: ExitStatus| match status {
                 ExitStatus::Exited(code) => Some(code),
@@ -562,10 +561,10 @@ impl CommandRunnerProvider {
                         break;
                     }
                     None => {
-                        if Instant::now() >= wait_limit {
+                        if self.clock.now() >= wait_limit {
                             break;
                         }
-                        std::thread::sleep(Duration::from_millis(50));
+                        self.clock.sleep(Duration::from_millis(50));
                     }
                 }
             }
@@ -635,7 +634,7 @@ impl CommandRunnerProvider {
                 && !parser.saw_work
                 && !parser.complete
                 && parser.response.is_empty()
-                && Instant::now() + Duration::from_secs(15) < deadline
+                && self.clock.now() + Duration::from_secs(15) < deadline
                 && crate::cli_argv::is_stale_codex_session(
                     &parser.error_messages,
                     &parser.stderr_tail,

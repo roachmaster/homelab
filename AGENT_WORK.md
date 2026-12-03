@@ -1,5 +1,23 @@
 # Current Homelab handoff
 
+## Workspace coverage campaign (December 3)
+
+Codex owns the implementation on `feature/codex` and draft PR #52.
+The clean baseline `3bcb4ab6` measured 113,431 of 201,406 lines (56.32%).
+Measure the same branch suite at the 60% checkpoint and 65% campaign target.
+The main merge gate remains strictly above 85%. The baseline invocation,
+fixture inventory, focused logs and production-file comparisons are under
+`/mnt/data/homelab-build/forge-coverage-campaign.KiRp5Oxv`.
+
+First wave exercises the native verification and delivery ports, real runner
+preparation and streaming execution, owner continuation and retry through
+the transaction fixture, and PostgreSQL request and context admission.
+Use the existing branch PostgreSQL policy. Compound cursor SQL coverage is
+staged in the required disposable PG16 suite. Protected hosted re-observation
+still needs the sanctioned UID-0 verifier and exact bound result fixtures.
+Apply the independently drafted remote-review and owner reverification tests
+after the first consolidated measurement, then rerank by uncovered lines.
+
 Codex owns the Rust deployment cutoff on `feature/codex`. On November 28,
 the live v4 publisher submitted merged main `d1902d5a` to Jenkins. Build #162
 passed all 46 checks on schema 56. Its receipt supplied 46 stage results and

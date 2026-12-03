@@ -144,7 +144,7 @@ impl CommandRunnerProvider {
             }
         }
         if progress {
-            crate::progress::provision(&scratch)
+            (self.provision_progress)(&scratch)
                 .map_err(|_| failed("Agent public progress channel is unavailable."))?;
             prompt.push_str(
                 "\n\nPublish a plan before editing (required for success), then report milestones:\n\

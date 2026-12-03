@@ -147,8 +147,8 @@ fn workflow_feedback_wrong_mode_is_a_plan_binding_failure() {
 
 struct NullGit;
 impl GitRunner for NullGit {
-    fn git(&mut self, _repo: &Path, _args: &[&str]) -> Result<String, WorkerError> {
-        Ok(String::new())
+    fn git(&mut self, repo: &Path, args: &[&str]) -> Result<String, WorkerError> {
+        panic!("unexpected Git request in {repo:?}: {args:?}")
     }
 }
 
@@ -208,4 +208,184 @@ fn jenkins_counters_keep_positive_i64_bounds() {
     ] {
         assert!(!valid_jenkins_counter(&value));
     }
+}
+
+struct ReviewWorkspace(WorkspaceLease);
+
+impl ReviewWorkspace {
+    fn new() -> Self {
+        let directory =
+            std::env::temp_dir().join(format!("forge-review-context-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join(".git"), b"gitdir: fixture\n").unwrap();
+        std::fs::write(directory.join("source.rs"), b"pub fn fixture() {}\n").unwrap();
+        Self(WorkspaceLease {
+            path: directory.clone(),
+            repository: directory.clone(),
+            git_directory: directory.join(".git"),
+            ..workspace()
+        })
+    }
+}
+
+impl Drop for ReviewWorkspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0.path);
+    }
+}
+
+fn repair_feedback(workspace: &WorkspaceLease) -> Value {
+    json!({
+        "version": 1,
+        "feedback_id": u(7),
+        "task_id": workspace.task_id,
+        "parent_attempt_id": u(8),
+        "plan_decision_id": u(12),
+        "source_revision": 3,
+        "parent_result_sha256": "a".repeat(64),
+        "reconciliation_receipt_id": u(13),
+        "workspace_digest": workspace.digest(&mut NullGit).unwrap(),
+        "workspace_digest_kind": "native_receipt",
+        "candidate_commit": workspace.base_revision,
+        "integration_base": "c".repeat(40),
+        "gate_manifest_sha256": "d".repeat(64),
+        "round": 1,
+        "disposition": "repair",
+        "agent_profile": "codex-author",
+        "summary": "A check requires repair.",
+        "findings": []
+    })
+}
+
+fn bind_feedback(lease: &mut Lease, feedback: Value, note: &str) -> Value {
+    let raw = forge_work::canonical::canonical_json(&feedback);
+    lease.feedback_id = Some(u(7));
+    lease.feedback_sha256 = Some(forge_work::canonical::sha256_hex(raw.as_bytes()));
+    json!({"feedback":feedback, "feedback_json":raw, "legacy_resume_note":note})
+}
+
+#[test]
+fn review_context_loads_a_seeded_repair_with_exact_resume_receipt() {
+    let workspace = ReviewWorkspace::new();
+    let feedback = repair_feedback(&workspace.0);
+    let mut lease = lease();
+    lease.mode = "implement".into();
+    lease.plan_decision_id = Some(u(12));
+    lease.resume_attempt_id = Some(u(8));
+    lease.resume_workspace_digest = feedback["workspace_digest"].as_str().map(str::to_owned);
+    let envelope = bind_feedback(&mut lease, feedback.clone(), "Resume reviewed repair");
+
+    let context = validate_review_context(&lease, &workspace.0, Some(envelope), &mut NullGit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(context.feedback_id, Some(u(7)));
+    assert_eq!(context.sha256, lease.feedback_sha256.unwrap());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&context.content).unwrap(),
+        feedback
+    );
+    assert_eq!(context.legacy_resume_note, "Resume reviewed repair");
+    assert!(context.build.is_none() && context.author_handoff.is_none());
+}
+
+#[test]
+fn review_context_rejects_feedback_and_workspace_identity_drift() {
+    let workspace = ReviewWorkspace::new();
+    let baseline = repair_feedback(&workspace.0);
+    for (field, replacement) in [
+        ("feedback_id", json!(u(15))),
+        ("task_id", json!(u(15))),
+        ("agent_profile", json!("different-author")),
+        ("plan_decision_id", json!(u(15))),
+        ("workspace_digest", json!("e".repeat(64))),
+    ] {
+        let mut lease = lease();
+        lease.plan_decision_id = Some(u(12));
+        let mut feedback = baseline.clone();
+        feedback[field] = replacement;
+        let envelope = bind_feedback(&mut lease, feedback, "");
+        assert_eq!(
+            validate_review_context(&lease, &workspace.0, Some(envelope), &mut NullGit)
+                .unwrap_err(),
+            WorkerError::protocol(REVIEW_MESSAGE),
+            "{field}"
+        );
+    }
+    let mut lease = lease();
+    let envelope = bind_feedback(&mut lease, baseline, "");
+    std::fs::write(workspace.0.path.join("source.rs"), b"source changed").unwrap();
+    assert_eq!(
+        validate_review_context(&lease, &workspace.0, Some(envelope), &mut NullGit).unwrap_err(),
+        WorkerError::protocol(REVIEW_MESSAGE)
+    );
+}
+
+#[test]
+fn review_context_candidate_tree_excludes_git_metadata_only_for_linked_repair() {
+    let workspace = ReviewWorkspace::new();
+    let mut feedback = repair_feedback(&workspace.0);
+    feedback["workspace_digest_kind"] = json!("candidate_tree");
+    feedback["workspace_digest"] = json!(workspace.0.source_digest(&mut NullGit).unwrap());
+    let mut lease = lease();
+    lease.mode = "implement".into();
+    let envelope = bind_feedback(&mut lease, feedback, "");
+    assert!(
+        validate_review_context(&lease, &workspace.0, Some(envelope.clone()), &mut NullGit)
+            .is_err()
+    );
+
+    lease.parent_task_id = Some(u(21));
+    lease.repair_source_review_id = Some(u(22));
+    lease.repair_candidate_commit = Some(workspace.0.base_revision.clone());
+    std::fs::write(workspace.0.path.join(".git"), b"gitdir: replacement\n").unwrap();
+    let context = validate_review_context(&lease, &workspace.0, Some(envelope), &mut NullGit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(context.feedback_id, lease.feedback_id);
+}
+
+#[test]
+fn review_context_does_not_resume_a_different_attempt_with_the_same_workspace() {
+    let workspace = ReviewWorkspace::new();
+    let feedback = repair_feedback(&workspace.0);
+    let mut lease = lease();
+    lease.mode = "implement".into();
+    lease.resume_attempt_id = Some(u(99));
+    lease.resume_workspace_digest = feedback["workspace_digest"].as_str().map(str::to_owned);
+    let envelope = bind_feedback(&mut lease, feedback, "");
+    assert_eq!(
+        validate_review_context(&lease, &workspace.0, Some(envelope), &mut NullGit).unwrap_err(),
+        WorkerError::protocol(REVIEW_MESSAGE)
+    );
+}
+
+#[test]
+fn workflow_feedback_rejects_records_outside_the_lease_and_the_current_plan() {
+    let (lease, envelope, plan) = feedback_fixture();
+    for (lease_field, bad) in [
+        ("review", u(42)),
+        ("workflow", u(42)),
+        ("source", u(42)),
+        ("profile", "other-author".into()),
+    ] {
+        let mut changed = lease.clone();
+        match lease_field {
+            "review" => changed.workflow_feedback_review_id = Some(bad),
+            "workflow" => changed.workflow_id = Some(bad),
+            "source" => changed.task_id = bad,
+            "profile" => changed.agent_profile = bad,
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            validate_workflow_feedback(&changed, Some(envelope.clone()), Some(&plan), None)
+                .unwrap_err(),
+            peer_check("feedback.binding"),
+            "{lease_field}"
+        );
+    }
+    let changed_plan = json!({"plan_attempt_id": u(58), "plan_sha256": plan["plan_sha256"]});
+    assert_eq!(
+        validate_workflow_feedback(&lease, Some(envelope), Some(&changed_plan), None).unwrap_err(),
+        peer_check("feedback.plan_binding")
+    );
 }

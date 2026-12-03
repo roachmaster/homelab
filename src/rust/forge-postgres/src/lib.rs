@@ -15,6 +15,8 @@ pub mod gpu_adapter;
 pub mod gpu_worker;
 pub mod inference_runs;
 pub mod jenkins_store_adapter;
+#[cfg(test)]
+mod jenkins_store_adapter_test;
 pub mod jetstream_outbox;
 #[cfg(feature = "jetstream")]
 pub mod jetstream_worker;
