@@ -283,11 +283,35 @@ pub fn tunnel_origin(
         .build()
         .into();
     let bearer = format!("Bearer {token}");
-    let current = || cloudflare(agent.get(&url).header("Authorization", &bearer).call());
+    reconcile_origin(
+        declaration,
+        input.apply,
+        input.restore,
+        || cloudflare(agent.get(&url).header("Authorization", &bearer).call()),
+        |config| {
+            let body = json!({"config": config}).to_string();
+            cloudflare(
+                agent
+                    .put(&url)
+                    .header("Authorization", &bearer)
+                    .header("Content-Type", "application/json")
+                    .send(body.as_bytes()),
+            )
+        },
+    )
+}
+
+fn reconcile_origin(
+    declaration: TunnelDeclaration,
+    apply: bool,
+    restore: bool,
+    mut current: impl FnMut() -> Result<Value, K8sError>,
+    replace: impl FnOnce(Value) -> Result<Value, K8sError>,
+) -> Result<TunnelReport, K8sError> {
     let snapshot = current()?;
     let mut config = snapshot.clone();
-    let needs_update = update_origin(&mut config, &declaration, input.restore)?;
-    let changed = input.apply && needs_update;
+    let needs_update = update_origin(&mut config, &declaration, restore)?;
+    let changed = apply && needs_update;
     if changed {
         // Cloudflare replaces the configuration as a whole. A second read
         // detects a change made while this request was preparing its update.
@@ -296,21 +320,14 @@ pub fn tunnel_origin(
                 "the tunnel configuration changed during this operation",
             ));
         }
-        let body = json!({"config": config}).to_string();
-        let mut observed = cloudflare(
-            agent
-                .put(&url)
-                .header("Authorization", &bearer)
-                .header("Content-Type", "application/json")
-                .send(body.as_bytes()),
-        )?;
-        if update_origin(&mut observed, &declaration, input.restore)? {
+        let mut observed = replace(config)?;
+        if update_origin(&mut observed, &declaration, restore)? {
             return Err(K8sError::HttpProbe(
                 "Cloudflare returned a different tunnel route".into(),
             ));
         }
     }
-    let (prior, desired) = if input.restore {
+    let (prior, desired) = if restore {
         (declaration.gateway_origin, declaration.expected_origin)
     } else {
         (declaration.expected_origin, declaration.gateway_origin)
@@ -588,3 +605,7 @@ mod tests {
         assert!(!update_origin(&mut config, &declaration, true).unwrap());
     }
 }
+
+#[cfg(test)]
+#[path = "tunnel_reconcile_test.rs"]
+mod tunnel_reconcile_tests;

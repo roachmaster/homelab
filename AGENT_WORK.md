@@ -16,13 +16,20 @@ additional 3,329 covered lines in unchanged production files. Formatting,
 import, dependency, file-size and process-exec guards passed with scoped
 strict Clippy and the CI preflight.
 
-The next batch exercises exact owner and reviewer replay, feedback and
-post-fix recovery, peer verdict and preparation ingress, worker review and
-continuation, native publication and repair, MCP OAuth, repo graph traversal,
-K3s image and verifier workflows, and the PostgreSQL catalog. Use the matched
-branch suite after focused regression tests. The compound cursor SQL scenario
-is staged in the required disposable PG16 suite. Protected verifier results
-and positive PostgreSQL transactions are qualified separately.
+The second wave crossed 60% at `4cbb925f`. Its matched workspace run
+covered 132,929 of 205,406 lines (64.72%), with 2,158 passed, zero failed
+and two opt-in tests ignored. Published head `d9c5a52d` adds the
+BDD assertion lint corrections. It passed scoped Clippy and CI preflight.
+
+The third wave exercises continuation, superseding and external recovery,
+post-merge evidence, exact-tree merges, release rollback and repair,
+Jenkins progress, GPU inference and continuation cache, portal activation,
+MCP presence, and guarded K3s migration, storage and tunnel behavior.
+The exact source and official result are recorded in `wave3-revision` and
+`wave3-compare.txt` in the evidence directory. Check those before reporting
+the 65% target or publishing. The compound cursor SQL test is staged in
+the required disposable PG16 suite. Positive protected verifier and
+database qualification use their existing sanctioned pipelines.
 
 Codex owns the Rust deployment cutoff on `feature/codex`. On November 28,
 the live v4 publisher submitted merged main `d1902d5a` to Jenkins. Build #162

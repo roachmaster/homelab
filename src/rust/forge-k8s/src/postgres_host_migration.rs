@@ -239,3 +239,7 @@ pub(crate) fn migrate(
     }
     Ok(backup)
 }
+
+#[cfg(test)]
+#[path = "postgres_host_migration_test.rs"]
+mod tests;
