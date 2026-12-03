@@ -10,6 +10,10 @@ use std::path::PathBuf;
 
 #[path = "bdd_forge_postgres_boot/crud.rs"]
 mod crud;
+#[path = "bdd_forge_postgres_boot/external_api.rs"]
+mod external_api;
+#[path = "bdd_forge_postgres_boot/scripted_db.rs"]
+mod scripted_db;
 
 const FEATURE: &str = include_str!("../features/forge_postgres_boot.feature");
 
