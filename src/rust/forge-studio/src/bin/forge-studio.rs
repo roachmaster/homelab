@@ -461,3 +461,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 #[path = "forge-studio/wire_test.rs"]
 mod wire_tests;
+
+#[cfg(test)]
+#[path = "forge-studio/config_test.rs"]
+mod config_test;
