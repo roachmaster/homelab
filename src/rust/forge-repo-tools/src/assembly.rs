@@ -5,6 +5,7 @@ use crate::affected_build::{
     check_affected_plan_deferral, run_affected, AffectedOptions, AffectedRunOutcome,
 };
 use crate::ast_graph::write_ast_graph;
+use crate::audit_postgres::{audit_postgres_connections, PostgresConnectionSite};
 use crate::boot_check::{check_boot, BootReceipt};
 use crate::cargo_tools::{run_cargo_helper, CargoHelperOptions, CargoHelperOutcome};
 use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
@@ -152,6 +153,13 @@ where
         root: Option<&Path>,
     ) -> Result<ProcessExecReport, RepoToolError> {
         check_process_exec(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn audit_postgres_connections(
+        &self,
+        root: Option<&Path>,
+    ) -> Result<Vec<PostgresConnectionSite>, RepoToolError> {
+        audit_postgres_connections(&self.fs, root.unwrap_or(&self.rust_root))
     }
 
     pub fn check_test_summary_file(

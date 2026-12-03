@@ -6,6 +6,7 @@
 pub mod affected_build;
 pub mod assembly;
 pub mod ast_graph;
+pub mod audit_postgres;
 pub mod boot;
 pub mod boot_check;
 pub mod cargo_tools;
@@ -45,6 +46,7 @@ pub use ast_graph::{
     build_ast_graph, collect_global_file_digests, default_ast_output_path, write_ast_graph,
     DESIGN_DOC_FILES, GLOBAL_TRACKED_FILES, PORTAL_RUST_CRATES, UI_ASSET_FILES,
 };
+pub use audit_postgres::{audit_postgres_connections, PostgresConnectionSite};
 pub use cargo_tools::{
     feature_args, run_cargo_helper, split_shell_words, CargoHelperOptions, CargoHelperOutcome,
 };

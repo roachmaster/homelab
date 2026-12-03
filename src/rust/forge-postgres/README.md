@@ -1,5 +1,35 @@
 # Optional PostgreSQL proxy
 
+## PostgreSQL request and connection boundary
+
+Route each external database request through the existing authenticated API
+and its Forge Bridge. The Bridge selects the backend task from the route
+header and checks the payload matches the operation. Bootstrap injects the
+PostgreSQL manager into that task.
+
+1. The manager selects the operation, owner scope, and connection profile
+   from trusted configuration and the admitted request.
+2. The DAO owns SQL, bind parameters, and the transaction plan for that
+   operation. It executes the prepared request through its injected
+   `IoClient`. Transaction-dependent decisions can use typed reads and
+   writes on the same transaction.
+3. The native `IoClient` opens the configured connection, passes prepared
+   statements and parameters to the driver, and returns typed results.
+   Route selection, grants, and request preparation stay above this client.
+
+Branch tests select a memory or scripted client through the same factory.
+Main's required disposable PostgreSQL 16 suite verifies database roles,
+SQL, locks, and transaction atomicity.
+
+Run `forge-repo audit-postgres-connections src/rust` to locate raw driver
+dials. The report includes fixtures and existing transport implementations
+for review. Use `--format json` for machine-readable file and line
+locations. A file can also depend on concrete `PgSession` or `Tx` operations
+without opening a socket itself. Those callers need a separate migration
+to the manager and DAO boundary.
+
+## Proxy operation
+
 `forge-pg-proxy --config /etc/homelab-forge/forge-pg-proxy/config.json` is the
 native replacement for the retired Python proxy. The source unit selects
 `/opt/homelab-forge/event-current/bin/forge-pg-proxy`, inside the same immutable
