@@ -388,9 +388,9 @@ the same crate for the baseline, implementation, and verification
 phases. A baseline job mounts the checkout read-only and runs the
 locked offline build, tests, and package coverage with the pinned Rust
 toolchain. It records the source and keeps the report and Cargo cache
-under `/workspace/coverage` on that agent's PVC. The clients job enables
-the features selected by the workspace so its filesystem and streaming
-tests run.
+under `/workspace/coverage` on that agent's PVC. Package jobs include
+the extra features selected by workspace dependencies, such as the
+client filesystem tests and the MCP test doubles.
 
 The implementation phase clones the assigned branch into a separate
 candidate on the same PVC. The native CLI can edit its assigned crate.

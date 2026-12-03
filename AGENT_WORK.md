@@ -9,13 +9,20 @@ in the last complete workspace report at `24244f57`.
 
 - Grok owns the `forge-clients` filesystem and typed client batch on
   `feature/grok`. Forge launched `forge-grok-coverage-implement-03`.
-  Baseline job `forge-grok-coverage-baseline-04` selects the workspace's
-  union of client features. The earlier default-feature package run
-  omitted the filesystem tests and is excluded from this comparison.
+  Baseline job `forge-grok-coverage-baseline-04` passed 27 tests with the
+  workspace's client features. Standalone coverage was 1,882/3,653
+  (51.52%). Other crates' tests also exercise the client in the workspace
+  suite. Forge launched `forge-grok-coverage-implement-04` and
+  `forge-grok-coverage-baseline-05` for the `forge-mcp-db` app and
+  dispatch admission batch.
 - Antigravity owns the `forge-ci-verifier` source observation and
   process result batch on `feature/agy`. Forge launched
-  `forge-agy-coverage-implement-03` and
-  `forge-agy-coverage-baseline-03`.
+  `forge-agy-coverage-implement-03`. Baseline job
+  `forge-agy-coverage-baseline-03` passed 40 tests at 3,914/5,640
+  (69.40%). Its next job, `forge-agy-coverage-implement-04`, covers
+  `forge-asset-cook` showcase and raster outputs. Baseline job
+  `forge-agy-coverage-baseline-04` passed 11 tests at 3,021/4,608
+  (65.56%).
 - Codex verifies the receipts and owns the small design and MCP
   contract batches and consolidated workspace measurement. Baselines
   and verification use the existing Cargo caches. Retain the branch

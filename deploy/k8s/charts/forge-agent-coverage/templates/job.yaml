@@ -17,8 +17,15 @@
 {{- $cargo := printf "%s/bin/cargo" $rust -}}
 {{- $report := printf "%s/%s.txt" $root .Release.Name -}}
 {{- $common := list "--manifest-path" "src/rust/Cargo.toml" "--offline" "--locked" "--jobs" "2" "-p" $crate -}}
-{{- if eq $crate "forge-clients" -}}
-{{- $common = concat $common (list "--features" "disk,fs,git,jetstream,node,process-streaming,test-doubles") -}}
+{{- $workspaceFeatures := dict
+    "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
+    "forge-mcp" "test-doubles"
+    "forge-mcp-db" "test-doubles"
+    "forge-mcp-host" "test-doubles"
+    "forge-postgres" "pg-fixture,test-doubles"
+-}}
+{{- with get $workspaceFeatures $crate -}}
+{{- $common = concat $common (list "--features" .) -}}
 {{- end -}}
 {{- $checkout := "homelab" -}}
 {{- if eq $phase "verify" -}}
