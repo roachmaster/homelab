@@ -1,5 +1,33 @@
 # Current Homelab handoff
 
+## Agent coverage execution (December 3)
+
+Forge launched package CI and native implementation Jobs in `cicd` on
+the two retained agent PVCs. The smoke proxies are separate. The
+candidate checkouts remain on each agent's own branch in a separate
+directory on its PVC. The Job pins the existing CLI and allows writes
+only in that agent's crate.
+
+- `forge-grok-coverage-baseline-02` built all targets and passed 246
+  tests for `forge-work-publication` at `b23410c0`. Its package-only
+  baseline is 19,315 of 27,647 lines (69.86%).
+- `forge-agy-coverage-baseline-02` built all targets and passed 186
+  tests for `forge-work-worker` at `0ea416ea`. Its package-only
+  baseline is 15,880 of 20,967 lines (75.74%). The retry uses a private
+  temp directory for the existing provider state test.
+- Antigravity completed `forge-agy-coverage-implement-02` with three
+  runner continuation tests. Its candidate passed the all-targets build
+  and 189 tests with 16,073 of 21,095 lines covered (76.19%).
+  Unchanged `runner/invocation.rs` gained 12 covered lines and
+  `cli_parser.rs` gained 45. The patch remains on its PVC.
+- Grok's saved sign-in was rejected before any coding turn. The
+  device authorization needs the account owner. Its offline build,
+  test and coverage baseline are complete.
+
+These runs use Rust 1.97.1, cargo-llvm-cov 0.9.2, default package targets,
+and the branch PostgreSQL fixture setting. Workspace BDD coverage stays a
+separate metric. The runner captures evidence under `/mnt/data/homelab-build/forge-agent-coverage-run.fayXld9j`.
+
 ## Active coverage split (December 3)
 
 Grok and Antigravity share the exact Codex source tree from `0ea416ea`
