@@ -32,6 +32,7 @@ use forge_k8s::k3s::parse::{
 use forge_k8s::k3s::tasks::K3sNamespacesInput;
 use forge_k8s::port::{
     CliHelmClient, CliK3sClient, HelmRequest, K3sRequest, KubectlOutput, MemoryHttpProbeClient,
+    WorkloadLogTarget,
 };
 use forge_k8s::validation::{
     validate_api_host, validate_chart_path, validate_dns_label, validate_https_url,
@@ -42,6 +43,37 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+
+#[test]
+fn workload_logs_selects_a_job_or_deployment_without_shell_arguments() {
+    for (target, resource) in [
+        (WorkloadLogTarget::Deployment, "deployment/coverage-run"),
+        (WorkloadLogTarget::Job, "job/coverage-run"),
+    ] {
+        let request = build_k3s_process_request(
+            &K8sConfig::default().k3s,
+            &K3sRequest::WorkloadLogs {
+                namespace: "cicd".into(),
+                release: "coverage-run".into(),
+                container: "report".into(),
+                target,
+            },
+        )
+        .unwrap();
+        assert!(request.argv.ends_with(
+            &[
+                "logs",
+                resource,
+                "--namespace",
+                "cicd",
+                "--container",
+                "report",
+                "--tail=100"
+            ]
+            .map(str::to_owned)
+        ));
+    }
+}
 
 fn repo_root() -> PathBuf {
     let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

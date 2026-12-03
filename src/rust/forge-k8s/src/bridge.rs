@@ -156,6 +156,7 @@ pub enum K8sPayload {
         namespace: String,
         release: String,
         container: String,
+        target: crate::port::WorkloadLogTarget,
     },
     AgentSmokeCheck(agent_smoke::Agent),
     LoadBalancerPlan(load_balancer::PlanInput),
@@ -519,6 +520,7 @@ where
                 namespace,
                 release,
                 container,
+                target,
             } = payload
             else {
                 unreachable!()
@@ -528,6 +530,7 @@ where
                 namespace,
                 release,
                 container,
+                target,
             })?;
             if response.exit_code != 0 {
                 return Err(K8sError::CommandFailed {

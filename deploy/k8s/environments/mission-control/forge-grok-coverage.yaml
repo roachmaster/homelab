@@ -1,0 +1,16 @@
+agent: grok
+phase: baseline
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+cliSha256: add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
+assignment: >-
+  Implement one small coverage batch for src/rust/forge-work-publication on feature/grok.
+  Read AGENTS.md and .agents/skills/improve-forge-coverage/SKILL.md.
+  Use the existing native_jenkins/source_publication_tests.rs fixture and lifecycle store to
+  exercise a currently uncovered real publish_source branch.
+  Prefer persistent v2 branch reservation, lease-fenced publication, durable replay or
+  rejection of unrelated head or stale ownership. Keep the actual decisions in the provider.
+  Use existing scripted Git and store ports, reject unexpected effects, and assert the exact
+  result and side effects. Make actual edits in your assigned crate only. Keep the batch small
+  and cohesive. Avoid changing production policy, dependencies, CI configuration or coverage
+  exclusions. Forge will run all checks separately offline. End by naming the edited files and
+  the behaviors covered.

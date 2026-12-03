@@ -151,6 +151,7 @@ pub enum K3sRequest {
         namespace: String,
         release: String,
         container: String,
+        target: WorkloadLogTarget,
     },
     AgentSmokeExec {
         agent: crate::agent_smoke::Agent,
@@ -185,6 +186,13 @@ pub enum K3sRequest {
         path: PathBuf,
         content: Vec<u8>,
     },
+}
+
+/// Controller type for a bounded workload log read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkloadLogTarget {
+    Deployment,
+    Job,
 }
 
 /// Bounded response returned from a `K3sRequest`.

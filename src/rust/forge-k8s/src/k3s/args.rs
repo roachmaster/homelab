@@ -4,7 +4,7 @@ use crate::config::K3sConfig;
 use crate::error::K8sError;
 use crate::helm::postgres::POSTGRES_NAMESPACE;
 use crate::k3s::postgres_sql::validate_database;
-use crate::port::K3sRequest;
+use crate::port::{K3sRequest, WorkloadLogTarget};
 use crate::validation::{
     validate_dns_label, validate_https_url, validate_k3s_version, validate_label_selector,
     validate_no_parent_traversal, validate_safe_token,
@@ -251,14 +251,19 @@ pub fn build_k3s_process_request(
             namespace,
             release,
             container,
+            target,
         } => {
             validate_dns_label("namespace", namespace)?;
             validate_dns_label("release", release)?;
             validate_dns_label("container", container)?;
             let mut argv = kubectl_base_argv(config)?;
+            let kind = match target {
+                WorkloadLogTarget::Deployment => "deployment",
+                WorkloadLogTarget::Job => "job",
+            };
             argv.extend([
                 "logs".into(),
-                format!("deployment/{release}"),
+                format!("{kind}/{release}"),
                 "--namespace".into(),
                 namespace.clone(),
                 "--container".into(),

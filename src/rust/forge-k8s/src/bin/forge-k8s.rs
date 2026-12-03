@@ -43,7 +43,9 @@ use forge_k8s::helm::tasks::{
 use forge_k8s::k3s::{schema_pipeline::SchemaAction, tasks::K3sInstallInput};
 use forge_k8s::load_balancer;
 use forge_k8s::mcp_release::{TunnelInput, Verifiers};
-use forge_k8s::port::{CliHelmClient, CliK3sClient, HostService, TcpHttpProbeClient};
+use forge_k8s::port::{
+    CliHelmClient, CliK3sClient, HostService, TcpHttpProbeClient, WorkloadLogTarget,
+};
 use forge_k8s::verify::contract::HelmContractCheckInput;
 use forge_k8s::verify::health::HelmServiceHealthInput;
 use forge_k8s::verify::smoke::LiveK3sSmokeInput;
@@ -79,7 +81,7 @@ fn usage() -> &'static str {
   forge-k8s base-image plan --file <values.yaml>
   forge-k8s base-image build --file <values.yaml> --archive <absolute-path.tar>
   forge-k8s base-image import --file <values.yaml> --archive <absolute-path.tar>
-  forge-k8s workload-logs --namespace <ns> --release <name> --container <name> [--config <config.yaml>]
+  forge-k8s workload-logs --namespace <ns> --release <name> --container <name> [--job] [--config <config.yaml>]
   forge-k8s agent-smoke-check <grok|agy> [--config <config.yaml>]
   forge-k8s load-balancer plan --file <values.yaml> [--check-cluster] [--config <config.yaml>]
   forge-k8s load-balancer <apply|rollback> --file <values.yaml> --provider-file <tunnel.yaml> --api-token-file <path> [--config <config.yaml>]
@@ -578,6 +580,11 @@ fn run() -> Result<(), String> {
                         container: flag_value(&args, "--container")
                             .ok_or("missing --container")?
                             .into(),
+                        target: if args.iter().any(|arg| arg == "--job") {
+                            WorkloadLogTarget::Job
+                        } else {
+                            WorkloadLogTarget::Deployment
+                        },
                     },
                 )
             } else {

@@ -1,0 +1,16 @@
+agent: agy
+phase: baseline
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+cliSha256: f3f384bd2c15a74a036ebc3b0a2f48695cc6e56523ba0f9524fb6e4c4adb3baa
+assignment: >-
+  Implement one small coverage batch for src/rust/forge-work-worker on feature/agy.
+  Read AGENTS.md and .agents/skills/improve-forge-coverage/SKILL.md.
+  Extend runner/context_test.rs or the existing runner tests using the real
+  CommandRunnerProvider and the existing Sessions recorder.
+  Cover Antigravity continuation through its actual third provider slot: a valid retryable
+  plan propagates the bound conversation ID, an independent review skips lookup, or a failed
+  selection returns needs_reconcile before staging or spawning.
+  Cover at least one full observable behavior with real decisions and strict typed doubles.
+  Make actual edits in your assigned crate only. Preserve production policy, dependencies and
+  coverage exclusions. Forge will run all checks separately offline.
+  End by naming the edited files and the behaviors covered.

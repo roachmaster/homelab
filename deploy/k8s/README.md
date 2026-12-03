@@ -377,6 +377,29 @@ reconciliation commit after checking that it preserves both histories
 and has the exact Codex tree. The assigned checkout advances only by
 fast-forward. The modes operate offline and keep publication separate.
 
+### Agent crate coverage jobs
+
+The `forge-agent-coverage` chart uses each agent's retained workspace PVC.
+The two tracked `forge-*-coverage.yaml` declarations select the crate and
+assignment. A baseline job mounts the checkout read-only and runs the
+locked offline build, tests, and package coverage with the pinned Rust
+toolchain. It records the source and keeps the report and Cargo cache
+under `/workspace/coverage` on that agent's PVC.
+
+The implementation phase clones the assigned branch into a separate
+candidate on the same PVC. The native CLI can edit its assigned crate.
+Its job uses the declared HTTPS provider addresses and a private in-memory
+copy of the provider login files. Use a local values overlay for the
+resolved addresses and phase. The verify phase selects the candidate
+release, checks the diff and repeats the offline baseline commands.
+
+Use `forge-k8s helm-apply` with a release name of
+`forge-<agent>-coverage-<phase>-<run>` in `cicd`. Check builds, tests,
+provider execution and the coverage total with `forge-k8s workload-logs
+--job` and the appropriate container name. The coverage container uses
+an agent-owned temporary directory so provider state tests can verify its
+real filesystem permissions.
+
 ### Portal role
 
 The `forge-portal.yaml` declaration pins the binary and matching ABI asset
