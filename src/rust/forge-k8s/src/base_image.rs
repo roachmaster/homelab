@@ -478,3 +478,7 @@ mod tests {
         assert!(containerfile(&rust, &image.name, &image.workdir, image.recipe).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "base_image_lifecycle_test.rs"]
+mod lifecycle_tests;

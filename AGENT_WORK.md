@@ -9,14 +9,20 @@ The main merge gate remains strictly above 85%. The baseline invocation,
 fixture inventory, focused logs and production-file comparisons are under
 `/mnt/data/homelab-build/forge-coverage-campaign.KiRp5Oxv`.
 
-First wave exercises the native verification and delivery ports, real runner
-preparation and streaming execution, owner continuation and retry through
-the transaction fixture, and PostgreSQL request and context admission.
-Use the existing branch PostgreSQL policy. Compound cursor SQL coverage is
-staged in the required disposable PG16 suite. Protected hosted re-observation
-still needs the sanctioned UID-0 verifier and exact bound result fixtures.
-Apply the independently drafted remote-review and owner reverification tests
-after the first consolidated measurement, then rerank by uncovered lines.
+The first wave is published to `feature/codex` at `01d24e22`. Its matched
+workspace run covered 120,317 of 203,144 lines (59.23%) with 2,053 passed,
+zero failures and two opt-in integration tests ignored. The report shows an
+additional 3,329 covered lines in unchanged production files. Formatting,
+import, dependency, file-size and process-exec guards passed with scoped
+strict Clippy and the CI preflight.
+
+The next batch exercises exact owner and reviewer replay, feedback and
+post-fix recovery, peer verdict and preparation ingress, worker review and
+continuation, native publication and repair, MCP OAuth, repo graph traversal,
+K3s image and verifier workflows, and the PostgreSQL catalog. Use the matched
+branch suite after focused regression tests. The compound cursor SQL scenario
+is staged in the required disposable PG16 suite. Protected verifier results
+and positive PostgreSQL transactions are qualified separately.
 
 Codex owns the Rust deployment cutoff on `feature/codex`. On November 28,
 the live v4 publisher submitted merged main `d1902d5a` to Jenkins. Build #162

@@ -819,3 +819,7 @@ pub(super) fn bridge_catalog(config: &WorkApiConfig) -> WorkCatalog {
         .collect();
     WorkCatalog::new(projects)
 }
+
+#[cfg(test)]
+#[path = "catalog_test.rs"]
+mod tests;

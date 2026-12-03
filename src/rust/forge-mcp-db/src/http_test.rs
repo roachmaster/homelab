@@ -104,11 +104,16 @@ fn transact(app: Arc<McpApp>, requests: &[String]) -> Vec<Reply> {
             .parse()
             .unwrap();
         let body = &bytes[end + 4..end + 4 + len];
+        let html = head
+            .lines()
+            .any(|line| line.starts_with("Content-Type: text/html"));
         replies.push(Reply {
             status,
             head,
             body: if body.is_empty() {
                 Value::Null
+            } else if html {
+                Value::String(std::str::from_utf8(body).unwrap().into())
             } else {
                 serde_json::from_slice(body).unwrap()
             },
@@ -350,3 +355,6 @@ fn forge_route_checks_auth_method_content_type_and_destination_in_order() {
     let denied = transact(app, &[request("POST", dispatch_wire::PATH, &headers, body)]).remove(0);
     assert_eq!(denied.status, 403, "{}", denied.body);
 }
+
+#[path = "http_oauth_test.rs"]
+mod oauth;
