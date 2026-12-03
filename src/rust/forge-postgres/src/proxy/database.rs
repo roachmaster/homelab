@@ -6,7 +6,7 @@ use forge_core::io_client::IoClient;
 use futures_util::TryStreamExt;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use tokio_postgres::{types::ToSql, NoTls};
+use tokio_postgres::types::ToSql;
 
 /// An admitted statement and its bound owner scope. A write includes its audit record.
 pub struct ProxyQuery {
@@ -94,9 +94,7 @@ impl PgProxyDatabase {
         ),
         ProxyError,
     > {
-        let (client, connection) = self
-            .pg_config(role)
-            .connect(NoTls)
+        let (client, connection) = crate::io_client::open(&self.pg_config(role))
             .await
             .map_err(|_| ProxyError::Database)?;
         Ok((client, self.runtime.spawn(connection)))

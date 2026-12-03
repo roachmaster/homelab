@@ -520,5 +520,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/registration.rs"]
 mod tests;

@@ -329,8 +329,7 @@ impl DisposablePostgresCluster {
             .dbname("forge_agent")
             .user(user)
             .connect_timeout(Duration::from_secs(2));
-        let (client, connection) = config
-            .connect(tokio_postgres::NoTls)
+        let (client, connection) = crate::io_client::open(&config)
             .await
             .map_err(|error| error.to_string())?;
         tokio::spawn(async move {

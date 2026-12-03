@@ -418,7 +418,7 @@ impl PgPublicationListener {
 
     fn listen(config: &PgConfig, sql: &'static str) -> Result<Self, AdapterError> {
         use std::task::Poll;
-        use tokio_postgres::{AsyncMessage, NoTls};
+        use tokio_postgres::AsyncMessage;
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -426,7 +426,7 @@ impl PgPublicationListener {
             .build()
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
         let (client, connection) = runtime
-            .block_on(config.to_tokio_config().connect(NoTls))
+            .block_on(crate::io_client::open(&config.to_tokio_config()))
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
         let (sender, receiver) = std::sync::mpsc::channel::<()>();
         let driver = runtime.spawn(async move {

@@ -90,8 +90,7 @@ impl Notifications {
             hub.threads.push(std::thread::spawn(move || {
                 while !shared.stop.load(Ordering::Acquire) {
                     runtime.block_on(async {
-                        let Ok((client, mut connection)) =
-                            config.connect(tokio_postgres::NoTls).await
+                        let Ok((client, mut connection)) = crate::io_client::open(&config).await
                         else {
                             return;
                         };

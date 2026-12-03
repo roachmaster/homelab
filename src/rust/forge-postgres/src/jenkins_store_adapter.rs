@@ -24,7 +24,7 @@ use forge_jenkins::store::{
 };
 use serde_json::{json, Value};
 use tokio_postgres::types::ToSql;
-use tokio_postgres::{AsyncMessage, NoTls, Row};
+use tokio_postgres::{AsyncMessage, Row};
 use uuid::Uuid;
 
 use crate::client::PgSession;
@@ -937,7 +937,7 @@ impl PgJenkinsListener {
             .build()
             .map_err(|error| JenkinsStoreError::Unavailable(error.to_string()))?;
         let (client, connection) = runtime
-            .block_on(config.to_tokio_config().connect(NoTls))
+            .block_on(crate::io_client::open(&config.to_tokio_config()))
             .map_err(|error| JenkinsStoreError::Unavailable(error.to_string()))?;
         let (sender, receiver) = std::sync::mpsc::channel::<()>();
         let driver = runtime.spawn(async move {

@@ -2,7 +2,7 @@ use crate::config::PgConfig;
 use crate::error::AdapterError;
 use serde_json::Value;
 use tokio::runtime::{Builder, Runtime};
-use tokio_postgres::{types::ToSql, Client, NoTls, Row};
+use tokio_postgres::{types::ToSql, Client, Row};
 
 /// A synchronous adapter session for a PostgreSQL database.
 pub struct PgSession {
@@ -25,7 +25,8 @@ impl PgSession {
             .enable_all()
             .build()
             .map_err(|e| AdapterError::Protocol(e.to_string()))?;
-        let (client, connection) = rt.block_on(config.to_tokio_config().connect(NoTls))?;
+        let (client, connection) =
+            rt.block_on(crate::io_client::open(&config.to_tokio_config()))?;
         rt.spawn(async move {
             let _ = connection.await;
         });

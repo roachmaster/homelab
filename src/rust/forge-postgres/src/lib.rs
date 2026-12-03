@@ -4,6 +4,7 @@ pub mod candidate_source;
 pub mod client;
 pub mod config;
 pub mod context_providers;
+mod dao;
 pub mod delivery_repair_adapter;
 pub mod delivery_workers_adapter;
 pub mod error;
@@ -14,12 +15,14 @@ pub mod factory;
 pub mod gpu_adapter;
 pub mod gpu_worker;
 pub mod inference_runs;
+mod io_client;
 pub mod jenkins_store_adapter;
 #[cfg(test)]
 mod jenkins_store_adapter_test;
 pub mod jetstream_outbox;
 #[cfg(feature = "jetstream")]
 pub mod jetstream_worker;
+mod manager;
 pub mod model_route_proofs;
 pub mod peer_validator;
 /// This adapter provides a synchronous facade over tokio-postgres, dedicated to PostgreSQL operations.
@@ -38,8 +41,10 @@ pub mod registrar;
 pub mod retry_evidence;
 pub mod review_store;
 pub mod runner_composition;
+pub mod task;
 pub mod tx;
 pub mod usage_store_adapter;
+mod util;
 pub mod work_admission;
 pub mod work_admission_ops;
 pub mod work_admission_resume;
