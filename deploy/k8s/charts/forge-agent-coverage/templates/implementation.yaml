@@ -37,11 +37,12 @@
 {{- $credentials := ternary (list ".grok/auth.json") (list ".gemini/antigravity-cli/antigravity-oauth-token" ".config/antigravity/credential-user-scope") $grok -}}
 {{- $prompt := "" -}}
 {{- if not $login -}}
-{{- $prompt = required "declare one bounded coverage assignment" .Values.assignment -}}
+{{- $assignment := required "declare one bounded coverage assignment" .Values.assignment -}}
+{{- $prompt = printf "Save the first focused test in the PVC checkout before investigating other modules. Write each completed change to disk as you go. Preserve existing edits when resuming.\n\n%s" $assignment -}}
 {{- end -}}
 {{- $argv := ternary
     (list $cli "--no-auto-update" "--trust" "--prompt-file" "/assignment/prompt.txt" "--output-format" "json" "--model" "grok-4.7" "--cwd" $repo "--leader-socket" "/tmp/grok-leader.sock" "--no-memory" "--no-subagents" "--no-plan" "--disable-web-search" "--permission-mode" "dontAsk" "--tools" "read_file,grep,list_dir,search_replace,write" "--allow" "Read(*)" "--allow" "Edit(*)" "--deny" "MCPTool(*)")
-    (list $cli "--settings" "/assignment/agy.json" "--mode" "accept-edits" "--model" "Gemini 4 Neon (High)" "--print-timeout" "540s" "--disable-slash-commands" "--output-format" "stream-json" "--print" $prompt)
+    (list $cli "--settings" "/assignment/agy.json" "--mode" "accept-edits" "--model" "Gemini 4 Neon (High)" "--disable-slash-commands" "--output-format" "stream-json" "--print" $prompt)
     $grok -}}
 {{- if $login -}}
 {{- $argv = list $cli "login" "--device-code" -}}
@@ -114,7 +115,9 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   backoffLimit: 0
+  {{- if $login }}
   activeDeadlineSeconds: {{ add 1200 $delay }}
+  {{- end }}
   template:
     metadata:
       labels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}

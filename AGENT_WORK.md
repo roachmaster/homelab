@@ -1,6 +1,6 @@
 # Current Homelab handoff
 
-## December 4 coverage assignments
+## December 3 coverage assignments
 
 Use the common Codex source in each agent's assigned PVC checkout.
 The matched ledger at `a1e3a393` puts 37 of 38 measured crates strictly
@@ -12,10 +12,25 @@ take separate branch-compatible portions of PostgreSQL.
 | Antigravity | `feature/agy` | Publication composition and the selected observer or store factory |
 | Grok | `feature/grok` | Typed PostgreSQL proxy plans and request behavior through a scripted query client |
 
-Forge uses one-time coverage Jobs for the December 4 baseline,
-implementation, and verification. The planned starts are 08:15, 09:00,
-and 09:30 UTC. Verify each candidate on its own PVC. Use the same
-workspace configuration for the consolidated comparison.
+Forge removed the December 4 delayed Jobs and started the December 3
+coverage batch immediately. Each agent runs baseline, implementation, and
+verification in sequence on its own PVC. Releases end in `2026120301`.
+The common source is `7e7f3599`. Evidence is under
+`/mnt/data/homelab-build/forge-coverage-immediate.8NurYtZo`.
+Use the workspace configuration for the consolidated comparison.
+
+The coverage Jobs have no Forge-imposed deadlines. Implementation
+assignments require the agent to save the first focused test and subsequent
+edits in the candidate checkout. Resume on that same PVC and use the
+verification Job's Git status and test results as evidence.
+
+Grok's candidate changed `proxy/query_test.rs` and passed 99 package
+tests. Its matched branch run rose from 5,411 of 24,915 lines (21.72%)
+to 5,438 of 24,939 (21.81%). Antigravity resumed the same candidate after
+the former nine-minute limit, saved edits to its publication composition
+tests, and passed 100 package tests. Its branch run rose from 5,411 of
+25,266 lines (21.42%) to 5,503 of 25,349 (21.71%). Both candidates
+remain on their assigned PVCs for review.
 
 Branch tests use `register_proxy_with` to keep the real proxy and
 substitute only its prepared-query `IoClient`. The database double
