@@ -28,65 +28,92 @@ pub struct Notifications {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
 }
+
+fn channel_names() -> impl Iterator<Item = &'static str> {
+    catalog()["notify_channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|channel| channel.as_str().unwrap())
+}
+
+fn record_notification(shared: &Shared, listener: &str, channel: &str, payload: &str, pid: i32) {
+    if channel != listener || payload.len() > 8192 {
+        return;
+    }
+    if let Ok(mut state) = shared.state.lock() {
+        let queue = state.channels.get_mut(listener).unwrap();
+        queue.sequence = queue.sequence.saturating_add(1);
+        queue.messages.push_back((
+            queue.sequence,
+            json!({"channel": channel, "payload": payload, "pid": pid}),
+        ));
+        while queue.messages.len() > 1000 {
+            queue.messages.pop_front();
+        }
+        shared.wake.notify_all();
+    }
+}
+
 impl Notifications {
-    pub fn start(proxy: &Proxy) -> Result<Self, ProxyError> {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(State {
-                channels: BTreeMap::new(),
-                cursors: BTreeMap::new(),
+    pub(super) fn new() -> Self {
+        let channels = channel_names()
+            .map(|name| {
+                let queue = Channel {
+                    sequence: 0,
+                    messages: VecDeque::new(),
+                    ready: false,
+                };
+                (name.to_owned(), queue)
+            })
+            .collect();
+        Self {
+            shared: Arc::new(Shared {
+                state: Mutex::new(State {
+                    channels,
+                    cursors: BTreeMap::new(),
+                }),
+                wake: Condvar::new(),
+                stop: AtomicBool::new(false),
             }),
-            wake: Condvar::new(),
-            stop: AtomicBool::new(false),
-        });
-        let mut hub = Self {
-            shared,
             threads: Vec::new(),
-        };
-        for channel in catalog()["notify_channels"].as_array().unwrap() {
-            let name = channel.as_str().unwrap().to_owned();
-            hub.shared
-                .state
-                .lock()
-                .map_err(|_| ProxyError::Closed)?
-                .channels
-                .insert(
-                    name.clone(),
-                    Channel {
-                        sequence: 0,
-                        messages: VecDeque::new(),
-                        ready: false,
-                    },
-                );
+        }
+    }
+
+    pub fn start(proxy: &Proxy) -> Result<Self, ProxyError> {
+        let mut hub = Self::new();
+        for name in channel_names().map(str::to_owned) {
             let shared = hub.shared.clone();
             let config = proxy.pg_config("forge_pg_proxy");
             let runtime = proxy.runtime.clone();
             hub.threads.push(std::thread::spawn(move || {
                 while !shared.stop.load(Ordering::Acquire) {
                     runtime.block_on(async {
-                        let Ok((client, mut connection)) = config.connect(tokio_postgres::NoTls).await else {
+                        let Ok((client, mut connection)) =
+                            config.connect(tokio_postgres::NoTls).await
+                        else {
                             return;
                         };
                         let signal = shared.clone();
                         let label = name.clone();
                         let messages = async move {
                             while !signal.stop.load(Ordering::Acquire) {
-                                let message = tokio::time::timeout(Duration::from_millis(250),
-                                    std::future::poll_fn(|cx| connection.poll_message(cx))).await;
+                                let message = tokio::time::timeout(
+                                    Duration::from_millis(250),
+                                    std::future::poll_fn(|cx| connection.poll_message(cx)),
+                                )
+                                .await;
                                 match message {
-                                    Ok(Some(Ok(tokio_postgres::AsyncMessage::Notification(note)))) => {
-                                        if note.channel() != label || note.payload().len() > 8192 {
-                                            continue;
-                                        }
-                                        if let Ok(mut state) = signal.state.lock() {
-                                            let channel = state.channels.get_mut(&label).unwrap();
-                                            channel.sequence = channel.sequence.saturating_add(1);
-                                            channel.messages.push_back((channel.sequence,
-                                                json!({"channel": note.channel(), "payload": note.payload(), "pid": note.process_id()})));
-                                            while channel.messages.len() > 1000 {
-                                                channel.messages.pop_front();
-                                            }
-                                            signal.wake.notify_all();
-                                        }
+                                    Ok(Some(Ok(tokio_postgres::AsyncMessage::Notification(
+                                        note,
+                                    )))) => {
+                                        record_notification(
+                                            &signal,
+                                            &label,
+                                            note.channel(),
+                                            note.payload(),
+                                            note.process_id(),
+                                        );
                                     }
                                     Ok(Some(Err(_))) | Ok(None) => break,
                                     _ => {}
@@ -95,8 +122,13 @@ impl Notifications {
                         };
                         let driver = tokio::spawn(messages);
                         let command = format!("LISTEN {name}");
-                        if tokio::time::timeout(Duration::from_secs(5), client.batch_execute(&command))
-                            .await.is_ok_and(|r| r.is_ok()) {
+                        if tokio::time::timeout(
+                            Duration::from_secs(5),
+                            client.batch_execute(&command),
+                        )
+                        .await
+                        .is_ok_and(|r| r.is_ok())
+                        {
                             if let Ok(mut state) = shared.state.lock() {
                                 state.channels.get_mut(&name).unwrap().ready = true;
                                 shared.wake.notify_all();
@@ -114,7 +146,9 @@ impl Notifications {
                         }
                     });
                     for _ in 0..20 {
-                        if shared.stop.load(Ordering::Acquire) { break; }
+                        if shared.stop.load(Ordering::Acquire) {
+                            break;
+                        }
                         std::thread::sleep(Duration::from_millis(100));
                     }
                 }
@@ -194,3 +228,7 @@ impl Drop for Notifications {
         self.shutdown();
     }
 }
+
+#[cfg(test)]
+#[path = "notifications_test.rs"]
+mod tests;

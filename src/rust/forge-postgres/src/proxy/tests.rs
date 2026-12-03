@@ -2,12 +2,12 @@ use super::*;
 use forge_core::provider::Factory;
 use serde_json::{json, Value};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
-struct ConfigFixture {
+pub(super) struct ConfigFixture {
     root: PathBuf,
     value: Value,
 }
 impl ConfigFixture {
-    fn new(host: &str) -> Self {
+    pub(super) fn new(host: &str) -> Self {
         let root = std::env::temp_dir().join(format!("forge-proxy-unit-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
@@ -33,7 +33,7 @@ impl ConfigFixture {
             value: json!({"db":{"host":host,"port":5432,"dbname":"forge_agent"},"listen":{"host":"127.0.0.1","port":0},"callers":callers}),
         }
     }
-    fn ready(&self) -> Proxy {
+    pub(super) fn ready(&self) -> Proxy {
         ProxyFactory::new(ProxyConfig::parse(&self.value).unwrap())
             .create()
             .unwrap()
