@@ -408,3 +408,7 @@ fn metadata(record: &Value, now: i64) -> Value {
         "overlap_until": record.pointer("/previous/expires_at")
     })
 }
+
+#[cfg(test)]
+#[path = "credential_store_test.rs"]
+mod tests;
