@@ -65,3 +65,12 @@ pub use registration::{
 };
 
 pub(crate) use ci_event_delivery::{compose_ci_events, SharedCiObserver};
+
+pub(crate) mod compatibility;
+pub mod config;
+#[cfg(feature = "jetstream")]
+pub mod jetstream_worker;
+pub mod publication_composition;
+pub mod runner_composition;
+pub mod worker_composition;
+pub(crate) mod worker_contexts;

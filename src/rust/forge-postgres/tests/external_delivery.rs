@@ -1,3 +1,5 @@
+//! Verifies external delivery leases and replay against disposable PostgreSQL.
+
 #![cfg(feature = "test-support")]
 use forge_postgres::{
     external_delivery_adapter::PgExternalDeliveryStore,

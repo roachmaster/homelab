@@ -6,7 +6,7 @@ mod catalog;
 mod crud_strategy;
 mod orchestrate;
 mod policy;
-mod strategies;
+pub(crate) mod strategies;
 #[cfg(test)]
 mod tests;
 
@@ -18,15 +18,17 @@ pub(crate) use orchestrate::CrudManager;
 pub use policy::CrudGrant;
 pub(crate) use policy::{configured_resource, ResourcePolicy};
 
-mod work_store;
+pub mod work_store;
 pub use work_store::{PgWorkStore, ReviewPolicy};
 
-mod work_catalog;
-pub(crate) use work_catalog::{branch_row_dto, bridge_catalog, profile_label};
-pub use work_catalog::{PgPolicyIdentity, PgWorkCatalog};
+pub(crate) use strategies::work::work_catalog::{branch_row_dto, bridge_catalog, profile_label};
+pub use strategies::work::work_catalog::{PgPolicyIdentity, PgWorkCatalog};
 
-pub use strategies::{PgPostfixEventLock, PgPostfixLedger};
+pub use strategies::PgPostfixLedger;
 
 pub use strategies::{PgCiEventListener, PgCiEventStore};
 
-pub use strategies::{job_from_json, DirectGpuStore};
+pub use strategies::DirectGpuStore;
+
+pub mod ci_event_store;
+pub mod jenkins_store_adapter;

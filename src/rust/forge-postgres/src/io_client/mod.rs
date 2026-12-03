@@ -53,3 +53,9 @@ pub(crate) use proxy_notifications::{ProxyNotice, ProxyNotificationClient};
 pub(crate) use proxy_query::ProxyQueryClient;
 pub use proxy_query::{ProxyAudit, ProxyQuery, ProxyRows};
 pub(crate) use strategies::PgProxyDatabase;
+
+pub mod error;
+
+#[cfg(any(test, feature = "pg-fixture"))]
+#[path = "tests/pg_fixture.rs"]
+pub mod pg_fixture;

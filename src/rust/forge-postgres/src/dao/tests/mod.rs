@@ -3,3 +3,5 @@
 mod admin;
 mod admin_transaction;
 mod prepared;
+
+mod sql_redaction;

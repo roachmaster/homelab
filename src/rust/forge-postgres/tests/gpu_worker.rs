@@ -1,3 +1,5 @@
+//! Verifies queued inference and fenced publication through the GPU worker.
+
 #![cfg(feature = "test-support")]
 use forge_postgres::gpu_adapter::DirectGpuStore;
 use forge_postgres::{

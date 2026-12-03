@@ -1,3 +1,5 @@
+//! CI event admission, emission, replay, and rollback through selected sessions.
+
 use crate::ci_event_store::PgCiEventStore;
 use crate::config::PgConfig;
 use forge_jenkins::config::{parse_jenkins_config, JenkinsConfig};

@@ -15,3 +15,6 @@ pub use command::{
     CrudAction, CrudError, CrudInput, CrudOperation, CrudOutcome, CrudRequest, CrudRow,
 };
 pub use run::CrudTask;
+
+pub mod inference_runs;
+pub mod proxy;

@@ -8,7 +8,7 @@ pub(crate) mod ci_events;
 pub(crate) mod ci_observations;
 mod exact_delete;
 mod execute;
-mod gpu_worker;
+pub mod gpu_worker;
 mod postfix_ledger;
 mod repair_receipt;
 mod session;
@@ -29,3 +29,21 @@ pub use session::DatabaseSession;
 pub(crate) use postfix_ledger::PostfixLedgerDao;
 
 pub use gpu_worker::GpuWorkerApi;
+
+pub mod branch;
+pub mod external_adapter;
+pub mod jetstream_outbox;
+pub(crate) mod projection;
+pub mod reconciler;
+pub mod retry_evidence;
+pub mod tx;
+pub(crate) mod work_receipt_replay;
+pub mod work_rows;
+pub(crate) mod work_sessions;
+pub(crate) mod work_transition;
+pub mod worker;
+pub mod workflow_adapter;
+
+pub mod worker_context;
+
+pub mod work_read_scope;

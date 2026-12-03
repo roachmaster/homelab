@@ -1,3 +1,5 @@
+//! Verifies workspace tab persistence and shared history scope.
+
 #![cfg(feature = "test-support")]
 use forge_postgres::{
     pg_fixture::{pg16_available, DisposablePostgresCluster},

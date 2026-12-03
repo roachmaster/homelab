@@ -57,6 +57,23 @@ notification cancellation and post-fix guard ownership through injected
 clients. Native SQL, LISTEN delivery and database lock behavior require
 the disposable PG16 main suite.
 
+## PostgreSQL module layout
+
+`forge-postgres/src/lib.rs` is the crate's only top-level Rust file and
+contains declarations and exports. The active code lives under `boot/`,
+`task/`, `manager/`, `dao/`, `io_client/`, and `util/`. Concrete
+store and context implementations live under `manager/strategies/`.
+Native PostgreSQL transport lives under `io_client/strategies/`.
+Modules own their tests alongside the implementation directory. The
+crate-root exports preserve existing Forge import paths.
+
+Runner and publication startup code lives in boot, and proxy entry
+points live in task. The workflow and external transaction bindings
+live in the DAO. Peer, review, and build context strategies have separate
+source files and their boot factories select their own scoped sessions.
+Every Rust source file in the crate has a module doc and stays within
+750 lines. Applied migrations and their schema identifiers are preserved.
+
 ## December 3 coverage assignments
 
 Use the common Codex source in each agent's assigned PVC checkout.
