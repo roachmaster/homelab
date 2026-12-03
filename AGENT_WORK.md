@@ -1,5 +1,46 @@
 # Current Homelab handoff
 
+## Active coverage split (December 3)
+
+Grok and Antigravity share the exact Codex source tree from `0ea416ea`
+on their own retained smoke claims. Grok is at reconciliation commit
+`b23410c0`, which keeps both the prior Grok history and Codex history.
+Antigravity fast-forwarded its local checkout to the Codex commit. GitHub
+branch tips remain unchanged.
+
+The latest matched workspace report was 67.77% on `24244f57`. Use the
+named file counts to rank work and establish the next consolidated
+baseline on the current source with the same workspace configuration.
+The main merge gate remains strictly above 85%.
+
+- **Grok, `feature/grok`** owns `forge-work-publication` Native Jenkins
+  source publication and action preparation. `publish.rs` had 412 missed
+  lines and `prepare.rs` had 436. Begin with v2 reservation, lease-fenced
+  push, uncertain push observation, and durable event replay over the
+  existing `SourceFixture` and real `AgentBranchProvider`. Follow with
+  cache receipt mapping and rejection of invalid source or policy.
+  Start with `cargo test -p forge-work-publication native_jenkins`.
+- **Antigravity, `feature/agy`** owns `forge-work-worker` execution
+  outcomes and Antigravity runner continuation. `worker/engine.rs` had
+  321 missed lines and `runner/invocation.rs` had 277. Exercise identical
+  append and publish retries, retained spool integrity, and bounded
+  review correction using the existing worker ports. Verify session
+  lookup, exact conversation propagation, and rejection before launch
+  with the existing `Sessions` recorder. Start with
+  `cargo test -p forge-work-worker --lib runner::tests::context`.
+- **Codex, `feature/codex`** owns the `forge-work` API Bridge and
+  consolidated results. The first batch exercises real submit intent
+  replay, pinned recipe admission, and rejection without duplicate writes.
+
+The two provider audits were delegated and completed locally. The smoke
+pods still operate offline and the deployed MCP configuration has no task
+submission route. The Grok and Antigravity assignments above are local
+handoffs. Keep one writer per checkout and use the existing typed doubles
+for each lane. Run branch tests with `FORGE_DISABLE_DISPOSABLE_POSTGRES=1`.
+Track protected verifier and SQL behavior in the sanctioned integration
+pipelines. Reconciliation and focused test evidence is under
+`/mnt/data/homelab-build/forge-agent-coverage-split.PTSJY4HF`.
+
 ## Workspace coverage campaign (December 3)
 
 Codex owns the implementation on `feature/codex` and draft PR #52.

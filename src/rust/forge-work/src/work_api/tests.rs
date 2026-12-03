@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
 
+mod submit_replay;
+
 #[test]
 fn catalog_author_options_requires_explicit_version_one_before_port_dispatch() {
     let mut body = json!({"kind":"work_catalog","request_id":"fixture"});
