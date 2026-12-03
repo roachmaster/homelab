@@ -328,4 +328,4 @@ pub fn repositories_map(config: &PublicationConfig) -> BTreeMap<String, String> 
 mod worker;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

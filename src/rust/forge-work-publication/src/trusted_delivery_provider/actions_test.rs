@@ -849,6 +849,9 @@ fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_review
     }
 }
 
+#[path = "verification_workflow_tests.rs"]
+mod verification_workflow_tests;
+
 #[test]
 fn cancellation_preserves_uncertain_submission_until_jenkins_proves_queue_removal() {
     let mut fixture = DeliveryFixture::new();
@@ -927,3 +930,6 @@ fn cancellation_does_not_infer_cleanup_from_a_finished_jenkins_build() {
 
 #[path = "candidate_workflow_tests.rs"]
 mod candidate_workflow_tests;
+
+#[path = "worker_flow_tests.rs"]
+mod worker_flow_tests;

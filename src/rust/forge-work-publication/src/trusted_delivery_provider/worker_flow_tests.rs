@@ -1,0 +1,451 @@
+use super::*;
+use crate::external_delivery::{
+    BranchUpsert, DeliveryStoreError, ExternalDeliveryLease, ExternalDeliveryStorePort,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const BRANCH: &str = "feature/codex";
+const PROFILE: &str = "codex-primary";
+const EPOCH: i64 = 19;
+
+#[derive(Debug, PartialEq)]
+enum BranchEffect {
+    Acquire,
+    CheckOwner,
+    Release {
+        reason: String,
+        remote_pr_absent: bool,
+        commit: Option<String>,
+    },
+}
+
+#[derive(Default)]
+struct State {
+    claims: usize,
+    renewals: usize,
+    expire_after: Option<usize>,
+    blocked_by_other: bool,
+    valid_owner: bool,
+    checkpoints: Vec<Value>,
+    effects: Vec<BranchEffect>,
+}
+
+struct Store {
+    pending: bool,
+    lease: ExternalDeliveryLease,
+    state: Rc<RefCell<State>>,
+}
+
+impl ExternalDeliveryStorePort for Store {
+    fn claim(
+        &mut self,
+        worker_id: &str,
+    ) -> Result<Option<ExternalDeliveryLease>, DeliveryStoreError> {
+        assert_eq!(worker_id, "worker-1");
+        self.state.borrow_mut().claims += 1;
+        Ok(std::mem::take(&mut self.pending).then(|| self.lease.clone()))
+    }
+
+    fn renew(&mut self, lease: &ExternalDeliveryLease) -> Result<Value, DeliveryStoreError> {
+        assert_eq!(lease, &self.lease);
+        let mut state = self.state.borrow_mut();
+        state.renewals += 1;
+        Ok(json!(state
+            .expire_after
+            .is_none_or(|limit| state.renewals <= limit)))
+    }
+
+    fn checkpoint(
+        &mut self,
+        lease: &ExternalDeliveryLease,
+        result: &Value,
+    ) -> Result<Value, DeliveryStoreError> {
+        assert_eq!(lease, &self.lease);
+        let mut state = self.state.borrow_mut();
+        assert!(state
+            .expire_after
+            .is_none_or(|limit| state.renewals <= limit));
+        state.checkpoints.push(result.clone());
+        Ok(json!({"recorded": true}))
+    }
+
+    fn agent_branch_acquire(
+        &mut self,
+        project_alias: &str,
+        agent_profile: &str,
+        branch_name: &str,
+        branch_scope: &str,
+        workflow_id: &str,
+        root_task_id: &str,
+        task_id: &str,
+    ) -> Result<Value, DeliveryStoreError> {
+        assert_eq!(
+            (project_alias, agent_profile, workflow_id),
+            ("homelab", PROFILE, PREPARE)
+        );
+        assert_eq!(branch_name, BRANCH);
+        assert_eq!(
+            branch_scope,
+            forge_work_worker::agent_branch::branch_scope_for_branch(BRANCH).unwrap()
+        );
+        assert_eq!((root_task_id, task_id), (CORRELATION, ACTION));
+        let mut state = self.state.borrow_mut();
+        state.effects.push(BranchEffect::Acquire);
+        Ok(json!({"acquired": !state.blocked_by_other, "reservation_epoch": EPOCH}))
+    }
+
+    fn agent_branch_verify_owner(
+        &mut self,
+        project_alias: &str,
+        agent_profile: &str,
+        workflow_id: &str,
+        expected_epoch: i64,
+    ) -> Result<Value, DeliveryStoreError> {
+        assert_eq!(
+            (project_alias, agent_profile, workflow_id),
+            ("homelab", PROFILE, PREPARE)
+        );
+        assert_eq!(expected_epoch, EPOCH);
+        let mut state = self.state.borrow_mut();
+        state.effects.push(BranchEffect::CheckOwner);
+        Ok(json!({"valid": state.valid_owner}))
+    }
+
+    fn agent_branch_upsert(
+        &mut self,
+        _project_alias: &str,
+        _agent_profile: &str,
+        _branch_name: &str,
+        _branch_scope: &str,
+        _upsert: &BranchUpsert,
+    ) -> Result<Value, DeliveryStoreError> {
+        panic!("unexpected branch cache update")
+    }
+
+    fn agent_branch_release(
+        &mut self,
+        project_alias: &str,
+        agent_profile: &str,
+        workflow_id: &str,
+        expected_epoch: i64,
+        release_reason: &str,
+        remote_open_pr_confirmed_none: bool,
+        merge_commit: Option<&str>,
+    ) -> Result<Value, DeliveryStoreError> {
+        assert_eq!(
+            (project_alias, agent_profile, workflow_id),
+            ("homelab", PROFILE, PREPARE)
+        );
+        assert_eq!(expected_epoch, EPOCH);
+        self.state.borrow_mut().effects.push(BranchEffect::Release {
+            reason: release_reason.to_string(),
+            remote_pr_absent: remote_open_pr_confirmed_none,
+            commit: merge_commit.map(str::to_string),
+        });
+        Ok(json!({"released": true}))
+    }
+}
+
+fn scoped_request(mut request: Value) -> Value {
+    request["agent_profile"] = json!(PROFILE);
+    request["source_branch"] = json!(BRANCH);
+    request["root_task_id"] = json!(CORRELATION);
+    request["source_task_id"] = json!(ACTION);
+    request
+}
+
+fn worker(
+    fixture: &DeliveryFixture,
+    kind: &str,
+    mut request: Value,
+    state: State,
+) -> (ExternalDeliveryWorker, Rc<RefCell<State>>) {
+    request["workflow_id"] = json!("untrusted request workflow value");
+    request["project_alias"] = json!("unconfigured request project");
+    request["action_id"] = json!("untrusted request action value");
+    let state = Rc::new(RefCell::new(state));
+    let store = Store {
+        pending: true,
+        lease: ExternalDeliveryLease {
+            action_id: if kind == "cancel" { CANCEL } else { ACTION }.to_string(),
+            workflow_id: PREPARE.to_string(),
+            project_alias: "homelab".to_string(),
+            kind: kind.to_string(),
+            generation: 7,
+            token: "exact-lease-token".to_string(),
+            lease_until: "2026-12-03T12:00:00Z".to_string(),
+            request,
+        },
+        state: state.clone(),
+    };
+    let config = fixture.port.config.clone();
+    let jenkins = ForgeJenkinsPort::new(config.clone(), Box::new(fixture.commands.clone()), None);
+    let delivery =
+        TrustedDeliveryPort::new(config, jenkins, Box::new(fixture.commands.clone()), None);
+    (
+        ExternalDeliveryWorker {
+            dao: Rc::new(RefCell::new(Box::new(store))),
+            delivery,
+            worker_id: "worker-1".to_string(),
+            stop: Arc::new(AtomicBool::new(false)),
+        },
+        state,
+    )
+}
+
+#[test]
+fn worker_checkpoints_the_configured_source_on_the_claimed_lease() {
+    let fixture = DeliveryFixture::new();
+    fixture.main(BASE);
+    let (mut worker, state) = worker(&fixture, "source", json!({}), State::default());
+    assert!(worker.run_once().unwrap());
+    assert!(!worker.run_once().unwrap());
+
+    let state = state.borrow();
+    assert_eq!(state.claims, 2);
+    assert_eq!(state.renewals, 2);
+    assert_eq!(state.checkpoints.len(), 1);
+    assert_eq!(state.checkpoints[0]["status"], "passed");
+    assert_eq!(
+        state.checkpoints[0]["receipt"],
+        json!({"base_revision": BASE})
+    );
+    assert!(state.effects.is_empty());
+    fixture.assert_finished();
+}
+
+#[test]
+fn worker_distinguishes_remote_outage_from_invalid_source() {
+    for (unavailable, status) in [(true, "pending"), (false, "failed")] {
+        let fixture = DeliveryFixture::new();
+        let prior = json!({"queue_id":7,"correlation_id":CORRELATION});
+        if unavailable {
+            fixture.enqueue(CommandStep {
+                argv: [
+                    "/usr/bin/gh",
+                    "api",
+                    "--method",
+                    "GET",
+                    "repos/lrocha/homelab/git/ref/heads/main",
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+                input: None,
+                timeout: 30.0,
+                response: Err(PublicationError::new("connection_unavailable")),
+            });
+        } else {
+            fixture.api(
+                "GET",
+                "git/ref/heads/main",
+                None,
+                json!({"ref": "refs/heads/main", "object": {"type":"tag","sha":BASE}}),
+            );
+        }
+        let (mut worker, state) = worker(
+            &fixture,
+            "source",
+            json!({"previous_receipt": prior}),
+            State::default(),
+        );
+        assert!(worker.run_once().unwrap());
+
+        let state = state.borrow();
+        assert_eq!(state.checkpoints.len(), 1);
+        assert_eq!(state.checkpoints[0]["status"], status);
+        assert_eq!(
+            state.checkpoints[0]["receipt"],
+            if unavailable { prior } else { json!({}) }
+        );
+        assert!(state.effects.is_empty());
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn worker_abandons_a_stopped_or_expired_delivery_without_checkpointing() {
+    for (stopped, expire_after) in [(true, 0), (false, 0), (false, 1)] {
+        let fixture = DeliveryFixture::new();
+        if expire_after == 1 {
+            fixture.main(BASE);
+        }
+        let (mut worker, state) = worker(
+            &fixture,
+            "source",
+            json!({}),
+            State {
+                expire_after: Some(expire_after),
+                ..State::default()
+            },
+        );
+        worker.stop.store(stopped, Ordering::SeqCst);
+        assert_eq!(worker.run_once().unwrap_err(), "LeaseLost");
+        let state = state.borrow();
+        assert!(state.checkpoints.is_empty());
+        assert!(state.effects.is_empty());
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn branch_blocker_defers_the_claim_and_a_stale_owner_cannot_merge() {
+    for (blocked_by_other, status, effects) in [
+        (true, "pending", vec![BranchEffect::Acquire]),
+        (
+            false,
+            "failed",
+            vec![BranchEffect::Acquire, BranchEffect::CheckOwner],
+        ),
+    ] {
+        let fixture = DeliveryFixture::new();
+        let mut request = scoped_request(valid_merge());
+        let prior = json!({"old_observation": "retained"});
+        request["previous_receipt"] = prior.clone();
+        let (mut worker, state) = worker(
+            &fixture,
+            "merge",
+            request,
+            State {
+                blocked_by_other,
+                ..State::default()
+            },
+        );
+        assert!(worker.run_once().unwrap());
+
+        let state = state.borrow();
+        assert_eq!(state.effects, effects);
+        assert_eq!(state.checkpoints.len(), 1);
+        assert_eq!(state.checkpoints[0]["status"], status);
+        assert_eq!(
+            state.checkpoints[0]["receipt"],
+            if blocked_by_other { prior } else { json!({}) }
+        );
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn worker_releases_the_branch_only_when_main_contains_the_verified_candidate() {
+    for (already_merged, status) in [(true, "merged"), (false, "main_changed")] {
+        let fixture = DeliveryFixture::new();
+        fixture.main(ADVANCED);
+        fixture.fetch_main(ADVANCED);
+        fixture.git(
+            Some(fixture.canonical()),
+            &["merge-base", "--is-ancestor", CANDIDATE, ADVANCED],
+            None,
+            if already_merged {
+                Ok(vec![])
+            } else {
+                Err(PublicationError::new("not_ancestor"))
+            },
+        );
+        let (mut worker, state) = worker(
+            &fixture,
+            "merge",
+            scoped_request(valid_merge()),
+            State {
+                valid_owner: true,
+                ..State::default()
+            },
+        );
+        assert!(worker.run_once().unwrap());
+
+        let state = state.borrow();
+        let mut expected = vec![BranchEffect::Acquire, BranchEffect::CheckOwner];
+        if already_merged {
+            expected.push(BranchEffect::Release {
+                reason: "merged".to_string(),
+                remote_pr_absent: true,
+                commit: Some(CANDIDATE.to_string()),
+            });
+        }
+        assert_eq!(state.effects, expected);
+        assert_eq!(state.checkpoints.len(), 1);
+        assert_eq!(state.checkpoints[0]["status"], status);
+        assert_eq!(state.checkpoints[0]["receipt"]["workflow_id"], PREPARE);
+        assert_eq!(state.checkpoints[0]["receipt"]["observed_main"], ADVANCED);
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn worker_cancellation_retains_the_reservation_until_queue_removal_is_proven() {
+    for (ack, status) in [("false", "pending"), ("true", "cancelled")] {
+        let fixture = DeliveryFixture::new();
+        let submission = fixture.port.config.spool_root.join(ACTION);
+        std::fs::create_dir_all(&submission).unwrap();
+        durable_json(
+            &fixture.action_path("jenkins.json"),
+            &json!({"post_started":true,"queue_id":7}),
+            0o600,
+        )
+        .unwrap();
+        fixture.observation(vec![], vec![]);
+        fixture.jenkins(
+            "queue",
+            &["7"],
+            Ok(format!("queue_id=7\ncancelled={ack}\nbuild_number=not_reported\n").into_bytes()),
+        );
+        let (mut worker, state) = worker(
+            &fixture,
+            "cancel",
+            scoped_request(cancel_request()),
+            State::default(),
+        );
+        assert!(worker.run_once().unwrap());
+
+        let state = state.borrow();
+        let mut expected = vec![BranchEffect::Acquire];
+        if ack == "true" {
+            expected.push(BranchEffect::Release {
+                reason: "cancelled".to_string(),
+                remote_pr_absent: true,
+                commit: None,
+            });
+            assert_eq!(state.checkpoints[0]["receipt"]["process_started"], false);
+        }
+        assert_eq!(state.effects, expected);
+        assert_eq!(state.checkpoints.len(), 1);
+        assert_eq!(state.checkpoints[0]["status"], status);
+        assert_eq!(state.checkpoints[0]["receipt"]["target_action_id"], ACTION);
+        let marker: Value =
+            serde_json::from_slice(&std::fs::read(submission.join("cancelled")).unwrap()).unwrap();
+        assert_eq!(marker["cancel_action_id"], CANCEL);
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn lease_loss_after_terminal_observation_leaves_the_branch_reservation_untouched() {
+    for (kind, request) in [("merge", valid_merge()), ("cancel", cancel_request())] {
+        let fixture = DeliveryFixture::new();
+        let mut expected = vec![BranchEffect::Acquire];
+        if kind == "merge" {
+            fixture.main(CANDIDATE);
+            expected.push(BranchEffect::CheckOwner);
+        } else {
+            fixture.observation(vec![], vec![]);
+        }
+        let (mut worker, state) = worker(
+            &fixture,
+            kind,
+            scoped_request(request),
+            State {
+                expire_after: Some(2),
+                valid_owner: true,
+                ..State::default()
+            },
+        );
+        assert_eq!(worker.run_once().unwrap_err(), "LeaseLost");
+
+        let state = state.borrow();
+        assert_eq!(state.renewals, 3);
+        assert_eq!(state.effects, expected);
+        assert!(state.checkpoints.is_empty());
+        fixture.assert_finished();
+    }
+}

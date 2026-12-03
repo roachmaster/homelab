@@ -13,6 +13,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use uuid::Uuid;
 
+#[path = "source_publication_tests.rs"]
+mod source_publication;
+
 const ACTION: &str = "10000000-0000-4000-8000-000000000001";
 const WORKFLOW: &str = "10000000-0000-4000-8000-000000000002";
 const REVIEW: &str = "10000000-0000-4000-8000-000000000003";
@@ -80,9 +83,13 @@ impl SupervisorPort for NoSupervisor {
 #[derive(Default)]
 struct Trace {
     renewals: VecDeque<Result<bool, PublicationError>>,
+    bindings: VecDeque<Value>,
     stage_evidence: Vec<Value>,
     renew_calls: usize,
     scope_acquisitions: usize,
+    scope_context: Option<Value>,
+    branch_receipts: Vec<Value>,
+    branch_events: VecDeque<Value>,
     drain_calls: usize,
     waits: Vec<f64>,
     now: f64,
@@ -103,16 +110,36 @@ impl NativeCiStorePort for Store {
 
     fn native_ci_acquire_context(&mut self, job: &Value) -> Result<Value, PublicationError> {
         assert_eq!(job["review_id"], REVIEW);
-        self.0.lock().unwrap().scope_acquisitions += 1;
-        Err(err("fixture_candidate_context_mismatch"))
+        let mut trace = self.0.lock().unwrap();
+        trace.scope_acquisitions += 1;
+        trace
+            .scope_context
+            .clone()
+            .ok_or_else(|| err("fixture_candidate_context_mismatch"))
     }
 
-    fn native_ci_binding(&mut self, _: &Value) -> Result<Value, PublicationError> {
-        panic!("unexpected binding lookup")
+    fn native_ci_binding(&mut self, scope: &Value) -> Result<Value, PublicationError> {
+        assert_eq!(scope["review_id"], REVIEW);
+        assert_eq!(scope["task_id"], TASK);
+        let mut trace = self.0.lock().unwrap();
+        Ok(trace
+            .bindings
+            .pop_front()
+            .expect("unscripted binding lookup"))
     }
 
-    fn native_branch_published(&mut self, _: &Value, _: &Value) -> Result<Value, PublicationError> {
-        panic!("unexpected branch publication")
+    fn native_branch_published(
+        &mut self,
+        job: &Value,
+        receipt: &Value,
+    ) -> Result<Value, PublicationError> {
+        assert_eq!(job["review_id"], REVIEW);
+        let mut trace = self.0.lock().unwrap();
+        trace.branch_receipts.push(receipt.clone());
+        Ok(trace
+            .branch_events
+            .pop_front()
+            .expect("unexpected branch publication"))
     }
 
     fn native_agent_branch_published(
@@ -609,6 +636,9 @@ fn preparation_failure_through_checks_port_returns_an_empty_structured_report() 
     assert!(!fixture.path("observation.json").exists());
 }
 
+#[path = "reconciliation_tests.rs"]
+mod reconciliation;
+
 fn retain_reviewed_binding(fixture: &mut Fixture) -> Value {
     let head = fixture.binding["request"]["candidate_commit"].clone();
     let scope = &mut fixture.binding["scope"];
@@ -729,4 +759,177 @@ fn scoped_action_rejects_drift_in_configured_commands_and_frozen_logical_policy(
         fixture.owner.read_binding(ACTION).unwrap_err().code(),
         "native_ci_policy_scope_changed"
     );
+}
+
+struct ReadOpenPr {
+    head: String,
+    branch: String,
+    calls: Arc<Mutex<usize>>,
+}
+
+impl CommandExecutor for ReadOpenPr {
+    fn execute(
+        &mut self,
+        argv: &[String],
+        _env: &[(String, String)],
+        cwd: Option<&Path>,
+        data: Option<&[u8]>,
+        timeout: f64,
+    ) -> PublicationResult<Vec<u8>> {
+        assert_eq!(
+            argv,
+            [
+                "/usr/bin/gh",
+                "api",
+                "--hostname",
+                "github.com",
+                "--method",
+                "GET",
+                "--header",
+                "Accept: application/vnd.github+json",
+                "repos/fixture/project/pulls/24",
+            ]
+        );
+        assert!(cwd.is_none());
+        assert!(data.is_none());
+        assert_eq!(timeout, 60.0);
+        *self.calls.lock().unwrap() += 1;
+        Ok(serde_json::to_vec(&json!({
+            "number":24, "html_url":"https://github.com/fixture/project/pull/24",
+            "state":"open", "merged_at":null,
+            "head": {"ref":self.branch,"sha":self.head,"repo":{"full_name":"fixture/project"}},
+            "base": {"ref":"main","repo":{"full_name":"fixture/project"}},
+        }))
+        .unwrap())
+    }
+}
+
+fn hosted_job(fixture: &mut Fixture) -> (Value, Arc<Mutex<usize>>) {
+    let calls = Arc::new(Mutex::new(0));
+    let head = fixture.binding["request"]["candidate_commit"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    fixture.owner.client = Some(GitHubPullRequestClient::new(
+        fixture.owner.config.clone(),
+        Box::new(ReadOpenPr {
+            head: head.clone(),
+            branch: format!("forge/task-{REVIEW}"),
+            calls: calls.clone(),
+        }),
+    ));
+    (
+        json!({
+            "project_alias":"homelab", "target_publication_id": REVIEW,
+            "candidate_commit":head, "pr_url":"https://github.com/fixture/project/pull/24",
+        }),
+        calls,
+    )
+}
+
+#[test]
+fn hosted_observation_keeps_the_saved_action_when_pending_then_complete() {
+    let mut fixture = Fixture::new();
+    let (job, pr_reads) = hosted_job(&mut fixture);
+    let journal = fixture.path("jenkins.json");
+    assert_eq!(
+        fixture
+            .owner
+            .observe_saved_action(&job, &fixture.binding)
+            .unwrap_err()
+            .code(),
+        "native_ci_submission_journal_required",
+    );
+    assert_eq!(*pr_reads.lock().unwrap(), 0);
+
+    write_json(&journal, &json!({"post_started":true,"queue_id":7})).unwrap();
+    let initial = std::fs::read(&journal).unwrap();
+    let passed = fixture.terminal(None, true);
+    fixture.trace.lock().unwrap().bindings.extend([
+        json!({"active":true,"candidate_commit":job["candidate_commit"]}),
+        json!({"active":true,"candidate_commit":job["candidate_commit"]}),
+    ]);
+    fixture.script(
+        [],
+        [
+            Exchange::Observe(Ok(json!({"status":"pending", "receipt":{"queue_id":7}}))),
+            Exchange::Observe(Ok(passed)),
+        ],
+    );
+
+    let pending = fixture
+        .owner
+        .observe_saved_action(&job, &fixture.binding)
+        .unwrap();
+    assert_eq!(pending.status, "pending");
+    assert_eq!(
+        pending.checks.len(),
+        fixture
+            .owner
+            .contract
+            .plan("detached")
+            .unwrap()
+            .logical_checks
+            .len()
+    );
+    assert!(pending
+        .checks
+        .iter()
+        .all(|check| check["status"] == "pending"
+            && check["action_id"] == ACTION
+            && check["queue_id"] == 7));
+
+    let completed = fixture
+        .owner
+        .observe_saved_action(&job, &fixture.binding)
+        .unwrap();
+    assert_eq!(completed.status, "passed");
+    assert!(completed
+        .checks
+        .iter()
+        .all(|check| check["status"] == "success"
+            && check["action_id"] == ACTION
+            && check["head_sha"] == job["candidate_commit"]
+            && check["build_number"] == 13));
+    assert_eq!(std::fs::read(&journal).unwrap(), initial);
+    assert!(!fixture.path("cancel-intent.json").exists());
+    assert!(fixture.exchanges.lock().unwrap().is_empty());
+    assert!(fixture.trace.lock().unwrap().bindings.is_empty());
+    assert_eq!(*pr_reads.lock().unwrap(), 2);
+}
+
+#[test]
+fn hosted_observation_denies_candidate_drift_and_cancels_a_confirmed_inactive_source() {
+    for active in [true, false] {
+        let mut fixture = Fixture::new();
+        let (job, pr_reads) = hosted_job(&mut fixture);
+        write_json(&fixture.path("jenkins.json"), &json!({"post_started":true})).unwrap();
+        fixture.trace.lock().unwrap().bindings.push_back(json!({
+            "active":active,
+            "candidate_commit":if active { json!("b".repeat(40)) } else { job["candidate_commit"].clone() },
+        }));
+        fixture.script([], [Exchange::Observe(Ok(json!({"status":"pending"})))]);
+        if !active {
+            fixture.script([], [Exchange::Cancel(Ok(confirmation()))]);
+        }
+        let error = fixture
+            .owner
+            .observe_saved_action(&job, &fixture.binding)
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            if active {
+                "native_ci_candidate_changed"
+            } else {
+                "native_ci_source_inactive"
+            }
+        );
+        assert_eq!(fixture.path("cancel-intent.json").exists(), !active);
+        if !active {
+            assert_eq!(fixture.read("cancel-observation.json"), confirmation());
+        }
+        assert_eq!(*pr_reads.lock().unwrap(), 0);
+        assert!(fixture.exchanges.lock().unwrap().is_empty());
+        assert!(fixture.trace.lock().unwrap().bindings.is_empty());
+    }
 }
