@@ -119,8 +119,7 @@ fn dispatch_rejects_unbound_build_before_reaching_the_store() {
         bad[field] = value;
         let rejection = service
             .dispatch("game.build.submit", "req", &bad)
-            .err()
-            .expect("admission must reject the mismatched field");
+            .expect_err("admission must reject the mismatched field");
         assert_eq!(
             (rejection.status, rejection.code.as_str()),
             (400, "invalid_request")
@@ -130,8 +129,7 @@ fn dispatch_rejects_unbound_build_before_reaching_the_store() {
     missing["project"]["project"] = json!("undeclared");
     let rejection = service
         .dispatch("game.build.submit", "req", &missing)
-        .err()
-        .expect("undeclared project");
+        .expect_err("undeclared project");
     assert_eq!(
         (rejection.status, rejection.code.as_str()),
         (404, "not_found")
@@ -149,8 +147,7 @@ fn dispatch_rejects_unbound_build_before_reaching_the_store() {
                     "after_sequence":cursor,
                 }),
             )
-            .err()
-            .expect("invalid cursor");
+            .expect_err("invalid cursor");
         assert_eq!(
             (rejected.status, rejected.code.as_str()),
             (400, "invalid_request")

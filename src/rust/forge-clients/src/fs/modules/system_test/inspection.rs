@@ -188,7 +188,7 @@ fn scoped_directory_observes_links_listings_and_walks() {
     assert_unit(client, FsRequest::RemoveFile(moved));
     assert_bytes(client, &file, b"DATA");
 
-    let symlink_err = symlink(&root.join("sub"), &file).unwrap_err();
+    let symlink_err = symlink(root.join("sub"), &file).unwrap_err();
     assert_io(
         client,
         FsRequest::SymlinkDir {
