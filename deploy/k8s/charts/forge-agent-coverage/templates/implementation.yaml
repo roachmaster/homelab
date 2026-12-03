@@ -110,7 +110,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: {{ ternary 600 1200 $login }}
+  activeDeadlineSeconds: 1200
   template:
     metadata:
       labels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}
