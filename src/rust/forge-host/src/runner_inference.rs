@@ -142,3 +142,7 @@ pub(crate) fn route(
         }
     })())
 }
+
+#[cfg(test)]
+#[path = "runner_inference_test.rs"]
+mod tests;
