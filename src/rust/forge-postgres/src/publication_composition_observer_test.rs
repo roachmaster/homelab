@@ -33,7 +33,7 @@ fn selected_observer_is_preserved_for_each_delivery_consumer() {
     let shared: Arc<Mutex<Box<dyn JenkinsObserverPort>>> =
         Arc::new(Mutex::new(Box::new(Observer(calls.clone()))));
     for consumer in ["native", "main", "source"] {
-        let mut port = SharedJenkinsObserver(shared.clone());
+        let mut port = SharedCiObserver(shared.clone());
         port.assert_scope(consumer, "https://ci.invalid", &["ACTION_ID".into()])
             .unwrap();
         assert!(port
