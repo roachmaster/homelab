@@ -1,0 +1,32 @@
+enums:
+  - name: WorkRetryKind
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: true
+    has_is_processing: false
+    variants:
+      - { name: Compilation, label: "Compilation", action: "Fixing compilation" }
+      - { name: Tests, label: "Tests", action: "Fixing tests" }
+      - { name: Browser, label: "Browser checks", action: "Fixing browser checks" }
+      - { name: Lint, label: "Lint", action: "Fixing lint" }
+      - { name: Formatting, label: "Formatting", action: "Fixing formatting" }
+      - { name: Planning, label: "Plan review", action: "Revising plan" }
+      - { name: Review, label: "Code review", action: "Addressing code review" }
+      - { name: Merge, label: "Merge", action: "Repairing merge" }
+      - { name: Infrastructure, label: "Infrastructure", action: "Retrying infrastructure" }
+      - { name: Verification, label: "Verification", action: "Retrying verification" }
+      - { name: FeedbackDelivery, label: "Feedback delivery", action: "Recovering feedback delivery" }
+      - { name: ReviewerCorrection, label: "Reviewer response", action: "Correcting reviewer response" }
+
+  - name: WorkRetryStatus
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - { name: Open }
+      - { name: Resolved }
+      - { name: Exhausted }
+      - { name: Cancelled }

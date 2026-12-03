@@ -18,11 +18,8 @@ use crate::contexts::sha256_hex;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
-/// AGENT_BRANCH_INSTRUCTIONS: instruction text only - it never
-/// changes permissions, frozen branch bindings or recipes.
-/// Mirrored in forge-work for the external workflow (the crates
-/// cannot import each other).
-pub const AGENT_BRANCH_INSTRUCTIONS: &str = r#"Keep one persistent named feature/<agent> branch per agent, never renamed or replaced. Assignments: agy-primary=feature/agy; codex-author and codex-primary=feature/codex; grok-primary=feature/grok; muse-primary and muse-db-primary=feature/muse; dot-primary=feature/dot. Configured aliases must use their explicitly assigned agent branch; do not infer a new owner from an alias. Never create agent-owned per-task branches. Before any authorized push, rebase onto current main, rerun required tests, and push incrementally after green tests rather than one final dump. Manage your own local build cache outside source using the provisioned cache paths; preserve other agents' caches. These rules grant no commit or push permission. Native task workers must not commit or push; their authorized publisher owns publication. Plan and review remain read-only pinned snapshots. If a receipt-bound author workspace has a different branch, stop and request receipt-preserving reconciliation; never rewrite frozen identities or switch another owner's checkout. Legacy machinery-owned publication exception: work_publication_clients.py:branch_name() retains forge/task-<publication-id> fallback refs for explicit ephemeral-task-v1, legacy identities and jobs without persistent profile resolution. Historical forge/agent/<profile-slug> defaults remain compatibility bindings, not author branch instructions. Preserve their receipts; only a separately authorized transition may reconcile them."#;
+/// Branch guidance for native task workspaces. Publication belongs to the publisher.
+pub const AGENT_BRANCH_INSTRUCTIONS: &str = "Use only your assigned feature branch and provisioned cache. Stop on a binding mismatch. Never create, switch or rename branches. Plan and review use read-only pinned snapshots.";
 
 pub const PERSISTENT_BRANCH_POLICY: &str = "persistent-agent-v1";
 pub const EPHEMERAL_BRANCH_POLICY: &str = "ephemeral-task-v1";
@@ -985,58 +982,5 @@ impl<S: BranchProviderPort + Send> crate::review_ports::ReviewBranchPort
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slugs_and_scopes() {
-        assert_eq!(
-            crate::config_profile::canonical_profile_slug("Muse-Primary").unwrap(),
-            "muse-primary"
-        );
-        let slug = canonical_branch_slug("feature/muse").unwrap();
-        assert!(slug.starts_with("feature-muse-"));
-        assert_eq!(slug.len(), "feature-muse-".len() + 16);
-        assert_eq!(branch_scope_for_branch("main").unwrap(), "main");
-        assert!(branch_scope_for_branch("feature/muse")
-            .unwrap()
-            .starts_with("branch/feature-muse-"));
-        assert!(validate_branch_policy("ephemeral-task-v1").is_ok());
-        assert!(validate_branch_policy("other").is_err());
-    }
-
-    #[test]
-    fn policy_rejects_duplicate_branches() {
-        let mut profiles = BTreeMap::new();
-        profiles.insert("a-primary".to_string(), "forge/agent/same".to_string());
-        profiles.insert("b-primary".to_string(), "forge/agent/same".to_string());
-        assert!(AgentBranchPolicy::new(
-            PERSISTENT_BRANCH_POLICY,
-            profiles,
-            BTreeMap::new(),
-            HashSet::new()
-        )
-        .is_err());
-        let mut profiles = BTreeMap::new();
-        profiles.insert("muse-primary".to_string(), "feature/muse".to_string());
-        let policy = AgentBranchPolicy::new(
-            PERSISTENT_BRANCH_POLICY,
-            profiles,
-            BTreeMap::new(),
-            HashSet::new(),
-        )
-        .unwrap();
-        assert_eq!(
-            policy
-                .resolve_branch("homelab", "muse-primary", false)
-                .unwrap(),
-            "feature/muse"
-        );
-        assert_eq!(
-            policy
-                .resolve_branch("homelab", "codex-primary", false)
-                .unwrap(),
-            "forge/agent/codex-primary"
-        );
-    }
-}
+#[path = "agent_branch_test.rs"]
+mod tests;

@@ -6,10 +6,22 @@
 pub mod app;
 pub mod auth;
 pub mod backend;
-pub mod composition;
+pub mod boot;
 pub mod config;
 pub mod http;
 pub mod oauth;
 pub mod presence;
 pub mod sql_guard;
 pub mod util;
+
+pub mod task_read;
+
+pub mod credential_admin;
+pub mod credential_command;
+pub mod credential_store;
+
+mod credential_file;
+mod dispatch_wire;
+mod postgres_admin;
+
+mod task_submit;

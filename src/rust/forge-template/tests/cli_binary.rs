@@ -102,7 +102,7 @@ fn help_and_methods_are_executable_and_side_effect_free() {
     let names: Vec<_> = text.lines().collect();
     let methods = forge_template::MethodRegistry::new();
     assert_eq!(names, methods.names().collect::<Vec<_>>());
-    assert_eq!(names.len(), 38);
+    assert_eq!(names.len(), 41);
 }
 #[test]
 fn malformed_arguments_are_usage_errors_with_no_stdout() {

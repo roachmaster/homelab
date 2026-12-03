@@ -1,0 +1,36 @@
+owner:
+  name: Catalog
+  declare: true
+  visibility: pub
+
+commands:
+  - name_const: ROUTE
+    help: "Inspect a read-only project tree and Rust declaration syntax."
+    arguments:
+      - name: "root"
+        help: "Root directory; .git and target names are excluded at every depth."
+        data_type: Path
+        required: true
+  - name_const: AST_GRAPH_ROUTE
+    help: "Extract expanded Rust AST graph (visibility, imports, modules, attrs, refs) as YAML or JSON."
+    arguments:
+      - name: "root"
+        help: "Root directory; .git, target and node_modules are excluded at every depth."
+        data_type: Path
+        required: true
+      - name: "--format"
+        help: "Output format: yaml (default) or json."
+        data_type: Text
+        required: false
+        default: "yaml"
+  - name_const: HELP_ROUTE
+    help: "Show command usage without opening a project."
+    arguments: []
+
+extra_arguments:
+  - const_name: HELP_OPTION
+    name: "--help / -h"
+    help: "Show help without inspecting files."
+    data_type: Bool
+    required: false
+    default: "false"

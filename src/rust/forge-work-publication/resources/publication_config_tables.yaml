@@ -1,0 +1,45 @@
+argv_lists:
+  - name: DEFAULT_CHECKS
+    items:
+      - args: [/usr/bin/make, ci]
+      - args: [/usr/bin/make, ui-qa]
+      - args: [/usr/bin/make, backend-suites, SCOPE=main]
+string_arrays:
+  - name: ALLOWED_FIELDS
+    items:
+      - worker_config
+      - repositories
+      - github_config_dir
+      - checks
+      - commit_name
+      - commit_email
+      - required_hosted_checks
+      - merge_enabled
+      - merge_method
+      - hosted_provider
+      - jenkins_delivery_config
+      - native_delivery_mode
+      - jenkins_verification_profile
+      - jenkins_verification_scope
+      - post_merge_enabled
+      - post_merge_jenkins_delivery_config
+      - delivery_enabled
+      - source_observation_enabled
+      - source_observation_interval_seconds
+      - release_enabled
+      - release_actor_sha256
+      - jenkins_events
+      - native_identity_protocol
+      - native_identity_after
+      - branch_policy
+      - agent_branches
+  - name: REQUIRED_FIELDS
+    items:
+      - worker_config
+      - repositories
+      - github_config_dir
+  - name: SCOPED_REQUIRED_FIELDS
+    items:
+      - jenkins_verification_scope
+      - checks
+      - required_hosted_checks

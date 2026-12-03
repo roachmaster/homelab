@@ -6,6 +6,9 @@ use std::fmt;
 
 use serde_json::Value;
 
+pub use crate::postgres_admin::Config as PostgresAdminConfig;
+pub use crate::task_submit::Config as TaskSubmitConfig;
+
 use crate::presence::{validate_config as validate_presence, PresenceConfig, PresenceError};
 
 #[derive(Debug, Clone)]
@@ -80,6 +83,7 @@ pub struct Config {
     pub allowed_origins: BTreeSet<String>,
     pub token_file: String,
     pub dsn: String,
+    pub dsn_password_file: Option<std::path::PathBuf>,
     pub max_rows: i64,
     pub default_page_size: i64,
     pub cursor_ttl_seconds: i64,
@@ -92,10 +96,14 @@ pub struct Config {
     pub rate_limit: RateLimit,
     pub oauth: OAuthConfig,
     pub presence: PresenceConfig,
+    pub postgres_admin: Option<PostgresAdminConfig>,
+    pub task_submit: Option<TaskSubmitConfig>,
 }
 
-const TOP_LEVEL_KEYS: [&str; 17] = [
+const TOP_LEVEL_KEYS: [&str; 21] = [
     "listen",
+    "listen_mode",
+    "dsn_password_file",
     "allowed_hosts",
     "allowed_origins",
     "token_file",
@@ -112,6 +120,8 @@ const TOP_LEVEL_KEYS: [&str; 17] = [
     "rate_limit",
     "oauth",
     "presence",
+    "postgres_admin",
+    "task_submit",
 ];
 
 const OAUTH_KEYS: [&str; 9] = [
@@ -270,6 +280,27 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         }
     }
 
+    let kubernetes = match object.get("listen_mode").map(Value::as_str) {
+        None | Some(Some("loopback")) => false,
+        Some(Some("kubernetes")) => true,
+        _ => return Err(error("invalid listen_mode".into())),
+    };
+    let dsn_password_file = object
+        .get("dsn_password_file")
+        .map(|value| {
+            value
+                .as_str()
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| error("dsn_password_file must be an absolute path".into()))
+        })
+        .transpose()?;
+    if kubernetes && dsn_password_file.is_none() {
+        return Err(error(
+            "Kubernetes mode requires a mounted database password file".into(),
+        ));
+    }
+
     // Listen address: loopback only.
     let listen = string("listen", "127.0.0.1:8791");
     let (host, port) = listen.rsplit_once(':').unwrap_or((listen.as_str(), ""));
@@ -279,7 +310,7 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         .unwrap_or(host);
     match host_clean.parse::<std::net::IpAddr>() {
         Ok(address) => {
-            if !address.is_loopback() {
+            if !(address.is_loopback() || kubernetes && address.is_unspecified()) {
                 return Err(error(
                     "listen address must be loopback; expose it through the tunnel".to_string(),
                 ));
@@ -350,6 +381,7 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
             "dsn",
             "host=/var/run/postgresql dbname=forge_agent user=homelab_mcp",
         ),
+        dsn_password_file,
         max_rows,
         default_page_size,
         cursor_ttl_seconds: positive("cursor_ttl_seconds", 3600)?,
@@ -365,44 +397,19 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         rate_limit: merge_rate_limit(&RateLimit::default(), object.get("rate_limit")),
         oauth,
         presence,
+        task_submit: object
+            .get("task_submit")
+            .map(crate::task_submit::Config::load)
+            .transpose()
+            .map_err(|message| ConfigError(message.into()))?,
+        postgres_admin: object
+            .get("postgres_admin")
+            .map(crate::postgres_admin::Config::load)
+            .transpose()
+            .map_err(|message| ConfigError(message.into()))?,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn load(raw: &str) -> Result<Config, ConfigError> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "forge-mcp-db-config-test-{}-{}.json",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        std::fs::write(&path, raw).unwrap();
-        let result = load_config(path.to_str().unwrap());
-        let _ = std::fs::remove_file(&path);
-        result
-    }
-
-    #[test]
-    fn defaults_apply() {
-        let config = load("{}").unwrap();
-        assert_eq!(config.listen_port, 8791);
-        assert_eq!(config.max_rows, 500);
-        assert!(!config.oauth.enabled);
-    }
-
-    #[test]
-    fn rejects_unknown_and_non_loopback() {
-        assert!(load(r#"{"bogus": 1}"#).is_err());
-        assert!(load(r#"{"listen": "0.0.0.0:8791"}"#).is_err());
-        assert!(load(r#"{"max_rows": 0}"#).is_err());
-        assert!(load(r#"{"oauth": {"bogus": 1}}"#).is_err());
-        let config =
-            load(r#"{"oauth": {"enabled": true, "issuer": "https://mcp.example.com"}}"#).unwrap();
-        assert!(config.oauth.enabled);
-        assert!(load(r#"{"oauth": {"enabled": true, "issuer": "http://x.example"}}"#).is_err());
-    }
-}
+#[path = "config_test.rs"]
+mod tests;

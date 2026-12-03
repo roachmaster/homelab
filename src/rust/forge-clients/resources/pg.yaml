@@ -1,0 +1,292 @@
+family: pg
+type_prefix: Pg
+doc: "PostgreSQL CLI (`psql`, `initdb`, `pg_ctl`) cluster and query control"
+policy_bin_dir: true
+programs:
+  - field: psql_program
+    const_name: DEFAULT_PSQL_PROGRAM
+    default: psql
+  - field: initdb_program
+    const_name: DEFAULT_INITDB_PROGRAM
+    default: initdb
+  - field: pg_ctl_program
+    const_name: DEFAULT_PG_CTL_PROGRAM
+    default: pg_ctl
+enums:
+  - name: PgCtlStopMode
+    doc: "Shutdown mode passed to `pg_ctl -m <mode> stop`."
+    variants:
+      - name: Smart
+      - name: Fast
+      - name: Immediate
+    str_method:
+      fn_name: as_flag
+      arms:
+        - variant: Smart
+          value: smart
+        - variant: Fast
+          value: fast
+        - variant: Immediate
+          value: immediate
+structs:
+  - name: PgConnection
+    doc: "Typed PostgreSQL connection target for `psql`."
+    derive_default: true
+    fields:
+      - name: host
+        rust_type: "Option<String>"
+      - name: port
+        rust_type: "Option<u16>"
+      - name: user
+        rust_type: "Option<String>"
+      - name: dbname
+        rust_type: "Option<String>"
+  - name: PsqlOptions
+    doc: "Typed options for `psql`."
+    fields:
+      - name: connection
+        rust_type: PgConnection
+      - name: input
+        rust_type: PsqlInput
+      - name: no_psqlrc
+        rust_type: bool
+      - name: on_error_stop
+        rust_type: bool
+      - name: tuples_only
+        rust_type: bool
+      - name: unaligned
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+    constructors:
+      - fn_name: sql
+        params:
+          - name: connection
+            rust_type: PgConnection
+          - name: sql
+            rust_type: "impl Into<String>"
+        field_inits:
+          - name: connection
+            expr: "connection"
+          - name: input
+            expr: "PsqlInput::Sql(sql.into())"
+          - name: no_psqlrc
+            expr: "true"
+          - name: on_error_stop
+            expr: "true"
+          - name: tuples_only
+            expr: "false"
+          - name: unaligned
+            expr: "false"
+          - name: extra_args
+            expr: "Vec::new()"
+      - fn_name: file
+        params:
+          - name: connection
+            rust_type: PgConnection
+          - name: file
+            rust_type: "impl Into<std::path::PathBuf>"
+        field_inits:
+          - name: connection
+            expr: "connection"
+          - name: input
+            expr: "PsqlInput::File(file.into())"
+          - name: no_psqlrc
+            expr: "true"
+          - name: on_error_stop
+            expr: "true"
+          - name: tuples_only
+            expr: "false"
+          - name: unaligned
+            expr: "false"
+          - name: extra_args
+            expr: "Vec::new()"
+  - name: InitDbOptions
+    doc: "Typed options for `initdb`."
+    fields:
+      - name: data_dir
+        rust_type: "std::path::PathBuf"
+      - name: username
+        rust_type: "Option<String>"
+      - name: auth
+        rust_type: "Option<String>"
+      - name: encoding
+        rust_type: "Option<String>"
+      - name: no_locale
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: PgCtlStartOptions
+    doc: "Typed options for `pg_ctl start`."
+    fields:
+      - name: data_dir
+        rust_type: "std::path::PathBuf"
+      - name: log_file
+        rust_type: "Option<std::path::PathBuf>"
+      - name: server_options
+        rust_type: "Vec<String>"
+      - name: wait
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: PgCtlStopOptions
+    doc: "Typed options for `pg_ctl stop`."
+    fields:
+      - name: data_dir
+        rust_type: "std::path::PathBuf"
+      - name: mode
+        rust_type: "Option<PgCtlStopMode>"
+      - name: wait
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+  - name: PgCtlStatusOptions
+    doc: "Typed options for `pg_ctl status`."
+    fields:
+      - name: data_dir
+        rust_type: "std::path::PathBuf"
+      - name: extra_args
+        rust_type: "Vec<String>"
+ops:
+  - name: psql
+    doc: "`psql` SQL or file execution"
+    program_field: psql_program
+    options_type: PsqlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    validations:
+      - helper_validate_fn: validate_psql_options
+      - extra_args: true
+        field: extra_args
+        error_field: "pg.psql.extra_args"
+    argv_steps:
+      - helper_argv_fn: push_psql_connection
+      - bool_flag: true
+        field: no_psqlrc
+        flag: "-X"
+      - bool_literals:
+          field: on_error_stop
+          literals:
+            - "-v"
+            - "ON_ERROR_STOP=1"
+      - bool_flag: true
+        field: tuples_only
+        flag: "-t"
+      - bool_flag: true
+        field: unaligned
+        flag: "-A"
+      - helper_argv_fn: push_psql_input
+      - extend_args: extra_args
+  - name: initdb
+    doc: "`initdb` cluster initialization"
+    program_field: initdb_program
+    options_type: InitDbOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    validations:
+      - non_empty_path: true
+        field: data_dir
+        error_field: "pg.initdb.data_dir"
+      - optional_flag_safe_token: true
+        field: username
+        error_field: "pg.initdb.username"
+      - optional_flag_safe_token: true
+        field: auth
+        error_field: "pg.initdb.auth"
+      - optional_flag_safe_token: true
+        field: encoding
+        error_field: "pg.initdb.encoding"
+      - extra_args: true
+        field: extra_args
+        error_field: "pg.initdb.extra_args"
+    argv_steps:
+      - literal: "-D"
+      - required_path: data_dir
+      - optional_string: username
+        flag: "--username"
+      - optional_string: auth
+        flag: "--auth"
+      - optional_string: encoding
+        flag: "--encoding"
+      - bool_flag: true
+        field: no_locale
+        flag: "--no-locale"
+      - extend_args: extra_args
+  - name: pg_ctl_start
+    doc: "`pg_ctl start`"
+    program_field: pg_ctl_program
+    options_type: PgCtlStartOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    validations:
+      - non_empty_path: true
+        field: data_dir
+        error_field: "pg.pg_ctl.start.data_dir"
+      - optional_non_empty_path: true
+        field: log_file
+        error_field: "pg.pg_ctl.start.log_file"
+      - list_non_empty_args: true
+        field: server_options
+        error_field: "pg.pg_ctl.start.server_options"
+      - extra_args: true
+        field: extra_args
+        error_field: "pg.pg_ctl.start.extra_args"
+    argv_steps:
+      - literal: "-D"
+      - required_path: data_dir
+      - optional_path: log_file
+        flag: "-l"
+      - repeated_string: server_options
+        flag: "-o"
+      - bool_flag: true
+        field: wait
+        flag: "-w"
+      - literal: "start"
+      - extend_args: extra_args
+  - name: pg_ctl_stop
+    doc: "`pg_ctl stop`"
+    program_field: pg_ctl_program
+    options_type: PgCtlStopOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    validations:
+      - non_empty_path: true
+        field: data_dir
+        error_field: "pg.pg_ctl.stop.data_dir"
+      - extra_args: true
+        field: extra_args
+        error_field: "pg.pg_ctl.stop.extra_args"
+    argv_steps:
+      - literal: "-D"
+      - required_path: data_dir
+      - optional_enum_str: true
+        field: mode
+        method: as_flag
+        flag: "-m"
+      - bool_flag: true
+        field: wait
+        flag: "-w"
+      - literal: "stop"
+      - extend_args: extra_args
+  - name: pg_ctl_status
+    doc: "`pg_ctl status`"
+    program_field: pg_ctl_program
+    options_type: PgCtlStatusOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    validations:
+      - non_empty_path: true
+        field: data_dir
+        error_field: "pg.pg_ctl.status.data_dir"
+      - extra_args: true
+        field: extra_args
+        error_field: "pg.pg_ctl.status.extra_args"
+    argv_steps:
+      - literal: "-D"
+      - required_path: data_dir
+      - literal: "status"
+      - extend_args: extra_args

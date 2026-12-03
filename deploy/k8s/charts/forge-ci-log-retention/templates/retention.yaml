@@ -1,0 +1,66 @@
+{{- if ne .Release.Namespace "cicd" -}}
+{{- fail "Forge CI retention belongs in cicd" -}}
+{{- end -}}
+{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" (default "" .Values.image)) -}}
+{{- fail "the Forge maintenance image must be pinned by digest" -}}
+{{- end -}}
+{{- $days := int .Values.retainDays -}}
+{{- if or (lt $days 1) (gt $days 90) -}}
+{{- fail "retainDays must be between 1 and 90" -}}
+{{- end -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  schedule: {{ required "set the retention schedule" .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 1
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 60
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ .Release.Name | quote }}
+        spec:
+          nodeSelector: {kubernetes.io/hostname: mission-control}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 987
+            runAsGroup: 981
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: expire-run-output
+              image: {{ .Values.image | quote }}
+              imagePullPolicy: Never
+              command: ["/usr/bin/find"]
+              args: ["-P", "/logs", "-maxdepth", "1", "-type", "f", "-regextype", "posix-extended", "-regex", '/logs/run-[1-9][0-9]*\.log', "-mmin", {{ printf "+%d" (mul $days 1440) | quote }}, "-delete"]
+              resources:
+                requests: {memory: 8Mi, cpu: 5m, ephemeral-storage: 2Mi}
+                limits: {memory: 32Mi, cpu: 100m, ephemeral-storage: 16Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: run-output, mountPath: /logs}
+          volumes:
+            - name: run-output
+              hostPath: {path: /var/lib/forge-ci-service/runs, type: Directory}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-isolation
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name | quote }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []

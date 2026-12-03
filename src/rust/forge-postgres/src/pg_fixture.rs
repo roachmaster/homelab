@@ -1,5 +1,6 @@
 //! Disposable socket-only PostgreSQL 16 cluster for store tests
-//! (work_pg_fixture.py), behind the `test-support` feature.
+//! (work_pg_fixture.py), gated behind `pg-fixture` (and enabled by
+//! `test-support` and unit tests).
 //!
 //! Branch-scope CI sets FORGE_DISABLE_DISPOSABLE_POSTGRES=1: database
 //! tests run only on the main pipeline build. The SQL directory
@@ -7,10 +8,14 @@
 //! root (FORGE_SQL_DIR overrides it), mirroring the Python module's
 //! location-relative lookup.
 
-use std::io::Read;
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
+use forge_core::io_client::IoClient;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const POSTGRES_BIN: &str = "/usr/lib/postgresql/16/bin";
 
@@ -27,11 +32,46 @@ pub fn sql_dir() -> PathBuf {
     repo_root().join("deploy/mission-control/sql")
 }
 
-/// The Python module's PG16_AVAILABLE gate.
+/// Check disposable PostgreSQL 16 availability, panicking fail-closed if
+/// `FORGE_REQUIRE_DISPOSABLE_POSTGRES == "1"` and PG16 is disabled, running as
+/// root, or missing `initdb` under `bin_dir`.
+pub fn pg16_available_with(
+    bin_dir: &Path,
+    require_env: Option<&str>,
+    disable_env: Option<&str>,
+    is_root: bool,
+) -> bool {
+    let required = require_env == Some("1");
+    let disabled = disable_env == Some("1");
+    let has_initdb = bin_dir.join("initdb").is_file();
+    if required {
+        assert!(
+            !disabled,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 conflicts with FORGE_DISABLE_DISPOSABLE_POSTGRES=1"
+        );
+        assert!(
+            !is_root,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 cannot run disposable PostgreSQL as root"
+        );
+        assert!(
+            has_initdb,
+            "FORGE_REQUIRE_DISPOSABLE_POSTGRES=1 requires PostgreSQL 16 initdb under {}",
+            bin_dir.display()
+        );
+    }
+    !disabled && !is_root && has_initdb
+}
+
+/// The Python module's PG16_AVAILABLE gate (fail-closed when required).
 pub fn pg16_available() -> bool {
-    std::env::var("FORGE_DISABLE_DISPOSABLE_POSTGRES").as_deref() != Ok("1")
-        && nix::unistd::geteuid().as_raw() != 0
-        && Path::new(POSTGRES_BIN).join("initdb").is_file()
+    let required = std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").ok();
+    let disabled = std::env::var("FORGE_DISABLE_DISPOSABLE_POSTGRES").ok();
+    pg16_available_with(
+        Path::new(POSTGRES_BIN),
+        required.as_deref(),
+        disabled.as_deref(),
+        nix::unistd::geteuid().as_raw() == 0,
+    )
 }
 
 fn outside_repo_tempdir() -> Result<PathBuf, String> {
@@ -56,45 +96,73 @@ fn outside_repo_tempdir() -> Result<PathBuf, String> {
     Err("could not create a temporary directory".to_string())
 }
 
-fn run(binary: &str, args: &[String], timeout_seconds: u64) -> Result<String, String> {
-    let mut child = Command::new(Path::new(POSTGRES_BIN).join(binary))
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = Vec::new();
-                let mut stderr = Vec::new();
-                if let Some(mut pipe) = child.stdout.take() {
-                    let _ = pipe.read_to_end(&mut stdout);
-                }
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = pipe.read_to_end(&mut stderr);
-                }
-                if status.success() {
-                    return Ok(String::from_utf8_lossy(&stdout).into_owned());
-                }
-                return Err(format!(
-                    "{binary} exited with {status}: {}",
-                    String::from_utf8_lossy(&stderr)
-                ));
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{binary} timed out"));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error.to_string()),
-        }
+fn pg_request(program: PathBuf, args: Vec<String>, timeout_seconds: u64) -> ProcessRequest {
+    ProcessRequest {
+        argv: std::iter::once(program.to_string_lossy().into_owned())
+            .chain(args)
+            .collect(),
+        cwd: None,
+        env: EnvPolicy::Inherit,
+        stdin: StdinPolicy::Null,
+        stdio: StdioPolicy::Capture {
+            max_stdout: None,
+            max_stderr: None,
+            discard_stderr: false,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs(timeout_seconds.max(1))),
+        teardown: TeardownPolicy::KillChild,
+        credentials: None,
     }
+}
+
+pub fn run_with<P>(
+    client: &P,
+    binary: &str,
+    args: &[String],
+    timeout_seconds: u64,
+) -> Result<String, String>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
+{
+    let req = pg_request(
+        Path::new(POSTGRES_BIN).join(binary),
+        args.to_vec(),
+        timeout_seconds,
+    );
+    let resp = client.execute(req).map_err(|err| match err {
+        ProcessError::TimedOut { .. } => format!("{binary} timed out"),
+        other => other.to_string(),
+    })?;
+    if resp.status.success() {
+        Ok(String::from_utf8_lossy(&resp.stdout).into_owned())
+    } else {
+        Err(format!(
+            "{binary} exited with {}: {}",
+            resp.status,
+            String::from_utf8_lossy(&resp.stderr)
+        ))
+    }
+}
+
+/// Run a PostgreSQL fixture binary via the core process facade.
+pub fn run_with_facade(
+    facade: &FacadeProvider,
+    binary: &str,
+    args: &[String],
+    timeout_seconds: u64,
+) -> Result<String, String> {
+    let client = facade.process().map_err(|err| err.to_string())?;
+    run_with(client.raw().as_ref(), binary, args, timeout_seconds)
+}
+
+fn run(binary: &str, args: &[String], timeout_seconds: u64) -> Result<String, String> {
+    run_with(
+        &SystemProcessClient::new(ProcessConfig::default()),
+        binary,
+        args,
+        timeout_seconds,
+    )
 }
 
 /// Owns a non-root, socket-only PostgreSQL 16 test cluster outside
@@ -271,33 +339,48 @@ impl DisposablePostgresCluster {
         Ok(client)
     }
 
+    pub fn run_sql_script_with<P>(
+        &self,
+        client: &P,
+        script_path: &Path,
+        user: &str,
+    ) -> Result<(i32, String, String), String>
+    where
+        P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+            + ?Sized,
+    {
+        let args = vec![
+            "-h".to_string(),
+            self.root.to_string_lossy().into_owned(),
+            "-U".to_string(),
+            user.to_string(),
+            "-X".to_string(),
+            "-v".to_string(),
+            "ON_ERROR_STOP=1".to_string(),
+            "-d".to_string(),
+            "forge_agent".to_string(),
+            "-f".to_string(),
+            script_path.to_string_lossy().into_owned(),
+        ];
+        let req = pg_request(Path::new(POSTGRES_BIN).join("psql"), args, 60);
+        let resp = client.execute(req).map_err(|err| err.to_string())?;
+        Ok((
+            resp.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&resp.stdout).into_owned(),
+            String::from_utf8_lossy(&resp.stderr).into_owned(),
+        ))
+    }
+
     pub fn run_sql_script(
         &self,
         script_path: &Path,
         user: &str,
     ) -> Result<(i32, String, String), String> {
-        let output = Command::new(Path::new(POSTGRES_BIN).join("psql"))
-            .args([
-                "-h",
-                &self.root.to_string_lossy(),
-                "-U",
-                user,
-                "-X",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-d",
-                "forge_agent",
-                "-f",
-                &script_path.to_string_lossy(),
-            ])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| error.to_string())?;
-        Ok((
-            output.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ))
+        self.run_sql_script_with(
+            &SystemProcessClient::new(ProcessConfig::default()),
+            script_path,
+            user,
+        )
     }
 
     pub async fn admin_exec(&self, statements: &[&str], owner: bool) -> Result<(), String> {
@@ -394,3 +477,7 @@ impl Drop for DisposablePostgresCluster {
         self.stop();
     }
 }
+
+#[cfg(test)]
+#[path = "pg_fixture_test.rs"]
+mod tests;

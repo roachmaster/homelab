@@ -4,8 +4,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use forge_services::forge::{create_service_manager, ServicesConfig};
-use forge_services::manager::{listeners, load_inventory, show_inventory, Service};
+use forge_services::manager::{listeners, load_inventory, show_inventory, Service, ServiceManager};
 use nix::fcntl::{Flock, FlockArg};
 
 fn inventory_path() -> PathBuf {
@@ -45,7 +44,7 @@ fn main() -> ExitCode {
         Ok(components) => components,
         Err(error) => return fail(error.0),
     };
-    let manager = create_service_manager(ServicesConfig::production());
+    let manager = ServiceManager::default();
     match action.as_str() {
         "list" => {
             print!("{}", show_inventory(&components));
@@ -66,7 +65,7 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            let endpoints = match forge_services::manager::listening_endpoints(manager.runner()) {
+            let endpoints = match forge_services::manager::listening_endpoints(&manager.run) {
                 Ok(endpoints) => endpoints,
                 Err(error) => return fail(error.0),
             };

@@ -5,10 +5,14 @@ edition.workspace = true
 publish.workspace = true
 description = "Host binary for the Mission Control MCP API: composition root that selects the MissionControlPort implementation and serves MCP over stdio or Streamable HTTP."
 
+[features]
+test-doubles = ["forge-mcp/test-doubles"]
+
 [lints]
 workspace = true
 
 [dependencies]
+forge-core.workspace = true
 forge-mcp = { workspace = true }
 tokio = { version = "1", features = ["full"] }
 rmcp = { version = "0.8", features = ["server", "transport-io", "transport-streamable-http-server"] }
@@ -18,7 +22,3 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio-postgres = "0.7"
 uuid = { version = "1", features = ["v4"] }
 axum = "0.8"
-
-[[example]]
-name = "forge-mcp-host-client"
-path = "examples/client.rs"

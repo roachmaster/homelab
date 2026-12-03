@@ -1,0 +1,33 @@
+[package]
+name = "forge-design-forge"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+
+[features]
+default = []
+http = ["dep:ureq"]
+test-doubles = []
+
+[dependencies]
+forge-core.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], optional = true }
+
+[dev-dependencies]
+forge-scene = { path = "../forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["test-doubles"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "forge-design-forge"
+path = "src/bin/forge-design-forge.rs"
+required-features = ["http"]

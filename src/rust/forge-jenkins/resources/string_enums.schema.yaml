@@ -1,0 +1,50 @@
+type: object
+allow_unknown: false
+fields:
+  string_arrays:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          len:
+            schema: int
+            required: true
+          items:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false
+  enums:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          error:
+            schema: text
+            required: true
+          variants:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  name:
+                    schema: text
+                    required: true
+                  wire:
+                    schema: text
+                    required: true
+            required: true
+    required: true

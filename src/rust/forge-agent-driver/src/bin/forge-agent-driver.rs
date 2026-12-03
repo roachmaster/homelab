@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use forge_agent_driver::benchmark::{
-    check_fixtures, load_cases, run_benchmark, TokenFileConnector, DRIVER, LOCK_PATH, MODELS,
-    RESULTS_PATH, TOKEN_PATH,
+    check_fixtures, load_cases, run_benchmark, DRIVER, LOCK_PATH, MODELS, RESULTS_PATH,
 };
 use nix::fcntl::{Flock, FlockArg};
 
@@ -102,15 +101,7 @@ fn main() -> ExitCode {
                 selected.push(model);
             }
         }
-        run_benchmark(
-            &TokenFileConnector::new(TOKEN_PATH),
-            &selected,
-            &results,
-            &cases,
-            &fixtures,
-            identity,
-        )
-        .map_err(|error| error.0)
+        run_benchmark(&selected, &results, &cases, &fixtures, identity).map_err(|error| error.0)
     })();
     let _ = std::fs::remove_dir_all(&fixtures);
     match run {

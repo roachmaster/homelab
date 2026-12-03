@@ -13,10 +13,9 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::ci_contract::SCOPED_PROFILE;
-use crate::ci_phases::EVENT_PROFILE;
 use crate::delivery_stores::RequireLease;
 use crate::durable_files::{effective_uid, read_private};
-use crate::post_merge::PostMergeProviderPort;
+use crate::post_merge::{verification_action_id, PostMergeProviderPort};
 use crate::publication_clients::{CommandExecutor, ProviderError};
 use crate::publication_config::PublicationConfig;
 use crate::trusted_delivery::{
@@ -44,7 +43,7 @@ fn provider_error(error: DeliveryError) -> ProviderError {
         DeliveryError::LeaseLost => {
             ProviderError::Other("Delivery worker lease is no longer active".to_string())
         }
-        DeliveryError::Artifacts(error) => ProviderError::Other(error.code.clone()),
+        DeliveryError::Artifacts(error) => ProviderError::SourceArtifacts(error),
     }
 }
 
@@ -59,7 +58,9 @@ pub struct PostMergeVerificationProvider {
 impl PostMergeVerificationProvider {
     pub fn new(delivery: TrustedDeliveryPort) -> Result<Self, ProviderError> {
         let contract = contract_for_config(&delivery.config).map_err(provider_error)?;
-        if contract.profile != SCOPED_PROFILE && contract.profile != EVENT_PROFILE {
+        if contract.profile != SCOPED_PROFILE
+            && !crate::ci_phases::is_event_profile(&contract.profile)
+        {
             return value_error("Post-merge verification requires a scoped Jenkins profile");
         }
         Ok(PostMergeVerificationProvider { delivery })
@@ -87,12 +88,20 @@ impl PostMergeVerificationProvider {
         for key in IDENTITY {
             scope.insert(key.to_string(), job[key].clone());
         }
+        let attempt = verification_action_id(job).map_err(ProviderError::Other)?;
+        if !job["verification_attempt_id"].is_null() {
+            scope.insert(
+                "verification_attempt_id".to_string(),
+                json!(attempt.to_string()),
+            );
+        }
         Ok(Value::Object(scope))
     }
 
     fn ids(scope: &Value) -> (String, String) {
-        let action = scope["post_merge_id"]
+        let action = scope["verification_attempt_id"]
             .as_str()
+            .or_else(|| scope["post_merge_id"].as_str())
             .unwrap_or_default()
             .to_string();
         let namespace = Uuid::parse_str(&action).unwrap_or_default();
@@ -124,24 +133,37 @@ impl PostMergeVerificationProvider {
 
     fn transport_digest(&self) -> Result<String, ProviderError> {
         let selected = &self.delivery.config;
-        let config_sha256 = format!(
-            "{:x}",
-            Sha256::digest(
-                read_private(&selected.jenkins_config, 65536, Some(effective_uid()))
-                    .map_err(ProviderError::Other)?
+        let (binary_sha256, config_sha256) = if let Some(ci_service) = &selected.ci_service {
+            let token = ci_service.read_token().map_err(provider_error)?;
+            (
+                format!("{:x}", Sha256::digest(ci_service.endpoint.as_bytes())),
+                format!("{:x}", Sha256::digest(token.as_bytes())),
             )
-        );
+        } else {
+            let cfg_sha = format!(
+                "{:x}",
+                Sha256::digest(
+                    read_private(&selected.jenkins_config, 65536, Some(effective_uid()))
+                        .map_err(ProviderError::Other)?
+                )
+            );
+            (selected.jenkins_binary_sha256.clone(), cfg_sha)
+        };
         let verifier_sha256 = format!(
             "{:x}",
             Sha256::digest(
-                read_private(&selected.verifier, 1024 * 1024, Some(0))
-                    .map_err(ProviderError::Other)?
+                read_private(
+                    &selected.verifier,
+                    crate::trusted_delivery::verifier_maximum(&selected.verification_profile),
+                    Some(0)
+                )
+                .map_err(ProviderError::Other)?
             )
         );
         let body = json!({
             "profile": selected.verification_profile,
             "scope": "main",
-            "binary_sha256": selected.jenkins_binary_sha256,
+            "binary_sha256": binary_sha256,
             "config_sha256": config_sha256,
             "job": selected.jenkins_job,
             "spool": selected.spool_root.to_string_lossy(),
@@ -404,6 +426,16 @@ impl PostMergeProviderFactory {
         execute: Box<dyn CommandExecutor>,
         git_port: std::sync::Arc<dyn crate::artifact_source::GitArtifactGitPort + Send + Sync>,
     ) -> Result<PostMergeVerificationProvider, ProviderError> {
+        self.create_with_observer(jenkins_execute, execute, git_port, None)
+    }
+
+    pub fn create_with_observer(
+        self,
+        jenkins_execute: Box<dyn CommandExecutor>,
+        execute: Box<dyn CommandExecutor>,
+        git_port: std::sync::Arc<dyn crate::artifact_source::GitArtifactGitPort + Send + Sync>,
+        observer: Option<Box<dyn crate::trusted_delivery::JenkinsObserverPort>>,
+    ) -> Result<PostMergeVerificationProvider, ProviderError> {
         let config = &self.config;
         let delivery_config_path = config
             .post_merge_jenkins_delivery_config
@@ -422,7 +454,7 @@ impl PostMergeProviderFactory {
                 .keys()
                 .all(|alias| config.repositories.contains_key(alias));
         if (selected.verification_profile != SCOPED_PROFILE
-            && selected.verification_profile != EVENT_PROFILE)
+            && !crate::ci_phases::is_event_profile(&selected.verification_profile))
             || selected.owner != config.worker.owner
             || selected.github_config_dir != config.github_config_dir
             || !projects_match
@@ -446,10 +478,14 @@ impl PostMergeProviderFactory {
         selected.state_root = config.state_root().join("post-merge-ci");
         let delivery = DeliveryProviderFactory {
             config: selected,
-            observer: None,
+            observer,
         }
         .create(jenkins_execute, execute, git_port)
         .map_err(provider_error)?;
         PostMergeVerificationProvider::new(delivery)
     }
 }
+
+#[cfg(test)]
+#[path = "post_merge_provider_source_error_test.rs"]
+mod source_error_tests;

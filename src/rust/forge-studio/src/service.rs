@@ -5,12 +5,11 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
 use crate::artifact;
-use crate::store::{BuildRow, BuildStore, StoreError};
+use crate::store::{BuildRow, Store, StoreError};
 
 pub const PROFILE: &str = "static-web";
 
@@ -244,30 +243,14 @@ const ROUTES: [(&str, &str, &str); 6] = [
     ),
 ];
 
-/// The Studio control API. Its store is a port, bound by the
-/// composition root (PostgreSQL in production, fakes in tests).
 pub struct Service {
-    store: Arc<dyn BuildStore>,
-    catalog: Catalog,
-    preview_origin: String,
-    signing_key: Vec<u8>,
+    pub store: Store,
+    pub catalog: Catalog,
+    pub preview_origin: String,
+    pub signing_key: Vec<u8>,
 }
 
 impl Service {
-    pub fn new(
-        store: Arc<dyn BuildStore>,
-        catalog: Catalog,
-        preview_origin: String,
-        signing_key: Vec<u8>,
-    ) -> Service {
-        Service {
-            store,
-            catalog,
-            preview_origin,
-            signing_key,
-        }
-    }
-
     fn artifact_view(&self, row: &BuildRow) -> Value {
         match &row.artifact_digest {
             None => Value::Null,
@@ -519,39 +502,5 @@ fn utf8_len(first: u8) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strict_json_rejects_duplicates() {
-        assert!(parse_strict_json(br#"{"a": 1, "a": 2}"#).is_err());
-        assert!(parse_strict_json(br#"{"a": {"b": 1}, "c": [1, 2]}"#).is_ok());
-        assert!(parse_strict_json(br#"{"a": 1, "\u0061": 2}"#).is_err());
-    }
-
-    #[test]
-    fn validators() {
-        assert!(alias_ok("node-1.x"));
-        assert!(!alias_ok("bad name"));
-        assert!(revision_ok(&"a".repeat(40)));
-        assert!(!revision_ok(&"A".repeat(40)));
-        assert!(build_id_ok("12345678-1234-1234-1234-123456789012"));
-        assert!(!build_id_ok("12345678-1234-1234-1234-12345678901"));
-        assert!(intent_ok("key.1"));
-        assert!(!intent_ok(""));
-    }
-
-    #[test]
-    fn source_recipe_shape() {
-        let project = Project {
-            node: "n".to_string(),
-            project: "p".to_string(),
-            revision: "a".repeat(40),
-            repository: PathBuf::from("/srv/repo"),
-            directory: "game".to_string(),
-        };
-        // Python: sha256(json.dumps([1, "static-web", "/srv/repo", "game"]))
-        let expected = artifact::sha256_hex(br#"[1, "static-web", "/srv/repo", "game"]"#);
-        assert_eq!(project.source_recipe(), expected);
-    }
-}
+#[path = "service_test.rs"]
+mod tests;

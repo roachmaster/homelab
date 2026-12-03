@@ -1,14 +1,17 @@
 /// forge-work is the typed work-admission capability (frozen catalog, canonical event vocabulary, bridge-fronted service, three driven store ports); adapters live in forge-postgres; this crate has no SQL and no I/O.
 pub mod agent_handoff;
 pub mod artifact_identity;
+pub mod boot;
 pub mod branch_scope;
 pub mod canonical;
 pub mod catalog;
-pub mod catalog_registrar;
 pub mod context_recovery;
+pub mod control_replay;
 pub mod decision_requests;
 pub mod defect;
 pub mod diagnostic;
+pub mod event_delivery;
+pub mod event_projection;
 pub mod execution_policy;
 pub mod external_dto;
 pub mod external_grants;
@@ -64,10 +67,11 @@ pub mod workflow_factory;
 pub mod workflow_feedback;
 pub mod workflow_ingress;
 pub mod workflow_policy;
+pub mod workflow_transition;
 pub mod workflow_tx;
 
+pub use boot::{register_catalog, WorkCatalogFactory};
 pub use catalog::WorkCatalog;
-pub use catalog_registrar::{register_catalog, WorkCatalogFactory};
 pub use port_admission::WorkAdmissionPort;
 pub use port_decision::WorkDecisionPort;
 pub use port_read::WorkReadPort;

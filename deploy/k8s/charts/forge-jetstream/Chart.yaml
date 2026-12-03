@@ -1,0 +1,6 @@
+apiVersion: v2
+name: forge-jetstream
+description: Private file-backed JetStream for Mission Control
+type: application
+version: 0.1.0
+appVersion: "2.15.3"

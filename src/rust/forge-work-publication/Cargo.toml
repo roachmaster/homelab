@@ -6,12 +6,17 @@ publish.workspace = true
 rust-version = "1.89"
 description = "Publication and delivery for Forge work: CI gate contracts, verification, candidate publication clients, merge and post-merge, hosted checks, external delivery, Jenkins lifecycle and native CI. Ports it implements live in forge-work (external verification) and forge-work-worker (review worker ports); DB adapters live in forge-postgres."
 
+[features]
+test-doubles = []
+
 [lints]
 workspace = true
 
 [dependencies]
 forge-core.workspace = true
 forge-jenkins.workspace = true
+forge-macros.workspace = true
+forge-clients = { path = "../forge-clients", features = ["process", "process-streaming"] }
 forge-work.workspace = true
 forge-work-worker.workspace = true
 base64 = "0.22"
@@ -19,3 +24,7 @@ serde = "1"
 serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v5"] }
+rustpython-parser = { version = "=0.4.0", default-features = false, features = ["num-bigint"] }
+
+[dev-dependencies]
+forge-clients = { path = "../forge-clients", features = ["process", "test-doubles"] }

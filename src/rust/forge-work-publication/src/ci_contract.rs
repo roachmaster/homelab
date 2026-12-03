@@ -6,7 +6,8 @@
 //! declarations; it never imports this source file from a candidate
 //! checkout.
 
-use crate::ci_phases::{event_phases_for_scope, CiPhase, EVENT_PROFILE};
+use crate::ci_phases::{event_phases_for_profile, CiPhase, EVENT_PROFILE};
+use forge_jenkins::native_policy::{native_coverage, native_protects, NATIVE_PROFILE};
 
 pub const LEGACY_PROFILE: &str = "forge-sdlc-jenkins-v1";
 pub const SCOPED_PROFILE: &str = "forge-sdlc-jenkins-v2";
@@ -216,10 +217,22 @@ pub struct CiGatePlan {
     pub phases: Vec<CiPhase>,
 }
 
+const LEGACY_REQUIRED_HOSTED_CHECKS: [(&str, &str, &str); 3] = [
+    (".github/workflows/rust.yml", "Rust CI", "check"),
+    (".github/workflows/rust.yml", "Rust CI", "pr-fast-gate"),
+    (
+        ".github/workflows/ide-ui-browser.yml",
+        "IDE browser acceptance",
+        "real-browser",
+    ),
+];
+
 impl CiGatePlan {
     pub fn result_version(&self) -> i64 {
         if self.profile == LEGACY_PROFILE {
             1
+        } else if self.profile == NATIVE_PROFILE {
+            4
         } else if self.profile == EVENT_PROFILE {
             3
         } else {
@@ -230,6 +243,9 @@ impl CiGatePlan {
     pub fn coverage(&self) -> Option<serde_json::Value> {
         if self.profile == LEGACY_PROFILE {
             return None;
+        }
+        if self.profile == NATIVE_PROFILE {
+            return native_coverage(&self.scope).ok();
         }
         let main = self.scope == "main";
         Some(serde_json::json!({
@@ -242,14 +258,19 @@ impl CiGatePlan {
 
     pub fn required_hosted_checks(&self) -> Vec<[String; 3]> {
         if self.profile == LEGACY_PROFILE {
-            // Preserve the old frozen ordering and identities
-            // byte-for-byte.
-            return crate::verification::DEFAULT_REQUIRED_HOSTED_CHECKS
+            // Preserve the old frozen v1 logical gate identities byte-for-byte.
+            return LEGACY_REQUIRED_HOSTED_CHECKS
                 .iter()
                 .map(|(path, name, gate)| [path.to_string(), name.to_string(), gate.to_string()])
                 .collect();
         }
-        let version = if self.profile == EVENT_PROFILE { 3 } else { 2 };
+        let version = if self.profile == NATIVE_PROFILE {
+            4
+        } else if matches!(self.profile.as_str(), EVENT_PROFILE | NATIVE_PROFILE) {
+            3
+        } else {
+            2
+        };
         self.logical_checks
             .iter()
             .map(|name| {
@@ -287,8 +308,8 @@ impl CiGateContract {
                 phases: Vec::new(),
             });
         }
-        if self.profile == EVENT_PROFILE {
-            let phases = event_phases_for_scope(branch_scope);
+        if matches!(self.profile.as_str(), EVENT_PROFILE | NATIVE_PROFILE) {
+            let phases = event_phases_for_profile(&self.profile, branch_scope);
             let logical: Vec<String> = if kind == "main" {
                 ["check", "real-browser", "backend-suites"]
             } else {
@@ -350,10 +371,10 @@ impl CiGateContract {
     /// graph. Cache storage itself remains isolated by its
     /// validated branch scope.
     pub fn cache_checks(&self) -> Vec<Vec<String>> {
-        if self.profile == EVENT_PROFILE {
+        if matches!(self.profile.as_str(), EVENT_PROFILE | NATIVE_PROFILE) {
             let mut checks = Vec::new();
             for scope in ["branch/cache", "main"] {
-                for phase in event_phases_for_scope(scope) {
+                for phase in event_phases_for_profile(&self.profile, scope) {
                     checks.push(phase.argv);
                 }
             }
@@ -369,6 +390,7 @@ impl CiGateContract {
 
     pub fn protects(&self, path: &str, legacy_predicate: impl Fn(&str) -> bool) -> bool {
         legacy_predicate(path)
+            || (self.profile == NATIVE_PROFILE && native_protects(path))
             || path == CONTRACT_PATH
             || (self.profile == EVENT_PROFILE && protected_event_policy_path(path))
             || ((self.profile == SCOPED_PROFILE || self.profile == EVENT_PROFILE)
@@ -383,7 +405,14 @@ pub struct CiGateContractFactory {
 
 impl CiGateContractFactory {
     pub fn new(profile: &str) -> Result<Self, String> {
-        if ![LEGACY_PROFILE, SCOPED_PROFILE, EVENT_PROFILE].contains(&profile) {
+        if ![
+            LEGACY_PROFILE,
+            SCOPED_PROFILE,
+            EVENT_PROFILE,
+            NATIVE_PROFILE,
+        ]
+        .contains(&profile)
+        {
             return Err("Unsupported Jenkins verification profile".to_string());
         }
         Ok(CiGateContractFactory {
@@ -405,55 +434,9 @@ pub fn contract_for_config(profile: Option<&str>) -> Result<CiGateContract, Stri
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "ci_contract_test.rs"]
+mod tests;
 
-    #[test]
-    fn gate_references_and_scopes() {
-        assert!(validate_gate_reference(&"a".repeat(64)).is_ok());
-        assert!(validate_gate_reference("forge-sdlc-jenkins-v3:main").is_ok());
-        assert!(validate_gate_reference("forge-sdlc-jenkins-v2:branch/feature-x").is_ok());
-        assert!(validate_gate_reference("forge-sdlc-jenkins-v4:main").is_err());
-        assert!(validate_gate_reference("forge-sdlc-jenkins-v3:branch/Bad").is_err());
-        assert_eq!(scope_kind("main").unwrap(), "main");
-        assert_eq!(scope_kind("detached").unwrap(), "branch");
-        assert_eq!(scope_kind("branch/cache").unwrap(), "branch");
-        assert!(scope_kind("branch/a..b").is_err());
-        assert!(scope_kind("weird").is_err());
-    }
-
-    #[test]
-    fn plans_versions_and_protection() {
-        let legacy = CiGateContractFactory::new(LEGACY_PROFILE)
-            .unwrap()
-            .create()
-            .plan("detached")
-            .unwrap();
-        assert_eq!(legacy.result_version(), 1);
-        assert!(legacy.coverage().is_none());
-        assert_eq!(legacy.required_hosted_checks()[0][1], "Rust CI");
-        let scoped = CiGateContractFactory::new(SCOPED_PROFILE)
-            .unwrap()
-            .create()
-            .plan("main")
-            .unwrap();
-        assert_eq!(scoped.result_version(), 2);
-        assert_eq!(scoped.required_hosted_checks()[0][0], "jenkins/main");
-        let event = CiGateContractFactory::new(EVENT_PROFILE)
-            .unwrap()
-            .create()
-            .plan("branch/x")
-            .unwrap();
-        assert_eq!(event.result_version(), 3);
-        assert_eq!(event.checks.len(), 45);
-        assert_eq!(event.scope, "branch");
-        let contract = CiGateContractFactory::new(EVENT_PROFILE).unwrap().create();
-        assert!(contract.protects(
-            "deploy/mission-control/sql/migrations/0031_anything.sql",
-            |_| false
-        ));
-        assert!(contract.protects("deploy/mission-control/agent-runner/work_api.py", |_| false));
-        assert!(!contract.protects("src/main.rs", |_| false));
-        assert!(CiGateContractFactory::new("v9").is_err());
-    }
-}
+#[cfg(test)]
+#[path = "ci_contract_native_v4_test.rs"]
+mod native_v4_tests;

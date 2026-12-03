@@ -1,0 +1,20 @@
+type: object
+allow_unknown: false
+fields:
+  struct_name:
+    schema: text
+    required: true
+  prefix:
+    schema: text
+    required: true
+  default_count:
+    schema: int
+    required: true
+  enabled:
+    schema: bool
+    required: true
+  tags:
+    schema:
+      type: list
+      item: text
+    required: true

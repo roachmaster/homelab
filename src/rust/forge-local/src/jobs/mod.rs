@@ -16,9 +16,6 @@ mod program;
 pub use contract::*;
 pub use engine::JobsHandle;
 use forge_core::bootstrap::PreparedGroup;
-use forge_core::command::{
-    ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence,
-};
 use forge_core::provider::Factory;
 pub use program::*;
 use std::{cell::Cell, rc::Rc};
@@ -98,56 +95,10 @@ pub fn register_with(
     )
     .expect("fixed jobs group identifiers are valid"))
 }
-impl DescribeCommand for JobsHandle {
-    fn descriptors(&self) -> &'static [CommandDescriptor] {
-        &DESCRIPTORS
-    }
-}
-const ID: ArgumentDescriptor = ArgumentDescriptor {
-    name: "id",
-    help: "Local incarnation:sequence job ID returned by submit",
-    data_type: DataType::Custom("job-id"),
-    presence: Presence::Required,
-};
-static DESCRIPTORS: [CommandDescriptor; 5] = [
-    CommandDescriptor {
-        name: "jobs.submit",
-        help: "Accept a bounded volatile pure counter; no work until explicit step",
-        arguments: &[
-            ArgumentDescriptor {
-                name: "key",
-                help: "Owner-scoped intent key; ASCII identifier, at most 64 bytes",
-                data_type: DataType::Text,
-                presence: Presence::Required,
-            },
-            ArgumentDescriptor {
-                name: "total",
-                help: "Positive counter target within configured work bounds",
-                data_type: DataType::U64,
-                presence: Presence::Required,
-            },
-        ],
-    },
-    CommandDescriptor {
-        name: "jobs.inspect",
-        help: "Inspect this owner's retained job without executing work",
-        arguments: &[ID],
-    },
-    CommandDescriptor {
-        name: "jobs.list",
-        help: "List this owner's bounded retained jobs",
-        arguments: &[],
-    },
-    CommandDescriptor {
-        name: "jobs.step",
-        help: "Execute at most one cooperative quantum; terminal jobs never restart",
-        arguments: &[ID],
-    },
-    CommandDescriptor {
-        name: "jobs.cancel",
-        help: "Cancel queued work or request cooperative stop; not force-kill",
-        arguments: &[ID],
-    },
-];
+forge_macros::render_template!(
+    "forge-local/resources/jobs_commands.yaml",
+    "forge-core/templates/command_catalog.tmpl",
+    "forge-core/resources/command_catalog.schema.yaml",
+);
 #[cfg(test)]
 mod tests;

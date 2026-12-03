@@ -215,7 +215,7 @@ fn removed_mail_replies_cannot_decode_or_interfere_with_pending_agents_request()
         .effects
         .iter()
         .find_map(|e| match e {
-            UiEffect::Work(WorkRequest::WorkCatalog { request_id }) => Some(request_id.clone()),
+            UiEffect::Work(WorkRequest::WorkCatalog { request_id, .. }) => Some(request_id.clone()),
             _ => None,
         })
         .unwrap();
@@ -229,6 +229,7 @@ fn removed_mail_replies_cannot_decode_or_interfere_with_pending_agents_request()
             projects: vec![WorkProject {
                 delivery: None,
                 external_workflow: None,
+                workflow_options: Vec::new(),
                 alias: "workspace".into(),
                 label: "Workspace".into(),
                 base_revision: Some("a".repeat(40)),

@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 rust-version = "1.89"
 
+[features]
+test-doubles = []
+
 [dependencies]
 forge-core.workspace = true
 serde = { version = "1", features = ["derive"] }
@@ -13,7 +16,3 @@ sha2 = "0.10"
 
 [lints]
 workspace = true
-
-[[example]]
-name = "forge-usage-client"
-path = "examples/client.rs"

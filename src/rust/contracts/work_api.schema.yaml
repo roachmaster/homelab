@@ -1,0 +1,127 @@
+type: object
+allow_unknown: false
+fields:
+  destinations:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          variant:
+            schema: text
+            required: true
+          request_variant:
+            schema: text
+            required: true
+          wire:
+            schema: text
+            required: true
+          is_mutation:
+            schema: bool
+            required: true
+    required: true
+  failures:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          variant:
+            schema: text
+            required: true
+          wire:
+            schema: text
+            required: true
+          status:
+            schema: int
+            required: true
+          is_conflict:
+            schema: bool
+            required: true
+    required: true
+  failure_reasons:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          variant:
+            schema: text
+            required: true
+          wire:
+            schema: text
+            required: true
+          serde_rename:
+            schema: text
+            required: false
+          parent_failure:
+            schema: text
+            required: true
+          is_defect:
+            schema: bool
+            required: true
+          is_submit_mismatch:
+            schema: bool
+            required: true
+          is_submit_denied:
+            schema: bool
+            required: true
+    required: true
+  statuses:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          variant:
+            schema: text
+            required: true
+          wire:
+            schema: text
+            required: true
+          label:
+            schema: text
+            required: true
+          is_processing:
+            schema: bool
+            required: true
+    required: true
+  list_scopes:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          variant:
+            schema: text
+            required: true
+          wire:
+            schema: text
+            required: true
+          label:
+            schema: text
+            required: true
+          is_default:
+            schema: bool
+            required: true
+    required: true
+  submit_external_modes:
+    schema:
+      type: list
+      item: text
+    required: true
+  route_headers:
+    schema:
+      type: list
+      item: text
+    required: true
+  extension_headers:
+    schema:
+      type: list
+      item: text
+    required: true

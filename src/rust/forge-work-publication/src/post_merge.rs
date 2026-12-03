@@ -21,9 +21,85 @@ use crate::ci_contract::SCOPED_PROFILE;
 use crate::ci_phases::EVENT_PROFILE;
 use crate::cicd_artifacts::{extract_stage_evidence_from_receipt, StageEvidenceParams};
 use crate::delivery_stores::{error_code, PostMergeStorePort, RequireLease, StageEvidencePort};
+use crate::durable_files::read_private;
 use crate::publication_clients::ProviderError;
 use crate::publication_clients::PublicationError;
 use crate::publication_config::PublicationConfig;
+
+fn validate_main_evidence(
+    raw: &[u8],
+    log: &[u8],
+    request: &Value,
+    receipt: &Value,
+) -> Result<(Value, String), String> {
+    let receipt_sha = format!("{:x}", Sha256::digest(raw));
+    if receipt["check_receipt_sha256"].as_str() != Some(receipt_sha.as_str()) {
+        return Err("Protected main receipt changed".into());
+    }
+    let full: Value = serde_json::from_slice(raw).map_err(|_| "Invalid protected main receipt")?;
+    for key in [
+        "action_id",
+        "workflow_id",
+        "candidate_commit",
+        "candidate_tree",
+        "branch_scope",
+        "gate_manifest_sha256",
+        "verification_profile",
+        "correlation_id",
+    ] {
+        if full[key] != request[key] {
+            return Err("Protected main identity changed".into());
+        }
+    }
+    if full["expected_main"] != request["integration_base"]
+        || full["checks"] != receipt["checks"]
+        || full["coverage"] != receipt["coverage"]
+        || full["version"] != receipt["result_version"]
+        || full["cleanup_confirmed"] != true
+    {
+        return Err("Protected main evidence changed".into());
+    }
+    let log_sha = format!("{:x}", Sha256::digest(log));
+    if full["log_sha256"].as_str() != Some(log_sha.as_str())
+        || full["log_sha256"] != receipt["log_sha256"]
+    {
+        return Err("Protected main log changed".into());
+    }
+    Ok((full, receipt_sha))
+}
+
+/// Main-only diagnostic projection; generic diagnostics retain their head semantics.
+fn failed_check_diagnostic(request: &Value, receipt: &Value, summary: &str) -> String {
+    let failed: Vec<_> = receipt["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|check| Some((check["index"].as_i64()?, check["returncode"].as_i64()?)))
+        .filter(|(_, code)| *code != 0)
+        .collect();
+    if failed.is_empty() {
+        return diagnostic_text(summary, MAX_DIAGNOSTIC_BYTES);
+    }
+    let mut header = format!(
+        "Main verification failed: action {}",
+        request["action_id"].as_str().unwrap_or_default()
+    );
+    for (index, code) in failed {
+        header.push_str(&format!("; fixed check {index}, exit {code}"));
+    }
+    let marker = "\n[bounded diagnostic tail]\n";
+    let mut prefix = diagnostic_text(&header, MAX_DIAGNOSTIC_BYTES - marker.len() - 1);
+    prefix.push_str(marker);
+    let clean = diagnostic_text(summary, summary.len());
+    let mut begin = clean
+        .len()
+        .saturating_sub(MAX_DIAGNOSTIC_BYTES - prefix.len());
+    while !clean.is_char_boundary(begin) {
+        begin += 1;
+    }
+    prefix.push_str(&clean[begin..]);
+    prefix
+}
 
 pub const REQUEST_KEYS: [&str; 12] = [
     "action_id",
@@ -63,7 +139,7 @@ fn is_gate_contract(value: &str) -> bool {
     let Some((version, scope)) = rest.split_once(':') else {
         return false;
     };
-    if !matches!(version, "1" | "2" | "3") {
+    if !matches!(version, "1" | "2" | "3" | "4") {
         return false;
     }
     if matches!(scope, "main" | "detached") {
@@ -98,6 +174,28 @@ fn canonical_uuid(value: &Value) -> Option<String> {
     (parsed.to_string() == text).then(|| text.to_string())
 }
 
+/// The first provider action remains the logical event ID. A retry has a
+/// separately persisted provider action without changing the merge identity.
+pub fn verification_action_id(job: &Value) -> Result<Uuid, String> {
+    let event = canonical_uuid(&job["post_merge_id"])
+        .and_then(|id| Uuid::parse_str(&id).ok())
+        .ok_or_else(|| "Invalid post-merge event ID".to_string())?;
+    if job["verification_attempt_id"].is_null() {
+        return Ok(event);
+    }
+    canonical_uuid(&job["verification_attempt_id"])
+        .and_then(|id| Uuid::parse_str(&id).ok())
+        .filter(|attempt| *attempt != event)
+        .ok_or_else(|| "Invalid post-merge attempt ID".to_string())
+}
+
+fn retry_available(job: &Value) -> bool {
+    job["retry_unusable_evidence"] == Value::Bool(true)
+        && job["verification_attempt_id"].is_null()
+        && job["deadline_expired"] != Value::Bool(true)
+        && job["cancel_requested"] != Value::Bool(true)
+}
+
 pub fn validate_request(job: &Value, request: &Value) -> Result<(), String> {
     let object = request
         .as_object()
@@ -107,15 +205,13 @@ pub fn validate_request(job: &Value, request: &Value) -> Result<(), String> {
         return Err("Invalid post-merge request shape".to_string());
     }
     let profile = request["verification_profile"].as_str().unwrap_or_default();
-    if profile != SCOPED_PROFILE && profile != EVENT_PROFILE {
+    if profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(profile) {
         return Err("Unsupported post-merge verification profile".to_string());
     }
-    let post_merge_id = job["post_merge_id"].as_str().unwrap_or_default();
-    let prepare_id = Uuid::parse_str(post_merge_id)
-        .map(|id| Uuid::new_v5(&id, "prepare-v1".as_bytes()).to_string())
-        .unwrap_or_default();
+    let action_id = verification_action_id(job)?;
+    let prepare_id = Uuid::new_v5(&action_id, b"prepare-v1").to_string();
     let expected = json!({
-        "action_id": job["post_merge_id"],
+        "action_id": action_id.to_string(),
         "prepare_action_id": prepare_id,
         "workflow_id": job["workflow_id"],
         "project_alias": job["project_alias"],
@@ -146,7 +242,7 @@ pub fn passed_receipt(request: &Value, receipt: &Value) -> bool {
         return false;
     }
     let profile = request["verification_profile"].as_str().unwrap_or_default();
-    if profile != SCOPED_PROFILE && profile != EVENT_PROFILE {
+    if profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(profile) {
         return false;
     }
     let plan = match (CiGateContractFactory {
@@ -215,7 +311,7 @@ pub fn stopped_receipt(request: &Value, receipt: &Value) -> bool {
         return false;
     }
     let profile = request["verification_profile"].as_str().unwrap_or_default();
-    if profile != SCOPED_PROFILE && profile != EVENT_PROFILE {
+    if profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(profile) {
         return false;
     }
     let proof = receipt["cleanup_confirmed"] == Value::Bool(true)
@@ -235,7 +331,13 @@ pub fn stopped_receipt(request: &Value, receipt: &Value) -> bool {
         "branch_scope": "main",
         "correlation_id": request["correlation_id"],
     });
-    let version: i64 = if profile == EVENT_PROFILE { 3 } else { 2 };
+    let version: i64 = if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+        4
+    } else if profile == EVENT_PROFILE {
+        3
+    } else {
+        2
+    };
     proof
         && receipt["version"].as_i64() == Some(version)
         && expected
@@ -323,9 +425,18 @@ impl PostMergeWorker {
         }
     }
 
-    fn persist_stage_artifacts(&mut self, job: &Value, request: &Value, receipt: &Value) {
-        // Best-effort: any failure defers persistence to a
-        // later reconciliation (Python logs a warning).
+    fn persist_stage_artifacts(
+        &mut self,
+        job: &Value,
+        request: &Value,
+        receipt: &Value,
+        require_lease: RequireLease,
+    ) {
+        // Best-effort telemetry never grants CI authority. Terminal finish does
+        // not automatically retry missing evidence; retain that distinction.
+        if require_lease().is_err() {
+            return;
+        }
         let Some(context) = self.stage_evidence.as_mut() else {
             return;
         };
@@ -333,30 +444,26 @@ impl PostMergeWorker {
         if action_id.is_empty() || !receipt.is_object() {
             return;
         }
-        let mut full_receipt = receipt.clone();
-        let mut receipt_sha = receipt["check_receipt_sha256"].as_str().map(str::to_string);
-        let mut log_bytes: Option<Vec<u8>> = None;
-        if let Some(root) = &context.results_root {
-            let result_path = root.join(format!("{action_id}.json"));
-            if result_path.is_file() {
-                if let Ok(raw) = std::fs::read(&result_path) {
-                    if let Ok(parsed) = serde_json::from_slice::<Value>(&raw) {
-                        full_receipt = parsed;
-                        receipt_sha = Some(format!("{:x}", Sha256::digest(&raw)));
-                    }
-                }
-            }
-            let log_path = root.join(format!("{action_id}.log"));
-            if log_path.is_file() {
-                log_bytes = std::fs::read(&log_path).ok();
-            }
-        }
-        let receipt_sha = match receipt_sha {
-            Some(digest) if is_hex64(&digest) => digest,
-            _ => format!(
-                "{:x}",
-                Sha256::digest(forge_work::canonical::canonical_json(&full_receipt).as_bytes())
-            ),
+        let Some(root) = &context.results_root else {
+            return;
+        };
+        let evidence = (|| -> Result<_, String> {
+            let raw = read_private(
+                &root.join(format!("{action_id}.json")),
+                2 * 1024 * 1024,
+                Some(0),
+            )?;
+            let log = read_private(
+                &root.join(format!("{action_id}.log")),
+                64 * 1024 * 1024,
+                Some(0),
+            )?;
+            let (full, receipt_sha) = validate_main_evidence(&raw, &log, request, receipt)?;
+            Ok((full, log, receipt_sha))
+        })();
+        let Ok((full_receipt, log_bytes, receipt_sha)) = evidence else {
+            eprintln!("Main stage evidence unavailable for action {action_id}");
+            return;
         };
         let params = StageEvidenceParams {
             project_alias: request["project_alias"]
@@ -383,10 +490,19 @@ impl PostMergeWorker {
             build_number: receipt["build_number"].as_i64(),
             branch_name: Some("main".to_string()),
         };
-        let entries =
-            extract_stage_evidence_from_receipt(&full_receipt, log_bytes.as_deref(), &params);
+        let entries = extract_stage_evidence_from_receipt(&full_receipt, Some(&log_bytes), &params);
         for (evidence, chunks) in entries {
-            let _ = context.port.record_stage_evidence(&evidence, &chunks);
+            if require_lease().is_err() {
+                return;
+            }
+            if context
+                .port
+                .record_stage_evidence(&evidence, &chunks)
+                .is_err()
+            {
+                eprintln!("Main stage evidence persistence unavailable for action {action_id}");
+                return;
+            }
         }
     }
 
@@ -532,9 +648,13 @@ impl PostMergeWorker {
                 validate_request(job, request_value).map_err(ProviderError::Other)?;
             }
             let previous = job.get("receipt").cloned().unwrap_or_else(|| json!({}));
+            let retry_allowed =
+                retry_available(job) && previous["cancellation_required"] != Value::Bool(true);
+            let recovering = retry_allowed && previous["retry_after_cleanup"] == Value::Bool(true);
             let cancelling = job["deadline_expired"] == Value::Bool(true)
                 || job["cancel_requested"] == Value::Bool(true)
-                || previous["cancellation_required"] == Value::Bool(true);
+                || previous["cancellation_required"] == Value::Bool(true)
+                || recovering;
             if cancelling && request.is_none() {
                 finish(
                     "failed",
@@ -546,7 +666,32 @@ impl PostMergeWorker {
             }
             if request.is_none() {
                 require_start_lease().map_err(ProviderError::Publication)?;
-                let prepared = self.provider.prepare(job, require_start_lease)?;
+                let prepared = match self.provider.prepare(job, require_start_lease) {
+                    Err(ProviderError::SourceArtifacts(rejected)) => {
+                        if rejected.candidate_commit
+                            != job["merge_commit"].as_str().unwrap_or_default()
+                            || rejected.candidate_tree
+                                != job["merge_tree"].as_str().unwrap_or_default()
+                            || rejected.prepared_tree
+                                != job["merge_tree"].as_str().unwrap_or_default()
+                        {
+                            return Err(ProviderError::Other(
+                                "Source rejection does not match main preparation".into(),
+                            ));
+                        }
+                        let mut receipt = rejected.result()["receipt"].clone();
+                        receipt["process_started"] = json!(false);
+                        if serde_json::to_vec(&receipt).map_or(usize::MAX, |raw| raw.len()) > 65536
+                        {
+                            return Err(ProviderError::Other(
+                                "Oversized main source rejection receipt".into(),
+                            ));
+                        }
+                        finish("failed", &receipt, "Main source preparation rejected private or generated artifacts; the original failed main verification is retained. Publish a corrected source successor.", require_lease)?;
+                        return Ok(());
+                    }
+                    result => result?,
+                };
                 if prepared["status"].as_str() == Some("superseded") {
                     let observed = prepared["observed_main"].as_str().unwrap_or_default();
                     if !is_hex40(observed)
@@ -616,24 +761,44 @@ impl PostMergeWorker {
                 ));
             }
             if status == "passed" && !cancelling && passed_receipt(&request_value, &receipt) {
-                self.persist_stage_artifacts(job, &request_value, &receipt);
+                self.persist_stage_artifacts(job, &request_value, &receipt, require_lease);
                 finish("passed", &receipt, &summary, require_lease)?;
             } else if matches!(status.as_str(), "failed" | "cancelled")
                 && stopped_receipt(&request_value, &receipt)
             {
-                self.persist_stage_artifacts(job, &request_value, &receipt);
+                self.persist_stage_artifacts(job, &request_value, &receipt, require_lease);
+                if recovering {
+                    require_lease().map_err(ProviderError::Publication)?;
+                    if self.store.post_merge_retry(job, &receipt)? {
+                        return Ok(());
+                    }
+                }
                 let summary = previous["failure_summary"]
                     .as_str()
                     .unwrap_or(&summary)
                     .to_string();
-                finish("failed", &receipt, &summary, require_lease)?;
+                finish(
+                    "failed",
+                    &receipt,
+                    &failed_check_diagnostic(&request_value, &receipt, &summary),
+                    require_lease,
+                )?;
             } else if matches!(
                 status.as_str(),
                 "pending" | "failed" | "cancelled" | "passed"
             ) {
                 if cancelling || status != "pending" {
                     if let Some(object) = receipt.as_object_mut() {
-                        object.insert("cancellation_required".to_string(), Value::Bool(true));
+                        // Preserve the retry intent across cleanup polling, separate
+                        // from an operator cancellation which forbids a new run.
+                        let marker = if retry_allowed {
+                            "retry_after_cleanup"
+                        } else {
+                            "cancellation_required"
+                        };
+                        object.remove("retry_after_cleanup");
+                        object.remove("cancellation_required");
+                        object.insert(marker.to_string(), Value::Bool(true));
                         object.insert(
                             "failure_summary".to_string(),
                             previous
@@ -656,10 +821,23 @@ impl PostMergeWorker {
         if let Err(error) = outcome {
             if !lost.load(Ordering::SeqCst) && !self.stop.load(Ordering::SeqCst) {
                 let code = error_code(&error, "post_merge_observation_unavailable");
-                let mut receipt = job.get("receipt").cloned().unwrap_or_else(|| json!({}));
+                let mut receipt = job
+                    .get("receipt")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 if request.is_some() {
                     if let Some(object) = receipt.as_object_mut() {
-                        object.insert("cancellation_required".to_string(), Value::Bool(true));
+                        let marker = if retry_available(job)
+                            && job["receipt"]["cancellation_required"] != Value::Bool(true)
+                        {
+                            "retry_after_cleanup"
+                        } else {
+                            "cancellation_required"
+                        };
+                        object.remove("retry_after_cleanup");
+                        object.remove("cancellation_required");
+                        object.insert(marker.to_string(), Value::Bool(true));
                         object.insert(
                             "failure_summary".to_string(),
                             json!(format!("Main verification stopped: {code}.")),
@@ -696,49 +874,9 @@ fn require_lease_inner(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "post_merge_test.rs"]
+mod tests;
 
-    #[test]
-    fn gate_contract_shapes() {
-        assert!(is_gate_contract("forge-sdlc-jenkins-v2:main"));
-        assert!(is_gate_contract("forge-sdlc-jenkins-v3:branch/feat-1.x"));
-        assert!(!is_gate_contract("forge-sdlc-jenkins-v4:main"));
-        assert!(!is_gate_contract("forge-sdlc-jenkins-v2:branch/-bad"));
-        assert!(!is_gate_contract("forge-sdlc-jenkins-v2:branch/"));
-    }
-
-    #[test]
-    fn validate_request_binds_identity() {
-        let job = json!({
-            "post_merge_id": "123e4567-e89b-42d3-a456-426614174000",
-            "workflow_id": "123e4567-e89b-42d3-a456-426614174001",
-            "project_alias": "homelab",
-            "merge_commit": "a".repeat(40),
-            "merge_tree": "b".repeat(40),
-            "correlation_id": "123e4567-e89b-42d3-a456-426614174002",
-        });
-        let prepare = Uuid::new_v5(
-            &Uuid::parse_str("123e4567-e89b-42d3-a456-426614174000").unwrap(),
-            "prepare-v1".as_bytes(),
-        );
-        let request = json!({
-            "action_id": "123e4567-e89b-42d3-a456-426614174000",
-            "prepare_action_id": prepare.to_string(),
-            "workflow_id": "123e4567-e89b-42d3-a456-426614174001",
-            "project_alias": "homelab",
-            "candidate_commit": "a".repeat(40),
-            "candidate_tree": "b".repeat(40),
-            "integration_base": "a".repeat(40),
-            "gate_manifest_sha256": "c".repeat(64),
-            "branch_scope": "main",
-            "source_branch": "main",
-            "verification_profile": SCOPED_PROFILE,
-            "correlation_id": "123e4567-e89b-42d3-a456-426614174002",
-        });
-        assert!(validate_request(&job, &request).is_ok());
-        let mut changed = request.clone();
-        changed["candidate_tree"] = json!("d".repeat(40));
-        assert!(validate_request(&job, &changed).is_err());
-    }
-}
+#[cfg(test)]
+#[path = "post_merge_runtime_tests.rs"]
+mod runtime_tests;

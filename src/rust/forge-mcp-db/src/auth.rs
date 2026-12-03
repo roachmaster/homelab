@@ -1,6 +1,6 @@
 //! Bearer-token authentication and failed-attempt rate limiting
 //! (mcp_auth.py). Tokens look like `hmcp_<id>_<secret>`; only the
-//! SHA-256 of the full token is stored.
+//! token verifier and public salt are stored.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -15,7 +15,7 @@ use crate::util::{constant_time_eq, epoch_from_iso, sha256_hex, token_hex, token
 pub const TOKEN_PREFIX: &str = "hmcp_";
 pub const KNOWN_SCOPES: [&str; 1] = ["read"];
 pub const FILE_VERSION: i64 = 1;
-const MAX_STORE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_STORE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Principal {
@@ -63,6 +63,45 @@ pub fn token_hash(token: &str) -> String {
     sha256_hex(token.as_bytes())
 }
 
+/// A versioned, domain-separated digest for a high-entropy bearer token.
+pub fn salted_token_hash(salt: &str, token: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut digest = Sha256::new();
+    digest.update(b"forge-mcp-static-v2:");
+    digest.update(salt.as_bytes());
+    digest.update(b":");
+    digest.update(token.as_bytes());
+    crate::util::hex(&digest.finalize())
+}
+
+fn valid_verifier(record: &Value) -> bool {
+    record.is_object()
+        && record
+            .get("sha256")
+            .and_then(Value::as_str)
+            .is_some_and(is_sha256_hex)
+        && record.get("salt").is_none_or(|salt| {
+            salt.as_str()
+                .is_some_and(|s| s.len() == 32 && lowercase_hex(s))
+        })
+}
+
+fn verifier_matches(record: Option<&Value>, token: &str) -> bool {
+    let expected = record
+        .and_then(|verifier| verifier.get("sha256"))
+        .and_then(Value::as_str)
+        .unwrap_or("0000000000000000000000000000000000000000000000000000000000000000");
+    let digest = match record
+        .and_then(|verifier| verifier.get("salt"))
+        .and_then(Value::as_str)
+    {
+        Some(salt) => salted_token_hash(salt, token),
+        None => token_hash(token),
+    };
+    constant_time_eq(expected.as_bytes(), digest.as_bytes())
+}
+
 pub fn is_token_id(text: &str) -> bool {
     text.len() == 12
         && text
@@ -89,9 +128,13 @@ pub fn parse_token(credential: &str) -> Option<String> {
     Some(id.to_string())
 }
 
+pub fn generate_token_for_id(token_id: &str) -> String {
+    format!("{TOKEN_PREFIX}{token_id}_{}", token_urlsafe(32))
+}
+
 pub fn generate_token() -> (String, String) {
     let token_id = token_hex(6);
-    let token = format!("{TOKEN_PREFIX}{token_id}_{}", token_urlsafe(32));
+    let token = generate_token_for_id(&token_id);
     debug_assert!(parse_token(&token).is_some());
     (token_id, token)
 }
@@ -101,10 +144,12 @@ pub fn empty_store() -> Value {
 }
 
 fn is_sha256_hex(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    text.len() == 64 && lowercase_hex(text)
+}
+
+fn lowercase_hex(text: &str) -> bool {
+    text.bytes()
+        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 pub fn validate_store(data: &Value) -> Result<(), TokenFileError> {
@@ -126,9 +171,39 @@ pub fn validate_store(data: &Value) -> Result<(), TokenFileError> {
                 "token record has an invalid or duplicate id".to_string(),
             ));
         }
-        let digest = record.get("sha256").and_then(Value::as_str).unwrap_or("");
-        if !is_sha256_hex(digest) {
-            return Err(error(format!("token {token_id} has an invalid hash")));
+        if !valid_verifier(record) {
+            return Err(error(format!("token {token_id} has an invalid verifier")));
+        }
+        if let Some(previous) = record.get("previous") {
+            let expiration = |value: &Value, key: &str| {
+                value
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .and_then(epoch_from_iso)
+            };
+            let deadline = expiration(previous, "expires_at");
+            let rotation = expiration(record, "rotated_at");
+            let expiry = expiration(record, "expires_at");
+            let valid_deadline =
+                deadline
+                    .zip(rotation)
+                    .zip(expiry)
+                    .is_some_and(|((deadline, rotation), expiry)| {
+                        deadline > rotation
+                            && deadline <= rotation.saturating_add(86_400)
+                            && deadline <= expiry
+                    });
+            if !valid_verifier(previous)
+                || !valid_deadline
+                || !record
+                    .get("rotation_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.len() == 32 && lowercase_hex(id))
+            {
+                return Err(error(format!(
+                    "token {token_id} has an invalid previous verifier"
+                )));
+            }
         }
         let scopes = record.get("scopes").and_then(Value::as_array);
         let scopes_ok = scopes.is_some_and(|scopes| {
@@ -319,14 +394,17 @@ impl BearerTokenAuth {
             .cloned();
         drop(state);
         let token_id = token_id?;
-        // Always compare so timing does not reveal whether the id exists.
-        let expected = record
-            .as_ref()
-            .and_then(|record| record.get("sha256"))
+        // Compare both verifier slots before checking record and overlap expiry.
+        let previous = record.as_ref().and_then(|value| value.get("previous"));
+        let current_matches = verifier_matches(record.as_ref(), credential);
+        let previous_matches = verifier_matches(previous, credential);
+        let now = (self.clock)();
+        let overlap_valid = previous
+            .and_then(|value| value.get("expires_at"))
             .and_then(Value::as_str)
-            .unwrap_or("0000000000000000000000000000000000000000000000000000000000000000")
-            .to_string();
-        let valid = constant_time_eq(expected.as_bytes(), token_hash(credential).as_bytes());
+            .and_then(epoch_from_iso)
+            .is_some_and(|expires| expires > now);
+        let valid = current_matches || (previous_matches && overlap_valid);
         let record = record?;
         if !valid
             || record
@@ -336,7 +414,7 @@ impl BearerTokenAuth {
             return None;
         }
         let expires = record.get("expires_at")?.as_str()?;
-        if epoch_from_iso(expires)? <= (self.clock)() {
+        if epoch_from_iso(expires)? <= now {
             return None;
         }
         Some(Principal {
@@ -459,35 +537,5 @@ impl Default for FailureLimiter {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn token_round_trip() {
-        let (id, token) = generate_token();
-        assert!(is_token_id(&id));
-        assert_eq!(parse_token(&token), Some(id));
-        assert_eq!(parse_token("hmcp_short"), None);
-        assert_eq!(parse_token(&token.to_uppercase()), None);
-    }
-
-    #[test]
-    fn store_validation() {
-        assert!(validate_store(&empty_store()).is_ok());
-        let mut bad = empty_store();
-        bad["tokens"] = serde_json::json!([{"id": "xyz"}]);
-        assert!(validate_store(&bad).is_err());
-    }
-
-    #[test]
-    fn limiter_locks_out() {
-        let limiter = FailureLimiter::new(3, 60, 300, 120);
-        assert_eq!(limiter.retry_after("k"), 0);
-        for _ in 0..3 {
-            limiter.record_failure("k");
-        }
-        assert!(limiter.retry_after("k") > 0);
-        limiter.record_success("other");
-        assert_eq!(limiter.retry_after("other"), 0);
-    }
-}
+#[path = "auth_test.rs"]
+mod tests;

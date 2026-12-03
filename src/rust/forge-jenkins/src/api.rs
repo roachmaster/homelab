@@ -9,7 +9,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 use crate::config::JenkinsConfig;
-use crate::consumer::{HandlerFactory, JenkinsConsumerFactory, JenkinsEventConsumer, StoreFactory};
+use crate::consumer::{
+    default_handler_factories, HandlerFactory, JenkinsConsumerFactory, JenkinsEventConsumer,
+    StoreFactory,
+};
 use crate::events::{coerce_event_kind, JenkinsEventEmit, JenkinsEventEmitParams};
 use crate::store::{JenkinsStoreError, JenkinsStorePort};
 
@@ -433,18 +436,18 @@ impl crate::emitter::JenkinsEmitService for JenkinsService {
 }
 
 pub struct JenkinsServiceFactory {
-    pub config: JenkinsConfig,
+    pub config: Option<JenkinsConfig>,
     store_factory: StoreFactory,
-    handler_factories: BTreeMap<String, HandlerFactory>,
+    handler_factories: Option<BTreeMap<String, HandlerFactory>>,
     worker_id: String,
     with_consumers: bool,
 }
 
 impl JenkinsServiceFactory {
     pub fn new(
-        config: JenkinsConfig,
+        config: Option<JenkinsConfig>,
         store_factory: StoreFactory,
-        handler_factories: BTreeMap<String, HandlerFactory>,
+        handler_factories: Option<BTreeMap<String, HandlerFactory>>,
         worker_id: &str,
         with_consumers: bool,
     ) -> Self {
@@ -457,8 +460,10 @@ impl JenkinsServiceFactory {
         }
     }
 
-    pub fn create(self) -> Result<JenkinsService, JenkinsStoreError> {
-        let config = self.config;
+    pub fn create(self) -> Result<Option<JenkinsService>, JenkinsStoreError> {
+        let Some(config) = self.config else {
+            return Ok(None);
+        };
         let consumer_worker = if self.with_consumers {
             let factory = JenkinsConsumerFactory::new(
                 config.clone(),
@@ -475,20 +480,24 @@ impl JenkinsServiceFactory {
         } else {
             None
         };
-        let store = self.store_factory.open();
-        Ok(JenkinsService::new(config, store, consumer_worker))
+        let store = (self.store_factory)();
+        Ok(Some(JenkinsService::new(config, store, consumer_worker)))
     }
 }
 
-/// create_jenkins_service(): build from explicit config. Whether
-/// Jenkins integration is configured at all is the caller's selection.
+/// create_jenkins_service(): build from explicit config, or None when
+/// Jenkins integration is not configured.
 pub fn create_jenkins_service(
-    config: JenkinsConfig,
+    config: Option<JenkinsConfig>,
     store_factory: StoreFactory,
-    handler_factories: BTreeMap<String, HandlerFactory>,
+    handler_factories: Option<BTreeMap<String, HandlerFactory>>,
     worker_id: &str,
     with_consumers: bool,
-) -> Result<JenkinsService, JenkinsStoreError> {
+) -> Result<Option<JenkinsService>, JenkinsStoreError> {
+    let handler_factories = match handler_factories {
+        Some(factories) => Some(factories),
+        None => Some(default_handler_factories()),
+    };
     JenkinsServiceFactory::new(
         config,
         store_factory,
@@ -532,86 +541,5 @@ pub fn dispatch(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn decode_emit_builds_a_validated_event() {
-        let command = decode(
-            JenkinsDestination::Emit,
-            &json!({
-                "project_alias": "homelab", "jenkins_instance": "primary",
-                "job_name": "forge-native-candidate", "delivery_id": "d-1",
-                "event_kind": "build_completed",
-                "occurred_at": "2026-11-27T00:00:00Z", "summary": "done",
-                "build_number": 42, "build_result": "success"
-            }),
-        )
-        .expect("decode");
-        match command {
-            JenkinsCommand::Emit(event) => {
-                assert_eq!(event.build_number, Some(42));
-                assert_eq!(event.event_kind.value(), "build_completed");
-            }
-            _ => panic!("expected emit"),
-        }
-    }
-
-    #[test]
-    fn decode_rejects_bool_where_int_is_required() {
-        let error = decode(
-            JenkinsDestination::List,
-            &json!({"project_alias": "homelab", "limit": true}),
-        )
-        .expect_err("bool limit");
-        assert!(matches!(
-            error,
-            JenkinsStoreError::Rejected { status: 400, .. }
-        ));
-    }
-
-    #[test]
-    fn decode_get_requires_lowercase_uuid36() {
-        assert!(decode(
-            JenkinsDestination::Get,
-            &json!({"project_alias": "homelab", "event_id": "123E4567-E89B-42D3-A456-426614174000"}),
-        )
-        .is_err());
-        assert!(decode(
-            JenkinsDestination::Get,
-            &json!({"project_alias": "homelab", "event_id": "123e4567-e89b-42d3-a456-426614174000"}),
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn failed_maps_statuses_like_python() {
-        let (status, body) = failed(
-            Some("req-1"),
-            &JenkinsStoreError::Rejected {
-                status: 409,
-                code: "idempotency_conflict".to_string(),
-            },
-        );
-        assert_eq!(status, 409);
-        assert_eq!(body["event"]["kind"], "jenkins_failed");
-        assert_eq!(body["event"]["code"], "idempotency_conflict");
-        let (status, body) = failed(
-            Some("req-1"),
-            &JenkinsStoreError::Rejected {
-                status: 500,
-                code: "boom".to_string(),
-            },
-        );
-        assert_eq!(status, 503);
-        assert_eq!(body["event"]["code"], "unavailable");
-        let (status, body) = failed(
-            None,
-            &JenkinsStoreError::Rejected {
-                status: 403,
-                code: "denied".to_string(),
-            },
-        );
-        assert_eq!(status, 403);
-        assert_eq!(body, json!({"error": "invalid_request"}));
-    }
-}
+#[path = "api_test.rs"]
+mod tests;

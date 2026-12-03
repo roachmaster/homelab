@@ -1,0 +1,19 @@
+profile: forge-native-pipeline-v5
+line_coverage_exclusive_percent: 85
+branch_gates:
+  - formatting
+  - imports-and-reexports
+  - branch-compilation
+  - unit-tests
+  - component-tests
+  - in-memory-integration
+  - branch-line-coverage
+main_gates:
+  - formatting
+  - imports-and-reexports
+  - affected-main-plan
+  - affected-main-compile
+  - qa-harness
+  - playwright-journeys
+  - postgresql-integration
+  - candidate-k3s-smoke

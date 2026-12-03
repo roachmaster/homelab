@@ -12,28 +12,23 @@ use crate::view::{
 /// enforces the same cap so a malformed snapshot cannot grow the diagram.
 pub(super) const MAX_STAGE_NODES: usize = 16;
 
+forge_macros::render_template!(
+    "forge-ide-ui/resources/pipeline_diagram.yaml",
+    "forge-ide-ui/templates/lookup_tables.tmpl",
+    "forge-ide-ui/resources/lookup_tables.schema.yaml",
+);
+
 fn node(stage: &PipelineStageStatus) -> FlowStageNode {
-    let (state, current, mut detail) = match stage.status {
-        PipelineStageState::Waiting => (FlowStageState::Upcoming, false, String::new()),
-        PipelineStageState::Running => (FlowStageState::Current, true, String::new()),
-        PipelineStageState::Passed => (FlowStageState::Completed, false, String::new()),
-        PipelineStageState::Failed => (
-            FlowStageState::Error,
-            false,
-            match (&stage.finding_id, &stage.finding_summary) {
-                (Some(id), Some(summary)) => format!("{id} · {summary}"),
-                (Some(id), None) => id.clone(),
-                (None, Some(summary)) => summary.clone(),
-                (None, None) => String::new(),
-            },
-        ),
-        PipelineStageState::Skipped => (FlowStageState::Skipped, false, String::new()),
-        PipelineStageState::NotRun => (FlowStageState::Skipped, false, "not run".to_string()),
-        PipelineStageState::Unknown => (
-            FlowStageState::Upcoming,
-            false,
-            "stage detail unavailable".to_string(),
-        ),
+    let (state, current, base_detail) = stage_base_state(stage.status);
+    let mut detail = if stage.status == PipelineStageState::Failed {
+        match (&stage.finding_id, &stage.finding_summary) {
+            (Some(id), Some(summary)) => format!("{id} · {summary}"),
+            (Some(id), None) => id.clone(),
+            (None, Some(summary)) => summary.clone(),
+            (None, None) => String::new(),
+        }
+    } else {
+        base_detail.to_string()
     };
     // A server-supplied detail (e.g. "interrupted by cancellation") composes
     // with the mapping's detail (the finding reference) rather than
@@ -82,16 +77,9 @@ fn badge(review: &WorkReviewSummary) -> BadgeView {
             label: "Stage detail unavailable".to_string(),
             tone: BadgeTone::Neutral,
         },
-        _ => match review.pipeline_phase {
-            PipelinePhase::Preparing => BadgeView {
-                label: "Preparing".to_string(),
-                tone: BadgeTone::Neutral,
-            },
-            PipelinePhase::Finalizing => BadgeView {
-                label: "Finalizing".to_string(),
-                tone: BadgeTone::Neutral,
-            },
-            PipelinePhase::Complete => {
+        _ => match phase_badge_static(review.pipeline_phase) {
+            Some(view) => view,
+            None => {
                 let failed = review
                     .pipeline_stages
                     .iter()
@@ -116,32 +104,17 @@ fn badge(review: &WorkReviewSummary) -> BadgeView {
                     }
                 }
             }
-            PipelinePhase::Running => BadgeView {
-                label: "Running".to_string(),
-                tone: BadgeTone::Accent,
-            },
-            PipelinePhase::Unknown => BadgeView {
-                label: "Status unknown".to_string(),
-                tone: BadgeTone::Neutral,
-            },
         },
     }
 }
 
 fn summary(review: &WorkReviewSummary) -> String {
     match review.pipeline_availability {
-        PipelineAvailability::NoRun => "No verification run yet for this candidate.".to_string(),
-        PipelineAvailability::StageDataUnavailable => {
-            "Pipeline stage detail is unavailable for this run.".to_string()
+        PipelineAvailability::NoRun | PipelineAvailability::StageDataUnavailable => {
+            empty_message(review.pipeline_availability).to_string()
         }
         _ => {
-            let phase = match review.pipeline_phase {
-                PipelinePhase::Preparing => "Verification is preparing.",
-                PipelinePhase::Running => "Verification is running.",
-                PipelinePhase::Finalizing => "Verification is finalizing.",
-                PipelinePhase::Complete => "Verification complete.",
-                PipelinePhase::Unknown => "Verification status is unknown.",
-            };
+            let phase = phase_summary(review.pipeline_phase);
             let passed = review
                 .pipeline_stages
                 .iter()
@@ -154,17 +127,6 @@ fn summary(review: &WorkReviewSummary) -> String {
                 format!("{phase} {passed} of {total} stages passed.")
             }
         }
-    }
-}
-
-fn empty_message(availability: PipelineAvailability) -> String {
-    match availability {
-        PipelineAvailability::NoRun => "No verification run yet for this candidate.".to_string(),
-        PipelineAvailability::StageDataUnavailable => {
-            "Pipeline stage detail is unavailable for this run.".to_string()
-        }
-        PipelineAvailability::Partial => "Some stage states are unavailable.".to_string(),
-        PipelineAvailability::Available => String::new(),
     }
 }
 
@@ -189,6 +151,6 @@ pub(super) fn project_pipeline_diagram(view: &mut ViewModel, review: Option<&Wor
         branches: Vec::new(),
         trace_label: String::new(),
         trace_hops: Vec::new(),
-        empty_message: empty_message(review.pipeline_availability),
+        empty_message: empty_message(review.pipeline_availability).to_string(),
     });
 }

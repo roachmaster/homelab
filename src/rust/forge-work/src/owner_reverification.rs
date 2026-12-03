@@ -499,15 +499,19 @@ fn review_chain(
         } else {
             source_key(workflow_id, previous_id)
         };
-        let expected = json!({
+        let mut expected = json!({
             "project_alias": task["project_alias"],
             "task_id": uuid_of(task, "id").to_string(),
             "base_revision": previous["source_revision"],
             "revision": q["source_revision"],
             "status": "awaiting_review",
             "review_id": q_id.to_string(),
-            "actor": {"kind": "operator", "id": text(task, "owner_id")},
         });
+        // The Rust adapter returns the plain control receipt and attributes its event
+        // separately. Historical receipts can also carry that same authenticated actor.
+        if finish["receipt"].get("actor").is_some() {
+            expected["actor"] = json!({"kind": "operator", "id": text(task, "owner_id")});
+        }
         if text(action, "status") != "completed"
             || text(action, "source_key") != expected_key
             || finish["status"].as_str() != Some(STATUS)
@@ -846,7 +850,12 @@ pub fn recover(
     );
     let mut decide = command.clone();
     decide.actor = operator_actor(&flow.config().owner);
-    let receipt = flow.decisions().review_decide_owner(&decide, &authority)?;
+    let receipt = tx.transition(
+        crate::workflow_transition::WorkflowTransition::ReviewOwner {
+            request: &decide,
+            authority: &authority,
+        },
+    )?;
     let new_review_id = opt_uuid(&receipt, "review_id").ok_or_else(reconcile_required)?;
     if tx.clear_pending_review(new_review_id, uuid_of(&q, "review_id"))? != 1 {
         return Err(reconcile_required());
@@ -898,34 +907,5 @@ pub fn recover(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn source_key_and_digest_match_python() {
-        let workflow = Uuid::from_u128(1);
-        let review = Uuid::from_u128(2);
-        assert_eq!(
-            source_key(workflow, review),
-            "owner-verification-recovery-v2:00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002"
-        );
-        let request = json!({
-            "project_alias": "homelab",
-            "task_id": "00000000-0000-0000-0000-000000000003",
-            "expected_revision": 4,
-            "review_id": "00000000-0000-0000-0000-000000000002",
-            "decision": "retry_infrastructure",
-            "agent_profile": "codex",
-            "note": "verify again",
-            "idempotency_key": "owner-verify-1",
-            "findings": [],
-            "verified_finding_ids": [],
-        });
-        let digest = request_digest(&request);
-        assert_eq!(digest.len(), 64);
-        // The idempotency key never enters the digest.
-        let mut other = request.clone();
-        other["idempotency_key"] = json!("another-key");
-        assert_eq!(request_digest(&other), digest);
-    }
-}
+#[path = "owner_reverification_test.rs"]
+mod tests;

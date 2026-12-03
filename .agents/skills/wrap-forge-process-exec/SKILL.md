@@ -13,7 +13,7 @@ Start with [Wire Forge Providers](../wire-forge-providers/SKILL.md) and the assi
 - Adding any new bounded subprocess invocation in a Forge Rust crate
 - Refactoring raw `std::process::Command::new` calls out of policy or adapter modules
 - Injecting fake process executors (`FakeProcessExec` / `ScriptedExec`) into git runners, supervisor ports, observers, or AST parsers
-- Reviewing or updating `src/rust/scripts/check_process_exec.py`
+- Reviewing or updating `src/rust/forge-repo-tools/src/check_process_exec.rs`
 
 ## Steps
 
@@ -43,16 +43,16 @@ Make every consumer testable without spawning real binaries:
 
 ```bash
 cargo test --manifest-path src/rust/Cargo.toml -p forge-work-worker -p forge-work-publication
-python3 src/rust/scripts/check_process_exec.py
-python3 src/rust/scripts/check_core_layers.py
+cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec
+cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers
 ```
 
 ## Gotchas
 
 - Never index `&argv[0]` directly before validating; `SystemProcessExec` rejects empty `argv` or empty program strings with `WorkerError::Protocol` before spawn.
-- Running `check_process_exec.py` rejects new raw `Command::new` sites outside its approved paths/counts. This validator exists as a manual command, not a currently wired CI gate; its pass is not a subprocess safety proof or permission to change the allowlist.
+- Running `forge-repo check-process-exec` rejects new raw `Command::new` sites outside its approved paths/counts. This validator exists as a manual command, not a currently wired CI gate; its pass is not a subprocess safety proof or permission to change the allowlist.
 - When migrating an existing module off `std::process::Command`, remove any now-unused `std::io::Write` or `std::process::*` imports so `-D warnings` stays clean.
 
 ## Current References
 
-Inspect [process_exec.rs](../../../src/rust/forge-work-worker/src/process_exec.rs), [injected process/Git ports](../../../src/rust/forge-work-worker/src/ports_runtime.rs), [publication CommandExecutor](../../../src/rust/forge-work-publication/src/publication_clients.rs), [group termination/reaping](../../../src/rust/forge-work-worker/src/process.rs), the [process-exec BDD binding](../../../src/rust/forge-scene/tests/bdd_process_exec.rs), and the [manual guard](../../../src/rust/scripts/check_process_exec.py). Run `make check-imports` and `make check-deps` for changed boundaries. Preserve nonzero-exit handling: ProcessOutput with a nonzero exit_code is not automatically an Err.
+Inspect [process_exec.rs](../../../src/rust/forge-work-worker/src/process_exec.rs), [injected process/Git ports](../../../src/rust/forge-work-worker/src/ports_runtime.rs), [publication CommandExecutor](../../../src/rust/forge-work-publication/src/publication_clients.rs), [group termination/reaping](../../../src/rust/forge-work-worker/src/process.rs), the [process-exec BDD binding](../../../src/rust/forge-scene/tests/bdd_process_exec.rs), and the [manual guard](../../../src/rust/forge-repo-tools/src/check_process_exec.rs). Run `make check-imports` and `make check-deps` for changed boundaries. Preserve nonzero-exit handling: ProcessOutput with a nonzero exit_code is not automatically an Err.

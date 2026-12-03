@@ -5,6 +5,17 @@ edition = "2021"
 publish = false
 description = "Forge host composition binaries: the production process roots that wire the forge-* crates to PostgreSQL and the host (Rust port of the deploy/mission-control host entry points)."
 
+[features]
+jetstream = ["forge-postgres/jetstream"]
+test-doubles = [
+    "forge-postgres/test-doubles",
+    "forge-work/test-doubles",
+    "forge-work-worker/test-doubles",
+    "forge-work-publication/test-doubles",
+    "forge-jenkins/test-doubles",
+    "forge-usage/test-doubles",
+]
+
 [dependencies]
 forge-core = { workspace = true }
 forge-postgres = { workspace = true }
@@ -14,7 +25,20 @@ forge-work-worker = { workspace = true }
 forge-jenkins = { workspace = true }
 forge-usage = { workspace = true }
 serde_json = "1"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 ctrlc = { version = "=3.5.2", features = ["termination"] }
+
+[dev-dependencies]
+forge-mcp-db.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread"] }
+forge-postgres = { path = "../forge-postgres", features = ["test-doubles", "pg-fixture"] }
+forge-work = { path = "../forge-work", features = ["test-doubles"] }
+forge-scene = { path = "../forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["test-doubles"]
 
 [[bin]]
 name = "forge-coding-worker"

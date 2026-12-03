@@ -9,35 +9,42 @@ use forge_mcp::{
 };
 use serde_json::{json, Value};
 
-use crate::ports::{DispatchCredential, ReadSource};
-
 pub struct LivePort {
-    reads: Box<dyn ReadSource>,
+    pg_dsn: Option<String>,
     dispatch_url: String,
-    credential: Box<dyn DispatchCredential>,
+    token: Option<String>,
     http: reqwest::Client,
 }
 
 impl LivePort {
-    pub fn new(
-        reads: Box<dyn ReadSource>,
-        dispatch_url: String,
-        credential: Box<dyn DispatchCredential>,
-    ) -> Self {
+    pub fn new(pg_dsn: Option<String>, dispatch_url: String, token: Option<String>) -> Self {
         Self {
-            reads,
+            pg_dsn,
             dispatch_url,
-            credential,
+            token,
             http: reqwest::Client::new(),
         }
     }
 
     async fn pg(&self) -> Result<tokio_postgres::Client, McError> {
-        self.reads.connect().await
+        let dsn = self.pg_dsn.as_deref().ok_or_else(|| McError::Unavailable {
+            detail: "no Postgres DSN configured for reads".into(),
+        })?;
+        let (client, connection) = tokio_postgres::connect(dsn, tokio_postgres::NoTls)
+            .await
+            .map_err(|e| McError::Unavailable {
+                detail: format!("postgres connect: {e}"),
+            })?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        Ok(client)
     }
 
     async fn dispatch(&self, destination: &str, body: Value) -> Result<Value, McError> {
-        let token = self.credential.bearer()?;
+        let token = self.token.as_deref().ok_or_else(|| McError::Unavailable {
+            detail: "no dispatch credential configured".into(),
+        })?;
         let request_id = body
             .get("request_id")
             .and_then(Value::as_str)
@@ -187,19 +194,12 @@ impl MissionControlPort for LivePort {
             }
             McRequest::WorkSubmit(submit) => {
                 let request_id = uuid::Uuid::new_v4().to_string();
-                let body = json!({
-                    "kind": "work_submit",
-                    "request_id": request_id,
-                    "project_alias": submit.project_alias,
-                    "base_revision": submit.base_revision,
-                    "mode": "plan",
-                    "agent_profile": submit.agent_profile,
-                    "prompt": submit.prompt,
-                    "acceptance_criteria": submit.acceptance_criteria,
-                    "idempotency_key": submit.idempotency_key,
-                    "workflow_policy_digest": submit.workflow_policy_digest,
-                });
-                let value = self.dispatch("ide.work.submit", body).await?;
+                let value = self
+                    .dispatch(
+                        forge_mcp::WORK_SUBMIT_DESTINATION,
+                        submit.dispatch_body(&request_id),
+                    )
+                    .await?;
                 // The reply envelope is {event: {kind: work_submitted,
                 // task_id, ...}} - the receipt fields live under event.
                 let task_id = value

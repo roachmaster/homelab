@@ -434,4 +434,40 @@ INSERT INTO forge_agent.schema_migrations(version,name) VALUES(54,'pg_proxy_prep
 -- perform it. Apply it only via sql/apply-cutover.sql from
 -- deploy/mission-control/proxy-cutover.sh, after quiescence
 -- verification, credential rotation, and session termination.
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=56) AS apply_0056
+\gset
+\if :apply_0056
+\ir migrations/0056_native_ci_verifier.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(56,'native_ci_verifier');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=57) AS apply_0057
+\gset
+\if :apply_0057
+\ir migrations/0057_pg_proxy_chat_date.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(57,'pg_proxy_chat_date');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=58) AS apply_0058
+\gset
+\if :apply_0058
+\ir migrations/0058_hosted_cleanup_confirmed.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(58,'hosted_cleanup_confirmed');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=59) AS apply_0059
+\gset
+\if :apply_0059
+\ir migrations/0059_native_ci_v4_script_tests.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(59,'native_ci_v4_script_tests');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=60) AS apply_0060
+\gset
+\if :apply_0060
+\ir migrations/0060_main_verification_retry.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(60,'main_verification_retry');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=61) AS apply_0061
+\gset
+\if :apply_0061
+\ir migrations/0061_jetstream_outbox.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(61,'jetstream_outbox');
+\endif
 COMMIT;

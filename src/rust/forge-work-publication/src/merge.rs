@@ -127,11 +127,6 @@ pub trait MergeNativeCiPort: Send {
 }
 
 pub trait MergeRepairPort: Send {
-    /// Whether this port can start a bounded author repair cycle.
-    /// Recovery only consults `prepare` when this is true.
-    fn repairs(&self) -> bool {
-        true
-    }
     fn prepare(
         &mut self,
         job: &Value,
@@ -160,59 +155,6 @@ pub trait MergeBranchPort: Send {
         remote_open_pr_confirmed_none: bool,
         merge_commit: Option<&str>,
     ) -> Result<Value, ProviderError>;
-}
-
-/// Null-object native CI: the job passes through unchanged, as when
-/// no native CI was selected.
-pub struct PassthroughNativeCi;
-
-impl MergeNativeCiPort for PassthroughNativeCi {
-    fn publication_job(&mut self, job: &Value) -> Result<Value, ProviderError> {
-        Ok(job.clone())
-    }
-}
-
-/// Null-object repair source: no repair cycle is available, so a
-/// failed merge is recovered without one.
-pub struct NoMergeRepair;
-
-impl MergeRepairPort for NoMergeRepair {
-    fn repairs(&self) -> bool {
-        false
-    }
-    fn prepare(
-        &mut self,
-        _job: &Value,
-        _current_main: &str,
-        _require_lease: RequireLease,
-    ) -> Result<Value, ProviderError> {
-        Err(ProviderError::Other("merge repair unavailable".to_string()))
-    }
-}
-
-/// Null-object branch provider: shared (non-persistent) branches, so
-/// no reservation is verified or released.
-pub struct SharedBranches;
-
-impl MergeBranchPort for SharedBranches {
-    fn persistent_enabled(&self) -> bool {
-        false
-    }
-    fn verify_merge_owner(
-        &mut self,
-        _job: &Value,
-    ) -> Result<Option<MergeReservation>, ProviderError> {
-        Ok(None)
-    }
-    fn release(
-        &mut self,
-        _reservation: &MergeReservation,
-        _release_reason: &str,
-        _remote_open_pr_confirmed_none: bool,
-        _merge_commit: Option<&str>,
-    ) -> Result<Value, ProviderError> {
-        Ok(Value::Null)
-    }
 }
 
 /// Source-selected provider; REST writes respect repository
@@ -530,17 +472,18 @@ impl MergeProviderPort for GitHubExactTreeMergeProvider {
             &format!("{}/git/commits", self.prefix(job)?),
             Some(&intent["commit_payload"]),
         )?;
-        let parents: Vec<&str> = value["parents"]
-            .as_array()
-            .map(|rows| rows.iter().filter_map(|row| row["sha"].as_str()).collect())
-            .unwrap_or_default();
+        let parents = value["parents"].as_array().and_then(|rows| {
+            rows.iter()
+                .map(|row| row["sha"].as_str())
+                .collect::<Option<Vec<_>>>()
+        });
         let expected_parents: Vec<&str> = intent["commit_payload"]["parents"]
             .as_array()
             .map(|rows| rows.iter().filter_map(|row| row.as_str()).collect())
             .unwrap_or_default();
         if value["sha"].as_str() != intent["merge_commit"].as_str()
             || value["tree"]["sha"].as_str() != intent["candidate_tree"].as_str()
-            || parents != expected_parents
+            || parents.as_deref() != Some(expected_parents.as_slice())
         {
             return Err(ProviderError::Publication(PublicationError::Code(
                 "merge_commit_response_changed".to_string(),
@@ -601,18 +544,17 @@ pub struct MergeWorker {
     pub provider: Box<dyn MergeProviderPort>,
     pub source_sync: Box<dyn MergeSourceSyncPort>,
     pub stop: Arc<AtomicBool>,
-    /// `PassthroughNativeCi` when no native CI is selected.
-    pub native_ci: Box<dyn MergeNativeCiPort>,
-    /// `NoMergeRepair` when no repair source is selected.
-    pub repair_sources: Box<dyn MergeRepairPort>,
-    /// `SharedBranches` when the branch policy is not persistent.
-    pub branch_provider: Box<dyn MergeBranchPort>,
+    pub native_ci: Option<Box<dyn MergeNativeCiPort>>,
+    pub repair_sources: Option<Box<dyn MergeRepairPort>>,
+    pub branch_provider: Option<Box<dyn MergeBranchPort>>,
 }
 
 impl MergeWorker {
     pub fn process(&mut self, job: &Value) -> Result<(), ProviderError> {
         let mut job = job.clone();
-        job = self.native_ci.publication_job(&job)?;
+        if let Some(native_ci) = self.native_ci.as_mut() {
+            job = native_ci.publication_job(&job)?;
+        }
         for name in [
             "merge_id",
             "workflow_id",
@@ -726,13 +668,15 @@ impl MergeWorker {
             .map_err(|error| ProviderError::Other(format!("{error:?}")))?;
         let outcome = (|| -> Result<(), ProviderError> {
             require_lease().map_err(ProviderError::Publication)?;
-            if self.branch_provider.persistent_enabled() {
-                reservation = self.branch_provider.verify_merge_owner(job)?;
-                if let Some(reservation) = &reservation {
-                    let mut updated = job.clone();
-                    updated["agent_profile"] = json!(reservation.agent_profile);
-                    updated["branch_name"] = json!(reservation.branch_name);
-                    *job = updated;
+            if let Some(branch_provider) = self.branch_provider.as_mut() {
+                if branch_provider.persistent_enabled() {
+                    reservation = branch_provider.verify_merge_owner(job)?;
+                    if let Some(reservation) = &reservation {
+                        let mut updated = job.clone();
+                        updated["agent_profile"] = json!(reservation.agent_profile);
+                        updated["branch_name"] = json!(reservation.branch_name);
+                        *job = updated;
+                    }
                 }
             }
             if intent.is_none() {
@@ -751,7 +695,9 @@ impl MergeWorker {
             require_lease().map_err(ProviderError::Publication)?;
             if !self.provider.reconcile(job, &intent_value)? {
                 if reservation.is_some() {
-                    self.branch_provider.verify_merge_owner(job)?;
+                    if let Some(branch_provider) = self.branch_provider.as_mut() {
+                        branch_provider.verify_merge_owner(job)?;
+                    }
                 }
                 mutable = true;
                 self.provider.apply(job, &intent_value, require_lease)?;
@@ -770,10 +716,12 @@ impl MergeWorker {
                     "summary": "The independently approved candidate tree was merged without incorporating unreviewed bytes.",
                 }),
             )?;
-            if let Some(reservation) = reservation.as_ref() {
+            if let (Some(branch_provider), Some(reservation)) =
+                (self.branch_provider.as_mut(), reservation.as_ref())
+            {
                 // Release failures are deferred to restart
                 // reconciliation after merge (logged in Python).
-                let _ = self.branch_provider.release(
+                let _ = branch_provider.release(
                     reservation,
                     "merged",
                     true,
@@ -812,14 +760,16 @@ impl MergeWorker {
             let no_merge_confirmed = !remote_merged;
             let mut merged = false;
             if remote_merged {
-                merged = self
+                if let Ok(()) = self
                     .source_sync
                     .synchronize(job, intent.unwrap(), require_lease)
-                    .is_ok();
+                {
+                    merged = true
+                }
             }
             let mutable = mutable || (remote_merged && !merged);
             let code = error_code(error, "merge_unavailable");
-            let current_main = if no_merge_confirmed && self.repair_sources.repairs() {
+            let current_main = if no_merge_confirmed && self.repair_sources.is_some() {
                 self.provider.main_head(job).ok()
             } else {
                 None
@@ -828,20 +778,20 @@ impl MergeWorker {
                 && current_main.is_some()
                 && current_main.as_deref()
                     != intent.map(|value| value["expected_main"].as_str().unwrap_or_default());
-            if no_merge_confirmed
-                && self.repair_sources.repairs()
-                && (matches!(
-                    code.as_str(),
-                    "merge_main_requires_reverification" | "reference_not_fast_forward"
-                ) || main_raced)
-            {
+            if let Some(repair) = self.repair_sources.as_mut().filter(|_| {
+                no_merge_confirmed
+                    && (matches!(
+                        code.as_str(),
+                        "merge_main_requires_reverification" | "reference_not_fast_forward"
+                    ) || main_raced)
+            }) {
                 // A read-only exact-reference reconciliation
                 // above has ruled out a successful main update.
                 // Preserve the approved candidate; a new
                 // unapproved source receipt alone may start the
                 // bounded author repair cycle.
                 let outcome = {
-                    self.repair_sources.prepare(
+                    repair.prepare(
                         job,
                         current_main.as_deref().unwrap_or_default(),
                         require_lease,
@@ -903,67 +853,5 @@ impl MergeWorker {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn merge_sha_matches_git_object_hashing() {
-        // The empty-tree merge of two parents, hashed the way
-        // git hash-object -t commit would.
-        let payload = json!({
-            "tree": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-            "parents": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
-            "message": "Merge verified Forge workflow x\n",
-            "author": {"name": "Forge", "email": "forge@example.test", "date": "2026-11-27T00:00:00Z"},
-            "committer": {"name": "Forge", "email": "forge@example.test", "date": "2026-11-27T00:00:00Z"},
-        });
-        let digest = merge_sha(&payload).unwrap();
-        // Verified against `git hash-object -t commit` for
-        // the identical object bytes (epoch 1795737600).
-        assert_eq!(digest, "90b2b1bba920e7f1a60ab7dbf158d3e409df1196");
-        // Identity headers with angle brackets are refused.
-        let mut bad = payload.clone();
-        bad["author"]["name"] = json!("Forge <x>");
-        assert!(merge_sha(&bad).is_err());
-    }
-}
-
-#[cfg(test)]
-mod null_object_tests {
-    use super::*;
-
-    fn no_lease() -> Result<(), PublicationError> {
-        Ok(())
-    }
-
-    #[test]
-    fn passthrough_native_ci_returns_the_job_unchanged() {
-        let job = json!({"merge_id": "m", "candidate_commit": "abc"});
-        assert_eq!(PassthroughNativeCi.publication_job(&job).unwrap(), job);
-    }
-
-    #[test]
-    fn shared_branches_never_reserve_or_release() {
-        let mut branches = SharedBranches;
-        assert!(!branches.persistent_enabled());
-        assert_eq!(branches.verify_merge_owner(&json!({})).unwrap(), None);
-        let reservation = MergeReservation {
-            agent_profile: "p".to_string(),
-            branch_name: "b".to_string(),
-            raw: Value::Null,
-        };
-        assert_eq!(
-            branches
-                .release(&reservation, "merged", true, None)
-                .unwrap(),
-            Value::Null
-        );
-    }
-
-    #[test]
-    fn no_merge_repair_offers_no_repair_cycle() {
-        let mut repair = NoMergeRepair;
-        assert!(!repair.repairs());
-        assert!(repair.prepare(&json!({}), "main", &no_lease).is_err());
-    }
-}
+#[path = "merge_test.rs"]
+mod tests;

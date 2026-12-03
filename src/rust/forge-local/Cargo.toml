@@ -6,18 +6,15 @@ publish.workspace = true
 
 [features]
 default = ["disk", "jobs"]
-disk = ["forge-system/disk"]
+disk = ["forge-clients/disk"]
 jobs = []
 jenkins = ["dep:forge-jenkins"]
 
 [dependencies]
 forge-core.workspace = true
+forge-macros.workspace = true
 forge-jenkins = { path = "../forge-jenkins", default-features = false, optional = true }
-forge-system = { path = "../forge-system", default-features = false, features = ["node"] }
+forge-clients = { path = "../forge-clients", features = ["node"] }
 
 [lints]
 workspace = true
-
-[[example]]
-name = "forge-local-client"
-path = "examples/client.rs"

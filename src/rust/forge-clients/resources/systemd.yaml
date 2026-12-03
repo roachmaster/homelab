@@ -1,0 +1,201 @@
+family: systemd
+type_prefix: Systemd
+doc: "`systemctl` and `journalctl` service control and log reads"
+programs:
+  - field: systemctl_program
+    const_name: DEFAULT_SYSTEMCTL_PROGRAM
+    default: systemctl
+  - field: journalctl_program
+    const_name: DEFAULT_JOURNALCTL_PROGRAM
+    default: journalctl
+enums:
+  - name: SystemdScope
+    doc: "Target systemd manager scope (`system` vs `--user`)."
+    derive_default: true
+    variants:
+      - name: System
+        default: true
+      - name: User
+structs:
+  - name: SystemctlOptions
+    doc: "Typed options for `systemctl` unit operations."
+    derive_default: true
+    fields:
+      - name: unit
+        rust_type: String
+      - name: scope
+        rust_type: SystemdScope
+      - name: extra_args
+        rust_type: "Vec<String>"
+    constructors:
+      - fn_name: system
+        params:
+          - name: unit
+            rust_type: "impl Into<String>"
+        field_inits:
+          - name: unit
+            expr: "unit.into()"
+          - name: scope
+            expr: "SystemdScope::System"
+          - name: extra_args
+            expr: "Vec::new()"
+      - fn_name: user
+        params:
+          - name: unit
+            rust_type: "impl Into<String>"
+        field_inits:
+          - name: unit
+            expr: "unit.into()"
+          - name: scope
+            expr: "SystemdScope::User"
+          - name: extra_args
+            expr: "Vec::new()"
+  - name: JournalctlOptions
+    doc: "Typed options for bounded `journalctl` unit reads."
+    fields:
+      - name: unit
+        rust_type: String
+      - name: scope
+        rust_type: SystemdScope
+      - name: max_lines
+        rust_type: u32
+      - name: no_pager
+        rust_type: bool
+      - name: extra_args
+        rust_type: "Vec<String>"
+    constructors:
+      - fn_name: new
+        params:
+          - name: unit
+            rust_type: "impl Into<String>"
+          - name: max_lines
+            rust_type: u32
+        field_inits:
+          - name: unit
+            expr: "unit.into()"
+          - name: scope
+            expr: "SystemdScope::System"
+          - name: max_lines
+            expr: "max_lines"
+          - name: no_pager
+            expr: "true"
+          - name: extra_args
+            expr: "Vec::new()"
+builders:
+  - name: systemctl
+    program_field: systemctl_program
+    pre_params:
+      - name: verb
+        rust_type: "&str"
+    options_type: SystemctlOptions
+    options_by_ref: true
+    post_params:
+      - name: no_pager
+        rust_type: bool
+    validations:
+      - flag_safe_token: true
+        field: unit
+        error_field: "systemd.unit"
+      - extra_args: true
+        field: extra_args
+        error_field: "systemd.systemctl.extra_args"
+    argv_steps:
+      - enum_variant_flag:
+          field: scope
+          pattern: "SystemdScope::User"
+          flag: "--user"
+      - param_to_string: verb
+      - param_bool_flag:
+          field: no_pager
+          flag: "--no-pager"
+      - required_string: unit
+      - extend_args: extra_args
+ops:
+  - name: start
+    doc: "`systemctl start`"
+    program_field: systemctl_program
+    options_type: SystemctlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: systemctl
+      call_args: "\"start\", options, false"
+  - name: stop
+    doc: "`systemctl stop`"
+    program_field: systemctl_program
+    options_type: SystemctlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: systemctl
+      call_args: "\"stop\", options, false"
+  - name: restart
+    doc: "`systemctl restart`"
+    program_field: systemctl_program
+    options_type: SystemctlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: systemctl
+      call_args: "\"restart\", options, false"
+  - name: is_active
+    doc: "`systemctl is-active`"
+    program_field: systemctl_program
+    options_type: SystemctlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: systemctl
+      call_args: "\"is-active\", options, false"
+  - name: is_enabled
+    doc: "`systemctl is-enabled`"
+    program_field: systemctl_program
+    options_type: SystemctlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    return_raw_response: true
+    delegate_builder:
+      fn_name: systemctl
+      call_args: "\"is-enabled\", options, false"
+  - name: status
+    doc: "`systemctl status --no-pager`"
+    program_field: systemctl_program
+    options_type: SystemctlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    delegate_builder:
+      fn_name: systemctl
+      call_args: "\"status\", options, true"
+  - name: journalctl
+    doc: "bounded `journalctl` unit read"
+    program_field: journalctl_program
+    options_type: JournalctlOptions
+    options_by_ref: true
+    skip_options_struct: true
+    validations:
+      - flag_safe_token: true
+        field: unit
+        error_field: "systemd.journalctl.unit"
+      - non_zero_field: true
+        field: max_lines
+        error: "systemd.journalctl.max_lines must be greater than zero"
+      - extra_args: true
+        field: extra_args
+        error_field: "systemd.journalctl.extra_args"
+    argv_steps:
+      - enum_variant_flag:
+          field: scope
+          pattern: "SystemdScope::User"
+          flag: "--user"
+      - literal: "--unit"
+      - required_string: unit
+      - literal: "-n"
+      - required_display: max_lines
+      - bool_flag: true
+        field: no_pager
+        flag: "--no-pager"
+      - extend_args: extra_args

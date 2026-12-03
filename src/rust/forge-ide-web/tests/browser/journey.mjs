@@ -3435,7 +3435,7 @@ async function agentsJourney() {
     assert.equal(relay.planDecisions.at(-1).decision, 'cancel');
     await page.locator('#agents-back').click();
     process.stderr.write('QA_CHECK autonomous_agent_workflow\n');
-    relay.enableAutonomy();holdAssignmentCatalog=true;
+    relay.enableAutonomy();relay.enableAuthorOptions();holdAssignmentCatalog=true;
     await respondToLeaveWarning(() => page.reload({ waitUntil: 'domcontentloaded' }), 'leave');
     await check(page.locator('#agents')).toBeVisible();
     await check.poll(()=>assignmentCatalogHeld).toBe(true);
@@ -3443,7 +3443,19 @@ async function agentsJourney() {
     await check(page.locator('#agents-compose')).toBeHidden();
     releaseAssignmentCatalog();
     await page.locator('#agents-new').click();
-    await check(page.locator('#agents-manual-assignment')).toBeHidden();
+    await check(page.locator('#agents-manual-assignment')).toBeVisible();
+    await check(page.locator('#agents-profile')).toBeEnabled();
+    await check(page.locator('#agents-mode')).toBeDisabled();
+    await page.locator('#agents-profile').selectOption('grok-primary');
+    await check(page.locator('#agents-assignment-roles')).toHaveText('Grok authors · Codex reviews');
+    await page.locator('#agents-profile').selectOption('agy-primary');
+    await check(page.locator('#agents-profile')).toHaveValue('agy-primary');
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await page.screenshot({path:join(output,'agents-author-options-phone.png')});
+    await page.setViewportSize({width:1440,height:900});
+    await page.screenshot({path:join(output,'agents-author-options-desktop.png')});
+    await page.setViewportSize({width:390,height:844});
     await check(page.locator('#agents-compose-repair-policy')).toBeHidden();
     await check(page.locator('#agents-assignment-roles')).toHaveText('Gemini authors · Codex reviews');
     await check(page.locator('#agents-compose-workflow-docs')).toHaveAttribute('href','/design/autonomous-agents');
@@ -3457,6 +3469,7 @@ async function agentsJourney() {
     await check(page.locator('#agents-stage-diagram .fg-flow-node[aria-current="step"]')).toContainText('Plan review');
     const autonomousSubmission=relay.workflowSubmissions.at(-1);
     assert.equal(autonomousSubmission.workflow_policy_digest,'c'.repeat(64));
+    assert.equal(autonomousSubmission.workflow_policy_id,'55555555-5555-4555-8555-555555555555');
     assert.equal(autonomousSubmission.mode,'plan');assert.equal(autonomousSubmission.agent_profile,'agy-primary');
     const workflowTaskId=relay.latestWorkflowTaskId;
     for(const id of ['agents-plan-actions','agents-review','agents-accept','agents-resume'])await check(page.locator('#'+id)).toBeHidden();

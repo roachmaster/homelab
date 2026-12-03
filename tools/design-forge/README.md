@@ -13,16 +13,14 @@ context instead of guessing.
   responsibilities, collaborators, invariants, exact public signature),
   plus `glossary.json` (domain language) and `rules.json` (house rules).
   Ten files, ~5.5 KB total.
-- `assemble.py` — the context assembler. A packet is: house rules, the
-  glossary terms the target touches, the target's card in full, and for
-  each collaborator ONLY its summary and signature. No implementations.
-- `generate.py` — sends packets to the local llama-server
-  (Qwen2.5-Coder-7B) with an output protocol: the file, or one `NEED:`
-  line. A NEED-only answer gets one reply from the store (a standing
-  clarification that the interfaces are provided and implementations are
-  withheld on purpose), then the model generates.
-- `repair.py` — one repair round: packet + current file + compiler
-  errors for that file, model returns the corrected file.
+- `forge-design-forge` (`src/rust/forge-design-forge`) — Rust CLI replacing
+  the original `assemble.py`, `generate.py`, `llm.py`, and `repair.py` scripts:
+  - `assemble <target> [--store DIR]` — builds the compact context packet
+    (house rules, glossary slice, target card, collaborator signatures only).
+  - `generate [--store DIR] [--out DIR] <target>...` — sends packets to local
+    `llama-server` with the NEED protocol and timed clear-once-and-retry policy.
+  - `repair [--store DIR] [--out DIR] <target> <errors_file>` — runs one lean
+    compiler-error repair round with expanded token cap.
 - `out/` — the generated crate (`house-animals`) and the exact packets
   the model saw (`out/packets/`).
 

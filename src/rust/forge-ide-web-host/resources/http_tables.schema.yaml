@@ -1,0 +1,47 @@
+type: object
+allow_unknown: false
+fields:
+  string_arrays:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name:
+            schema: text
+            required: true
+          items:
+            schema:
+              type: list
+              item: text
+            required: true
+    required: false
+  status_reasons:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          fn_name:
+            schema: text
+            required: true
+          default_reason:
+            schema: text
+            required: true
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  status:
+                    schema: int
+                    required: true
+                  reason:
+                    schema: text
+                    required: true
+            required: true
+    required: false

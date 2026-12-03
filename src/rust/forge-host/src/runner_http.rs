@@ -19,14 +19,12 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use forge_work::work_api;
-
-use crate::runner_ports::{JenkinsPort, UsagePort, WorkPort};
+use forge_work::work_api::{self, WorkApiService};
 use forge_work::WorkError;
 
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -34,14 +32,16 @@ const MAX_SLOTS: usize = 24;
 const DISPATCH_PATH: &str = "/v1/dispatch";
 
 pub struct Services {
-    pub work: Arc<dyn WorkPort>,
-    pub jenkins: Arc<dyn JenkinsPort>,
-    pub usage: Arc<dyn UsagePort>,
+    pub workspace: forge_postgres::PgConfig,
+    pub inference_model: Option<String>,
+    pub work: Option<Arc<WorkApiService>>,
+    pub jenkins: Option<Arc<Mutex<forge_jenkins::api::JenkinsService>>>,
+    pub usage: Option<Arc<forge_usage::api::UsageService>>,
 }
 
 type Headers = Vec<(String, String)>;
 
-fn header_values<'a>(headers: &'a Headers, name: &str) -> Vec<&'a str> {
+pub(crate) fn header_values<'a>(headers: &'a Headers, name: &str) -> Vec<&'a str> {
     headers
         .iter()
         .filter(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -197,7 +197,7 @@ fn contains_nul(value: &Value) -> bool {
 
 /// read_json_body() from runner.py, over the already-read body
 /// bytes: the caller enforces the transport-level header rules.
-fn parse_body(raw: &[u8], limit: usize) -> Result<Value, ()> {
+pub(crate) fn parse_body(raw: &[u8], limit: usize) -> Result<Value, ()> {
     if raw.is_empty() || raw.len() > limit {
         return Err(());
     }
@@ -209,12 +209,13 @@ fn parse_body(raw: &[u8], limit: usize) -> Result<Value, ()> {
     Ok(value)
 }
 
-struct Request {
-    method: String,
-    path: String,
-    headers: Headers,
-    body: Vec<u8>,
-    body_headers_ok: bool,
+pub(crate) struct Request {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) headers: Headers,
+    pub(crate) body: Vec<u8>,
+    pub(crate) body_headers_ok: bool,
+    pub(crate) body_error: Option<(u16, &'static str)>,
 }
 
 /// One HTTP/1.1 request read under the runner's discipline:
@@ -278,6 +279,14 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
     } else {
         0
     };
+    let body_error = if !content_type_ok {
+        Some((415, "json_required"))
+    } else if !length_ok || !transfer_ok || length > MAX_RESPONSE_BYTES {
+        Some((413, "invalid_body_size"))
+    } else {
+        None
+    };
+    let length = if body_error.is_none() { length } else { 0 };
     let mut body = buffer.split_off(header_end);
     while body.len() < length {
         match stream.read(&mut chunk) {
@@ -287,13 +296,14 @@ fn read_request(stream: &mut TcpStream) -> Option<Request> {
         }
     }
     body.truncate(length);
-    let body_headers_ok = body_headers_ok && body.len() == length;
+    let body_headers_ok = body_headers_ok && body_error.is_none() && body.len() == length;
     Some(Request {
         method,
         path,
         headers,
         body,
         body_headers_ok,
+        body_error,
     })
 }
 
@@ -320,7 +330,7 @@ fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
         _ => "Response",
     };
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         payload.len()
     );
     let _ = stream.write_all(head.as_bytes());
@@ -328,11 +338,19 @@ fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
     let _ = stream.flush();
 }
 
+fn plan_submission(command: &work_api::WorkCommand) -> bool {
+    matches!(command, work_api::WorkCommand::Submit(input) if input.mode == "plan"
+        && !input.auto_repair && input.delivery_admission.is_none()
+        && input.task_kind == "feature" && input.defect.is_none()
+        && input.workflow_policy_id.is_none() && input.workflow_policy_digest.is_some())
+}
+
 fn dispatch(
     services: &Services,
     headers: &Headers,
     raw_body: &[u8],
     body_headers_ok: bool,
+    task_submit_only: bool,
 ) -> (u16, Value) {
     let api = select_api(headers);
     let correlation = request_id(headers);
@@ -360,7 +378,17 @@ fn dispatch(
                 Ok(command) => command,
                 Err(error) => return forge_jenkins::api::failed(Some(correlation), &error),
             };
-            services.jenkins.dispatch(route, correlation, command)
+            let Some(service) = &services.jenkins else {
+                return failed(api, Some(correlation), 503, "unavailable");
+            };
+            let mut service = match service.lock() {
+                Ok(service) => service,
+                Err(_) => return failed(api, Some(correlation), 503, "unavailable"),
+            };
+            match forge_jenkins::api::dispatch(route, correlation, command, Some(&mut service)) {
+                Ok(response) => response,
+                Err(error) => forge_jenkins::api::failed(Some(correlation), &error),
+            }
         }
         Api::Work => {
             let (route, versions) = match work_api::destination(headers) {
@@ -376,11 +404,28 @@ fn dispatch(
             };
             let command = match work_api::decode(route, correlation, &body) {
                 Ok(command) => command,
-                Err(error) => return work_api::failed(Some(correlation), &error),
+                Err(error) => {
+                    return work_api::defect_metadata_response(
+                        work_api::failed(Some(correlation), &error),
+                        versions.defect_metadata,
+                    )
+                }
             };
-            services
-                .work
-                .dispatch(route, correlation, command, &versions)
+            if task_submit_only && !plan_submission(&command) {
+                return failed(api, Some(correlation), 403, "denied");
+            }
+            let Some(service) = &services.work else {
+                return failed(api, Some(correlation), 503, "unavailable");
+            };
+            let response = match service.dispatch(route, correlation, command, versions.delivery) {
+                Ok(response) => {
+                    let response = work_api::delivery_response(response, versions.delivery);
+                    let response = work_api::retry_events_response(response, versions.retry_events);
+                    work_api::event_attribution_response(response, versions.event_attribution)
+                }
+                Err(error) => work_api::failed(Some(correlation), &error),
+            };
+            work_api::defect_metadata_response(response, versions.defect_metadata)
         }
         Api::Usage => {
             let destination = match dispatch_destination(headers) {
@@ -402,7 +447,12 @@ fn dispatch(
                 Ok(command) => command,
                 Err(error) => return forge_usage::api::failed(Some(correlation), &error),
             };
-            match services.usage.dispatch(route, correlation, &command) {
+            match forge_usage::api::dispatch(
+                route,
+                correlation,
+                &command,
+                services.usage.as_deref(),
+            ) {
                 Ok(response) => response,
                 Err(error) => usage_store_failed(Some(correlation), &error),
             }
@@ -411,7 +461,19 @@ fn dispatch(
     }
 }
 
-fn handle_connection(mut stream: TcpStream, services: &Services, token: &str, ready: &AtomicBool) {
+fn task_submit_route(method: &str, path: &str, headers: &Headers) -> bool {
+    method == "POST"
+        && path == DISPATCH_PATH
+        && dispatch_destination(headers).as_deref() == Ok("ide.work.submit")
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    services: &Services,
+    token: &str,
+    task_submit_token: Option<&str>,
+    ready: &AtomicBool,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let Some(request) = read_request(&mut stream) else {
@@ -427,7 +489,15 @@ fn handle_connection(mut stream: TcpStream, services: &Services, token: &str, re
             .iter()
             .any(|value| constant_time_eq(value, &format!("Bearer {token}")))
     };
-    if !authorized {
+    let task_submit_only = !authorized
+        && authorization.len() == 1
+        && task_submit_token
+            .is_some_and(|token| constant_time_eq(authorization[0], &format!("Bearer {token}")));
+    if task_submit_only && !task_submit_route(&request.method, &request.path, &request.headers) {
+        respond(&mut stream, 403, &json!({"error": "denied"}));
+        return;
+    }
+    if !authorized && !task_submit_only {
         respond(&mut stream, 401, &json!({"error": "unauthorized"}));
         return;
     }
@@ -439,12 +509,42 @@ fn handle_connection(mut stream: TcpStream, services: &Services, token: &str, re
         }
         return;
     }
+    if let Some(result) = crate::runner_inference::route(services, &request) {
+        let (status, body) = match result {
+            Ok(pair) => pair,
+            Err(WorkError::Rejected { status, code }) => (status, json!({"error":code})),
+            Err(_) => (503, json!({"error":"database_unavailable"})),
+        };
+        respond(&mut stream, status, &body);
+        return;
+    }
+    if request.method == "POST" && request.path == "/v1/workspace" {
+        let result = if let Some((status, code)) = request.body_error {
+            Err(WorkError::rejected(status, code))
+        } else if request.body_headers_ok {
+            parse_body(&request.body, MAX_RESPONSE_BYTES)
+                .map_err(|()| WorkError::rejected(400, "invalid_workspace_json"))
+                .and_then(|body| {
+                    forge_postgres::workspace_store::dispatch(&services.workspace, &body)
+                })
+        } else {
+            Err(WorkError::rejected(400, "invalid_workspace_json"))
+        };
+        let (status, body) = match result {
+            Ok(body) => (200, body),
+            Err(WorkError::Rejected { status, code }) => (status, json!({"error":code})),
+            Err(_) => (503, json!({"error":"database_unavailable"})),
+        };
+        respond(&mut stream, status, &body);
+        return;
+    }
     if request.method == "POST" && dispatch_path {
         let (status, body) = dispatch(
             services,
             &request.headers,
             &request.body,
             request.body_headers_ok,
+            task_submit_only,
         );
         if serde_json::to_string(&body)
             .map(|text| text.len())
@@ -485,6 +585,17 @@ pub fn serve(
     ready: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
+    serve_with_task_submission(listener, services, token, None, ready, stop)
+}
+
+pub fn serve_with_task_submission(
+    listener: TcpListener,
+    services: Arc<Services>,
+    token: Arc<String>,
+    task_submit_token: Option<Arc<String>>,
+    ready: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) {
     let _ = listener.set_nonblocking(true);
     let slots = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
@@ -499,8 +610,15 @@ pub fn serve(
                 let services = Arc::clone(&services);
                 let token = Arc::clone(&token);
                 let ready = Arc::clone(&ready);
+                let task_submit_token = task_submit_token.clone();
                 std::thread::spawn(move || {
-                    handle_connection(stream, &services, &token, &ready);
+                    handle_connection(
+                        stream,
+                        &services,
+                        &token,
+                        task_submit_token.as_deref().map(String::as_str),
+                        &ready,
+                    );
                     slots.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -555,6 +673,30 @@ pub fn load_token(environ: &std::collections::HashMap<String, String>) -> Result
     Ok(token)
 }
 
+/// Optional independently generated systemd credential for submitting plans only.
+pub fn load_task_submit_token(
+    env: &std::collections::HashMap<String, String>,
+    runner_token: &str,
+) -> Result<Option<String>, String> {
+    let directory = env
+        .get("CREDENTIALS_DIRECTORY")
+        .ok_or("CREDENTIALS_DIRECTORY is not set")?;
+    let path = std::path::Path::new(directory).join("task-submit.token");
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Unable to read task submission credentials".into()),
+    };
+    let token = raw.trim();
+    if !(32..=128).contains(&token.len())
+        || !token.bytes().all(|b| b.is_ascii_hexdigit())
+        || constant_time_eq(token, runner_token)
+    {
+        return Err("Invalid independent task submission credential".into());
+    }
+    Ok(Some(token.into()))
+}
+
 /// Loads and freezes one work config document (the runner's
 /// work and usage configs are independent loads of the same
 /// shape).
@@ -570,226 +712,5 @@ pub fn load_work_config(path: &str) -> Result<forge_work::work_config::WorkApiCo
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn headers(pairs: &[(&str, &str)]) -> Headers {
-        pairs
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn request_id_rules() {
-        assert_eq!(
-            request_id(&headers(&[("Forge-Request-Id", "req-1")])),
-            Some("req-1".to_string())
-        );
-        assert_eq!(request_id(&headers(&[])), None);
-        assert_eq!(
-            request_id(&headers(&[
-                ("Forge-Request-Id", "a"),
-                ("Forge-Request-Id", "b"),
-            ])),
-            None
-        );
-        assert_eq!(
-            request_id(&headers(&[("Forge-Request-Id", "has space")])),
-            None
-        );
-        assert_eq!(
-            request_id(&headers(&[("Forge-Request-Id", "comma,sep")])),
-            None
-        );
-    }
-
-    #[test]
-    fn destination_rules() {
-        let good = headers(&[
-            ("Forge-Envelope-Version", "1"),
-            ("Forge-Contract-Version", "1"),
-            ("Forge-Destination", "ide.work.get"),
-        ]);
-        assert_eq!(dispatch_destination(&good).unwrap(), "ide.work.get");
-        let mut extra = good.clone();
-        extra.push(("Forge-Other".to_string(), "1".to_string()));
-        assert!(dispatch_destination(&extra).is_err());
-        let mut bad_version = good.clone();
-        bad_version[0].1 = "2".to_string();
-        assert!(dispatch_destination(&bad_version).is_err());
-    }
-
-    #[test]
-    fn body_rules() {
-        assert!(parse_body(br#"{"a":1}"#, 1024).is_ok());
-        assert!(parse_body(br#"{"a":1,"a":2}"#, 1024).is_err());
-        assert!(parse_body(br#"{"a":"x"}"#, 4).is_err());
-        assert!(parse_body(b"", 1024).is_err());
-    }
-
-    #[test]
-    fn listener_rules() {
-        let mut env = std::collections::HashMap::new();
-        assert_eq!(configured_listener(&env).unwrap(), (18083, false));
-        env.insert("FORGE_RUNNER_PORT".to_string(), "abc".to_string());
-        assert!(configured_listener(&env).is_err());
-        env.insert("FORGE_RUNNER_PORT".to_string(), "8080".to_string());
-        env.insert("FORGE_RUNNER_API_ONLY".to_string(), "1".to_string());
-        assert_eq!(configured_listener(&env).unwrap(), (8080, true));
-    }
-
-    #[test]
-    fn history_failure_shape() {
-        let (status, body) = history_failed(Some("r1"), 404, "not_found");
-        assert_eq!(status, 404);
-        assert_eq!(body["event"]["kind"], "chat_history_failed");
-        assert_eq!(body["event"]["code"], "not_found");
-        let (status, body) = history_failed(None, 400, "invalid_request");
-        assert_eq!(status, 400);
-        assert_eq!(body, json!({"error": "invalid_request"}));
-    }
-}
-
-#[cfg(test)]
-mod port_tests {
-    //! The HTTP surface against null-object and fake ports: an
-    //! unconfigured service answers exactly the failure the runner
-    //! gave when the service was absent, and a bound port is the one
-    //! that answers.
-
-    use super::*;
-    use crate::runner_composition::{ProductionGroups, RunnerSettings};
-    use crate::runner_ports::{Reply, UnavailableJenkins, UnavailableUsage, UnavailableWork};
-    use forge_postgres::runner_composition::RunnerPgEnv;
-    use forge_usage::api::{UsageCommand, UsageDestination};
-    use forge_usage::store::UsageStoreError;
-
-    fn headers(destination: &str, request: &str) -> Headers {
-        vec![
-            ("Forge-Envelope-Version".to_string(), "1".to_string()),
-            ("Forge-Contract-Version".to_string(), "1".to_string()),
-            ("Forge-Destination".to_string(), destination.to_string()),
-            ("Forge-Request-Id".to_string(), request.to_string()),
-        ]
-    }
-
-    fn unconfigured() -> Services {
-        let settings = RunnerSettings {
-            port: 18083,
-            api_only: false,
-            token: "a".repeat(32),
-            work: None,
-            usage: None,
-            jenkins: None,
-            pg_env: RunnerPgEnv::default(),
-        };
-        ProductionGroups::select(settings)
-            .and_then(ProductionGroups::assemble)
-            .expect("unconfigured runner assembles")
-            .services()
-    }
-
-    fn usage_request() -> (Headers, Vec<u8>) {
-        (
-            headers("ide.usage.overview", "req-usage"),
-            br#"{"kind":"usage_overview","request_id":"req-usage","project_alias":"homelab"}"#
-                .to_vec(),
-        )
-    }
-
-    #[test]
-    fn an_unconfigured_work_service_answers_unavailable() {
-        let services = unconfigured();
-        let body = br#"{"kind":"work_catalog","request_id":"req-work"}"#;
-        let reply = dispatch(
-            &services,
-            &headers("ide.work.catalog", "req-work"),
-            body,
-            true,
-        );
-        assert_eq!(
-            reply,
-            failed(Api::Work, Some("req-work"), 503, "unavailable")
-        );
-    }
-
-    #[test]
-    fn an_unconfigured_jenkins_service_answers_unavailable() {
-        let services = unconfigured();
-        let body = br#"{"project_alias":"homelab","after_sequence":0,"limit":10}"#;
-        let reply = dispatch(
-            &services,
-            &headers("ci.jenkins.events.list", "req-ci"),
-            body,
-            true,
-        );
-        assert_eq!(
-            reply,
-            failed(Api::Jenkins, Some("req-ci"), 503, "unavailable")
-        );
-    }
-
-    #[test]
-    fn an_unconfigured_usage_service_answers_unavailable() {
-        let services = unconfigured();
-        let (headers, body) = usage_request();
-        let reply = dispatch(&services, &headers, &body, true);
-        assert_eq!(reply.0, 503);
-        assert_eq!(
-            reply,
-            failed(Api::Usage, Some("req-usage"), 503, "unavailable")
-        );
-    }
-
-    #[test]
-    fn request_validation_still_comes_before_the_service() {
-        let services = unconfigured();
-        let reply = dispatch(
-            &services,
-            &headers("ide.work.catalog", "req-work"),
-            br#"{"kind":"work_catalog","request_id":"other"}"#,
-            true,
-        );
-        assert_eq!(reply.0, 400, "a bad correlation is rejected before the 503");
-    }
-
-    struct FakeUsage;
-    impl UsagePort for FakeUsage {
-        fn dispatch(
-            &self,
-            route: UsageDestination,
-            correlation: &str,
-            command: &UsageCommand,
-        ) -> Result<Reply, UsageStoreError> {
-            assert_eq!(route, UsageDestination::Overview);
-            assert_eq!(
-                command,
-                &UsageCommand::Overview {
-                    project_alias: "homelab".to_string()
-                }
-            );
-            Ok((200, json!({"fake": true, "request_id": correlation})))
-        }
-    }
-
-    #[test]
-    fn a_bound_usage_port_is_the_one_that_answers() {
-        let services = Services {
-            work: Arc::new(UnavailableWork),
-            jenkins: Arc::new(UnavailableJenkins),
-            usage: Arc::new(FakeUsage),
-        };
-        let (headers, body) = usage_request();
-        let reply = dispatch(&services, &headers, &body, true);
-        assert_eq!(
-            reply,
-            (200, json!({"fake": true, "request_id": "req-usage"}))
-        );
-        let null = Services {
-            usage: Arc::new(UnavailableUsage),
-            ..services
-        };
-        assert_eq!(dispatch(&null, &headers, &body, true).0, 503);
-    }
-}
+#[path = "runner_http_test.rs"]
+mod tests;

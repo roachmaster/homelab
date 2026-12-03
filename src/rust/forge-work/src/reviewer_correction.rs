@@ -7,10 +7,8 @@
 //! source.
 //!
 //! correct() runs inside the caller's transaction (the
-//! verdict path's, or the owner resume's); the resume itself
-//! goes through the decision port in its own transaction
-//! (the F4c fused split), where the bound authority is
-//! re-validated against freshly locked rows.
+//! verdict path's, or the owner resume's); the resume revalidates its typed
+//! authority and writes on that same transaction and locked rows.
 
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::control_replay::resume_intent;
 use crate::execution_policy::sha256_canonical;
 use crate::peer_review::{parse_review_target, validate_live_review_verdict, IncompleteApproval};
 use crate::pinned_recipe::PinnedRecipe;
@@ -27,7 +26,7 @@ use crate::work_error::WorkError;
 use crate::work_requests::ResumeRequest;
 use crate::workflow::{
     bool_of, denied, int_of, operator_actor, text, uuid_of, CorrectionContext,
-    ReviewerCorrectionHook, StoreRef, WorkflowStore, NATIVE_POLICY_DIGESTS,
+    ReviewerCorrectionHook, WorkflowStore, NATIVE_POLICY_DIGESTS,
 };
 use crate::workflow_ingress::parse_ts;
 use crate::workflow_tx::WorkflowTx;
@@ -66,26 +65,32 @@ pub(crate) fn resume_intent_digest(
     reconciliation_receipt_id: &str,
     note: &str,
 ) -> String {
-    sha256_canonical(&json!({
-        "action": "resume",
-        "project_alias": project_alias,
-        "task_id": task_id,
-        "expected_revision": expected_revision,
-        "agent_profile": agent_profile,
-        "reconciliation_receipt_id": reconciliation_receipt_id,
-        "note": note,
-    }))
+    legacy_resume_intent_digest(resume_intent(
+        project_alias,
+        task_id,
+        expected_revision,
+        agent_profile,
+        reconciliation_receipt_id,
+        note,
+    ))
 }
 
-fn digest_from_resume_request(request: &Value) -> Option<String> {
-    Some(resume_intent_digest(
+fn legacy_resume_intent_digest(mut intent: Value) -> String {
+    intent["action"] = json!("resume");
+    sha256_canonical(&intent)
+}
+
+fn digests_from_resume_request(request: &Value) -> Option<(String, String)> {
+    let intent = resume_intent(
         request["project_alias"].as_str()?,
         request["task_id"].as_str()?,
         request["expected_revision"].as_i64()?,
         request["agent_profile"].as_str()?,
         request["reconciliation_receipt_id"].as_str()?,
         request["note"].as_str()?,
-    ))
+    );
+    let control_digest = sha256_canonical(&intent);
+    Some((legacy_resume_intent_digest(intent), control_digest))
 }
 
 /// BoundReviewerCorrectionAuthority: minted inside the
@@ -154,21 +159,12 @@ fn valid_key(key: &str) -> bool {
 }
 
 pub struct ReviewerCorrectionProvider {
-    flow: StoreRef,
+    flow: Rc<WorkflowStore>,
 }
 
 impl ReviewerCorrectionProvider {
     pub fn new(flow: Rc<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Strong(flow),
-        }
-    }
-
-    /// The store's own default sub-port, created with the store.
-    pub fn bound(flow: std::rc::Weak<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Weak(flow),
-        }
+        Self { flow }
     }
 
     /// _source: every binding is rechecked before an
@@ -185,7 +181,7 @@ impl ReviewerCorrectionProvider {
         result: &Value,
         error: &IncompleteApproval,
     ) -> Result<PinnedRecipe, WorkError> {
-        let flow = &self.flow.get();
+        let flow = &self.flow;
         let p = flow.snapshot_of(w)?;
         let recipe = PinnedRecipe::from_snapshot(&p, "reviewer_review", flow.native())
             .map_err(WorkError::store)?;
@@ -436,7 +432,7 @@ impl ReviewerCorrectionProvider {
         action: Option<&Value>,
         command: Option<&ReviewerCorrectionResume>,
     ) -> Result<Value, WorkError> {
-        let flow = &self.flow.get();
+        let flow = &self.flow;
         let manual = command.is_some();
         flow.current_policy(tx, w)?;
         let recipe = self.source_validated(tx, w, peer, source, critic, result, error)?;
@@ -670,23 +666,26 @@ impl ReviewerCorrectionProvider {
             revision: int_of(critic, "revision"),
             target_sha256: text(peer, "target_sha256").to_string(),
         };
-        let receipt = flow.decisions().resume_corrected(
-            &ResumeRequest {
-                project_alias: text(w, "project_alias").to_string(),
-                task_id: uuid_of(critic, "id"),
-                expected_revision: int_of(critic, "revision"),
-                idempotency_key: match command {
-                    Some(command) => command.idempotency_key.clone(),
-                    None => format!("peer-correction-{}", text(critic, "latest_attempt_id")),
+        let receipt = tx.transition(
+            crate::workflow_transition::WorkflowTransition::ResumeCorrected {
+                request: &ResumeRequest {
+                    project_alias: text(w, "project_alias").to_string(),
+                    task_id: uuid_of(critic, "id"),
+                    expected_revision: int_of(critic, "revision"),
+                    idempotency_key: match command {
+                        Some(command) => command.idempotency_key.clone(),
+                        None => format!("peer-correction-{}", text(critic, "latest_attempt_id")),
+                    },
+                    agent_profile: profile.clone(),
+                    reconciliation_receipt_id: uuid_of(&rec, "receipt_id"),
+                    note: note.clone(),
+                    allowed_modes: vec!["review".to_string()],
+                    recipe_digest: recipe.digest.clone(),
+                    actor: operator_actor(&flow.config().owner),
                 },
-                agent_profile: profile.clone(),
-                reconciliation_receipt_id: uuid_of(&rec, "receipt_id"),
-                note: note.clone(),
-                allowed_modes: vec!["review".to_string()],
-                recipe_digest: recipe.digest.clone(),
-                actor: operator_actor(&flow.config().owner),
+                recipe: &recipe,
+                authority: &authority,
             },
-            &authority,
         )?;
         tx.insert_action(&json!({
             "workflow_id": workflow_id.to_string(),
@@ -707,7 +706,7 @@ impl ReviewerCorrectionProvider {
     /// workflow review task (the caller falls through to the
     /// ordinary resume).
     pub fn resume(&self, command: &ReviewerCorrectionResume) -> Result<Option<Value>, WorkError> {
-        let flow = &self.flow.get();
+        let flow = &self.flow;
         flow.require_project(&command.project_alias)?;
         let project = command.project_alias.clone();
         let owner = flow.config().owner.clone();
@@ -767,15 +766,18 @@ impl ReviewerCorrectionProvider {
                         "status": "queued",
                         "recipe_digest": recipe_digest,
                     });
-                    let bound = (|| -> Option<(String, String)> {
-                        let digest = digest_from_resume_request(&intent["resume_request"])?;
+                    let bound = (|| {
+                        let (legacy, current) =
+                            digests_from_resume_request(&intent["resume_request"])?;
                         let key = correction_source_key(
                             &opt_uuid(old, "workflow_review_id")?,
                             &opt_uuid(intent, "bad_attempt_id")?,
                         );
-                        Some((digest, key))
+                        Some((legacy, current, key))
                     })();
-                    let (Some((bound_digest, bound_key)), Some(control)) = (bound, control) else {
+                    let (Some((legacy_digest, current_digest, bound_key)), Some(control)) =
+                        (bound, control)
+                    else {
                         return Err(reconcile_required());
                     };
                     if text(old, "status") != "completed"
@@ -797,8 +799,9 @@ impl ReviewerCorrectionProvider {
                         || intent["resume_request"]["reconciliation_receipt_id"].as_str()
                             != Some(&command.reconciliation_receipt_id.to_string())
                         || text(&control, "action") != "resume"
-                        || control["intent_digest"].as_str() != Some(bound_digest.as_str())
-                        || intent["resume_intent_digest"].as_str() != Some(bound_digest.as_str())
+                        || !matches!(control["intent_digest"].as_str(), Some(digest)
+                            if digest == current_digest || digest == legacy_digest)
+                        || intent["resume_intent_digest"].as_str() != Some(legacy_digest.as_str())
                         || int_of(&control, "base_revision") != command.expected_revision
                         || int_of(&control, "result_revision") != command.expected_revision + 1
                         || *receipt != control["receipt_json"]
@@ -877,54 +880,5 @@ impl ReviewerCorrectionHook for ReviewerCorrectionProvider {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn authority_and_key_shapes() {
-        let authority = BoundReviewerCorrectionAuthority {
-            workflow_id: Uuid::new_v4(),
-            peer_id: Uuid::new_v4(),
-            task_id: Uuid::new_v4(),
-            attempt_id: Uuid::new_v4(),
-            revision: 2,
-            target_sha256: "a".repeat(64),
-        };
-        let task = json!({
-            "workflow_id": authority.workflow_id.to_string(),
-            "workflow_review_id": authority.peer_id.to_string(),
-            "id": authority.task_id.to_string(),
-            "latest_attempt_id": authority.attempt_id.to_string(),
-            "revision": 2,
-            "mode": "review",
-            "status": "awaiting_review",
-        });
-        assert!(authority.validate(&task, "reviewer_correction").is_ok());
-        assert!(authority.validate(&task, "author_handoff").is_err());
-        assert!(valid_key("owner.resume-1"));
-        assert!(!valid_key("bad key"));
-        assert!(!valid_key(""));
-    }
-
-    #[test]
-    fn resume_digest_shape() {
-        let digest = resume_intent_digest(
-            "homelab",
-            "11111111-1111-1111-1111-111111111111",
-            3,
-            "codex-reviewer",
-            "22222222-2222-2222-2222-222222222222",
-            "note",
-        );
-        assert_eq!(digest.len(), 64);
-        let doc = json!({
-            "project_alias": "homelab",
-            "task_id": "11111111-1111-1111-1111-111111111111",
-            "expected_revision": 3,
-            "agent_profile": "codex-reviewer",
-            "reconciliation_receipt_id": "22222222-2222-2222-2222-222222222222",
-            "note": "note",
-        });
-        assert_eq!(digest_from_resume_request(&doc), Some(digest));
-    }
-}
+#[path = "reviewer_correction_test.rs"]
+mod tests;

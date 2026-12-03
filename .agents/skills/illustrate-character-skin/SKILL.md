@@ -62,7 +62,7 @@ the approved rig.
 From the Homelab root, generate the knee-tuck drawing steps with the current tool.
 
 ```bash
-python3 -B src/python/pixel-art/pixel_art.py steps \
+cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-cook --bin forge-asset-cook -- pixel-art steps \
   src/python/pixel-art/examples/room-one-scout.json \
   --stage greybox --clip jump --frame 5 --out src/python/pixel-art/out/knee-tuck
 ```

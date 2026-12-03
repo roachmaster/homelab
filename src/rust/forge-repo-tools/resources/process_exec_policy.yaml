@@ -1,0 +1,42 @@
+site_tables:
+  - visibility: pub
+    name: UNIVERSAL_ADAPTERS
+    entry_type: ProcessSiteEntry
+    doc:
+      - "Universal process-execution `IoClient` adapters."
+      - ""
+      - "Only `forge-clients`'s host process adapter belongs here."
+    entries:
+      - path: forge-clients/src/process/modules/system.rs
+        max_count: 1
+        reason: universal bounded process-exec IoClient adapter
+      - path: forge-clients/src/process/modules/session.rs
+        max_count: 1
+        reason: universal streaming process-session IoClient adapter
+
+  - visibility: pub
+    name: STREAMING_EXCEPTIONS
+    entry_type: ProcessSiteEntry
+    doc:
+      - "Streaming launchers (Gen 3 targets) and permanent OS/PID-1/example outliers."
+    entries:
+      - path: forge-work-worker/src/bin/forge-attempt-checks.rs
+        max_count: 1
+        reason: "permanent outlier: unprivileged PID-1 SignalFd subreaper"
+      - path: forge-ci-verifier/src/child.rs
+        max_count: 2
+        reason: "permanent outlier: private namespace launcher and fixed executable lookup"
+      - path: forge-ide-web-host/examples/loopback_fixture.rs
+        max_count: 1
+        reason: "permanent outlier: background example fixture"
+      - path: forge-ci-verifier/src/process.rs
+        max_count: 1
+        reason: "Gen 3 streaming: credential-free segregated candidate supervisor with bounded dual pipes"
+
+  - visibility: pub
+    name: LEGACY_DEBT
+    entry_type: ProcessSiteEntry
+    doc:
+      - "Inlined bounded subprocess debt scheduled for Gen 2 migration onto `forge-process`"
+      - "(empty after Gen 2 migration)."
+    entries: []

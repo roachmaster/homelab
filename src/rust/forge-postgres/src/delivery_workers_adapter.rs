@@ -2,9 +2,8 @@
 //! store ports (work_worker_store's delivery family over
 //! forge_coding_reconciler_api). A fresh session per call, so
 //! the ports can be shared with the workers' heartbeat
-//! threads. No live smoke test exists (muse_events has no
-//! USAGE on the reconciler API); the SQL transcribes the
-//! Python calls.
+//! threads. Disposable PostgreSQL tests exercise actual scalar decoding and
+//! lease fences; production credentials and services are not test fixtures.
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -13,6 +12,7 @@ use forge_work_publication::delivery_stores::{
     DeliveryStorePort, MergeStorePort, NativeMergeFailureError, PostMergeStorePort,
     StageEvidencePort,
 };
+use forge_work_publication::post_merge::verification_action_id;
 use forge_work_publication::publication_clients::ProviderError;
 
 use crate::client::PgSession;
@@ -61,10 +61,15 @@ fn coerce_uuid(job: &Value, key: &str) -> Result<Uuid, ProviderError> {
     Uuid::parse_str(text).map_err(|_| ProviderError::Other(format!("Invalid {key}: not a uuid")))
 }
 
-fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i64, Uuid), ProviderError> {
+fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i32, Uuid), ProviderError> {
+    let generation = job["generation"]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| ProviderError::Other("Invalid delivery lease generation".into()))?;
     Ok((
         coerce_uuid(job, key)?,
-        job["generation"].as_i64().unwrap_or_default(),
+        generation,
         coerce_uuid(job, "lease_token")?,
     ))
 }
@@ -93,7 +98,7 @@ fn resolve_open_native_retries(
         .map(|row| row.get::<_, bool>("present"))
         .unwrap_or(false);
     if present {
-        tx.call_json(
+        tx.call_scalar::<i32>(
             "SELECT forge_coding_reconciler_api.retry_event_resolve_open_scope($1, 'native_workflow', $2)",
             &[&project, &workflow_uuid],
         )?;
@@ -239,14 +244,100 @@ impl PgDeliveryWorkers {
             .map_err(provider_error)
     }
 
+    fn claim_main_verification(
+        &self,
+        worker_id: &str,
+        delivery: bool,
+    ) -> Result<Option<Value>, ProviderError> {
+        let worker_id = validate_identifier(worker_id, "worker_id")?;
+        let mut api = self.api().map_err(provider_error)?;
+        let has_retry = api.call_bool_params(
+            "SELECT COALESCE(has_function_privilege(to_regprocedure('forge_coding_reconciler_api.main_verification_claim(text,boolean)'), 'EXECUTE'), false)",
+            &[],
+        ).map_err(provider_error)?;
+        if has_retry {
+            return api
+                .call_json_params(
+                    "SELECT forge_coding_reconciler_api.main_verification_claim($1, $2)",
+                    &[&worker_id, &delivery],
+                )
+                .map_err(provider_error);
+        }
+        let legacy = if delivery {
+            "SELECT forge_coding_reconciler_api.delivery_claim($1)"
+        } else {
+            "SELECT forge_coding_reconciler_api.post_merge_claim($1)"
+        };
+        api.call_json_params(legacy, &[&worker_id])
+            .map_err(provider_error)
+    }
+
+    fn checkpoint_main_verification(
+        &self,
+        job: &Value,
+        request: &Value,
+        legacy: &str,
+    ) -> Result<bool, ProviderError> {
+        let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
+        let action = verification_action_id(job).map_err(ProviderError::Other)?;
+        let prepare = Uuid::new_v5(&action, b"prepare-v1").to_string();
+        if !request.is_object()
+            || request["action_id"].as_str() != Some(action.to_string().as_str())
+            || request["prepare_action_id"].as_str() != Some(prepare.as_str())
+        {
+            return Err(ProviderError::Other(
+                "Invalid main verification preparation identity".into(),
+            ));
+        }
+        let method = if job["verification_attempt_id"].is_null() {
+            legacy
+        } else {
+            "main_verification_checkpoint"
+        };
+        self.delivery_bool(method, &[&id, &generation, &token, request])
+    }
+
+    fn finish_main_verification(
+        &self,
+        job: &Value,
+        status: &str,
+        receipt: &Value,
+        summary: &str,
+        legacy: &str,
+    ) -> Result<bool, ProviderError> {
+        let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
+        let method = if job["verification_attempt_id"].is_null() {
+            legacy
+        } else {
+            "main_verification_finish"
+        };
+        self.delivery_bool(
+            method,
+            &[&id, &generation, &token, &status, receipt, &summary],
+        )
+    }
+
+    fn retry_main_verification(&self, job: &Value, cleanup: &Value) -> Result<bool, ProviderError> {
+        let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
+        self.delivery_bool(
+            "main_verification_retry",
+            &[&id, &generation, &token, cleanup],
+        )
+    }
+
     fn delivery_bool(
         &self,
         name: &str,
         params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
     ) -> Result<bool, ProviderError> {
-        Ok(self
-            .delivery_call(name, params)?
-            .is_some_and(|value| value == Value::Bool(true)))
+        let placeholders = (1..=params.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let select = format!("SELECT forge_coding_reconciler_api.{name}({placeholders})");
+        let mut api = self.api().map_err(provider_error)?;
+        api.call_bool_params(&select, params)
+            .map_err(provider_error)
     }
 }
 
@@ -258,13 +349,11 @@ impl DeliveryStorePort for PgDeliveryWorkers {
         if owner != self.config.owner {
             return Ok(false);
         }
-        let value = self.delivery_call("delivery_available", &[&owner])?;
-        Ok(value == Some(Value::Bool(true)))
+        self.delivery_bool("delivery_available", &[&owner])
     }
 
     fn delivery_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError> {
-        let worker_id = validate_identifier(worker_id, "worker_id")?;
-        self.delivery_call("delivery_claim", &[&worker_id])
+        self.claim_main_verification(worker_id, true)
     }
 
     fn delivery_renew(&self, job: &Value) -> Result<bool, ProviderError> {
@@ -278,19 +367,7 @@ impl DeliveryStorePort for PgDeliveryWorkers {
     }
 
     fn delivery_checkpoint(&self, job: &Value, request: &Value) -> Result<bool, ProviderError> {
-        if !request.is_object() {
-            return Err(ProviderError::Other(
-                "Invalid delivery preparation identity".to_string(),
-            ));
-        }
-        let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
-        let prepare = Uuid::new_v5(&id, "prepare-v1".as_bytes()).to_string();
-        if request["prepare_action_id"].as_str() != Some(prepare.as_str()) {
-            return Err(ProviderError::Other(
-                "Invalid delivery preparation identity".to_string(),
-            ));
-        }
-        self.delivery_bool("delivery_checkpoint", &[&id, &generation, &token, request])
+        self.checkpoint_main_verification(job, request, "delivery_checkpoint")
     }
 
     fn delivery_finish(
@@ -300,11 +377,15 @@ impl DeliveryStorePort for PgDeliveryWorkers {
         receipt: &Value,
         summary: &str,
     ) -> Result<bool, ProviderError> {
-        let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
-        self.delivery_bool(
-            "delivery_finish",
-            &[&id, &generation, &token, &status, receipt, &summary],
-        )
+        self.finish_main_verification(job, status, receipt, summary, "delivery_finish")
+    }
+
+    fn delivery_retry_verification(
+        &self,
+        job: &Value,
+        cleanup: &Value,
+    ) -> Result<bool, ProviderError> {
+        self.retry_main_verification(job, cleanup)
     }
 
     fn delivery_project_head(&self, project_alias: &str) -> Result<Option<Value>, ProviderError> {
@@ -376,13 +457,7 @@ impl DeliveryStorePort for PgDeliveryWorkers {
 
 impl PostMergeStorePort for PgDeliveryWorkers {
     fn post_merge_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError> {
-        let worker_id = validate_identifier(worker_id, "worker_id")?;
-        let mut api = self.api().map_err(provider_error)?;
-        api.call_json_params(
-            "SELECT forge_coding_reconciler_api.post_merge_claim($1)",
-            &[&worker_id],
-        )
-        .map_err(provider_error)
+        self.claim_main_verification(worker_id, false)
     }
 
     fn post_merge_renew(&self, job: &Value) -> Result<bool, ProviderError> {
@@ -406,24 +481,11 @@ impl PostMergeStorePort for PgDeliveryWorkers {
     }
 
     fn post_merge_checkpoint(&self, job: &Value, request: &Value) -> Result<bool, ProviderError> {
-        if !request.is_object() {
-            return Err(ProviderError::Other(
-                "Invalid post-merge request".to_string(),
-            ));
-        }
-        let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
-        let prepare = Uuid::new_v5(&id, "prepare-v1".as_bytes()).to_string();
-        if request["prepare_action_id"].as_str() != Some(prepare.as_str()) {
-            return Err(ProviderError::Other(
-                "Invalid post-merge preparation identity".to_string(),
-            ));
-        }
-        let mut api = self.api().map_err(provider_error)?;
-        api.call_bool_params(
-            "SELECT forge_coding_reconciler_api.post_merge_checkpoint($1, $2, $3, $4)",
-            &[&id, &generation, &token, request],
-        )
-        .map_err(provider_error)
+        self.checkpoint_main_verification(job, request, "post_merge_checkpoint")
+    }
+
+    fn post_merge_retry(&self, job: &Value, cleanup: &Value) -> Result<bool, ProviderError> {
+        self.retry_main_verification(job, cleanup)
     }
 
     fn post_merge_finish(
@@ -444,13 +506,7 @@ impl PostMergeStorePort for PgDeliveryWorkers {
                 "Invalid post-merge summary".to_string(),
             ));
         }
-        let (id, generation, token) = delivery_lease(job, "post_merge_id")?;
-        let mut api = self.api().map_err(provider_error)?;
-        api.call_bool_params(
-            "SELECT forge_coding_reconciler_api.post_merge_finish($1, $2, $3, $4, $5, $6)",
-            &[&id, &generation, &token, &status, receipt, &summary],
-        )
-        .map_err(provider_error)
+        self.finish_main_verification(job, status, receipt, summary, "post_merge_finish")
     }
 }
 
@@ -475,11 +531,10 @@ impl PgDeliveryWorkers {
                 if !present {
                     return Ok(false);
                 }
-                let value = tx.call_json(
+                tx.call_bool(
                     "SELECT forge_coding_reconciler_api.post_merge_available($1)",
                     &[&owner],
-                )?;
-                Ok(value == Some(Value::Bool(true)))
+                )
             })
             .map_err(provider_error)?;
         Ok(available)
@@ -518,3 +573,7 @@ impl StageEvidencePort for PgDeliveryWorkers {
         self.record_jenkins_stage_evidence(evidence, chunks)
     }
 }
+
+#[cfg(test)]
+#[path = "delivery_workers_adapter_scalar_test.rs"]
+mod scalar_tests;

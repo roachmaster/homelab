@@ -13,6 +13,12 @@ use std::{
 };
 const HEADER_BYTES: usize = 16_384;
 const CSP:&str="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+
+forge_macros::render_template!(
+    "forge-ide-web-host/resources/http_tables.yaml",
+    "forge-ide-web-host/templates/http_tables.tmpl",
+    "forge-ide-web-host/resources/http_tables.schema.yaml",
+);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServeOutcome {
     Idle,
@@ -259,16 +265,7 @@ fn command(
     {
         return Err(Rejection::Invalid);
     }
-    let allowed = [
-        "forge-destination",
-        "forge-request-id",
-        "forge-envelope-version",
-        "forge-contract-version",
-        "forge-target-node",
-        "forge-target-incarnation",
-        "forge-expires-unix-ms",
-        "forge-csrf",
-    ];
+    let allowed = ALLOWED_FORGE_HEADERS;
     if r.headers
         .keys()
         .any(|k| k.starts_with("forge-") && !allowed.contains(&k.as_str()))
@@ -291,13 +288,9 @@ fn command(
             Some(canonical_number(r, "forge-expires-unix-ms")?),
         )
     } else {
-        if [
-            "forge-target-node",
-            "forge-target-incarnation",
-            "forge-expires-unix-ms",
-        ]
-        .iter()
-        .any(|k| r.headers.contains_key(*k))
+        if TARGET_ONLY_HEADERS
+            .iter()
+            .any(|k| r.headers.contains_key(*k))
         {
             return Err(Rejection::Invalid);
         }
@@ -378,7 +371,7 @@ fn is_stale_document_navigation(r: &Request) -> bool {
         .path
         .split_once('?')
         .map_or(r.path.as_str(), |(path, _)| path);
-    let reserved = ["/forge/v1", "/api", "/cdn-cgi"].iter().any(|prefix| {
+    let reserved = RESERVED_PREFIXES.iter().any(|prefix| {
         path == *prefix
             || path
                 .strip_prefix(prefix)
@@ -419,7 +412,7 @@ fn route(host: &Host, r: Request, stop: &AtomicBool, deadline: Instant) -> Respo
     if !r.body.is_empty() {
         return Response::error(400, "unexpected_body");
     }
-    if matches!(r.path.as_str(), "/agents" | "/agents/" | "/mail" | "/mail/") {
+    if AGENTS_REDIRECT_PATHS.contains(&r.path.as_str()) {
         if !matches!(r.method.as_str(), "GET" | "HEAD") {
             let mut response = Response::error(405, "method_not_allowed");
             response.allow = Some("GET, HEAD");
@@ -488,22 +481,7 @@ fn workspace_command(
 }
 fn write_response(s: &mut TcpStream, r: Response, deadline: Instant) -> Result<(), HostError> {
     s.set_write_timeout(Some(remaining(deadline)?))?;
-    let reason = match r.status {
-        200 => "OK",
-        202 => "Accepted",
-        302 => "Found",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        413 => "Content Too Large",
-        415 => "Unsupported Media Type",
-        422 => "Unprocessable Content",
-        429 => "Too Many Requests",
-        _ => "Service Unavailable",
-    };
+    let reason = status_reason(r.status);
     let mut head=format!("HTTP/1.1 {} {}\r\nContent-Length: {}\r\nContent-Type: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {}\r\n",r.status,reason,r.body.len(),r.mime,CSP);
     if let Some(c) = r.cookie {
         head.push_str(&format!("Set-Cookie: {c}\r\n"));

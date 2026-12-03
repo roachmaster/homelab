@@ -1,0 +1,44 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkFailure {
+{{#failures}}
+    {{variant.rust_ident()}},
+{{/failures}}
+}
+
+impl WorkFailure {
+    pub fn status(self) -> u16 {
+        match self {
+{{#failures}}
+            Self::{{variant.rust_ident()}} => {{status}},
+{{/failures}}
+        }
+    }
+}
+
+/// Optional refinement of a `result_mismatch` or `denied` submit failure.
+///
+/// It names only which part of the caller's own submission was stale or not
+/// granted, so the operator can tell what to refresh without a digest diff.
+/// Clients that read only `code` keep working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkFailureReason {
+{{#failure_reasons}}
+{{#serde_rename}}
+    #[serde(rename = {{{.rust_str()}}})]
+{{/serde_rename}}
+    {{variant.rust_ident()}},
+{{/failure_reasons}}
+}
+
+impl WorkFailureReason {
+    /// The failure code this reason may refine.
+    pub fn code(self) -> WorkFailure {
+        match self {
+{{#failure_reasons}}
+            Self::{{variant.rust_ident()}} => WorkFailure::{{parent_failure.rust_ident()}},
+{{/failure_reasons}}
+        }
+    }
+}

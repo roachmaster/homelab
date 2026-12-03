@@ -327,7 +327,7 @@ impl Factory<AssetBundle> for AssetFactory {
         let files: BTreeMap<String, Vec<u8>> = BTreeMap::from([
             ("index.html".into(), html.into_bytes()),
             ("style.css".into(), stylesheet.into_bytes()),
-            ("main.js".into(), javascript::MAIN.as_bytes().to_vec()),
+            ("main.js".into(), javascript::main_js().into_bytes()),
             ("worker.js".into(), worker.into_bytes()),
             ("app.wasm".into(), self.config.wasm.clone()),
         ]);

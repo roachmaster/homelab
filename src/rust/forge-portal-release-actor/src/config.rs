@@ -491,7 +491,7 @@ impl ActorConfig {
             && config.owner.chars().count() <= 128
             && config.candidate_port > 1024
             && config.candidate_port < 65536
-            && matches!(config.expected_abi, 14..=18);
+            && matches!(config.expected_abi, 14..=19);
         if !fixed_ok {
             return Err("Release configuration exceeds the fixed portal boundary".to_string());
         }
@@ -556,7 +556,10 @@ pub fn is_gate_ref(value: &str) -> bool {
     };
     if !matches!(
         profile,
-        "forge-sdlc-jenkins-v1" | "forge-sdlc-jenkins-v2" | "forge-sdlc-jenkins-v3"
+        "forge-sdlc-jenkins-v1"
+            | "forge-sdlc-jenkins-v2"
+            | "forge-sdlc-jenkins-v3"
+            | "forge-sdlc-jenkins-v4"
     ) {
         return false;
     }
@@ -579,49 +582,15 @@ pub fn is_gate_ref(value: &str) -> bool {
             .unwrap_or(false)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn strict_decode_rejects_duplicate_keys() {
-        assert!(decode(br#"{"a": 1, "a": 2}"#).is_err());
-        assert!(decode(br#"{"a": {"b": 1, "b": 2}}"#).is_err());
-        assert!(decode(br#"{"a": "a", "b": ["a", "a"]}"#).is_ok());
-        assert!(decode(br#"{"x": "x"}"#).is_ok());
+/// V4 export records the native host's actual fixed Make invocation.
+pub fn artifact_commands_for_profile(profile: &str) -> Vec<Value> {
+    let mut commands = artifact_commands();
+    if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+        commands[1] = serde_json::json!({"argv":["/usr/bin/make","ui-check"],"returncode":0});
     }
-
-    #[test]
-    fn gate_ref_shapes() {
-        assert!(is_gate_ref(&"a".repeat(64)));
-        assert!(is_gate_ref("forge-sdlc-jenkins-v3:main"));
-        assert!(is_gate_ref("forge-sdlc-jenkins-v2:branch/feature-x"));
-        assert!(!is_gate_ref("forge-sdlc-jenkins-v4:main"));
-        assert!(!is_gate_ref("forge-sdlc-jenkins-v2:branch/-bad"));
-        assert!(!is_gate_ref("forge-sdlc-jenkins-v2:other"));
-    }
-
-    #[test]
-    fn config_fixed_boundary() {
-        let mut raw = json!({
-            "owner": "lrocha", "project_alias": "homelab",
-            "repository": "roachmaster/homelab",
-            "canonical_repo": "/home/lrocha/repos/homelab",
-            "ci_results_root": "/var/lib/forge-provisioning/delivery-ci-results",
-            "releases_root": "/opt/homelab-forge/releases",
-            "web_config_root": "/etc/homelab-forge/web",
-            "state_root": "/var/lib/forge-provisioning/portal-release",
-            "override": "/etc/systemd/system/homelab-web.service.d/50-release.conf",
-            "replay_archive_root": "/opt/homelab-forge/replay-archive",
-            "web_user": "homelab-web", "web_group": "homelab-web",
-            "source_account": "lrocha",
-            "source_github_config_dir": "/home/lrocha/.config/gh",
-            "candidate_port": 8789, "expected_abi": 18,
-        });
-        let config = ActorConfig::parse(&raw).unwrap();
-        assert_eq!(config.candidate_port, 8789);
-        raw["project_alias"] = json!("other");
-        assert!(ActorConfig::parse(&raw).is_err());
-    }
+    commands
 }
+
+#[cfg(test)]
+#[path = "config_test.rs"]
+mod tests;

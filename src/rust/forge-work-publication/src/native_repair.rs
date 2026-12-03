@@ -557,3 +557,7 @@ impl RepairSourcesPort for BranchFirstRepairProvider {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+#[path = "native_repair_workflow_tests.rs"]
+mod workflow_tests;

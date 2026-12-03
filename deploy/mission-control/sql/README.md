@@ -16,6 +16,36 @@ This directory holds the SQL for the Forge agent database on Mission Control.
 | `management/run-status.sql` | Summarize run and tool states without printing prompts or tool output. |
 | `tests/schema.sql` | Exercise the schema with a disposable transcript inside a rolled-back transaction. |
 
+## K3s schema rollout with Forge
+
+The [schema declaration](../../../src/rust/forge-k8s/resources/mission_control_schema.yaml)
+defines the provision, migrate, and verification phases. Forge compiles the YAML
+against its schema with `forge_macros::render_template!`. Phase scripts resolve
+relative to this directory, including nested SQL fragments. The numbered SQL
+remains the source of truth for migration bodies and applied version records.
+
+From the repository root:
+
+```sh
+forge-k8s postgres-schema-check
+forge-k8s postgres-schema-render --phase migrate
+sudo forge-k8s postgres-schema-apply --pod forge-postgres16-0 --config /etc/rancher/k3s/forge-k8s.yaml
+```
+
+The existing Jenkins source-preflight phase automatically runs the offline
+schema check. It checks phase inputs, includes and migration coverage. The
+preview commands leave the database untouched. The apply command provisions
+and verifies `forge_agent` in the explicitly selected K3s PostgreSQL 16 pod.
+The normal profile checks a C-compatible template locale and the expected
+PostgreSQL major before provisioning. The database and schema
+roles match the current host schema. Apply is replayable through the existing
+advisory lock, migration ledger and grants.
+
+This is the schema stage of the migration. Data transfer, workload credentials and
+traffic cutover are separate stages. The proxy migration `0055` stays out of
+the normal pipeline. The behavior fixture rolls back and skips post-cutover
+databases.
+
 ## Apply and inspect
 
 Use the [setup script](../setup-postgres.sh) to provision the cluster and apply

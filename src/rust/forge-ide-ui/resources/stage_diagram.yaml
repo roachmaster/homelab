@@ -1,0 +1,211 @@
+enums:
+  - visibility: "pub(super)"
+    derives: [Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord]
+    name: StageKey
+    variants:
+      - name: WorkflowPlan
+        id: "plan"
+      - name: WorkflowPlanReview
+        id: "plan_review"
+      - name: WorkflowPlanRevision
+        id: "plan_revision"
+      - name: WorkflowImplement
+        id: "implement"
+      - name: WorkflowChecks
+        id: "checks"
+      - name: WorkflowCodeReview
+        id: "code_review"
+      - name: WorkflowRepair
+        id: "repair"
+      - name: WorkflowPublishing
+        id: "publish"
+      - name: WorkflowHosted
+        id: "hosted"
+      - name: WorkflowMerging
+        id: "merge"
+      - name: WorkflowCompleted
+        id: "merged"
+      - name: Queued
+        id: "queued"
+      - name: Running
+        id: "running"
+      - name: ReviewAndChecks
+        id: "review_checks"
+      - name: Publish
+        id: "standalone_publish"
+      - name: ReadyForReview
+        id: "ready_for_review"
+      - name: Accepted
+        id: "accepted"
+      - name: DeliveryVerify
+        id: "delivery_verify"
+      - name: DeliveryRepair
+        id: "delivery_repair"
+      - name: DeliveryDeploy
+        id: "delivery_deploy"
+      - name: Resumed
+        id: "resumed"
+      - name: NeedsReconcile
+        id: "needs_reconcile"
+      - name: CancelRequested
+        id: "cancel_requested"
+      - name: Cancelled
+        id: "cancelled"
+      - name: Escalated
+        id: "escalated"
+      - name: Failed
+        id: "failed"
+      - name: QuotaBlocked
+        id: "quota_blocked"
+      - name: BlockedAuth
+        id: "blocked_auth"
+      - name: BlockedPermission
+        id: "blocked_permission"
+    id_method:
+      name: id
+    bool_methods:
+      - name: is_primary_workflow
+        variants:
+          - WorkflowPlan
+          - WorkflowPlanReview
+          - WorkflowImplement
+          - WorkflowChecks
+          - WorkflowCodeReview
+          - WorkflowPublishing
+          - WorkflowHosted
+          - WorkflowMerging
+          - WorkflowCompleted
+      - name: is_primary_standalone
+        variants:
+          - Queued
+          - Running
+          - ReviewAndChecks
+          - Publish
+          - ReadyForReview
+          - Accepted
+
+pair_maps:
+  - left_type: WorkWorkflowPhase
+    right_type: StageKey
+    pairs:
+      - left: Plan
+        right: WorkflowPlan
+      - left: PlanReview
+        right: WorkflowPlanReview
+      - left: PlanRevision
+        right: WorkflowPlanRevision
+      - left: Implement
+        right: WorkflowImplement
+      - left: Checks
+        right: WorkflowChecks
+      - left: CodeReview
+        right: WorkflowCodeReview
+      - left: Repair
+        right: WorkflowRepair
+      - left: Publishing
+        right: WorkflowPublishing
+      - left: Hosted
+        right: WorkflowHosted
+      - left: Merging
+        right: WorkflowMerging
+      - left: Completed
+        right: WorkflowCompleted
+      - left: Cancelled
+        right: Cancelled
+      - left: Escalated
+        right: Escalated
+    forward_fn:
+      visibility: "pub(super)"
+      name: workflow_phase_key
+      param: phase
+    reverse_fn:
+      visibility: "pub(super)"
+      name: workflow_stage_badge
+      param: stage
+      return_type: BadgeView
+      map_call: workflow_phase_badge
+      fallback_expr: 'badge("Progress", BadgeTone::Neutral)'
+
+badge_fns:
+  - visibility: "pub(super)"
+    name: workflow_phase_badge
+    param: phase
+    param_type: WorkWorkflowPhase
+    use_param_label: true
+    arms:
+      - pattern: Completed
+        tone: Success
+      - pattern: Escalated
+        tone: Warning
+      - pattern: Cancelled
+        tone: Neutral
+    default_tone: Accent
+  - visibility: "pub(super)"
+    name: raw_event_badge
+    param: kind
+    param_type: WorkEventKind
+    use_param_label: false
+    arms:
+      - pattern: Queued
+        label: "Queued"
+        tone: Neutral
+      - pattern: Started
+        label: "Started"
+        tone: Accent
+      - pattern: Checkpoint
+        label: "Progress"
+        tone: Neutral
+      - pattern: CancelRequested
+        label: "Cancellation requested"
+        tone: Warning
+      - pattern: Cancelled
+        label: "Cancelled"
+        tone: Neutral
+      - pattern: AwaitingReview
+        label: "Result received"
+        tone: Accent
+      - pattern: Completed
+        label: "Completed"
+        tone: Success
+      - pattern: Failed
+        label: "Failed"
+        tone: Error
+      - pattern: QuotaBlocked
+        label: "Quota blocked"
+        tone: Warning
+      - pattern: BlockedAuth
+        label: "Authentication required"
+        tone: Warning
+      - pattern: BlockedPermission
+        label: "Permission required"
+        tone: Warning
+      - pattern: NeedsReconcile
+        label: "Reconciliation required"
+        tone: Warning
+      - pattern: Resumed
+        label: "Resumed"
+        tone: Accent
+
+match_fns:
+  - visibility: "pub(super)"
+    name: status_exception
+    param: status
+    param_type: WorkStatus
+    return_type: "Option<(FlowStageState, &'static str, StageKey)>"
+    arms:
+      - patterns: [CancelRequested]
+        expr: "Some((FlowStageState::Warning, status.label(), StageKey::CancelRequested))"
+      - patterns: [Cancelled]
+        expr: "Some((FlowStageState::Cancelled, status.label(), StageKey::Cancelled))"
+      - patterns: [Failed]
+        expr: "Some((FlowStageState::Error, status.label(), StageKey::Failed))"
+      - patterns: [QuotaBlocked]
+        expr: "Some((FlowStageState::Warning, status.label(), StageKey::QuotaBlocked))"
+      - patterns: [BlockedAuth]
+        expr: "Some((FlowStageState::Warning, status.label(), StageKey::BlockedAuth))"
+      - patterns: [BlockedPermission]
+        expr: "Some((FlowStageState::Warning, status.label(), StageKey::BlockedPermission))"
+      - patterns: [NeedsReconcile]
+        expr: "Some((FlowStageState::Warning, status.label(), StageKey::NeedsReconcile))"
+      - patterns: [Queued, Running, AwaitingReview, Completed]
+        expr: "None"

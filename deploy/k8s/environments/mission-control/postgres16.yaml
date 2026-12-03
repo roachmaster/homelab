@@ -1,0 +1,68 @@
+# The migration target uses a separate data volume and in-cluster service.
+image:
+  tag: "16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37"
+initdb:
+  args: "--locale=C.UTF-8 --encoding=UTF8"
+persistence:
+  enabled: true
+  storageClass: forge-postgres-local
+  size: 8Gi
+  subPath: forge-agent
+service:
+  type: ClusterIP
+  port: 5432
+  targetPort: 5432
+hostTcpForward:
+  listen: 127.0.0.1:5432
+  namespace: database
+  service: postgres16
+  # kube-proxy presents node-originated traffic as the flannel bridge IP.
+  source: 10.42.0.1
+podAnnotations:
+  forge.thedevex.com/tls-config: manager-v1
+  forge.thedevex.com/peer-config: event-relay-v1
+podSecurityContext:
+  supplementalGroups: [111]
+config:
+  extraConfig:
+    - "unix_socket_directories = '/var/run/postgresql,/run/mission-control-postgresql'"
+    - "ssl = on"
+    - "ssl_cert_file = '/etc/forge-manager-tls/server.crt'"
+    - "ssl_key_file = '/etc/forge-manager-tls/server.key'"
+    - "ident_file = '/etc/forge-pg-ident.conf'"
+  pgHbaConfig: |
+    local all postgres peer
+    local forge_agent forge_event_relay peer map=mission_control
+    local forge_agent forge_agent,forge_coding_worker,forge_coding_reconciler,homelab_mcp,forge_pg_proxy peer map=mission_control
+    local all all reject
+    host forge_agent forge_gpu_worker,muse_events 127.0.0.1/32 scram-sha-256
+    host forge_agent forge_gpu_worker,muse_events 10.42.0.1/32 scram-sha-256
+    hostssl forge_agent forge_pg_manager 10.42.0.0/24 scram-sha-256
+    host all all all reject
+extraVolumes:
+  - name: mission-control-postgresql
+    hostPath:
+      path: /run/postgresql
+      type: Directory
+  - name: mission-control-identities
+    configMap:
+      name: postgres16-host-identities
+  - name: postgres-manager-tls
+    secret:
+      secretName: postgres-manager
+      defaultMode: 0440
+      items:
+        - {key: tlsCertificate, path: server.crt}
+        - {key: tlsKey, path: server.key}
+extraVolumeMounts:
+  - {name: postgres-manager-tls, mountPath: /etc/forge-manager-tls, readOnly: true}
+  - name: mission-control-postgresql
+    mountPath: /run/mission-control-postgresql
+  - name: mission-control-identities
+    subPath: passwd
+    mountPath: /etc/passwd
+    readOnly: true
+  - name: mission-control-identities
+    subPath: pg_ident.conf
+    mountPath: /etc/forge-pg-ident.conf
+    readOnly: true

@@ -104,22 +104,5 @@ impl std::fmt::Display for WorkerError {
 impl std::error::Error for WorkerError {}
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn store_families_match_python() {
-        assert_eq!(
-            WorkerError::lease_expired(),
-            WorkerError::store(409, "lease_expired", "Attempt lease is not active")
-        );
-        assert_eq!(
-            WorkerError::access_denied(),
-            WorkerError::store(
-                403,
-                "denied",
-                "Worker role lacks required grant or attempt ownership"
-            )
-        );
-    }
-}
+#[path = "error_test.rs"]
+mod tests;

@@ -28,6 +28,7 @@ pub enum McRequest {
 /// Submission payload; mirrors the dispatch `work_submit` DTO field for
 /// field so the adapter is a translation, not a redesign.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkSubmit {
     pub project_alias: String,
     pub base_revision: String,
@@ -36,6 +37,44 @@ pub struct WorkSubmit {
     pub acceptance_criteria: String,
     pub idempotency_key: String,
     pub workflow_policy_digest: String,
+}
+
+pub const WORK_SUBMIT_TOOL: &str = "forge.work_submit";
+pub const WORK_SUBMIT_DESTINATION: &str = "ide.work.submit";
+
+impl WorkSubmit {
+    pub fn dispatch_body(&self, request_id: &str) -> Value {
+        json!({
+            "kind": "work_submit",
+            "request_id": request_id,
+            "project_alias": self.project_alias,
+            "base_revision": self.base_revision,
+            "mode": "plan",
+            "agent_profile": self.agent_profile,
+            "prompt": self.prompt,
+            "acceptance_criteria": self.acceptance_criteria,
+            "idempotency_key": self.idempotency_key,
+            "workflow_policy_digest": self.workflow_policy_digest,
+        })
+    }
+
+    pub fn input_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "project_alias": {"type": "string"},
+                "base_revision": {"type": "string", "pattern": "^[0-9a-fA-F]{40}$"},
+                "agent_profile": {"type": "string"},
+                "prompt": {"type": "string", "minLength": 1},
+                "acceptance_criteria": {"type": "string", "minLength": 1},
+                "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128},
+                "workflow_policy_digest": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}
+            },
+            "required": ["project_alias", "base_revision", "agent_profile", "prompt",
+                         "acceptance_criteria", "idempotency_key", "workflow_policy_digest"],
+            "additionalProperties": false
+        })
+    }
 }
 
 /// Decision payload for plan decisions; mirrors the dispatch
@@ -232,7 +271,7 @@ pub fn parse_tool_call(name: &str, args: &Value) -> Result<McRequest, McError> {
                 limit: limit.clamp(1, 500),
             })
         }
-        "forge.work_submit" => {
+        WORK_SUBMIT_TOOL => {
             let submit: WorkSubmit =
                 serde_json::from_value(args.clone()).map_err(|e| McError::InvalidArgs {
                     detail: format!("work_submit payload: {e}"),
@@ -283,75 +322,5 @@ Never blend the two into a single block. Write the prompt for the full \
 plan-to-implement flow unless the user asked for design only.";
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registry_entries_all_parse() {
-        // Drift check: every registered tool must be parseable.
-        for tool in TOOLS {
-            let args = match tool.name {
-                "forge.work_get" => json!({ "task_id": "t1" }),
-                "forge.workflow_get" => json!({ "workflow_id": "w1" }),
-                "forge.events_list" => json!({}),
-                "forge.work_submit" => json!({
-                    "project_alias": "homelab", "base_revision": "abc",
-                    "agent_profile": "agy-primary", "prompt": "p",
-                    "acceptance_criteria": "ac", "idempotency_key": "k",
-                    "workflow_policy_digest": "d"
-                }),
-                "forge.work_cancel" => {
-                    json!({ "project_alias": "homelab", "task_id": "t1", "expected_revision": 3 })
-                }
-                "forge.decide" => json!({
-                    "project_alias": "homelab", "task_id": "t1", "expected_revision": 3,
-                    "plan_attempt_id": "a1", "plan_sha256": "s", "agent_profile": "codex-primary",
-                    "approve": true, "idempotency_key": "k"
-                }),
-                other => panic!("registry tool {other} has no test payload"),
-            };
-            assert!(parse_tool_call(tool.name, &args).is_ok(), "{}", tool.name);
-        }
-    }
-
-    #[test]
-    fn unknown_tool_rejected_before_effect() {
-        let err = parse_tool_call("forge.nope", &json!({})).unwrap_err();
-        assert_eq!(err.code(), "invalid_args");
-    }
-
-    #[test]
-    fn missing_field_is_invalid_args() {
-        let err = parse_tool_call("forge.work_get", &json!({})).unwrap_err();
-        assert_eq!(err.code(), "invalid_args");
-    }
-
-    #[test]
-    fn error_codes_are_distinct() {
-        let codes = [
-            McError::StaleBase {
-                expected: "a".into(),
-                got: "b".into(),
-            }
-            .code(),
-            McError::StaleDigest.code(),
-            McError::GrantRevoked {
-                profile: "p".into(),
-            }
-            .code(),
-            McError::NotFound { what: "w".into() }.code(),
-        ];
-        let mut sorted = codes.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), codes.len());
-    }
-
-    #[test]
-    fn events_limit_clamped() {
-        match parse_tool_call("forge.events_list", &json!({ "limit": 99999 })).unwrap() {
-            McRequest::EventsList { limit } => assert_eq!(limit, 500),
-            _ => panic!("wrong variant"),
-        }
-    }
-}
+#[path = "contract_test.rs"]
+mod tests;

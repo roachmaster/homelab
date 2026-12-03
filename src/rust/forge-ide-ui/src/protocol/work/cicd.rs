@@ -45,71 +45,11 @@ pub fn valid_work_branch_scope(value: &str) -> bool {
     })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentBranchSyncStatus {
-    SyncedWithMain,
-    BehindMain,
-    Rebasing,
-    Conflict,
-    #[default]
-    Unknown,
-}
-impl AgentBranchSyncStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::SyncedWithMain => "Synced with main",
-            Self::BehindMain => "Behind main",
-            Self::Rebasing => "Rebasing onto main",
-            Self::Conflict => "Rebase conflict",
-            Self::Unknown => "Sync unknown",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentBranchCacheStatus {
-    HitBranch,
-    HitMain,
-    Miss,
-    Disabled,
-    #[default]
-    Unknown,
-}
-impl AgentBranchCacheStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::HitBranch => "Branch cache hit",
-            Self::HitMain => "Main cache seed",
-            Self::Miss => "Cache miss",
-            Self::Disabled => "Cache disabled",
-            Self::Unknown => "Cache unknown",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentBranchReservationStatus {
-    #[default]
-    Idle,
-    Active,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentBranchScopeKind {
-    NativeWorkflow,
-    StandaloneTask,
-    ExternalWorkflow,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentBranchBlocker {
-    OpenPrAwaitingClosure,
-}
+forge_macros::render_template!(
+    "forge-ide-ui/resources/work_cicd_enums.yaml",
+    "forge-ide-ui/templates/serde_enums.tmpl",
+    "forge-ide-ui/resources/serde_enums.schema.yaml",
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -205,39 +145,6 @@ impl AgentBranchState {
                 .is_none_or(valid_chat_id)
             && self.reservation_epoch <= MAX_WORK_INTEGER
             && reservation_ok
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkCicdScope {
-    Branch,
-    Main,
-}
-impl WorkCicdScope {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Branch => "Branch CI",
-            Self::Main => "Main CI",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkCicdStageView {
-    #[default]
-    Errors,
-    Tests,
-    Console,
-}
-impl WorkCicdStageView {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Errors => "Errors",
-            Self::Tests => "Tests",
-            Self::Console => "Console",
-        }
     }
 }
 

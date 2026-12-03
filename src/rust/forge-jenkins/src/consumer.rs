@@ -115,37 +115,8 @@ impl JenkinsEventHandler for ObservationJenkinsHandler {
     }
 }
 
-/// Creates one consumer handler.
-pub trait JenkinsHandlerProvider: Send + Sync {
-    fn handler(&self) -> Box<dyn JenkinsEventHandler>;
-}
-
-impl<F> JenkinsHandlerProvider for F
-where
-    F: Fn() -> Box<dyn JenkinsEventHandler> + Send + Sync,
-{
-    fn handler(&self) -> Box<dyn JenkinsEventHandler> {
-        self()
-    }
-}
-
-/// Opens a Jenkins store session (the service, the consumer and each
-/// heartbeat renewal take their own).
-pub trait JenkinsStoreProvider: Send + Sync {
-    fn open(&self) -> Box<dyn JenkinsStorePort>;
-}
-
-impl<F> JenkinsStoreProvider for F
-where
-    F: Fn() -> Box<dyn JenkinsStorePort> + Send + Sync,
-{
-    fn open(&self) -> Box<dyn JenkinsStorePort> {
-        self()
-    }
-}
-
-pub type HandlerFactory = Arc<dyn JenkinsHandlerProvider>;
-pub type StoreFactory = Arc<dyn JenkinsStoreProvider>;
+pub type HandlerFactory = Arc<dyn Fn() -> Box<dyn JenkinsEventHandler> + Send + Sync>;
+pub type StoreFactory = Arc<dyn Fn() -> Box<dyn JenkinsStorePort> + Send + Sync>;
 
 pub fn default_handler_factories() -> BTreeMap<String, HandlerFactory> {
     let mut factories: BTreeMap<String, HandlerFactory> = BTreeMap::new();
@@ -187,7 +158,7 @@ impl JenkinsEventConsumer {
         store_factory: StoreFactory,
         handlers: BTreeMap<String, Box<dyn JenkinsEventHandler>>,
         worker_id: &str,
-        stop: Arc<AtomicBool>,
+        stop: Option<Arc<AtomicBool>>,
         owned_handlers: bool,
     ) -> Result<Self, ConsumerError> {
         let enabled_names: Vec<&str> = config
@@ -212,7 +183,7 @@ impl JenkinsEventConsumer {
             handlers,
             consumer_names,
             worker_id: worker_id.to_string(),
-            stop,
+            stop: stop.unwrap_or_else(|| Arc::new(AtomicBool::new(false))),
             owned_handlers,
             shared: Arc::new(Mutex::new(Shared {
                 heartbeats: Vec::new(),
@@ -239,7 +210,7 @@ impl JenkinsEventConsumer {
         let lease_seconds = self.config.lease_seconds;
         let row_id = delivery.delivery_row_id.clone();
         let token = delivery.lease_token.clone().unwrap_or_default();
-        let mut renew_store = self.store_factory.open();
+        let mut renew_store = (self.store_factory)();
         let heartbeat = std::thread::spawn(move || loop {
             match done_rx.recv_timeout(renew_interval) {
                 Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
@@ -463,10 +434,10 @@ impl JenkinsConsumerFactory {
     pub fn new(
         config: JenkinsConfig,
         store_factory: StoreFactory,
-        handler_factories: BTreeMap<String, HandlerFactory>,
+        handler_factories: Option<BTreeMap<String, HandlerFactory>>,
         worker_id: &str,
     ) -> Result<Self, ConsumerError> {
-        let selected = handler_factories;
+        let selected = handler_factories.unwrap_or_else(default_handler_factories);
         for consumer in &config.consumers {
             if consumer.enabled && !selected.contains_key(&consumer.handler) {
                 return Err(ConsumerError::Message(format!(
@@ -487,414 +458,23 @@ impl JenkinsConsumerFactory {
         let mut handlers: BTreeMap<String, Box<dyn JenkinsEventHandler>> = BTreeMap::new();
         for consumer in &self.config.consumers {
             if consumer.enabled {
-                let handler = self.handler_factories[&consumer.handler].handler();
+                let handler = self.handler_factories[&consumer.handler]();
                 handlers.insert(consumer.name.clone(), handler);
             }
         }
-        let store = self.store_factory.open();
+        let store = (self.store_factory)();
         JenkinsEventConsumer::new(
             self.config,
             store,
             self.store_factory,
             handlers,
             &self.worker_id,
-            Arc::new(AtomicBool::new(false)),
+            None,
             true,
         )
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::parse_jenkins_config;
-    use crate::events::{JenkinsEventEmit, JenkinsEventEmitParams};
-    use crate::store::JenkinsListener;
-    use serde_json::{json, Value};
-    use std::collections::VecDeque;
-
-    fn config() -> JenkinsConfig {
-        parse_jenkins_config(&json!({
-            "owner": "leonardo",
-            "allowed_projects": ["homelab"],
-            "allowed_instances": {"primary": {"origin": "https://jenkins.example.com"}},
-            "allowed_jobs": {"homelab": ["forge-native-candidate"]},
-            "consumers": [{"name": "observer", "handler": "observation"}]
-        }))
-        .expect("config")
-    }
-
-    fn record() -> JenkinsEventRecord {
-        let emit = JenkinsEventEmit::create(JenkinsEventEmitParams {
-            project_alias: "homelab".to_string(),
-            jenkins_instance: "primary".to_string(),
-            job_name: "forge-native-candidate".to_string(),
-            delivery_id: "d-1".to_string(),
-            event_kind: "build_completed".to_string(),
-            occurred_at: "2026-11-27T00:00:00Z".to_string(),
-            summary: "done".to_string(),
-            build_number: Some(42),
-            build_result: Some("success".to_string()),
-            ..Default::default()
-        })
-        .expect("emit");
-        JenkinsEventRecord {
-            event_id: "123e4567-e89b-42d3-a456-426614174000".to_string(),
-            owner_id: "leonardo".to_string(),
-            project_alias: emit.project_alias.clone(),
-            sequence: 3,
-            jenkins_instance: emit.jenkins_instance.clone(),
-            job_name: emit.job_name.clone(),
-            delivery_id: emit.delivery_id.clone(),
-            event_kind: emit.event_kind,
-            occurred_at: emit.occurred_at.clone(),
-            received_at: emit.occurred_at.clone(),
-            summary: emit.summary.clone(),
-            payload_sha256: emit.payload_sha256(),
-            build_number: emit.build_number,
-            queue_id: emit.queue_id,
-            commit_sha: emit.commit_sha.clone(),
-            branch: emit.branch.clone(),
-            build_result: emit.build_result,
-            stage_name: emit.stage_name.clone(),
-            stage_status: emit.stage_status,
-            duration_ms: emit.duration_ms,
-            build_url: emit.build_url.clone(),
-            correlation_id: emit.correlation_id.clone(),
-            actor: emit.actor.clone(),
-            backfilled: false,
-            reconciled: false,
-            completion_time_estimated: false,
-            started_at: emit.started_at.clone(),
-            action_id: emit.action_id.clone(),
-            branch_scope: emit.branch_scope.clone(),
-        }
-    }
-
-    fn delivery() -> JenkinsDeliveryRecord {
-        JenkinsDeliveryRecord {
-            delivery_row_id: "123e4567-e89b-42d3-a456-426614174001".to_string(),
-            event_id: "123e4567-e89b-42d3-a456-426614174000".to_string(),
-            owner_id: "leonardo".to_string(),
-            project_alias: "homelab".to_string(),
-            event_sequence: 3,
-            consumer_name: "observer".to_string(),
-            status: "leased".to_string(),
-            attempt_count: 1,
-            max_attempts: 5,
-            next_attempt_at: "2026-11-27T00:00:00Z".to_string(),
-            created_at: "2026-11-27T00:00:00Z".to_string(),
-            updated_at: "2026-11-27T00:00:00Z".to_string(),
-            worker_id: Some("jenkins-consumer".to_string()),
-            lease_token: Some("123e4567-e89b-42d3-a456-426614174002".to_string()),
-            lease_expires_at: None,
-            last_error: None,
-            receipt_digest: None,
-            consumed_at: None,
-        }
-    }
-
-    struct FakeListener;
-    impl JenkinsListener for FakeListener {
-        fn wait_for_signal(&mut self, _timeout: f64, _stop: Option<&AtomicBool>) -> bool {
-            false
-        }
-    }
-
-    #[derive(Default)]
-    struct FakeStore {
-        claims: VecDeque<Option<(JenkinsEventRecord, JenkinsDeliveryRecord)>>,
-        completed: Vec<String>,
-        failed: Vec<(String, bool)>,
-        upserts: usize,
-    }
-
-    impl JenkinsStorePort for FakeStore {
-        fn owner(&self) -> &str {
-            "leonardo"
-        }
-        fn emit(&mut self, _event: &JenkinsEventEmit) -> Result<Value, JenkinsStoreError> {
-            unreachable!()
-        }
-        fn list_events(
-            &mut self,
-            _p: &str,
-            _a: i64,
-            _l: i64,
-            _j: Option<&str>,
-            _k: Option<crate::events::JenkinsEventKind>,
-            _c: Option<&str>,
-        ) -> Result<Value, JenkinsStoreError> {
-            unreachable!()
-        }
-        fn get_event(&mut self, _p: &str, _e: &str) -> Result<Value, JenkinsStoreError> {
-            unreachable!()
-        }
-        fn list_deliveries(
-            &mut self,
-            _p: &str,
-            _c: Option<&str>,
-            _s: Option<&str>,
-            _a: i64,
-            _ac: Option<&str>,
-            _l: i64,
-        ) -> Result<Value, JenkinsStoreError> {
-            unreachable!()
-        }
-        fn claim_next(
-            &mut self,
-            _names: &[String],
-            _worker: &str,
-            _lease: Option<i64>,
-        ) -> Result<Option<(JenkinsEventRecord, JenkinsDeliveryRecord)>, JenkinsStoreError>
-        {
-            Ok(self.claims.pop_front().unwrap_or(None))
-        }
-        fn renew_lease(
-            &mut self,
-            _row: &str,
-            _token: &str,
-            _lease: Option<i64>,
-        ) -> Result<bool, JenkinsStoreError> {
-            Ok(true)
-        }
-        fn complete_delivery(
-            &mut self,
-            _row: &str,
-            _token: &str,
-            digest: &str,
-        ) -> Result<bool, JenkinsStoreError> {
-            self.completed.push(digest.to_string());
-            Ok(true)
-        }
-        fn fail_delivery(
-            &mut self,
-            _row: &str,
-            _token: &str,
-            _error: &str,
-            retryable: bool,
-            _b: Option<i64>,
-            _m: Option<i64>,
-        ) -> Result<Option<String>, JenkinsStoreError> {
-            self.failed.push((_error.to_string(), retryable));
-            Ok(Some("failed".to_string()))
-        }
-        fn upsert_observation(
-            &mut self,
-            _event: &JenkinsEventRecord,
-        ) -> Result<Value, JenkinsStoreError> {
-            self.upserts += 1;
-            Ok(json!({"applied": true}))
-        }
-        fn get_observation(
-            &mut self,
-            _p: &str,
-            _i: &str,
-            _j: &str,
-            _k: &str,
-        ) -> Result<Option<Value>, JenkinsStoreError> {
-            Ok(None)
-        }
-        fn listen(&mut self) -> Result<Box<dyn JenkinsListener>, JenkinsStoreError> {
-            Ok(Box::new(FakeListener))
-        }
-    }
-
-    #[test]
-    fn consumer_completes_an_observed_delivery() {
-        let store = FakeStore {
-            claims: VecDeque::from([Some((record(), delivery()))]),
-            ..Default::default()
-        };
-        let store_ref = Arc::new(Mutex::new(store));
-        let store_ref_clone = store_ref.clone();
-        let factory: StoreFactory = Arc::new(move || {
-            Box::new(SharedStore(store_ref_clone.clone())) as Box<dyn JenkinsStorePort>
-        });
-        let mut consumer = JenkinsConsumerFactory::new(
-            config(),
-            factory,
-            default_handler_factories(),
-            "jenkins-consumer",
-        )
-        .expect("factory")
-        .create()
-        .expect("consumer");
-        assert!(consumer.run_once().expect("run_once"));
-        assert!(!consumer.run_once().expect("run_once"));
-        let store = store_ref.lock().expect("lock");
-        assert_eq!(store.upserts, 1);
-        assert_eq!(store.completed.len(), 1);
-        assert!(store.failed.is_empty());
-    }
-
-    /// A store provider that counts the sessions it opens.
-    struct CountingStores {
-        opened: Arc<Mutex<usize>>,
-    }
-
-    impl JenkinsStoreProvider for CountingStores {
-        fn open(&self) -> Box<dyn JenkinsStorePort> {
-            *self.opened.lock().expect("lock") += 1;
-            Box::new(FakeStore::default())
-        }
-    }
-
-    fn counting() -> (StoreFactory, Arc<Mutex<usize>>) {
-        let opened = Arc::new(Mutex::new(0));
-        let stores: StoreFactory = Arc::new(CountingStores {
-            opened: opened.clone(),
-        });
-        (stores, opened)
-    }
-
-    #[test]
-    fn consumer_factory_refuses_an_unregistered_handler() {
-        let (stores, opened) = counting();
-        let error =
-            JenkinsConsumerFactory::new(config(), stores, BTreeMap::new(), "jenkins-consumer")
-                .err()
-                .expect("refused");
-        assert_eq!(
-            error.to_string(),
-            "Unregistered Jenkins consumer handler: observation"
-        );
-        assert_eq!(*opened.lock().expect("lock"), 0);
-    }
-
-    #[test]
-    fn api_only_service_opens_one_store_and_has_no_consumer() {
-        let (stores, opened) = counting();
-        let factory = crate::api::JenkinsServiceFactory::new(
-            config(),
-            stores,
-            default_handler_factories(),
-            "jenkins-consumer",
-            false,
-        );
-        assert_eq!(*opened.lock().expect("lock"), 0, "staging opens nothing");
-        let service = factory.create().expect("service");
-        assert!(service.consumer_worker.is_none());
-        assert_eq!(*opened.lock().expect("lock"), 1);
-    }
-
-    #[test]
-    fn service_with_consumers_binds_a_running_consumer_with_its_own_store() {
-        let (stores, opened) = counting();
-        let service = crate::api::JenkinsServiceFactory::new(
-            config(),
-            stores,
-            default_handler_factories(),
-            "jenkins-consumer",
-            true,
-        )
-        .create()
-        .expect("service");
-        let consumer = service.consumer_worker.as_ref().expect("consumer");
-        assert_eq!(consumer.handler_names(), vec!["observer".to_string()]);
-        assert!(!consumer.stop.load(Ordering::Relaxed));
-        assert_eq!(*opened.lock().expect("lock"), 2);
-    }
-
-    struct SharedStore(Arc<Mutex<FakeStore>>);
-
-    impl JenkinsStorePort for SharedStore {
-        fn owner(&self) -> &str {
-            "leonardo"
-        }
-        fn emit(&mut self, event: &JenkinsEventEmit) -> Result<Value, JenkinsStoreError> {
-            self.0.lock().expect("lock").emit(event)
-        }
-        fn list_events(
-            &mut self,
-            p: &str,
-            a: i64,
-            l: i64,
-            j: Option<&str>,
-            k: Option<crate::events::JenkinsEventKind>,
-            c: Option<&str>,
-        ) -> Result<Value, JenkinsStoreError> {
-            self.0.lock().expect("lock").list_events(p, a, l, j, k, c)
-        }
-        fn get_event(&mut self, p: &str, e: &str) -> Result<Value, JenkinsStoreError> {
-            self.0.lock().expect("lock").get_event(p, e)
-        }
-        fn list_deliveries(
-            &mut self,
-            p: &str,
-            c: Option<&str>,
-            s: Option<&str>,
-            a: i64,
-            ac: Option<&str>,
-            l: i64,
-        ) -> Result<Value, JenkinsStoreError> {
-            self.0
-                .lock()
-                .expect("lock")
-                .list_deliveries(p, c, s, a, ac, l)
-        }
-        fn claim_next(
-            &mut self,
-            names: &[String],
-            worker: &str,
-            lease: Option<i64>,
-        ) -> Result<Option<(JenkinsEventRecord, JenkinsDeliveryRecord)>, JenkinsStoreError>
-        {
-            self.0
-                .lock()
-                .expect("lock")
-                .claim_next(names, worker, lease)
-        }
-        fn renew_lease(
-            &mut self,
-            row: &str,
-            token: &str,
-            lease: Option<i64>,
-        ) -> Result<bool, JenkinsStoreError> {
-            self.0.lock().expect("lock").renew_lease(row, token, lease)
-        }
-        fn complete_delivery(
-            &mut self,
-            row: &str,
-            token: &str,
-            digest: &str,
-        ) -> Result<bool, JenkinsStoreError> {
-            self.0
-                .lock()
-                .expect("lock")
-                .complete_delivery(row, token, digest)
-        }
-        fn fail_delivery(
-            &mut self,
-            row: &str,
-            token: &str,
-            error: &str,
-            retryable: bool,
-            b: Option<i64>,
-            m: Option<i64>,
-        ) -> Result<Option<String>, JenkinsStoreError> {
-            self.0
-                .lock()
-                .expect("lock")
-                .fail_delivery(row, token, error, retryable, b, m)
-        }
-        fn upsert_observation(
-            &mut self,
-            event: &JenkinsEventRecord,
-        ) -> Result<Value, JenkinsStoreError> {
-            self.0.lock().expect("lock").upsert_observation(event)
-        }
-        fn get_observation(
-            &mut self,
-            p: &str,
-            i: &str,
-            j: &str,
-            k: &str,
-        ) -> Result<Option<Value>, JenkinsStoreError> {
-            self.0.lock().expect("lock").get_observation(p, i, j, k)
-        }
-        fn listen(&mut self) -> Result<Box<dyn JenkinsListener>, JenkinsStoreError> {
-            Ok(Box::new(FakeListener))
-        }
-    }
-}
+#[path = "consumer_test.rs"]
+mod tests;

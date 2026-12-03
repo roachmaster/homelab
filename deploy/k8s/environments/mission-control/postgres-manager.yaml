@@ -1,0 +1,9 @@
+image: docker.io/library/haproxy:3.2-alpine@sha256:6e68cf7542cc9e23f052ce6bf95af9d3373685fe1f766caa58a6620188f34099
+databaseImage: docker.io/postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+lan:
+  address: 192.168.4.162
+  cidr: 192.168.4.0/22
+  port: 6432
+  nodeBridge: 10.42.0.1
+databaseHost: postgres16.database.svc.cluster.local
+databaseServiceIP: 10.43.133.75

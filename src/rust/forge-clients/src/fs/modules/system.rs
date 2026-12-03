@@ -1,0 +1,375 @@
+//! Production host OS filesystem `IoClient` for `forge-clients::fs`.
+
+use super::types::{FsConfig, FsError, FsRequest, FsResponse};
+use forge_core::io_client::IoClient;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Host OS filesystem `IoClient`.
+#[derive(Clone, Debug, Default)]
+pub struct SystemFsClient {
+    config: FsConfig,
+}
+
+impl SystemFsClient {
+    pub fn new(config: FsConfig) -> Self {
+        Self { config }
+    }
+
+    pub fn config(&self) -> &FsConfig {
+        &self.config
+    }
+}
+
+impl IoClient for SystemFsClient {
+    type Request = FsRequest;
+    type Response = FsResponse;
+    type Error = FsError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        match request {
+            FsRequest::ReadBytes(path) => match fs::read(&path) {
+                Ok(bytes) => Ok(FsResponse::Bytes(bytes)),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    Err(FsError::NotFound(path.display().to_string()))
+                }
+                Err(err) => Err(FsError::Io(format!("read {}: {err}", path.display()))),
+            },
+            FsRequest::ReadRootOwnedFile { path, max_bytes } => {
+                read_root_owned_file(&path, max_bytes).map(FsResponse::Bytes)
+            }
+            FsRequest::WriteBytes { path, bytes } => {
+                ensure_parent(&path)?;
+                fs::write(&path, bytes)
+                    .map(|()| FsResponse::Unit)
+                    .map_err(|err| FsError::Io(format!("write {}: {err}", path.display())))
+            }
+            FsRequest::AppendBytes { path, bytes } => {
+                ensure_parent(&path)?;
+                let mut file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                    .map_err(|err| FsError::Io(format!("open append {}: {err}", path.display())))?;
+                file.write_all(&bytes)
+                    .map(|()| FsResponse::Unit)
+                    .map_err(|err| FsError::Io(format!("append {}: {err}", path.display())))
+            }
+            FsRequest::CopyFile { from, to } => {
+                ensure_parent(&to)?;
+                fs::copy(&from, &to)
+                    .map(|_| FsResponse::Unit)
+                    .map_err(|err| {
+                        FsError::Io(format!(
+                            "copy {} -> {}: {err}",
+                            from.display(),
+                            to.display()
+                        ))
+                    })
+            }
+            FsRequest::Rename { from, to } => {
+                ensure_parent(&to)?;
+                fs::rename(&from, &to)
+                    .map(|()| FsResponse::Unit)
+                    .map_err(|err| {
+                        FsError::Io(format!(
+                            "rename {} -> {}: {err}",
+                            from.display(),
+                            to.display()
+                        ))
+                    })
+            }
+            FsRequest::CreateDirAll(path) => fs::create_dir_all(&path)
+                .map(|()| FsResponse::Unit)
+                .map_err(|err| FsError::Io(format!("create_dir_all {}: {err}", path.display()))),
+            FsRequest::RemoveFile(path) => match fs::remove_file(&path) {
+                Ok(()) => Ok(FsResponse::Unit),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(FsResponse::Unit),
+                Err(err) => Err(FsError::Io(format!(
+                    "remove_file {}: {err}",
+                    path.display()
+                ))),
+            },
+            FsRequest::RemoveDir(path) => fs::remove_dir(&path)
+                .map(|()| FsResponse::Unit)
+                .map_err(|err| FsError::Io(format!("remove_dir {}: {err}", path.display()))),
+            FsRequest::RemoveDirAll(path) => match fs::remove_dir_all(&path) {
+                Ok(()) => Ok(FsResponse::Unit),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(FsResponse::Unit),
+                Err(err) => Err(FsError::Io(format!(
+                    "remove_dir_all {}: {err}",
+                    path.display()
+                ))),
+            },
+            FsRequest::IsFile(path) => Ok(FsResponse::Bool(path.is_file())),
+            FsRequest::IsDir(path) => Ok(FsResponse::Bool(path.is_dir())),
+            FsRequest::IsSymlink(path) => Ok(FsResponse::Bool(
+                fs::symlink_metadata(&path)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false),
+            )),
+            FsRequest::Exists(path) => Ok(FsResponse::Bool(path.exists())),
+            FsRequest::ReadLink(path) => fs::read_link(&path)
+                .map(FsResponse::Path)
+                .map_err(|err| FsError::Io(format!("read_link {}: {err}", path.display()))),
+            FsRequest::SymlinkDir { target, link } => {
+                ensure_parent(&link)?;
+                symlink_dir_impl(&target, &link)
+                    .map(|()| FsResponse::Unit)
+                    .map_err(|err| {
+                        FsError::Io(format!(
+                            "symlink_dir {} -> {}: {err}",
+                            target.display(),
+                            link.display()
+                        ))
+                    })
+            }
+            FsRequest::FileLen(path) => fs::metadata(&path)
+                .map(|m| FsResponse::Len(m.len()))
+                .map_err(|err| FsError::Io(format!("metadata {}: {err}", path.display()))),
+            FsRequest::ListDir(path) => {
+                let mut entries = Vec::new();
+                let rd = fs::read_dir(&path)
+                    .map_err(|err| FsError::Io(format!("read_dir {}: {err}", path.display())))?;
+                for item in rd {
+                    let entry = item.map_err(|err| FsError::Io(err.to_string()))?;
+                    entries.push(entry.file_name().to_string_lossy().into_owned());
+                }
+                entries.sort();
+                Ok(FsResponse::Entries(entries))
+            }
+            FsRequest::WalkFiles { root, skip_dirs } => {
+                let mut paths = Vec::new();
+                walk_files_rec(&root, &skip_dirs, &mut paths)?;
+                paths.sort();
+                Ok(FsResponse::Paths(paths))
+            }
+            FsRequest::CreateTempDir { parent, prefix } => {
+                let base = parent.unwrap_or_else(std::env::temp_dir);
+                fs::create_dir_all(&base)
+                    .map_err(|err| FsError::Io(format!("mkdir {}: {err}", base.display())))?;
+                for _ in 0..32 {
+                    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let candidate = base.join(format!("{prefix}-{}-{seq}", std::process::id()));
+                    match fs::create_dir(&candidate) {
+                        Ok(()) => return Ok(FsResponse::Path(candidate)),
+                        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                        Err(err) => {
+                            return Err(FsError::Io(format!(
+                                "create_dir {}: {err}",
+                                candidate.display()
+                            )))
+                        }
+                    }
+                }
+                Err(FsError::Io("exhausted unique temp dir attempts".into()))
+            }
+            FsRequest::CopyTreeFollowRoot {
+                from,
+                to,
+                skip_names,
+            } => {
+                copy_tree_impl(&from, &to, &skip_names)?;
+                Ok(FsResponse::Unit)
+            }
+            FsRequest::FindExecutable(name) => {
+                if name.trim().is_empty() {
+                    return Ok(FsResponse::OptPath(None));
+                }
+                let candidate = Path::new(&name);
+                if candidate.components().count() > 1 {
+                    return Ok(FsResponse::OptPath(
+                        is_executable(candidate).then(|| candidate.to_path_buf()),
+                    ));
+                }
+                let found = std::env::var_os("PATH").and_then(|paths| {
+                    std::env::split_paths(&paths)
+                        .map(|dir| dir.join(&name))
+                        .find(|p| is_executable(p))
+                });
+                Ok(FsResponse::OptPath(found))
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn read_root_owned_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, FsError> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Component;
+
+    let unsafe_file = || FsError::Io("expected a protected root-owned file".into());
+    let file_metadata = |path: &Path| {
+        fs::symlink_metadata(path).map_err(|err| match err.kind() {
+            std::io::ErrorKind::NotFound => FsError::NotFound(path.display().to_string()),
+            _ => FsError::Io(format!("protected metadata {}: {err}", path.display())),
+        })
+    };
+    let root_owned = |metadata: &fs::Metadata| metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
+    let identity = |metadata: &fs::Metadata| {
+        (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.len(),
+            metadata.uid(),
+            metadata.gid(),
+            metadata.mode(),
+            metadata.nlink(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+        )
+    };
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(unsafe_file());
+    }
+    let ancestors: Vec<_> = path.ancestors().skip(1).collect();
+    for parent in ancestors.into_iter().rev() {
+        let metadata = file_metadata(parent)?;
+        if !metadata.is_dir() || !root_owned(&metadata) {
+            return Err(unsafe_file());
+        }
+    }
+
+    let named = file_metadata(path)?;
+    if !named.is_file()
+        || !root_owned(&named)
+        || named.nlink() != 1
+        || named.len() > max_bytes as u64
+    {
+        return Err(unsafe_file());
+    }
+    let file = fs::File::open(path).map_err(|err| FsError::Io(format!("protected open: {err}")))?;
+    let before = file.metadata().map_err(|_| unsafe_file())?;
+    if identity(&before) != identity(&named) {
+        return Err(unsafe_file());
+    }
+    let mut bytes = Vec::new();
+    (&file)
+        .take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| FsError::Io(format!("protected read: {err}")))?;
+    if bytes.len() > max_bytes
+        || bytes.len() as u64 != before.len()
+        || identity(&file.metadata().map_err(|_| unsafe_file())?) != identity(&before)
+        || identity(&file_metadata(path)?) != identity(&before)
+    {
+        return Err(unsafe_file());
+    }
+    Ok(bytes)
+}
+
+#[cfg(not(unix))]
+fn read_root_owned_file(_path: &Path, _max_bytes: usize) -> Result<Vec<u8>, FsError> {
+    Err(FsError::Io(
+        "protected file reads require Unix metadata".into(),
+    ))
+}
+
+fn ensure_parent(path: &Path) -> Result<(), FsError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|err| {
+                FsError::Io(format!("create_dir_all {}: {err}", parent.display()))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn symlink_dir_impl(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn symlink_dir_impl(_target: &Path, _link: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "directory symlinks require unix",
+    ))
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.is_file()
+        && fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+fn walk_files_rec(dir: &Path, skip_dirs: &[String], out: &mut Vec<PathBuf>) -> Result<(), FsError> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let rd = fs::read_dir(dir)
+        .map_err(|err| FsError::Io(format!("read_dir {}: {err}", dir.display())))?;
+    for item in rd {
+        let entry = item.map_err(|err| FsError::Io(err.to_string()))?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ft = entry
+            .file_type()
+            .map_err(|err| FsError::Io(err.to_string()))?;
+        if ft.is_dir() {
+            if skip_dirs.iter().any(|s| s == &name) {
+                continue;
+            }
+            walk_files_rec(&path, skip_dirs, out)?;
+        } else if ft.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree_impl(from: &Path, to: &Path, skip_names: &[String]) -> Result<(), FsError> {
+    fs::create_dir_all(to)
+        .map_err(|err| FsError::Io(format!("create_dir_all {}: {err}", to.display())))?;
+    let rd = fs::read_dir(from)
+        .map_err(|err| FsError::Io(format!("read_dir {}: {err}", from.display())))?;
+    for item in rd {
+        let entry = item.map_err(|err| FsError::Io(err.to_string()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if skip_names.iter().any(|s| s == &name) {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = to.join(&name);
+        let ft = entry
+            .file_type()
+            .map_err(|err| FsError::Io(err.to_string()))?;
+        if ft.is_dir() {
+            copy_tree_impl(&src_path, &dst_path, skip_names)?;
+        } else if ft.is_file() {
+            fs::copy(&src_path, &dst_path).map_err(|err| {
+                FsError::Io(format!(
+                    "copy {} -> {}: {err}",
+                    src_path.display(),
+                    dst_path.display()
+                ))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "system_test.rs"]
+mod tests;

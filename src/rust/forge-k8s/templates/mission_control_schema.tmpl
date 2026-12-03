@@ -1,0 +1,24 @@
+const DECLARATION_VERSION: u32 = {{version}};
+const POSTGRES_MAJOR: u32 = {{postgres_major}};
+
+const HELD_MIGRATIONS: &[&str] = &[
+{{#held_migrations}}
+    {{{.rust_str()}}},
+{{/held_migrations}}
+];
+
+const PHASES: &[Phase] = &[
+{{#phases}}
+    Phase {
+        name: {{{name.rust_str()}}},
+        database: {{{database.rust_str()}}},
+        role: {{{role.rust_str()}}},
+        skip_if_migration: {{skip_if_migration}},
+        scripts: &[
+{{#scripts}}
+            {{{.rust_str()}}},
+{{/scripts}}
+        ],
+    },
+{{/phases}}
+];

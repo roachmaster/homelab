@@ -1,0 +1,71 @@
+enums:
+  - name: WorkDeadlineSignal
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: ProgressReport
+        label: progress report
+      - name: Checkpoint
+        label: checkpoint
+      - name: Output
+        label: agent output
+  - name: WorkFailureCause
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: MalformedOutput
+        label: malformed agent output
+      - name: PolicyUnavailable
+        label: execution policy unavailable
+      - name: ContextUnavailable
+        label: repository or context unavailable
+      - name: ResourceBound
+        label: resource bound exceeded
+      - name: AgentInput
+        label: agent input not delivered
+      - name: AgentFailed
+        label: agent failed
+  - name: WorkEscalationCause
+    has_default: false
+    has_impl: true
+    has_label: true
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: ReviewVerdict
+        label: reviewer escalated
+      - name: RetryExhausted
+        label: retry attempts exhausted
+      - name: BudgetExhausted
+        label: revision budget exhausted
+      - name: GrantRevoked
+        label: grant revoked
+      - name: AgentStopped
+        label: agent stopped
+      - name: ReviewUnavailable
+        label: review unavailable
+      - name: VerificationFailed
+        label: verification failed
+      - name: PublicationFailed
+        label: publication failed
+      - name: CandidateRepeated
+        label: identical candidate returned
+      - name: Handoff
+        label: handed off
+      - name: Unclassified
+        label: unclassified
+  - name: WorkProgressStage
+    has_default: false
+    has_impl: false
+    has_label: false
+    has_action: false
+    has_is_processing: false
+    variants:
+      - name: Plan
+      - name: Progress

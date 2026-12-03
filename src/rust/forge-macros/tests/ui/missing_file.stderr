@@ -1,0 +1,5 @@
+error: fixtures/does_not_exist.yaml: failed to read file: No such file or directory (os error 2)
+ --> tests/ui/missing_file.rs:2:5
+  |
+2 |     "fixtures/does_not_exist.yaml",
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

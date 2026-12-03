@@ -1,3 +1,4 @@
+pub mod boot;
 pub mod branch;
 pub mod candidate_source;
 pub mod client;
@@ -12,7 +13,13 @@ pub mod external_delivery_adapter;
 pub mod factory;
 pub mod gpu_adapter;
 pub mod gpu_worker;
+pub mod inference_runs;
 pub mod jenkins_store_adapter;
+#[cfg(test)]
+mod jenkins_store_adapter_test;
+pub mod jetstream_outbox;
+#[cfg(feature = "jetstream")]
+pub mod jetstream_worker;
 pub mod model_route_proofs;
 pub mod peer_validator;
 /// This adapter provides a synchronous facade over tokio-postgres, dedicated to PostgreSQL operations.
@@ -20,9 +27,10 @@ pub mod peer_validator;
 /// The transport decision is handled by forge-postgres, and this crate does not route through forge-pg-proxy.
 /// The work_* modules implement forge-work's three driven ports (PgWorkStore)
 /// over the same session/transaction surface; their helpers stay crate-internal.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "pg-fixture"))]
 pub mod pg_fixture;
 pub mod postfix_ledger;
+pub mod proxy;
 pub mod publication_composition;
 pub mod publication_store_adapter;
 pub mod reconciler;
@@ -43,6 +51,10 @@ pub mod work_decision;
 pub mod work_decision_more;
 pub mod work_decision_plan;
 pub mod work_decision_review;
+mod work_projection;
+mod work_projection_cicd;
+mod work_projection_queries;
+mod work_projection_review;
 pub mod work_read;
 pub mod work_read_cicd;
 pub mod work_read_events;
@@ -59,6 +71,8 @@ pub mod worker_composition;
 pub mod worker_context;
 pub mod workflow_adapter;
 pub mod workflow_decision;
+mod workspace_snapshot;
+pub mod workspace_store;
 
 pub use branch::{AgentBranch, AgentBranchUpsert};
 pub use client::PgSession;
@@ -73,3 +87,11 @@ pub use worker::{
     RenewStatus, ResultManifest, StopProof, WorkerApi,
 };
 pub use worker_context::NativeDeliveryContext;
+
+mod work_receipt_replay;
+
+mod work_transition;
+
+#[cfg(test)]
+#[path = "lib_sql_redacted_guard_test.rs"]
+mod sql_redacted_guard_tests;

@@ -1,0 +1,57 @@
+family: trunk
+type_prefix: Trunk
+doc: "`trunk` build and version execution"
+programs:
+  - field: program
+    const_name: DEFAULT_TRUNK_PROGRAM
+    default: trunk
+ops:
+  - name: version
+    doc: "`trunk --version`"
+    program_field: program
+    no_options: true
+    return_raw_response: true
+    argv_steps:
+      - literal: "--version"
+  - name: build
+    doc: "`trunk build`"
+    program_field: program
+    options_type: TrunkBuildOptions
+    options_copy: false
+    options_by_ref: true
+    return_raw_response: true
+    cwd_field: cwd
+    options_fields:
+      - name: cwd
+        rust_type: "Option<std::path::PathBuf>"
+      - name: dist_dir
+        rust_type: "Option<std::path::PathBuf>"
+      - name: release
+        rust_type: bool
+      - name: manifest_path
+        rust_type: "Option<std::path::PathBuf>"
+      - name: extra_args
+        rust_type: "Vec<String>"
+    validations:
+      - optional_non_empty_path: true
+        field: cwd
+        error_field: "trunk.cwd"
+      - optional_non_empty_path: true
+        field: dist_dir
+        error_field: "trunk.dist_dir"
+      - optional_non_empty_path: true
+        field: manifest_path
+        error_field: "trunk.manifest_path"
+      - extra_args: true
+        field: extra_args
+        error_field: "trunk.extra_args"
+    argv_steps:
+      - literal: "build"
+      - optional_path: dist_dir
+        flag: "--dist"
+      - bool_flag: true
+        field: release
+        flag: "--release"
+      - optional_path: manifest_path
+        flag: "--manifest-path"
+      - extend_args: extra_args

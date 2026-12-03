@@ -7,6 +7,7 @@
 //! selected by a registrar at the composition root, per the Forge
 //! plug-and-play rules. See DESIGN.md for the full design.
 
+pub mod boot;
 pub mod contract;
 
 pub use contract::*;

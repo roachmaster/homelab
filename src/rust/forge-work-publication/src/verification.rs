@@ -14,8 +14,6 @@ use forge_work::diagnostic::diagnostic_text;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::ci_phases::event_stage_evidence;
-
 pub const MAX_DIAGNOSTIC_BYTES: usize = 2048;
 
 /// (workflow path, check name, logical gate) triples a hosted
@@ -26,7 +24,7 @@ pub const DEFAULT_REQUIRED_HOSTED_CHECKS: [(&str, &str, &str); 3] = [
     (
         ".github/workflows/ide-ui-browser.yml",
         "IDE browser acceptance",
-        "real-browser",
+        "browser-harness",
     ),
 ];
 
@@ -215,7 +213,7 @@ pub fn protected_retry_observation(
     receipt: Option<&Value>,
     receipt_digest: Option<&str>,
 ) -> Result<Option<Value>, String> {
-    if plan_profile != crate::ci_phases::EVENT_PROFILE {
+    if !crate::ci_phases::is_event_profile(plan_profile) {
         return Ok(None);
     }
     let bound = receipt
@@ -230,7 +228,14 @@ pub fn protected_retry_observation(
                 && receipt.get("verification_profile").and_then(|v| v.as_str())
                     == Some(plan_profile)
                 && (version.as_i64().is_some() || version.as_u64().is_some())
-                && version.as_i64() == Some(3)
+                && version.as_i64()
+                    == Some(
+                        if plan_profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+                            4
+                        } else {
+                            3
+                        },
+                    )
                 && receipt_digest.is_some_and(|digest| {
                     digest.len() == 64
                         && digest
@@ -247,7 +252,12 @@ pub fn protected_retry_observation(
         Value::String(text) => Some(text.as_str()),
         _ => return Err("Invalid typed phase failure reason".to_string()),
     };
-    let expected = event_stage_evidence(plan_scope, &receipt["checks"], failure)?;
+    let expected = crate::ci_phases::event_stage_evidence_for_profile(
+        plan_profile,
+        plan_scope,
+        &receipt["checks"],
+        failure,
+    )?;
     if ["failure_kind", "passed_kinds", "phase_results"]
         .iter()
         .any(|key| receipt.get(*key) != Some(&expected[*key]))
@@ -525,7 +535,10 @@ pub fn project_verification(
         .as_ref()
         .and_then(|(_, bracket)| bracket.clone())
         .unwrap_or_else(|| code.unwrap_or("verification_failed").to_string());
-    let active_command = &commands[active as usize];
+    let active_command = commands
+        .get(active as usize)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let identity = json!({
         "check": check_id(active_command, active as usize),
         "category": category,
@@ -568,133 +581,5 @@ pub fn project_verification(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn commands() -> Vec<Vec<String>> {
-        vec![
-            vec!["/usr/bin/make".to_string(), "ci".to_string()],
-            vec!["/usr/bin/make".to_string(), "ui-qa".to_string()],
-        ]
-    }
-
-    #[test]
-    fn check_ids_and_manifest() {
-        assert_eq!(check_id(&commands()[0], 0), "make-ci");
-        assert_eq!(check_id(&commands()[1], 1), "browser-acceptance");
-        assert_eq!(
-            check_id(&["deploy/mission-control/agent-runner".to_string()], 4),
-            "agent-runner-tests"
-        );
-        assert_eq!(check_id(&["x".to_string()], 2), "fixed-check-3");
-        let digest = gate_manifest_sha256(
-            &json!([["/usr/bin/make", "ci"]]),
-            &default_required_hosted_checks(),
-            None,
-        );
-        assert_eq!(digest.len(), 64);
-    }
-
-    #[test]
-    fn metadata_feed_assembles_lines_across_chunks() {
-        let mut metadata = VerificationMetadata::new(3);
-        metadata.feed("stdout", b"FORGE_CHECK_START ");
-        metadata.feed("stdout", b"2\nFORGE_VERIFIER_TOOLCHAIN rustc 1.89\n");
-        metadata.feed("stderr", b"FORGE_CHECK_START 1\n");
-        assert_eq!(metadata.active_index, Some(1));
-        assert_eq!(metadata.toolchain.as_deref(), Some("rustc 1.89"));
-        // An overlong line is discarded, markers inside it ignored.
-        let mut metadata = VerificationMetadata::new(3);
-        let mut blob = vec![b'x'; 300];
-        blob.extend_from_slice(b"\nFORGE_CHECK_START 2\n");
-        metadata.feed("stdout", &blob);
-        assert_eq!(metadata.active_index, Some(2));
-    }
-
-    #[test]
-    fn projection_pass_and_failure_shapes() {
-        let report = project_verification(&commands(), None, 0, b"", "d", true, None);
-        assert!(report.checks_passed);
-        assert_eq!(report.checks[0]["status"], json!("passed"));
-        let output = b"FORGE_CHECK_START 1\nerror[E0308]: mismatched types\n --> src/main.rs:4:2\n";
-        let report = project_verification(
-            &commands(),
-            Some("verification_failed"),
-            1,
-            output,
-            "d",
-            true,
-            None,
-        );
-        assert!(!report.checks_passed);
-        assert_eq!(report.category, "source");
-        assert_eq!(report.checks[0]["status"], json!("failed"));
-        assert_eq!(report.checks[1]["status"], json!("failed"));
-        let finding = &report.findings[0];
-        assert_eq!(finding["diagnostic_code"], json!("E0308"));
-        assert_eq!(finding["path"], json!("src/main.rs"));
-        assert!(finding["finding_id"]
-            .as_str()
-            .unwrap()
-            .starts_with("finding-"));
-        // A missing cleanup witness is infrastructure by itself.
-        let report = project_verification(&commands(), None, 1, b"", "d", false, None);
-        assert_eq!(report.category, "infrastructure");
-    }
-
-    #[test]
-    fn protected_observation_binds_to_stage_evidence() {
-        let phases = crate::ci_phases::event_phases_for_scope("feature/x");
-        let checks: Vec<Value> = phases
-            .iter()
-            .enumerate()
-            .map(|(index, phase)| json!({"index": index, "argv": phase.argv, "returncode": 0}))
-            .collect();
-        let evidence = crate::ci_phases::event_stage_evidence(
-            "feature/x",
-            &Value::Array(checks.clone()),
-            None,
-        )
-        .unwrap();
-        let mut receipt = json!({
-            "cleanup_confirmed": true,
-            "verification_profile": "forge-sdlc-jenkins-v3",
-            "result_version": 3,
-            "checks": checks,
-            "failure": null,
-        });
-        for key in ["failure_kind", "passed_kinds", "phase_results"] {
-            receipt[key] = evidence[key].clone();
-        }
-        let digest = "a".repeat(64);
-        let observation = protected_retry_observation(
-            "forge-sdlc-jenkins-v3",
-            "feature/x",
-            Some(&receipt),
-            Some(&digest),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(observation["phase_id"], json!(""));
-        assert_eq!(
-            observation["passed_phase_ids"].as_array().unwrap().len(),
-            phases.len()
-        );
-        // A non-v3 profile never observes.
-        assert!(
-            protected_retry_observation("legacy", "feature/x", None, None)
-                .unwrap()
-                .is_none()
-        );
-        // A tampered stage record is refused.
-        let mut bad = receipt.clone();
-        bad["failure_kind"] = json!("tests");
-        assert!(protected_retry_observation(
-            "forge-sdlc-jenkins-v3",
-            "feature/x",
-            Some(&bad),
-            Some(&digest)
-        )
-        .is_err());
-    }
-}
+#[path = "verification_test.rs"]
+mod tests;

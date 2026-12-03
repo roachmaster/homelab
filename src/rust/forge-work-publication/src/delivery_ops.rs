@@ -2,16 +2,19 @@
 //! release boundary (work_delivery_ops.py).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use forge_clients::boot::FacadeProvider;
+use forge_clients::process::{
+    Config as ProcessConfig, EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy,
+    StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
+use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
 use sha2::Digest as _;
 
-use forge_work_worker::process::terminate_and_reap;
+pub const MAX_ACTOR_OUTPUT: usize = 65_536;
 
 use crate::delivery_stores::{DeliveryStorePort, RequireLease};
 use crate::delivery_worker::ReleaseProviderPort;
@@ -80,6 +83,96 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Build the universal `forge-process` request for executing the root portal
+/// release actor with cleared env, piped stdin, 64 KiB stdout cap, and
+/// `ProcessGroup { 2s, 2s }` teardown.
+pub fn actor_command_request(
+    argv: &[String],
+    env: &[(String, String)],
+    data: &[u8],
+    timeout: f64,
+) -> ProcessRequest {
+    let secs = if timeout.is_finite() {
+        timeout.max(0.1)
+    } else {
+        0.1
+    };
+    ProcessRequest {
+        argv: argv.to_vec(),
+        cwd: None,
+        env: EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: env.iter().cloned().collect::<BTreeMap<_, _>>(),
+        },
+        stdin: StdinPolicy::Bytes(data.to_vec()),
+        stdio: StdioPolicy::Capture {
+            max_stdout: Some(MAX_ACTOR_OUTPUT),
+            max_stderr: None,
+            discard_stderr: true,
+        },
+        timeout: TimeoutPolicy::Bounded(Duration::from_secs_f64(secs)),
+        teardown: TeardownPolicy::ProcessGroup {
+            grace: Duration::from_secs(2),
+            kill_wait: Duration::from_secs(2),
+        },
+        credentials: None,
+    }
+}
+
+/// Drain bounded stdout while writing stdin over any universal process
+/// `IoClient`; never retain actor diagnostics.
+pub fn actor_command_with<P>(
+    client: &P,
+    argv: &[String],
+    env: &[(String, String)],
+    data: &[u8],
+    timeout: f64,
+) -> Result<Vec<u8>, PublicationError>
+where
+    P: IoClient<Request = ProcessRequest, Response = ProcessResponse, Error = ProcessError>
+        + ?Sized,
+{
+    let req = actor_command_request(argv, env, data, timeout);
+    let response = client.execute(req).map_err(|err| match err {
+        ProcessError::TimedOut {
+            cleanup_confirmed: false,
+            ..
+        }
+        | ProcessError::CleanupUnconfirmed(_) => {
+            PublicationError::new("release_actor_process_unstopped")
+        }
+        ProcessError::TimedOut {
+            cleanup_confirmed: true,
+            ..
+        } => PublicationError::new("release_actor_timeout"),
+        _ => PublicationError::new("release_actor_unavailable"),
+    })?;
+    if !response.cleanup_confirmed {
+        return Err(PublicationError::new("release_actor_process_unstopped"));
+    }
+    if response.stdout_truncated || response.stdout.len() > MAX_ACTOR_OUTPUT {
+        return Err(PublicationError::new("release_actor_output_limit"));
+    }
+    if !response.status.success() {
+        return Err(PublicationError::new("release_actor_failed"));
+    }
+    Ok(response.stdout)
+}
+
+/// Drain bounded stdout while writing stdin through the core process facade.
+pub fn actor_command_with_facade(
+    facade: &FacadeProvider,
+    argv: &[String],
+    env: &[(String, String)],
+    data: &[u8],
+    timeout: f64,
+) -> Result<Vec<u8>, PublicationError> {
+    let client = facade
+        .process()
+        .map_err(|_| PublicationError::new("release_actor_unavailable"))?;
+    actor_command_with(client.raw().as_ref(), argv, env, data, timeout)
+}
+
 /// Drain bounded stdout while writing stdin; never retain actor
 /// diagnostics.
 pub fn actor_command(
@@ -88,99 +181,13 @@ pub fn actor_command(
     data: &[u8],
     timeout: f64,
 ) -> Result<Vec<u8>, PublicationError> {
-    let mut command = Command::new(&argv[0]);
-    command
-        .args(&argv[1..])
-        .env_clear()
-        .envs(env.iter().cloned())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|_| PublicationError::new("release_actor_unavailable"))?;
-    let mut stdin = child.stdin.take();
-    let data = data.to_vec();
-    let writer = std::thread::spawn(move || {
-        if let Some(mut stdin) = stdin.take() {
-            let _ = stdin.write_all(&data);
-            let _ = stdin.flush();
-        }
-    });
-    let mut stdout = child.stdout.take();
-    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let overflow = Arc::new(AtomicBool::new(false));
-    let output_clone = output.clone();
-    let overflow_clone = overflow.clone();
-    let reader = std::thread::spawn(move || {
-        use std::io::Read;
-        if let Some(mut stdout) = stdout.take() {
-            let mut buffer = [0u8; 8192];
-            loop {
-                match stdout.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(count) => {
-                        let mut collected = output_clone.lock().expect("output lock");
-                        collected.extend_from_slice(&buffer[..count]);
-                        if collected.len() > 65_536 {
-                            overflow_clone.store(true, Ordering::SeqCst);
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-    });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout);
-    let mut status: Option<std::process::ExitStatus> = None;
-    let mut failure: Option<PublicationError> = None;
-    loop {
-        if overflow.load(Ordering::SeqCst) {
-            failure = Some(PublicationError::new("release_actor_output_limit"));
-            break;
-        }
-        match child.try_wait() {
-            Ok(Some(exit)) => {
-                status = Some(exit);
-                break;
-            }
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    failure = Some(PublicationError::new("release_actor_timeout"));
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            Err(_) => {
-                failure = Some(PublicationError::new("release_actor_unavailable"));
-                break;
-            }
-        }
-    }
-    let stopped = terminate_and_reap(&mut child, 2.0, 2.0).unwrap_or(false);
-    let _ = writer.join();
-    let _ = reader.join();
-    if !stopped {
-        return Err(PublicationError::new("release_actor_process_unstopped"));
-    }
-    if let Some(failure) = failure {
-        return Err(failure);
-    }
-    let status = status.expect("status or failure");
-    if !status.success() {
-        return Err(PublicationError::new("release_actor_failed"));
-    }
-    let collected = output.lock().expect("output lock").clone();
-    if collected.len() > 65_536 {
-        return Err(PublicationError::new("release_actor_output_limit"));
-    }
-    Ok(collected)
+    actor_command_with(
+        &SystemProcessClient::new(ProcessConfig::default()),
+        argv,
+        env,
+        data,
+        timeout,
+    )
 }
 
 /// The root actor surface (sudo-wrapped, pinned by digest).
@@ -216,22 +223,28 @@ impl RootActorPort {
     }
 }
 
+// Native release actors exceed the retired script's 1 MiB bound. Keep a closed
+// executable bound while preserving exact root ownership, mode, inode and digest.
+const MAX_ACTOR_BYTES: usize = 64 * 1024 * 1024;
+fn validate_actor_file(actor: &Path, expected_sha256: &str, owner: u32) -> Result<(), String> {
+    let executable = actor
+        .symlink_metadata()
+        .map(|meta| {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o111 != 0
+        })
+        .unwrap_or(false);
+    let raw = read_private(actor, MAX_ACTOR_BYTES, Some(owner))
+        .map_err(|_| "Selected root release actor changed".to_string())?;
+    if !executable || sha256_hex(&raw) != expected_sha256 {
+        return Err("Selected root release actor changed".into());
+    }
+    Ok(())
+}
+
 impl ActorPort for RootActorPort {
     fn validate(&self) -> Result<(), String> {
-        let actor = Path::new(ACTOR);
-        let executable = actor
-            .symlink_metadata()
-            .map(|meta| {
-                use std::os::unix::fs::PermissionsExt;
-                meta.permissions().mode() & 0o111 != 0
-            })
-            .unwrap_or(false);
-        let raw = read_private(actor, 1024 * 1024, Some(0))
-            .map_err(|_| "Selected root release actor changed".to_string())?;
-        if !executable || sha256_hex(&raw) != self.expected_sha256 {
-            return Err("Selected root release actor changed".to_string());
-        }
-        Ok(())
+        validate_actor_file(Path::new(ACTOR), &self.expected_sha256, 0)
     }
 
     fn call(
@@ -675,6 +688,7 @@ fn provider_message(error: ProviderError) -> String {
     match error {
         ProviderError::Publication(publication) => publication.code().to_string(),
         ProviderError::Other(message) => message,
+        ProviderError::SourceArtifacts(error) => error.code,
     }
 }
 
@@ -701,57 +715,5 @@ pub fn owner_uid() -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn identity() -> Value {
-        json!({
-            "release_id": "123e4567-e89b-42d3-a456-426614174000",
-            "verification_id": "123e4567-e89b-42d3-a456-426614174001",
-            "owner_id": "leonardo",
-            "project_alias": "homelab",
-            "commit_sha": "a".repeat(40),
-            "tree_sha": "b".repeat(40),
-            "ci_action_id": "123e4567-e89b-42d3-a456-426614174002",
-            "ci_receipt_sha256": "c".repeat(64),
-            "gate_manifest_sha256": format!("forge-sdlc-jenkins-v2:branch:{}", "d".repeat(64)),
-        })
-    }
-
-    #[test]
-    fn authority_requires_bounded_generation_and_uuid_token() {
-        let valid = json!({
-            "generation": 3,
-            "lease_token": "123e4567-e89b-42d3-a456-426614174000",
-        });
-        assert!(release_authority(Some(&valid)).is_ok());
-        let mut bad = valid.clone();
-        bad["generation"] = json!(0);
-        assert!(release_authority(Some(&bad)).is_err());
-        let mut extra = valid.clone();
-        extra["extra"] = json!(1);
-        assert!(release_authority(Some(&extra)).is_err());
-    }
-
-    #[test]
-    fn plan_digest_binds_the_unsigned_plan() {
-        let identity = identity();
-        let mut plan = identity.clone();
-        plan["version"] = json!(1);
-        plan["policy"] = json!(POLICY);
-        plan["artifact_manifest_sha256"] = json!("f".repeat(64));
-        plan["plan_sha256"] = json!("0".repeat(64));
-        let unsigned = Value::Object(
-            plan.as_object()
-                .expect("object")
-                .iter()
-                .filter(|(key, _)| key.as_str() != "plan_sha256")
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        );
-        plan["plan_sha256"] = json!(sha256_hex(&canonical_bytes(&unsigned)));
-        assert!(ReleaseProvider::plan_valid(&identity, &plan).is_ok());
-        plan["commit_sha"] = json!("0".repeat(40));
-        assert!(ReleaseProvider::plan_valid(&identity, &plan).is_err());
-    }
-}
+#[path = "delivery_ops_test.rs"]
+mod tests;

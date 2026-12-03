@@ -108,7 +108,7 @@ persist the completed string. That I/O/installation policy remains outside.
 
 ## Method extensions—not just Mustache
 
-The renderer now includes **all 38 historical builtin method names**, chaining,
+The renderer now includes **all 41 documented builtin method names**, chaining,
 literal/path arguments and an explicit custom `MethodRegistry`. Examples:
 `{{name.trim().pascal_case()}}`, `{{items.join(", ")}}`,
 `{{price.multiply(1.2).round()}}` and application-defined `{{name.initials()}}`.
@@ -212,6 +212,6 @@ Unsupported syntax rejects explicitly. Do not run historical generator scripts o
 promise source-overwrite protection here: this library has no file-write API.
 
 Tests cover escaping/raw output, scope/optional behavior, all structural failures,
-Unicode rejection, all 38 builtins, custom methods, input/output/work bounds, reusable templates and existing
+Unicode rejection, all 41 builtins, custom methods, input/output/work bounds, reusable templates and existing
 Forge composition. They verify this documented subset, not full Mustache conformance
 or runtime compatibility with every older Forge feature.

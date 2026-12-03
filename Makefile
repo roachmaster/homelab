@@ -1,4 +1,4 @@
-# Repository entry point. Requires GNU Make, stable Rust + rustfmt/clippy, Python 3.
+# Repository entry point. Requires GNU Make and stable Rust + rustfmt/clippy.
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -23,21 +23,24 @@ export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports build-affected check-affected test-affected lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
 	  'Forge Rust — run from the repository root' \
 	  '  make build / check     Compile / type-check selected packages and targets' \
 	  '  make fmt / fmt-check   Format / verify Rust (supports PACKAGE=<pkg> or CHANGED_ONLY=1)' \
-	  '  make portal-style-check Verify Rust fmt + portal Python syntax/LF + UI YAML parsing' \
+	  '  make portal-style-check Verify Rust fmt + UI YAML parsing (via forge-repo)' \
 	  '  make dead-code         Layered dead-code check (SCOPE=all|portal, CHANGED_ONLY=0|1)' \
 	  '  make ast-yaml          Generate deterministic workspace YAML AST + dependency graph' \
-	  '  make rust-ast          Parse all Rust sources (pure Python) and report parse notes' \
-	  '  make check-imports     Imports / pub use check (runs before compile)' \
+	  '  make rust-ast          Parse all Rust sources (syn) and report parse notes' \
+	  '  make check-imports     Imports / pub use + forge-core layer DAG check' \
+	  '  make check-file-lines  Reject any Rust source file >= 1,000 lines' \
+	  '  make check-process-exec Reject unapproved raw subprocess spawns' \
 	  '  make build-affected    Rebuild changed + strictly 1-hop direct dependents (no transitive)' \
 	  '  make check-affected    Type-check changed + strictly 1-hop direct dependents' \
 	  '  make test-affected     Test changed + strictly 1-hop direct dependents (includes dev edges)' \
+	  '  make pre-ci-gate       Run diff-size split check, focused test plan, and deploy checklist' \
 	  '  make lint              Clippy with warnings denied' \
 	  '  make test              Debug tests (including doctests)' \
 	  '  make test-release      Release tests (including doctests)' \
@@ -101,81 +104,117 @@ ci-ui-compile:
 doc:
 	$(call cargo-selected,RUSTDOCFLAGS="-D warnings",doc,--no-deps)
 fmt:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/style_check.py" fmt
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- fmt
 fmt-check:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/style_check.py" fmt-check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- fmt-check
 portal-style-check:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/style_check.py" portal-style-check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- portal-style-check
 dead-code:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/dead_code.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- dead-code
 ast-yaml:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/ast_graph.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ast-yaml
 rust-ast:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/rust_ast.py" "$$FORGE_RUST_ROOT" --quiet
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT"
 check-imports:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/check_imports.py" "$$FORGE_RUST_ROOT"
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/check_core_layers.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-imports --strict "$$FORGE_RUST_ROOT"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers "$$FORGE_RUST_ROOT"
 build-affected:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" build
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected build
 check-affected:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected check
 test-affected:
-	@python3 -B "$$FORGE_RUST_ROOT/scripts/affected_build.py" test
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected test
+pre-ci-gate:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- pre-ci-gate --base origin/main --candidate HEAD
 check-deps:
-	@python3 "$$FORGE_RUST_ROOT/scripts/check_dependencies.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-deps "$$FORGE_RUST_ROOT"
+check-file-lines:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
+check-process-exec:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec "$$FORGE_RUST_ROOT"
 
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:
-	@python3 -B -m unittest discover -s "$$FORGE_RUST_ROOT/scripts/tests" -v
+	@cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools
 	$(MAKE) fmt-check PACKAGE= CHANGED_ONLY=0
 	$(MAKE) check-imports
 	$(MAKE) check-deps
+	$(MAKE) check-file-lines
+	$(MAKE) check-process-exec
 	$(MAKE) build check lint test test-release doc PACKAGE= FEATURES= ALL_FEATURES=1 NO_DEFAULT_FEATURES=0
+	$(MAKE) lint PACKAGE= FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=0
 	$(MAKE) test lint PACKAGE=forge-remote-https FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-ide FEATURES=remote ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-ide FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-template FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
+	$(MAKE) test lint PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=jobs ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=disk ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test PACKAGE=forge-system FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
+	$(MAKE) test lint PACKAGE=forge-system FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-ide-web FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) ui-check
 	$(MAKE) ui-qa-check
 
-# Main pipeline build (docs/architecture/ci-pipeline.md): the branch gates
-# plus the out-of-memory stages — headless browser QA and the backend
-# suites (which spin up disposable PostgreSQL clusters). Runs only on
-# main; branches gate on `make ci` alone. Sequential on purpose: the
-# stages share the build output directory.
+# Run the backend crates against this checkout. The main gate requires the
+# disposable PostgreSQL fixture to start and verify the candidate SQL.
 backend-suites:
-	@python3 -B deploy/mission-control/backend-suites.py
+	@set -eu; case "$$SCOPE" in \
+	  branch) export FORGE_DISABLE_DISPOSABLE_POSTGRES=1; set -- ;; \
+	  main|all) export FORGE_REQUIRE_DISPOSABLE_POSTGRES=1; set -- --all-features ;; \
+	  *) echo 'backend-suites requires SCOPE=branch or SCOPE=main' >&2; exit 2 ;; \
+	esac; \
+	log=$$(mktemp "$${TMPDIR:-/tmp}/forge-backend-suites.XXXXXX"); \
+	trap 'rm -f "$$log"' EXIT; \
+	set +e; \
+	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
+		-p forge-host -p forge-work -p forge-work-worker -p forge-work-publication -p forge-postgres \
+		-p forge-portal-release-actor -p forge-jenkins -p forge-usage -p forge-agent-driver \
+		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier >"$$log" 2>&1; \
+	rc=$$?; \
+	set -e; \
+	cat "$$log"; \
+	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
+	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+	fi; \
+	if [ "$$SCOPE" = branch ]; then \
+		set +e; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-postgres --features test-doubles --test bdd_boot >"$$log" 2>&1; \
+		rc=$$?; \
+		set -e; \
+		cat "$$log"; \
+		if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+	fi
 
 ci-preflight:
-	@python3 -B deploy/mission-control/backend-suites.py --scope preflight
+	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
+		-p forge-work-publication -p forge-work-worker -p forge-jenkins -p forge-portal-release-actor -p forge-ci-verifier
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --bin forge-k8s -- \
+		postgres-schema-check --sql-root "$(ROOT)/deploy/mission-control/sql"
 
 ci-verified:
-	$(MAKE) ci-preflight
 	$(MAKE) ci
+	$(MAKE) ci-preflight
 
 ci-main:
 	$(MAKE) ci-verified
 	$(MAKE) ui-qa
-	$(MAKE) backend-suites
+	$(MAKE) backend-suites SCOPE=main
 
 session: ARGS =
 
 run session template ide remote agent asm:
-	@python3 "$$FORGE_RUST_ROOT/scripts/cargo_tools.py" $@
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- cargo $@
 
 ui:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_tools.py" serve
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui serve
 ui-build:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_tools.py" build
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui build
 ui-check:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_tools.py" check
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui check
 ui-qa:
-	@python3 "$$FORGE_RUST_ROOT/scripts/ui_qa.py"
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui-qa
 ui-qa-check:
 	@node --test "$$FORGE_RUST_ROOT/forge-ide-web/tests/browser/"*.test.mjs

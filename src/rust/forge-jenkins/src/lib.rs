@@ -7,6 +7,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod api;
+pub mod boot;
 mod client;
 pub mod codec;
 pub mod config;
@@ -14,7 +15,9 @@ pub mod consumer;
 pub mod emit_tool;
 pub mod emitter;
 pub mod events;
+pub mod native_policy;
 mod observation;
+pub mod pipeline_policy;
 #[cfg(feature = "provisioning")]
 pub mod provisioning;
 pub mod store;

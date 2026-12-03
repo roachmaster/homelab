@@ -1,6 +1,7 @@
 //! Step bindings for features/forge_system_local.feature, driving the real
 //! forge-system::disk registrar and forge-local::Application command bridge.
 
+use forge_clients::disk::{register as register_disk, ConfigError, DiskConfig};
 use forge_core::bootstrap::Registry;
 use forge_core::bridge::DispatchError;
 use forge_core::provider::Factory;
@@ -8,7 +9,6 @@ use forge_local::{
     AppError, Application, Command, DiskCommand, DiskResponse, LocalConfig, Output, RouteKey,
 };
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_system::disk::{register as register_disk, ConfigError, DiskConfig};
 use std::fs;
 use std::path::PathBuf;
 use uuid::Uuid;

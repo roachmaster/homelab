@@ -3,16 +3,11 @@ use crate::error::AdapterError;
 use crate::factory::PgSessionFactory;
 use forge_core::bootstrap::PreparedGroup;
 
-/// The worker-role session binding (`forge.postgres.worker`).
-pub const WORKER_SESSION: &str = "pg-worker-session";
-/// The reconciler-role session binding (`forge.postgres.reconciler`).
-pub const RECONCILER_SESSION: &str = "pg-reconciler-session";
-
 pub fn register_worker(config: PgConfig) -> Result<PreparedGroup<PgSessionFactory>, AdapterError> {
     config.validate()?;
     Ok(PreparedGroup::new(
         "forge.postgres.worker",
-        &[WORKER_SESSION],
+        &["pg-worker-session"],
         &[],
         PgSessionFactory::new(config),
     )
@@ -25,7 +20,7 @@ pub fn register_reconciler(
     config.validate()?;
     Ok(PreparedGroup::new(
         "forge.postgres.reconciler",
-        &[RECONCILER_SESSION],
+        &["pg-reconciler-session"],
         &[],
         PgSessionFactory::new(config),
     )

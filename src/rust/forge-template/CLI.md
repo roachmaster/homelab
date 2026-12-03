@@ -10,7 +10,7 @@ From the repository root:
 
 ```bash
 make template                         # help
-make template ARGS='methods'           # the 38 builtins, sorted
+make template ARGS='methods'           # the 41 builtins, sorted
 make template ARGS='render --template "Hello, {{name.trim().pascal_case()}}!" --text "name=ada lovelace"'
 
 # Direct Cargo equivalent:

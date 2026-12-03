@@ -1,0 +1,67 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-manager
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres-manager
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: {{ .Values.lan.cidr | quote }}
+        - ipBlock:
+            cidr: {{ printf "%s/32" .Values.lan.nodeBridge | quote }}
+      ports:
+        - {port: 6432, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+              app.kubernetes.io/instance: postgres16
+        - ipBlock:
+            cidr: {{ printf "%s/32" .Values.databaseServiceIP | quote }}
+      ports:
+        - {port: 5432, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres16-manager-access
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+      app.kubernetes.io/instance: postgres16
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres-manager
+      ports:
+        - {port: 5432, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-manager-provision
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres-manager-provision
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []

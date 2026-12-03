@@ -16,29 +16,21 @@ use forge_work_worker::config::{parse_config as parse_worker_config, WorkerConfi
 use forge_work_worker::native_identity::NativeIdentityConfig;
 
 use crate::ci_contract::{CiGateContractFactory, LEGACY_PROFILE, SCOPED_PROFILE};
-use crate::ci_phases::EVENT_PROFILE;
 use crate::verification::DEFAULT_REQUIRED_HOSTED_CHECKS;
 
 pub const CONFIG_ENV: &str = "FORGE_PUBLICATION_CONFIG";
 
+forge_macros::render_template!(
+    "forge-work-publication/resources/publication_config_tables.yaml",
+    "forge-work-publication/templates/policy_tables.tmpl",
+    "forge-work-publication/resources/policy_tables.schema.yaml",
+);
+
 pub fn default_checks() -> Vec<Vec<String>> {
-    [
-        vec!["/usr/bin/make".to_string(), "ci".to_string()],
-        vec!["/usr/bin/make".to_string(), "ui-qa".to_string()],
-        vec![
-            "/usr/bin/python3".to_string(),
-            "-B".to_string(),
-            "-m".to_string(),
-            "unittest".to_string(),
-            "discover".to_string(),
-            "-s".to_string(),
-            "deploy/mission-control/agent-runner".to_string(),
-            "-p".to_string(),
-            "test_*.py".to_string(),
-            "-v".to_string(),
-        ],
-    ]
-    .to_vec()
+    DEFAULT_CHECKS
+        .iter()
+        .map(|args| args.iter().map(|arg| (*arg).to_string()).collect())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -226,35 +218,6 @@ fn has_control(value: &str) -> bool {
     value.chars().any(|ch| (ch as u32) < 32)
 }
 
-const ALLOWED_FIELDS: [&str; 26] = [
-    "worker_config",
-    "repositories",
-    "github_config_dir",
-    "checks",
-    "commit_name",
-    "commit_email",
-    "required_hosted_checks",
-    "merge_enabled",
-    "merge_method",
-    "hosted_provider",
-    "jenkins_delivery_config",
-    "native_delivery_mode",
-    "jenkins_verification_profile",
-    "jenkins_verification_scope",
-    "post_merge_enabled",
-    "post_merge_jenkins_delivery_config",
-    "delivery_enabled",
-    "source_observation_enabled",
-    "source_observation_interval_seconds",
-    "release_enabled",
-    "release_actor_sha256",
-    "jenkins_events",
-    "native_identity_protocol",
-    "native_identity_after",
-    "branch_policy",
-    "agent_branches",
-];
-
 pub fn parse_config(
     raw: &Value,
     worker: &WorkerConfig,
@@ -264,7 +227,7 @@ pub fn parse_config(
         return Err("Publisher requires typed worker configuration".to_string());
     };
     let keys: HashSet<&str> = object.keys().map(|key| key.as_str()).collect();
-    if !["worker_config", "repositories", "github_config_dir"]
+    if !REQUIRED_FIELDS
         .iter()
         .all(|required| keys.contains(required))
         || !keys.iter().all(|key| ALLOWED_FIELDS.contains(key))
@@ -327,14 +290,10 @@ pub fn parse_config(
     if execution_scope != "branch" && execution_scope != "main" {
         return Err("Invalid Jenkins verification scope".to_string());
     }
-    if (profile == SCOPED_PROFILE || profile == EVENT_PROFILE)
-        && ![
-            "jenkins_verification_scope",
-            "checks",
-            "required_hosted_checks",
-        ]
-        .iter()
-        .all(|required| keys.contains(required))
+    if (profile == SCOPED_PROFILE || crate::ci_phases::is_event_profile(&profile))
+        && !SCOPED_REQUIRED_FIELDS
+            .iter()
+            .all(|required| keys.contains(required))
     {
         return Err(
             "Scoped Jenkins checks and hosted policy must be explicitly frozen".to_string(),
@@ -345,8 +304,15 @@ pub fn parse_config(
     } else {
         "detached"
     })?;
-    let checks_limit = if profile == EVENT_PROFILE { 64 } else { 8 };
+    let checks_limit = if crate::ci_phases::is_event_profile(&profile) {
+        64
+    } else {
+        8
+    };
     let checks: Vec<Vec<String>> = match object.get("checks") {
+        None if object.get("hosted_provider").and_then(Value::as_str) == Some("jenkins") => {
+            plan.checks.clone()
+        }
         None => default_checks(),
         Some(Value::Array(commands)) => {
             if commands.is_empty() || commands.len() > checks_limit {
@@ -481,10 +447,16 @@ pub fn parse_config(
         return Err("Branch-first delivery requires Jenkins".to_string());
     }
     let required: Vec<[String; 3]> = match object.get("required_hosted_checks") {
-        None => DEFAULT_REQUIRED_HOSTED_CHECKS
-            .iter()
-            .map(|(a, b, c)| [a.to_string(), b.to_string(), c.to_string()])
-            .collect(),
+        None => {
+            if hosted_provider == "jenkins" && profile == LEGACY_PROFILE {
+                plan.required_hosted_checks()
+            } else {
+                DEFAULT_REQUIRED_HOSTED_CHECKS
+                    .iter()
+                    .map(|(a, b, c)| [a.to_string(), b.to_string(), c.to_string()])
+                    .collect()
+            }
+        }
         Some(Value::Array(rows)) => {
             if rows.is_empty() || rows.len() > 8 {
                 return Err("Invalid required hosted checks".to_string());
@@ -508,7 +480,7 @@ pub fn parse_config(
                     triple[index] = text.to_string();
                 }
                 let prefix_ok = if hosted_provider == "jenkins"
-                    && (profile == SCOPED_PROFILE || profile == EVENT_PROFILE)
+                    && (profile == SCOPED_PROFILE || crate::ci_phases::is_event_profile(&profile))
                 {
                     triple[0].starts_with("jenkins/")
                 } else {
@@ -580,7 +552,8 @@ pub fn parse_config(
         }
     };
     if delivery_enabled
-        && (!post_merge_enabled || (profile != SCOPED_PROFILE && profile != EVENT_PROFILE))
+        && (!post_merge_enabled
+            || (profile != SCOPED_PROFILE && !crate::ci_phases::is_event_profile(&profile)))
     {
         return Err("Unified delivery requires scoped main Jenkins verification".to_string());
     }
@@ -788,111 +761,5 @@ pub fn load_config(path: &Path) -> Result<PublicationConfig, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use forge_work_worker::config_profile::{AccountConfig, DatabaseConfig, WorkerProfile};
-    use serde_json::json;
-
-    fn worker() -> WorkerConfig {
-        WorkerConfig {
-            worker_id: "worker-1".to_string(),
-            owner: "owner".to_string(),
-            database: DatabaseConfig {
-                host: PathBuf::from("/run/postgresql"),
-                port: 5432,
-                name: "forge".to_string(),
-                user: "forge".to_string(),
-                reconciler_user: "forge_coding_reconciler".to_string(),
-                passfile: None,
-            },
-            account: AccountConfig {
-                user: "forge".to_string(),
-                uid: 1000,
-                gid: 1000,
-                home: PathBuf::from("/home/forge"),
-            },
-            workspace_root: PathBuf::from("/srv/workspaces"),
-            state_root: PathBuf::from("/srv/state"),
-            projects: vec![("homelab".to_string(), PathBuf::from("/srv/homelab"))],
-            profiles: vec![WorkerProfile::new(
-                "codex-primary".to_string(),
-                "codex".to_string(),
-                "gpt".to_string(),
-                vec!["plan".to_string()],
-                None,
-                Vec::new(),
-                None,
-            )
-            .unwrap()],
-            binaries: Vec::new(),
-            allow_implement: false,
-            usage: None,
-            autonomous_projects: vec!["homelab".to_string()],
-            codex_session_ttl_seconds: 3600,
-            usage_only_profiles: Vec::new(),
-            external_reviews: false,
-            grok_transport: "headless-v1".to_string(),
-            resource_profile: "forge-native".to_string(),
-            build_results_root: None,
-            source_path: None,
-        }
-    }
-
-    fn base_raw() -> Value {
-        json!({
-            "worker_config": "/srv/worker.json",
-            "repositories": {"homelab": "roachmaster/homelab"},
-            "github_config_dir": "/home/forge/.config/gh",
-        })
-    }
-
-    #[test]
-    fn minimal_config_parses_with_defaults() {
-        let config = parse_config(&base_raw(), &worker(), None).unwrap();
-        assert_eq!(config.jenkins_verification_profile, LEGACY_PROFILE);
-        assert_eq!(config.checks.len(), 3);
-        assert!(!config.merge_enabled);
-        assert_eq!(config.state_root(), PathBuf::from("/srv/state/publication"));
-        assert!(config.resolved_branch_policy().is_ok());
-    }
-
-    #[test]
-    fn field_set_and_grants_are_strict() {
-        let mut raw = base_raw();
-        raw["surprise"] = json!(true);
-        assert_eq!(
-            parse_config(&raw, &worker(), None).unwrap_err(),
-            "Invalid publication configuration fields"
-        );
-        let mut raw = base_raw();
-        raw["repositories"] = json!({"homelab": "roachmaster/homelab.git"});
-        assert_eq!(
-            parse_config(&raw, &worker(), None).unwrap_err(),
-            "Invalid publication repository grant"
-        );
-        let mut raw = base_raw();
-        raw["github_config_dir"] = json!("/elsewhere/gh");
-        assert_eq!(
-            parse_config(&raw, &worker(), None).unwrap_err(),
-            "Publisher uses only the existing configured GitHub account"
-        );
-    }
-
-    #[test]
-    fn jenkins_requires_frozen_exact_suite() {
-        let mut raw = base_raw();
-        raw["hosted_provider"] = json!("jenkins");
-        let error = parse_config(&raw, &worker(), None).unwrap_err();
-        assert_eq!(
-            error,
-            "Jenkins verification requires explicit delivery configuration"
-        );
-        raw["jenkins_delivery_config"] = json!("/srv/delivery.json");
-        // Legacy plan checks are the defaults, so the suite matches.
-        let config = parse_config(&raw, &worker(), None).unwrap();
-        assert_eq!(
-            config.jenkins_delivery_config,
-            Some(PathBuf::from("/srv/delivery.json"))
-        );
-    }
-}
+#[path = "publication_config_test.rs"]
+mod tests;

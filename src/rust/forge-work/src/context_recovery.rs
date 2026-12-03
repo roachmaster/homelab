@@ -24,7 +24,7 @@ use crate::work_actors::{Actor, ActorKind};
 use crate::work_error::WorkError;
 use crate::work_requests::ResumeRequest;
 use crate::workflow::{
-    bool_of, denied, int_of, ready_for_recipe, text, uuid_of, RunOnceHook, StoreRef, WorkflowStore,
+    bool_of, denied, int_of, ready_for_recipe, text, uuid_of, RunOnceHook, WorkflowStore,
     NATIVE_POLICY_DIGESTS,
 };
 use crate::workflow_feedback::{validate_workflow_feedback, FeedbackContextInput};
@@ -262,9 +262,10 @@ fn peer_context_valid(
     peer: &Value,
     critic: &Value,
 ) -> Result<bool, WorkError> {
-    let result = tx.artifact(uuid_of(critic, "id"), uuid_of(peer, "reviewer_attempt_id"))?;
-    if result["content"] != peer["verdict_json"]
-        || result["result_sha256"] != peer["verdict_sha256"]
+    let reviewer_result =
+        tx.artifact(uuid_of(critic, "id"), uuid_of(peer, "reviewer_attempt_id"))?;
+    if reviewer_result["content"] != peer["verdict_json"]
+        || reviewer_result["result_sha256"] != peer["verdict_sha256"]
     {
         return Ok(false);
     }
@@ -283,7 +284,7 @@ fn peer_context_valid(
         || target["review_id"].as_str() != review["review_id"].as_str()
         || target["integration_base"] != review["verification"]["integration_base"]
         || target["source_attempt_id"].as_str() != packet["parent_attempt_id"].as_str()
-        || target["source_result_sha256"] != result["result_sha256"]
+        || target["source_result_sha256"] != peer["source_result_sha256"]
         || target["review_id"].as_str()
             == Some(attempt["repair_source_review_id"].as_str().unwrap_or(""))
     {
@@ -692,20 +693,23 @@ fn retry(
             }
             event = Some(reserved);
         }
-        let receipt = flow.decisions().resume_native_retry(
-            &ResumeRequest {
-                project_alias: project.to_string(),
-                task_id,
-                expected_revision,
-                idempotency_key: idempotency_key.to_string(),
-                agent_profile: text(&p, "author_profile").to_string(),
-                reconciliation_receipt_id,
-                note,
-                allowed_modes: vec!["implement".to_string()],
-                recipe_digest: recipe.digest.clone(),
-                actor: context_recovery_actor(),
+        let receipt = tx.transition(
+            crate::workflow_transition::WorkflowTransition::ResumeNativeRetry {
+                request: &ResumeRequest {
+                    project_alias: project.to_string(),
+                    task_id,
+                    expected_revision,
+                    idempotency_key: idempotency_key.to_string(),
+                    agent_profile: text(&p, "author_profile").to_string(),
+                    reconciliation_receipt_id,
+                    note,
+                    allowed_modes: vec!["implement".to_string()],
+                    recipe_digest: recipe.digest.clone(),
+                    actor: context_recovery_actor(),
+                },
+                recipe: &recipe,
+                authority: &authority,
             },
-            &authority,
         )?;
         let mut intent = json!({
             "policy": spec.policy,
@@ -777,21 +781,12 @@ fn run_once(spec: &RecoverySpec, flow: &WorkflowStore) -> Result<(), WorkError> 
 
 /// work_context_recovery.FeedbackRecovery.
 pub struct FeedbackRecoveryProvider {
-    flow: StoreRef,
+    flow: Rc<WorkflowStore>,
 }
 
 impl FeedbackRecoveryProvider {
     pub fn new(flow: Rc<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Strong(flow),
-        }
-    }
-
-    /// The store's own default sub-port, created with the store.
-    pub fn bound(flow: std::rc::Weak<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Weak(flow),
-        }
+        Self { flow }
     }
 
     pub fn retry(
@@ -804,7 +799,7 @@ impl FeedbackRecoveryProvider {
     ) -> Result<Value, WorkError> {
         retry(
             &BASE_SPEC,
-            &self.flow.get(),
+            &self.flow,
             project,
             task_id,
             expected_revision,
@@ -816,7 +811,7 @@ impl FeedbackRecoveryProvider {
 
 impl RunOnceHook for FeedbackRecoveryProvider {
     fn run_once(&self) -> Result<(), WorkError> {
-        run_once(&BASE_SPEC, &self.flow.get())
+        run_once(&BASE_SPEC, &self.flow)
     }
 }
 
@@ -824,21 +819,12 @@ impl RunOnceHook for FeedbackRecoveryProvider {
 /// same engine, the linked-child classifier, and a hard
 /// dependency on the canonical retry-event provider.
 pub struct PeerFeedbackRecoveryProvider {
-    flow: StoreRef,
+    flow: Rc<WorkflowStore>,
 }
 
 impl PeerFeedbackRecoveryProvider {
     pub fn new(flow: Rc<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Strong(flow),
-        }
-    }
-
-    /// The store's own default sub-port, created with the store.
-    pub fn bound(flow: std::rc::Weak<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Weak(flow),
-        }
+        Self { flow }
     }
 
     pub fn retry(
@@ -851,7 +837,7 @@ impl PeerFeedbackRecoveryProvider {
     ) -> Result<Value, WorkError> {
         retry(
             &PEER_SPEC,
-            &self.flow.get(),
+            &self.flow,
             project,
             task_id,
             expected_revision,
@@ -863,27 +849,10 @@ impl PeerFeedbackRecoveryProvider {
 
 impl RunOnceHook for PeerFeedbackRecoveryProvider {
     fn run_once(&self) -> Result<(), WorkError> {
-        run_once(&PEER_SPEC, &self.flow.get())
+        run_once(&PEER_SPEC, &self.flow)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn constants_match_python() {
-        assert_eq!(RECOVERY_POLICY, "forge-native-feedback-recovery-v1");
-        assert_eq!(PEER_POLICY, "forge-native-peer-feedback-recovery-v1");
-        assert_eq!(MAX_RECOVERIES, 20);
-        assert_eq!(BACKOFF_SECONDS, 60);
-        assert_eq!(context_recovery_actor().id, "context-recovery");
-    }
-
-    #[test]
-    fn key_shape() {
-        assert!(valid_key("feedback-delivery-abc.1"));
-        assert!(!valid_key(""));
-        assert!(!valid_key("has space"));
-    }
-}
+#[path = "context_recovery_test.rs"]
+mod tests;

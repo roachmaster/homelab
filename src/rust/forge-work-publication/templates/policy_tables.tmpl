@@ -1,0 +1,35 @@
+{{#argv_lists}}
+const {{name.rust_ident()}}: &[&[&str]] = &[
+{{#items}}
+    &[{{#args}}{{{.rust_str()}}}, {{/args}}],
+{{/items}}
+];
+
+{{/argv_lists}}
+{{#string_arrays}}
+const {{name.rust_ident()}}: &[&str] = &[
+{{#items}}
+    {{{.rust_str()}}},
+{{/items}}
+];
+
+{{/string_arrays}}
+{{#plan_signatures}}
+const {{name.rust_ident()}}: &[(&[&str], &str, &str)] = &[
+{{#entries}}
+    (&[{{#checks}}{{{.rust_str()}}}, {{/checks}}], {{{profile.rust_str()}}}, {{{scope.rust_str()}}}),
+{{/entries}}
+];
+
+{{/plan_signatures}}
+{{#string_maps}}
+fn {{fn_name.rust_ident()}}(value: Option<&str>) -> Option<&'static str> {
+    match value {
+{{#entries}}
+        Some({{{key.rust_str()}}}) => Some({{{value.rust_str()}}}),
+{{/entries}}
+        _ => None,
+    }
+}
+
+{{/string_maps}}

@@ -2,27 +2,22 @@
 //! (work_worker.py's main()).
 //!
 //! Loads the JSON config named by FORGE_CODING_WORKER_CONFIG,
-//! stages the forge-postgres worker/reconciler session groups, the
-//! store group and the coding worker group, freezes the registry
-//! (the worker requires the store, the store requires both sessions),
-//! binds the frozen store into the worker recipe, installs one
-//! process-owned SIGINT/SIGTERM handler feeding the factory stop
-//! flag, and runs the worker until stopped.
+//! composes the production factories over forge-postgres, installs
+//! one process-owned SIGINT/SIGTERM handler feeding the factory
+//! stop flag, and runs the worker until stopped.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use forge_core::bootstrap::Registry;
 use forge_postgres::worker_composition::{
-    coding_external_contexts, coding_peer_contexts, coding_review_contexts,
-    coding_usage_poll_store, register_coding_sessions, register_coding_store,
+    coding_external_contexts, coding_peer_contexts, coding_review_contexts, coding_store_handles,
+    coding_usage_poll_store,
 };
 use forge_work_worker::config::parse_config;
 use forge_work_worker::cooldown::ProviderCooldownFactory;
-use forge_work_worker::registrar;
 use forge_work_worker::usage_composition::usage_collector_factory;
-use forge_work_worker::worker::WorkerBindings;
+use forge_work_worker::worker::CodingWorkerFactory;
 
 const CONFIG_ENV: &str = "FORGE_CODING_WORKER_CONFIG";
 
@@ -36,36 +31,36 @@ fn run() -> Result<(), String> {
         .map_err(|error| format!("worker config {path} is invalid: {error}"))?;
     config.source_path = Some(PathBuf::from(&path));
 
-    // The production selections; anything unset keeps its built-in
-    // implementation or null-object default.
-    let bindings = WorkerBindings {
-        collector: Some(usage_collector_factory(Arc::new(coding_usage_poll_store))),
-        cooldown: Some(Box::new(|config| {
-            Ok(ProviderCooldownFactory::new(config.clone()).create())
-        })),
-        review_contexts: Some(Box::new(coding_review_contexts)),
-        peer_contexts: Some(Box::new(coding_peer_contexts)),
-        external_contexts: Some(Box::new(coding_external_contexts)),
-        ..WorkerBindings::default()
-    };
-    let (worker_session, reconciler_session) =
-        register_coding_sessions(&config).map_err(|error| error.to_string())?;
-    let worker = registrar::register(config, bindings).map_err(|error| error.to_string())?;
-    let (((((), worker_session), reconciler_session), store), worker) = Registry::new()
-        .register(worker_session)
-        .map_err(|rejected| rejected.reason().to_string())?
-        .register(reconciler_session)
-        .map_err(|rejected| rejected.reason().to_string())?
-        .register(register_coding_store())
-        .map_err(|rejected| rejected.reason().to_string())?
-        .register(worker)
-        .map_err(|rejected| rejected.reason().to_string())?
-        .freeze()
-        .map_err(|rejected| rejected.reason().to_string())?
-        .into_factories();
-    let factory = worker
-        .bind(store.bind(worker_session, reconciler_session))
+    let mut factory = CodingWorkerFactory::new(config, Box::new(coding_store_handles))
         .map_err(|error| error.to_string())?;
+    factory.collector_factory = Some(usage_collector_factory(Arc::new(|config| {
+        coding_usage_poll_store(config)
+    })));
+    factory.cooldown_factory = Some(Box::new(|config| {
+        Ok(ProviderCooldownFactory::new(config.clone()).create())
+    }));
+    factory.review_context_factory = Some(Box::new(coding_review_contexts));
+    factory.peer_context_factory = Some(Box::new(coding_peer_contexts));
+    factory.external_context_factory = Some(Box::new(coding_external_contexts));
+    #[cfg(not(feature = "jetstream"))]
+    if std::env::var_os("FORGE_WORKER_JETSTREAM_URL").is_some() {
+        return Err("this worker build has no JetStream support".into());
+    }
+    #[cfg(feature = "jetstream")]
+    if let Ok(endpoint) = std::env::var("FORGE_WORKER_JETSTREAM_URL") {
+        let credentials = std::env::var_os("FORGE_WORKER_JETSTREAM_CREDENTIAL_DIR")
+            .map(PathBuf::from)
+            .ok_or("FORGE_WORKER_JETSTREAM_CREDENTIAL_DIR is required")?;
+        factory.delivery_factory = Some(Box::new(move |config| {
+            Ok(Box::new(
+                forge_postgres::jetstream_worker::WorkerDelivery::connect(
+                    config,
+                    &endpoint,
+                    &credentials,
+                )?,
+            ))
+        }));
+    }
 
     // Exactly one process-owned signal listener (the forge-agent
     // pattern): SIGINT/SIGTERM set the factory stop flag.

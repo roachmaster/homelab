@@ -50,14 +50,14 @@ If the target crate is not yet a dev-dependency of `forge-scene`:
 
 1. Ensure the target crate has a library root (`src/lib.rs`); binary-only crates cannot be dev-depended on.
 2. Add the path dependency under `[dev-dependencies]` in `src/rust/forge-scene/Cargo.toml`.
-3. Add the dev edge to `"forge-scene"` in `ALLOWED` (and any new external test crate to `EXTERNAL_DEV`) in `src/rust/scripts/check_dependencies.py`.
+3. Add the dev edge to `"forge-scene"` in `ALLOWED_EDGES` (and any new external test crate in `external_allowed`) in `src/rust/forge-repo-tools/src/check_dependencies.rs`.
 4. If the manifest change requires it, update `src/rust/Cargo.lock` intentionally under the authorized task using `--manifest-path src/rust/Cargo.toml`; do not refresh unrelated pins or mutate a trusted CI cache. Verify the resulting tests with `--locked`.
 
 ### 4. Verify
 
 ```bash
 cargo test --manifest-path src/rust/Cargo.toml -p forge-scene --test bdd_<name>
-python3 src/rust/scripts/check_dependencies.py
+make check-deps
 ```
 
 ## Gotchas

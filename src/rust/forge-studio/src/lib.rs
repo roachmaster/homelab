@@ -4,7 +4,6 @@
 //! schema with Studio's own database roles.
 
 pub mod artifact;
-pub mod forge;
+pub mod boot;
 pub mod service;
 pub mod store;
-pub mod worker;

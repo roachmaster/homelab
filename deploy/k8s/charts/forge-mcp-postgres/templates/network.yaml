@@ -1,0 +1,44 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-database-egress
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "forge-mcp-postgres.selector" . | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ required "PostgreSQL pod name label required" (index .Values.postgres.podLabels "app.kubernetes.io/name") | quote }}
+              app.kubernetes.io/instance: {{ required "PostgreSQL pod instance label required" (index .Values.postgres.podLabels "app.kubernetes.io/instance") | quote }}
+      ports:
+        - {port: 5432, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+{{- if .Values.gateway.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-gateway-ingress
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "forge-mcp-postgres.selector" . | nindent 6 }}
+      forge-role: gateway
+  policyTypes: [Ingress]
+  ingress:
+    # The existing Cloudflare connector runs on the K3s node. Kubernetes
+    # permits ingress from the local node even with an empty pod allowlist.
+    []
+{{- end }}

@@ -14,11 +14,13 @@ use uuid::Uuid;
 use crate::peer_review::{parse_review_target, PeerReviewError};
 use crate::pinned_recipe::PinnedRecipe;
 use crate::retry_policy::AGENT_RETRY_LIMIT;
-use crate::superseding_classify::{classify_context_transcription, classify_revision_attestations};
+use crate::superseding_classify::{
+    classify_context_transcription, classify_plan_findings, classify_revision_attestations,
+};
 use crate::work_error::WorkError;
 use crate::workflow::{
-    bool_of, coordinator_actor, denied, int_of, text, uuid_of, CorrectionContext, StoreRef,
-    SupersedingHook, WorkflowStore, NATIVE_POLICY_DIGESTS,
+    bool_of, coordinator_actor, denied, int_of, text, uuid_of, CorrectionContext, SupersedingHook,
+    WorkflowStore, NATIVE_POLICY_DIGESTS,
 };
 use crate::workflow_ingress::parse_ts;
 use crate::workflow_tx::WorkflowTx;
@@ -48,28 +50,19 @@ fn peer_error() -> WorkError {
 }
 
 pub struct SupersedingReviewProvider {
-    flow: StoreRef,
+    flow: Rc<WorkflowStore>,
 }
 
 impl SupersedingReviewProvider {
     pub fn new(flow: Rc<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Strong(flow),
-        }
-    }
-
-    /// The store's own default sub-port, created with the store.
-    pub fn bound(flow: std::rc::Weak<WorkflowStore>) -> Self {
-        Self {
-            flow: StoreRef::Weak(flow),
-        }
+        Self { flow }
     }
 
     /// _available: the retry-event surface plus the
     /// catalog-only schema probe (the application cannot
     /// read the migration ledger).
     fn available(&self, tx: &mut dyn WorkflowTx) -> Result<bool, WorkError> {
-        if !self.flow.get().retry_events_enabled() {
+        if !self.flow.retry_events_enabled() {
             return Ok(false);
         }
         tx.superseding_available()
@@ -172,7 +165,7 @@ impl SupersedingReviewProvider {
         result: &Value,
         legacy: bool,
     ) -> Result<Option<Value>, WorkError> {
-        let flow = &self.flow.get();
+        let flow = &self.flow;
         flow.current_policy(tx, w)?;
         let p = flow.snapshot_of(w)?;
         for profile in [text(&p, "author_profile"), text(&p, "reviewer_profile")] {
@@ -262,7 +255,7 @@ impl SupersedingReviewProvider {
             text(peer, "target_sha256"),
         )
         .map_err(|_| peer_error())?;
-        let bindings: [(&str, Value); 12] = [
+        let bindings: [(&str, Value); 11] = [
             ("workflow_id", w["workflow_id"].clone()),
             ("workflow_review_id", peer["workflow_review_id"].clone()),
             ("policy_digest", w["policy_digest"].clone()),
@@ -274,12 +267,8 @@ impl SupersedingReviewProvider {
             ("source_attempt_id", source["latest_attempt_id"].clone()),
             ("source_revision", source["revision"].clone()),
             ("source_result_sha256", peer["source_result_sha256"].clone()),
-            ("target_kind", peer["target_kind"].clone()),
         ];
-        if bindings
-            .iter()
-            .any(|(key, value)| target[key].as_str() != value.as_str() && target[key] != *value)
-        {
+        if bindings.iter().any(|(key, value)| target[key] != *value) {
             return Err(mismatch());
         }
         let artifact = tx.artifact(uuid_of(source, "id"), uuid_of(source, "latest_attempt_id"))?;
@@ -402,7 +391,8 @@ impl SupersedingReviewProvider {
             }
         }
         let diagnostics = classify_context_transcription(text(result, "content"), &target)
-            .or_else(|| classify_revision_attestations(text(result, "content"), &target));
+            .or_else(|| classify_revision_attestations(text(result, "content"), &target))
+            .or_else(|| classify_plan_findings(text(result, "content"), &target));
         let Some(diagnostics) = diagnostics else {
             return Ok(None);
         };
@@ -461,7 +451,7 @@ impl SupersedingReviewProvider {
         if !self.available(tx)? {
             return Ok(None);
         }
-        let flow = &self.flow.get();
+        let flow = &self.flow;
         let workflow_id = uuid_of(w, "workflow_id");
         let peer_id = uuid_of(peer, "workflow_review_id");
         let key = format!(
@@ -532,7 +522,7 @@ impl SupersedingReviewProvider {
             flow.escalate(
                 tx,
                 w,
-                "Independent reviewer context transcription exhausted twenty attempts for this event.",
+                "Independent reviewer corrections exhausted twenty attempts for this event.",
                 None,
             )?;
             tx.update_workflow_review(peer_id, &json!({"status": "escalated"}))?;
@@ -636,7 +626,7 @@ impl SupersedingReviewProvider {
     /// guard; the exact existing handoff remains available
     /// for audit.
     pub fn recover(&self) -> Result<bool, WorkError> {
-        let flow = &self.flow.get();
+        let flow = &self.flow;
         if !flow.retry_events_enabled() {
             return Ok(false);
         }
@@ -734,15 +724,5 @@ impl SupersedingHook for SupersedingReviewProvider {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn constants_match_python() {
-        assert_eq!(
-            SUPERSEDING_LEGACY_REASON,
-            "Peer review could not safely continue: PeerReviewError"
-        );
-        assert_eq!(SUPERSEDING_POLICY, "forge-peer-context-supersession-v1");
-    }
-}
+#[path = "superseding_review_test.rs"]
+mod tests;

@@ -1,9 +1,49 @@
 use uuid::Uuid;
 
+/// Private failed-main admission proof. Never decoded from a public HTTP command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryAdmission {
+    pub operation_id: Uuid,
+    pub generation: i32,
+    pub lease_token: Uuid,
+}
+impl DeliveryAdmission {
+    pub fn from_value(value: &serde_json::Value) -> Result<Self, crate::WorkError> {
+        let denied = || crate::WorkError::rejected(403, "denied");
+        let object = value.as_object().ok_or_else(denied)?;
+        if object.len() != 3
+            || !["operation_id", "generation", "lease_token"]
+                .iter()
+                .all(|key| object.contains_key(*key))
+        {
+            return Err(denied());
+        }
+        let uid = |key: &str| -> Result<Uuid, crate::WorkError> {
+            let text = object[key].as_str().ok_or_else(denied)?;
+            let uid = Uuid::parse_str(text).map_err(|_| denied())?;
+            if uid.to_string() != text {
+                return Err(denied());
+            }
+            Ok(uid)
+        };
+        let generation = object["generation"]
+            .as_i64()
+            .filter(|v| (1..=i32::MAX as i64).contains(v))
+            .ok_or_else(denied)? as i32;
+        Ok(Self {
+            operation_id: uid("operation_id")?,
+            generation,
+            lease_token: uid("lease_token")?,
+        })
+    }
+}
+
 /// A submit intent: new work for one project, fully resolved (the
 /// recipe digest comes from the frozen catalog) and actor-carrying.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitRequest {
+    pub workflow_policy_id: Option<Uuid>,
+    pub delivery_admission: Option<DeliveryAdmission>,
     pub project_alias: String,
     pub base_revision: String,
     pub mode: String,
@@ -95,18 +135,23 @@ impl PlanDecision {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "work_requests_test.rs"]
+mod tests;
 
-    #[test]
-    fn test_plan_decision_round_trip() {
-        assert_eq!(PlanDecision::Resume.as_str(), "resume");
-        assert_eq!(PlanDecision::Revise.as_str(), "revise");
-        assert_eq!(PlanDecision::Cancel.as_str(), "cancel");
+#[cfg(test)]
+#[path = "work_requests_admission_test.rs"]
+mod admission_tests;
 
-        assert_eq!(PlanDecision::parse("resume"), Some(PlanDecision::Resume));
-        assert_eq!(PlanDecision::parse("revise"), Some(PlanDecision::Revise));
-        assert_eq!(PlanDecision::parse("cancel"), Some(PlanDecision::Cancel));
-        assert_eq!(PlanDecision::parse("approve"), None);
-    }
+/// Bounded read request for the current stage-log port. The original frozen
+/// method remains available for existing adapters at its historical 32KiB bound.
+pub struct StageLogReadRequest<'a> {
+    pub project_alias: &'a str,
+    pub task_id: Uuid,
+    pub correlation_id: Uuid,
+    pub action_id: Uuid,
+    pub stage_id: &'a str,
+    pub view: &'a str,
+    pub cursor_token: Option<&'a str>,
+    pub limit_bytes: i64,
+    pub delivery_enabled: bool,
 }
