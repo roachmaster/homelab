@@ -2,6 +2,7 @@
 {{- $agent := default "" .Values.agent -}}
 {{- $crate := include "forge-agent-coverage.crate" . -}}
 {{- $login := eq .Values.phase "login" -}}
+{{- $delay := int (include "forge-agent-coverage.startDelay" .) -}}
 {{- if or (and $login (ne $agent "grok")) (ne .Release.Namespace "cicd") (not (regexMatch (printf "^forge-%s-coverage-%s-[0-9]+$" $agent .Values.phase) .Release.Name)) -}}
 {{- fail "implementation requires the agent's named coverage release in cicd" -}}
 {{- end -}}
@@ -113,7 +114,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 1200
+  activeDeadlineSeconds: {{ add 1200 $delay }}
   template:
     metadata:
       labels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}
@@ -139,6 +140,9 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
       initContainers:
+        {{- if $delay }}
+        {{- include "forge-agent-coverage.wait" (dict "image" $image "seconds" $delay) | nindent 8 }}
+        {{- end }}
         {{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) }}
         {{- if $resume }}
         - name: source

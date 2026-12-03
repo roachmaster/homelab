@@ -1,5 +1,28 @@
 # Current Homelab handoff
 
+## December 4 coverage assignments
+
+Use the common Codex source in each agent's assigned PVC checkout.
+The matched ledger at `a1e3a393` puts 37 of 38 measured crates strictly
+over 70%. `forge-postgres` is the remaining crate at 21.21%. Both agents
+take separate branch-compatible portions of PostgreSQL.
+
+| Agent | Branch | Assignment |
+| --- | --- | --- |
+| Antigravity | `feature/agy` | Publication composition and the selected observer or store factory |
+| Grok | `feature/grok` | Typed PostgreSQL proxy plans, owner scope, and request bounds |
+
+Forge uses one-time coverage Jobs for the December 4 baseline,
+implementation, and verification. The planned starts are 08:15, 09:00,
+and 09:30 UTC. Verify each candidate on its own PVC. Use the same
+workspace configuration for the consolidated comparison.
+
+The PostgreSQL SQL assertions belong to the fail-closed PG16 main
+pipeline. When the 70% floor clears, start the 80% wave in ascending
+order of workspace line coverage. The current first three eligible
+crates are `forge-mcp-host` (71.20%), `forge-ci-verifier` (71.42%), and
+`forge-design-forge` (71.76%). The existing merge gate stays above 85%.
+
 ## First per-crate coverage threshold (December 3)
 
 The first checkpoint is strictly above 70% workspace line coverage for

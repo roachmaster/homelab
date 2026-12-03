@@ -409,6 +409,13 @@ provider execution and the coverage total with `forge-k8s workload-logs
 an agent-owned temporary directory so provider state tests can verify its
 real filesystem permissions.
 
+For a one-time delayed assignment, set `startDelaySeconds` in each
+phase's overlay. The delay starts when the pod starts, before source or
+credentials are mounted for any work container. The chart adds it to
+the ordinary Job deadline. Use distinct release names and allow time
+for implementation to stop before verification starts. Login always
+starts immediately.
+
 ### Portal role
 
 The `forge-portal.yaml` declaration pins the binary and matching ABI asset

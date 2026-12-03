@@ -2,6 +2,7 @@
 {{- $agent := default "" .Values.agent -}}
 {{- $crate := include "forge-agent-coverage.crate" . -}}
 {{- $phase := default "" .Values.phase -}}
+{{- $delay := int (include "forge-agent-coverage.startDelay" .) -}}
 {{- if or (not (has $phase (list "baseline" "verify"))) (ne .Release.Namespace "cicd") -}}
 {{- fail "coverage requires an assigned agent and an offline phase in cicd" -}}
 {{- end -}}
@@ -65,7 +66,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 1800
+  activeDeadlineSeconds: {{ add 1800 $delay }}
   template:
     metadata:
       labels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}
@@ -81,6 +82,9 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
       initContainers:
+        {{- if $delay }}
+        {{- include "forge-agent-coverage.wait" (dict "image" $image "seconds" $delay) | nindent 8 }}
+        {{- end }}
         - name: prepare
           image: {{ $image | quote }}
           imagePullPolicy: Never
