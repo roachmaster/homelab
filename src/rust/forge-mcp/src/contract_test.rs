@@ -41,24 +41,48 @@ fn missing_field_is_invalid_args() {
 }
 
 #[test]
-fn error_codes_are_distinct() {
-    let codes = [
-        McError::StaleBase {
-            expected: "a".into(),
-            got: "b".into(),
-        }
-        .code(),
-        McError::StaleDigest.code(),
-        McError::GrantRevoked {
-            profile: "p".into(),
-        }
-        .code(),
-        McError::NotFound { what: "w".into() }.code(),
+fn dispatch_rejections_keep_their_codes_and_context() {
+    let errors = [
+        (
+            McError::StaleBase {
+                expected: "a".into(),
+                got: "b".into(),
+            },
+            "stale_base",
+            "stale base: expected a, got b",
+        ),
+        (
+            McError::StaleDigest,
+            "stale_digest",
+            "stale workflow policy digest",
+        ),
+        (
+            McError::GrantRevoked {
+                profile: "agy-primary".into(),
+            },
+            "grant_revoked",
+            "grant revoked or missing for profile agy-primary",
+        ),
+        (
+            McError::NotFound {
+                what: "task-1".into(),
+            },
+            "not_found",
+            "not found: task-1",
+        ),
+        (
+            McError::Unavailable {
+                detail: "dispatcher offline".into(),
+            },
+            "unavailable",
+            "unavailable: dispatcher offline",
+        ),
     ];
-    let mut sorted = codes.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(sorted.len(), codes.len());
+    for (error, code, message) in errors {
+        assert_eq!(error.code(), code);
+        assert_eq!(error.message(), message);
+        assert_eq!(error.to_string(), format!("{message} ({code})"));
+    }
 }
 
 #[test]
