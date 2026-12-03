@@ -12,6 +12,8 @@ mod crud;
 mod registration;
 #[cfg(test)]
 mod tests;
+mod work_store;
+mod workflow_transactions;
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub use crate::io_client::{AdminQuery, CrudParameter, CrudQuery};
@@ -34,3 +36,7 @@ pub use registration::{
     RECONCILER_SESSION_BINDING, USAGE_STORE_BINDING, WORKER_SESSION_BINDING, WORKER_STORE_BINDING,
     WORK_EXTERNAL_BINDING, WORK_STORE_BINDING,
 };
+
+pub(crate) use workflow_transactions::{native_statements, native_transactions};
+
+pub(crate) use work_store::pg_work_store;

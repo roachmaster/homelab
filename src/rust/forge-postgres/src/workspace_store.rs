@@ -1,10 +1,12 @@
 //! Persistent workspace tabs share one owner lock with older clients. Chat fields stay
 //! opaque for requests made by the current portal.
 use crate::{
+    dao::WorkflowTransactions,
+    io_client::TransactionMode,
     tx::Tx,
-    work_common::{col, run_session_tx, work_err},
+    work_common::{col, work_err},
     workspace_snapshot::{ascii_size, hex, valid},
-    PgConfig, PgSession,
+    PgConfig,
 };
 use forge_work::WorkError;
 use serde_json::{json, Value};
@@ -43,11 +45,8 @@ pub fn dispatch(pg: &PgConfig, body: &Value) -> Result<Value, WorkError> {
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>();
-            run_session_tx(
-                &mut PgSession::connect(pg.clone()).map_err(work_err)?,
-                false,
-                |tx| restore(tx, tab, &lease),
-            )
+            WorkflowTransactions::new(crate::boot::native_transactions(pg.clone()))
+                .run_work(TransactionMode::Default, |tx| restore(tx, tab, &lease))
         }
         Some("save") if fields.len() == 6 && fields.contains_key("snapshot") => {
             let lease = body["lease"]
@@ -65,11 +64,10 @@ pub fn dispatch(pg: &PgConfig, body: &Value) -> Result<Value, WorkError> {
             if ascii_size(snapshot) > LIMIT {
                 return Err(rejected(400, "invalid_workspace"));
             }
-            run_session_tx(
-                &mut PgSession::connect(pg.clone()).map_err(work_err)?,
-                false,
-                |tx| save(tx, tab, lease, revision, snapshot),
-            )
+            WorkflowTransactions::new(crate::boot::native_transactions(pg.clone()))
+                .run_work(TransactionMode::Default, |tx| {
+                    save(tx, tab, lease, revision, snapshot)
+                })
         }
         _ => Err(rejected(400, "invalid_workspace_request")),
     }

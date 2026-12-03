@@ -17,3 +17,10 @@ pub(crate) use crud_strategy::CrudPlan;
 pub(crate) use orchestrate::CrudManager;
 pub use policy::CrudGrant;
 pub(crate) use policy::{configured_resource, ResourcePolicy};
+
+mod work_store;
+pub use work_store::{PgWorkStore, ReviewPolicy};
+
+mod work_catalog;
+pub(crate) use work_catalog::{branch_row_dto, bridge_catalog, profile_label};
+pub use work_catalog::{PgPolicyIdentity, PgWorkCatalog};

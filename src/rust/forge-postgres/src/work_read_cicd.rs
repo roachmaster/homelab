@@ -273,7 +273,7 @@ struct StageSummary {
     excerpt: Option<String>,
 }
 impl StageSummary {
-    fn from_rows(rows: &[tokio_postgres::Row]) -> Result<Self, forge_work::WorkError> {
+    fn from_rows(rows: &[crate::io_client::DatabaseRow]) -> Result<Self, forge_work::WorkError> {
         let mut result = Self {
             passed: None,
             failed: None,
@@ -346,7 +346,7 @@ fn sealed_console(
     store: &PgWorkStore,
     project: &str,
     action: Uuid,
-    stages: &[tokio_postgres::Row],
+    stages: &[crate::io_client::DatabaseRow],
 ) -> Result<Vec<u8>, forge_work::WorkError> {
     let indices: Vec<i32> = stages
         .iter()

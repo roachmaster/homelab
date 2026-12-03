@@ -1,5 +1,6 @@
 //! Scoped PostgreSQL implementation of the JetStream outbox port.
 
+use crate::io_client::DatabaseRow;
 use crate::{AdapterError, PgConfig, PgSession, PgSessionFactory};
 use forge_core::{io_client::IoClient, provider::Factory};
 use forge_work::event_delivery::{
@@ -7,7 +8,6 @@ use forge_work::event_delivery::{
     DELIVERY_SCHEMA_VERSION, MAX_BATCH,
 };
 use std::sync::Mutex;
-use tokio_postgres::Row;
 use uuid::Uuid;
 
 /// The session identity fences publication receipts across independent relays.
@@ -95,7 +95,7 @@ fn store_error(error: AdapterError) -> DeliveryError {
     DeliveryError::Store(error.to_string())
 }
 
-fn decode_pending(row: &Row) -> Result<DeliveryEvent, DeliveryError> {
+fn decode_pending(row: &DatabaseRow) -> Result<DeliveryEvent, DeliveryError> {
     let invalid = || DeliveryError::Store("invalid pending JetStream event".into());
     let try_decode = || {
         let event_id = row.try_get("event_id")?;
@@ -119,7 +119,7 @@ fn decode_pending(row: &Row) -> Result<DeliveryEvent, DeliveryError> {
             }
             _ => return Ok(None),
         };
-        Ok::<_, tokio_postgres::Error>(Some(DeliveryEvent {
+        Ok::<_, crate::io_client::ColumnError>(Some(DeliveryEvent {
             schema_version: DELIVERY_SCHEMA_VERSION,
             event_id,
             kind,

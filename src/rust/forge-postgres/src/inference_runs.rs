@@ -1,8 +1,10 @@
 //! Admission, result completion and replay for standalone distributed inference runs.
 use crate::{
+    dao::WorkflowTransactions,
+    io_client::TransactionMode,
     tx::Tx,
-    work_common::{col, run_session_tx, work_err},
-    PgConfig, PgSession,
+    work_common::{col, work_err},
+    PgConfig,
 };
 use forge_work::WorkError;
 use serde_json::{json, Value};
@@ -19,11 +21,12 @@ fn transaction<T>(
     read: bool,
     f: impl FnOnce(&mut Tx<'_, '_>) -> Result<T, WorkError>,
 ) -> Result<T, WorkError> {
-    run_session_tx(
-        &mut PgSession::connect(pg.clone()).map_err(work_err)?,
-        read,
-        f,
-    )
+    let mode = if read {
+        TransactionMode::RepeatableRead
+    } else {
+        TransactionMode::Default
+    };
+    WorkflowTransactions::new(crate::boot::native_transactions(pg.clone())).run_work(mode, f)
 }
 fn rejected(code: &str) -> WorkError {
     WorkError::rejected(400, code)

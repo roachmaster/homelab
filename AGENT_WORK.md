@@ -11,7 +11,10 @@ selected I/O client. Each module and strategy group owns its tests.
 Table creation, column addition, and exact-key row deletion use the
 same boundaries through a separate admin Task. Their existing grants
 and POST contracts stay in the gateway. The native PostgreSQL client
-shares connection and transaction handling with row CRUD.
+shares connection and transaction handling with row CRUD. The admin
+DAO executes the lock, catalog checks, and exact delete over a
+transaction-scoped statement client. Branch tests script those
+statements and assert ordering, bound values, and early rejection.
 
 The initial `agent_labels` resource needs a provisioned table and a
 dedicated role before deployment. Its real SQL test is part of the main
@@ -24,6 +27,14 @@ gateway injects prepared SQL queries, the host injects typed async reads,
 and Studio injects its existing store client. These native strategies share
 the driver dial in `forge-postgres`; each retains its own role and session
 settings. `forge-repo audit-postgres-connections src/rust` locates the dial.
+
+The work store, workflow coordinator, external workflow coordinator, and
+runner catalog use injected transaction and statement clients. Readiness
+and policy projections live in the manager, catalog statements live in
+the DAO, and native sessions live under `io_client/strategies/`. The
+scripted checks cover scope rejection, transaction identity, preserved
+domain errors, and catalog projection from typed rows. PostgreSQL
+locking and commit behavior stay in the disposable PG16 suite.
 
 ## December 3 coverage assignments
 

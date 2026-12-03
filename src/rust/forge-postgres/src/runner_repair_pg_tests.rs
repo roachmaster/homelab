@@ -82,10 +82,7 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
     });
     // Exact committed replay keeps the original private receipt and consumes no round.
     let command = &request["command"];
-    let mut ready = RepairSubmit {
-        service: Arc::clone(&normal.service),
-        pg: pg.clone(),
-    };
+    let mut ready = RepairSubmit::new(Arc::clone(&normal.service), &pg);
     let submit = forge_work_publication::delivery_repair::RepairSubmit {
         project_alias: "homelab".into(),
         base_revision: "a".repeat(40),

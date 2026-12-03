@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use crate::io_client::DatabaseRow;
 use forge_jenkins::config::JenkinsConfig;
 use forge_jenkins::events::{
     parse_utc_timestamp, validate_build_url, validate_commit_sha, validate_identifier,
@@ -24,7 +25,7 @@ use forge_jenkins::store::{
 };
 use serde_json::{json, Value};
 use tokio_postgres::types::ToSql;
-use tokio_postgres::{AsyncMessage, Row};
+use tokio_postgres::AsyncMessage;
 use uuid::Uuid;
 
 use crate::client::PgSession;
@@ -54,7 +55,7 @@ fn bind(values: &[SqlValue]) -> Vec<&(dyn ToSql + Sync)> {
         .collect()
 }
 
-fn row_json(row: &Row) -> Value {
+fn row_json(row: &DatabaseRow) -> Value {
     row.get::<_, Value>("j")
 }
 

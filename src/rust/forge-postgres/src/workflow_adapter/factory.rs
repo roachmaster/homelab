@@ -1,29 +1,33 @@
 use serde_json::Value;
 use uuid::Uuid;
 
-use forge_core::provider::Factory;
+use std::sync::Arc;
 
 use forge_work::work_error::WorkError;
 use forge_work::workflow_tx::{WorkflowTx, WorkflowTxFactory};
 
-use crate::error::AdapterError;
-use crate::factory::PgSessionFactory;
+use crate::dao::WorkflowTransactions;
+use crate::io_client::{TransactionClient, TransactionMode};
 use crate::work_common::work_err;
 
 use super::sql_binding::{refs, Params};
-use super::{WorkflowTxImpl, MARKER};
+use super::WorkflowTxImpl;
 
 pub struct PgWorkflowTxFactory {
-    factory: PgSessionFactory,
+    transactions: WorkflowTransactions,
     owner: String,
     allowed_projects: Vec<String>,
     transition_store: Option<crate::work_store::PgWorkStore>,
 }
 
 impl PgWorkflowTxFactory {
-    pub fn new(factory: PgSessionFactory, owner: String, allowed_projects: Vec<String>) -> Self {
+    pub fn new(
+        transactions: Arc<dyn TransactionClient>,
+        owner: String,
+        allowed_projects: Vec<String>,
+    ) -> Self {
         Self {
-            factory,
+            transactions: WorkflowTransactions::new(transactions),
             owner,
             allowed_projects,
             transition_store: None,
@@ -57,16 +61,17 @@ impl WorkflowTxFactory for PgWorkflowTxFactory {
         read_only: bool,
         body: &mut dyn FnMut(&mut dyn WorkflowTx) -> Result<Value, WorkError>,
     ) -> Result<Value, WorkError> {
-        let mut session = self.factory.create().map_err(work_err)?;
-        let slot: std::cell::RefCell<Option<WorkError>> = std::cell::RefCell::new(None);
         let owner = self.owner.clone();
         let allowed = self.allowed_projects.clone();
-        let out = session.in_tx(|tx| {
+        self.transactions.run_work(TransactionMode::Default, |tx| {
             if read_only {
-                tx.call_void("SET TRANSACTION READ ONLY", &[])?;
+                tx.call_void("SET TRANSACTION READ ONLY", &[])
+                    .map_err(work_err)?;
             }
-            tx.call_void("SET LOCAL lock_timeout='5s'", &[])?;
-            tx.call_void("SET LOCAL statement_timeout='10s'", &[])?;
+            tx.call_void("SET LOCAL lock_timeout='5s'", &[])
+                .map_err(work_err)?;
+            tx.call_void("SET LOCAL statement_timeout='10s'", &[])
+                .map_err(work_err)?;
             let scope = tx.scope_id();
             let mut handle = WorkflowTxImpl {
                 tx,
@@ -75,21 +80,8 @@ impl WorkflowTxFactory for PgWorkflowTxFactory {
                 transition_store: self.transition_store.as_ref(),
                 scope,
             };
-            match body(&mut handle) {
-                Ok(value) => Ok(value),
-                Err(error) => {
-                    *slot.borrow_mut() = Some(error);
-                    Err(AdapterError::Protocol(MARKER.to_string()))
-                }
-            }
-        });
-        match out {
-            Ok(value) => Ok(value),
-            Err(adapter) => match slot.into_inner() {
-                Some(error) => Err(error),
-                None => Err(work_err(adapter)),
-            },
-        }
+            body(&mut handle)
+        })
     }
 
     fn native_timeout_candidates(
@@ -245,9 +237,8 @@ impl WorkflowTxFactory for PgWorkflowTxFactory {
     }
 
     fn handoff_available(&self) -> Result<bool, WorkError> {
-        let mut session = self.factory.create().map_err(work_err)?;
-        session
-            .in_tx(|tx| {
+        self.transactions
+            .run(TransactionMode::Default, |tx| {
                 tx.call_bool(
                     "SELECT to_regprocedure('forge_agent.coding_workflow_author_handoff(uuid)') IS NOT NULL AS available",
                     &[],
@@ -298,9 +289,9 @@ impl PgWorkflowTxFactory {
     /// passes): statement timeouts as in run(), rows rendered
     /// by the query's own to_jsonb projection.
     fn scan_rows(&self, sql: &str, params: &Params) -> Result<Vec<Value>, WorkError> {
-        let mut session = self.factory.create().map_err(work_err)?;
-        let rows = session
-            .in_tx(|tx| {
+        let rows = self
+            .transactions
+            .run(TransactionMode::Default, |tx| {
                 tx.call_void("SET TRANSACTION READ ONLY", &[])?;
                 tx.call_void("SET LOCAL lock_timeout='5s'", &[])?;
                 tx.call_void("SET LOCAL statement_timeout='10s'", &[])?;

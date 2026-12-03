@@ -11,7 +11,7 @@ use forge_work::work_requests::ResumeRequest;
 use forge_work::workflow::WorkflowDecisionPort;
 use forge_work::{WorkAdmissionPort, WorkDecisionPort};
 
-use crate::work_common::work_err;
+use crate::work_common::{run_tx, work_err};
 use crate::work_store::PgWorkStore;
 
 pub struct PgWorkflowDecisions {
@@ -24,18 +24,16 @@ impl PgWorkflowDecisions {
     }
 
     fn repair_task_id(&self, review_id: uuid::Uuid) -> Result<Option<String>, WorkError> {
-        let mut session = self.store.session()?;
-        session.in_tx(|tx| {
+        run_tx(&self.store, |tx| {
             let params: &[&(dyn ToSql + Sync)] = &[&review_id];
             let rows = tx.query_rows(
                 "SELECT repair_task_id::text AS repair_task_id FROM forge_agent.coding_reviews WHERE review_id=$1",
                 params,
-            )?;
+            ).map_err(work_err)?;
             Ok(rows
                 .first()
                 .and_then(|row| row.get::<usize, Option<String>>(0)))
         })
-        .map_err(work_err)
     }
 }
 
@@ -100,51 +98,46 @@ impl WorkflowDecisionPort for PgWorkflowDecisions {
         // Authority re-validation in its own transaction (the
         // F4c/F5a fused split): the task binding plus the
         // workflow/peer rows the authority was minted against.
-        let mut session = self.store.session()?;
         let project = request.project_alias.clone();
         let task_id = request.task_id;
-        let verdict = session
-            .in_tx(|tx| {
-                let params: &[&(dyn ToSql + Sync)] =
-                    &[&self.store.owner, &project, &task_id];
-                let rows = tx.query_rows(
+        let verdict = run_tx(&self.store, |tx| {
+            let params: &[&(dyn ToSql + Sync)] = &[&self.store.owner, &project, &task_id];
+            let rows = tx.query_rows(
                     "SELECT to_jsonb(t) AS doc FROM (SELECT * FROM forge_agent.coding_tasks WHERE (owner_id, project_alias, id) = ($1, $2, $3) FOR UPDATE) t",
                     params,
-                )?;
-                let Some(task) = rows
-                    .first()
-                    .and_then(|row| row.get::<usize, Option<Value>>(0))
-                else {
-                    return Ok(json!({"found": false, "valid": false}));
-                };
-                let mut valid =
-                    authority.validate(&task, "reviewer_correction").is_ok();
-                let workflow_params: &[&(dyn ToSql + Sync)] = &[&authority.workflow_id];
-                let workflows = tx.query_rows(
+                ).map_err(work_err)?;
+            let Some(task) = rows
+                .first()
+                .and_then(|row| row.get::<usize, Option<Value>>(0))
+            else {
+                return Ok(json!({"found": false, "valid": false}));
+            };
+            let mut valid = authority.validate(&task, "reviewer_correction").is_ok();
+            let workflow_params: &[&(dyn ToSql + Sync)] = &[&authority.workflow_id];
+            let workflows = tx
+                .query_rows(
                     "SELECT enabled, phase FROM forge_agent.coding_workflows WHERE workflow_id=$1",
                     workflow_params,
-                )?;
-                valid = valid
-                    && workflows.first().map(|row| {
-                        row.get::<usize, bool>(0)
-                            && row.get::<usize, String>(1) == "code_review"
-                    }) == Some(true);
-                let peer_params: &[&(dyn ToSql + Sync)] = &[&authority.peer_id];
-                let peers = tx.query_rows(
+                )
+                .map_err(work_err)?;
+            valid = valid
+                && workflows.first().map(|row| {
+                    row.get::<usize, bool>(0) && row.get::<usize, String>(1) == "code_review"
+                }) == Some(true);
+            let peer_params: &[&(dyn ToSql + Sync)] = &[&authority.peer_id];
+            let peers = tx.query_rows(
                     "SELECT status, target_sha256, reviewer_task_id FROM forge_agent.coding_workflow_reviews WHERE workflow_review_id=$1",
                     peer_params,
-                )?;
-                valid = valid
-                    && peers.first().map(|row| {
-                        row.get::<usize, String>(0) == "reviewing"
-                            && row.get::<usize, Option<String>>(1).as_deref()
-                                == Some(authority.target_sha256.as_str())
-                            && row.get::<usize, Option<uuid::Uuid>>(2)
-                                == Some(task_id)
-                    }) == Some(true);
-                Ok(json!({"found": true, "valid": valid}))
-            })
-            .map_err(work_err)?;
+                ).map_err(work_err)?;
+            valid = valid
+                && peers.first().map(|row| {
+                    row.get::<usize, String>(0) == "reviewing"
+                        && row.get::<usize, Option<String>>(1).as_deref()
+                            == Some(authority.target_sha256.as_str())
+                        && row.get::<usize, Option<uuid::Uuid>>(2) == Some(task_id)
+                }) == Some(true);
+            Ok(json!({"found": true, "valid": valid}))
+        })?;
         if verdict["found"] != json!(true) {
             return Err(WorkError::not_found("task"));
         }
@@ -188,27 +181,23 @@ impl WorkflowDecisionPort for PgWorkflowDecisions {
         // Authority re-validation in its own transaction (the
         // F4c/F5a fused split): the native-retry authority
         // binds only the locked task row.
-        let mut session = self.store.session()?;
         let project = request.project_alias.clone();
         let task_id = request.task_id;
-        let verdict = session
-            .in_tx(|tx| {
-                let params: &[&(dyn ToSql + Sync)] =
-                    &[&self.store.owner, &project, &task_id];
-                let rows = tx.query_rows(
+        let verdict = run_tx(&self.store, |tx| {
+            let params: &[&(dyn ToSql + Sync)] = &[&self.store.owner, &project, &task_id];
+            let rows = tx.query_rows(
                     "SELECT to_jsonb(t) AS doc FROM (SELECT * FROM forge_agent.coding_tasks WHERE (owner_id, project_alias, id) = ($1, $2, $3) FOR UPDATE) t",
                     params,
-                )?;
-                let Some(task) = rows
-                    .first()
-                    .and_then(|row| row.get::<usize, Option<Value>>(0))
-                else {
-                    return Ok(json!({"found": false, "valid": false}));
-                };
-                let valid = authority.validate(&task, "native_timeout").is_ok();
-                Ok(json!({"found": true, "valid": valid}))
-            })
-            .map_err(work_err)?;
+                ).map_err(work_err)?;
+            let Some(task) = rows
+                .first()
+                .and_then(|row| row.get::<usize, Option<Value>>(0))
+            else {
+                return Ok(json!({"found": false, "valid": false}));
+            };
+            let valid = authority.validate(&task, "native_timeout").is_ok();
+            Ok(json!({"found": true, "valid": valid}))
+        })?;
         if verdict["found"] != json!(true) {
             return Err(WorkError::not_found("task"));
         }
@@ -234,27 +223,23 @@ impl WorkflowDecisionPort for PgWorkflowDecisions {
         // Authority re-validation in its own transaction (the
         // F4c/F5a fused split): the plan-lineage authority
         // binds only the locked task row.
-        let mut session = self.store.session()?;
         let project = request.project_alias.clone();
         let task_id = request.task_id;
-        let verdict = session
-            .in_tx(|tx| {
-                let params: &[&(dyn ToSql + Sync)] =
-                    &[&self.store.owner, &project, &task_id];
-                let rows = tx.query_rows(
+        let verdict = run_tx(&self.store, |tx| {
+            let params: &[&(dyn ToSql + Sync)] = &[&self.store.owner, &project, &task_id];
+            let rows = tx.query_rows(
                     "SELECT to_jsonb(t) AS doc FROM (SELECT * FROM forge_agent.coding_tasks WHERE (owner_id, project_alias, id) = ($1, $2, $3) FOR UPDATE) t",
                     params,
-                )?;
-                let Some(task) = rows
-                    .first()
-                    .and_then(|row| row.get::<usize, Option<Value>>(0))
-                else {
-                    return Ok(json!({"found": false, "valid": false}));
-                };
-                let valid = authority.validate(&task, "plan_lineage_fix").is_ok();
-                Ok(json!({"found": true, "valid": valid}))
-            })
-            .map_err(work_err)?;
+                ).map_err(work_err)?;
+            let Some(task) = rows
+                .first()
+                .and_then(|row| row.get::<usize, Option<Value>>(0))
+            else {
+                return Ok(json!({"found": false, "valid": false}));
+            };
+            let valid = authority.validate(&task, "plan_lineage_fix").is_ok();
+            Ok(json!({"found": true, "valid": valid}))
+        })?;
         if verdict["found"] != json!(true) {
             return Err(WorkError::not_found("task"));
         }

@@ -15,7 +15,6 @@ use forge_work::workflow::{ExternalWorkflowHook, RunOnceHook};
 use forge_work::workflow_factory::WorkflowCoordinatorFactory;
 
 use crate::external_adapter::PgExternalTxFactory;
-use crate::factory::PgSessionFactory;
 
 use super::hooks::{
     build_delivery_repair, build_external_store, build_workflow_store, ExternalMaintenance,
@@ -150,7 +149,8 @@ pub(super) fn workflow_thread_main(
         pg,
         receiver,
     } = start;
-    let external_store = build_external_store(&config, &pg)?;
+    let external_store =
+        build_external_store(&config, crate::boot::native_transactions(pg.clone()))?;
     let workflow_store = build_workflow_store(&config, &pg)?;
     let correction = Rc::new(ReviewerCorrectionProvider::new(Rc::clone(&workflow_store)));
     let owner_control = OwnerControlProvider::new(workflow_store, Some(correction));
@@ -158,7 +158,7 @@ pub(super) fn workflow_thread_main(
         if config.profiles.iter().any(|p| p.is_external()) {
             Some(Box::new(ExternalMaintenance {
                 factory: PgExternalTxFactory::new(
-                    PgSessionFactory::new(pg.clone()),
+                    crate::boot::native_transactions(pg.clone()),
                     config.owner.clone(),
                 ),
             }))

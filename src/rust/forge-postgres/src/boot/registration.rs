@@ -14,7 +14,7 @@ use crate::proxy::{Proxy, ProxyConfig, ProxyFactory};
 use crate::publication_store_adapter::PgPublicationStore;
 use crate::review_store::PgReviewStore;
 use crate::usage_store_adapter::PgUsageStore;
-use crate::work_store::{PgWorkStore, ReviewPolicy};
+use crate::work_store::ReviewPolicy;
 use forge_clients::boot::FACADE_BINDING;
 use forge_clients::git::GIT_BINDING as CLIENT_GIT_BINDING;
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
@@ -219,28 +219,7 @@ impl Factory<PgSession> for SessionFactory {
     }
 }
 
-/// Repeatable `Factory` for `PgWorkStore`.
-#[derive(Clone, Debug)]
-pub struct WorkStoreFactory {
-    config: PgConfig,
-    allowed_projects: Vec<String>,
-    max_pending: i64,
-    repair_policy: ReviewPolicy,
-}
-
-impl Factory<PgWorkStore> for WorkStoreFactory {
-    type Error = BootError;
-
-    fn create(&self) -> Result<PgWorkStore, Self::Error> {
-        Ok(PgWorkStore::new(
-            PgSessionFactory::new(self.config.clone()),
-            self.config.owner.clone(),
-            self.allowed_projects.clone(),
-            self.max_pending,
-            self.repair_policy.clone(),
-        ))
-    }
-}
+pub use super::work_store::WorkStoreFactory;
 
 /// Repeatable `Factory` for `PgPublicationStore`.
 #[derive(Clone, Debug)]

@@ -1,5 +1,6 @@
 //! Prepares and submits authorized PostgreSQL administration statements.
 
+use super::admin_statements::AdminStatements;
 use crate::io_client::{AdminClient, AdminExecution, AdminQuery, CrudConnection, ExactDelete};
 use crate::manager::AdminPlan;
 use crate::task::{admin_identifier, AdminAction, AdminColumn, AdminError, AdminOutcome};
@@ -20,6 +21,27 @@ impl AdminDao {
             connection: Arc::clone(&self.connection),
             operation: prepare(plan)?,
         })
+    }
+}
+
+/// Runs the prepared plan using one caller-owned transaction.
+pub(crate) async fn execute_admin(
+    tx: &impl AdminStatements,
+    operation: AdminExecution,
+) -> Result<AdminOutcome, AdminError> {
+    match operation {
+        AdminExecution::Ddl { sql, outcome } => {
+            tx.execute(&sql).await?;
+            Ok(outcome)
+        }
+        AdminExecution::Delete(plan) => {
+            tx.execute(&plan.lock_sql).await?;
+            let safe = tx.table_is_safe(plan.safety_sql, &plan.target).await?;
+            plan.require_safe(safe)?;
+            let columns = tx.primary_key(plan.key_sql, &plan.target).await?;
+            let statement = plan.bind(columns)?;
+            Ok(AdminOutcome::RowDeleted(tx.delete(statement).await?))
+        }
     }
 }
 

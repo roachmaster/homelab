@@ -15,7 +15,7 @@ pub mod factory;
 pub mod gpu_adapter;
 pub mod gpu_worker;
 pub mod inference_runs;
-mod io_client;
+pub mod io_client;
 pub use io_client::open as open_native_session;
 pub mod jenkins_store_adapter;
 #[cfg(test)]

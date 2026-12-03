@@ -1,4 +1,4 @@
-//! The ExternalTx port over PgSession/Tx (F6): the
+//! The ExternalTx port over injected transactions (F6): the
 //! forge_external_workflow.* tables plus the coding_* reads
 //! the external process manager interleaves, rows rendered
 //! through to_jsonb in the Python dict shape. Also the
@@ -6,29 +6,29 @@
 //! the PgExternalWorkflow composition the host binds.
 
 use serde_json::Value;
+use std::sync::Arc;
 use uuid::Uuid;
-
-use forge_core::provider::Factory;
 
 use forge_work::external_dto::validate_external_artifact;
 use forge_work::external_tx::{ExternalTx, ExternalTxFactory};
 use forge_work::work_error::WorkError;
 
-use crate::error::AdapterError;
-use crate::factory::PgSessionFactory;
+use crate::dao::WorkflowTransactions;
+use crate::io_client::{TransactionClient, TransactionMode};
 use crate::tx::Tx;
 use crate::work_common::work_err;
 
-const MARKER: &str = "forge-work: parked WorkError";
-
 pub struct PgExternalTxFactory {
-    factory: PgSessionFactory,
+    transactions: WorkflowTransactions,
     owner: String,
 }
 
 impl PgExternalTxFactory {
-    pub fn new(factory: PgSessionFactory, owner: String) -> Self {
-        Self { factory, owner }
+    pub fn new(transactions: Arc<dyn TransactionClient>, owner: String) -> Self {
+        Self {
+            transactions: WorkflowTransactions::new(transactions),
+            owner,
+        }
     }
 
     pub fn owner(&self) -> &str {
@@ -42,34 +42,22 @@ impl ExternalTxFactory for PgExternalTxFactory {
         read_only: bool,
         body: &mut dyn FnMut(&mut dyn ExternalTx) -> Result<Value, WorkError>,
     ) -> Result<Value, WorkError> {
-        let mut session = self.factory.create().map_err(work_err)?;
-        let slot: std::cell::RefCell<Option<WorkError>> = std::cell::RefCell::new(None);
         let owner = self.owner.clone();
-        let out = session.in_tx(|tx| {
+        self.transactions.run_work(TransactionMode::Default, |tx| {
             if read_only {
-                tx.call_void("SET TRANSACTION READ ONLY", &[])?;
+                tx.call_void("SET TRANSACTION READ ONLY", &[])
+                    .map_err(work_err)?;
             }
             // work_external_workflow._transaction's local
             // timeouts (the WorkStore's are 5s; the external
             // store sets 4s).
-            tx.call_void("SET LOCAL lock_timeout='4s'", &[])?;
-            tx.call_void("SET LOCAL statement_timeout='10s'", &[])?;
+            tx.call_void("SET LOCAL lock_timeout='4s'", &[])
+                .map_err(work_err)?;
+            tx.call_void("SET LOCAL statement_timeout='10s'", &[])
+                .map_err(work_err)?;
             let mut handle = ExternalTxImpl { tx, owner: &owner };
-            match body(&mut handle) {
-                Ok(value) => Ok(value),
-                Err(error) => {
-                    *slot.borrow_mut() = Some(error);
-                    Err(AdapterError::Protocol(MARKER.to_string()))
-                }
-            }
-        });
-        match out {
-            Ok(value) => Ok(value),
-            Err(adapter) => match slot.into_inner() {
-                Some(error) => Err(error),
-                None => Err(work_err(adapter)),
-            },
-        }
+            body(&mut handle)
+        })
     }
 }
 
@@ -103,7 +91,7 @@ pub(crate) fn enqueue_work_admission(
         owner: &store.owner,
     };
     if let Some(workflow) =
-        crate::runner_composition::build_external_store(config, store.factory.config())?
+        crate::runner_composition::build_external_store(config, store.transactions.client())?
     {
         if workflow.manages(project) {
             return workflow.admit(&mut handle, project, task);
@@ -123,7 +111,7 @@ pub(crate) fn project_workflow(
         return Ok(None);
     };
     let Some(workflow) =
-        crate::runner_composition::build_external_store(config, store.factory.config())?
+        crate::runner_composition::build_external_store(config, store.transactions.client())?
     else {
         return Ok(None);
     };

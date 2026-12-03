@@ -35,7 +35,7 @@ fn insert_review_retry(
     tx: &mut crate::tx::Tx<'_, '_>,
     store: &PgWorkStore,
     task: &ControlTask,
-    review: &tokio_postgres::Row,
+    review: &crate::io_client::DatabaseRow,
     note: &str,
 ) -> Result<Uuid, forge_work::WorkError> {
     let review_id: Uuid = review
@@ -69,7 +69,7 @@ pub(crate) fn append_review_retry(
     tx: &mut crate::tx::Tx<'_, '_>,
     store: &PgWorkStore,
     task: &ControlTask,
-    review: &tokio_postgres::Row,
+    review: &crate::io_client::DatabaseRow,
     note: &str,
 ) -> Result<Uuid, forge_work::WorkError> {
     let max = retry_policy_max(tx, store, task)?;

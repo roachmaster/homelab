@@ -12,7 +12,8 @@ fn api(config: &WorkApiConfig, pg: &PgConfig) -> Arc<WorkApiService> {
             Arc::new(pg_work_store(config, pg).unwrap()),
             Arc::new(pg_work_store(config, pg).unwrap()),
             Arc::new(PgWorkCatalog {
-                pg: pg.clone(),
+                dao: CatalogDao::new(native_statements(pg.clone())),
+                transactions: WorkflowTransactions::new(native_transactions(pg.clone())),
                 owner: config.owner.clone(),
                 has_external_profiles: false,
                 delivery_enabled: false,

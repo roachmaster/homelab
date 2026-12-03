@@ -2,6 +2,7 @@
 //! qualification receipts and never change any live task/build status.
 use super::*;
 use crate::pg_fixture::DisposablePostgresCluster;
+use crate::{PgWorkStore, ReviewPolicy};
 use forge_work::work_api::{WorkCommand, WorkDestination};
 
 pub(super) struct ReadFixture<'a> {
@@ -231,7 +232,7 @@ pub(super) fn exercise(scope: ReadFixture<'_>) {
         "Bound main console\n"
     );
     let store = PgWorkStore::new(
-        PgSessionFactory::new(scope.pg.clone()),
+        crate::boot::native_transactions(scope.pg.clone()),
         scope.pg.owner.clone(),
         vec!["homelab".into()],
         32,

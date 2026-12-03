@@ -14,23 +14,23 @@ use forge_work::work_error::WorkError;
 use forge_work::workflow::{ExternalWorkflowHook, RunOnceHook};
 use forge_work::workflow_factory::WorkflowStoreFactory;
 
-use crate::client::PgSession;
+use crate::boot::pg_work_store;
 use crate::config::PgConfig;
+use crate::dao::RepairReceiptDao;
 use crate::external_adapter::PgExternalTxFactory;
-use crate::factory::PgSessionFactory;
 use crate::work_common::work_err;
 use crate::workflow_adapter::PgWorkflowTxFactory;
 use crate::workflow_decision::PgWorkflowDecisions;
 
 use super::control::{workflow_thread_main, ControlRequest};
-use super::{coordinator_config, pg_work_store};
+use super::coordinator_config;
 
 pub(super) fn pg_workflow_tx_factory(
     config: &WorkApiConfig,
     pg: &PgConfig,
 ) -> Result<PgWorkflowTxFactory, WorkError> {
     PgWorkflowTxFactory::new(
-        PgSessionFactory::new(pg.clone()),
+        crate::boot::native_transactions(pg.clone()),
         config.owner.clone(),
         config.allowed_projects.clone(),
     )
@@ -95,8 +95,20 @@ impl forge_work_publication::delivery_repair::RepairSnapshotsPort for RepairSnap
 }
 
 pub(super) struct RepairSubmit {
-    pub(super) service: Arc<WorkApiService>,
-    pub(super) pg: PgConfig,
+    service: Arc<WorkApiService>,
+    receipts: RepairReceiptDao,
+}
+
+impl RepairSubmit {
+    pub(super) fn new(service: Arc<WorkApiService>, pg: &PgConfig) -> Self {
+        Self {
+            service,
+            receipts: RepairReceiptDao::new(
+                crate::boot::native_statements(pg.clone()),
+                pg.owner.clone(),
+            ),
+        }
+    }
 }
 
 impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit {
@@ -137,14 +149,8 @@ impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit 
             .as_str()
             .and_then(|text| Uuid::parse_str(text).ok())
             .ok_or_else(|| WorkError::store("Repair admission returned no task"))?;
-        let mut session = PgSession::connect(self.pg.clone()).map_err(work_err)?;
-        session
-            .call_json(
-                "SELECT e.payload FROM forge_agent.coding_events e JOIN forge_agent.coding_tasks t ON (t.owner_id,t.project_alias,t.id)=(e.owner_id,e.project_alias,e.task_id) WHERE e.owner_id=$1 AND e.project_alias=$2 AND e.task_id=$3 AND e.sequence=1 AND e.event_kind='queued' AND t.idempotency_key=$4",
-                &[&self.pg.owner, &submit.project_alias, &task, &submit.idempotency_key],
-            )
-            .map_err(work_err)?
-            .ok_or_else(|| WorkError::store("Repair admission queued receipt unavailable"))
+        self.receipts
+            .queued(&submit.project_alias, task, &submit.idempotency_key)
     }
 }
 
@@ -184,10 +190,7 @@ pub(super) fn build_delivery_repair(
             config: config.clone(),
         }),
         Box::new(store),
-        Box::new(RepairSubmit {
-            service: Arc::clone(service),
-            pg: pg.clone(),
-        }),
+        Box::new(RepairSubmit::new(Arc::clone(service), pg)),
         "delivery-repair",
     )
     .map_err(WorkError::store)
@@ -266,15 +269,12 @@ impl WorkflowThreadStart {
 
 pub(crate) fn build_external_store(
     config: &WorkApiConfig,
-    pg: &PgConfig,
+    transactions: Arc<dyn crate::io_client::TransactionClient>,
 ) -> Result<Option<Rc<ExternalWorkflowStore>>, WorkError> {
     if config.external_workflows.is_empty() {
         return Ok(None);
     }
-    let tx_factory = Arc::new(PgExternalTxFactory::new(
-        PgSessionFactory::new(pg.clone()),
-        config.owner.clone(),
-    ));
+    let tx_factory = Arc::new(PgExternalTxFactory::new(transactions, config.owner.clone()));
     let profiles: BTreeMap<String, forge_work::external_workflow::ExternalProfileInfo> = config
         .profiles
         .iter()

@@ -1,12 +1,10 @@
-//! The WorkflowTx port over PgSession/Tx (the fused store split
+//! The WorkflowTx port over injected transactions (the fused store split
 //! of forge-work-v2-design.yaml): row loads render through
 //! to_jsonb so rows arrive in the Python dict shape, generic
 //! inserts/updates build over a column-type discipline, and the
 //! bespoke probes transcribe work_workflow.py's SQL directly.
 
 use crate::tx::Tx;
-
-pub(super) const MARKER: &str = "forge-work: parked WorkError";
 
 pub(super) struct WorkflowTxImpl<'x, 't, 'c, 'o> {
     pub(super) tx: &'x mut Tx<'t, 'c>,
@@ -44,3 +42,7 @@ mod tests;
 
 #[path = "../workflow_transition.rs"]
 pub(super) mod transition;
+
+#[cfg(test)]
+#[path = "tests/transactions.rs"]
+mod transaction_tests;

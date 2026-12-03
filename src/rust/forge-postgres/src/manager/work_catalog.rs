@@ -1,7 +1,8 @@
+//! Projects catalog observations into scoped readiness, policy, and branch views.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
-use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
 use forge_work::catalog::{AgentProfile, ProjectCatalog, Recipe, WorkCatalog};
@@ -10,19 +11,22 @@ use forge_work::work_api::{PolicyIdentityPort, WorkCatalogPort};
 use forge_work::work_config::WorkApiConfig;
 use forge_work::work_error::WorkError;
 
-use crate::client::PgSession;
-use crate::config::PgConfig;
-use crate::work_common::{format_ts, work_err};
+use crate::dao::catalog::{self, identity_ready, register_identity, CatalogDao};
+use crate::dao::WorkflowTransactions;
+use crate::io_client::TransactionMode;
+use crate::tx::Tx;
+use crate::work_common::format_ts;
 use crate::work_store::PgWorkStore;
 
-use super::{pg_work_store, MODE_ORDER, WORKER_FRESHNESS_SECONDS};
+const WORKER_FRESHNESS_SECONDS: f64 = 90.0;
+const MODE_ORDER: [&str; 3] = ["plan", "review", "implement"];
 
 // ---------------------------------------------------------------------
 // Policy identity port (WorkStore.policy_identity)
 // ---------------------------------------------------------------------
 
 pub struct PgPolicyIdentity {
-    pub(super) store: PgWorkStore,
+    pub(crate) store: PgWorkStore,
 }
 
 impl PolicyIdentityPort for PgPolicyIdentity {
@@ -66,15 +70,16 @@ fn policy_document(snapshot: &Value) -> Value {
 // ---------------------------------------------------------------------
 
 pub struct PgWorkCatalog {
-    pub(super) pg: PgConfig,
-    pub(super) owner: String,
-    pub(super) has_external_profiles: bool,
-    pub(super) delivery_enabled: bool,
-    pub(super) retry_events: bool,
+    pub(crate) dao: CatalogDao,
+    pub(crate) transactions: WorkflowTransactions,
+    pub(crate) owner: String,
+    pub(crate) has_external_profiles: bool,
+    pub(crate) delivery_enabled: bool,
+    pub(crate) retry_events: bool,
 }
 
 /// work_config's profile label: the frozen label or the alias.
-pub(super) fn profile_label(config: &WorkApiConfig, alias: &str) -> String {
+pub(crate) fn profile_label(config: &WorkApiConfig, alias: &str) -> String {
     config
         .profile(alias)
         .and_then(|profile| profile.label.clone())
@@ -82,23 +87,13 @@ pub(super) fn profile_label(config: &WorkApiConfig, alias: &str) -> String {
 }
 
 impl PgWorkCatalog {
-    fn session(&self) -> Result<PgSession, WorkError> {
-        PgSession::connect(self.pg.clone())
-            .map_err(|error| WorkError::store(format!("catalog session: {error}")))
-    }
-
     fn external_entries(&self) -> Result<Vec<ExternalReadiness>, WorkError> {
         if !self.has_external_profiles {
             return Ok(Vec::new());
         }
-        let mut session = self.session()?;
-        let params: &[&(dyn ToSql + Sync)] = &[&self.owner];
-        let entries = session
-            .call_json(
-                "SELECT forge_external_agent_api.catalogue($1) AS entries",
-                params,
-            )
-            .map_err(work_err)?
+        let entries = self
+            .dao
+            .external_readiness(&self.owner)?
             .unwrap_or(Value::Null);
         let list = entries
             .as_array()
@@ -124,22 +119,15 @@ impl WorkCatalogPort for PgWorkCatalog {
                 "Catalog requires matching frozen WorkConfig",
             ));
         }
-        let mut session = self.session()?;
+        let mut reader = self.dao.acquire()?;
+        let mut session = Tx::new(reader.as_mut());
         let external = self.external_entries()?;
         let mut worker_status = "unknown";
         let mut observed_at: Option<String> = None;
         let mut advertised_revisions: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut advertised_modes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-        let rows = {
-            let params: &[&(dyn ToSql + Sync)] = &[&self.owner, &WORKER_FRESHNESS_SECONDS];
-            session
-                .query_rows(
-                    "SELECT worker_id, policy_digest, projects, profiles, observed_at, (observed_at >= clock_timestamp() - make_interval(secs => $2)) AS is_fresh FROM forge_agent.coding_worker_readiness WHERE owner_id = $1 ORDER BY observed_at DESC, worker_id ASC",
-                    params,
-                )
-                .map_err(work_err)?
-        };
+        let rows = catalog::worker_readiness(&mut session, &self.owner, WORKER_FRESHNESS_SECONDS)?;
         if let Some(first) = rows.first() {
             let observed: chrono::DateTime<chrono::Utc> = first
                 .try_get("observed_at")
@@ -284,13 +272,7 @@ impl WorkCatalogPort for PgWorkCatalog {
             }
         }
         {
-            let params: &[&(dyn ToSql + Sync)] = &[&self.owner];
-            let merged = session
-                .query_rows(
-                    "SELECT DISTINCT ON (a.project_alias) a.project_alias, a.finish_receipt->'receipt'->>'merge_commit' AS merge_commit FROM forge_agent.coding_workflow_actions a JOIN forge_agent.coding_workflows w USING (workflow_id) WHERE a.owner_id = $1 AND a.kind = 'merge' AND a.status = 'completed' AND a.finish_receipt->>'status' = 'merged' AND a.finish_receipt->'receipt'->>'merge_commit' = a.intent->>'merge_commit' AND w.phase = 'completed' ORDER BY a.project_alias, a.updated_at DESC, a.action_id DESC",
-                    params,
-                )
-                .map_err(work_err)?;
+            let merged = catalog::merged_projects(&mut session, &self.owner)?;
             for row in &merged {
                 let alias: String = row
                     .try_get("project_alias")
@@ -364,10 +346,12 @@ impl WorkCatalogPort for PgWorkCatalog {
         if self.delivery_enabled {
             for project in &mut projects {
                 let alias = project["alias"].as_str().unwrap_or_default().to_string();
-                if let Some(head) = self.delivery_head(&mut session, &alias)? {
+                if let Some(head) = catalog::delivery_head(&mut session, &alias)? {
                     project["base_revision"] = json!(head);
                 }
-                if let Some(delivery) = self.delivery_projection(&mut session, &alias)? {
+                if let Some(delivery) =
+                    catalog::delivery_projection(&mut session, &alias, self.retry_events)?
+                {
                     project["delivery"] = delivery;
                 }
             }
@@ -436,61 +420,6 @@ fn project_summary(snapshot: &Value) -> Value {
     Value::Object(summary)
 }
 
-/// Whether the identity catalog (M44) exists yet
-/// (WorkStore._identity_catalog_ready).
-fn identity_ready(tx: &mut crate::tx::Tx<'_, '_>) -> Result<bool, WorkError> {
-    let rows = tx
-        .query_rows(
-            "SELECT to_regprocedure('forge_agent.coding_identity_register(text,text,text,text,jsonb,text)') IS NOT NULL AS ready",
-            &[],
-        )
-        .map_err(work_err)?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.try_get("ready").ok())
-        .unwrap_or(false))
-}
-
-/// Registers one identity and returns the wire identity object
-/// (WorkStore._register_identity).
-fn register_identity(
-    tx: &mut crate::tx::Tx<'_, '_>,
-    owner: &str,
-    project_alias: &str,
-    kind: &str,
-    subject: &str,
-    document: &Value,
-    legacy_digest: &str,
-) -> Result<Option<Value>, WorkError> {
-    let params: &[&(dyn ToSql + Sync)] = &[
-        &owner,
-        &project_alias,
-        &kind,
-        &subject,
-        document,
-        &legacy_digest,
-    ];
-    let rows = tx
-        .query_rows(
-            "SELECT identity_id, generation FROM forge_agent.coding_identity_register($1,$2,$3,$4,$5,$6)",
-            params,
-        )
-        .map_err(work_err)?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    let identity_id: Uuid = row
-        .try_get("identity_id")
-        .map_err(|e| WorkError::store(e.to_string()))?;
-    let generation: i32 = row
-        .try_get("generation")
-        .map_err(|e| WorkError::store(e.to_string()))?;
-    Ok(Some(json!({
-        "policy_id": identity_id.to_string(),
-        "policy_generation": generation,
-    })))
-}
-
 impl PgWorkCatalog {
     /// _attach_policy_identities: register each advertised
     /// workflow/external policy snapshot and merge its identity
@@ -547,8 +476,7 @@ impl PgWorkCatalog {
         if pending.is_empty() {
             return Ok(());
         }
-        let store = pg_work_store(config, &self.pg)?;
-        let identities = crate::work_common::run_tx(&store, |tx| {
+        let identities = self.transactions.run_work(TransactionMode::Default, |tx| {
             if !identity_ready(tx)? {
                 return Ok(Vec::new());
             }
@@ -561,7 +489,7 @@ impl PgWorkCatalog {
                 let document = policy_document(snapshot);
                 let subject = config.policy_identity_subject(alias, kind, snapshot);
                 if let Some(identity) =
-                    register_identity(tx, &store.owner, alias, kind, &subject, &document, digest)?
+                    register_identity(tx, &self.owner, alias, kind, &subject, &document, digest)?
                 {
                     resolved.push((*index, *kind, *option_index, identity));
                 }
@@ -587,83 +515,28 @@ impl PgWorkCatalog {
         Ok(())
     }
 
-    fn delivery_head(
-        &self,
-        session: &mut PgSession,
-        project_alias: &str,
-    ) -> Result<Option<String>, WorkError> {
-        let params: &[&(dyn ToSql + Sync)] = &[&project_alias];
-        let value = session
-            .call_json(
-                "SELECT forge_agent.delivery_project_head($1) AS value",
-                params,
-            )
-            .map_err(work_err)?
-            .unwrap_or(Value::Null);
-        Ok(value
-            .get("commit_sha")
-            .and_then(Value::as_str)
-            .map(str::to_string))
-    }
-
-    fn delivery_projection(
-        &self,
-        session: &mut PgSession,
-        project_alias: &str,
-    ) -> Result<Option<Value>, WorkError> {
-        let function = if self.retry_events {
-            "delivery_retry_projection"
-        } else {
-            "delivery_projection"
-        };
-        let sql = format!("SELECT forge_agent.{function}($1, $2) AS value");
-        let task: Option<Uuid> = None;
-        let params: &[&(dyn ToSql + Sync)] = &[&project_alias, &task];
-        let value = session
-            .call_json(&sql, params)
-            .map_err(work_err)?
-            .unwrap_or(Value::Null);
-        Ok(if value.is_null() { None } else { Some(value) })
-    }
-
     /// _agent_branch_states: live rows from agent_branch_state
     /// when the table is visible, with the config-derived
     /// default DTO for every other (project, profile) pair.
     fn agent_branch_states(
         &self,
-        session: &mut PgSession,
+        session: &mut Tx<'_, '_>,
         config: &WorkApiConfig,
     ) -> Result<Value, WorkError> {
         let mut live: BTreeMap<(String, String), Value> = BTreeMap::new();
-        let has_table = session
-            .call_bool(
-                "SELECT to_regclass('forge_agent.agent_branch_state') IS NOT NULL AND has_table_privilege(current_user, 'forge_agent.agent_branch_state', 'SELECT') AS has_table",
-                &[],
-            )
-            .map_err(work_err)?;
-        if has_table {
-            let projects: Vec<String> = config.allowed_projects.clone();
-            let params: &[&(dyn ToSql + Sync)] = &[&self.owner, &projects];
-            let rows = session
-                .query_rows(
-                    "SELECT project_alias, agent_profile, branch_name, branch_scope, head_commit_sha, fetched_main_sha, fetched_main_at, sync_status, conflict_paths, cache_status, cache_updated_at, last_task_id, last_correlation_id, reservation_status, active_scope_kind, active_scope_id, active_root_task_id, active_task_id, active_pr_url, reservation_epoch, reservation_blocker FROM forge_agent.agent_branch_state WHERE owner_id = $1 AND project_alias = ANY($2) ORDER BY project_alias ASC, agent_profile ASC",
-                    params,
-                )
-                .map_err(work_err)?;
-            for row in &rows {
-                let dto = branch_row_dto(row)?;
-                let key = (
-                    dto["project_alias"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string(),
-                    dto["agent_profile"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string(),
-                );
-                live.insert(key, dto);
-            }
+        for row in catalog::branch_rows(session, &self.owner, &config.allowed_projects)? {
+            let dto = branch_row_dto(&row)?;
+            let key = (
+                dto["project_alias"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                dto["agent_profile"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            live.insert(key, dto);
         }
         let mut result = Vec::new();
         for project_alias in config.allowed_projects.iter().take(64) {
@@ -710,7 +583,7 @@ impl PgWorkCatalog {
     }
 }
 
-pub(crate) fn branch_row_dto(row: &tokio_postgres::Row) -> Result<Value, WorkError> {
+pub(crate) fn branch_row_dto(row: &crate::io_client::DatabaseRow) -> Result<Value, WorkError> {
     let text = |name: &str| -> Result<Option<String>, WorkError> {
         row.try_get(name)
             .map_err(|e| WorkError::store(e.to_string()))
@@ -761,7 +634,7 @@ pub(crate) fn branch_row_dto(row: &tokio_postgres::Row) -> Result<Value, WorkErr
 /// The bridge context catalog (catalog.rs reference data) built
 /// from the frozen work config: every allowed project carries
 /// every profile; recipes are the resolved per-mode digests.
-pub(super) fn bridge_catalog(config: &WorkApiConfig) -> WorkCatalog {
+pub(crate) fn bridge_catalog(config: &WorkApiConfig) -> WorkCatalog {
     let projects = config
         .allowed_projects
         .iter()
@@ -821,5 +694,5 @@ pub(super) fn bridge_catalog(config: &WorkApiConfig) -> WorkCatalog {
 }
 
 #[cfg(test)]
-#[path = "catalog_test.rs"]
+#[path = "tests/work_catalog.rs"]
 mod tests;

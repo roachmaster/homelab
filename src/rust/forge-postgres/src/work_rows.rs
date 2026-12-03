@@ -10,9 +10,9 @@ use crate::work_common::{actor_json, format_ts, work_err};
 /// workflow_phase only when the query carried those columns (an
 /// absent column and a NULL both read as None, like a dict .get).
 pub(crate) fn summary(
-    row: &tokio_postgres::Row,
+    row: &crate::io_client::DatabaseRow,
 ) -> Result<forge_work::TaskSummary, forge_work::WorkError> {
-    let store = |e: tokio_postgres::Error| forge_work::WorkError::store(e.to_string());
+    let store = |e: crate::io_client::ColumnError| forge_work::WorkError::store(e.to_string());
     let created_at: DateTime<Utc> = row.try_get("created_at").map_err(store)?;
     Ok(forge_work::TaskSummary {
         task_id: row.try_get("id").map_err(store)?,
@@ -66,7 +66,7 @@ pub(crate) fn filed_defects(
     let rows = tx.query_rows(query, params).map_err(work_err)?;
     let mut items = Vec::new();
     for row in &rows {
-        let store = |e: tokio_postgres::Error| forge_work::WorkError::store(e.to_string());
+        let store = |e: crate::io_client::ColumnError| forge_work::WorkError::store(e.to_string());
         items.push(serde_json::json!({
             "task_id": row.try_get::<_, Uuid>("task_id").map_err(store)?.to_string(),
             "title": row.try_get::<_, Option<String>>("title").map_err(store)?,
@@ -80,13 +80,13 @@ pub(crate) fn filed_defects(
 /// absent column -> None; present NULL -> None; present value ->
 /// Some. Mirrors Python's dict-style row access in _summary.
 fn optional_column<T>(
-    row: &tokio_postgres::Row,
+    row: &crate::io_client::DatabaseRow,
     name: &str,
 ) -> Result<Option<T>, forge_work::WorkError>
 where
     T: tokio_postgres::types::FromSqlOwned,
 {
-    if !row.columns().iter().any(|column| column.name() == name) {
+    if !row.has_column(name) {
         return Ok(None);
     }
     row.try_get::<_, Option<T>>(name)

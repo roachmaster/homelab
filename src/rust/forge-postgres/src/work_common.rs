@@ -17,7 +17,10 @@ pub(crate) const MAX_REVISION: i64 = 9007199254740991;
 /// Reads one column from a row as T, mapping a decode failure to a
 /// store error. (A closure over try_get cannot be generic, so the
 /// adapter modules share this helper instead.)
-pub(crate) fn col<T>(row: &tokio_postgres::Row, name: &str) -> Result<T, forge_work::WorkError>
+pub(crate) fn col<T>(
+    row: &crate::io_client::DatabaseRow,
+    name: &str,
+) -> Result<T, forge_work::WorkError>
 where
     T: tokio_postgres::types::FromSqlOwned,
 {
@@ -30,60 +33,23 @@ pub(crate) fn work_err(error: crate::error::AdapterError) -> forge_work::WorkErr
     forge_work::WorkError::store(error.to_string())
 }
 
-/// Runs a multi-statement operation inside one owner-scoped
-/// transaction (PgSession::in_tx) while preserving WorkError
-/// fidelity: the closure's error type is AdapterError, so a
-/// deliberate WorkError from the body is parked in a slot and the
-/// closure fails with a marker AdapterError - which still rolls the
-/// transaction back - and the parked WorkError is what returns.
+/// Runs the manager's operation with the workflow DAO's owner-scoped client.
 pub(crate) fn run_tx<T>(
     store: &crate::work_store::PgWorkStore,
     body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
 ) -> Result<T, forge_work::WorkError> {
-    run_tx_mode(store, false, body)
+    store
+        .transactions
+        .run_work(crate::io_client::TransactionMode::Default, body)
 }
 
 pub(crate) fn run_read_tx<T>(
     store: &crate::work_store::PgWorkStore,
     body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
 ) -> Result<T, forge_work::WorkError> {
-    run_tx_mode(store, true, body)
-}
-
-fn run_tx_mode<T>(
-    store: &crate::work_store::PgWorkStore,
-    repeatable: bool,
-    body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
-) -> Result<T, forge_work::WorkError> {
-    run_session_tx(&mut store.session()?, repeatable, body)
-}
-
-pub(crate) fn run_session_tx<T>(
-    session: &mut crate::PgSession,
-    repeatable: bool,
-    body: impl FnOnce(&mut crate::tx::Tx<'_, '_>) -> Result<T, forge_work::WorkError>,
-) -> Result<T, forge_work::WorkError> {
-    const MARKER: &str = "forge-work: parked WorkError";
-    let slot: std::cell::RefCell<Option<forge_work::WorkError>> = std::cell::RefCell::new(None);
-    let transaction = |tx: &mut crate::tx::Tx<'_, '_>| match body(tx) {
-        Ok(value) => Ok(value),
-        Err(error) => {
-            *slot.borrow_mut() = Some(error);
-            Err(crate::error::AdapterError::Protocol(MARKER.to_string()))
-        }
-    };
-    let out = if repeatable {
-        session.in_tx_repeatable(transaction)
-    } else {
-        session.in_tx(transaction)
-    };
-    match out {
-        Ok(value) => Ok(value),
-        Err(adapter) => match slot.into_inner() {
-            Some(error) => Err(error),
-            None => Err(work_err(adapter)),
-        },
-    }
+    store
+        .transactions
+        .run_work(crate::io_client::TransactionMode::RepeatableRead, body)
 }
 
 /// Python's sha256_canonical: the SHA-256 hex of the canonical JSON

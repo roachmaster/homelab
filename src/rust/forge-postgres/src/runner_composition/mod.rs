@@ -20,22 +20,18 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
-
 use forge_work::work_api::{ExternalControlPort, WorkApiService};
 use forge_work::work_config::WorkApiConfig;
 use forge_work::work_error::WorkError;
 use forge_work::workflow_policy::CatalogProfile;
 
+use crate::boot::{native_statements, native_transactions, pg_work_store};
 use crate::config::PgConfig;
-use crate::factory::PgSessionFactory;
-use crate::work_store::{PgWorkStore, ReviewPolicy};
+use crate::dao::{catalog::CatalogDao, WorkflowTransactions};
 use crate::worker_composition::passfile_password;
 
 const RUNNER_DB_HOST: &str = "/var/run/postgresql";
 const RUNNER_DB_NAME: &str = "forge_agent";
-pub(super) const WORKER_FRESHNESS_SECONDS: f64 = 90.0;
-pub(super) const MODE_ORDER: [&str; 3] = ["plan", "review", "implement"];
 
 /// The runner's database config: Python's queue_store.connect
 /// direct arm (socket dir, forge_agent) with the process user
@@ -68,50 +64,6 @@ pub fn runner_pg_config(owner: &str) -> Result<PgConfig, String> {
         connect_timeout: std::time::Duration::from_secs(4),
         statement_timeout: std::time::Duration::from_secs(10),
     })
-}
-
-pub(super) fn review_policy(config: &WorkApiConfig) -> ReviewPolicy {
-    let policy = &config.repair_policy;
-    let text = |key: &str| {
-        policy
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    };
-    let number = |key: &str| policy.get(key).and_then(Value::as_i64).unwrap_or(20);
-    ReviewPolicy {
-        version: text("version"),
-        max_rounds: number("max_rounds"),
-        max_stagnant_rounds: number("max_stagnant_rounds"),
-        max_infrastructure_retries: number("max_infrastructure_retries"),
-        required_hosted_checks: policy
-            .get("required_hosted_checks")
-            .and_then(Value::as_array)
-            .map(|checks| {
-                checks
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default(),
-    }
-}
-
-pub(super) fn pg_work_store(
-    config: &WorkApiConfig,
-    pg: &PgConfig,
-) -> Result<PgWorkStore, WorkError> {
-    PgWorkStore::new(
-        PgSessionFactory::new(pg.clone()),
-        config.owner.clone(),
-        config.allowed_projects.clone(),
-        config.max_pending,
-        review_policy(config),
-    )
-    .with_delivery_enabled(config.delivery_enabled)
-    .with_recipe_catalog(config)
 }
 
 pub(super) fn coordinator_config(
@@ -168,7 +120,8 @@ pub fn create_work_service(config: &WorkApiConfig, pg: &PgConfig) -> Result<Runn
             None
         };
     let catalog_port = PgWorkCatalog {
-        pg: pg.clone(),
+        dao: CatalogDao::new(native_statements(pg.clone())),
+        transactions: WorkflowTransactions::new(native_transactions(pg.clone())),
         owner: config.owner.clone(),
         has_external_profiles: config.profiles.iter().any(|p| p.is_external()),
         delivery_enabled: config.delivery_enabled,
@@ -240,23 +193,22 @@ pub fn create_usage_service(
     factory.create()
 }
 
-mod catalog;
 mod control;
 mod hooks;
 
-pub(crate) use catalog::branch_row_dto;
-use catalog::{bridge_catalog, profile_label};
+pub(crate) use crate::manager::branch_row_dto;
+use crate::manager::{bridge_catalog, profile_label};
 
 #[cfg(all(test, feature = "test-support"))]
 #[allow(unused_imports)]
 use crate::client::PgSession;
+pub use crate::manager::{PgPolicyIdentity, PgWorkCatalog};
 #[cfg(all(test, feature = "test-support"))]
 #[allow(unused_imports)]
 use crate::work_common::{format_ts, work_err};
 #[cfg(all(test, feature = "test-support"))]
 #[allow(unused_imports)]
 use crate::workflow_adapter::PgWorkflowTxFactory;
-pub use catalog::{PgPolicyIdentity, PgWorkCatalog};
 #[cfg(all(test, feature = "test-support"))]
 #[allow(unused_imports)]
 use control::{handle_control, workflow_thread_main, ControlRequest};
@@ -279,7 +231,7 @@ pub use hooks::WorkflowThreadStart;
 use hooks::{build_delivery_repair, build_workflow_store, pg_workflow_tx_factory, RepairSubmit};
 #[cfg(all(test, feature = "test-support"))]
 #[allow(unused_imports)]
-use serde_json::{json, Map};
+use serde_json::{json, Map, Value};
 #[cfg(all(test, feature = "test-support"))]
 #[allow(unused_imports)]
 use std::collections::{BTreeMap, BTreeSet};

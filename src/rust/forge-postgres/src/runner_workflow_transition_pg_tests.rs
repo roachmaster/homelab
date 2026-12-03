@@ -312,7 +312,7 @@ fn managed_author_chain(option: Option<&str>) {
         .unwrap();
     let next_recipe = config.resolve_recipe(author, "implement").unwrap();
     let unbound_factory = PgWorkflowTxFactory::new(
-        PgSessionFactory::new(pg.clone()),
+        crate::boot::native_transactions(pg.clone()),
         config.owner.clone(),
         config.allowed_projects.clone(),
     );
