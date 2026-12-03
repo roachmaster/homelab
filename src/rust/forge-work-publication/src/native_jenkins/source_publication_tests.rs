@@ -358,3 +358,9 @@ fn publication_job_keeps_the_reviewed_branch_across_continued_review() {
         );
     }
 }
+
+const UNRELATED_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const RESERVATION_EPOCH: i64 = 18;
+
+#[path = "source_reservation_tests.rs"]
+mod reservations;

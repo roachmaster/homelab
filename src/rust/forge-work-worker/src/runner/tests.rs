@@ -44,7 +44,9 @@ impl SupervisorPort for Supervisor {
     }
 
     fn argv(&mut self, lease: &Lease, invocation: &Invocation) -> Result<Vec<String>, WorkerError> {
-        validate_codex_argv(lease, invocation)?;
+        if invocation.backend == "codex" {
+            validate_codex_argv(lease, invocation)?;
+        }
         self.calls
             .borrow_mut()
             .launches
@@ -67,11 +69,14 @@ impl SupervisorPort for Supervisor {
     }
 }
 
-struct Sessions(Rc<RefCell<Calls>>);
+struct Sessions {
+    calls: Rc<RefCell<Calls>>,
+    fail_select: bool,
+}
 
 impl SessionPort for Sessions {
     fn prepare(&mut self) -> Result<(), WorkerError> {
-        self.0.borrow_mut().sessions.push("prepare");
+        self.calls.borrow_mut().sessions.push("prepare");
         Ok(())
     }
 
@@ -82,9 +87,14 @@ impl SessionPort for Sessions {
         sha256: &str,
         _: &mut dyn GitRunner,
     ) -> Result<SessionSelection, WorkerError> {
-        self.0.borrow_mut().sessions.push("select");
+        self.calls.borrow_mut().sessions.push("select");
         assert_eq!(lease.task_id, workspace.task_id);
         assert_eq!(sha256, sha256_hex(b"fixture coding executable"));
+        if self.fail_select {
+            return Err(WorkerError::Session(
+                "Antigravity continuation metadata could not be verified.".into(),
+            ));
+        }
         Ok(SessionSelection {
             task_id: lease.task_id.clone(),
             identity: "fixture".into(),
@@ -95,7 +105,7 @@ impl SessionPort for Sessions {
 
     fn invalidate(&mut self, selection: &SessionSelection) -> Result<(), WorkerError> {
         assert_eq!(selection.conversation_id.as_deref(), Some(WARM));
-        self.0.borrow_mut().sessions.push("invalidate");
+        self.calls.borrow_mut().sessions.push("invalidate");
         Ok(())
     }
 
@@ -106,7 +116,7 @@ impl SessionPort for Sessions {
         conversation_id: &str,
         _: &mut dyn GitRunner,
     ) -> Result<(), WorkerError> {
-        let mut calls = self.0.borrow_mut();
+        let mut calls = self.calls.borrow_mut();
         calls.sessions.push("remember");
         calls.remembered.push(conversation_id.into());
         Ok(())
@@ -219,15 +229,31 @@ impl Fixture {
         }
     }
 
+    fn sessions(&self, fail_select: bool) -> Box<dyn SessionPort> {
+        Box::new(Sessions {
+            calls: self.calls.clone(),
+            fail_select,
+        })
+    }
+
     fn runner(&self, stopped: bool, warm: bool) -> CommandRunnerProvider {
+        self.runner_with_sessions(stopped, None, warm.then(|| self.sessions(false)))
+    }
+
+    fn runner_with_sessions(
+        &self,
+        stopped: bool,
+        sessions: Option<Box<dyn SessionPort>>,
+        codex_sessions: Option<Box<dyn SessionPort>>,
+    ) -> CommandRunnerProvider {
         let mut runner = CommandRunnerProvider::new(
             self.config.clone(),
             Box::new(Supervisor {
                 calls: self.calls.clone(),
                 stopped,
             }),
-            None,
-            warm.then(|| Box::new(Sessions(self.calls.clone())) as Box<dyn SessionPort>),
+            sessions,
+            codex_sessions,
             Some(Box::new(Diagnostics(self.calls.clone()))),
             None,
             Box::new(NoGit),
