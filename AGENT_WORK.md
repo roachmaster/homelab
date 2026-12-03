@@ -2,73 +2,50 @@
 
 ## First per-crate coverage threshold (December 3)
 
-The first checkpoint is strictly above 70% line coverage for each
-measured crate in the branch workspace suite. The merge gate stays
-strictly above 85%. The fresh baseline at `6ff3f8ea` measured 140,311 of
-207,031 lines (67.77%), with 2,264 tests passed and three ignored.
-Twelve of 38 crates were at or below the checkpoint.
+The first checkpoint is strictly above 70% workspace line coverage for
+each measured crate. The merge gate stays strictly above 85%. Run branch
+coverage with Rust 1.97.1, cargo-llvm-cov 0.9.2, default workspace
+targets and dependency-unified features, offline and locked, with
+`FORGE_DISABLE_DISPOSABLE_POSTGRES=1`.
 
-- Matched workspace checkpoint `d73bd711` measured 142,131 of
-  207,713 lines (68.43%). It passed 2,281 tests with zero failures and
-  three ignored. Thirty-one of 38 measured crates cleared 70%.
-  Asset cook (73.83%), services (73.24%), design forge (71.76%),
-  MCP (83.15%) and the MCP host (71.20%) crossed the threshold.
-  The workspace reports, exact source, and per-crate counts are in
-  `workspace-before.csv` and `workspace-after.csv` in the evidence
-  directory below.
-- Later verified provider batches are integrated separately from
-  this checkpoint. Grok's filesystem tests passed 33 tests in
-  `forge-grok-coverage-verify-02`, raising standalone client coverage
-  from 51.52% to 65.15%. The unchanged filesystem client gained
-  200 lines. The new tests also contributed 858 measured lines.
-  Antigravity's CI verifier passed 43 tests in
-  `forge-agy-coverage-verify-02`, raising standalone coverage from
-  69.40% to 71.42% and reaching 73 additional production source lines.
-  The next workspace run includes those commits, the Antigravity
-  runner HTTP tests, and Codex's Studio and MCP database admission tests.
-- The active provider jobs continue on their own PVCs. Grok is on
-  Studio artifacts (`implement-05`) and a narrow MCP database task
-  submission retry (`implement-06`). Antigravity is on the agent
-  driver runtime port (`implement-07`). The original Grok MCP DB
-  attempt timed out after writing module declarations alone. Its
-  incomplete diff remains on the PVC.
+| Source | Covered | Uncovered | Measured | Line coverage | Tests passed | Crates over 70% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `6ff3f8ea` | 140,311 | 66,720 | 207,031 | 67.77% | 2,264 | 26/38 |
+| `d73bd711` | 142,131 | 65,582 | 207,713 | 68.43% | 2,281 | 31/38 |
+| `fda0e161` | 144,676 | 64,692 | 209,368 | 69.10% | 2,302 | 33/38 |
 
-- Grok owns the `forge-clients` filesystem and typed client batch on
-  `feature/grok`. Forge launched `forge-grok-coverage-implement-03`.
-  Baseline job `forge-grok-coverage-baseline-04` passed 27 tests with the
-  workspace's client features. Standalone coverage was 1,882/3,653
-  (51.52%). Other crates' tests also exercise the client in the workspace
-  suite. Forge launched `forge-grok-coverage-implement-04` and
-  `forge-grok-coverage-baseline-05` for the `forge-mcp-db` app and
-  dispatch admission batch. The baseline passed 58 tests at 5,705/8,708
-  (65.51%).
-- Antigravity owns the `forge-ci-verifier` source observation and
-  process result batch on `feature/agy`. Forge launched
-  `forge-agy-coverage-implement-03`. Baseline job
-  `forge-agy-coverage-baseline-03` passed 40 tests at 3,914/5,640
-  (69.40%). Its next job, `forge-agy-coverage-implement-04`, covers
-  `forge-asset-cook` showcase and raster outputs. Baseline job
-  `forge-agy-coverage-baseline-04` passed 11 tests at 3,021/4,608
-  (65.56%). The verifier assignment timed out before editing and
-  restarted with the narrower `forge-agy-coverage-implement-05`.
-  The asset job saved its patch before timing out. Forge is building
-  and testing it in `forge-agy-coverage-verify-03`.
-- Codex integrated Grok's previously verified reservation tests and
-  Antigravity's runner tests at `706e4fcf`. Publication and worker
-  regressions passed 438 tests. The publication fixtures are each
-  under 750 lines.
-- The focused coverage results from `fdabd8c1` put `forge-services`
-  at 810/1,106 (73.24%), `forge-design-forge` at 714/995 (71.76%),
-  and `forge-mcp` at 246/333 (73.87%). The service manager reached
-  261 additional production lines in this run. Workspace measurement
-  will confirm each threshold. The later MCP error test passed all
-  11 package tests.
-- The PostgreSQL publication wiring test at `f425e0e0` rejects
-  inconsistent configuration before creating state or connecting.
-  SQL transaction tests remain in the sanctioned disposable PG16
-  pipeline using `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`.
+All three matching suites passed with three ignored tests each.
+The last run reached 1,926 additional lines in unchanged production
+files. Thirteen previously covered lines in those files did not run.
+The 2,337 extra measured lines include added test fixtures.
 
-Persisted job values and measurement evidence are in
+- Grok's filesystem patch passed its 33-test package suite, from
+  51.52% to 65.15%. Other workspace suites bring the measured client
+  crate to 75.15%. Grok's MCP mutation submission patch passed 63 tests
+  at 66.42%. The integrated submission, cursor, and credential suites
+  reached 73.39% in the MCP database package, with 71 tests passed.
+- Antigravity's verifier reached 71.42% in the package and workspace
+  suites. Its asset cooker reached 73.83%. The resumed agent-driver
+  candidate passed 13 Forge tests at 74.18%, up from 51.01%.
+  It tests runtime selection, the result ledger and runtime restoration.
+- The next matched workspace run uses `f82d77e8`. It includes those
+  later provider batches, the real runner inference and GPU proxy
+  decisions, five daemon assemblies, and Studio's HTTP and worker
+  paths over typed store I/O. The focused host suite passed 29 tests.
+  Studio passed 26 tests with `test-doubles`.
+- Grok's Studio artifact candidate remains on its PVC at
+  `forge-grok-coverage-implement-05`. Antigravity's branch-compatible
+  proof batch is `forge-agy-coverage-implement-09`, with the PostgreSQL
+  baseline in `forge-agy-coverage-baseline-08`.
+- PostgreSQL workflow transactions, the Jenkins store, delivery
+  transactions, and SQL-backed catalog reads require the sanctioned
+  disposable PG16 backend pipeline with
+  `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`. The branch guard prevents startup.
+  `forge-system` is a re-export and `forge-ide-web` is outside the
+  native workspace ledger.
+
+Exact commands, package receipts, per-crate CSVs, LCOV files, and
+classification are in
 `/mnt/data/homelab-build/forge-agent-coverage-70.mij4MNg3`.
 
 ## Agent coverage execution (December 3)
