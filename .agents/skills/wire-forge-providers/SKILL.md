@@ -12,6 +12,9 @@ the same typed port without changing business logic or request routing.
 
 ## Wire the normal application path
 
+Keep the composition entry point in `boot/mod.rs`. Put capability-specific
+registrars, factories, memory clients, and tests in nearby files under `boot/`.
+
 1. **Choose the port and scope.** Use the consumer-owned contract and record who
    configures, constructs, acquires, and releases the dependency. Prefer an
    existing typed port such as `IoClient`. Keep pure computation, domain values,

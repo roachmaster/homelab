@@ -278,13 +278,7 @@ pub fn assemble(config: Config) -> Result<Singleton<McpServer>, BootError> {
 }
 
 #[cfg(any(test, feature = "test-doubles"))]
-pub mod memory {
-    pub use crate::FakePort as AsyncFakePort;
-    pub use forge_mcp::boot::memory::{
-        register as register_mission_control, FakePort as MemoryClient, MemorySeed,
-    };
-}
+pub mod memory;
 
 #[cfg(test)]
-#[path = "boot_test.rs"]
 mod tests;
