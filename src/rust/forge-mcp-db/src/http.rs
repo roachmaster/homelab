@@ -858,3 +858,7 @@ impl Conn {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "http_test.rs"]
+mod tests;
