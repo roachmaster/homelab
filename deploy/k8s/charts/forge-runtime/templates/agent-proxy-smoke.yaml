@@ -79,7 +79,12 @@
 {{- range $index, $relative := $credentialPaths -}}
 {{- $name := printf "credential-%d" $index -}}
 {{- $destination := printf "%s/%s" $home $relative -}}
-{{- $init = append $init (dict "name" (printf "install-%s" $name) "command" (list "/usr/bin/install" "-C" "-D" "-m" "0600" "-T" "/seed/credential" $destination) "mount" (dict "name" $name "mountPath" "/seed/credential" "readOnly" true)) -}}
+{{- $install := list "/usr/bin/install" "-C" "-D" "-m" "0600" "-T" "/seed/credential" $destination -}}
+{{- if eq $agent "grok" -}}
+{{- $init = append $init (dict "name" "prepare-grok-auth" "command" (list "/usr/bin/install" "-d" "-m" "0700" (dir $destination))) -}}
+{{- $install = list "/usr/bin/cp" "--no-clobber" "--preserve=mode" "--" "/seed/credential" $destination -}}
+{{- end -}}
+{{- $init = append $init (dict "name" (printf "install-%s" $name) "command" $install "mount" (dict "name" $name "mountPath" "/seed/credential" "readOnly" true)) -}}
 {{- $init = append $init (dict "name" (printf "verify-%s" $name) "command" (list "/usr/bin/test" "-s" $destination)) -}}
 {{- $init = append $init (dict "name" (printf "mode-%s" $name) "command" (list "/usr/bin/stat" "-c" "PVC credential: mode=%a uid=%u" $destination)) -}}
 {{- end -}}

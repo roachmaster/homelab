@@ -355,9 +355,10 @@ creating or replacing the pods to pick up newer commits.
 
 The init containers install the checksum-pinned CLI in `/workspace/bin`
 and copy only the named provider login files into `/workspace/home` with
-mode `0600`. Forge logs the checkout identity, the credential file modes,
-and the result of a bounded CLI version check. The running pod keeps the
-claim mounted read-only. The smoke deployment uses a base-image keepalive,
+mode `0600`. Grok seeds its login file once and retains the credential
+from a later device sign-in on its PVC. Forge logs the checkout identity,
+the credential file modes, and the result of a bounded CLI version check.
+The running pod keeps the claim mounted read-only. The smoke deployment uses a base-image keepalive,
 denies ingress and egress, and has no Service or event-stream credentials.
 
 Render and apply chart `forge-runtime` using the correspondingly named

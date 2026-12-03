@@ -324,6 +324,10 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
         if agent == "grok" {
             let init = pod["initContainers"].as_sequence().unwrap();
             let stage = |name: &str| init.iter().position(|item| item["name"] == name).unwrap();
+            let seed = stage("install-credential-0");
+            assert!(stage("prepare-grok-auth") < seed);
+            let seed_command = init[seed]["command"].as_sequence().unwrap();
+            assert!(seed_command.iter().any(|arg| arg == "--no-clobber"));
             let adopt = stage("adopt-codex-tree");
             for check in [
                 "clean-worktree",
