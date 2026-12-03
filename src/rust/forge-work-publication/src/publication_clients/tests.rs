@@ -387,176 +387,225 @@ fn prepare_builds_a_real_candidate_clone() {
 #[test]
 fn prepared_candidate_replays_or_preserves_conflict_evidence() {
     for conflict in [false, true] {
-    // A full ephemeral prepare against a real local git
-    // repository: clone, base check, snapshot write,
-    // commit, main merge, verify.
-    let root = std::env::temp_dir().join(format!("forge-pub-replay-{}-{conflict}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let canonical = root.join("canonical");
-    let run = |argv: &[&str], cwd: Option<&Path>| -> Vec<u8> {
-        let mut executor = ProcessCommandExecutor::default();
-        let env: Vec<(String, String)> = vec![
-            ("PATH".into(), "/usr/bin:/bin".into()),
-            ("GIT_AUTHOR_NAME".into(), "Forge Test".into()),
-            ("GIT_COMMITTER_NAME".into(), "Forge Test".into()),
-            ("GIT_AUTHOR_EMAIL".into(), "forge@example.test".into()),
-            ("GIT_COMMITTER_EMAIL".into(), "forge@example.test".into()),
-        ];
-        executor
-            .execute(
-                &argv.iter().map(|part| part.to_string()).collect::<Vec<_>>(),
-                &env,
-                cwd,
-                None,
-                30.0,
-            )
-            .unwrap()
-    };
-    run(
-        &[
-            "/usr/bin/git",
-            "init",
-            "--quiet",
-            "-b",
-            "main",
-            canonical.to_str().unwrap(),
-        ],
-        None,
-    );
-    std::fs::write(canonical.join("file.txt"), "base\n").unwrap();
-    run(
-        &[
-            "/usr/bin/git",
-            "-C",
-            canonical.to_str().unwrap(),
-            "add",
-            "--all",
-        ],
-        None,
-    );
-    run(
-        &[
-            "/usr/bin/git",
-            "-C",
-            canonical.to_str().unwrap(),
-            "commit",
-            "--quiet",
-            "-m",
-            "base",
-        ],
-        None,
-    );
-    let base = String::from_utf8(run(
-        &[
-            "/usr/bin/git",
-            "-C",
-            canonical.to_str().unwrap(),
-            "rev-parse",
-            "HEAD",
-        ],
-        None,
-    ))
-    .unwrap()
-    .trim()
-    .to_string();
+        // A full ephemeral prepare against a real local git
+        // repository: clone, base check, snapshot write,
+        // commit, main merge, verify.
+        let root = std::env::temp_dir().join(format!(
+            "forge-pub-replay-{}-{conflict}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let canonical = root.join("canonical");
+        let run = |argv: &[&str], cwd: Option<&Path>| -> Vec<u8> {
+            let mut executor = ProcessCommandExecutor::default();
+            let env: Vec<(String, String)> = vec![
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("GIT_AUTHOR_NAME".into(), "Forge Test".into()),
+                ("GIT_COMMITTER_NAME".into(), "Forge Test".into()),
+                ("GIT_AUTHOR_EMAIL".into(), "forge@example.test".into()),
+                ("GIT_COMMITTER_EMAIL".into(), "forge@example.test".into()),
+            ];
+            executor
+                .execute(
+                    &argv.iter().map(|part| part.to_string()).collect::<Vec<_>>(),
+                    &env,
+                    cwd,
+                    None,
+                    30.0,
+                )
+                .unwrap()
+        };
+        run(
+            &[
+                "/usr/bin/git",
+                "init",
+                "--quiet",
+                "-b",
+                "main",
+                canonical.to_str().unwrap(),
+            ],
+            None,
+        );
+        std::fs::write(canonical.join("file.txt"), "base\n").unwrap();
+        run(
+            &[
+                "/usr/bin/git",
+                "-C",
+                canonical.to_str().unwrap(),
+                "add",
+                "--all",
+            ],
+            None,
+        );
+        run(
+            &[
+                "/usr/bin/git",
+                "-C",
+                canonical.to_str().unwrap(),
+                "commit",
+                "--quiet",
+                "-m",
+                "base",
+            ],
+            None,
+        );
+        let base = String::from_utf8(run(
+            &[
+                "/usr/bin/git",
+                "-C",
+                canonical.to_str().unwrap(),
+                "rev-parse",
+                "HEAD",
+            ],
+            None,
+        ))
+        .unwrap()
+        .trim()
+        .to_string();
 
-    let worker = forge_work_worker::config::WorkerConfig {
-        worker_id: "worker-1".to_string(),
-        owner: "owner".to_string(),
-        database: forge_work_worker::config_profile::DatabaseConfig {
-            host: PathBuf::from("/run/postgresql"),
-            port: 5432,
-            name: "forge".to_string(),
-            user: "forge".to_string(),
-            reconciler_user: "forge_coding_reconciler".to_string(),
-            passfile: None,
-        },
-        account: forge_work_worker::config_profile::AccountConfig {
-            user: "forge".to_string(),
-            uid: 1000,
-            gid: 1000,
-            home: root.join("home"),
-        },
-        workspace_root: root.join("workspaces"),
-        state_root: root.join("state"),
-        projects: vec![("homelab".to_string(), canonical.clone())],
-        profiles: Vec::new(),
-        binaries: Vec::new(),
-        allow_implement: false,
-        usage: None,
-        autonomous_projects: vec!["homelab".to_string()],
-        codex_session_ttl_seconds: 3600,
-        usage_only_profiles: Vec::new(),
-        external_reviews: false,
-        grok_transport: "headless-v1".to_string(),
-        resource_profile: "forge-native".to_string(),
-        build_results_root: None,
-        source_path: None,
-    };
-    let raw = json!({
-        "worker_config": "/srv/worker.json",
-        "repositories": {"homelab": "roachmaster/homelab"},
-        "github_config_dir": root.join("home").join(".config/gh").to_string_lossy(),
-    });
-    let config = crate::publication_config::parse_config(&raw, &worker, None).unwrap();
-    let canonical_text = canonical.to_string_lossy().into_owned();
-    let mut provider = GitRepositoryProvider::new(
-        config,
-        Box::new(ProcessCommandExecutor::default()),
-        Some(Box::new(move |_| canonical_text.clone())),
-        None,
-    );
-    let publication_id = "123e4567-e89b-42d3-a456-426614174000";
-    let job = json!({
-        "publication_id": publication_id,
-        "task_id": "123e4567-e89b-42d3-a456-426614174001",
-        "attempt_id": "123e4567-e89b-42d3-a456-426614174002",
-        "base_revision": base,
-        "workspace_digest": "digest-1",
-        "project_alias": "homelab",
-    });
-    let snapshot = ReviewSnapshot {
-        files: vec![
-            SnapshotFileData {
-                path: "file.txt".to_string(),
-                kind: "file".to_string(),
-                data: b"changed\n".to_vec(),
-                executable: false,
+        let worker = forge_work_worker::config::WorkerConfig {
+            worker_id: "worker-1".to_string(),
+            owner: "owner".to_string(),
+            database: forge_work_worker::config_profile::DatabaseConfig {
+                host: PathBuf::from("/run/postgresql"),
+                port: 5432,
+                name: "forge".to_string(),
+                user: "forge".to_string(),
+                reconciler_user: "forge_coding_reconciler".to_string(),
+                passfile: None,
             },
-            SnapshotFileData {
-                path: "new.txt".to_string(),
-                kind: "file".to_string(),
-                data: b"new\n".to_vec(),
-                executable: false,
+            account: forge_work_worker::config_profile::AccountConfig {
+                user: "forge".to_string(),
+                uid: 1000,
+                gid: 1000,
+                home: root.join("home"),
             },
-        ],
-        workspace_digest: "digest-1".to_string(),
-    };
-    let main_file = if conflict { "file.txt" } else { "upstream.txt" };
-    std::fs::write(canonical.join(main_file), "upstream\n").unwrap();
-    run(&["/usr/bin/git", "add", "--all"], Some(&canonical));
-    run(&["/usr/bin/git", "commit", "--quiet", "-m", "advance main"], Some(&canonical));
-    let main = run(&["/usr/bin/git", "rev-parse", "HEAD"], Some(&canonical));
-    let first = provider.prepare_inner(&job, &snapshot, true);
-    if conflict {
-        assert!(first.is_err());
-        let receipt = provider.config.state_root().join(publication_id).join("prepared-source.json");
-        let evidence: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
-        assert_eq!(evidence["conflict_paths"], json!(["file.txt"]));
-        assert!(provider.prepare_inner(&job, &snapshot, true).is_err());
-        assert_eq!(evidence, serde_json::from_slice::<serde_json::Value>(&std::fs::read(&receipt).unwrap()).unwrap());
-    } else {
-        let (repository, head) = first.unwrap();
-        assert_eq!(provider.prepare_inner(&job, &snapshot, true).unwrap(), (repository.clone(), head.clone()));
-        assert_eq!(std::fs::read(repository.join("upstream.txt")).unwrap(), b"upstream\n");
-        assert_eq!(std::fs::read(repository.join("file.txt")).unwrap(), b"changed\n");
-        provider.verify(&repository, &head).unwrap();
-        std::fs::write(repository.join("untracked.txt"), b"dirty").unwrap();
-        assert!(provider.prepare_inner(&job, &snapshot, true).is_err());
-    }
-    assert_eq!(run(&["/usr/bin/git", "rev-parse", "HEAD"], Some(&canonical)), main);
-    assert!(run(&["/usr/bin/git", "status", "--porcelain"], Some(&canonical)).is_empty());
-    let _ = std::fs::remove_dir_all(&root);
+            workspace_root: root.join("workspaces"),
+            state_root: root.join("state"),
+            projects: vec![("homelab".to_string(), canonical.clone())],
+            profiles: Vec::new(),
+            binaries: Vec::new(),
+            allow_implement: false,
+            usage: None,
+            autonomous_projects: vec!["homelab".to_string()],
+            codex_session_ttl_seconds: 3600,
+            usage_only_profiles: Vec::new(),
+            external_reviews: false,
+            grok_transport: "headless-v1".to_string(),
+            resource_profile: "forge-native".to_string(),
+            build_results_root: None,
+            source_path: None,
+        };
+        let raw = json!({
+            "worker_config": "/srv/worker.json",
+            "repositories": {"homelab": "roachmaster/homelab"},
+            "github_config_dir": root.join("home").join(".config/gh").to_string_lossy(),
+        });
+        let config = crate::publication_config::parse_config(&raw, &worker, None).unwrap();
+        let canonical_text = canonical.to_string_lossy().into_owned();
+        let mut provider = GitRepositoryProvider::new(
+            config,
+            Box::new(ProcessCommandExecutor::default()),
+            Some(Box::new(move |_| canonical_text.clone())),
+            None,
+        );
+        let publication_id = "123e4567-e89b-42d3-a456-426614174000";
+        let job = json!({
+            "publication_id": publication_id,
+            "task_id": "123e4567-e89b-42d3-a456-426614174001",
+            "attempt_id": "123e4567-e89b-42d3-a456-426614174002",
+            "base_revision": base,
+            "workspace_digest": "digest-1",
+            "project_alias": "homelab",
+        });
+        let snapshot = ReviewSnapshot {
+            files: vec![
+                SnapshotFileData {
+                    path: "file.txt".to_string(),
+                    kind: "file".to_string(),
+                    data: b"changed\n".to_vec(),
+                    executable: false,
+                },
+                SnapshotFileData {
+                    path: "new.txt".to_string(),
+                    kind: "file".to_string(),
+                    data: b"new\n".to_vec(),
+                    executable: false,
+                },
+            ],
+            workspace_digest: "digest-1".to_string(),
+        };
+        let main_file = if conflict { "file.txt" } else { "upstream.txt" };
+        std::fs::write(canonical.join(main_file), "upstream\n").unwrap();
+        run(&["/usr/bin/git", "add", "--all"], Some(&canonical));
+        run(
+            &["/usr/bin/git", "commit", "--quiet", "-m", "advance main"],
+            Some(&canonical),
+        );
+        let main = run(&["/usr/bin/git", "rev-parse", "HEAD"], Some(&canonical));
+        let first = provider.prepare_inner(&job, &snapshot, true);
+        if conflict {
+            let first = first.unwrap_err();
+            let ProviderError::Publication(PublicationError::Conflict(conflict)) = first else {
+                panic!("expected a source conflict, got {first:?}");
+            };
+            assert_eq!(conflict.conflict_paths, ["file.txt"]);
+            assert_eq!(
+                conflict.integration_base,
+                String::from_utf8_lossy(&main).trim()
+            );
+            let receipt = provider
+                .config
+                .state_root()
+                .join(publication_id)
+                .join("prepared-source.json");
+            let bytes = std::fs::read(&receipt).unwrap();
+            let evidence: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(evidence["conflict_paths"], json!(["file.txt"]));
+            assert_eq!(
+                evidence["candidate_commit"],
+                conflict.candidate_commit.as_str()
+            );
+            assert_eq!(
+                evidence["authored_commit"],
+                conflict.authored_commit.as_str()
+            );
+
+            let replay = provider.prepare_inner(&job, &snapshot, true).unwrap_err();
+            let ProviderError::Publication(PublicationError::Conflict(replayed)) = replay else {
+                panic!("expected the saved source conflict, got {replay:?}");
+            };
+            assert_eq!(replayed, conflict);
+            assert_eq!(std::fs::read(receipt).unwrap(), bytes);
+        } else {
+            let (repository, head) = first.unwrap();
+            assert_eq!(
+                provider.prepare_inner(&job, &snapshot, true).unwrap(),
+                (repository.clone(), head.clone())
+            );
+            assert_eq!(
+                std::fs::read(repository.join("upstream.txt")).unwrap(),
+                b"upstream\n"
+            );
+            assert_eq!(
+                std::fs::read(repository.join("file.txt")).unwrap(),
+                b"changed\n"
+            );
+            provider.verify(&repository, &head).unwrap();
+            std::fs::write(repository.join("untracked.txt"), b"dirty").unwrap();
+            let error = provider.prepare_inner(&job, &snapshot, true).unwrap_err();
+            assert!(
+                matches!(&error, ProviderError::Publication(PublicationError::Code(code))
+                    if code == "verified_source_changed"),
+                "expected the dirty candidate to be rejected, got {error:?}"
+            );
+        }
+        assert_eq!(
+            run(&["/usr/bin/git", "rev-parse", "HEAD"], Some(&canonical)),
+            main
+        );
+        assert!(run(&["/usr/bin/git", "status", "--porcelain"], Some(&canonical)).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
