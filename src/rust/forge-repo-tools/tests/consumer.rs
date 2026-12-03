@@ -308,3 +308,6 @@ fn process_exec_and_style_check_run_through_injected_ports() {
     fake_pkgs.insert("forge-core".into(), json!({ "dependencies": [] }));
     assert!(validate_packages(&fake_pkgs, Path::new("/repo/src/rust")).is_err());
 }
+
+#[path = "ast_graph_cases/mod.rs"]
+mod ast_graph_cases;
