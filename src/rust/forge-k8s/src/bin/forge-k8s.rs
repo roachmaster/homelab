@@ -23,8 +23,8 @@ use forge_k8s::bridge::{
     ROUTE_POSTGRES_SCHEMA_PREVIEW, ROUTE_POSTGRES_SQL,
 };
 use forge_k8s::bridge::{
-    ROUTE_AGENT_SMOKE_CHECK, ROUTE_BASE_IMAGE_BUILD, ROUTE_BASE_IMAGE_IMPORT, ROUTE_BASE_IMAGE_PLAN,
-    ROUTE_WORKLOAD_LOGS,
+    ROUTE_AGENT_SMOKE_CHECK, ROUTE_BASE_IMAGE_BUILD, ROUTE_BASE_IMAGE_IMPORT,
+    ROUTE_BASE_IMAGE_PLAN, ROUTE_WORKLOAD_LOGS,
 };
 use forge_k8s::bridge::{
     ROUTE_HELM_STATUS, ROUTE_LOAD_BALANCER_PLAN, ROUTE_MCP_VERIFY_SECRET, ROUTE_REMOVE_FIXTURE,
@@ -553,8 +553,11 @@ fn run() -> Result<(), String> {
             );
         }
         "agent-smoke-check" => {
-            let agent = args.get(1).ok_or_else(|| usage().to_string())?
-                .parse::<forge_k8s::agent_smoke::Agent>().map_err(|err| err.to_string())?;
+            let agent = args
+                .get(1)
+                .ok_or_else(|| usage().to_string())?
+                .parse::<forge_k8s::agent_smoke::Agent>()
+                .map_err(|err| err.to_string())?;
             let mut caller = K8sCallerContext::read_only();
             caller.target_namespace = Some(forge_k8s::agent_smoke::NAMESPACE.into());
             let ctx = K8sBridgeContext { caller, state };
@@ -562,8 +565,13 @@ fn run() -> Result<(), String> {
                 header(ROUTE_AGENT_SMOKE_CHECK, cmd)?,
                 K8sPayload::AgentSmokeCheck(agent),
             );
-            let result = bridge.dispatch(request, &ctx).map_err(|err| err.to_string())?;
-            println!("{}", serde_json::to_string_pretty(&result.payload).map_err(|err| err.to_string())?);
+            let result = bridge
+                .dispatch(request, &ctx)
+                .map_err(|err| err.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result.payload).map_err(|err| err.to_string())?
+            );
         }
         "base-image" | "workload-logs" => {
             let mut caller = K8sCallerContext::read_only();

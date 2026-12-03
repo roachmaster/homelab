@@ -1,6 +1,5 @@
 //! Header-routed `Bridge`, typed `Payload`, and namespace/mutation `AdmissionPolicy`.
 
-use crate::{agent_smoke, base_image};
 use crate::config::K8sConfig;
 use crate::error::K8sError;
 use crate::helm::parse::HelmReleaseStatus;
@@ -30,6 +29,7 @@ use crate::verify::health::{
     HelmServiceHealthInput, HelmServiceHealthReport, HelmServiceHealthTask,
 };
 use crate::verify::smoke::{LiveK3sSmokeInput, LiveK3sSmokeReport, LiveK3sSmokeTask};
+use crate::{agent_smoke, base_image};
 use forge_clients::fs::FsOps;
 use forge_core::bridge::{Bridge, DuplicateRoute, RegistryBuilder};
 use forge_core::ingress::{HeaderError, Payload, RouteKey};
@@ -508,7 +508,10 @@ where
             let K8sPayload::AgentSmokeCheck(agent) = payload else {
                 unreachable!()
             };
-            check_allowed_namespace(&ctx.state.config.k3s.allowed_namespaces, agent_smoke::NAMESPACE)?;
+            check_allowed_namespace(
+                &ctx.state.config.k3s.allowed_namespaces,
+                agent_smoke::NAMESPACE,
+            )?;
             agent_smoke::check(&ctx.state.k3s, agent).map(K8sResponse::AgentSmokeCheck)
         },
     )?;
