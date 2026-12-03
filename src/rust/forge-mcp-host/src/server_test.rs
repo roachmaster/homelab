@@ -2,6 +2,9 @@ use super::*;
 use crate::fake::FakePort;
 use forge_mcp::{Decide, McResponse, WorkSubmit};
 
+#[path = "protocol_test.rs"]
+mod protocol;
+
 fn server() -> McpServer {
     McpServer::new(Backend::Fake(FakePort))
 }
