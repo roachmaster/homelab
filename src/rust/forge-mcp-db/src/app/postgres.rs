@@ -26,21 +26,30 @@ impl McpApp {
         headers: &[(String, String)],
         body: &[u8],
     ) -> (u16, Value) {
-        let Some(config) = self.config.postgres_admin.as_ref() else {
+        if self.config.postgres_admin.is_none() {
             return (404, json!({"error": "not_found"}));
-        };
+        }
         let Some(_slot) = self.slots.acquire(Duration::from_secs(2)) else {
             return (503, json!({"error": "postgres_query_capacity_unavailable"}));
         };
         crate::postgres_admin::dispatch(
-            config,
-            self.postgres_rows.as_ref(),
+            crate::postgres_admin::Tasks {
+                admin: self.postgres_admin.as_ref(),
+                rows: self.postgres_rows.as_ref(),
+            },
             principal,
             method,
             query,
             headers,
             body,
         )
+    }
+
+    /// Installs the ready administration task for a gateway test double.
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn with_postgres_admin(mut self, task: forge_postgres::task::AdminTask) -> Self {
+        self.postgres_admin = Some(task);
+        self
     }
 
     /// Installs a ready CRUD task for an independent, authenticated gateway test.

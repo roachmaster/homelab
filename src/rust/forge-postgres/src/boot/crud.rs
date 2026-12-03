@@ -13,9 +13,7 @@ use std::{
     convert::Infallible,
     path::PathBuf,
     sync::Arc,
-    time::Duration,
 };
-use tokio_postgres::config::Host;
 
 pub use crate::manager::CrudGrant;
 
@@ -41,27 +39,13 @@ impl CrudConfig {
     /// Binds a trusted connection profile and validated subject/owner grants.
     pub fn new(
         profile: &str,
-        mut config: tokio_postgres::Config,
+        config: tokio_postgres::Config,
         password_file: Option<PathBuf>,
         grants: Vec<CrudGrant>,
     ) -> Result<Self, CrudError> {
-        let single_host = match config.get_hosts() {
-            [Host::Unix(path)] => path.is_absolute(),
-            [Host::Tcp(host)] => {
-                matches!(host.as_str(), "127.0.0.1" | "::1")
-                    || (password_file.is_some() && crate::util::is_service_dns(host))
-            }
-            _ => false,
-        };
-        if !single_host
-            || !config.get_hostaddrs().is_empty()
-            || config.get_user().is_none()
-            || config.get_dbname().is_none()
-            || grants.is_empty()
-            || password_file
-                .as_ref()
-                .is_some_and(|path| !path.is_absolute() || config.get_password().is_some())
-        {
+        let connection = super::connection::prepare(config, password_file, "forge-postgres-crud")
+            .ok_or(CrudError::Invalid)?;
+        if grants.is_empty() {
             return Err(CrudError::Invalid);
         }
         let mut resources = BTreeMap::new();
@@ -86,14 +70,8 @@ impl CrudConfig {
                 );
             }
         }
-        config.connect_timeout(Duration::from_secs(3))
-            .application_name("forge-postgres-crud")
-            .options("-c search_path=pg_catalog -c statement_timeout=5000 -c lock_timeout=2000 -c idle_in_transaction_session_timeout=10000");
         Ok(Self {
-            connection: Arc::new(CrudConnection {
-                config,
-                password_file,
-            }),
+            connection,
             grants,
             resources,
         })

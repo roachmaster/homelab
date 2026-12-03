@@ -37,22 +37,26 @@ fn exact_grants_and_header_variant_mismatch_precede_database_access() {
     let body = br#"{"payload":{"target":{"schema":"app","table":"messages"},"key":{"id":1}}}"#;
     let delete = headers("postgres.row.delete");
     let no_grant = principal("static:bbbbbbbbbbbb");
+    let admin = config.assemble_admin().unwrap();
+    let tasks = || Tasks {
+        admin: Some(&admin),
+        rows: None,
+    };
     assert_eq!(
-        dispatch(&config, None, &no_grant, "POST", None, &delete, body).0,
+        dispatch(tasks(), &no_grant, "POST", None, &delete, body).0,
         403
     );
     let allowed = principal(subject);
     let wrong_table = br#"{"payload":{"target":{"schema":"app","table":"other"},"key":{"id":1}}}"#;
     assert_eq!(
-        dispatch(&config, None, &allowed, "POST", None, &delete, wrong_table).0,
+        dispatch(tasks(), &allowed, "POST", None, &delete, wrong_table).0,
         403
     );
     let mut wrong = envelope("POST", None, &delete, body).unwrap();
     wrong.header = Header::new(Kind::AddColumn.route(), "mismatched").unwrap();
     let ctx = Context {
-        config: &config,
+        tasks: tasks(),
         principal: &allowed,
-        rows: None,
     };
     assert!(matches!(
         bridge().dispatch(wrong, &ctx),

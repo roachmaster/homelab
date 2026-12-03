@@ -8,6 +8,11 @@ is configured. The PostgreSQL backend renders resource policies from
 `resources/crud_policies.yaml` and uses the Task, manager, DAO, and
 selected I/O client. Each module and strategy group owns its tests.
 
+Table creation, column addition, and exact-key row deletion use the
+same boundaries through a separate admin Task. Their existing grants
+and POST contracts stay in the gateway. The native PostgreSQL client
+shares connection and transaction handling with row CRUD.
+
 The initial `agent_labels` resource needs a provisioned table and a
 dedicated role before deployment. Its real SQL test is part of the main
 PG16 fixture suite. The PostgreSQL boot and CRUD scenarios run from

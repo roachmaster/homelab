@@ -362,3 +362,6 @@ mod oauth;
 
 #[path = "crud.rs"]
 mod crud;
+
+#[path = "admin.rs"]
+mod admin;

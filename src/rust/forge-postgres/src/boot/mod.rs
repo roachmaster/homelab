@@ -6,13 +6,18 @@
 //! adapter, wraps proof/candidate filesystem reads behind `ProofFsRequest`
 //! `IoClient`, and exports in-memory doubles under `boot::memory`.
 
+mod admin;
+mod connection;
 mod crud;
 mod registration;
 #[cfg(test)]
 mod tests;
 
 #[cfg(any(test, feature = "test-doubles"))]
-pub use crate::io_client::{CrudParameter, CrudQuery};
+pub use crate::io_client::{AdminQuery, CrudParameter, CrudQuery};
+#[cfg(any(test, feature = "test-doubles"))]
+pub use admin::register_admin_with;
+pub use admin::{register_admin, AdminConfig, AdminFactory, AdminGrant};
 #[cfg(any(test, feature = "test-doubles"))]
 pub use crud::register_crud_with;
 pub use crud::{register_crud, CrudConfig, CrudFactory, CrudGrant};

@@ -1,6 +1,6 @@
 //! Wire and host composition for the declared PostgreSQL row CRUD capability.
 
-use super::{valid_grant_subject, Failure, Kind};
+use super::gateway::{valid_grant_subject, Failure, Kind};
 use crate::dispatch_wire::decode;
 use forge_core::{bootstrap::Registry, provider::Factory, task::Task};
 use forge_postgres::boot::{register_crud, CrudConfig, CrudGrant};

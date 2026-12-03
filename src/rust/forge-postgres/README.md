@@ -31,8 +31,11 @@ to the manager and DAO boundary.
 ## Declared row CRUD
 
 The MCP service's authenticated `/forge/v1/dispatch` gateway binds one row
-CRUD destination to each supported method. Older schema-administration
-destinations still accept POST under their separate grants.
+CRUD destination to each supported method. Table creation, column
+addition, and exact-key deletion accept POST under separate target
+grants. Their admin Task uses the PostgreSQL manager, DAO, and injected
+I/O client. Exact-key deletion checks catalog safety and the full primary
+key inside the same transaction as the delete.
 
 | Method | Destination | Operation arguments |
 | --- | --- | --- |

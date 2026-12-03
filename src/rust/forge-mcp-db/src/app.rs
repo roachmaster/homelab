@@ -316,6 +316,7 @@ pub struct McpApp {
     pub config: Arc<Config>,
     pub auth: Arc<dyn Authenticator>,
     pub backend: Backend,
+    postgres_admin: Option<forge_postgres::task::AdminTask>,
     postgres_rows: Option<forge_postgres::task::CrudTask>,
     task_reader: Option<crate::task_read::TaskReader>,
     task_submitter: Option<crate::task_submit::Submitter>,
@@ -341,11 +342,16 @@ impl McpApp {
             .task_submit
             .clone()
             .map(crate::task_submit::Submitter::new);
+        let postgres_admin = config
+            .postgres_admin
+            .as_ref()
+            .and_then(crate::postgres_admin::Config::assemble_admin);
         let postgres_rows = config
             .postgres_admin
             .as_ref()
             .and_then(crate::postgres_admin::Config::assemble_rows);
         McpApp {
+            postgres_admin,
             postgres_rows,
             login_limiter: Arc::new(FailureLimiter::new(
                 login.failures,
