@@ -1,4 +1,8 @@
+//! Validates the conversion between PostgreSQL and Forge worker contracts.
+
 use super::*;
+use crate::worker_adapter::{claim_to_lease, lease_to_claim, map_err};
+use forge_work_worker::error::WorkerError;
 use serde_json::json;
 
 fn full_payload() -> Value {
@@ -48,6 +52,98 @@ fn from_json_decodes_optional_context() {
     assert_eq!(
         claim.workflow_review_id.map(|u| u.to_string()).as_deref(),
         Some("55555555-5555-5555-5555-555555555555")
+    );
+}
+
+#[test]
+fn claim_conversion_preserves_lease_identity_and_continuation_authority() {
+    let mut payload = full_payload();
+    let resume = "44444444-4444-4444-4444-444444444444";
+    let feedback = "55555555-5555-5555-5555-555555555555";
+    let workflow = "66666666-6666-6666-6666-666666666666";
+    let review = "77777777-7777-7777-7777-777777777777";
+    payload["resume_attempt_id"] = json!(resume);
+    payload["feedback_id"] = json!(feedback);
+    payload["workflow_id"] = json!(workflow);
+    payload["workflow_review_id"] = json!(review);
+    payload["review_target_sha256"] = json!("a".repeat(64));
+    let mut claim = Claim::from_json(payload).unwrap();
+    claim.task_kind = "defect".into();
+    claim.defect = Some(json!({"failure_kind":"test_failure"}));
+    let lease = claim_to_lease(claim);
+    assert_eq!(lease.attempt_id, "11111111-1111-1111-1111-111111111111");
+    assert_eq!(lease.attempt_token, "22222222-2222-2222-2222-222222222222");
+    assert_eq!(lease.incarnation, "33333333-3333-3333-3333-333333333333");
+    assert_eq!(lease.resume_attempt_id.as_deref(), Some(resume));
+    assert_eq!(lease.feedback_id.as_deref(), Some(feedback));
+    assert_eq!(lease.workflow_id.as_deref(), Some(workflow));
+    assert_eq!(lease.workflow_review_id.as_deref(), Some(review));
+    assert_eq!(lease.review_target_sha256, Some("a".repeat(64)));
+    assert_eq!(lease.recipe, json!({"id":"rust-ci"}));
+    assert_eq!(lease.task_kind, "defect");
+    assert_eq!(lease.defect, Some(json!({"failure_kind":"test_failure"})));
+
+    let returned = lease_to_claim(&lease).unwrap();
+    assert_eq!(
+        returned.feedback_id,
+        Some(Uuid::parse_str(feedback).unwrap())
+    );
+    assert_eq!(
+        returned.workflow_review_id,
+        Some(Uuid::parse_str(review).unwrap())
+    );
+    assert_eq!(claim_to_lease(returned), lease);
+}
+
+#[test]
+fn invalid_lease_authority_is_rejected_before_worker_store_access() {
+    let reference = claim_to_lease(Claim::from_json(full_payload()).unwrap());
+    let mut invalid = reference.clone();
+    invalid.attempt_token = "invalid".into();
+    assert_eq!(
+        lease_to_claim(&invalid).unwrap_err(),
+        WorkerError::protocol("attempt_token is not a canonical uuid")
+    );
+    invalid = reference;
+    invalid.workflow_feedback_review_id = Some("invalid".into());
+    assert_eq!(
+        lease_to_claim(&invalid).unwrap_err(),
+        WorkerError::protocol("workflow_feedback_review_id is not a canonical uuid")
+    );
+}
+
+#[test]
+fn worker_store_conversion_keeps_retry_and_terminal_failures_distinct() {
+    assert_eq!(
+        map_err(AdapterError::LeaseExpired("expired".into())),
+        WorkerError::store(409, "lease_expired", "expired")
+    );
+    assert_eq!(
+        map_err(AdapterError::OutcomeConflict("conflict".into())),
+        WorkerError::store(409, "outcome_conflict", "conflict")
+    );
+    assert_eq!(
+        map_err(AdapterError::ResultMismatch("mismatch".into())),
+        WorkerError::store(409, "result_mismatch", "mismatch")
+    );
+    assert_eq!(
+        map_err(AdapterError::AccessDenied("denied".into())),
+        WorkerError::store(403, "denied", "denied")
+    );
+    assert_eq!(
+        map_err(AdapterError::Unavailable("offline".into())),
+        WorkerError::store(503, "unavailable", "offline")
+    );
+    assert_eq!(
+        map_err(AdapterError::Protocol("invalid".into())),
+        WorkerError::protocol("invalid")
+    );
+    assert_eq!(
+        map_err(AdapterError::Sql {
+            state: None,
+            message: "fixture".into()
+        }),
+        WorkerError::store(500, "sql_error", "[-----] fixture")
     );
 }
 
