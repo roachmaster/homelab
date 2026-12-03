@@ -4,12 +4,13 @@
 use forge_asset_cook::{
     build_illustrated_sheet_svg, canonical_png, export_sprites, export_steps, gif_delays,
     parse_level_json, parse_png_dimensions, parse_recipe_json, register_asset_cook_with,
-    AssetCookConfig, AssetFsRequest, AssetFsResponse, CookError, CookOptions, RasterProcRequest,
-    RasterProcResponse,
+    sha256_hex, AssetCookConfig, AssetFsRequest, AssetFsResponse, CharacterShowcaseOptions,
+    CharacterShowcaseReport, CookError, CookOptions, RasterProcRequest, RasterProcResponse,
 };
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -21,6 +22,8 @@ struct MemAssetFs {
     dirs: Arc<Mutex<BTreeSet<PathBuf>>>,
     symlinks: Arc<Mutex<BTreeMap<PathBuf, PathBuf>>>,
     exes: Arc<Mutex<BTreeMap<String, PathBuf>>>,
+    exe_resolve_budget: Arc<Mutex<BTreeMap<String, usize>>>,
+    removed_dirs: Arc<Mutex<Vec<PathBuf>>>,
     temp_seq: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
 }
@@ -46,8 +49,38 @@ impl MemAssetFs {
         self.exes.lock().unwrap().insert(name.to_string(), p);
     }
 
+    fn limit_exe_resolves(&self, name: &str, max_hits: usize) {
+        self.exe_resolve_budget
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), max_hits);
+    }
+
     fn get_file(&self, path: impl AsRef<Path>) -> Option<Vec<u8>> {
         self.files.lock().unwrap().get(path.as_ref()).cloned()
+    }
+
+    fn has_scratch_prefix(&self, parent: &Path, prefix: &str) -> bool {
+        let matches_prefix = |p: &Path| {
+            p.strip_prefix(parent).ok().is_some_and(|rel| {
+                rel.components()
+                    .next()
+                    .and_then(|c| c.as_os_str().to_str())
+                    .is_some_and(|name| name.starts_with(prefix))
+            })
+        };
+        self.files.lock().unwrap().keys().any(|p| matches_prefix(p))
+            || self.dirs.lock().unwrap().iter().any(|p| matches_prefix(p))
+            || self
+                .symlinks
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|p| matches_prefix(p))
+    }
+
+    fn removed_dirs(&self) -> Vec<PathBuf> {
+        self.removed_dirs.lock().unwrap().clone()
     }
 
     fn calls(&self) -> usize {
@@ -220,6 +253,7 @@ impl IoClient for MemAssetFs {
                 Ok(AssetFsResponse::Unit)
             }
             AssetFsRequest::RemoveDirAll(p) => {
+                self.removed_dirs.lock().unwrap().push(p.clone());
                 self.files.lock().unwrap().retain(|k, _| !k.starts_with(&p));
                 self.dirs.lock().unwrap().retain(|d| !d.starts_with(&p));
                 self.symlinks
@@ -234,17 +268,41 @@ impl IoClient for MemAssetFs {
                 self.dirs.lock().unwrap().insert(dir.clone());
                 Ok(AssetFsResponse::Path(dir))
             }
-            AssetFsRequest::ResolveExecutable(name) => Ok(AssetFsResponse::OptionalPath(
-                self.exes.lock().unwrap().get(&name).cloned(),
-            )),
+            AssetFsRequest::ResolveExecutable(name) => {
+                let mut budgets = self.exe_resolve_budget.lock().unwrap();
+                if let Some(remaining) = budgets.get_mut(&name) {
+                    if *remaining == 0 {
+                        return Ok(AssetFsResponse::OptionalPath(None));
+                    }
+                    *remaining -= 1;
+                }
+                Ok(AssetFsResponse::OptionalPath(
+                    self.exes.lock().unwrap().get(&name).cloned(),
+                ))
+            }
         }
     }
+}
+
+#[derive(Clone)]
+enum ProcScript {
+    ExitError {
+        call_index: usize,
+        code: i32,
+        stderr: String,
+    },
+    Halt {
+        call_index: usize,
+        message: String,
+    },
 }
 
 #[derive(Clone)]
 struct FakeRasterProc {
     fs: MemAssetFs,
     calls: Arc<AtomicUsize>,
+    recorded: Arc<Mutex<Vec<RasterProcRequest>>>,
+    script: Arc<Mutex<Option<ProcScript>>>,
 }
 
 impl FakeRasterProc {
@@ -252,10 +310,26 @@ impl FakeRasterProc {
         Self {
             fs,
             calls: Arc::new(AtomicUsize::new(0)),
+            recorded: Arc::new(Mutex::new(Vec::new())),
+            script: Arc::new(Mutex::new(None)),
         }
     }
+
+    fn with_script(fs: MemAssetFs, script: ProcScript) -> Self {
+        Self {
+            fs,
+            calls: Arc::new(AtomicUsize::new(0)),
+            recorded: Arc::new(Mutex::new(Vec::new())),
+            script: Arc::new(Mutex::new(Some(script))),
+        }
+    }
+
     fn calls(&self) -> usize {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    fn recorded(&self) -> Vec<RasterProcRequest> {
+        self.recorded.lock().unwrap().clone()
     }
 }
 
@@ -292,7 +366,30 @@ impl IoClient for FakeRasterProc {
     type Error = CookError;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+        let call_idx = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.recorded.lock().unwrap().push(request.clone());
+        if let Some(script) = self.script.lock().unwrap().clone() {
+            match script {
+                ProcScript::ExitError {
+                    call_index,
+                    code,
+                    stderr,
+                } if call_index == call_idx => {
+                    return Ok(RasterProcResponse {
+                        exit_code: code,
+                        stdout: String::new(),
+                        stderr,
+                    });
+                }
+                ProcScript::Halt {
+                    call_index,
+                    message,
+                } if call_index == call_idx => {
+                    return Err(CookError::Process(message));
+                }
+                _ => {}
+            }
+        }
         if request.program.contains("gdk-pixbuf-thumbnailer") {
             let src = PathBuf::from(&request.args[2]);
             let dst = PathBuf::from(&request.args[3]);
@@ -304,14 +401,31 @@ impl IoClient for FakeRasterProc {
                 .unwrap();
             self.fs.insert_file(dst, fake_png_dims(w, h));
         } else if request.program.contains("magick") || request.program.contains("convert") {
-            let resize_idx = request.args.iter().position(|a| a == "-resize").unwrap();
-            let dims = request.args[resize_idx + 1].trim_end_matches('!');
-            let (ws, hs) = dims.split_once('x').unwrap();
-            let w = ws.parse::<u32>().unwrap();
-            let h = hs.parse::<u32>().unwrap();
-            let out_arg = request.args.last().unwrap();
-            let out_path = PathBuf::from(out_arg.strip_prefix("PNG32:").unwrap_or(out_arg));
-            self.fs.insert_file(out_path, fake_png_dims(w, h));
+            if let Some(resize_idx) = request.args.iter().position(|a| a == "-resize") {
+                let dims = request.args[resize_idx + 1].trim_end_matches('!');
+                let (ws, hs) = dims.split_once('x').unwrap();
+                let w = ws.parse::<u32>().unwrap();
+                let h = hs.parse::<u32>().unwrap();
+                let out_arg = request.args.last().unwrap();
+                let out_path = PathBuf::from(out_arg.strip_prefix("PNG32:").unwrap_or(out_arg));
+                self.fs.insert_file(out_path, fake_png_dims(w, h));
+            } else if request.args.iter().any(|a| a == "-crop") {
+                // Crop produces per-frame intermediates consumed only by the next GIF step.
+            } else if request.args.iter().any(|a| a == "-layers") {
+                let out_path = PathBuf::from(request.args.last().unwrap());
+                self.fs
+                    .insert_file(out_path, b"GIF89a\x80\x00\xb0\x00".to_vec());
+            } else {
+                return Err(CookError::Process(format!(
+                    "unexpected rasterizer command: {} {:?}",
+                    request.program, request.args
+                )));
+            }
+        } else {
+            return Err(CookError::Process(format!(
+                "unexpected rasterizer program: {}",
+                request.program
+            )));
         }
         Ok(RasterProcResponse {
             exit_code: 0,
@@ -462,3 +576,15 @@ fn real_scout_recipe_levels_and_full_cook_cache_in_memory() {
     assert_eq!(second.generation_id, first.generation_id);
     assert_eq!(proc_client.calls(), calls_after_first);
 }
+
+const SCOUT_FILES: [&str; 6] = [
+    "room-one-scout.json",
+    "room-one-scout-illustrated.json",
+    "room-one-scout-illustrated-idle.svg",
+    "room-one-scout-illustrated-front.svg",
+    "room-one-scout-illustrated-back.svg",
+    "room-one-scout-illustrated-ladder.svg",
+];
+
+#[path = "consumer/showcase.rs"]
+mod showcase;
