@@ -171,7 +171,7 @@ impl TarBuilder {
         self.bytes.extend_from_slice(header);
         self.bytes.extend_from_slice(data);
         let pad = (512 - (data.len() % 512)) % 512;
-        self.bytes.extend(std::iter::repeat(0).take(pad));
+        self.bytes.extend(std::iter::repeat_n(0, pad));
         self
     }
 
