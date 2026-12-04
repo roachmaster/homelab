@@ -41,3 +41,16 @@ Feature: The release branch promotes the passing main delta to K3s
     Then Forge queues one release build and publication to the global release PVC
     And the completed publication triggers K3s rollout through a release-ready event
     And repeated delivery of the same branch update does not queue a duplicate release build
+
+  Scenario: The first verified candidate can create the release branch
+    Given Forge can verify the absence of the release ref and has a complete passing main receipt
+    When the first release promotion is delivered twice and the release ref is still absent
+    Then Forge creates the release ref at tested main without rewriting existing history
+    And the first publication includes the complete artifact bundle for that source
+    And replay recognizes the confirmed ref and schedules only one release build
+
+  Scenario: An ambiguous release creation is reconciled before retry
+    Given Forge can re-observe the release ref after losing the result of its initial update
+    When the repository reports that another promotion created the release ref
+    Then Forge adopts the matching verified promotion or re-evaluates ancestry against the observed tip
+    And Forge never overwrites a release ref whose current state is unknown

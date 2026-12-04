@@ -53,6 +53,7 @@ pub mod worker;
 pub mod workspace;
 pub mod workspace_digest;
 pub mod workspace_provider;
+pub mod workspace_sync;
 
 pub use branch::{AgentBranch, AgentBranchUpsert};
 pub use config::{parse_config, ConfigError, WorkerConfig};

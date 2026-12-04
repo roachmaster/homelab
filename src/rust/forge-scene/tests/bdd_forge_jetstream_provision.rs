@@ -104,6 +104,20 @@ fn jetstream_provisioning_uses_scoped_ports() {
         .given("Forge can resolve the broker from Kubernetes and validate its topology", |_, _| Ok(()))
         .given("Forge can inspect the Service exposure before acquiring credentials", |_, _| Ok(()))
         .given("Forge can validate stream policy and consumer names from YAML", |_, _| Ok(()))
+        .given("Forge can load the tracked release consumer declarations", |_, _| Ok(()))
+        .given("Forge can validate consumer names from a release topology declaration", |_, _| Ok(()))
+        .when("the declaration repeats a release consumer name", |world, _| {
+            world.configure(&DECLARATION.replace("  - pg-proxy", "  - portal"));
+            Ok(())
+        })
+        .then("the broker receives a distinct release consumer identity for each declared runtime role", |world, _| {
+            let requests = world.broker.0.borrow();
+            ensure(
+                requests.len() == 1
+                    && requests[0].topology.release_consumers == ["portal", "mcp", "source-agent", "ci", "pg-proxy"],
+                "each runtime role needs its own declared durable consumer",
+            )
+        })
         .when("the topology command receives the tracked declaration", |world, _| {
             world.configure(DECLARATION);
             Ok(())
@@ -141,5 +155,5 @@ fn jetstream_provisioning_uses_scoped_ports() {
         &steps,
     )
     .expect("JetStream provisioning scenarios");
-    assert_eq!(report.scenarios, 3);
+    assert_eq!(report.scenarios, 5);
 }

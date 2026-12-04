@@ -141,7 +141,9 @@ fn feature_files_parse_into_the_feature_schema() {
         include_str!("../features/forge_template_renderers.feature"),
         include_str!("../features/forge_jetstream_k3s.feature"),
         include_str!("../features/forge_pipeline_agent_proxy.feature"),
+        include_str!("../features/forge_pipeline_workspace_sync.feature"),
         include_str!("../features/forge_pipeline_artifact_distribution.feature"),
+        include_str!("../features/forge_pipeline_release_branch.feature"),
         include_str!("../features/forge_pipeline_branch_verification.feature"),
         include_str!("../features/forge_pipeline_dead_letter.feature"),
         include_str!("../features/forge_pipeline_k3s_promotion.feature"),
@@ -153,6 +155,40 @@ fn feature_files_parse_into_the_feature_schema() {
     ] {
         validate(source);
     }
+
+    let assert_matching_sagas = |postgres, broker, proxy, expected_count| {
+        let titles = |source| {
+            validate(source)
+                .scenarios
+                .into_iter()
+                .map(|case| case.title)
+                .collect::<Vec<_>>()
+        };
+        let postgres_titles = titles(postgres);
+        assert_eq!(postgres_titles.len(), expected_count);
+        assert_eq!(
+            postgres_titles,
+            titles(broker),
+            "broker saga must stay aligned"
+        );
+        assert_eq!(
+            postgres_titles,
+            titles(proxy),
+            "proxy saga must stay aligned"
+        );
+    };
+    assert_matching_sagas(
+        include_str!("../../forge-postgres/features/workspace_sync.feature"),
+        include_str!("../../forge-work/features/workspace_sync.feature"),
+        include_str!("../../forge-work-worker/features/workspace_sync.feature"),
+        11,
+    );
+    assert_matching_sagas(
+        include_str!("../../forge-postgres/features/task_dispatch_claim.feature"),
+        include_str!("../../forge-work/features/task_dispatch_claim.feature"),
+        include_str!("../../forge-work-worker/features/task_dispatch_claim.feature"),
+        3,
+    );
 
     let features_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("features");
     let mut edges = BTreeSet::new();

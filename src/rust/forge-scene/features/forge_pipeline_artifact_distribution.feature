@@ -55,3 +55,30 @@ Feature: The global release PVC distributes versioned artifacts to service PVCs
     When the shared artifact is temporarily unavailable or the local copy fails verification
     Then Forge records the failed staging attempt and the last healthy local version stays available
     And retry or dead-letter handling applies to that service's rollout without preventing other services from staging their copies
+
+  Scenario: A completed bundle survives a publisher interruption before announcement
+    Given Forge can inspect the manifest and artifacts that were durably staged on the global claim
+    When the publisher stops after making the bundle readable but before recording the ready event
+    Then a replacement validates the complete bundle and records one pending release announcement
+    And an incomplete or modified bundle cannot be advertised as ready
+
+  Scenario: Across namespaces a service reads published bytes and writes only its own claim
+    Given Forge can grant each service identity the storage access required for its declared role
+    When services in different namespaces stage the same release
+    Then each service can read the published bundle and write its own staged artifacts
+    And attempts to overwrite the shared bundle or another service's claim are refused
+
+  Scenario: An unavailable global claim does not interrupt serving
+    Given a service can start from its last verified local artifact while the shared release is unavailable
+    When the service receives a newer release announcement and the global claim cannot be read
+    Then the service keeps its previous artifact serving and records a retryable staging failure
+    And recovery uses the current ready release before attempting another activation
+
+  Scenario: Two services settle a shared release independently across replay
+    Given Forge can promote one passing main candidate and publish one complete global bundle
+    And two services can independently resume delivery of that release from JetStream
+    When the first service verifies its copy and becomes healthy while the second service's copy fails
+    And JetStream later redelivers the same release to both consumers
+    Then the first service keeps its new version active and reports one successful activation
+    And the second service still serves its previous version until its own verified staging and readiness succeed
+    And the retried delivery reuses the published bundle and never rolls back the healthy service

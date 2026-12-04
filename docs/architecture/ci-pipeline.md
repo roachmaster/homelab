@@ -69,11 +69,13 @@ Working rules that go with it:
 The pipeline acceptance specification defines the evidence required to advance
 at each gate and the outcome when that evidence is missing or invalid.
 
+- [MCP task submission](../../src/rust/forge-mcp-db/features/task_submission.feature) covers caller admission, correlated queue receipts, and idempotent retry at the saga entry point.
 - [Plan review](../../src/rust/forge-scene/features/forge_pipeline_plan_review.feature) defines the brief, the record for each requested redo, and how reviewers evaluate compromises.
 - [Agent proxy](../../src/rust/forge-scene/features/forge_pipeline_agent_proxy.feature) owns the assigned PostgreSQL events, persistent workspace, and feature CI for one agent.
 - [Agent handoff](../../src/rust/forge-scene/features/forge_pipeline_agent_handoff.feature) lets idle, eligible agents claim released work without sharing branches or volumes.
 - [Branch verification](../../src/rust/forge-scene/features/forge_pipeline_branch_verification.feature) qualifies a reviewed candidate commit for merge.
 - [Main merge lock](../../src/rust/forge-scene/features/forge_pipeline_main_merge_lock.feature) serializes approved merges and notifies agents to sync after main changes.
+- [Workspace sync](../../src/rust/forge-scene/features/forge_pipeline_workspace_sync.feature) specifies the overall flow. Matching scenario IDs pair the [PostgreSQL saga](../../src/rust/forge-postgres/features/workspace_sync.feature) with the [JetStream saga](../../src/rust/forge-work/features/workspace_sync.feature) and the [agent proxy saga](../../src/rust/forge-work-worker/features/workspace_sync.feature). The [merge preview scenarios](../../src/rust/forge-scene/features/forge_workspace_merge_preview.feature) exercise Forge’s Git scanner.
 - [Main verification](../../src/rust/forge-scene/features/forge_pipeline_main_verification.feature) qualifies the exact merged source for release.
 - [Main recovery](../../src/rust/forge-scene/features/forge_pipeline_main_recovery.feature) holds merges after a failed main test and prioritizes the repair.
 - [Dead-letter queue](../../src/rust/forge-scene/features/forge_pipeline_dead_letter.feature) preserves terminal failures and supports authorized replay.

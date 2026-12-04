@@ -25,3 +25,4 @@ mod dispatch_wire;
 mod postgres_admin;
 
 mod task_submit;
+pub use task_submit::{SubmitClient, SubmitRequest, SubmitResponse, SubmitTransportError};

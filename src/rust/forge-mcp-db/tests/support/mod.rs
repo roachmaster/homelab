@@ -7,7 +7,7 @@ use forge_mcp_db::{
     app::{Authenticator, McpApp},
     auth::{FailureLimiter, Principal},
     backend::Backend,
-    config::{Config, OAuthConfig, RateLimit},
+    config::{Config, OAuthConfig, RateLimit, TaskSubmitConfig},
     presence::PresenceConfig,
     task_read::{TaskReadClient, TaskReaderFactory},
 };
@@ -24,6 +24,13 @@ impl Authenticator for NoAmbientAuth {
 }
 
 pub fn app(client: Arc<TaskReadClient>) -> McpApp {
+    app_with_submit(client, None)
+}
+
+pub fn app_with_submit(
+    client: Arc<TaskReadClient>,
+    task_submit: Option<TaskSubmitConfig>,
+) -> McpApp {
     let pending = Registry::new()
         .register(TaskReaderFactory::new(client).register().unwrap())
         .unwrap();
@@ -50,7 +57,7 @@ pub fn app(client: Arc<TaskReadClient>) -> McpApp {
         oauth: OAuthConfig::default(),
         presence: PresenceConfig::default(),
         postgres_admin: None,
-        task_submit: None,
+        task_submit,
     };
     McpApp::new(
         Arc::new(config),
