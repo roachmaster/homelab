@@ -10,7 +10,6 @@ allowed_edges:
   - { source: forge-k8s, target: forge-core, kind: normal }
   - { source: forge-k8s, target: forge-macros, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: normal }
-  - { source: forge-k8s, target: forge-jenkins, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: dev }
   - { source: forge-jenkins, target: forge-core, kind: normal }
   - { source: forge-jenkins, target: forge-macros, kind: normal }

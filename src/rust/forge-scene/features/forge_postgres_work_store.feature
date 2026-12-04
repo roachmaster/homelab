@@ -9,13 +9,6 @@ Feature: Work admission and repair preserve scoped PostgreSQL receipts
     Then the original queued receipt is returned with the current running task
     And the database commits "4" statements without another write or notification
 
-  Scenario: A frozen workflow policy preserves replay after the request fence changes
-    Given the PostgreSQL work store can admit work for owner "alice" in project "homelab"
-    And the work database can find the submission receipt under its frozen policy and a running task at revision "3"
-    When the operator submits the same work again
-    Then the original queued receipt is returned with the current running task
-    And the database commits "5" statements without another write or notification
-
   Scenario: Reusing a submission key for changed work rejects the new intent
     Given the PostgreSQL work store can admit work for owner "alice" in project "homelab"
     And the work database can find a conflicting submission receipt with no matching policy evidence

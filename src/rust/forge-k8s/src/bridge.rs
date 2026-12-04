@@ -42,7 +42,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod admission;
-mod runtime;
 
 pub use admission::K8sAdmissionPolicy;
 
@@ -62,7 +61,6 @@ pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
 pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
 pub const ROUTE_RUNTIME_RELEASE_STAGE: &str = "runtime.release_stage";
-pub const ROUTE_RUNTIME_RELEASE_VERIFY_CI: &str = "runtime.release_verify_ci";
 pub const ROUTE_POSTGRES_MANAGER_CLEAN: &str = "postgres.manager_clean_draft";
 pub const ROUTE_POSTGRES_MANAGER_CREDENTIALS: &str = "postgres.manager_credentials";
 pub const ROUTE_TCP_FORWARD_PLAN: &str = "postgres.tcp_forward_plan";
@@ -120,7 +118,6 @@ pub enum K8sKind {
     MigrateHostPostgres,
     PostgresManagerCredentials,
     RuntimeReleaseStage,
-    RuntimeReleaseVerifyCi,
     CleanPostgresManagerDraft,
     TcpForwardPlan,
     TcpForwardApply,
@@ -174,7 +171,6 @@ pub enum K8sPayload {
     MigrateHostPostgres,
     PostgresManagerCredentials,
     RuntimeReleaseStage(crate::runtime_release::Input),
-    RuntimeReleaseVerifyCi(crate::runtime_release::ci_smoke::VerifyInput),
     CleanPostgresManagerDraft(String),
     TcpForward(PathBuf, crate::tcp_forward::Action),
     FenceHostPostgresSource,
@@ -217,7 +213,6 @@ impl Payload for K8sPayload {
             Self::PostgresSql(_) => K8sKind::PostgresSql,
             Self::FenceHostPostgresSource => K8sKind::FenceHostPostgresSource,
             Self::RuntimeReleaseStage(_) => K8sKind::RuntimeReleaseStage,
-            Self::RuntimeReleaseVerifyCi(_) => K8sKind::RuntimeReleaseVerifyCi,
             Self::CleanPostgresManagerDraft(_) => K8sKind::CleanPostgresManagerDraft,
             Self::PostgresManagerCredentials => K8sKind::PostgresManagerCredentials,
             Self::TcpForward(_, crate::tcp_forward::Action::Plan) => K8sKind::TcpForwardPlan,
@@ -264,7 +259,6 @@ pub enum K8sResponse {
     TcpForward(crate::tcp_forward::Report),
     PostgresManagerCredentials(PostgresManagerCredentials),
     RuntimeRelease(crate::runtime_release::Report),
-    RuntimeCiSmoke(crate::runtime_release::ci_smoke::VerifiedSmoke),
     PostgresManagerDraftCleaned,
     HostPostgresSourceFenced,
     PostgresSchema(SchemaReport),
@@ -652,7 +646,17 @@ where
             _ => unreachable!("bridge guarantees variant match"),
         },
     )?;
-    runtime::register(&mut builder)?;
+    builder.register(
+        RouteKey::new(ROUTE_RUNTIME_RELEASE_STAGE, CONTRACT_VERSION)?,
+        K8sKind::RuntimeReleaseStage,
+        |payload, ctx| {
+            let K8sPayload::RuntimeReleaseStage(input) = payload else {
+                unreachable!("bridge guarantees variant match");
+            };
+            crate::runtime_release::stage(ctx.state.fs.as_ref(), &ctx.state.k3s, input)
+                .map(K8sResponse::RuntimeRelease)
+        },
+    )?;
     builder.register(
         RouteKey::new(ROUTE_POSTGRES_MANAGER_CLEAN, CONTRACT_VERSION)?,
         K8sKind::CleanPostgresManagerDraft,

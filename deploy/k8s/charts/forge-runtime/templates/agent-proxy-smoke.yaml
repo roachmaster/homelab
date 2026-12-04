@@ -21,12 +21,7 @@
 {{- $trackingRef := printf "refs/remotes/origin/%s" $branch -}}
 {{- $codex := default dict $smoke.codex -}}
 {{- $codexRef := "refs/remotes/codex/feature/codex" -}}
-{{- $mainRef := "refs/remotes/origin/main" -}}
-{{- $syncMain := default false $smoke.syncMain -}}
 {{- $sourceRevision := default "" $smoke.sourceRevision -}}
-{{- if or (not (kindIs "bool" $syncMain)) (and $syncMain (or $isCodex $codex)) -}}
-{{- fail "syncMain is a boolean for Grok or Antigravity without a Codex source override" -}}
-{{- end -}}
 {{- if and $isCodex (or $codex (not (regexMatch "^[0-9a-f]{40}$" $sourceRevision))) -}}
 {{- fail "Codex smoke requires the exact local feature/codex source revision" -}}
 {{- end -}}
@@ -57,28 +52,20 @@
 {{- $init := list
     (dict "name" "prepare-home" "command" (list "/usr/bin/install" "-d" "-m" "0700" $home "/workspace/bin"))
     (dict "name" "init-checkout" "command" (list "/usr/bin/git" "init" "--template=" "--initial-branch" $branch $repo))
-    (dict "name" "verify-assigned-branch" "command" (list "/usr/bin/cmp" "-s" (printf "%s/.git/HEAD" $repo) "/seed/checksums/checkout-head") "mount" (dict "name" "checksums" "mountPath" "/seed/checksums" "readOnly" true))
     (dict "name" "set-origin" "command" (list "/usr/bin/git" "-C" $repo "config" "remote.origin.url" "https://github.com/roachmaster/homelab.git"))
     (dict "name" "scope-origin" "command" (list "/usr/bin/git" "-C" $repo "config" "remote.origin.fetch" (printf "+refs/heads/%s:%s" $branch $trackingRef)))
     (dict "name" "fetch-branch" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $trackingRef $trackingRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
   -}}
 {{- $checkout := $trackingRef -}}
-{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
 {{- if $isCodex -}}
 {{- $checkout = $sourceRevision -}}
+{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
 {{- $init = concat $init (list
     (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
     (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
     (dict "name" "fetch-codex-source" "command" (concat $git (list "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "refs/heads/%s:%s" $branch $codexRef))) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
     (dict "name" "verify-codex-source" "command" (concat $git (list "merge-base" "--is-ancestor" $sourceRevision $codexRef)))
     (dict "name" "verify-published-base" "command" (concat $git (list "merge-base" "--is-ancestor" $trackingRef $sourceRevision)))
-  ) -}}
-{{- end -}}
-{{- if $syncMain -}}
-{{- $init = concat $init (list
-    (dict "name" "fetch-main" "command" (concat $git (list "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $mainRef $mainRef))) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
-    (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
-    (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
   ) -}}
 {{- end -}}
 {{- $init = concat $init (list
@@ -92,14 +79,8 @@
     (dict "name" "verify-exact-checkout" "command" (list "/usr/bin/git" "-C" $repo "merge-base" "--is-ancestor" "HEAD" $sourceRevision))
   ) -}}
 {{- end -}}
-{{- if $syncMain -}}
-{{- $init = concat $init (list
-    (dict "name" "preview-main-merge" "command" (concat $git (list "merge-tree" "--write-tree" "HEAD" $mainRef)))
-    (dict "name" "merge-main" "command" (concat $git (list "-c" (printf "user.name=Forge %s smoke workspace" $agent) "-c" (printf "user.email=%s-smoke@localhost" $agent) "merge" "--no-edit" "--no-gpg-sign" $mainRef)))
-    (dict "name" "verify-main-ancestor" "command" (concat $git (list "merge-base" "--is-ancestor" $mainRef "HEAD")))
-  ) -}}
-{{- end -}}
 {{- if $codex -}}
+{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
 {{- $init = append $init (dict "name" "fetch-codex" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $codex.commit $codexRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true)) -}}
 {{- if eq $codex.mode "merge" -}}
 {{- $init = concat $init (list
@@ -148,7 +129,6 @@ metadata:
   name: {{ $name }}
 data:
   cli.sha256: {{ printf "%s  %s\n" $smoke.cliSha256 $cli | quote }}
-  checkout-head: {{ printf "ref: refs/heads/%s\n" $branch | quote }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

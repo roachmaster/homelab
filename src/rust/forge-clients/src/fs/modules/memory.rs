@@ -1,6 +1,6 @@
 //! In-memory filesystem `IoClient` test double for `forge-clients::fs`.
 
-use super::types::{valid_protected_report_path, FsError, FsRequest, FsResponse};
+use super::types::{FsError, FsRequest, FsResponse};
 use forge_core::io_client::IoClient;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 struct MemoryFsState {
     files: BTreeMap<PathBuf, Vec<u8>>,
     protected_files: BTreeSet<PathBuf>,
-    protected_dirs: BTreeSet<PathBuf>,
     dirs: BTreeSet<PathBuf>,
     symlinks: BTreeMap<PathBuf, PathBuf>,
     executables: BTreeMap<String, PathBuf>,
@@ -41,21 +40,6 @@ impl MemoryFsClient {
             cur = dir.parent();
         }
         st.files.insert(path, bytes.into());
-    }
-
-    /// Seed an existing directory chain the protected publication boundary accepts.
-    pub fn seed_protected_dir(&self, path: impl Into<PathBuf>) {
-        let path = path.into();
-        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        let mut current = Some(path.as_path());
-        while let Some(dir) = current {
-            if dir.as_os_str().is_empty() {
-                break;
-            }
-            st.protected_dirs.insert(dir.to_path_buf());
-            st.dirs.insert(dir.to_path_buf());
-            current = dir.parent();
-        }
     }
 
     /// Seed bytes the caller may acquire through the root-owned read boundary.
@@ -119,11 +103,6 @@ impl IoClient for MemoryFsClient {
                 .cloned()
                 .map(FsResponse::Bytes)
                 .ok_or_else(|| FsError::Io("expected a protected root-owned file".into())),
-            FsRequest::PublishProtectedReport {
-                path,
-                bytes,
-                max_bytes,
-            } => publish_protected_report(&mut st, path, bytes, max_bytes),
             FsRequest::WriteBytes { path, bytes } => {
                 if let Some(parent) = path.parent() {
                     if !parent.as_os_str().is_empty() {
@@ -178,8 +157,6 @@ impl IoClient for MemoryFsClient {
             FsRequest::RemoveDir(path) | FsRequest::RemoveDirAll(path) => {
                 st.dirs.remove(&path);
                 st.files.retain(|p, _| !p.starts_with(&path));
-                st.protected_dirs
-                    .retain(|dir| dir != &path && !dir.starts_with(&path));
                 Ok(FsResponse::Unit)
             }
             FsRequest::IsFile(path) => Ok(FsResponse::Bool(st.files.contains_key(&path))),
@@ -283,38 +260,4 @@ impl IoClient for MemoryFsClient {
             }
         }
     }
-}
-
-fn publish_protected_report(
-    st: &mut MemoryFsState,
-    path: PathBuf,
-    bytes: Vec<u8>,
-    max_bytes: usize,
-) -> Result<FsResponse, FsError> {
-    let refusal = || FsError::Io("expected a protected root-owned file".into());
-    if !valid_protected_report_path(&path) {
-        return Err(refusal());
-    }
-    let ancestors: Vec<PathBuf> = path.ancestors().skip(1).map(PathBuf::from).collect();
-    for parent in ancestors.into_iter().rev() {
-        if st.symlinks.contains_key(&parent) {
-            return Err(refusal());
-        }
-        if st.protected_dirs.contains(&parent) {
-            continue;
-        }
-        if st.dirs.contains(&parent) || st.files.contains_key(&parent) {
-            return Err(refusal());
-        }
-        return Err(FsError::NotFound(parent.display().to_string()));
-    }
-    if st.files.contains_key(&path) || st.symlinks.contains_key(&path) || st.dirs.contains(&path) {
-        return Err(FsError::Io("protected report already exists".into()));
-    }
-    if bytes.len() > max_bytes {
-        return Err(refusal());
-    }
-    st.protected_files.insert(path.clone());
-    st.files.insert(path, bytes);
-    Ok(FsResponse::Unit)
 }

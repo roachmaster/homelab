@@ -2,20 +2,7 @@
 
 use std::error::Error;
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
-
-pub(super) fn valid_protected_report_path(path: &Path) -> bool {
-    path.is_absolute()
-        && path.file_name().is_some()
-        && !path
-            .components()
-            .any(|component| component == Component::ParentDir)
-        && !path
-            .as_os_str()
-            .as_encoded_bytes()
-            .split(|byte| *byte == b'/' || *byte == std::path::MAIN_SEPARATOR as u8)
-            .any(|segment| segment == b".")
-}
+use std::path::{Component, PathBuf};
 
 /// Boot-time configuration for [`super::system::SystemFsClient`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -54,15 +41,6 @@ pub enum FsRequest {
     /// Read a bounded regular file beneath directories writable only by root.
     ReadRootOwnedFile {
         path: PathBuf,
-        max_bytes: usize,
-    },
-    /// Publish a bounded report once beneath existing root-owned directories.
-    ///
-    /// The destination name is created only after the bytes are complete.
-    /// An existing path is left unchanged.
-    PublishProtectedReport {
-        path: PathBuf,
-        bytes: Vec<u8>,
         max_bytes: usize,
     },
     WriteBytes {

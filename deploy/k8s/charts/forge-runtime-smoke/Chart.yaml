@@ -1,5 +1,0 @@
-apiVersion: v2
-name: forge-runtime-smoke
-description: Isolated smoke Job for a pinned Forge main runtime artifact
-type: application
-version: 0.1.0

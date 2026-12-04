@@ -324,9 +324,7 @@ credentials.
 
 For a node-local release, the `forge-runtime-build` chart builds a read-only
 main source snapshot in `cicd`, using its own offline Cargo cache and output
-directory. Give each build its own Helm release name. PostgreSQL proxy
-build Jobs now include the selected main commit in their names.
-From the Mission Control checkout, `forge-k8s runtime-release-stage`
+directory. From the Mission Control checkout, `forge-k8s runtime-release-stage`
 checks the completed Job and artifact digest, records the Job UID, and
 publishes the binary into a new directory under `/opt/homelab-forge/releases`.
 Staging requires a protected v1 receipt at
@@ -351,12 +349,10 @@ socket. The role deployment does not require migration 55.
 The `forge-codex-proxy-smoke`, `forge-grok-proxy-smoke`, and
 `forge-agy-proxy-smoke` releases in `cicd` select
 `FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
-`forge-workspace-local` claim. Startup fetches the assigned branch from
-Mission Control's Git object store and fast-forwards the PVC checkout.
-Grok and Antigravity declare `agentProxy.syncMain: true`. Forge also fetches
-`origin/main` from that store, checks the tracked worktree and index,
-previews the merge, and records main ancestry on the assigned branch.
-Refresh the origin refs on the node before creating or replacing the pods.
+`forge-workspace-local` claim. Startup fetches only the agent's Homelab
+branch from the Mission Control checkout's fetched origin refs and
+fast-forwards the PVC checkout. Refresh the origin refs on the node before
+creating or replacing the pods to pick up newer commits.
 
 The init containers install the checksum-pinned CLI in `/workspace/bin`.
 Grok and Antigravity also copy the named provider login files into
@@ -373,8 +369,7 @@ workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
 
 `forge-k8s agent-smoke-check <codex|grok|agy>` runs the CLI version and help
 commands in the live container and reports the current branch, clean
-worktree status, and whether it includes the fetched main revision.
-An optional `agentProxy.codex` block
+worktree status and Codex ancestry. An optional `agentProxy.codex` block
 selects a local Codex commit to fetch from the node's Git object store.
 `mode: merge` checks the assigned branch, tracked worktree and index and
 previews the merge before updating the PVC checkout. `mode: fetch`
@@ -382,8 +377,7 @@ stages the source ref for reconciliation while preserving the assigned
 branch tip. `mode: source-tree` accepts an explicitly selected local
 reconciliation commit after checking that it preserves both histories
 and has the exact Codex tree. The assigned checkout advances only by
-fast-forward in that mode. Select one source override per declaration.
-The modes operate offline and keep publication separate.
+fast-forward. The modes operate offline and keep publication separate.
 
 The Codex smoke proxy requests a 64 GiB claim for workspace-wide
 coverage. It stages its standalone CLI and leaves provider credentials
@@ -482,23 +476,6 @@ readiness using an authenticated main plan request. `/readyz` checks the
 listener. `/health` requires the bearer and reports the service mode.
 Planning mode denies verification submissions and has no verifier process,
 database mount or Kubernetes API credential.
-
-Use `forge-k8s runtime-release-verify-ci` with the protected
-`--main-action`, the matching `--commit`, and the build's `--artifact`
-and `--sha256`. Forge resolves the pinned Cargo registry from the existing
-native verifier release in `cicd`. It checks the full main result and
-reconstructs its captured source bundle in a disposable
-namespace. The rebuild must reproduce the artifact digest before Forge
-runs the planner smoke. The smoke Job checks the copied binary digest,
-HTTP 401 without a token, and the authenticated main plan. Forge confirms namespace removal
-before publishing the protected receipt used by `runtime-release-stage`.
-It also records a protected attestation binding the rebuilt digest to the
-selected build Job.
-
-For a diagnostic smoke in `cicd`, render the same chart with `role: ci`,
-`sourceCommit`, `sha256`, `artifact` and the digest-pinned base `image`.
-Use release `forge-ci-smoke-<first-eight-commit-characters>`. Remove it
-with Forge once the three checks are recorded.
 
 Mission Control's isolated preview uses release `forge-ci-preview` in
 `cicd` and overlays `forge-ci-preview.yaml` after `forge-ci.yaml`. Forge

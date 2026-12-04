@@ -15,11 +15,7 @@ use forge_clients::process::{
 use std::path::Path;
 use std::time::Duration;
 
-pub(super) fn bounded_process(
-    config: &K3sConfig,
-    argv: Vec<String>,
-    stdin: StdinPolicy,
-) -> ProcessRequest {
+fn bounded_process(config: &K3sConfig, argv: Vec<String>, stdin: StdinPolicy) -> ProcessRequest {
     ProcessRequest {
         argv,
         cwd: None,
@@ -36,7 +32,7 @@ pub(super) fn bounded_process(
     }
 }
 
-pub(super) fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
+fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
     kubectl_argv(config, config.request_timeout_secs)
 }
 
@@ -265,7 +261,6 @@ pub fn build_k3s_process_request(
             let kind = match target {
                 WorkloadLogTarget::Deployment => "deployment",
                 WorkloadLogTarget::Job => "job",
-                WorkloadLogTarget::Pod => "pod",
             };
             argv.extend([
                 "logs".into(),
@@ -687,10 +682,6 @@ pub fn build_k3s_process_request(
             }
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
-        K3sRequest::CreateRuntimeSmokeNamespace { namespace }
-        | K3sRequest::DeleteRuntimeSmokeNamespace { namespace, .. } => {
-            super::runtime_smoke::namespace_request(config, req, namespace)
-        }
         K3sRequest::KubectlApplyManifest { manifest_yaml } => {
             if manifest_yaml.trim().is_empty() {
                 return Err(K8sError::Validation(
@@ -731,19 +722,16 @@ pub fn build_k3s_process_request(
             validate_dns_label("namespace", namespace)?;
             validate_safe_token("wait_target", target)?;
             validate_safe_token("wait_condition", condition)?;
-            let timeout = (*timeout_secs).clamp(5, 600);
-            let mut argv = kubectl_argv(config, timeout + 5)?;
+            let mut argv = kubectl_base_argv(config)?;
             argv.extend([
                 "wait".to_string(),
                 "--namespace".to_string(),
                 namespace.clone(),
                 format!("--for={condition}"),
                 target.clone(),
-                format!("--timeout={}s", timeout),
+                format!("--timeout={}s", (*timeout_secs).clamp(5, 600)),
             ]);
-            let mut process = bounded_process(config, argv, StdinPolicy::Null);
-            process.timeout = TimeoutPolicy::Bounded(Duration::from_secs(timeout + 10));
-            Ok(process)
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
         K3sRequest::PostgresSql { database, sql }
         | K3sRequest::PostgresSchema { database, sql, .. } => {
