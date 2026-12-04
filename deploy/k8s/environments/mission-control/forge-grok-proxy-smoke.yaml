@@ -7,7 +7,4 @@ agentProxy:
   workspaceSize: 5Gi
   cliSource: /home/lrocha/.local/bin/grok-bin-1.0.92
   cliSha256: add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
-  codex:
-    mode: source-tree
-    commit: "0ea416eaec5975e012d798aa047d352c02a28e2a"
-    reconciliationCommit: "b23410c01ae69b0bf40a8dc0b437162c61560773"
+  syncMain: true

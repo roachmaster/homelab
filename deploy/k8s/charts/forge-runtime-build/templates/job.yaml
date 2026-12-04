@@ -1,7 +1,7 @@
 {{- if ne .Release.Namespace "cicd" -}}
 {{- fail "the local Forge runtime builder must run in cicd" -}}
 {{- end -}}
-{{- $roles := dict "pg-proxy" (dict "job" "forge-proxy-main-build" "package" "forge-postgres" "binary" "forge-pg-proxy") "ci" (dict "job" (printf "forge-ci-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-ci-service" "binary" "forge-ci-service") "event-relay" (dict "job" (printf "forge-relay-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-event-relay") -}}
+{{- $roles := dict "pg-proxy" (dict "job" (printf "forge-proxy-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-pg-proxy") "ci" (dict "job" (printf "forge-ci-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-ci-service" "binary" "forge-ci-service") "event-relay" (dict "job" (printf "forge-relay-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-event-relay") -}}
 {{- $role := get $roles (default "pg-proxy" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported Forge runtime build role" -}}

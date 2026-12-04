@@ -42,6 +42,11 @@ impl IoClient for SystemFsClient {
             FsRequest::ReadRootOwnedFile { path, max_bytes } => {
                 read_root_owned_file(&path, max_bytes).map(FsResponse::Bytes)
             }
+            FsRequest::PublishProtectedReport {
+                path,
+                bytes,
+                max_bytes,
+            } => publish_protected_report(&path, &bytes, max_bytes).map(|()| FsResponse::Unit),
             FsRequest::WriteBytes { path, bytes } => {
                 ensure_parent(&path)?;
                 fs::write(&path, bytes)
@@ -197,20 +202,49 @@ impl IoClient for SystemFsClient {
     }
 }
 
+fn unsafe_protected_file() -> FsError {
+    FsError::Io("expected a protected root-owned file".into())
+}
+
+#[cfg(unix)]
+fn protected_metadata(path: &Path) -> Result<fs::Metadata, FsError> {
+    fs::symlink_metadata(path).map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => FsError::NotFound(path.display().to_string()),
+        _ => FsError::Io(format!("protected metadata {}: {err}", path.display())),
+    })
+}
+
+/// Directories above a protected file: absolute, no `..`, and each existing
+/// directory is root-owned and not group or world writable. Symlinks fail
+/// `is_dir` on `symlink_metadata`, so they are refused.
+#[cfg(unix)]
+fn ensure_protected_directory_chain(path: &Path) -> Result<(), FsError> {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Component;
+
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(unsafe_protected_file());
+    }
+    let root_owned = |metadata: &fs::Metadata| metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
+    let ancestors: Vec<_> = path.ancestors().skip(1).collect();
+    for parent in ancestors.into_iter().rev() {
+        let metadata = protected_metadata(parent)?;
+        if !metadata.is_dir() || !root_owned(&metadata) {
+            return Err(unsafe_protected_file());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn read_root_owned_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, FsError> {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
-    use std::path::Component;
 
-    let unsafe_file = || FsError::Io("expected a protected root-owned file".into());
-    let file_metadata = |path: &Path| {
-        fs::symlink_metadata(path).map_err(|err| match err.kind() {
-            std::io::ErrorKind::NotFound => FsError::NotFound(path.display().to_string()),
-            _ => FsError::Io(format!("protected metadata {}: {err}", path.display())),
-        })
-    };
-    let root_owned = |metadata: &fs::Metadata| metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
     let identity = |metadata: &fs::Metadata| {
         (
             metadata.dev(),
@@ -226,33 +260,21 @@ fn read_root_owned_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, FsErro
             metadata.mtime_nsec(),
         )
     };
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|part| matches!(part, Component::ParentDir))
-    {
-        return Err(unsafe_file());
-    }
-    let ancestors: Vec<_> = path.ancestors().skip(1).collect();
-    for parent in ancestors.into_iter().rev() {
-        let metadata = file_metadata(parent)?;
-        if !metadata.is_dir() || !root_owned(&metadata) {
-            return Err(unsafe_file());
-        }
-    }
+    ensure_protected_directory_chain(path)?;
 
-    let named = file_metadata(path)?;
+    let named = protected_metadata(path)?;
     if !named.is_file()
-        || !root_owned(&named)
+        || named.uid() != 0
+        || named.mode() & 0o022 != 0
         || named.nlink() != 1
         || named.len() > max_bytes as u64
     {
-        return Err(unsafe_file());
+        return Err(unsafe_protected_file());
     }
     let file = fs::File::open(path).map_err(|err| FsError::Io(format!("protected open: {err}")))?;
-    let before = file.metadata().map_err(|_| unsafe_file())?;
+    let before = file.metadata().map_err(|_| unsafe_protected_file())?;
     if identity(&before) != identity(&named) {
-        return Err(unsafe_file());
+        return Err(unsafe_protected_file());
     }
     let mut bytes = Vec::new();
     (&file)
@@ -261,18 +283,129 @@ fn read_root_owned_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, FsErro
         .map_err(|err| FsError::Io(format!("protected read: {err}")))?;
     if bytes.len() > max_bytes
         || bytes.len() as u64 != before.len()
-        || identity(&file.metadata().map_err(|_| unsafe_file())?) != identity(&before)
-        || identity(&file_metadata(path)?) != identity(&before)
+        || identity(&file.metadata().map_err(|_| unsafe_protected_file())?) != identity(&before)
+        || identity(&protected_metadata(path)?) != identity(&before)
     {
-        return Err(unsafe_file());
+        return Err(unsafe_protected_file());
     }
     Ok(bytes)
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn publish_protected_report(path: &Path, bytes: &[u8], max_bytes: usize) -> Result<(), FsError> {
+    use nix::errno::Errno;
+    use nix::fcntl::{renameat2, RenameFlags};
+    use std::io::ErrorKind;
+    if !super::types::valid_protected_report_path(path) {
+        return Err(unsafe_protected_file());
+    }
+    ensure_protected_directory_chain(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(_) => return Err(FsError::Io("protected report already exists".into())),
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(FsError::Io(format!(
+                "protected publish {}: {err}",
+                path.display()
+            )))
+        }
+    }
+    if bytes.len() > max_bytes {
+        return Err(unsafe_protected_file());
+    }
+    let parent = path.parent().ok_or_else(unsafe_protected_file)?;
+    let directory = fs::File::open(parent).map_err(|error| {
+        FsError::Io(format!(
+            "protected report directory {}: {error}",
+            parent.display()
+        ))
+    })?;
+    let (mut file, temp_path) = create_private_temp(parent)?;
+    let temp = PrivateTemp(temp_path);
+    write_private_temp(&mut file, &temp.0, bytes)?;
+    // The final inode has one name even if this process stops after publication.
+    match renameat2(
+        &directory,
+        temp.0.file_name().ok_or_else(unsafe_protected_file)?,
+        &directory,
+        path.file_name().ok_or_else(unsafe_protected_file)?,
+        RenameFlags::RENAME_NOREPLACE,
+    ) {
+        Ok(()) => directory.sync_all().map_err(|error| {
+            FsError::Io(format!(
+                "protected report directory sync {}: {error}",
+                parent.display()
+            ))
+        }),
+        Err(Errno::EEXIST) => Err(FsError::Io("protected report already exists".into())),
+        Err(err) => Err(FsError::Io(format!(
+            "protected publish {}: {err}",
+            path.display()
+        ))),
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn create_private_temp(parent: &Path) -> Result<(fs::File, PathBuf), FsError> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for _ in 0..32 {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".forge-protected-report-{}-{}",
+            std::process::id(),
+            seq
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((file, candidate)),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(FsError::Io(format!(
+                    "protected temp {}: {err}",
+                    candidate.display()
+                )))
+            }
+        }
+    }
+    Err(FsError::Io("exhausted private report temp attempts".into()))
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn write_private_temp(file: &mut fs::File, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
+    file.write_all(bytes)
+        .map_err(|err| FsError::Io(format!("protected temp write {}: {err}", path.display())))?;
+    file.sync_all()
+        .map_err(|err| FsError::Io(format!("protected temp sync {}: {err}", path.display())))?;
+    Ok(())
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+struct PrivateTemp(PathBuf);
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+impl Drop for PrivateTemp {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 #[cfg(not(unix))]
 fn read_root_owned_file(_path: &Path, _max_bytes: usize) -> Result<Vec<u8>, FsError> {
     Err(FsError::Io(
         "protected file reads require Unix metadata".into(),
+    ))
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn publish_protected_report(_path: &Path, _bytes: &[u8], _max_bytes: usize) -> Result<(), FsError> {
+    Err(FsError::Io(
+        "protected report publication requires Linux GNU no-replace rename".into(),
     ))
 }
 

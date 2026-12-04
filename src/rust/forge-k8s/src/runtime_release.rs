@@ -10,8 +10,10 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const ROOT: &str = "/opt/homelab-forge/releases";
-const SMOKE_RESULTS_ROOT: &str = "/var/lib/forge-provisioning/delivery-ci-results";
+pub(crate) const SMOKE_RESULTS_ROOT: &str = "/var/lib/forge-provisioning/delivery-ci-results";
 const SMOKE_RECEIPT_LIMIT: usize = 16 * 1024;
+
+pub mod ci_smoke;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuntimeRole {
@@ -48,7 +50,7 @@ impl RuntimeRole {
 
     fn job(self, commit: &str) -> String {
         match self {
-            Self::PgProxy => "job/forge-proxy-main-build".into(),
+            Self::PgProxy => format!("job/forge-proxy-main-build-{commit}"),
             Self::Ci => format!("job/forge-ci-main-build-{commit}"),
             Self::EventRelay => format!("job/forge-relay-build-{commit}"),
         }
@@ -90,7 +92,7 @@ pub struct Report {
 
 /// Protected verifier wire format. A build Job and the release caller
 /// have no authority to provide or override this evidence.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SmokeEvidence {
     version: u32,
@@ -102,14 +104,14 @@ struct SmokeEvidence {
     cleanup_confirmed: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SmokeArtifact {
     path: String,
     sha256: String,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum SmokeStatus {
     Passed,
@@ -117,11 +119,7 @@ enum SmokeStatus {
 }
 
 fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
-    let path = Path::new(SMOKE_RESULTS_ROOT).join(format!(
-        "{}.{}-smoke.json",
-        input.commit,
-        input.role.name()
-    ));
+    let path = smoke_receipt_path(input);
     let FsResponse::Bytes(raw) = fs
         .execute(FsRequest::ReadRootOwnedFile {
             path,
@@ -149,6 +147,10 @@ fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
     Ok(())
 }
 
+fn smoke_receipt_path(input: &Input) -> PathBuf {
+    Path::new(SMOKE_RESULTS_ROOT).join(format!("{}.{}-smoke.json", input.commit, input.role.name()))
+}
+
 fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), K8sError> {
     let bytes = small_file(fs, path, 128 * 1024 * 1024)?;
     if !bytes.starts_with(b"\x7fELF") || format!("{:x}", Sha256::digest(&bytes)) != expected {
@@ -157,17 +159,31 @@ fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), K8sError> {
     Ok(())
 }
 
+struct CompletedBuild {
+    uid: String,
+    image: String,
+}
+
 fn completed_build(
     client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
     input: &Input,
-) -> Result<String, K8sError> {
-    let response = client.execute(K3sRequest::KubectlGet {
-        resource: input.role.job(&input.commit),
-        namespace: Some("cicd".into()),
-        all_namespaces: false,
-        selector: None,
-        output: Some(KubectlOutput::Json),
-    })?;
+) -> Result<CompletedBuild, K8sError> {
+    let read_job = |resource| {
+        client.execute(K3sRequest::KubectlGet {
+            resource,
+            namespace: Some("cicd".into()),
+            all_namespaces: false,
+            selector: None,
+            output: Some(KubectlOutput::Json),
+        })
+    };
+    let mut response = read_job(input.role.job(&input.commit))?;
+    if input.role == RuntimeRole::PgProxy
+        && response.exit_code != 0
+        && response.stderr.contains("(NotFound)")
+    {
+        response = read_job("job/forge-proxy-main-build".into())?;
+    }
     if response.exit_code != 0 {
         return Err(K8sError::NotReady(
             "the local main build Job is unavailable".into(),
@@ -224,6 +240,14 @@ fn completed_build(
     if input.role == RuntimeRole::EventRelay {
         args.extend(["--features", "jetstream"]);
     }
+    let image = container["image"]
+        .as_str()
+        .filter(|image| {
+            image
+                .strip_prefix("localhost/forge-base@")
+                .is_some_and(crate::base_image::sha256_digest)
+        })
+        .ok_or_else(|| invalid("runtime build Job has no digest-pinned Forge base image"))?;
     if !complete
         || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
         || output.as_deref() != Some(input.artifact.as_path())
@@ -233,26 +257,21 @@ fn completed_build(
         || !source_dir_exists
         || !target_matches
         || container["args"] != serde_json::json!(args)
-        || !container["image"]
-            .as_str()
-            .and_then(|image| image.strip_prefix("localhost/forge-base@"))
-            .is_some_and(crate::base_image::sha256_digest)
     {
         return Err(invalid(
             "artifact does not match the completed main runtime build Job",
         ));
     }
-    job["metadata"]["uid"]
+    let uid = job["metadata"]["uid"]
         .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| invalid("completed main build Job has no UID"))
+        .ok_or_else(|| invalid("completed main build Job has no UID"))?;
+    Ok(CompletedBuild {
+        uid: uid.into(),
+        image: image.into(),
+    })
 }
 
-pub(crate) fn stage(
-    fs: &dyn FsOps,
-    client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
-    input: Input,
-) -> Result<Report, K8sError> {
+fn validate_artifact(input: &Input) -> Result<(), K8sError> {
     crate::validation::validate_no_parent_traversal("main runtime artifact", &input.artifact)?;
     if !input.artifact.is_absolute()
         || input.artifact.file_name().and_then(|s| s.to_str()) != Some(input.role.binary())
@@ -267,18 +286,35 @@ pub(crate) fn stage(
             "expected a main commit and pinned runtime artifact",
         ));
     }
+    Ok(())
+}
+
+fn require_current_main(
+    client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    commit: &str,
+) -> Result<(), K8sError> {
     let host = client.execute(K3sRequest::Hostname)?;
     let main = client.execute(K3sRequest::RuntimeMainCommit)?;
     if host.exit_code != 0
         || host.stdout_str().trim() != "mission-control"
         || main.exit_code != 0
-        || main.stdout_str().trim() != input.commit
+        || main.stdout_str().trim() != commit
     {
         return Err(invalid(
             "main release must match origin/main on Mission Control",
         ));
     }
-    let build_uid = completed_build(client, &input)?;
+    Ok(())
+}
+
+pub(crate) fn stage(
+    fs: &dyn FsOps,
+    client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    input: Input,
+) -> Result<Report, K8sError> {
+    validate_artifact(&input)?;
+    require_current_main(client, &input.commit)?;
+    let build_uid = completed_build(client, &input)?.uid;
     require_smoke(fs, &input)?;
     let root = Path::new(ROOT);
     let destination = match input.role {
@@ -354,3 +390,7 @@ pub(crate) fn stage(
     }
     Ok(report)
 }
+
+#[cfg(test)]
+#[path = "runtime_release/tests/job_lookup.rs"]
+mod job_lookup_tests;
