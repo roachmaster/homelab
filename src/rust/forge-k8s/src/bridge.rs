@@ -61,6 +61,7 @@ pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
 pub const ROUTE_POSTGRES_RENDER: &str = "k3s.postgres_render";
 pub const ROUTE_POSTGRES_SCHEMA_PREVIEW: &str = "k3s.postgres_schema_preview";
 pub const ROUTE_POSTGRES_SCHEMA_APPLY: &str = "k3s.postgres_schema_apply";
+pub const ROUTE_RUNTIME_RELEASE_PROMOTE: &str = "runtime.release_promote";
 pub const ROUTE_RUNTIME_RELEASE_STAGE: &str = "runtime.release_stage";
 pub const ROUTE_RUNTIME_RELEASE_VERIFY_CI: &str = "runtime.release_verify_ci";
 pub const ROUTE_POSTGRES_MANAGER_CLEAN: &str = "postgres.manager_clean_draft";
@@ -120,6 +121,7 @@ pub enum K8sKind {
     MigrateHostPostgres,
     PostgresManagerCredentials,
     RuntimeReleaseStage,
+    RuntimeReleasePromote,
     RuntimeReleaseVerifyCi,
     CleanPostgresManagerDraft,
     TcpForwardPlan,
@@ -174,6 +176,7 @@ pub enum K8sPayload {
     MigrateHostPostgres,
     PostgresManagerCredentials,
     RuntimeReleaseStage(crate::runtime_release::Input),
+    RuntimeReleasePromote(crate::runtime_release::promotion::Promotion),
     RuntimeReleaseVerifyCi(crate::runtime_release::ci_smoke::VerifyInput),
     CleanPostgresManagerDraft(String),
     TcpForward(PathBuf, crate::tcp_forward::Action),
@@ -217,6 +220,7 @@ impl Payload for K8sPayload {
             Self::PostgresSql(_) => K8sKind::PostgresSql,
             Self::FenceHostPostgresSource => K8sKind::FenceHostPostgresSource,
             Self::RuntimeReleaseStage(_) => K8sKind::RuntimeReleaseStage,
+            Self::RuntimeReleasePromote(_) => K8sKind::RuntimeReleasePromote,
             Self::RuntimeReleaseVerifyCi(_) => K8sKind::RuntimeReleaseVerifyCi,
             Self::CleanPostgresManagerDraft(_) => K8sKind::CleanPostgresManagerDraft,
             Self::PostgresManagerCredentials => K8sKind::PostgresManagerCredentials,
@@ -264,6 +268,7 @@ pub enum K8sResponse {
     TcpForward(crate::tcp_forward::Report),
     PostgresManagerCredentials(PostgresManagerCredentials),
     RuntimeRelease(crate::runtime_release::Report),
+    RuntimeReleasePromotion(crate::runtime_release::promotion::PromotionReport),
     RuntimeCiSmoke(crate::runtime_release::ci_smoke::VerifiedSmoke),
     PostgresManagerDraftCleaned,
     HostPostgresSourceFenced,

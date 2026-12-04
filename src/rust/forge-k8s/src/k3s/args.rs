@@ -15,7 +15,7 @@ use forge_clients::process::{
 use std::path::Path;
 use std::time::Duration;
 
-pub(super) fn bounded_process(
+pub(crate) fn bounded_process(
     config: &K3sConfig,
     argv: Vec<String>,
     stdin: StdinPolicy,
@@ -466,6 +466,12 @@ pub fn build_k3s_process_request(
                 r#"go-template={{printf "{\"databasePassword\":%q,\"certificate\":%q}" (.data.databasePassword | base64decode) (.data.tlsCertificate | base64decode)}}"#,
             ].map(str::to_owned));
             Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
+        K3sRequest::RuntimeReleaseMain
+        | K3sRequest::RuntimeReleaseHead
+        | K3sRequest::RuntimeReleaseAncestor { .. }
+        | K3sRequest::RuntimeReleaseAdvance { .. } => {
+            crate::runtime_release::promotion::git_request(config, req)
         }
         K3sRequest::RuntimeMainCommit | K3sRequest::InstallRuntimeBinary { .. } => {
             let argv = match req {

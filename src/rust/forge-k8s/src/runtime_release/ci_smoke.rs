@@ -73,7 +73,7 @@ fn canonical_action_id(action: &str) -> bool {
         })
 }
 
-fn require_main_verification(
+pub(super) fn require_main_verification(
     fs: &dyn FsOps,
     action_id: &str,
     commit: &str,

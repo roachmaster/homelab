@@ -2,11 +2,11 @@
 
 use super::{
     BridgeBuildError, K8sBridgeContext, K8sKind, K8sPayload, K8sResponse, CONTRACT_VERSION,
-    ROUTE_RUNTIME_RELEASE_STAGE, ROUTE_RUNTIME_RELEASE_VERIFY_CI,
+    ROUTE_RUNTIME_RELEASE_PROMOTE, ROUTE_RUNTIME_RELEASE_STAGE, ROUTE_RUNTIME_RELEASE_VERIFY_CI,
 };
 use crate::error::K8sError;
 use crate::port::{HelmRequest, HelmResponse, K3sRequest, K3sResponse};
-use crate::runtime_release::{ci_smoke, stage};
+use crate::runtime_release::{ci_smoke, promotion, stage};
 use forge_core::bridge::RegistryBuilder;
 use forge_core::ingress::RouteKey;
 use forge_core::io_client::IoClient;
@@ -44,6 +44,23 @@ where
                 input,
             )
             .map(K8sResponse::RuntimeCiSmoke)
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_RUNTIME_RELEASE_PROMOTE, CONTRACT_VERSION)?,
+        K8sKind::RuntimeReleasePromote,
+        |payload, ctx| {
+            let K8sPayload::RuntimeReleasePromote(input) = payload else {
+                unreachable!("bridge guarantees variant match");
+            };
+            promotion::promote(
+                ctx.state.fs.as_ref(),
+                &ctx.state.k3s,
+                ctx.state.helm.clone(),
+                &ctx.state.config,
+                input,
+            )
+            .map(K8sResponse::RuntimeReleasePromotion)
         },
     )?;
     Ok(())

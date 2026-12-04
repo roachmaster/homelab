@@ -43,7 +43,8 @@ struct Conn {
     close_connection: bool,
 }
 
-fn handle_connection(stream: TcpStream, app: Arc<McpApp>) {
+/// Serve a single accepted connection using the same routes as the listener.
+pub fn handle_connection(stream: TcpStream, app: Arc<McpApp>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let Ok(writer) = stream.try_clone() else {

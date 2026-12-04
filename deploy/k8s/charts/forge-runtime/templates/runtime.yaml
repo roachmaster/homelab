@@ -7,8 +7,8 @@
 {{- $relay := eq .Values.role "event-relay" -}}
 {{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
-{{- $assets := printf "%s/assets" ($artifact.binaryPath | dir | dir) -}}
-{{- $agentSource := printf "%s/source" ($artifact.binaryPath | dir | dir) -}}
+{{- $assets := printf "%s/assets" (default "" $artifact.binaryPath | dir | dir) -}}
+{{- $agentSource := printf "%s/source" (default "" $artifact.binaryPath | dir | dir) -}}
 {{- $endpointPort := ternary 8791 9443 $mcp -}}
 {{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
 {{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081) .Values.role) -}}
@@ -75,6 +75,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name | quote }}
 spec:
   replicas: 1
   {{- if or $portal $endpoint $relay }}
@@ -96,6 +98,9 @@ spec:
         forge.thedevex.com/release-commit: {{ $artifact.commit | quote }}
         forge.thedevex.com/release-sha256: {{ $artifact.sha256 | quote }}
         forge.thedevex.com/source-ref: {{ $artifact.sourceRef | quote }}
+        {{- if $artifact.claim }}
+        forge.thedevex.com/release-claim-uid: {{ $artifact.claimUid | quote }}
+        {{- end }}
         {{- with $artifact.buildUid }}
         forge.thedevex.com/release-build-uid: {{ . | quote }}
         {{- end }}
@@ -129,7 +134,14 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           volumeMounts:
+            {{- if $artifact.claim }}
+            - name: release
+              mountPath: /source/forge-role
+              subPath: {{ printf "releases/%s/bin/%s" $artifact.commit (get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay") .Values.role) | quote }}
+              readOnly: true
+            {{- else }}
             - {name: release, mountPath: /source/forge-role, readOnly: true}
+            {{- end }}
             - {name: runtime, mountPath: /opt/forge/runtime}
         - name: verify-main-release
           image: {{ .Values.image | quote }}
@@ -293,9 +305,15 @@ spec:
         {{- end }}
       volumes:
         - name: release
+          {{- if $artifact.claim }}
+          persistentVolumeClaim:
+            claimName: {{ $artifact.claim | quote }}
+            readOnly: true
+          {{- else }}
           hostPath:
             path: {{ $artifact.binaryPath | quote }}
             type: File
+          {{- end }}
         - name: runtime
           emptyDir: {}
         - name: declaration

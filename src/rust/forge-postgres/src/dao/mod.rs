@@ -16,6 +16,7 @@ pub(crate) mod strategies;
 #[cfg(test)]
 mod tests;
 mod workflow_transactions;
+pub(crate) mod workspace_sync;
 
 pub(crate) use admin::{execute_admin, AdminDao};
 pub(crate) use admin_statements::AdminStatements;

@@ -43,13 +43,13 @@ fn exact_grants_and_header_variant_mismatch_precede_database_access() {
         rows: None,
     };
     assert_eq!(
-        dispatch(tasks(), &no_grant, "POST", None, &delete, body).0,
+        dispatch(tasks(), &no_grant, "POST", None, &delete, body).status,
         403
     );
     let allowed = principal(subject);
     let wrong_table = br#"{"payload":{"target":{"schema":"app","table":"other"},"key":{"id":1}}}"#;
     assert_eq!(
-        dispatch(tasks(), &allowed, "POST", None, &delete, wrong_table).0,
+        dispatch(tasks(), &allowed, "POST", None, &delete, wrong_table).status,
         403
     );
     let mut wrong = envelope("POST", None, &delete, body).unwrap();

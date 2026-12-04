@@ -5,4 +5,4 @@ mod gateway;
 mod rows;
 
 pub use gateway::Config;
-pub(crate) use gateway::{dispatch, Tasks};
+pub(crate) use gateway::{dispatch, DispatchReply, Tasks};

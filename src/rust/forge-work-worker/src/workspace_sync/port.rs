@@ -1,10 +1,11 @@
 //! Typed requests and results at the workspace sync I/O boundaries.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
 /// Trusted proxy identity. The durable store resolves the branch and volume.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncScope {
     pub owner: String,
     pub project: String,
@@ -12,7 +13,7 @@ pub struct SyncScope {
 }
 
 /// The current target and write authority obtained together from the store.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncAttempt {
     pub scope: SyncScope,
     pub lease: Uuid,
@@ -23,10 +24,11 @@ pub struct SyncAttempt {
 pub enum Acquire {
     UpToDate,
     Busy,
+    RetryExhausted,
     Granted(SyncAttempt),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Conflict {
     pub feature_revision: String,
     pub main_revision: String,
@@ -51,7 +53,7 @@ pub enum JobError {
     Uncertain(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SyncResult {
     Synced,
     Conflict(Conflict),
@@ -70,13 +72,14 @@ pub enum SyncStoreRequest {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Settlement {
     Complete,
     RepairQueued {
         task_id: Uuid,
     },
     RetryScheduled,
+    RetryExhausted,
     /// A newer target or writer superseded the attempt.
     Superseded,
 }
@@ -92,6 +95,7 @@ pub enum SyncOutcome {
     UpToDate,
     Busy,
     Pending,
+    RetryExhausted,
     Settled(Settlement),
 }
 

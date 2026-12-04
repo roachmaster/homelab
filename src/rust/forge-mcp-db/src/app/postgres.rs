@@ -2,7 +2,8 @@
 
 use super::McpApp;
 use crate::auth::Principal;
-use serde_json::{json, Value};
+use crate::postgres_admin::DispatchReply;
+use serde_json::json;
 use std::time::Duration;
 
 impl McpApp {
@@ -25,12 +26,15 @@ impl McpApp {
         query: Option<&str>,
         headers: &[(String, String)],
         body: &[u8],
-    ) -> (u16, Value) {
+    ) -> DispatchReply {
         if self.config.postgres_admin.is_none() {
-            return (404, json!({"error": "not_found"}));
+            return DispatchReply::local(404, json!({"error": "not_found"}));
         }
         let Some(_slot) = self.slots.acquire(Duration::from_secs(2)) else {
-            return (503, json!({"error": "postgres_query_capacity_unavailable"}));
+            return DispatchReply::local(
+                503,
+                json!({"error": "postgres_query_capacity_unavailable"}),
+            );
         };
         crate::postgres_admin::dispatch(
             crate::postgres_admin::Tasks {

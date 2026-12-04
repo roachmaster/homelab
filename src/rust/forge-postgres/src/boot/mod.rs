@@ -22,6 +22,7 @@ mod session_registration;
 mod tests;
 mod work_store;
 mod workflow_transactions;
+mod workspace_sync;
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub use crate::io_client::{AdminQuery, CrudParameter, CrudQuery};
@@ -73,3 +74,9 @@ pub mod publication_composition;
 pub mod runner_composition;
 pub mod worker_composition;
 pub(crate) mod worker_contexts;
+
+pub use crate::dao::workspace_sync::PgWorkspaceStore;
+pub use workspace_sync::{
+    create_workspace_proxy, register_workspace_store, register_workspace_store_with,
+    WorkspaceStoreFactory,
+};

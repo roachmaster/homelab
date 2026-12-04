@@ -1,0 +1,351 @@
+//! Follow the registered CLI clients and Bridge into release and activation decisions.
+
+use super::{completed_job, smoke_receipt, ARTIFACT, BINARY, MAIN, SMOKE_RECEIPT};
+use forge_clients::{
+    boot::{FsCoreMode, ProcessCoreMode},
+    fs::{FsService, MemoryFsClient},
+    process::{boot::memory::MemoryProcessClient, ProcessOps, ProcessService},
+    register as register_clients, FacadeConfig,
+};
+use forge_core::{
+    bootstrap::Registry,
+    ingress::{Envelope, Header, RouteKey},
+    provider::Factory,
+};
+use forge_jenkins::native_policy::{
+    native_coverage, native_gate_contract, native_phases_for_scope,
+};
+use forge_k8s::{
+    assembly::register as register_k8s,
+    bridge::{CONTRACT_VERSION, ROUTE_RUNTIME_RELEASE_PROMOTE},
+    build_bridge,
+    runtime_release::{
+        promotion::{Promotion, PromotionReport},
+        Input, RuntimeRole,
+    },
+    K8sBridgeContext, K8sBridgeState, K8sCallerContext, K8sConfig, K8sPayload, K8sResponse,
+    MemoryHttpProbeClient,
+};
+use forge_scene::bdd::{ensure, verify, Steps};
+use forge_work::canonical::sha256_hex;
+use serde_json::json;
+use std::{path::Path, sync::Arc};
+
+const ACTION: &str = "1a000000-0000-4000-8000-000000000001";
+const CLAIM_UID: &str = "2a000000-0000-4000-8000-000000000001";
+const CLAIM: &str = "forge-pg-proxy-artifacts";
+const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+#[derive(Default)]
+struct World {
+    fs: MemoryFsClient,
+    proc: MemoryProcessClient,
+    result: Option<Result<PromotionReport, String>>,
+}
+
+impl World {
+    fn receipt(&self, pass: bool) {
+        let checks: Vec<_> = native_phases_for_scope("main").unwrap().into_iter().enumerate()
+            .map(|(index, phase)| json!({"index":index,"argv":phase.argv,"returncode": u8::from(!pass && index == 0)}))
+            .collect();
+        self.fs.seed_root_owned_file(
+            format!("/var/lib/forge-provisioning/delivery-ci-results/{ACTION}.json"),
+            serde_json::to_vec(&json!({
+                "version": 4,
+                "action_id": ACTION,
+                "branch_scope": "main",
+                "candidate_commit": MAIN,
+                "expected_main": MAIN,
+                "verification_profile": "forge-sdlc-jenkins-v4",
+                "gate_manifest_sha256": native_gate_contract("main").unwrap(),
+                "status": if pass {"passed"} else {"failed"},
+                "failure": if pass {None} else {Some("checks_failed")},
+                "cleanup_confirmed": true,
+                "coverage": native_coverage("main").unwrap(),
+                "checks": checks,
+            }))
+            .unwrap(),
+        );
+    }
+
+    fn prepare(&self, uid: &str) {
+        self.receipt(true);
+        self.fs.seed_file(ARTIFACT, BINARY);
+        self.fs
+            .seed_root_owned_file(SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
+        self.proc.push_exit(0, b"mission-control", vec![]);
+        self.proc
+            .push_exit(0, format!("{MAIN}\trefs/heads/main\n"), vec![]);
+        self.proc
+            .push_exit(0, completed_job(RuntimeRole::PgProxy), vec![]);
+        self.claim(uid);
+    }
+
+    fn claim(&self, uid: &str) {
+        self.proc.push_exit(
+            0,
+            json!({
+                "metadata":{"namespace":"database","name": CLAIM,"uid": uid},
+                "status":{"phase":"Bound"}
+            })
+            .to_string()
+            .into_bytes(),
+            vec![],
+        );
+    }
+
+    fn head(&self, commit: &str) {
+        self.proc.push_exit(
+            0,
+            format!("{commit}\trefs/heads/release\n").into_bytes(),
+            vec![],
+        );
+    }
+
+    fn invoke(&mut self) -> Result<(), String> {
+        self.fs
+            .seed_root_owned_file("/fixture/k3s.yaml", b"fixture");
+        let mut config = K8sConfig::default();
+        config.k3s.kubeconfig_path = Some("/fixture/k3s.yaml".into());
+        config.helm.kubeconfig_path = config.k3s.kubeconfig_path.clone();
+        config.helm.chart_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../deploy/k8s/charts")
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let clients = register_clients(
+            FacadeConfig::default()
+                .with_process(ProcessCoreMode::memory(self.proc.clone()))
+                .with_fs(FsCoreMode::Memory(self.fs.clone())),
+        )
+        .map_err(|e| e.to_string())?;
+        let frozen = Registry::new()
+            .register(clients)
+            .map_err(|e| e.reason().to_string())?
+            .register(register_k8s(config.clone()).map_err(|e| e.to_string())?)
+            .map_err(|e| e.reason().to_string())?
+            .freeze()
+            .map_err(|e| e.reason().to_string())?;
+        let (((), clients), k8s) = frozen.into_factories();
+        let facade = clients.create().map_err(|e| e.to_string())?;
+        let process: Arc<dyn ProcessOps> = Arc::new(ProcessService::new(
+            facade.process().map_err(|e| e.to_string())?.raw().clone(),
+        ));
+        let context = K8sBridgeContext {
+            caller: K8sCallerContext {
+                allow_mutation: true,
+                ..K8sCallerContext::read_only()
+            },
+            state: K8sBridgeState::new(
+                config.clone(),
+                k8s.k3s
+                    .bind(process.clone())
+                    .create()
+                    .map_err(|e| e.to_string())?,
+                k8s.helm.bind(process).create().map_err(|e| e.to_string())?,
+                MemoryHttpProbeClient::new(),
+                Arc::new(FsService::from_io(self.fs.clone())),
+            ),
+        };
+        let bridge = build_bridge(&config).map_err(|error| format!("{error:?}"))?;
+        let header = Header::new(
+            RouteKey::new(ROUTE_RUNTIME_RELEASE_PROMOTE, CONTRACT_VERSION).unwrap(),
+            "promotion-bdd",
+        )
+        .unwrap();
+        let input = Promotion {
+            artifact: Input {
+                role: RuntimeRole::PgProxy,
+                artifact: ARTIFACT.into(),
+                commit: MAIN.into(),
+                sha256: sha256_hex(BINARY),
+            },
+            main_action: ACTION.into(),
+            claim_uid: CLAIM_UID.into(),
+            values: "/fixture/role.yaml".into(),
+        };
+        self.result = Some(
+            bridge
+                .dispatch(
+                    Envelope::new(header, K8sPayload::RuntimeReleasePromote(input)),
+                    &context,
+                )
+                .map_err(|e| e.to_string())
+                .and_then(|response| match response.payload {
+                    K8sResponse::RuntimeReleasePromotion(report) => Ok(report),
+                    _ => Err("unexpected promotion response".into()),
+                }),
+        );
+        Ok(())
+    }
+
+    fn rejected(&self, expected: &str) -> Result<(), String> {
+        ensure(
+            matches!(&self.result, Some(Err(error)) if error.contains(expected)),
+            format!("expected {expected:?}, got {:?}", self.result),
+        )
+    }
+
+    fn push_count(&self) -> usize {
+        self.proc
+            .recorded_requests()
+            .iter()
+            .filter(|request| request.argv.last() == Some(&format!("{MAIN}:refs/heads/release")))
+            .count()
+    }
+
+    fn activation_count(&self) -> usize {
+        self.proc
+            .recorded_requests()
+            .iter()
+            .filter(|request| {
+                request.argv.iter().any(|arg| arg == "upgrade")
+                    && !request.argv.iter().any(|arg| arg.starts_with("--dry-run"))
+            })
+            .count()
+    }
+
+    fn no_mutation(&self) -> Result<(), String> {
+        ensure(
+            self.proc.recorded_requests().iter().all(|request| {
+                !request.argv.iter().any(|arg| arg == "push")
+                    && (!request.argv.iter().any(|arg| arg == "upgrade")
+                        || request.argv.iter().any(|arg| arg.starts_with("--dry-run")))
+            }),
+            "a rejected promotion reached Git push or live Helm",
+        )
+    }
+}
+
+#[test]
+fn release_promotion_enters_through_registered_bridge() {
+    let steps = Steps::<World>::new()
+        .given("Forge can verify main and observe the intended bound role claim", |world, _| {
+            world.prepare(CLAIM_UID);
+            world.proc.push_exit(0, vec![], vec![]); // missing release ref
+            world.proc.push_exit(0, vec![], vec![]); // Helm dry-run
+            world.proc.push_exit(0, vec![], vec![]); // Git push
+            world.head(MAIN);
+            world.claim(CLAIM_UID);
+            world.proc.push_exit(0, vec![], vec![]); // mandatory Helm preflight
+            world.proc.push_exit(0, b"deployed", vec![]);
+            Ok(())
+        })
+        .given("the protected receipt can record a failed required check", |world, _| { world.receipt(false); Ok(()) })
+        .given("Forge can observe a role claim with a different UID", |world, _| { world.prepare(ACTION); Ok(()) })
+        .given("the declared role can fail Helm preflight after release admission", |world, _| {
+            world.prepare(CLAIM_UID);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.proc.push_exit(1, vec![], b"preflight refused");
+            Ok(())
+        })
+        .given("the existing release history can diverge from tested main", |world, _| {
+            world.prepare(CLAIM_UID);
+            world.head(OLD);
+            world.proc.push_exit(1, vec![], vec![]);
+            Ok(())
+        })
+        .given("Forge can observe the exact promoted revision already healthy on the assigned claim", |world, _| {
+            world.prepare(CLAIM_UID);
+            world.head(MAIN);
+            world.proc.push_exit(0, json!({"items":[{
+                "metadata":{"name":"forge-pg-proxy","namespace":"database","generation":2,"annotations":{"meta.helm.sh/release-name":"forge-pg-proxy","meta.helm.sh/release-namespace":"database"}},
+                "spec":{"template":{"metadata":{"annotations":{
+                    "forge.thedevex.com/release-commit":MAIN,
+                    "forge.thedevex.com/release-sha256":sha256_hex(BINARY),
+                    "forge.thedevex.com/release-claim-uid":CLAIM_UID
+                }},"spec":{"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":CLAIM,"readOnly":true}}]}}},
+                "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"readyReplicas":1}
+            }]}).to_string().into_bytes(), vec![]);
+            Ok(())
+        })
+        .given("Forge can observe the intended ref after an interrupted Git push", |world, _| {
+            world.prepare(CLAIM_UID);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.proc.push_exit(1, vec![], b"connection closed");
+            world.head(MAIN);
+            world.claim(CLAIM_UID);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.proc.push_exit(0, b"deployed", vec![]);
+            Ok(())
+        })
+        .given("Forge can observe a replacement claim after confirming the release ref", |world, _| {
+            world.prepare(CLAIM_UID);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.head(MAIN);
+            world.claim(ACTION);
+            Ok(())
+        })
+        .given("Forge can verify a passing receipt while remote main points to a newer revision", |world, _| {
+            world.receipt(true);
+            world.proc.push_exit(0, b"mission-control", vec![]);
+            world.proc.push_exit(0, format!("{OLD}\trefs/heads/main\n"), vec![]);
+            Ok(())
+        })
+        .when("the operator requests promotion and the remote release ref is absent", |world, _| world.invoke())
+        .when("the operator requests release promotion", |world, _| world.invoke())
+        .when("the operator repeats the promotion", |world, _| world.invoke())
+        .then("the promoted revision and claim reach one guarded activation request", |world, _| {
+            let report = world.result.as_ref().unwrap().as_ref().map_err(Clone::clone)?;
+            ensure(report.commit == MAIN && report.claim == CLAIM && report.claim_uid == CLAIM_UID && report.deployment.is_some(), "wrong activation identity")?;
+            let requests = world.proc.recorded_requests();
+            let activation: Vec<_> = requests.iter().filter(|r| r.argv.iter().any(|a| a == "upgrade")
+                && !r.argv.iter().any(|a| a.starts_with("--dry-run"))).collect();
+            ensure(
+                requests.iter().filter(|r| r.argv.last() == Some(&format!("{MAIN}:refs/heads/release"))).count() == 1
+                && activation.len() == 1
+                && activation[0].argv.contains(&format!("release.commit={MAIN}"))
+                && activation[0].argv.contains(&format!("release.claim={CLAIM}"))
+                && activation[0].argv.contains(&format!("release.claimUid={CLAIM_UID}"))
+                && activation[0].argv.contains(&"--atomic".into()),
+                "activation did not receive the admitted commit and PVC under atomic Helm apply",
+            )
+        })
+        .then("the receipt is rejected before Git, claim lookup, or activation", |world, _| {
+            world.rejected("full verification")?;
+            ensure(world.proc.recorded_requests().is_empty(), "failed main touched a subprocess")
+        })
+        .then("Forge rejects the claim without moving release or applying Helm", |world, _| {
+            world.rejected("PVC identity")?;
+            world.no_mutation()
+        })
+        .then("Forge reports the preflight failure without moving release or activating the role", |world, _| {
+            world.rejected("preflight refused")?;
+            world.no_mutation()
+        })
+        .then("Forge rejects the update without issuing any Helm request", |world, _| {
+            world.rejected("preserving its history")?;
+            ensure(world.proc.recorded_requests().iter().all(|r| !r.argv.iter().any(|a| a == "upgrade")), "divergence reached Helm")?;
+            world.no_mutation()
+        })
+        .then("Forge reports the current deployment without a Git write or another activation", |world, _| {
+            ensure(
+                matches!(&world.result, Some(Ok(report)) if report.deployment.is_none() && report.commit == MAIN && report.claim == CLAIM),
+                "replay did not resolve to the existing activation",
+            )?;
+            world.no_mutation()
+        })
+        .then("Forge activates the confirmed revision after exactly one push", |world, _| {
+            ensure(
+                matches!(&world.result, Some(Ok(report)) if report.commit == MAIN && report.claim == CLAIM && report.deployment.is_some())
+                    && world.push_count() == 1 && world.activation_count() == 1,
+                "an ambiguous push was not reconciled before one activation",
+            )
+        })
+        .then("the release branch stays advanced and Forge issues no activation request", |world, _| {
+            world.rejected("PVC identity")?;
+            ensure(world.push_count() == 1 && world.activation_count() == 0, "claim drift reached live Helm or caused a second push")
+        })
+        .then("no build, claim lookup, Git write, or Helm request follows", |world, _| {
+            world.rejected("tested remote main revision")?;
+            let requests = world.proc.recorded_requests();
+            ensure(
+                requests.len() == 2 && requests[1].argv.last().is_some_and(|arg| arg == "refs/heads/main"),
+                "an obsolete protected receipt proceeded past the remote main check",
+            )
+        });
+    let feature = include_str!("../../features/forge_runtime_release_promotion.feature");
+    assert_eq!(verify(feature, &steps).unwrap().scenarios, 9);
+}
