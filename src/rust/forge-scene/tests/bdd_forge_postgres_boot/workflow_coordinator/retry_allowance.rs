@@ -1,6 +1,7 @@
 //! Retry allowance SQL errors preserve the savepoint contract.
 
-use super::{BoundParam, ExpectedStatement, TransactionOutcome, World, PROJECT, ROOT_TASK};
+use super::{World, PROJECT, ROOT_TASK};
+use crate::scripted_db::{BoundParam, ExpectedStatement, TransactionOutcome};
 use forge_postgres::error::AdapterError;
 use forge_postgres::io_client::StatementKind;
 use forge_scene::bdd::{ensure, Steps};

@@ -12,7 +12,7 @@ pub mod gpu_worker;
 mod postfix_ledger;
 mod repair_receipt;
 mod session;
-mod strategies;
+pub(crate) mod strategies;
 #[cfg(test)]
 mod tests;
 mod workflow_transactions;
