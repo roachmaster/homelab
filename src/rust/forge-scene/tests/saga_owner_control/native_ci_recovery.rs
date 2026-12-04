@@ -210,7 +210,6 @@ fn recovery_store(db: SharedDb, retry_events: bool) -> WorkflowStore {
         config,
         Box::new(ResolvingCatalog { profiles }),
         Box::new(SagaTxFactory { db }),
-        Box::new(SagaDecisions),
         Box::new(native_matcher),
         retry_events,
     )

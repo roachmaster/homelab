@@ -12,6 +12,7 @@ use forge_k8s::port::CliHelmClient;
 use forge_k8s::verify::contract::{
     validate_rendered_manifest, HelmContractCheckInput, HelmContractCheckTask,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -272,6 +273,7 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
     let task = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
     let values_dir = k8s_root.join("environments/mission-control");
     for (agent, credentials) in [
+        ("codex", &[][..]),
         ("grok", &["/home/lrocha/.grok/auth.json"][..]),
         (
             "agy",
@@ -288,7 +290,11 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
             chart_dir: "forge-runtime".into(),
             values_files: vec![values_dir.join(format!("{release}.yaml"))],
             set_values: Default::default(),
-            set_string_values: Default::default(),
+            set_string_values: if agent == "codex" {
+                [("agentProxy.sourceRevision".into(), "a".repeat(40))].into()
+            } else {
+                Default::default()
+            },
         };
         let report = task
             .run(input.clone())
@@ -320,6 +326,17 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
         let policy = &document("NetworkPolicy")["spec"];
         assert!(policy["ingress"].as_sequence().unwrap().is_empty());
         assert!(policy["egress"].as_sequence().unwrap().is_empty());
+        if agent == "codex" {
+            assert_eq!(
+                deployment["template"]["metadata"]["annotations"]
+                    ["forge.thedevex.com/source-revision"],
+                "a".repeat(40).as_str()
+            );
+            let stages = pod["initContainers"].as_sequence().unwrap();
+            let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
+            assert!(stage("verify-codex-source") < stage("checkout-branch"));
+            assert!(stage("verify-published-base") < stage("checkout-branch"));
+        }
 
         if agent == "grok" {
             let init = pod["initContainers"].as_sequence().unwrap();
@@ -358,4 +375,68 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
                 if stderr.contains("dedicated cicd smoke release")
         ));
     }
+}
+
+#[test]
+#[ignore = "requires helm binary installed on host"]
+fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
+    let k8s_root = repo_root().join("deploy/k8s");
+    let mut config = K8sConfig::default().helm;
+    config.chart_root = k8s_root.join("charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let task = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
+    let input = HelmTemplateInput {
+        release: "forge-codex-coverage-baseline-01".into(),
+        namespace: "cicd".into(),
+        chart_dir: "forge-agent-coverage".into(),
+        values_files: vec![k8s_root.join("environments/mission-control/forge-codex-coverage.yaml")],
+        set_values: Default::default(),
+        set_string_values: [("sourceRevision".into(), "a".repeat(40))].into(),
+    };
+    let report = task.run(input.clone()).unwrap();
+    let documents = parse_rendered_documents(&report.manifest_yaml).unwrap();
+    let job = documents.iter().find(|doc| doc["kind"] == "Job").unwrap();
+    let pod = &job["spec"]["template"]["spec"];
+    assert_eq!(pod["shareProcessNamespace"].as_bool(), Some(true));
+    let volume = pod["volumes"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .find(|volume| volume["name"] == "workspace")
+        .unwrap();
+    assert_eq!(
+        volume["persistentVolumeClaim"]["claimName"],
+        "forge-codex-proxy-smoke-workspace"
+    );
+    let steps = pod["initContainers"].as_sequence().unwrap();
+    let step = |name: &str| steps.iter().find(|entry| entry["name"] == name).unwrap();
+    let coverage = step("coverage");
+    let args = coverage["command"].as_sequence().unwrap();
+    assert!(args.iter().any(|arg| arg == "--workspace"));
+    assert!(args.iter().any(|arg| arg == "--no-fail-fast"));
+    assert!(args.iter().any(|arg| arg == "--offline"));
+    assert!(args.iter().any(|arg| arg == "--locked"));
+    assert!(coverage["env"].as_sequence().unwrap().iter().any(|var| {
+        var["name"] == "FORGE_PUBLIC_CONSUMER_TARGET_DIR"
+            && var["value"] == "/workspace/coverage/public-consumer"
+    }));
+    assert!(coverage["volumeMounts"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .any(|mount| mount["subPath"] == "homelab" && mount["readOnly"] == true));
+    assert!(step("summary")["command"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .any(|arg| arg == "--summary-only"));
+    assert_eq!(pod["automountServiceAccountToken"].as_bool(), Some(false));
+    assert!(task
+        .run(HelmTemplateInput {
+            set_string_values: BTreeMap::new(),
+            ..input
+        })
+        .is_err());
 }

@@ -346,16 +346,17 @@ socket. The role deployment does not require migration 55.
 
 ### Agent proxy smoke workspaces
 
-The `forge-grok-proxy-smoke` and `forge-agy-proxy-smoke` releases in `cicd`
-select `FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
+The `forge-codex-proxy-smoke`, `forge-grok-proxy-smoke`, and
+`forge-agy-proxy-smoke` releases in `cicd` select
+`FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
 `forge-workspace-local` claim. Startup fetches only the agent's Homelab
 branch from the Mission Control checkout's fetched origin refs and
 fast-forwards the PVC checkout. Refresh the origin refs on the node before
 creating or replacing the pods to pick up newer commits.
 
-The init containers install the checksum-pinned CLI in `/workspace/bin`
-and copy only the named provider login files into `/workspace/home` with
-mode `0600`. Grok seeds its login file once and retains the credential
+The init containers install the checksum-pinned CLI in `/workspace/bin`.
+Grok and Antigravity also copy the named provider login files into
+`/workspace/home` with mode `0600`. Grok seeds its login file once and retains the credential
 from a later device sign-in on its PVC. Forge logs the checkout identity,
 the credential file modes, and the result of a bounded CLI version check.
 The running pod keeps the claim mounted read-only. The smoke deployment uses a base-image keepalive,
@@ -366,7 +367,7 @@ values file under `environments/mission-control`. Use `forge-k8s
 workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
 `cli-version` to see the smoke evidence.
 
-`forge-k8s agent-smoke-check <grok|agy>` runs the CLI version and help
+`forge-k8s agent-smoke-check <codex|grok|agy>` runs the CLI version and help
 commands in the live container and reports the current branch, clean
 worktree status and Codex ancestry. An optional `agentProxy.codex` block
 selects a local Codex commit to fetch from the node's Git object store.
@@ -378,10 +379,17 @@ reconciliation commit after checking that it preserves both histories
 and has the exact Codex tree. The assigned checkout advances only by
 fast-forward. The modes operate offline and keep publication separate.
 
-### Agent crate coverage jobs
+The Codex smoke proxy requests a 64 GiB claim for workspace-wide
+coverage. It stages its standalone CLI and leaves provider credentials
+out of the pod. Set `agentProxy.sourceRevision` in a local overlay to the
+selected local `feature/codex` commit. The proxy reads the published ref
+and the local branch from the seed repository, verifies their ancestry,
+and fast-forwards its clean checkout to the requested revision.
+
+### Agent coverage jobs
 
 The `forge-agent-coverage` chart uses each agent's retained workspace PVC.
-The two tracked `forge-*-coverage.yaml` declarations supply the defaults.
+The tracked `forge-*-coverage.yaml` declarations supply the defaults.
 Set `crate` and `assignment` in a values overlay for the next batch. The
 chart validates the crate against the selected agent's assignments. Use
 the same crate for the baseline, implementation, and verification
@@ -405,9 +413,24 @@ new job checks the branch and writes to the saved candidate directory.
 Use `forge-k8s helm-apply` with a release name of
 `forge-<agent>-coverage-<phase>-<run>` in `cicd`. Check builds, tests,
 provider execution and the coverage total with `forge-k8s workload-logs
---job` and the appropriate container name. The coverage container uses
+--job` and the appropriate container name. Use `--tail <lines>` to see
+more than the default 100 log lines. The coverage container uses
 an agent-owned temporary directory so provider state tests can verify its
 real filesystem permissions.
+
+The Codex declaration selects workspace scope. Set root-level
+`sourceRevision` in the same local overlay to match the proxy checkout.
+After the proxy is ready, install `forge-codex-coverage-baseline-<run>`
+with the coverage chart. The Job reads the Codex checkout through its
+own proxy claim and uses the same offline locked workspace test selection
+and PostgreSQL branch fixture setting as the branch coverage ledger.
+The Job uses the pod sandbox as PID 1 so orphaned subprocesses from
+workspace tests are reaped.
+Standalone consumer tests put their nested Cargo builds under
+`/workspace/coverage/public-consumer`, beside the instrumentation target.
+The text, JSON summary, and LCOV reports remain in `/workspace/coverage`.
+The `coverage-total` and `report` containers log the total and JSON summary
+respectively. Use a separate release number for each run.
 
 For a one-time delayed assignment, set `startDelaySeconds` in each
 phase's overlay. The delay starts when the pod starts, before source or

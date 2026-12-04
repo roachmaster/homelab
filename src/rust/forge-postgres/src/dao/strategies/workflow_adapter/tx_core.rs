@@ -151,12 +151,13 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
         &mut self,
         workflow_id: Uuid,
     ) -> Result<(), WorkError> {
-        let params: Params = vec![Box::new(workflow_id)];
-        self.many(
-            "SELECT id FROM forge_agent.coding_tasks WHERE workflow_id=$1 ORDER BY id FOR UPDATE",
-            &params,
-        )
-        .map(|_| ())
+        self.tx
+            .query_rows(
+                "SELECT id FROM forge_agent.coding_tasks WHERE workflow_id=$1 ORDER BY id FOR UPDATE",
+                &[&workflow_id],
+            )
+            .map_err(work_err)?;
+        Ok(())
     }
     pub(super) fn tx_core_workflow_review(
         &mut self,
@@ -509,12 +510,13 @@ impl<'x, 't, 'c, 'o> WorkflowTxImpl<'x, 't, 'c, 'o> {
             .map(|row| (row.get::<usize, Uuid>(0), row.get::<usize, Uuid>(1))))
     }
     pub(super) fn tx_core_lock_task(&mut self, task_id: Uuid) -> Result<(), WorkError> {
-        let params: Params = vec![Box::new(self.owner.to_string()), Box::new(task_id)];
-        self.many(
-            "SELECT id FROM forge_agent.coding_tasks WHERE owner_id=$1 AND id=$2 FOR UPDATE",
-            &params,
-        )
-        .map(|_| ())
+        self.tx
+            .query_rows(
+                "SELECT id FROM forge_agent.coding_tasks WHERE owner_id=$1 AND id=$2 FOR UPDATE",
+                &[&self.owner, &task_id],
+            )
+            .map_err(work_err)?;
+        Ok(())
     }
     pub(super) fn tx_core_lease_valid(&mut self, action_id: Uuid) -> Result<bool, WorkError> {
         let params: &[&(dyn ToSql + Sync)] = &[&action_id];

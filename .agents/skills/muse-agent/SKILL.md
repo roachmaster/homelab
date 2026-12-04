@@ -25,7 +25,7 @@ checks precede replay; every mutation requires the bound principal, task intent,
 generation, token, revision, lease and deadline. Notifications only wake a durable
 queue scan. Never give the runner arbitrary table-write or native worker access.
 
-Bootstrap selects effect-free factories and injects a narrow ExternalWorkPort.
+Bootstrap selects effect-free factories and injects an owner-scoped ExternalTxFactory.
 Task/event/assignment admission is atomic inside the owning WorkStore cursor.
 The existing coordinator owns bounded database-only expiry maintenance, including
 when the portal is closed. No local Muse CLI process or email/usage poller is

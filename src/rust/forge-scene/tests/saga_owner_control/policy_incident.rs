@@ -58,7 +58,6 @@ fn store(db: SharedDb) -> WorkflowStore {
         config,
         Box::new(catalog),
         Box::new(SagaTxFactory { db }),
-        Box::new(SagaDecisions),
         Box::new(native_matcher),
         true,
     )

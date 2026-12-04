@@ -1,9 +1,10 @@
 {{- if eq .Values.role "agent-proxy" -}}
 {{- $smoke := .Values.agentProxy | default dict -}}
 {{- $agent := default "" $smoke.agent -}}
-{{- if or (ne $smoke.mode "smoke") (not (has $agent (list "grok" "agy"))) -}}
+{{- if or (ne $smoke.mode "smoke") (not (has $agent (list "codex" "grok" "agy"))) -}}
 {{- fail "agent-proxy requires smoke mode and a supported agent" -}}
 {{- end -}}
+{{- $isCodex := eq $agent "codex" -}}
 {{- $name := printf "forge-%s-proxy-smoke" $agent -}}
 {{- if or (ne .Release.Namespace "cicd") (ne .Release.Name $name) .Values.release .Values.preview -}}
 {{- fail "use the agent's dedicated cicd smoke release" -}}
@@ -20,6 +21,13 @@
 {{- $trackingRef := printf "refs/remotes/origin/%s" $branch -}}
 {{- $codex := default dict $smoke.codex -}}
 {{- $codexRef := "refs/remotes/codex/feature/codex" -}}
+{{- $sourceRevision := default "" $smoke.sourceRevision -}}
+{{- if and $isCodex (or $codex (not (regexMatch "^[0-9a-f]{40}$" $sourceRevision))) -}}
+{{- fail "Codex smoke requires the exact local feature/codex source revision" -}}
+{{- end -}}
+{{- if and (not $isCodex) $sourceRevision -}}
+{{- fail "sourceRevision belongs to the Codex workspace" -}}
+{{- end -}}
 {{- if $codex -}}
 {{- if or (not (has $codex.mode (list "fetch" "merge" "source-tree"))) (not (regexMatch "^[0-9a-f]{40}$" (default "" $codex.commit))) -}}
 {{- fail "Codex synchronization requires a mode and an exact source commit" -}}
@@ -30,10 +38,16 @@
 {{- end -}}
 {{- $cli := printf "/workspace/bin/%s" $agent -}}
 {{- $cliPattern := ternary "^/home/lrocha/[.]local/bin/grok-bin-[0-9]+[.][0-9]+[.][0-9]+$" "^/home/lrocha/[.]local/bin/agy$" (eq $agent "grok") -}}
+{{- if $isCodex -}}
+{{- $cliPattern = "^/home/lrocha/[.]codex/packages/standalone/releases/[0-9]+[.][0-9]+[.][0-9]+-x86_64-unknown-linux-musl/bin/codex$" -}}
+{{- end -}}
 {{- if not (regexMatch $cliPattern (default "" $smoke.cliSource)) -}}
 {{- fail "use the approved local executable for the selected agent" -}}
 {{- end -}}
 {{- $credentialPaths := ternary (list ".grok/auth.json") (list ".gemini/antigravity-cli/antigravity-oauth-token" ".config/antigravity/credential-user-scope") (eq $agent "grok") -}}
+{{- if $isCodex -}}
+{{- $credentialPaths = list -}}
+{{- end -}}
 {{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
 {{- $init := list
     (dict "name" "prepare-home" "command" (list "/usr/bin/install" "-d" "-m" "0700" $home "/workspace/bin"))
@@ -41,10 +55,30 @@
     (dict "name" "set-origin" "command" (list "/usr/bin/git" "-C" $repo "config" "remote.origin.url" "https://github.com/roachmaster/homelab.git"))
     (dict "name" "scope-origin" "command" (list "/usr/bin/git" "-C" $repo "config" "remote.origin.fetch" (printf "+refs/heads/%s:%s" $branch $trackingRef)))
     (dict "name" "fetch-branch" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $trackingRef $trackingRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
-    (dict "name" "checkout-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "merge" "--ff-only" "--no-stat" $trackingRef))
+  -}}
+{{- $checkout := $trackingRef -}}
+{{- if $isCodex -}}
+{{- $checkout = $sourceRevision -}}
+{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
+{{- $init = concat $init (list
+    (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
+    (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
+    (dict "name" "fetch-codex-source" "command" (concat $git (list "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "refs/heads/%s:%s" $branch $codexRef))) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
+    (dict "name" "verify-codex-source" "command" (concat $git (list "merge-base" "--is-ancestor" $sourceRevision $codexRef)))
+    (dict "name" "verify-published-base" "command" (concat $git (list "merge-base" "--is-ancestor" $trackingRef $sourceRevision)))
+  ) -}}
+{{- end -}}
+{{- $init = concat $init (list
+    (dict "name" "checkout-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "merge" "--ff-only" "--no-stat" $checkout))
     (dict "name" "track-branch" "command" (list "/usr/bin/git" "-C" $repo "branch" (printf "--set-upstream-to=origin/%s" $branch) $branch))
     (dict "name" "select-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "switch" "--no-guess" $branch))
--}}
+  ) -}}
+{{- if $isCodex -}}
+{{- $init = concat $init (list
+    (dict "name" "verify-checkout-source" "command" (list "/usr/bin/git" "-C" $repo "merge-base" "--is-ancestor" $sourceRevision "HEAD"))
+    (dict "name" "verify-exact-checkout" "command" (list "/usr/bin/git" "-C" $repo "merge-base" "--is-ancestor" "HEAD" $sourceRevision))
+  ) -}}
+{{- end -}}
 {{- if $codex -}}
 {{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
 {{- $init = append $init (dict "name" "fetch-codex" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $codex.commit $codexRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true)) -}}
@@ -136,6 +170,9 @@ spec:
     metadata:
       annotations:
         forge.thedevex.com/cli-sha256: {{ $smoke.cliSha256 | quote }}
+        {{- if $isCodex }}
+        forge.thedevex.com/source-revision: {{ $sourceRevision | quote }}
+        {{- end }}
       labels:
         app.kubernetes.io/instance: {{ $name }}
     spec:

@@ -307,7 +307,7 @@ external_allowed:
     crates: [trybuild]
   - kind: dev
     package: forge-scene
-    crates: [uuid, tokio]
+    crates: [uuid, tokio, tokio-postgres]
   - kind: dev
     package: forge-ide-ui
     crates: [serde_json]

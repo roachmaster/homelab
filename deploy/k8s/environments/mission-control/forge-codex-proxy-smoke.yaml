@@ -1,0 +1,11 @@
+role: agent-proxy
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+
+agentProxy:
+  mode: smoke
+  agent: codex
+  workspaceSize: 64Gi
+  cliSource: /home/lrocha/.codex/packages/standalone/releases/0.160.0-x86_64-unknown-linux-musl/bin/codex
+  cliSha256: 12eb3e81114588aca3b7998f4f19e8997b056aca08e57a7ca7c8a3ec8c652aad
+  # Set this to the selected local feature/codex revision in the run overlay.
+  sourceRevision: null

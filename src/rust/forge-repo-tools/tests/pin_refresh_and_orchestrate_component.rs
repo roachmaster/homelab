@@ -711,7 +711,13 @@ fn forge_repo_cli_gen2_emits_json_and_exact_addendum_exit_codes() {
     assert_eq!(j2["refusal"], "generation-limit-exceeded");
 
     // 3. merge-orchestrate on clean HEAD vs HEAD -> exit 0 + JSON status clean.
+    let repo = TempGitRepo::new("forge-gen2-cli");
+    repo.git(&["init", "-b", "main"]);
+    repo.git(&["commit", "--allow-empty", "-m", "fixture"]);
     let clean = Command::new(bin)
+        // The CLI resolves its repository root from its build location.
+        .env("GIT_DIR", repo.root.join(".git"))
+        .env("GIT_WORK_TREE", &repo.root)
         .args([
             "merge-orchestrate",
             "--base",
@@ -723,7 +729,12 @@ fn forge_repo_cli_gen2_emits_json_and_exact_addendum_exit_codes() {
         ])
         .output()
         .unwrap();
-    assert_eq!(clean.status.code(), Some(0));
+    assert_eq!(
+        clean.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
     let j3: Value = serde_json::from_slice(&clean.stdout).unwrap();
     assert_eq!(j3["status"], "clean");
 }

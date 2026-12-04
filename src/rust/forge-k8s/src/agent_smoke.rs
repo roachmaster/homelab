@@ -1,4 +1,4 @@
-//! Read-only, live probes of the two agent proxy smoke deployments.
+//! Read-only probes of deployed agent proxy smoke workspaces.
 
 use crate::error::K8sError;
 use crate::port::{K3sRequest, K3sResponse};
@@ -12,6 +12,8 @@ const CODEX_REF: &str = "refs/remotes/codex/feature/codex";
 /// Deployment identity admitted by the smoke command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Agent {
+    #[serde(rename = "codex")]
+    Codex,
     #[serde(rename = "grok")]
     Grok,
     #[serde(rename = "agy")]
@@ -21,6 +23,7 @@ pub enum Agent {
 impl Agent {
     pub(crate) const fn name(self) -> &'static str {
         match self {
+            Self::Codex => "codex",
             Self::Grok => "grok",
             Self::Antigravity => "agy",
         }
@@ -32,9 +35,10 @@ impl std::str::FromStr for Agent {
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         match name {
+            "codex" => Ok(Self::Codex),
             "grok" => Ok(Self::Grok),
             "agy" => Ok(Self::Antigravity),
-            _ => Err(K8sError::Validation("expected grok or agy".into())),
+            _ => Err(K8sError::Validation("expected codex, grok, or agy".into())),
         }
     }
 }

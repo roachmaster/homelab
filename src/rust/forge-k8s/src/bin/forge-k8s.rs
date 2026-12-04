@@ -81,8 +81,8 @@ fn usage() -> &'static str {
   forge-k8s base-image plan --file <values.yaml>
   forge-k8s base-image build --file <values.yaml> --archive <absolute-path.tar>
   forge-k8s base-image import --file <values.yaml> --archive <absolute-path.tar>
-  forge-k8s workload-logs --namespace <ns> --release <name> --container <name> [--job] [--config <config.yaml>]
-  forge-k8s agent-smoke-check <grok|agy> [--config <config.yaml>]
+  forge-k8s workload-logs --namespace <ns> --release <name> --container <name> [--job] [--tail <lines>] [--config <config.yaml>]
+  forge-k8s agent-smoke-check <codex|grok|agy> [--config <config.yaml>]
   forge-k8s load-balancer plan --file <values.yaml> [--check-cluster] [--config <config.yaml>]
   forge-k8s load-balancer <apply|rollback> --file <values.yaml> --provider-file <tunnel.yaml> --api-token-file <path> [--config <config.yaml>]
   forge-k8s tunnel-origin --file <route.yaml> --api-token-file <path> [--apply] [--restore] [--config <config.yaml>]
@@ -588,6 +588,14 @@ fn run() -> Result<(), String> {
                         container: flag_value(&args, "--container")
                             .ok_or("missing --container")?
                             .into(),
+                        tail_lines: if args.iter().any(|arg| arg == "--tail") {
+                            flag_value(&args, "--tail")
+                                .ok_or("missing --tail line count")?
+                                .parse::<u32>()
+                                .map_err(|_| "--tail must be a nonnegative line count")?
+                        } else {
+                            100
+                        },
                         target: if args.iter().any(|arg| arg == "--job") {
                             WorkloadLogTarget::Job
                         } else {

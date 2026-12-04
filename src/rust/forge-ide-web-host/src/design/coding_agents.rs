@@ -54,7 +54,7 @@ pub(super) const DISPATCH: &[Node] = &[
             element!(Li; element!(Strong; text("Record the guarded merge.")), text(" Only independent approval and matching successful checks admit a non-forced remote main update. Stable action IDs and a private journal reconcile lost acknowledgements. Main movement requires fresh integration, review and checks; cancellation waits for actual owned-process cleanup.")),
         ),
         element!(Dl [Class = "storage"];
-            element!(Div; element!(Dt; text("API composition root")), element!(Dd; text("WorkServiceFactory injects the owner/project-scoped ExternalWorkflowStore through ExternalWorkDAO and the coordinator. This port performs PostgreSQL effects and has no model, GitHub or Jenkins credentials."))),
+            element!(Div; element!(Dt; text("API composition root")), element!(Dd; text("WorkServiceFactory injects the owner/project-scoped ExternalWorkflowStore using ExternalTxFactory in the coordinator. This port performs PostgreSQL effects and has no model, GitHub or Jenkins credentials."))),
             element!(Div; element!(Dt; text("Native review composition root")), element!(Dd; text("CodingWorkerFactory injects ExternalReviewContextProvider only when external_reviews is enabled. Real lease validation, complete read-only artifact context and native stop/reconciliation proofs stay in that worker."))),
             element!(Div; element!(Dt; text("Trusted delivery composition root")), element!(Dd; text("A separate delivery service injects its scoped DAO and source/prepare/verify/merge/cancel providers. Only this trusted boundary receives GitHub/Jenkins access. Models and generated browser JavaScript receive neither."))),
         ),

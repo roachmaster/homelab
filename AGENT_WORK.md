@@ -1,5 +1,29 @@
 # Current Homelab handoff
 
+## Codex PVC coverage
+
+The `forge-codex-proxy-smoke` declaration selects the Codex CLI and owns
+its retained workspace in `cicd`. The Codex coverage baseline Job reads
+the same checkout and writes text, JSON, and LCOV reports to the claim.
+Set both source revision fields in the local run overlay as described in
+`deploy/k8s/README.md`. The checkout uses the named local Codex branch
+and its published ancestry. No external publication is needed for a run.
+
+## PostgreSQL workflow BDD and strategies
+
+The branch PostgreSQL BDD target exercises work submission and repair,
+owner continuation and plan recovery, retry allowance savepoints, and
+owner-scoped locks through the public work APIs. The tests run the actual
+PostgreSQL providers over a scripted statement client that checks SQL,
+typed arguments, and transaction outcomes.
+
+Workflow and external transaction strategies live in `dao/strategies/`.
+Submission, repair, and inference managers own policy. The DAO owns the
+statement bindings and boot selects the inference transaction client.
+The unused standalone workflow-decision and external-work adapters and
+obsolete Jenkins store aliases have been removed. The workflow lock
+queries consume UUID rows without attempting to decode them as JSON.
+
 ## PostgreSQL row CRUD
 
 `forge-mcp-db` serves the four `postgres.crud.*` destinations on the

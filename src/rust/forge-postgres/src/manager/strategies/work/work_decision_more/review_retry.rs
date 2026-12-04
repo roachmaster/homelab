@@ -4,7 +4,7 @@ use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
-use crate::work_common::{col, intent_digest, run_tx, work_err};
+use crate::work_common::{col, intent_digest, work_err};
 use crate::work_control::{control_record, control_task, ControlTask};
 use crate::work_store::PgWorkStore;
 
@@ -102,15 +102,6 @@ pub(crate) enum BoundAuthority<'a> {
 /// the append and the automatic cap is skipped (the policy
 /// row must still exist), in Python's _append_review_retry
 /// order.
-fn review_decide_bound(
-    store: &PgWorkStore,
-    request: &forge_work::decision_requests::ReviewDecideRequest,
-    authority: BoundAuthority<'_>,
-) -> Result<Value, forge_work::WorkError> {
-    run_tx(store, |tx| {
-        review_decide_bound_in_tx(tx, store, request, authority)
-    })
-}
 pub(crate) fn review_decide_bound_in_tx(
     tx: &mut crate::tx::Tx<'_, '_>,
     store: &PgWorkStore,
@@ -344,31 +335,4 @@ pub(crate) fn review_decide_bound_in_tx(
         &request.actor,
     )?;
     Ok(result)
-}
-
-/// WorkflowDecisionPort::review_decide_preparation (F5d).
-pub(crate) fn review_decide_preparation(
-    store: &PgWorkStore,
-    request: &forge_work::decision_requests::ReviewDecideRequest,
-    authority: &forge_work::workflow_ingress::BoundPreparationRetryAuthority,
-) -> Result<Value, forge_work::WorkError> {
-    review_decide_bound(store, request, BoundAuthority::Preparation(authority))
-}
-
-/// WorkflowDecisionPort::review_decide_owner (F5d).
-pub(crate) fn review_decide_owner(
-    store: &PgWorkStore,
-    request: &forge_work::decision_requests::ReviewDecideRequest,
-    authority: &forge_work::owner_reverification::BoundOwnerVerificationAuthority,
-) -> Result<Value, forge_work::WorkError> {
-    review_decide_bound(store, request, BoundAuthority::Owner(authority))
-}
-
-/// WorkflowDecisionPort::review_decide_postfix (S2 catch-up).
-pub(crate) fn review_decide_postfix(
-    store: &PgWorkStore,
-    request: &forge_work::decision_requests::ReviewDecideRequest,
-    authority: &forge_work::native_ci_postfix::BoundPostfixVerificationAuthority,
-) -> Result<Value, forge_work::WorkError> {
-    review_decide_bound(store, request, BoundAuthority::Postfix(authority))
 }

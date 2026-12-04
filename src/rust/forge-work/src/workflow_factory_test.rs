@@ -1,8 +1,6 @@
 use super::*;
-use crate::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
 use crate::pinned_recipe::PinnedRecipe;
 use crate::work_error::WorkError;
-use crate::work_requests::ResumeRequest;
 use crate::workflow_policy::CatalogProfile;
 use crate::workflow_tx::WorkflowTx;
 use serde_json::{json, Value};
@@ -86,71 +84,6 @@ impl WorkflowTxFactory for NoTx {
     }
 }
 
-struct NoDecisions;
-impl WorkflowDecisionPort for NoDecisions {
-    fn plan_decide(&self, _request: &PlanDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide(&self, _request: &ReviewDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume(&self, _request: &ResumeRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_corrected(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &crate::reviewer_correction::BoundReviewerCorrectionAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_native_retry(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &crate::workflow_ingress::BoundNativeRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_plan_lineage(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &crate::plan_lineage::BoundPlanLineageAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_preparation(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &crate::workflow_ingress::BoundPreparationRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_owner(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &crate::owner_reverification::BoundOwnerVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_postfix(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &crate::native_ci_postfix::BoundPostfixVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn handoff_author(
-        &self,
-        _command: &crate::operator_dtos::AuthorHandoff,
-        _target_profile: &str,
-        _recipe: &PinnedRecipe,
-        _workspace_digest: Option<&str>,
-        _authority: &crate::agent_handoff::BoundAuthorHandoffAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-}
-
 fn config() -> CoordinatorConfig {
     CoordinatorConfig {
         owner: "owner-1".to_string(),
@@ -170,7 +103,6 @@ fn factory_composes_store_and_coordinator() {
         config: config(),
         catalog: Box::new(NoCatalog),
         tx_factory: Box::new(NoTx),
-        decisions: Box::new(NoDecisions),
         native_policy_matches: Box::new(|_, _, _| false),
         retry_events_enabled: true,
         execution_policy: None,

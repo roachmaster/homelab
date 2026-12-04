@@ -3,14 +3,17 @@ use std::{collections::BTreeSet, path::PathBuf, process::Command};
 
 fn cargo(args: &[&str]) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    // Keep nested builds outside the enclosing Cargo invocation's target directory.
+    let target = std::env::var_os("FORGE_PUBLIC_CONSUMER_TARGET_DIR")
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| root.join("target/public-consumer"), PathBuf::from);
     let manifest = root.join("tests/consumer/Cargo.toml");
     let output = Command::new(env!("CARGO"))
         .args(args)
         .arg("--manifest-path")
         .arg(manifest)
         .args(["--offline", "--locked"])
-        // Avoid sharing the enclosing cargo invocation's build lock.
-        .env("CARGO_TARGET_DIR", root.join("target/public-consumer"))
+        .env("CARGO_TARGET_DIR", target)
         .output()
         .expect("run Cargo for the standalone public consumer");
     assert!(

@@ -67,7 +67,7 @@ immutable hashes and actual receipts determine every transition.
 
 | Bootstrap owner | Ready port and lifetime | Effects |
 | --- | --- | --- |
-| API WorkServiceFactory | Owner/project-scoped ExternalWorkflowStore injected through ExternalWorkDAO and WorkflowCoordinator | PostgreSQL only; no model, Git, Jenkins or remote merge credentials |
+| API WorkServiceFactory | Owner/project-scoped ExternalWorkflowStore using ExternalTxFactory in the WorkflowCoordinator | PostgreSQL only; no model, Git, Jenkins or remote merge credentials |
 | Native CodingWorkerFactory | Worker-owned ExternalReviewContextProvider, selected by external_reviews | Actual native lease validation, readonly full artifact staging, verified candidate workspace |
 | Delivery service factory | ExternalDeliveryStoreFactory plus trusted source/prepare/verify/merge/cancel ports | Separate reconciler account owns bounded Git/Jenkins/merge effects; model receives none of its secrets |
 | Muse runner | Existing scoped SQL claim/renew/progress/finish functions | Muse owns its process and compute; no Mission Control Muse CLI or email |

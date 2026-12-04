@@ -46,9 +46,19 @@ use std::time::Duration;
 
 #[test]
 fn workload_logs_selects_a_job_or_deployment_without_shell_arguments() {
-    for (target, resource) in [
-        (WorkloadLogTarget::Deployment, "deployment/coverage-run"),
-        (WorkloadLogTarget::Job, "job/coverage-run"),
+    for (target, resource, tail_lines, tail_arg) in [
+        (
+            WorkloadLogTarget::Deployment,
+            "deployment/coverage-run",
+            100,
+            "--tail=100",
+        ),
+        (
+            WorkloadLogTarget::Job,
+            "job/coverage-run",
+            4096,
+            "--tail=4096",
+        ),
     ] {
         let request = build_k3s_process_request(
             &K8sConfig::default().k3s,
@@ -57,6 +67,7 @@ fn workload_logs_selects_a_job_or_deployment_without_shell_arguments() {
                 release: "coverage-run".into(),
                 container: "report".into(),
                 target,
+                tail_lines,
             },
         )
         .unwrap();
@@ -68,7 +79,7 @@ fn workload_logs_selects_a_job_or_deployment_without_shell_arguments() {
                 "cicd",
                 "--container",
                 "report",
-                "--tail=100"
+                tail_arg
             ]
             .map(str::to_owned)
         ));

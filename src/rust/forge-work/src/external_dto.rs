@@ -192,31 +192,3 @@ pub fn validate_external_artifact(value: &Value) -> Result<Value, String> {
     validate_timestamp(object["submitted_at"].as_str().unwrap_or_default())?;
     Ok(value.clone())
 }
-
-/// The external work port over the owning store's transaction
-/// (ExternalWorkPort in work_external.py). `Tx` is the workflow
-/// transaction port's session (F4); forge-postgres's ExternalWorkDAO
-/// implements this in F6.
-pub trait ExternalWorkPort<Tx: ?Sized> {
-    type Error;
-
-    fn profiles(&self) -> &std::collections::BTreeSet<String>;
-
-    fn enqueue(
-        &self,
-        tx: &mut Tx,
-        project_alias: &str,
-        task_id: uuid::Uuid,
-    ) -> Result<uuid::Uuid, Self::Error>;
-
-    fn catalogue(&self, tx: &mut Tx) -> Result<Vec<ExternalReadiness>, Self::Error>;
-
-    fn artifact_by_task(
-        &self,
-        tx: &mut Tx,
-        project_alias: &str,
-        task_id: uuid::Uuid,
-    ) -> Result<Option<Value>, Self::Error>;
-
-    fn reconcile(&self, tx: &mut Tx) -> Result<(), Self::Error>;
-}
