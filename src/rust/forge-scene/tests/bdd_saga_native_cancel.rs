@@ -13,7 +13,6 @@ use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::execution_policy::sha256_canonical;
 use forge_work::pinned_recipe::PinnedRecipe;
 use forge_work::work_actors::{Actor, ActorKind, Cause};
-use forge_work::work_error::WorkError;
 use forge_work::work_events::EventKind;
 use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};

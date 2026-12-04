@@ -14,7 +14,6 @@ use forge_work::flow_config::{
     ExternalWorkflowPolicy, NativePolicyRef, RecipeCatalog, ResolvedRecipe, EXTERNAL_POLICY_ID,
 };
 use forge_work::pinned_recipe::PinnedRecipe;
-use forge_work::work_error::WorkError;
 use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
 use forge_work::workflow_tx::WorkflowTxFactory;

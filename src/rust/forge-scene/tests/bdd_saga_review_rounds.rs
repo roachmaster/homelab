@@ -15,7 +15,6 @@ fn digest_of(content: &str) -> String {
     forge_work::canonical::sha256_hex(content.as_bytes())
 }
 use forge_work::pinned_recipe::PinnedRecipe;
-use forge_work::work_error::WorkError;
 use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
 use serde_json::{json, Value};
