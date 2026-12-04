@@ -324,7 +324,9 @@ credentials.
 
 For a node-local release, the `forge-runtime-build` chart builds a read-only
 main source snapshot in `cicd`, using its own offline Cargo cache and output
-directory. From the Mission Control checkout, `forge-k8s runtime-release-stage`
+directory. Give each build its own Helm release name. PostgreSQL proxy
+build Jobs now include the selected main commit in their names.
+From the Mission Control checkout, `forge-k8s runtime-release-stage`
 checks the completed Job and artifact digest, records the Job UID, and
 publishes the binary into a new directory under `/opt/homelab-forge/releases`.
 Staging requires a protected v1 receipt at
@@ -476,6 +478,16 @@ readiness using an authenticated main plan request. `/readyz` checks the
 listener. `/health` requires the bearer and reports the service mode.
 Planning mode denies verification submissions and has no verifier process,
 database mount or Kubernetes API credential.
+
+The `forge-runtime-smoke` chart runs the CI planner build as an isolated
+Job in `cicd`. Supply `role: ci`, the full `sourceCommit`, the executable
+`sha256` and `artifact` path, and the pinned Forge base `image`.
+Name the release `forge-ci-smoke-<first-eight-commit-characters>`. Forge
+logs the copied binary checksum, the unauthenticated health status and
+the authenticated main plan. Check for checksum success, HTTP 401,
+and a main plan before removing the completed smoke release.
+The protected receipt consumed by `runtime-release-stage` requires a
+separate producer.
 
 Mission Control's isolated preview uses release `forge-ci-preview` in
 `cicd` and overlays `forge-ci-preview.yaml` after `forge-ci.yaml`. Forge

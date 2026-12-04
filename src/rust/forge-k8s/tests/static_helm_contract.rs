@@ -379,6 +379,58 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
 
 #[test]
 #[ignore = "requires helm binary installed on host"]
+fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
+    let mut config = K8sConfig::default().helm;
+    config.chart_root = repo_root().join("deploy/k8s/charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let task = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
+    let input = HelmTemplateInput {
+        release: "forge-ci-smoke-aaaaaaaa".into(),
+        namespace: "cicd".into(),
+        chart_dir: "forge-runtime-smoke".into(),
+        values_files: Vec::new(),
+        set_values: Default::default(),
+        set_string_values: [
+            ("role".into(), "ci".into()),
+            ("sourceCommit".into(), "a".repeat(40)),
+            ("sha256".into(), "b".repeat(64)),
+            (
+                "artifact".into(),
+                "/mnt/data/homelab-build/test-main/output/target/release/forge-ci-service".into(),
+            ),
+            (
+                "image".into(),
+                format!("localhost/forge-base@sha256:{}", "c".repeat(64)),
+            ),
+        ]
+        .into(),
+    };
+    let report = task.run(input.clone()).unwrap();
+    let documents = parse_rendered_documents(&report.manifest_yaml).unwrap();
+    let job = documents.iter().find(|doc| doc["kind"] == "Job").unwrap();
+    let spec = &job["spec"]["template"]["spec"];
+    assert_eq!(spec["automountServiceAccountToken"].as_bool(), Some(false));
+    assert_eq!(spec["initContainers"][1]["name"], "verify-binary");
+    assert_eq!(spec["initContainers"][2]["restartPolicy"], "Always");
+    assert_eq!(spec["initContainers"][3]["name"], "without-token");
+    assert_eq!(spec["containers"][0]["name"], "plan");
+    assert!(spec["containers"][0]["env"][0]["value"].is_null());
+    let policy = documents
+        .iter()
+        .find(|doc| doc["kind"] == "NetworkPolicy")
+        .unwrap();
+    assert_eq!(policy["spec"]["egress"].as_sequence().unwrap().len(), 0);
+    assert_eq!(policy["spec"]["ingress"].as_sequence().unwrap().len(), 0);
+
+    let mut unpinned = input;
+    unpinned.set_string_values.remove("sha256");
+    assert!(task.run(unpinned).is_err());
+}
+
+#[test]
+#[ignore = "requires helm binary installed on host"]
 fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
     let k8s_root = repo_root().join("deploy/k8s");
     let mut config = K8sConfig::default().helm;

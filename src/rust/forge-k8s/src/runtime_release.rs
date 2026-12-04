@@ -48,7 +48,7 @@ impl RuntimeRole {
 
     fn job(self, commit: &str) -> String {
         match self {
-            Self::PgProxy => "job/forge-proxy-main-build".into(),
+            Self::PgProxy => format!("job/forge-proxy-main-build-{commit}"),
             Self::Ci => format!("job/forge-ci-main-build-{commit}"),
             Self::EventRelay => format!("job/forge-relay-build-{commit}"),
         }
@@ -161,13 +161,22 @@ fn completed_build(
     client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
     input: &Input,
 ) -> Result<String, K8sError> {
-    let response = client.execute(K3sRequest::KubectlGet {
-        resource: input.role.job(&input.commit),
-        namespace: Some("cicd".into()),
-        all_namespaces: false,
-        selector: None,
-        output: Some(KubectlOutput::Json),
-    })?;
+    let read_job = |resource| {
+        client.execute(K3sRequest::KubectlGet {
+            resource,
+            namespace: Some("cicd".into()),
+            all_namespaces: false,
+            selector: None,
+            output: Some(KubectlOutput::Json),
+        })
+    };
+    let mut response = read_job(input.role.job(&input.commit))?;
+    if input.role == RuntimeRole::PgProxy
+        && response.exit_code != 0
+        && response.stderr.contains("(NotFound)")
+    {
+        response = read_job("job/forge-proxy-main-build".into())?;
+    }
     if response.exit_code != 0 {
         return Err(K8sError::NotReady(
             "the local main build Job is unavailable".into(),
@@ -354,3 +363,7 @@ pub(crate) fn stage(
     }
     Ok(report)
 }
+
+#[cfg(test)]
+#[path = "runtime_release/tests/job_lookup.rs"]
+mod job_lookup_tests;
