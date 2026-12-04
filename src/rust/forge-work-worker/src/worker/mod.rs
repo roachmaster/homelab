@@ -527,6 +527,7 @@ pub struct StoreHandles {
     pub reconciler: Box<dyn ReconcilerPort>,
 }
 
+mod attempt;
 mod engine;
 mod factory;
 
