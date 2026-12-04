@@ -22,6 +22,7 @@ fn native_crud_preserves_owner_scope_revision_and_soft_delete() {
         .unwrap();
     runtime.block_on(cluster.admin_exec(&[
         "CREATE ROLE forge_crud_fixture LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION",
+        "GRANT CONNECT ON DATABASE forge_agent TO forge_crud_fixture",
         "CREATE TABLE forge_agent.agent_labels (id uuid PRIMARY KEY, owner_id text NOT NULL, revision bigint NOT NULL, deleted_at timestamptz, label text NOT NULL CHECK (octet_length(label) <= 1024))",
         "GRANT USAGE ON SCHEMA forge_agent TO forge_crud_fixture",
         "GRANT SELECT, INSERT, UPDATE ON forge_agent.agent_labels TO forge_crud_fixture",
@@ -76,9 +77,17 @@ fn native_crud_preserves_owner_scope_revision_and_soft_delete() {
         expected_revision,
         fields: [("label".into(), "changed".into())].into(),
     };
-    assert!(matches!(run("alice", CrudAction::Create {
-        id, fields: [("label".into(), "first".into())].into(),
-    }), Ok(CrudOutcome::Created(row)) if row.revision == 1));
+    let created = run(
+        "alice",
+        CrudAction::Create {
+            id,
+            fields: [("label".into(), "first".into())].into(),
+        },
+    );
+    assert!(
+        matches!(&created, Ok(CrudOutcome::Created(row)) if row.revision == 1),
+        "create failed after provisioning the scoped role: {created:?}"
+    );
     assert_eq!(run("bob", read()), Ok(CrudOutcome::Read(vec![])));
     assert_eq!(
         run("bob", CrudAction::Delete { id }),
