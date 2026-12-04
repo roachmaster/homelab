@@ -1,10 +1,11 @@
+{{- if ne .Values.role "ci-build" -}}
 {{- $commit := default "" .Values.sourceCommit -}}
 {{- $sha := default "" .Values.sha256 -}}
 {{- $source := default "" .Values.artifact -}}
 {{- $image := default "" .Values.image -}}
 {{- $name := .Release.Name -}}
-{{- if or (ne .Values.role "ci") (ne .Release.Namespace "cicd") -}}
-{{- fail "CI planner smoke must run in cicd" -}}
+{{- if or (ne .Values.role "ci") (and (ne .Release.Namespace "cicd") (not (regexMatch (printf "^%s-[0-9a-f]{8}-fixture$" $name) .Release.Namespace))) -}}
+{{- fail "CI planner smoke must run in cicd or its named disposable fixture" -}}
 {{- end -}}
 {{- if or (not (regexMatch "^[0-9a-f]{40}$" $commit)) (not (regexMatch "^[0-9a-f]{64}$" $sha)) -}}
 {{- fail "pin the main commit and exact planner executable digest" -}}
@@ -148,3 +149,4 @@ spec:
           configMap: {name: {{ $name }}}
         - name: token
           secret: {secretName: {{ $name }}, defaultMode: 288}
+{{- end }}

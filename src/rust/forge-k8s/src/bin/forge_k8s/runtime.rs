@@ -1,0 +1,45 @@
+//! Parse role staging and protected CI planner verification commands.
+
+use super::flag_value;
+use forge_k8s::bridge::{K8sPayload, ROUTE_RUNTIME_RELEASE_STAGE, ROUTE_RUNTIME_RELEASE_VERIFY_CI};
+use forge_k8s::runtime_release::ci_smoke::VerifyInput;
+use forge_k8s::runtime_release::{Input, RuntimeRole};
+
+pub(super) fn parse(cmd: &str, args: &[String]) -> Result<(&'static str, K8sPayload), String> {
+    flag_value(args, "--config").ok_or("missing --config")?;
+    let smoke = cmd == "runtime-release-verify-ci";
+    let role = if smoke {
+        RuntimeRole::Ci
+    } else {
+        flag_value(args, "--role")
+            .unwrap_or("pg-proxy")
+            .parse::<RuntimeRole>()
+            .map_err(|error| error.to_string())?
+    };
+    let input = Input {
+        role,
+        artifact: flag_value(args, "--artifact")
+            .ok_or("missing --artifact")?
+            .into(),
+        commit: flag_value(args, "--commit")
+            .ok_or("missing --commit")?
+            .into(),
+        sha256: flag_value(args, "--sha256")
+            .ok_or("missing --sha256")?
+            .into(),
+    };
+    if smoke {
+        let action_id = flag_value(args, "--main-action").ok_or("missing --main-action")?;
+        return Ok((
+            ROUTE_RUNTIME_RELEASE_VERIFY_CI,
+            K8sPayload::RuntimeReleaseVerifyCi(VerifyInput {
+                artifact: input,
+                action_id: action_id.into(),
+            }),
+        ));
+    }
+    Ok((
+        ROUTE_RUNTIME_RELEASE_STAGE,
+        K8sPayload::RuntimeReleaseStage(input),
+    ))
+}

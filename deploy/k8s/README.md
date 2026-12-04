@@ -483,15 +483,22 @@ listener. `/health` requires the bearer and reports the service mode.
 Planning mode denies verification submissions and has no verifier process,
 database mount or Kubernetes API credential.
 
-The `forge-runtime-smoke` chart runs the CI planner build as an isolated
-Job in `cicd`. Supply `role: ci`, the full `sourceCommit`, the executable
-`sha256` and `artifact` path, and the pinned Forge base `image`.
-Name the release `forge-ci-smoke-<first-eight-commit-characters>`. Forge
-logs the copied binary checksum, the unauthenticated health status and
-the authenticated main plan. Check for checksum success, HTTP 401,
-and a main plan before removing the completed smoke release.
-The protected receipt consumed by `runtime-release-stage` requires a
-separate producer.
+Use `forge-k8s runtime-release-verify-ci` with the protected
+`--main-action`, the matching `--commit`, and the build's `--artifact`
+and `--sha256`. Forge resolves the pinned Cargo registry from the existing
+native verifier release in `cicd`. It checks the full main result and
+reconstructs its captured source bundle in a disposable
+namespace. The rebuild must reproduce the artifact digest before Forge
+runs the planner smoke. The smoke Job checks the copied binary digest,
+HTTP 401 without a token, and the authenticated main plan. Forge confirms namespace removal
+before publishing the protected receipt used by `runtime-release-stage`.
+It also records a protected attestation binding the rebuilt digest to the
+selected build Job.
+
+For a diagnostic smoke in `cicd`, render the same chart with `role: ci`,
+`sourceCommit`, `sha256`, `artifact` and the digest-pinned base `image`.
+Use release `forge-ci-smoke-<first-eight-commit-characters>`. Remove it
+with Forge once the three checks are recorded.
 
 Mission Control's isolated preview uses release `forge-ci-preview` in
 `cicd` and overlays `forge-ci-preview.yaml` after `forge-ci.yaml`. Forge

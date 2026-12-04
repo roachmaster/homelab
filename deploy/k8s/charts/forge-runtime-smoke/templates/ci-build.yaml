@@ -1,0 +1,163 @@
+{{- if eq .Values.role "ci-build" -}}
+{{- $name := .Release.Name -}}
+{{- $commit := default "" .Values.sourceCommit -}}
+{{- $sha := default "" .Values.sha256 -}}
+{{- $bundle := default "" .Values.bundle -}}
+{{- $bundleSha := default "" .Values.bundleSha256 -}}
+{{- $registry := default "" .Values.registry -}}
+{{- $registrySha := default "" .Values.registrySha256 -}}
+{{- $image := default "" .Values.image -}}
+{{- if or (not (regexMatch "^[0-9a-f]{40}$" $commit)) (not (regexMatch "^[0-9a-f]{64}$" $sha)) (not (regexMatch "^[0-9a-f]{64}$" $bundleSha)) (not (regexMatch "^[0-9a-f]{64}$" $registrySha)) -}}
+{{- fail "pin the main revision and each input and output digest" -}}
+{{- end -}}
+{{- if or (ne $name (printf "forge-ci-smoke-%s" (substr 0 8 $commit))) (and (ne .Release.Namespace "cicd") (not (regexMatch (printf "^%s-[0-9a-f]{8}-fixture$" $name) .Release.Namespace))) -}}
+{{- fail "the main rebuild must use its disposable planner fixture" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^/mnt/data/forge-homelab/external-delivery/submissions/[0-9a-f-]{36}/candidate[.]bundle$" $bundle)) (not (regexMatch "^/mnt/data/homelab-build/[A-Za-z0-9][A-Za-z0-9.-]*/cargo-registry[A-Za-z0-9-]*[.]tar$" $registry)) (not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image)) -}}
+{{- fail "use the main verifier bundle, declared locked registry archive and pinned base" -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  input.sha256: {{ printf "%s  /sealed/candidate.bundle\n%s  /sealed/cargo-registry.tar\n" $bundleSha $registrySha | quote }}
+  binary.sha256: {{ printf "%s  /out/target/release/forge-ci-service\n" $sha | quote }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels: {forge.thedevex.com/runtime-smoke: {{ $name }}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-build
+  annotations:
+    forge.thedevex.com/source-commit: {{ $commit | quote }}
+    forge.thedevex.com/source-bundle-sha256: {{ $bundleSha | quote }}
+    forge.thedevex.com/artifact-sha256: {{ $sha | quote }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 500
+  template:
+    metadata:
+      labels: {forge.thedevex.com/runtime-smoke: {{ $name }}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: mission-control}
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: copy-bundle
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-m", "0444", "/seed/candidate.bundle", "/sealed/candidate.bundle"]
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: bundle, mountPath: /seed/candidate.bundle, readOnly: true}
+            - {name: sealed, mountPath: /sealed}
+        - name: copy-registry
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-m", "0444", "/seed/cargo-registry.tar", "/sealed/cargo-registry.tar"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: registry, mountPath: /seed/cargo-registry.tar, readOnly: true}
+            - {name: sealed, mountPath: /sealed}
+        - name: verify-inputs
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "--check", "--strict", "/declaration/input.sha256"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: sealed, mountPath: /sealed, readOnly: true}
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+        - name: init-source
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/git", "init", "--template=", "/source"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: source, mountPath: /source}
+        - name: fetch-source
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/git", "-C", "/source", "-c", "safe.directory=/source", "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true", "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", "/sealed/candidate.bundle", "+refs/*:refs/forge-ci-import/*"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: source, mountPath: /source}
+            - {name: sealed, mountPath: /sealed, readOnly: true}
+        - name: checkout-source
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/git", "-C", "/source", "-c", "safe.directory=/source", "-c", "core.hooksPath=/dev/null", "checkout", "--detach", {{ $commit | quote }}]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: source, mountPath: /source}
+        - name: prepare-registry
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-d", "/out/cargo/registry"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: output, mountPath: /out}
+        - name: unpack-registry
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/tar", "--extract", "--no-same-owner", "--no-same-permissions", "--file=/sealed/cargo-registry.tar", "--directory=/out/cargo/registry"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: output, mountPath: /out}
+            - {name: sealed, mountPath: /sealed, readOnly: true}
+        - name: build
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/local/cargo/bin/cargo"]
+          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", "forge-ci-service", "--bin", "forge-ci-service"]
+          env:
+            - {name: CARGO_TARGET_DIR, value: /out/target}
+            - {name: CARGO_HOME, value: /out/cargo}
+            - {name: CARGO_BUILD_JOBS, value: "4"}
+            - {name: RUSTUP_HOME, value: /usr/local/rustup}
+          securityContext: *restricted
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: output, mountPath: /out}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: verify-binary
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "--check", "--strict", "/declaration/binary.sha256"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+            - {name: output, mountPath: /out, readOnly: true}
+      volumes:
+        - name: bundle
+          hostPath: {path: {{ $bundle | quote }}, type: File}
+        - name: registry
+          hostPath: {path: {{ $registry | quote }}, type: File}
+        - name: declaration
+          configMap: {name: {{ $name }}}
+        - {name: sealed, emptyDir: {}}
+        - {name: source, emptyDir: {}}
+        - {name: output, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+{{- end }}

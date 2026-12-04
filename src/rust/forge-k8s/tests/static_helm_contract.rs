@@ -465,6 +465,39 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
         .into(),
     };
     let report = task.run(input.clone()).unwrap();
+    let fixture = task
+        .run(HelmTemplateInput {
+            namespace: "forge-ci-smoke-aaaaaaaa-11111111-fixture".into(),
+            ..input.clone()
+        })
+        .expect("render the protected action fixture");
+    assert_eq!(fixture.document_count, report.document_count);
+    assert!(task
+        .run(HelmTemplateInput {
+            namespace: "forge-ci-smoke-bbbbbbbb-11111111-fixture".into(),
+            ..input.clone()
+        })
+        .is_err());
+    let mut rebuild = input.clone();
+    rebuild.namespace = "forge-ci-smoke-aaaaaaaa-11111111-fixture".into();
+    rebuild.set_string_values.extend([
+        ("role".into(), "ci-build".into()),
+        ("bundle".into(), "/mnt/data/forge-homelab/external-delivery/submissions/11111111-2222-4333-8444-555555555555/candidate.bundle".into()),
+        ("bundleSha256".into(), "d".repeat(64)),
+        ("registry".into(), "/mnt/data/homelab-build/fixture/cargo-registry.tar".into()),
+        ("registrySha256".into(), "e".repeat(64)),
+    ]);
+    let built = parse_rendered_documents(&task.run(rebuild).unwrap().manifest_yaml).unwrap();
+    let job = built.iter().find(|doc| doc["kind"] == "Job").unwrap();
+    let spec = &job["spec"]["template"]["spec"];
+    assert_eq!(spec["automountServiceAccountToken"].as_bool(), Some(false));
+    assert_eq!(spec["initContainers"][2]["name"], "verify-inputs");
+    assert_eq!(spec["initContainers"][4]["name"], "fetch-source");
+    assert!(spec["volumes"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .any(|volume| volume["name"] == "output" && volume["emptyDir"].as_mapping().is_some()));
     let documents = parse_rendered_documents(&report.manifest_yaml).unwrap();
     let job = documents.iter().find(|doc| doc["kind"] == "Job").unwrap();
     let spec = &job["spec"]["template"]["spec"];
