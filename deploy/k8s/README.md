@@ -413,7 +413,8 @@ new job checks the branch and writes to the saved candidate directory.
 Use `forge-k8s helm-apply` with a release name of
 `forge-<agent>-coverage-<phase>-<run>` in `cicd`. Check builds, tests,
 provider execution and the coverage total with `forge-k8s workload-logs
---job` and the appropriate container name. The coverage container uses
+--job` and the appropriate container name. Use `--tail <lines>` to see
+more than the default 100 log lines. The coverage container uses
 an agent-owned temporary directory so provider state tests can verify its
 real filesystem permissions.
 

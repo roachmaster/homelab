@@ -152,6 +152,7 @@ pub enum K3sRequest {
         release: String,
         container: String,
         target: WorkloadLogTarget,
+        tail_lines: u32,
     },
     AgentSmokeExec {
         agent: crate::agent_smoke::Agent,

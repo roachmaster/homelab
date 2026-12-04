@@ -252,6 +252,7 @@ pub fn build_k3s_process_request(
             release,
             container,
             target,
+            tail_lines,
         } => {
             validate_dns_label("namespace", namespace)?;
             validate_dns_label("release", release)?;
@@ -268,7 +269,7 @@ pub fn build_k3s_process_request(
                 namespace.clone(),
                 "--container".into(),
                 container.clone(),
-                "--tail=100".into(),
+                format!("--tail={tail_lines}"),
             ]);
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
