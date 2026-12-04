@@ -423,6 +423,8 @@ After the proxy is ready, install `forge-codex-coverage-baseline-<run>`
 with the coverage chart. The Job reads the Codex checkout through its
 own proxy claim and uses the same offline locked workspace test selection
 and PostgreSQL branch fixture setting as the branch coverage ledger.
+The Job uses the pod sandbox as PID 1 so orphaned subprocesses from
+workspace tests are reaped.
 The text, JSON summary, and LCOV reports remain in `/workspace/coverage`.
 The `coverage-total` and `report` containers log the total and JSON summary
 respectively. Use a separate release number for each run.

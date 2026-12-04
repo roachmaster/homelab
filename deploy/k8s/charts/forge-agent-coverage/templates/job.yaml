@@ -118,6 +118,10 @@ spec:
       restartPolicy: Never
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- if $workspace }}
+      # The pod sandbox reaps orphaned children in the workspace process tests.
+      shareProcessNamespace: true
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

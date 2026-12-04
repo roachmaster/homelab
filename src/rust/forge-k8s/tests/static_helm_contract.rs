@@ -399,6 +399,7 @@ fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
     let documents = parse_rendered_documents(&report.manifest_yaml).unwrap();
     let job = documents.iter().find(|doc| doc["kind"] == "Job").unwrap();
     let pod = &job["spec"]["template"]["spec"];
+    assert_eq!(pod["shareProcessNamespace"].as_bool(), Some(true));
     let volume = pod["volumes"]
         .as_sequence()
         .unwrap()
