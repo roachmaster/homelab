@@ -31,4 +31,3 @@ pub use strategies::{PgCiEventListener, PgCiEventStore};
 pub use strategies::DirectGpuStore;
 
 pub mod ci_event_store;
-pub mod jenkins_store_adapter;

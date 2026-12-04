@@ -32,13 +32,13 @@ pub use manager::strategies::work::{
     work_admission, work_admission_ops, work_admission_resume, work_admission_submit, work_control,
     work_control_policy, work_decision, work_decision_more, work_decision_plan,
     work_decision_review, work_read, work_read_cicd, work_read_events, work_read_get,
-    work_read_list, work_read_result, workflow_decision, workspace_store,
+    work_read_list, work_read_result, workspace_store,
 };
 pub use manager::strategies::worker::{
     review_store, usage_store_adapter, worker_adapter, worker_adapter_reconciler,
 };
 pub use manager::strategies::{gpu_store as gpu_adapter, postfix_ledger};
-pub use manager::{ci_event_store, jenkins_store_adapter, work_store};
+pub use manager::{ci_event_store, work_store};
 pub use task::{inference_runs, proxy};
 pub use util::work_common;
 pub(crate) use util::workspace_snapshot;

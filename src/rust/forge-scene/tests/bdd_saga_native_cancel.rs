@@ -10,14 +10,12 @@
 mod saga_worker_harness;
 
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
 use forge_work::execution_policy::sha256_canonical;
 use forge_work::pinned_recipe::PinnedRecipe;
 use forge_work::work_actors::{Actor, ActorKind, Cause};
 use forge_work::work_error::WorkError;
 use forge_work::work_events::EventKind;
-use forge_work::work_requests::ResumeRequest;
-use forge_work::workflow::{CoordinatorConfig, WorkflowDecisionPort, WorkflowStore};
+use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
 use forge_work_worker::ports_runtime::{ProcessCommandPort, SupervisorPort};
 use forge_work_worker::ports_store::WorkerStorePort;
@@ -91,72 +89,6 @@ impl WorkflowCatalog for CancelCatalog {
     ) -> Option<(String, PinnedRecipe)> {
         self.resolve(alias, mode, native_matcher)
             .map(|p| (alias.to_string(), p))
-    }
-}
-
-struct NoopDecisions;
-
-impl WorkflowDecisionPort for NoopDecisions {
-    fn plan_decide(&self, _request: &PlanDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide(&self, _request: &ReviewDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume(&self, _request: &ResumeRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_corrected(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::reviewer_correction::BoundReviewerCorrectionAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_native_retry(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::workflow_ingress::BoundNativeRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_plan_lineage(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::plan_lineage::BoundPlanLineageAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_preparation(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::workflow_ingress::BoundPreparationRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_owner(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::owner_reverification::BoundOwnerVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_postfix(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::native_ci_postfix::BoundPostfixVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn handoff_author(
-        &self,
-        _command: &forge_work::operator_dtos::AuthorHandoff,
-        _target_profile: &str,
-        _recipe: &PinnedRecipe,
-        _workspace_digest: Option<&str>,
-        _authority: &forge_work::agent_handoff::BoundAuthorHandoffAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
     }
 }
 
@@ -320,7 +252,6 @@ impl World {
             Box::new(SagaTxFactory {
                 db: self.db.clone(),
             }),
-            Box::new(NoopDecisions),
             Box::new(native),
             true,
         )

@@ -1,4 +1,4 @@
-//! Converts CRUD strategy plans into bound PostgreSQL requests.
+//! Binds scoped Forge operations to PostgreSQL statements.
 
 mod admin;
 mod admin_statements;
@@ -12,6 +12,7 @@ pub mod gpu_worker;
 mod postfix_ledger;
 mod repair_receipt;
 mod session;
+mod strategies;
 #[cfg(test)]
 mod tests;
 mod workflow_transactions;
@@ -25,13 +26,14 @@ pub(crate) use workflow_transactions::WorkflowTransactions;
 pub(crate) use repair_receipt::RepairReceiptDao;
 
 pub use session::DatabaseSession;
+pub use strategies::{external_adapter, workflow_adapter};
+pub(crate) use strategies::{inference_runs, work_repair, work_submission};
 
 pub(crate) use postfix_ledger::PostfixLedgerDao;
 
 pub use gpu_worker::GpuWorkerApi;
 
 pub mod branch;
-pub mod external_adapter;
 pub mod jetstream_outbox;
 pub(crate) mod projection;
 pub mod reconciler;
@@ -42,7 +44,6 @@ pub mod work_rows;
 pub(crate) mod work_sessions;
 pub(crate) mod work_transition;
 pub mod worker;
-pub mod workflow_adapter;
 
 pub mod worker_context;
 

@@ -8,33 +8,7 @@ use crate::work_common::{col, coordinator_actor, run_tx, work_err, MAX_REVISION}
 use crate::work_rows::{insert_event, outcome_for, pinned_recipe_for};
 use crate::work_store::PgWorkStore;
 
-/// WorkStore.handoff_author, full port for the coordinator's
-/// handoff service (F5a): the bound authority is validated
-/// against the locked task (Python's
-/// _require_transition_authority), and the Python receipt
-/// document is returned directly. The S0 port path below
-/// keeps its documented v1 authority form for its existing
-/// caller; this path is the one the workflow service uses.
-pub(crate) fn handoff_author_full(
-    store: &PgWorkStore,
-    command: &forge_work::operator_dtos::AuthorHandoff,
-    target_profile: &str,
-    recipe: &forge_work::pinned_recipe::PinnedRecipe,
-    workspace_digest: Option<&str>,
-    authority: &forge_work::agent_handoff::BoundAuthorHandoffAuthority,
-) -> Result<Value, forge_work::WorkError> {
-    run_tx(store, |tx| {
-        handoff_author_full_in_tx(
-            tx,
-            store,
-            command,
-            target_profile,
-            recipe,
-            workspace_digest,
-            authority,
-        )
-    })
-}
+/// Validates bound coordinator authority and applies the handoff in its transaction.
 pub(crate) fn handoff_author_full_in_tx(
     tx: &mut crate::tx::Tx<'_, '_>,
     store: &PgWorkStore,

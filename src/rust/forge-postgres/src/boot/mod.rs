@@ -11,6 +11,7 @@ mod ci_event_delivery;
 mod connection;
 mod crud;
 mod gpu;
+mod inference_runs;
 mod notifications;
 mod postfix_ledger;
 mod proxy_transport;
@@ -60,9 +61,7 @@ pub(crate) use proxy_transport::proxy_clients;
 
 pub(crate) use gpu::{compose_gpu_store, gpu_passfile_config};
 
-pub use registration::{
-    CiEventStoreFactory as JenkinsStoreFactory, CI_EVENT_STORE_BINDING as JENKINS_STORE_BINDING,
-};
+pub(crate) use inference_runs::inference_runs;
 
 pub(crate) use ci_event_delivery::{compose_ci_events, SharedCiObserver};
 

@@ -438,74 +438,6 @@ impl WorkflowTxFactory for ScriptedFactory {
     }
 }
 
-pub(super) struct PinDecisions {
-    pub(super) receipt: Value,
-}
-
-impl WorkflowDecisionPort for PinDecisions {
-    fn plan_decide(&self, _request: &PlanDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide(&self, _request: &ReviewDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume(&self, _request: &ResumeRequest) -> Result<Value, WorkError> {
-        Ok(self.receipt.clone())
-    }
-    fn resume_corrected(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &crate::reviewer_correction::BoundReviewerCorrectionAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_native_retry(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &crate::workflow_ingress::BoundNativeRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_plan_lineage(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &crate::plan_lineage::BoundPlanLineageAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_preparation(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &crate::workflow_ingress::BoundPreparationRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_owner(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &crate::owner_reverification::BoundOwnerVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_postfix(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &crate::native_ci_postfix::BoundPostfixVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn handoff_author(
-        &self,
-        _command: &crate::operator_dtos::AuthorHandoff,
-        _target_profile: &str,
-        _recipe: &PinnedRecipe,
-        _workspace_digest: Option<&str>,
-        _authority: &crate::agent_handoff::BoundAuthorHandoffAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-}
-
 pub(super) struct ResolvingCatalog {
     pub(super) profiles: Vec<(String, CatalogProfile)>,
 }
@@ -611,9 +543,6 @@ impl PinWorld {
             Box::new(ResolvingCatalog { profiles }),
             Box::new(ScriptedFactory {
                 template: self.template.clone(),
-            }),
-            Box::new(PinDecisions {
-                receipt: self.decisions_receipt.clone(),
             }),
             Box::new(native),
             true,

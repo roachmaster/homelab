@@ -5,7 +5,6 @@
 //! live, and every write is recorded for the Then steps.
 
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
 use forge_work::execution_policy::{
     sha256_canonical, BinaryPinEvidence, BinaryPinRecovery, ModelRoute, ModelRouteEvidence,
     BINARY_PIN_FAILURE, BINARY_PIN_POLICY,
@@ -15,8 +14,7 @@ use forge_work::pinned_recipe::PinnedRecipe;
 use forge_work::retry_events::{RetryEvents, RetryScope};
 use forge_work::work_actors::Actor;
 use forge_work::work_error::WorkError;
-use forge_work::work_requests::ResumeRequest;
-use forge_work::workflow::{CoordinatorConfig, WorkflowDecisionPort, WorkflowStore};
+use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
 use forge_work::workflow_tx::{WorkflowTx, WorkflowTxFactory};
 use serde_json::{json, Value};
@@ -494,74 +492,6 @@ impl WorkflowTxFactory for ScriptedFactory {
     }
 }
 
-struct PinDecisions {
-    receipt: Value,
-}
-
-impl WorkflowDecisionPort for PinDecisions {
-    fn plan_decide(&self, _request: &PlanDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide(&self, _request: &ReviewDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume(&self, _request: &ResumeRequest) -> Result<Value, WorkError> {
-        Ok(self.receipt.clone())
-    }
-    fn resume_corrected(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::reviewer_correction::BoundReviewerCorrectionAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_native_retry(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::workflow_ingress::BoundNativeRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_plan_lineage(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::plan_lineage::BoundPlanLineageAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_preparation(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::workflow_ingress::BoundPreparationRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_owner(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::owner_reverification::BoundOwnerVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_postfix(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::native_ci_postfix::BoundPostfixVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn handoff_author(
-        &self,
-        _command: &forge_work::operator_dtos::AuthorHandoff,
-        _target_profile: &str,
-        _recipe: &PinnedRecipe,
-        _workspace_digest: Option<&str>,
-        _authority: &forge_work::agent_handoff::BoundAuthorHandoffAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-}
-
 struct ResolvingCatalog {
     profiles: Vec<(String, CatalogProfile)>,
 }
@@ -667,9 +597,6 @@ impl PinWorld {
             Box::new(ResolvingCatalog { profiles }),
             Box::new(ScriptedFactory {
                 template: self.template.clone(),
-            }),
-            Box::new(PinDecisions {
-                receipt: self.decisions_receipt.clone(),
             }),
             Box::new(native),
             true,

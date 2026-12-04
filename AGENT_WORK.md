@@ -1,5 +1,20 @@
 # Current Homelab handoff
 
+## PostgreSQL workflow BDD and strategies
+
+The branch PostgreSQL BDD target exercises work submission and repair,
+owner continuation and plan recovery, retry allowance savepoints, and
+owner-scoped locks through the public work APIs. The tests run the actual
+PostgreSQL providers over a scripted statement client that checks SQL,
+typed arguments, and transaction outcomes.
+
+Workflow and external transaction strategies live in `dao/strategies/`.
+Submission, repair, and inference managers own policy. The DAO owns the
+statement bindings and boot selects the inference transaction client.
+The unused standalone workflow-decision and external-work adapters and
+obsolete Jenkins store aliases have been removed. The workflow lock
+queries consume UUID rows without attempting to decode them as JSON.
+
 ## PostgreSQL row CRUD
 
 `forge-mcp-db` serves the four `postgres.crud.*` destinations on the

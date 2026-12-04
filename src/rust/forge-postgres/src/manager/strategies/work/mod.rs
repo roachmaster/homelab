@@ -17,7 +17,6 @@ pub mod work_read_events;
 pub mod work_read_get;
 pub mod work_read_list;
 pub mod work_read_result;
-pub mod workflow_decision;
 pub mod workspace_store;
 
 pub mod work_catalog;

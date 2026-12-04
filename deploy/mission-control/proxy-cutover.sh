@@ -134,7 +134,7 @@ UNMIGRATED_CALLERS=(
     'coordinator workflow engine (forge-work/src/workflow.rs, forge-postgres/src/workflow_adapter.rs)'
     'owner control flows (forge-work/src/owner_control.rs, owner_reverification.rs)'
     'workspace/inference locked paths (forge-postgres/src/workspace_store.rs, inference_runs.rs)'
-    'jenkins_store delivery paths (forge-postgres/src/jenkins_store_adapter.rs)'
+    'Forge CI event store paths (forge-postgres/src/manager/strategies/ci_event_store.rs)'
 )
 
 unit_config_value() {

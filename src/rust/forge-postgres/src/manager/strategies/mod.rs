@@ -5,6 +5,7 @@ mod ci_event_listener;
 mod ci_event_store;
 mod delete;
 pub mod gpu_store;
+pub(crate) mod inference_runs;
 mod insert;
 pub mod postfix_ledger;
 mod read;

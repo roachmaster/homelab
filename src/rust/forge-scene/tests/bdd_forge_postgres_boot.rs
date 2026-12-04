@@ -14,6 +14,10 @@ mod crud;
 mod external_api;
 #[path = "bdd_forge_postgres_boot/scripted_db.rs"]
 mod scripted_db;
+#[path = "bdd_forge_postgres_boot/work_store.rs"]
+mod work_store;
+#[path = "bdd_forge_postgres_boot/workflow_coordinator.rs"]
+mod workflow_coordinator;
 
 const FEATURE: &str = include_str!("../features/forge_postgres_boot.feature");
 

@@ -22,7 +22,6 @@ use crate::dao::RepairReceiptDao;
 use crate::external_adapter::PgExternalTxFactory;
 use crate::work_common::work_err;
 use crate::workflow_adapter::PgWorkflowTxFactory;
-use crate::workflow_decision::PgWorkflowDecisions;
 
 use super::control::{workflow_thread_main, ControlRequest};
 use super::entrypoints::coordinator_config;
@@ -60,7 +59,6 @@ pub(super) fn build_workflow_store(
         config: coordinator_config(config),
         catalog: Box::new(config.clone()),
         tx_factory: Box::new(pg_workflow_tx_factory(config, pg)?),
-        decisions: Box::new(PgWorkflowDecisions::new(pg_work_store(config, pg)?)),
         native_policy_matches: Box::new(forge_work::work_config::native_policy_matches),
         retry_events_enabled: true,
         execution_policy: Some(Box::new(execution_policy)),

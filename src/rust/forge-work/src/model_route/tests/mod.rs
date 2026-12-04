@@ -1,7 +1,6 @@
 use super::*;
 use crate::execution_policy::{BINARY_PIN_FAILURE, BINARY_PIN_POLICY};
 use crate::pinned_recipe::PinnedRecipe;
-use crate::work_requests::ResumeRequest;
 use crate::workflow_policy::CatalogProfile;
 use crate::workflow_tx::WorkflowTx;
 
@@ -357,10 +356,9 @@ fn model_snapshot_validation() {
     );
 }
 
-use crate::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
 use crate::retry_events::{RetryEvents, RetryScope};
 use crate::work_actors::Actor;
-use crate::workflow::{CoordinatorConfig, WorkflowDecisionPort};
+use crate::workflow::CoordinatorConfig;
 use crate::workflow_policy::ProjectWorkflowPolicy;
 use std::{cell::RefCell, rc::Rc};
 

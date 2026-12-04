@@ -18,7 +18,7 @@ use crate::reviewer_correction::ReviewerCorrectionProvider;
 use crate::superseding_review::SupersedingReviewProvider;
 use crate::workflow::{
     CoordinatorConfig, ExecutionPolicyHook, ExternalWorkflowHook, RunOnceHook, WorkflowCoordinator,
-    WorkflowDecisionPort, WorkflowStore,
+    WorkflowStore,
 };
 use crate::workflow_policy::WorkflowCatalog;
 use crate::workflow_tx::WorkflowTxFactory;
@@ -31,7 +31,6 @@ pub struct WorkflowStoreFactory {
     pub config: CoordinatorConfig,
     pub catalog: Box<dyn WorkflowCatalog>,
     pub tx_factory: Box<dyn WorkflowTxFactory>,
-    pub decisions: Box<dyn WorkflowDecisionPort>,
     pub native_policy_matches: NativePolicyMatches,
     /// Mirrors Python's retry_events inheritance from the store:
     /// whether the durable retry-event accounting is engaged.
@@ -48,7 +47,6 @@ impl WorkflowStoreFactory {
             self.config,
             self.catalog,
             self.tx_factory,
-            self.decisions,
             self.native_policy_matches,
             self.retry_events_enabled,
         ));

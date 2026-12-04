@@ -17,7 +17,6 @@ impl WorkflowStore {
         config: CoordinatorConfig,
         catalog: Box<dyn WorkflowCatalog>,
         tx_factory: Box<dyn WorkflowTxFactory>,
-        decisions: Box<dyn WorkflowDecisionPort>,
         native_policy_matches: crate::workflow_policy::SharedNativePolicyMatcher,
         retry_events_enabled: bool,
     ) -> WorkflowStore {
@@ -25,7 +24,6 @@ impl WorkflowStore {
             config,
             catalog,
             tx_factory,
-            _legacy_decisions: decisions,
             native_policy_matches,
             retry_events_enabled,
             execution_policy: RefCell::new(None),

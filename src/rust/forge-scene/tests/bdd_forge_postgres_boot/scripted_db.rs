@@ -17,8 +17,10 @@ pub enum BoundParam {
     Text(String),
     Uuid(Uuid),
     Int4(i32),
+    Int8(i64),
     Bool(bool),
     Jsonb(Value),
+    TextArray(Vec<String>),
 }
 
 impl BoundParam {
@@ -31,8 +33,10 @@ impl BoundParam {
             Self::Text(_) => Type::TEXT,
             Self::Uuid(_) => Type::UUID,
             Self::Int4(_) => Type::INT4,
+            Self::Int8(_) => Type::INT8,
             Self::Bool(_) => Type::BOOL,
             Self::Jsonb(_) => Type::JSONB,
+            Self::TextArray(_) => Type::TEXT_ARRAY,
         };
         let mut raw = Default::default();
         match actual.to_sql_checked(&ty, &mut raw) {
@@ -52,8 +56,10 @@ impl BoundParam {
             Self::Text(_) => String::from_sql(&ty, &raw).map(Self::Text),
             Self::Uuid(_) => Uuid::from_sql(&ty, &raw).map(Self::Uuid),
             Self::Int4(_) => i32::from_sql(&ty, &raw).map(Self::Int4),
+            Self::Int8(_) => i64::from_sql(&ty, &raw).map(Self::Int8),
             Self::Bool(_) => bool::from_sql(&ty, &raw).map(Self::Bool),
             Self::Jsonb(_) => Value::from_sql(&ty, &raw).map(Self::Jsonb),
+            Self::TextArray(_) => Vec::<String>::from_sql(&ty, &raw).map(Self::TextArray),
         }
         .map_err(|error| format!("parameter ${position}: could not decode {ty}: {error}"))?;
         if decoded != *self {
@@ -92,6 +98,15 @@ impl ExpectedStatement {
             kind: StatementKind::OptionalRow,
             params,
             outcome: Ok(StatementResult::OptionalRow(row)),
+        }
+    }
+
+    pub fn rows(sql: &'static str, params: Vec<BoundParam>, rows: Vec<DatabaseRow>) -> Self {
+        Self {
+            sql,
+            kind: StatementKind::Rows,
+            params,
+            outcome: Ok(StatementResult::Rows(rows)),
         }
     }
 
