@@ -415,6 +415,7 @@ fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
     let coverage = step("coverage");
     let args = coverage["command"].as_sequence().unwrap();
     assert!(args.iter().any(|arg| arg == "--workspace"));
+    assert!(args.iter().any(|arg| arg == "--no-fail-fast"));
     assert!(args.iter().any(|arg| arg == "--offline"));
     assert!(args.iter().any(|arg| arg == "--locked"));
     assert!(coverage["env"].as_sequence().unwrap().iter().any(|var| {

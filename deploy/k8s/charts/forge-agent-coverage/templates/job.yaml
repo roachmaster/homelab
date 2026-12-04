@@ -39,7 +39,7 @@
 {{- $manifest := list "--manifest-path" "src/rust/Cargo.toml" -}}
 {{- $common := concat $manifest (list "--offline" "--locked" "--jobs" $jobs) -}}
 {{- if $workspace -}}
-{{- $common = append $common "--workspace" -}}
+{{- $common = concat $common (list "--workspace" "--no-fail-fast") -}}
 {{- else -}}
 {{- $common = concat $common (list "-p" $crate) -}}
 {{- end -}}
