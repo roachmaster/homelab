@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub const NAMESPACE: &str = "cicd";
 const WORKTREE: &str = "/workspace/homelab";
 const CODEX_REF: &str = "refs/remotes/codex/feature/codex";
+const MAIN_REF: &str = "refs/remotes/origin/main";
 
 /// Deployment identity admitted by the smoke command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +60,8 @@ pub enum Probe {
     WorktreeStatus,
     CodexRef,
     CodexReachability,
+    MainRef,
+    MainReachability,
 }
 
 impl Probe {
@@ -83,6 +86,8 @@ impl Probe {
             Self::WorktreeStatus => &["status", "--porcelain=v1"],
             Self::CodexRef => &["for-each-ref", "--format=%(objectname)", CODEX_REF],
             Self::CodexReachability => &["rev-list", "--count", CODEX_REF, "--not", "HEAD"],
+            Self::MainRef => &["for-each-ref", "--format=%(objectname)", MAIN_REF],
+            Self::MainReachability => &["rev-list", "--count", MAIN_REF, "--not", "HEAD"],
             Self::CliVersion | Self::CliHelp => unreachable!(),
         };
         ["/usr/bin/git", "--no-optional-locks", "-C", WORKTREE]
@@ -103,6 +108,10 @@ pub struct Report {
     pub cli_version: String,
     pub codex_ref: Option<String>,
     pub includes_codex: bool,
+    #[serde(default)]
+    pub main_ref: Option<String>,
+    #[serde(default)]
+    pub includes_main: bool,
 }
 
 /// Run the probes through the injected cluster port and verify branch identity.
@@ -128,16 +137,18 @@ pub(crate) fn check(
     let worktree_clean = require(Probe::WorktreeStatus)?.is_empty();
     let cli_version = require(Probe::CliVersion)?;
     require(Probe::CliHelp)?;
-    let codex_ref = require(Probe::CodexRef)?;
-    let codex_ref = (!codex_ref.is_empty()).then_some(codex_ref);
-    let includes_codex = if codex_ref.is_some() {
-        require(Probe::CodexReachability)?
+    let upstream = |reference, reachability| -> Result<(Option<String>, bool), K8sError> {
+        let revision = require(reference)?;
+        if revision.is_empty() {
+            return Ok((None, false));
+        }
+        let missing = require(reachability)?
             .parse::<u64>()
-            .map_err(|_| K8sError::Validation("invalid Codex reachability result".into()))?
-            == 0
-    } else {
-        false
+            .map_err(|_| K8sError::Validation(format!("invalid {reachability:?} result")))?;
+        Ok((Some(revision), missing == 0))
     };
+    let (codex_ref, includes_codex) = upstream(Probe::CodexRef, Probe::CodexReachability)?;
+    let (main_ref, includes_main) = upstream(Probe::MainRef, Probe::MainReachability)?;
     Ok(Report {
         agent,
         branch,
@@ -146,6 +157,8 @@ pub(crate) fn check(
         cli_version,
         codex_ref,
         includes_codex,
+        main_ref,
+        includes_main,
     })
 }
 
@@ -168,7 +181,7 @@ mod tests {
 
     #[test]
     fn live_report_distinguishes_an_available_ref_from_an_incorporated_ref() {
-        for (missing, includes_codex) in [("0\n", true), ("17\n", false)] {
+        for (codex_missing, main_missing) in [("0\n", "17\n"), ("17\n", "0\n")] {
             let process = MemoryProcessClient::new();
             for stdout in [
                 "feature/agy\n",
@@ -177,7 +190,9 @@ mod tests {
                 "1.5.17\n",
                 "help text",
                 "codex-head\n",
-                missing,
+                codex_missing,
+                "main-head\n",
+                main_missing,
             ] {
                 process.push_exit(0, stdout.as_bytes(), b"");
             }
@@ -188,7 +203,9 @@ mod tests {
             let report = check(&client, Agent::Antigravity).unwrap();
             assert_eq!(report.cli_version, "1.5.17");
             assert_eq!(report.codex_ref.as_deref(), Some("codex-head"));
-            assert_eq!(report.includes_codex, includes_codex);
+            assert_eq!(report.includes_codex, codex_missing == "0\n");
+            assert_eq!(report.main_ref.as_deref(), Some("main-head"));
+            assert_eq!(report.includes_main, main_missing == "0\n");
             assert!(report.worktree_clean);
         }
     }

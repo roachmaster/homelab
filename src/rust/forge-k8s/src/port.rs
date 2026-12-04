@@ -106,6 +106,13 @@ pub enum K3sRequest {
         namespace: String,
         dry_run_client: bool,
     },
+    CreateRuntimeSmokeNamespace {
+        namespace: String,
+    },
+    DeleteRuntimeSmokeNamespace {
+        namespace: String,
+        uid: String,
+    },
     KubectlApplyManifest {
         manifest_yaml: String,
     },
@@ -194,6 +201,7 @@ pub enum K3sRequest {
 pub enum WorkloadLogTarget {
     Deployment,
     Job,
+    Pod,
 }
 
 /// Bounded response returned from a `K3sRequest`.
@@ -270,6 +278,13 @@ pub enum HelmRequest {
         wait: bool,
         timeout_secs: u64,
         create_namespace: bool,
+    },
+    RuntimeSmokeUpgrade {
+        release: String,
+        chart_dir: PathBuf,
+        namespace: String,
+        values: BTreeMap<String, String>,
+        dry_run: bool,
     },
     Uninstall {
         release: String,

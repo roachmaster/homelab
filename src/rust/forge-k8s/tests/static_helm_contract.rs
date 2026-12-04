@@ -323,6 +323,15 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
         let policy = &document("NetworkPolicy")["spec"];
         assert!(policy["ingress"].as_sequence().unwrap().is_empty());
         assert!(policy["egress"].as_sequence().unwrap().is_empty());
+        assert_eq!(
+            document("ConfigMap")["data"]["checkout-head"]
+                .as_str()
+                .unwrap(),
+            format!("ref: refs/heads/feature/{agent}\n")
+        );
+        let stages = pod["initContainers"].as_sequence().unwrap();
+        let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
+        assert!(stage("verify-assigned-branch") < stage("checkout-branch"));
         if agent == "codex" {
             // The Codex proxy tracks its branch tip like every other agent:
             // no pinned source revision annotation and no pin-only stages.
@@ -363,6 +372,28 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
             assert!(stage("prepare-grok-auth") < seed);
             let seed_command = init[seed]["command"].as_sequence().unwrap();
             assert!(seed_command.iter().any(|arg| arg == "--no-clobber"));
+
+            let override_report = task
+                .run(HelmTemplateInput {
+                    set_values: [("agentProxy.syncMain".into(), "false".into())].into(),
+                    set_string_values: [
+                        ("agentProxy.codex.mode".into(), "source-tree".into()),
+                        ("agentProxy.codex.commit".into(), "b".repeat(40)),
+                        (
+                            "agentProxy.codex.reconciliationCommit".into(),
+                            "c".repeat(40),
+                        ),
+                    ]
+                    .into(),
+                    ..input.clone()
+                })
+                .expect("render a reviewed source-tree override");
+            let docs = parse_rendered_documents(&override_report.manifest_yaml).unwrap();
+            let deployment = docs.iter().find(|doc| doc["kind"] == "Deployment").unwrap();
+            let stages = deployment["spec"]["template"]["spec"]["initContainers"]
+                .as_sequence()
+                .unwrap();
+            let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
             let adopt = stage("adopt-codex-tree");
             for check in [
                 "clean-worktree",
@@ -376,8 +407,36 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
                     "{check} must precede the fast-forward"
                 );
             }
-            let command = init[adopt]["command"].as_sequence().unwrap();
+            let command = stages[adopt]["command"].as_sequence().unwrap();
             assert!(command.iter().any(|arg| arg == "--ff-only"));
+        }
+
+        if agent != "codex" {
+            let fetch = stage("fetch-main");
+            assert!(stages[fetch]["command"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "refs/remotes/origin/main:refs/remotes/origin/main"));
+            assert!(fetch < stage("checkout-branch"));
+            for check in ["clean-worktree", "clean-index", "preview-main-merge"] {
+                assert!(stage(check) < stage("merge-main"));
+            }
+            assert!(stage("merge-main") < stage("verify-main-ancestor"));
+            assert!(stages.iter().all(|item| item["name"] != "fetch-codex"));
+
+            let conflicting_sources = HelmTemplateInput {
+                set_string_values: [
+                    ("agentProxy.codex.mode".into(), "fetch".into()),
+                    ("agentProxy.codex.commit".into(), "b".repeat(40)),
+                ]
+                .into(),
+                ..input.clone()
+            };
+            let error = task.run(conflicting_sources).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("without a Codex source override"));
         }
 
         let other_agent = if agent == "grok" { "agy" } else { "grok" };
@@ -393,6 +452,91 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
                 if stderr.contains("dedicated cicd smoke release")
         ));
     }
+}
+
+#[test]
+#[ignore = "requires helm binary installed on host"]
+fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
+    let mut config = K8sConfig::default().helm;
+    config.chart_root = repo_root().join("deploy/k8s/charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let task = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
+    let input = HelmTemplateInput {
+        release: "forge-ci-smoke-aaaaaaaa".into(),
+        namespace: "cicd".into(),
+        chart_dir: "forge-runtime-smoke".into(),
+        values_files: Vec::new(),
+        set_values: Default::default(),
+        set_string_values: [
+            ("role".into(), "ci".into()),
+            ("sourceCommit".into(), "a".repeat(40)),
+            ("sha256".into(), "b".repeat(64)),
+            (
+                "artifact".into(),
+                "/mnt/data/homelab-build/test-main/output/target/release/forge-ci-service".into(),
+            ),
+            (
+                "image".into(),
+                format!("localhost/forge-base@sha256:{}", "c".repeat(64)),
+            ),
+        ]
+        .into(),
+    };
+    let report = task.run(input.clone()).unwrap();
+    let fixture = task
+        .run(HelmTemplateInput {
+            namespace: "forge-ci-smoke-aaaaaaaa-11111111-fixture".into(),
+            ..input.clone()
+        })
+        .expect("render the protected action fixture");
+    assert_eq!(fixture.document_count, report.document_count);
+    assert!(task
+        .run(HelmTemplateInput {
+            namespace: "forge-ci-smoke-bbbbbbbb-11111111-fixture".into(),
+            ..input.clone()
+        })
+        .is_err());
+    let mut rebuild = input.clone();
+    rebuild.namespace = "forge-ci-smoke-aaaaaaaa-11111111-fixture".into();
+    rebuild.set_string_values.extend([
+        ("role".into(), "ci-build".into()),
+        ("bundle".into(), "/mnt/data/forge-homelab/external-delivery/submissions/11111111-2222-4333-8444-555555555555/candidate.bundle".into()),
+        ("bundleSha256".into(), "d".repeat(64)),
+        ("registry".into(), "/mnt/data/homelab-build/fixture/cargo-registry.tar".into()),
+        ("registrySha256".into(), "e".repeat(64)),
+    ]);
+    let built = parse_rendered_documents(&task.run(rebuild).unwrap().manifest_yaml).unwrap();
+    let job = built.iter().find(|doc| doc["kind"] == "Job").unwrap();
+    let spec = &job["spec"]["template"]["spec"];
+    assert_eq!(spec["automountServiceAccountToken"].as_bool(), Some(false));
+    assert_eq!(spec["initContainers"][2]["name"], "verify-inputs");
+    assert_eq!(spec["initContainers"][4]["name"], "fetch-source");
+    assert!(spec["volumes"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .any(|volume| volume["name"] == "output" && volume["emptyDir"].as_mapping().is_some()));
+    let documents = parse_rendered_documents(&report.manifest_yaml).unwrap();
+    let job = documents.iter().find(|doc| doc["kind"] == "Job").unwrap();
+    let spec = &job["spec"]["template"]["spec"];
+    assert_eq!(spec["automountServiceAccountToken"].as_bool(), Some(false));
+    assert_eq!(spec["initContainers"][1]["name"], "verify-binary");
+    assert_eq!(spec["initContainers"][2]["restartPolicy"], "Always");
+    assert_eq!(spec["initContainers"][3]["name"], "without-token");
+    assert_eq!(spec["containers"][0]["name"], "plan");
+    assert!(spec["containers"][0]["env"][0]["value"].is_null());
+    let policy = documents
+        .iter()
+        .find(|doc| doc["kind"] == "NetworkPolicy")
+        .unwrap();
+    assert_eq!(policy["spec"]["egress"].as_sequence().unwrap().len(), 0);
+    assert_eq!(policy["spec"]["ingress"].as_sequence().unwrap().len(), 0);
+
+    let mut unpinned = input;
+    unpinned.set_string_values.remove("sha256");
+    assert!(task.run(unpinned).is_err());
 }
 
 #[test]

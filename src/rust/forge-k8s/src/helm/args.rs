@@ -255,6 +255,51 @@ pub fn build_helm_process_request(
             push_values_and_sets(&mut argv, values_files, set_values, set_string_values)?;
             Ok(bounded_helm_process(config, argv))
         }
+        HelmRequest::RuntimeSmokeUpgrade {
+            release,
+            chart_dir,
+            namespace,
+            values,
+            dry_run,
+        } => {
+            let root = std::path::Path::new(crate::runtime_release::SMOKE_RESULTS_ROOT);
+            if chart_dir.parent() != Some(root)
+                || !chart_dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("forge-ci-smoke-chart-"))
+                || !release.starts_with("forge-ci-smoke-")
+                || !namespace.starts_with(release)
+                || !namespace.ends_with("-fixture")
+            {
+                return Err(K8sError::Validation(
+                    "expected the protected planner smoke chart and fixture".into(),
+                ));
+            }
+            let mut staged = config.clone();
+            staged.chart_root = root.into();
+            let mut request = build_helm_process_request(
+                &staged,
+                &HelmRequest::UpgradeInstall {
+                    release: release.clone(),
+                    chart_dir: chart_dir.clone(),
+                    namespace: namespace.clone(),
+                    values_files: Vec::new(),
+                    set_values: Default::default(),
+                    set_string_values: values.clone(),
+                    dry_run: *dry_run,
+                    atomic: false,
+                    wait: false,
+                    timeout_secs: 180,
+                    create_namespace: false,
+                },
+            )?;
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: [("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into())].into(),
+            };
+            Ok(request)
+        }
         HelmRequest::Uninstall {
             release,
             namespace,
