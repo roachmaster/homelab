@@ -33,7 +33,7 @@
 {{- end -}}
 {{- end -}}
 {{- $cli := printf "/workspace/bin/%s" $agent -}}
-{{- $cliPattern := ternary "^/home/lrocha/[.]local/bin/grok-bin-[0-9]+[.][0-9]+[.][0-9]+$" "^/home/lrocha/[.]local/bin/agy$" (eq $agent "grok") -}}
+{{- $cliPattern := ternary "^/home/lrocha/[.]grok/downloads/agent-host-[0-9]+[.][0-9]+[.][0-9]+-linux-x86_64$" "^/home/lrocha/[.]local/bin/agy$" (eq $agent "grok") -}}
 {{- if $isCodex -}}
 {{- $cliPattern = "^/home/lrocha/[.]codex/packages/standalone/releases/[0-9]+[.][0-9]+[.][0-9]+-x86_64-unknown-linux-musl/bin/codex$" -}}
 {{- end -}}

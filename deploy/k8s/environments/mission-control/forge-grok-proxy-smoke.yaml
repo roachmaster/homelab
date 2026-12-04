@@ -5,8 +5,8 @@ agentProxy:
   mode: smoke
   agent: grok
   workspaceSize: 64Gi
-  cliSource: /home/lrocha/.local/bin/grok-bin-1.0.92
-  cliSha256: add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
+  cliSource: /home/lrocha/.grok/downloads/agent-host-2.0.9-linux-x86_64
+  cliSha256: 4a7e09e96ebdd84cb9ed132594a3f2221a3ab6c3408a9df75563cb1de1bfa993
   codex:
     mode: source-tree
     commit: "0ea416eaec5975e012d798aa047d352c02a28e2a"
