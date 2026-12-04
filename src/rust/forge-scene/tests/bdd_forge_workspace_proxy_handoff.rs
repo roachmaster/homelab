@@ -12,7 +12,7 @@ use forge_postgres::{
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work_worker::workspace_sync::{
     Assignment, Conflict, JobError, JobOutcome, RepairLease, RepairObservation, Settlement,
-    SyncAttempt, SyncOutcome, SyncScope, Target, Turn,
+    SyncAttempt, SyncError, SyncOutcome, SyncScope, Target, Turn,
 };
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -147,7 +147,7 @@ impl IoClient for SyncJobs {
 }
 
 #[derive(Clone, Default)]
-struct RepairJobs(Arc<Mutex<Vec<RepairLease>>>);
+struct RepairJobs(Arc<Mutex<Vec<RepairLease>>>, bool);
 
 impl IoClient for RepairJobs {
     type Request = RepairLease;
@@ -168,6 +168,8 @@ impl IoClient for RepairJobs {
                     "redelivery changed repair writer identity"
                 );
                 Ok(RepairObservation::Verified {
+                    writer_lease: if self.1 { Uuid::nil() } else { lease.lease },
+                    task_id: lease.repair.task_id,
                     main_revision: lease.repair.conflict.main_revision,
                 })
             }
@@ -184,6 +186,7 @@ struct World {
     result: Option<Turn>,
     contender: Option<Turn>,
     feature_allowed: bool,
+    error: Option<SyncError>,
 }
 
 impl World {
@@ -235,7 +238,14 @@ impl World {
         if newer {
             store.desire(target(2, "b"))?;
         }
-        self.result = Some(proxy.run(()).map_err(|e| e.to_string())?);
+        match proxy.run(()) {
+            Ok(turn) => self.result = Some(turn),
+            Err(error) => {
+                self.error = Some(error);
+                self.feature_allowed = store.acquire_feature(feature)?;
+                return Ok(());
+            }
+        }
         if newer {
             ensure(
                 self.result == Some(Turn::RepairFinished { current: false }),
@@ -258,8 +268,22 @@ fn registered_workspace_proxy_exercises_durable_repair_handoff() {
     let steps = Steps::<World>::new()
         .given("feature work can retain the assigned PVC while a main update is recorded", |_, _| Ok(()))
         .given("a proxy can have an active repair when a newer main revision is recorded", |_, _| Ok(()))
+        .given("a repair result can name a different writer lease for the same target", |world, _| {
+            world.repair.1 = true;
+            Ok(())
+        })
         .when("the owner checkpoints and the proxy later observes a conflict and duplicate wakeups", |world, _| world.run(false))
         .when("the original repair stops after proving its own target", |world, _| world.run(true))
+        .when("the proxy observes the mismatched proof", |world, _| world.run(false))
+        .then("the proxy rejects the proof and keeps the feature writer blocked", |world, _| {
+            ensure(
+                matches!(world.error, Some(SyncError::Contract("repair proof differs from the recorded writer, task, or target")))
+                    && world.contender == Some(Turn::Sync(SyncOutcome::Busy))
+                    && world.result.is_none()
+                    && !world.feature_allowed,
+                "an unrelated Job cleared the workspace lease",
+            )
+        })
         .then("sync starts only after release and the assigned repair keeps one task and writer identity", |world, _| {
             ensure(world.sync.0.lock().unwrap().len() == 1 && world.repair.0.lock().unwrap().len() == 2, "unexpected Job observations")
         })
@@ -279,5 +303,5 @@ fn registered_workspace_proxy_exercises_durable_repair_handoff() {
         &steps,
     )
     .unwrap();
-    assert_eq!(report.scenarios, 2);
+    assert_eq!(report.scenarios, 3);
 }

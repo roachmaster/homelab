@@ -5,11 +5,17 @@ use super::{
     SyncStoreRequest, SyncStoreResponse, WorkspaceSync,
 };
 use forge_core::{io_client::IoClient, task::Task};
+use uuid::Uuid;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RepairObservation {
     Pending,
-    Verified { main_revision: String },
+    /// The observed Job stopped and proved the recorded repair target.
+    Verified {
+        writer_lease: Uuid,
+        task_id: Uuid,
+        main_revision: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -69,8 +75,13 @@ where
                 .map_err(SyncError::JobUncertain)?
             {
                 RepairObservation::Pending => Ok(Turn::RepairPending(lease)),
-                RepairObservation::Verified { main_revision }
-                    if main_revision == lease.repair.conflict.main_revision =>
+                RepairObservation::Verified {
+                    writer_lease,
+                    task_id,
+                    main_revision,
+                } if writer_lease == lease.lease
+                    && task_id == lease.repair.task_id
+                    && main_revision == lease.repair.conflict.main_revision =>
                 {
                     let current = self
                         .store
@@ -79,7 +90,7 @@ where
                     Ok(Turn::RepairFinished { current })
                 }
                 RepairObservation::Verified { .. } => Err(SyncError::Contract(
-                    "repair proof has a different main revision",
+                    "repair proof differs from the recorded writer, task, or target",
                 )),
             };
         }
