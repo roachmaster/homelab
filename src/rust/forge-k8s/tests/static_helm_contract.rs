@@ -326,14 +326,21 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
         let policy = &document("NetworkPolicy")["spec"];
         assert!(policy["ingress"].as_sequence().unwrap().is_empty());
         assert!(policy["egress"].as_sequence().unwrap().is_empty());
+        assert_eq!(
+            document("ConfigMap")["data"]["checkout-head"]
+                .as_str()
+                .unwrap(),
+            format!("ref: refs/heads/feature/{agent}\n")
+        );
+        let stages = pod["initContainers"].as_sequence().unwrap();
+        let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
+        assert!(stage("verify-assigned-branch") < stage("checkout-branch"));
         if agent == "codex" {
             assert_eq!(
                 deployment["template"]["metadata"]["annotations"]
                     ["forge.thedevex.com/source-revision"],
                 "a".repeat(40).as_str()
             );
-            let stages = pod["initContainers"].as_sequence().unwrap();
-            let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
             assert!(stage("verify-codex-source") < stage("checkout-branch"));
             assert!(stage("verify-published-base") < stage("checkout-branch"));
         }
@@ -345,6 +352,28 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
             assert!(stage("prepare-grok-auth") < seed);
             let seed_command = init[seed]["command"].as_sequence().unwrap();
             assert!(seed_command.iter().any(|arg| arg == "--no-clobber"));
+
+            let override_report = task
+                .run(HelmTemplateInput {
+                    set_values: [("agentProxy.syncMain".into(), "false".into())].into(),
+                    set_string_values: [
+                        ("agentProxy.codex.mode".into(), "source-tree".into()),
+                        ("agentProxy.codex.commit".into(), "b".repeat(40)),
+                        (
+                            "agentProxy.codex.reconciliationCommit".into(),
+                            "c".repeat(40),
+                        ),
+                    ]
+                    .into(),
+                    ..input.clone()
+                })
+                .expect("render a reviewed source-tree override");
+            let docs = parse_rendered_documents(&override_report.manifest_yaml).unwrap();
+            let deployment = docs.iter().find(|doc| doc["kind"] == "Deployment").unwrap();
+            let stages = deployment["spec"]["template"]["spec"]["initContainers"]
+                .as_sequence()
+                .unwrap();
+            let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
             let adopt = stage("adopt-codex-tree");
             for check in [
                 "clean-worktree",
@@ -358,8 +387,36 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
                     "{check} must precede the fast-forward"
                 );
             }
-            let command = init[adopt]["command"].as_sequence().unwrap();
+            let command = stages[adopt]["command"].as_sequence().unwrap();
             assert!(command.iter().any(|arg| arg == "--ff-only"));
+        }
+
+        if agent != "codex" {
+            let fetch = stage("fetch-main");
+            assert!(stages[fetch]["command"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "refs/remotes/origin/main:refs/remotes/origin/main"));
+            assert!(fetch < stage("checkout-branch"));
+            for check in ["clean-worktree", "clean-index", "preview-main-merge"] {
+                assert!(stage(check) < stage("merge-main"));
+            }
+            assert!(stage("merge-main") < stage("verify-main-ancestor"));
+            assert!(stages.iter().all(|item| item["name"] != "fetch-codex"));
+
+            let conflicting_sources = HelmTemplateInput {
+                set_string_values: [
+                    ("agentProxy.codex.mode".into(), "fetch".into()),
+                    ("agentProxy.codex.commit".into(), "b".repeat(40)),
+                ]
+                .into(),
+                ..input.clone()
+            };
+            let error = task.run(conflicting_sources).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("without a Codex source override"));
         }
 
         let other_agent = if agent == "grok" { "agy" } else { "grok" };

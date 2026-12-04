@@ -351,10 +351,12 @@ socket. The role deployment does not require migration 55.
 The `forge-codex-proxy-smoke`, `forge-grok-proxy-smoke`, and
 `forge-agy-proxy-smoke` releases in `cicd` select
 `FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
-`forge-workspace-local` claim. Startup fetches only the agent's Homelab
-branch from the Mission Control checkout's fetched origin refs and
-fast-forwards the PVC checkout. Refresh the origin refs on the node before
-creating or replacing the pods to pick up newer commits.
+`forge-workspace-local` claim. Startup fetches the assigned branch from
+Mission Control's Git object store and fast-forwards the PVC checkout.
+Grok and Antigravity declare `agentProxy.syncMain: true`. Forge also fetches
+`origin/main` from that store, checks the tracked worktree and index,
+previews the merge, and records main ancestry on the assigned branch.
+Refresh the origin refs on the node before creating or replacing the pods.
 
 The init containers install the checksum-pinned CLI in `/workspace/bin`.
 Grok and Antigravity also copy the named provider login files into
@@ -371,7 +373,8 @@ workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
 
 `forge-k8s agent-smoke-check <codex|grok|agy>` runs the CLI version and help
 commands in the live container and reports the current branch, clean
-worktree status and Codex ancestry. An optional `agentProxy.codex` block
+worktree status, and whether it includes the fetched main revision.
+An optional `agentProxy.codex` block
 selects a local Codex commit to fetch from the node's Git object store.
 `mode: merge` checks the assigned branch, tracked worktree and index and
 previews the merge before updating the PVC checkout. `mode: fetch`
@@ -379,7 +382,8 @@ stages the source ref for reconciliation while preserving the assigned
 branch tip. `mode: source-tree` accepts an explicitly selected local
 reconciliation commit after checking that it preserves both histories
 and has the exact Codex tree. The assigned checkout advances only by
-fast-forward. The modes operate offline and keep publication separate.
+fast-forward in that mode. Select one source override per declaration.
+The modes operate offline and keep publication separate.
 
 The Codex smoke proxy requests a 64 GiB claim for workspace-wide
 coverage. It stages its standalone CLI and leaves provider credentials
