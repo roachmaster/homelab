@@ -1,0 +1,121 @@
+//! One admitted proxy turn combining durable writer admission and job observation.
+
+use super::{
+    Assignment, JobError, JobOutcome, RepairLease, SyncAttempt, SyncError, SyncOutcome,
+    SyncStoreRequest, SyncStoreResponse, WorkspaceSync,
+};
+use forge_core::{io_client::IoClient, task::Task};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepairObservation {
+    Pending,
+    Verified { main_revision: String },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Turn {
+    Sync(SyncOutcome),
+    RepairPending(RepairLease),
+    RepairFinished { current: bool },
+}
+
+/// The proxy retries observations using the same repair lease. The job port must
+/// resolve the existing Job by that identity before starting a new Job.
+pub trait RepairStore {
+    fn acquire_repair(&self) -> Result<Option<RepairLease>, String>;
+    fn finish_repair(&self, lease: RepairLease, main: String) -> Result<bool, String>;
+}
+
+pub struct Proxy<S, J, R> {
+    assignment: Assignment,
+    store: S,
+    sync: J,
+    repair: R,
+}
+
+impl<S, J, R> Proxy<S, J, R> {
+    pub(crate) fn new(assignment: Assignment, store: S, sync: J, repair: R) -> Self {
+        Self {
+            assignment,
+            store,
+            sync,
+            repair,
+        }
+    }
+}
+
+impl<S, J, R> Task for Proxy<S, J, R>
+where
+    S: RepairStore
+        + IoClient<Request = SyncStoreRequest, Response = SyncStoreResponse, Error = String>,
+    J: IoClient<Request = SyncAttempt, Response = JobOutcome, Error = JobError>,
+    R: IoClient<Request = RepairLease, Response = RepairObservation, Error = String>,
+{
+    type Input = ();
+    type Output = Turn;
+    type Error = SyncError;
+
+    fn run(&self, _: ()) -> Result<Turn, SyncError> {
+        if let Some(lease) = self.store.acquire_repair().map_err(SyncError::Store)? {
+            if lease.assignment != self.assignment
+                || lease.lease.is_nil()
+                || lease.repair.task_id.is_nil()
+            {
+                return Err(SyncError::Contract("invalid workspace repair lease"));
+            }
+            return match self
+                .repair
+                .execute(lease.clone())
+                .map_err(SyncError::JobUncertain)?
+            {
+                RepairObservation::Pending => Ok(Turn::RepairPending(lease)),
+                RepairObservation::Verified { main_revision }
+                    if main_revision == lease.repair.conflict.main_revision =>
+                {
+                    let current = self
+                        .store
+                        .finish_repair(lease, main_revision)
+                        .map_err(SyncError::Store)?;
+                    Ok(Turn::RepairFinished { current })
+                }
+                RepairObservation::Verified { .. } => Err(SyncError::Contract(
+                    "repair proof has a different main revision",
+                )),
+            };
+        }
+        WorkspaceSync::new(StoreRef(&self.store), JobRef(&self.sync))
+            .run(self.assignment.scope.clone())
+            .map(Turn::Sync)
+    }
+}
+
+// The synchronous turn borrows the clients selected at startup.
+struct StoreRef<'a, S>(&'a S);
+
+impl<S> IoClient for StoreRef<'_, S>
+where
+    S: IoClient<Request = SyncStoreRequest, Response = SyncStoreResponse, Error = String>,
+{
+    type Request = SyncStoreRequest;
+    type Response = SyncStoreResponse;
+    type Error = String;
+
+    fn execute(&self, request: SyncStoreRequest) -> Result<SyncStoreResponse, String> {
+        self.0.execute(request)
+    }
+}
+
+struct JobRef<'a, J>(&'a J);
+
+impl<J> IoClient for JobRef<'_, J>
+where
+    J: IoClient<Request = SyncAttempt, Response = JobOutcome, Error = JobError>,
+{
+    type Request = SyncAttempt;
+    type Response = JobOutcome;
+    type Error = JobError;
+
+    fn execute(&self, request: SyncAttempt) -> Result<JobOutcome, JobError> {
+        self.0.execute(request)
+    }
+}

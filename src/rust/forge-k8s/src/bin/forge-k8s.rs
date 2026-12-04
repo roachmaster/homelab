@@ -63,6 +63,7 @@ fn usage() -> &'static str {
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
   forge-k8s runtime-release-stage [--role pg-proxy|ci|event-relay] --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
+  forge-k8s runtime-release-promote --role <role> --artifact <path> --commit <main-sha> --sha256 <digest> --main-action <id> --claim-uid <id> --values <yaml> --config <config.yaml>
   forge-k8s runtime-release-verify-ci --main-action <id> --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
   forge-k8s postgres-manager-clean-draft --claim-uid <uid> --config <config.yaml>
   forge-k8s postgres-manager-credentials --config <config.yaml>
@@ -255,7 +256,7 @@ fn run() -> Result<(), String> {
                 serde_json::to_string_pretty(&out.payload).map_err(|e| e.to_string())?
             );
         }
-        "runtime-release-stage" | "runtime-release-verify-ci" => {
+        "runtime-release-stage" | "runtime-release-verify-ci" | "runtime-release-promote" => {
             let (route, payload) = runtime::parse(cmd, &args)?;
             let env = Envelope::new(header(route, cmd)?, payload);
             let caller = K8sCallerContext {
@@ -267,6 +268,9 @@ fn run() -> Result<(), String> {
                 .map_err(|err| err.to_string())?;
             let report = match result.payload {
                 K8sResponse::RuntimeRelease(report) => serde_json::to_string_pretty(&report),
+                K8sResponse::RuntimeReleasePromotion(report) => {
+                    serde_json::to_string_pretty(&report)
+                }
                 K8sResponse::RuntimeCiSmoke(report) => serde_json::to_string_pretty(&report),
                 _ => return Err("unexpected runtime release response".into()),
             };

@@ -1,0 +1,137 @@
+//! Unit proofs of durable workspace transitions.
+
+use super::*;
+
+fn id(value: u128) -> Uuid {
+    Uuid::from_u128(value)
+}
+
+fn ledger() -> WorkspaceLedger {
+    WorkspaceLedger::new(Assignment {
+        scope: SyncScope {
+            owner: "owner".into(),
+            project: "homelab".into(),
+            agent: "grok".into(),
+        },
+        namespace: "cicd".into(),
+        claim: "grok-workspace".into(),
+        branch: "feature/grok".into(),
+    })
+    .unwrap()
+}
+
+fn target(sequence: u64, revision: &str) -> Target {
+    Target {
+        sequence,
+        revision: revision.repeat(40),
+    }
+}
+
+fn acquire(ledger: &mut WorkspaceLedger, holder: Uuid, lease: Uuid) -> SyncAttempt {
+    let Acquire::Granted(attempt) = ledger.acquire_sync(holder, lease) else {
+        panic!("expected sync writer");
+    };
+    attempt
+}
+
+fn conflict(attempt: &SyncAttempt) -> SyncResult {
+    SyncResult::Conflict(Conflict {
+        feature_revision: "f".repeat(40),
+        main_revision: attempt.main_revision.clone(),
+        paths: vec!["src/lib.rs".into()],
+    })
+}
+
+#[test]
+fn one_writer_from_feature_checkpoint_through_repair_and_replay() {
+    let mut ledger = ledger();
+    assert!(ledger.acquire_feature(id(1)));
+    assert!(ledger.desire(target(1, "a")).unwrap());
+    assert_eq!(ledger.acquire_sync(id(2), id(3)), Acquire::Busy);
+    assert!(!ledger.release_feature(id(4)));
+    assert!(ledger.release_feature(id(1)));
+    let attempt = acquire(&mut ledger, id(2), id(3));
+    assert_eq!(ledger.acquire_sync(id(4), id(6)), Acquire::Busy);
+    assert_eq!(acquire(&mut ledger, id(2), id(7)), attempt);
+    let repair = Settlement::RepairQueued { task_id: id(3) };
+    let result = conflict(&attempt);
+    assert_eq!(
+        ledger.settle_sync(id(4), attempt.clone(), result.clone()),
+        Ok(Settlement::Superseded)
+    );
+    assert_eq!(
+        ledger.settle_sync(id(2), attempt.clone(), result.clone()),
+        Ok(repair.clone())
+    );
+    assert_eq!(
+        ledger.settle_sync(id(2), attempt.clone(), result),
+        Ok(repair)
+    );
+    assert!(ledger
+        .settle_sync(id(2), attempt, SyncResult::Synced)
+        .is_err());
+    let repair = ledger.acquire_repair(id(5), id(8)).unwrap();
+    assert_eq!(repair.lease, id(8));
+    assert_eq!(repair.assignment, *ledger.assignment());
+    assert!(ledger.acquire_repair(id(4), id(9)).is_none());
+    assert_eq!(ledger.acquire_repair(id(5), id(9)), Some(repair.clone()));
+    assert!(!ledger.acquire_feature(id(1)));
+    assert!(!ledger.finish_repair(id(4), &repair, &"a".repeat(40)));
+    assert!(ledger.finish_repair(id(5), &repair, &"a".repeat(40)));
+    assert!(ledger.acquire_repair(id(5), id(9)).is_none());
+    assert!(ledger.acquire_feature(id(1)));
+}
+
+#[test]
+fn newer_target_retains_unsettled_writer_and_fences_old_results() {
+    let mut ledger = ledger();
+    ledger.desire(target(1, "a")).unwrap();
+    let attempt = acquire(&mut ledger, id(1), id(2));
+    ledger
+        .settle_sync(id(1), attempt.clone(), conflict(&attempt))
+        .unwrap();
+    let repair = ledger.acquire_repair(id(1), id(3)).unwrap();
+    ledger.desire(target(2, "b")).unwrap();
+    assert_eq!(ledger.acquire_repair(id(1), id(4)), Some(repair.clone()));
+    assert_eq!(ledger.acquire_sync(id(4), id(5)), Acquire::Busy);
+    assert!(!ledger.finish_repair(id(1), &repair, &"b".repeat(40)));
+    assert_eq!(ledger.acquire_sync(id(4), id(5)), Acquire::Busy);
+    assert!(!ledger.finish_repair(id(1), &repair, &"a".repeat(40)));
+    assert!(!ledger.desire(target(1, "a")).unwrap());
+    assert!(ledger.desire(target(2, "a")).is_err());
+    assert_eq!(
+        acquire(&mut ledger, id(4), id(5)).main_revision,
+        "b".repeat(40)
+    );
+}
+
+#[test]
+fn retries_exhaust_once_without_queueing_repairs() {
+    let mut ledger = ledger();
+    ledger.desire(target(1, "a")).unwrap();
+    for value in 1..=3 {
+        let attempt = acquire(&mut ledger, id(10), id(value));
+        let result = SyncResult::Retry {
+            reason: "fetch failed".into(),
+        };
+        let expected = if value < 3 {
+            Settlement::RetryScheduled
+        } else {
+            Settlement::RetryExhausted
+        };
+        assert_eq!(
+            ledger.settle_sync(id(10), attempt.clone(), result.clone()),
+            Ok(expected.clone())
+        );
+        assert_eq!(ledger.settle_sync(id(10), attempt, result), Ok(expected));
+        assert!(ledger.acquire_repair(id(10), id(4)).is_none());
+    }
+    assert_eq!(ledger.acquire_sync(id(10), id(4)), Acquire::RetryExhausted);
+    assert!(!ledger.desire(target(1, "a")).unwrap());
+    assert_eq!(ledger.acquire_sync(id(10), id(4)), Acquire::RetryExhausted);
+    ledger.desire(target(2, "b")).unwrap();
+    assert_eq!(
+        acquire(&mut ledger, id(10), id(4)).main_revision,
+        "b".repeat(40)
+    );
+}

@@ -362,3 +362,6 @@ fn stage_requires_and_uses_protected_runtime_smoke_evidence() {
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.scenarios, 4);
 }
+
+#[path = "bdd_forge_pipeline_artifacts/promotion.rs"]
+mod promotion;

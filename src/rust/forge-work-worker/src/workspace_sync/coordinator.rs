@@ -37,6 +37,9 @@ where
         {
             SyncStoreResponse::Acquired(Acquire::UpToDate) => return Ok(SyncOutcome::UpToDate),
             SyncStoreResponse::Acquired(Acquire::Busy) => return Ok(SyncOutcome::Busy),
+            SyncStoreResponse::Acquired(Acquire::RetryExhausted) => {
+                return Ok(SyncOutcome::RetryExhausted)
+            }
             SyncStoreResponse::Acquired(Acquire::Granted(attempt)) => attempt,
             _ => return Err(SyncError::Contract("expected workspace acquisition")),
         };
@@ -81,7 +84,9 @@ where
             | (SyncResult::Synced, SyncStoreResponse::Settled(settlement @ Settlement::Complete))
             | (
                 SyncResult::Retry { .. },
-                SyncStoreResponse::Settled(settlement @ Settlement::RetryScheduled),
+                SyncStoreResponse::Settled(
+                    settlement @ (Settlement::RetryScheduled | Settlement::RetryExhausted),
+                ),
             ) => Ok(SyncOutcome::Settled(settlement)),
             (
                 SyncResult::Conflict(_),
@@ -92,14 +97,14 @@ where
     }
 }
 
-fn revision(value: &str) -> bool {
+pub(super) fn revision(value: &str) -> bool {
     value.len() == 40
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn repository_path(value: &str) -> bool {
+pub(super) fn repository_path(value: &str) -> bool {
     !value.contains('\0')
         && value
             .split('/')

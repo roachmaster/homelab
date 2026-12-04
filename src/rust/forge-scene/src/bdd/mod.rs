@@ -94,11 +94,27 @@ pub fn verify<W: Default>(source: &str, steps: &Steps<W>) -> Result<Report, Stri
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    steps.run(&feature).map_err(|errors| {
+    let report = steps.run(&feature).map_err(|errors| {
         errors
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n")
-    })
+    })?;
+    if std::env::var_os("FORGE_SCENE_BDD_EVIDENCE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let thread = std::thread::current();
+        for scenario in &feature.scenarios {
+            eprintln!(
+                "FORGE_BDD {}",
+                serde_json::json!({
+                    "feature": feature.title,
+                    "scenario": scenario.title,
+                    "line": scenario.line,
+                    "test": thread.name(),
+                    "assertions": scenario.behaviors.iter().map(|b| &b.0.text).collect::<Vec<_>>(),
+                })
+            );
+        }
+    }
+    Ok(report)
 }

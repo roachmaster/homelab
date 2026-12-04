@@ -470,4 +470,10 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=61) A
 \ir migrations/0061_jetstream_outbox.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(61,'jetstream_outbox');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=62) AS apply_0062
+\gset
+\if :apply_0062
+\ir migrations/0062_workspace_sync.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(62,'workspace_sync');
+\endif
 COMMIT;

@@ -7,6 +7,7 @@
 //! and `boot::memory` in-memory doubles.
 
 mod registration;
+mod workspace_sync;
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub use registration::memory;
@@ -19,4 +20,8 @@ pub use registration::{
     WorkspaceFsFactory, WorkspaceFsRequest, WorkspaceFsResponse, GPU_HTTP_BINDING,
     GROK_TRANSPORT_BINDING, GROUP_ID, PROCESS_EXEC_BINDING, RUNTIME_BINDING, STORE_BINDING,
     USAGE_COLLECTOR_BINDING, WORKER_BINDING, WORKSPACE_FS_BINDING,
+};
+
+pub use workspace_sync::{
+    register_workspace_proxy, WorkspaceProxyFactory, WorkspaceProxyRecipe, WORKSPACE_STORE_BINDING,
 };

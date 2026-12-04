@@ -14,6 +14,7 @@ pub(crate) const SMOKE_RESULTS_ROOT: &str = "/var/lib/forge-provisioning/deliver
 const SMOKE_RECEIPT_LIMIT: usize = 16 * 1024;
 
 pub mod ci_smoke;
+pub mod promotion;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuntimeRole {

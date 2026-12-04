@@ -29,12 +29,19 @@
 {{- if ne $artifact.sourceRef "refs/heads/main" -}}
 {{- fail "the runtime release must come from main" -}}
 {{- end -}}
+{{- if $artifact.claim -}}
+{{- $releases := dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-planner" "event-relay" "forge-event-relay" -}}
+{{- if or (ne (get $releases .Values.role) .Release.Name) (ne $artifact.claim (printf "%s-artifacts" .Release.Name)) (not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (default "" $artifact.claimUid))) -}}
+{{- fail "select the bound artifact PVC for the declared runtime role" -}}
+{{- end -}}
+{{- else -}}
 {{- $binary := printf "^/opt/homelab-forge/releases/[A-Za-z0-9][A-Za-z0-9._-]*/bin/%s$" $role.binary -}}
 {{- if eq .Values.role "mcp" -}}
 {{- $binary = "^/opt/homelab-forge/mcp/releases/[A-Za-z0-9][A-Za-z0-9._-]*/forge-mcp-db$" -}}
 {{- end -}}
 {{- if not (regexMatch $binary (default "" $artifact.binaryPath)) -}}
 {{- fail "use the immutable release directory and the executable for the selected role" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if not (regexMatch "^[0-9a-f]{40}$" (default "" $artifact.commit)) -}}

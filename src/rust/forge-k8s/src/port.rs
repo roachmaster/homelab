@@ -61,6 +61,15 @@ pub enum K3sRequest {
         enabled: bool,
     },
     RuntimeMainCommit,
+    RuntimeReleaseMain,
+    RuntimeReleaseHead,
+    RuntimeReleaseAncestor {
+        ancestor: String,
+        candidate: String,
+    },
+    RuntimeReleaseAdvance {
+        commit: String,
+    },
     InstallRuntimeBinary {
         artifact: PathBuf,
         destination: PathBuf,

@@ -284,7 +284,7 @@ external_allowed:
     crates: [async-nats, futures-util, nix, tokio]
   - kind: normal
     package: forge-work-worker
-    crates: [serde_json, sha2, uuid, nix]
+    crates: [serde, serde_json, sha2, uuid, nix]
   - kind: normal
     package: forge-work-publication
     crates: [serde, serde_json, sha2, uuid, base64, rustpython-parser]

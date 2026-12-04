@@ -1,7 +1,10 @@
 //! Parse role staging and protected CI planner verification commands.
 
 use super::flag_value;
-use forge_k8s::bridge::{K8sPayload, ROUTE_RUNTIME_RELEASE_STAGE, ROUTE_RUNTIME_RELEASE_VERIFY_CI};
+use forge_k8s::bridge::{
+    K8sPayload, ROUTE_RUNTIME_RELEASE_PROMOTE, ROUTE_RUNTIME_RELEASE_STAGE,
+    ROUTE_RUNTIME_RELEASE_VERIFY_CI,
+};
 use forge_k8s::runtime_release::ci_smoke::VerifyInput;
 use forge_k8s::runtime_release::{Input, RuntimeRole};
 
@@ -28,6 +31,23 @@ pub(super) fn parse(cmd: &str, args: &[String]) -> Result<(&'static str, K8sPayl
             .ok_or("missing --sha256")?
             .into(),
     };
+    if cmd == "runtime-release-promote" {
+        return Ok((
+            ROUTE_RUNTIME_RELEASE_PROMOTE,
+            K8sPayload::RuntimeReleasePromote(forge_k8s::runtime_release::promotion::Promotion {
+                artifact: input,
+                main_action: flag_value(args, "--main-action")
+                    .ok_or("missing --main-action")?
+                    .into(),
+                claim_uid: flag_value(args, "--claim-uid")
+                    .ok_or("missing --claim-uid")?
+                    .into(),
+                values: flag_value(args, "--values")
+                    .ok_or("missing --values")?
+                    .into(),
+            }),
+        ));
+    }
     if smoke {
         let action_id = flag_value(args, "--main-action").ok_or("missing --main-action")?;
         return Ok((
