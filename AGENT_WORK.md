@@ -1,5 +1,14 @@
 # Current Homelab handoff
 
+## Codex PVC coverage
+
+The `forge-codex-proxy-smoke` declaration selects the Codex CLI and owns
+its retained workspace in `cicd`. The Codex coverage baseline Job reads
+the same checkout and writes text, JSON, and LCOV reports to the claim.
+Set both source revision fields in the local run overlay as described in
+`deploy/k8s/README.md`. The checkout uses the named local Codex branch
+and its published ancestry. No external publication is needed for a run.
+
 ## PostgreSQL workflow BDD and strategies
 
 The branch PostgreSQL BDD target exercises work submission and repair,

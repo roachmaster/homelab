@@ -82,7 +82,7 @@ fn usage() -> &'static str {
   forge-k8s base-image build --file <values.yaml> --archive <absolute-path.tar>
   forge-k8s base-image import --file <values.yaml> --archive <absolute-path.tar>
   forge-k8s workload-logs --namespace <ns> --release <name> --container <name> [--job] [--config <config.yaml>]
-  forge-k8s agent-smoke-check <grok|agy> [--config <config.yaml>]
+  forge-k8s agent-smoke-check <codex|grok|agy> [--config <config.yaml>]
   forge-k8s load-balancer plan --file <values.yaml> [--check-cluster] [--config <config.yaml>]
   forge-k8s load-balancer <apply|rollback> --file <values.yaml> --provider-file <tunnel.yaml> --api-token-file <path> [--config <config.yaml>]
   forge-k8s tunnel-origin --file <route.yaml> --api-token-file <path> [--apply] [--restore] [--config <config.yaml>]
