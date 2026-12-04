@@ -1,6 +1,9 @@
 //! Transport-independent contract for publishing committed Forge events.
 
 pub mod consumer;
+mod retry;
+
+pub use retry::RelayRetry;
 
 #[cfg(test)]
 mod tests;

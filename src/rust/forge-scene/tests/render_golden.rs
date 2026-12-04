@@ -122,84 +122,86 @@ fn semantic_rules_catch_wiring_the_template_cannot_compile() {
 
 #[test]
 fn feature_files_parse_into_the_feature_schema() {
-    use forge_scene::bdd::{check_voice, parse, FEATURE_SCHEMA};
-    use std::{collections::BTreeSet, fs, path::Path};
+    use forge_scene::bdd::{check_voice, parse, Feature, FEATURE_SCHEMA};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        fs,
+        path::{Path, PathBuf},
+    };
 
     let schema: serde_json::Value = serde_json::from_str(FEATURE_SCHEMA).unwrap();
-    let validate = |source: &str| {
-        let feature = parse(source).unwrap();
-        forge_scene::json_schema::validate(&schema, &feature.to_json()).unwrap();
-        let violations = check_voice(&feature);
-        assert!(violations.is_empty(), "{}: {violations:?}", feature.title);
-        feature
-    };
-
-    for source in [
-        include_str!("../features/dog.feature"),
-        include_str!("../features/forge_core_providers.feature"),
-        include_str!("../features/forge_jobs.feature"),
-        include_str!("../features/forge_template_renderers.feature"),
-        include_str!("../features/forge_jetstream_k3s.feature"),
-        include_str!("../features/forge_pipeline_agent_proxy.feature"),
-        include_str!("../features/forge_pipeline_workspace_sync.feature"),
-        include_str!("../features/forge_pipeline_artifact_distribution.feature"),
-        include_str!("../features/forge_pipeline_release_branch.feature"),
-        include_str!("../features/forge_pipeline_branch_verification.feature"),
-        include_str!("../features/forge_pipeline_dead_letter.feature"),
-        include_str!("../features/forge_pipeline_k3s_promotion.feature"),
-        include_str!("../features/forge_pipeline_main_recovery.feature"),
-        include_str!("../features/forge_pipeline_main_verification.feature"),
-        include_str!("../features/forge_pipeline_plan_review.feature"),
-        include_str!("../features/saga_revise_resume_deadend.feature"),
-        include_str!("../features/saga_release_cascade.feature"),
-    ] {
-        validate(source);
+    let rust_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(rust_root).unwrap() {
+        let features = entry.unwrap().path().join("features");
+        if features.is_dir() {
+            paths.extend(
+                fs::read_dir(features)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|path| {
+                        path.extension()
+                            .is_some_and(|extension| extension == "feature")
+                    }),
+            );
+        }
     }
+    paths.sort();
+    assert!(!paths.is_empty(), "workspace feature files must exist");
 
-    let assert_matching_sagas = |postgres, broker, proxy, expected_count| {
-        let titles = |source| {
-            validate(source)
+    let mut failures = Vec::new();
+    let mut features: BTreeMap<PathBuf, Feature> = BTreeMap::new();
+    for path in paths {
+        let source = fs::read_to_string(&path).unwrap();
+        let relative = path.strip_prefix(rust_root).unwrap();
+        let feature = match parse(&source) {
+            Ok(feature) => feature,
+            Err(error) => {
+                failures.push(format!("{}: {error}", relative.display()));
+                continue;
+            }
+        };
+        if let Err(error) = forge_scene::json_schema::validate(&schema, &feature.to_json()) {
+            failures.push(format!("{}: {error}", relative.display()));
+        }
+        for error in check_voice(&feature) {
+            failures.push(format!("{}: {error}", relative.display()));
+        }
+        features.insert(relative.to_owned(), feature);
+    }
+    assert!(
+        failures.is_empty(),
+        "workspace feature validation failed:\n{}",
+        failures.join("\n")
+    );
+
+    for name in ["workspace_sync.feature", "task_dispatch_claim.feature"] {
+        let titles = |owner: &str| {
+            features[&Path::new(owner).join("features").join(name)]
                 .scenarios
-                .into_iter()
-                .map(|case| case.title)
+                .iter()
+                .map(|case| &case.title)
                 .collect::<Vec<_>>()
         };
-        let postgres_titles = titles(postgres);
-        assert_eq!(postgres_titles.len(), expected_count);
+        let postgres = titles("forge-postgres");
         assert_eq!(
-            postgres_titles,
-            titles(broker),
-            "broker saga must stay aligned"
+            postgres,
+            titles("forge-work"),
+            "broker saga must align for {name}"
         );
         assert_eq!(
-            postgres_titles,
-            titles(proxy),
-            "proxy saga must stay aligned"
+            postgres,
+            titles("forge-work-worker"),
+            "proxy saga must align for {name}"
         );
-    };
-    assert_matching_sagas(
-        include_str!("../../forge-postgres/features/workspace_sync.feature"),
-        include_str!("../../forge-work/features/workspace_sync.feature"),
-        include_str!("../../forge-work-worker/features/workspace_sync.feature"),
-        11,
-    );
-    assert_matching_sagas(
-        include_str!("../../forge-postgres/features/task_dispatch_claim.feature"),
-        include_str!("../../forge-work/features/task_dispatch_claim.feature"),
-        include_str!("../../forge-work-worker/features/task_dispatch_claim.feature"),
-        3,
-    );
+    }
 
-    let features_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("features");
     let mut edges = BTreeSet::new();
-    for entry in fs::read_dir(features_dir).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !name.starts_with("forge_edge_") || !name.ends_with(".feature") {
+    for (path, feature) in &features {
+        let name = path.file_name().unwrap().to_string_lossy();
+        if !name.starts_with("forge_edge_") {
             continue;
         }
-        let feature = validate(&fs::read_to_string(entry.path()).unwrap());
         let [source, destination, direction, ..] = feature.narrative.as_slice() else {
             panic!("{name} must declare its source, destination, and direction");
         };

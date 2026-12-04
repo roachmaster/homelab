@@ -3,7 +3,9 @@
 use forge_clients::jetstream::{Credentials, JetStreamSession, PublishRequest};
 use forge_core::io_client::IoClient;
 use forge_postgres::{jetstream_outbox::PgOutbox, PgConfig};
-use forge_work::event_delivery::{DeliveryError, DeliveryEvent, OutboxRelay, PublishReceipt};
+use forge_work::event_delivery::{
+    DeliveryError, DeliveryEvent, OutboxRelay, PublishReceipt, RelayRetry,
+};
 use std::{
     fs, io,
     path::Path,
@@ -96,7 +98,7 @@ fn run() -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     session.check_streams().map_err(|error| error.to_string())?;
     let relay = OutboxRelay::new(PgOutbox::new(pg), Publisher(&session));
-    let mut failures = 0_u32;
+    let mut retry = RelayRetry::default();
     while !stopped.load(Ordering::Relaxed) {
         let turn = session
             .check_connection()
@@ -104,22 +106,21 @@ fn run() -> Result<(), String> {
             .and_then(|()| relay.run_once(BATCH));
         match turn {
             Ok(published) => {
-                if failures > 0 || !Path::new(READY).is_file() {
+                if retry.recovering() || !Path::new(READY).is_file() {
                     fs::write(READY, b"ready\n")
                         .map_err(|_| "cannot record relay readiness".to_string())?;
                 }
-                failures = 0;
+                retry.reset();
                 if published < BATCH {
                     thread::park_timeout(Duration::from_secs(1));
                 }
             }
             Err(error) => {
                 clear_ready().map_err(|_| "cannot clear relay readiness".to_string())?;
-                if failures == 0 {
+                if !retry.recovering() {
                     eprintln!("forge-event-relay: {error}");
                 }
-                failures = (failures + 1).min(5);
-                thread::park_timeout(Duration::from_secs(1 << failures));
+                thread::park_timeout(retry.failure_delay());
             }
         }
     }
