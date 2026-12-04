@@ -11,3 +11,8 @@ Feature: The registered workspace proxy hands a conflict to the assigned repair 
     Given a proxy can have an active repair when a newer main revision is recorded
     When the original repair stops after proving its own target
     Then the next sync targets the newer revision and no duplicate repair starts
+
+  Scenario: A proof for another Job cannot release the repair writer
+    Given a repair result can name a different writer lease for the same target
+    When the proxy observes the mismatched proof
+    Then the proxy rejects the proof and keeps the feature writer blocked
