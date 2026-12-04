@@ -11,6 +11,8 @@
   "token_file": "/etc/homelab-forge/ci-service/token",
   "timeout_seconds": 3600,
   "max_output_bytes": 8388608,
+  "max_retained_log_bytes": 134217728,
+  "max_retained_logs": 32,
   "max_history_entries": 200,
   "shutdown_grace_seconds": 15
 }

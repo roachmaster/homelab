@@ -15,15 +15,47 @@ use forge_clients::node::{
 };
 use forge_clients::process::boot::memory::MemoryProcessClient;
 use forge_clients::process::{
-    Config as ProcessConfig, EnvPolicy, ExitStatus, MemoryProcessSession, ProcessError,
-    ProcessResponse, ProcessSpyRecorder, SessionSpyRecorder, StdinPolicy, StreamEvent, StreamKind,
-    StreamSpawnRequest, TimeoutPolicy,
+    self, Config as ProcessConfig, EnvPolicy, ExitStatus, MemoryProcessSession, ProcessError,
+    ProcessRequest, ProcessResponse, ProcessSpyRecorder, SessionSpyRecorder, StdinPolicy,
+    StdioPolicy, StreamEvent, StreamKind, StreamSpawnRequest, TeardownPolicy, TimeoutPolicy,
 };
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
-use forge_core::provider::{Factory, InstanceProvider};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+#[test]
+fn standalone_bounded_process_boot_executes_a_local_probe() {
+    let group = process::register(ProcessConfig::default()).unwrap();
+    let frozen = Registry::new().register(group).unwrap().freeze().unwrap();
+    let ((), factories) = frozen.into_factories();
+    let provider = Singleton::new(factories.bounded.create().unwrap());
+    let test_binary = std::env::current_exe().unwrap();
+    let receipt = provider
+        .acquire()
+        .unwrap()
+        .execute(ProcessRequest {
+            argv: vec![test_binary.display().to_string(), "--list".into()],
+            cwd: None,
+            env: EnvPolicy::Inherit,
+            stdin: StdinPolicy::Null,
+            stdio: StdioPolicy::Capture {
+                max_stdout: Some(16 * 1024),
+                max_stderr: Some(4096),
+                discard_stderr: false,
+            },
+            timeout: TimeoutPolicy::Bounded(Duration::from_secs(5)),
+            teardown: TeardownPolicy::KillChild,
+            credentials: None,
+        })
+        .unwrap();
+    assert_eq!(receipt.status, ExitStatus::Exited(0));
+    assert!(receipt.cleanup_confirmed);
+    assert!(String::from_utf8_lossy(&receipt.stdout)
+        .contains("standalone_bounded_process_boot_executes_a_local_probe: test"));
+}
 
 // Conformance Test 1: effect-free register and dynamic enabled-client bindings
 #[test]

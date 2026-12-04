@@ -1,5 +1,75 @@
 use super::*;
 use crate::system::Probe;
+use std::os::unix::fs::DirBuilderExt;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "actor_lifecycle_test.rs"]
+mod lifecycle;
+
+struct FixtureDirectory(PathBuf);
+
+impl FixtureDirectory {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "forge-actor-test-{}-{sequence}",
+            std::process::id(),
+        ));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        Self(root)
+    }
+}
+
+impl Drop for FixtureDirectory {
+    fn drop(&mut self) {
+        make_directories_writable(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_directories_writable(directory: &Path) {
+    let _ = std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700));
+    if let Ok(entries) = std::fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                make_directories_writable(&entry.path());
+            }
+        }
+    }
+}
+
+struct ReleaseFixture {
+    actor: PortalReleaseActor,
+    job: Value,
+    authority: Value,
+    _directory: FixtureDirectory,
+}
+
+impl ReleaseFixture {
+    fn prepare(&mut self) -> Value {
+        let outcome = self
+            .actor
+            .invoke("plan", &self.job, None, Some(&self.authority))
+            .expect("plan succeeds");
+        assert_eq!(outcome["status"], "planned");
+        assert_eq!(self.state()["phase"], "prepared");
+        outcome["plan"].clone()
+    }
+
+    fn state(&self) -> Value {
+        let path = self
+            .actor
+            .config
+            .state_root
+            .join(self.job["release_id"].as_str().unwrap())
+            .join("state.json");
+        decode(&std::fs::read(path).unwrap()).unwrap()
+    }
+}
 
 struct FakeSystem {
     current: Map<String, Value>,
@@ -84,11 +154,12 @@ fn plan_seals_abi19_release_with_exact_artifact_boundary() {
     plan_fixture(4, 19);
 }
 fn plan_fixture(version: i64, abi: i64) {
-    let root = std::env::temp_dir().join(format!(
-        "forge-actor-test-{}-{version}-{abi}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&root);
+    release_fixture(version, abi).prepare();
+}
+
+fn release_fixture(version: i64, abi: i64) -> ReleaseFixture {
+    let directory = FixtureDirectory::new();
+    let root = &directory.0;
     let ci = root.join("ci");
     let web = root.join("web");
     let releases = root.join("releases");
@@ -367,20 +438,10 @@ fn plan_fixture(version: i64, abi: i64) {
         "generation": 1,
         "lease_token": "123e4567-e89b-12d3-a456-426614174003",
     });
-    let outcome = actor
-        .invoke("plan", &job, None, Some(&authority))
-        .expect("plan succeeds");
-    assert_eq!(
-        outcome.get("status").and_then(Value::as_str),
-        Some("planned")
-    );
-    let state = map_of(
-        &decode(
-            &std::fs::read(state_root.join("123e4567-e89b-12d3-a456-426614174000/state.json"))
-                .unwrap(),
-        )
-        .unwrap(),
-    );
-    assert_eq!(state.get("phase").and_then(Value::as_str), Some("prepared"));
-    std::fs::remove_dir_all(&root).ok();
+    ReleaseFixture {
+        actor,
+        job,
+        authority,
+        _directory: directory,
+    }
 }

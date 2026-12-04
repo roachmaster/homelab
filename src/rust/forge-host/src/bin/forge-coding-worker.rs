@@ -42,6 +42,25 @@ fn run() -> Result<(), String> {
     factory.review_context_factory = Some(Box::new(coding_review_contexts));
     factory.peer_context_factory = Some(Box::new(coding_peer_contexts));
     factory.external_context_factory = Some(Box::new(coding_external_contexts));
+    #[cfg(not(feature = "jetstream"))]
+    if std::env::var_os("FORGE_WORKER_JETSTREAM_URL").is_some() {
+        return Err("this worker build has no JetStream support".into());
+    }
+    #[cfg(feature = "jetstream")]
+    if let Ok(endpoint) = std::env::var("FORGE_WORKER_JETSTREAM_URL") {
+        let credentials = std::env::var_os("FORGE_WORKER_JETSTREAM_CREDENTIAL_DIR")
+            .map(PathBuf::from)
+            .ok_or("FORGE_WORKER_JETSTREAM_CREDENTIAL_DIR is required")?;
+        factory.delivery_factory = Some(Box::new(move |config| {
+            Ok(Box::new(
+                forge_postgres::jetstream_worker::WorkerDelivery::connect(
+                    config,
+                    &endpoint,
+                    &credentials,
+                )?,
+            ))
+        }));
+    }
 
     // Exactly one process-owned signal listener (the forge-agent
     // pattern): SIGINT/SIGTERM set the factory stop flag.

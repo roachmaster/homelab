@@ -374,8 +374,9 @@ impl NativeJenkinsVerification {
             .map(|uuid| Uuid::new_v5(&uuid, b"cancel").to_string())
             .unwrap_or_default();
         let result = self
-            .delivery
+            .transport
             .cancel(
+                &mut self.delivery,
                 &json!({
                     "action_id": cancel_action,
                     "workflow_id": request["workflow_id"],
@@ -404,7 +405,7 @@ impl NativeJenkinsVerification {
             if self.now() >= deadline {
                 return false;
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            (self.wait)(0.2);
         }
     }
 
@@ -612,7 +613,12 @@ impl NativeJenkinsVerification {
         }
     }
 
-    pub(super) fn persist_stage_artifacts(&mut self, binding: &Value, result: &Value) {
+    pub(super) fn persist_stage_artifacts(
+        &mut self,
+        binding: &Value,
+        result: &Value,
+        store: &mut dyn NativeCiStorePort,
+    ) {
         let request = &binding["request"];
         let scope = &binding["scope"];
         let action = text(request, "action_id");
@@ -622,32 +628,33 @@ impl NativeJenkinsVerification {
         let Some(receipt) = result.get("receipt").filter(|value| value.is_object()) else {
             return;
         };
-        let mut full_receipt = receipt.clone();
-        let mut receipt_sha = receipt
-            .get("check_receipt_sha256")
-            .and_then(Value::as_str)
-            .map(|value| value.to_string());
-        let mut log_bytes: Option<Vec<u8>> = None;
-        let results_root = self.delivery.config.results_root.clone();
-        let result_path = results_root.join(format!("{action}.json"));
-        if result_path.is_file() {
-            if let Ok(raw) = std::fs::read(&result_path) {
-                if let Ok(parsed) = serde_json::from_slice::<Value>(&raw) {
-                    full_receipt = parsed;
-                    receipt_sha = Some(sha256_hex(&raw));
-                }
-            }
-        }
-        let log_path = results_root.join(format!("{action}.log"));
-        if log_path.is_file() {
-            log_bytes = std::fs::read(&log_path).ok();
-        }
-        let receipt_sha = match receipt_sha {
-            Some(value) if value.len() == 64 && value.chars().all(|c| c.is_ascii_hexdigit()) => {
-                value
-            }
-            _ => sha256_hex(&canonical_bytes(&full_receipt)),
-        };
+        let results_root = &self.delivery.config.results_root;
+        let receipt_sha = receipt["check_receipt_sha256"].as_str().filter(|value| {
+            value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+        // The transport observation has already verified the receipt. Only
+        // enrich it from files still matching that exact protected evidence.
+        let full_receipt = receipt_sha
+            .and_then(|digest| {
+                protected_evidence_bytes(
+                    &results_root.join(format!("{action}.json")),
+                    262_144,
+                    digest,
+                )
+            })
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| receipt.clone());
+        let log_bytes = full_receipt["log_sha256"].as_str().and_then(|digest| {
+            protected_evidence_bytes(
+                &results_root.join(format!("{action}.log")),
+                64 * 1024 * 1024,
+                digest,
+            )
+        });
+        let receipt_sha = receipt_sha
+            .map(str::to_string)
+            .unwrap_or_else(|| sha256_hex(&canonical_bytes(&full_receipt)));
         if let Some(provider) = &mut self.branch_provider {
             if provider.persistent_enabled() {
                 if let Some(cache) = full_receipt.get("cache").filter(|value| value.is_object()) {
@@ -679,8 +686,7 @@ impl NativeJenkinsVerification {
                             });
                         let profile = match profile {
                             Some(profile) => Some(profile),
-                            None => self
-                                .store
+                            None => store
                                 .task_branch_scope(
                                     text(scope, "project_alias"),
                                     text(scope, "task_id"),
@@ -743,9 +749,15 @@ impl NativeJenkinsVerification {
             &params,
         );
         for (evidence, chunks) in entries {
-            let _ = self.store.record_jenkins_stage_evidence(&evidence, &chunks);
+            let _ = store.record_jenkins_stage_evidence(&evidence, &chunks);
         }
     }
+}
+
+fn protected_evidence_bytes(path: &Path, maximum: usize, expected_digest: &str) -> Option<Vec<u8>> {
+    read_private(path, maximum, Some(0))
+        .ok()
+        .filter(|bytes| sha256_hex(bytes) == expected_digest)
 }
 
 pub(super) fn create_dir_700(path: &Path) -> Result<(), PublicationError> {

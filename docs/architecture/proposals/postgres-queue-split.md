@@ -5,6 +5,10 @@ implemented. The proposal introduced this document only, with no broker,
 queue-consumer or orchestration code. Other repository changes do not activate
 this design.**
 
+The [K3s delivery target](../event-stream-delivery-contract.md#k3s-target-with-nats-jetstream)
+selects JetStream and records the current deployment and retry contracts.
+The November proposal below records the original design.
+
 ## 1. Goal
 
 Postgres owns durable state: task and subtask lifecycle status, ownership, and

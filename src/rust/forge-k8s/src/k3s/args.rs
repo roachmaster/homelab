@@ -2,14 +2,17 @@
 
 use crate::config::K3sConfig;
 use crate::error::K8sError;
-use crate::port::K3sRequest;
+use crate::helm::postgres::POSTGRES_NAMESPACE;
+use crate::k3s::postgres_sql::validate_database;
+use crate::port::{K3sRequest, WorkloadLogTarget};
 use crate::validation::{
-    validate_dns_label, validate_https_url, validate_label_selector, validate_no_parent_traversal,
-    validate_safe_token,
+    validate_dns_label, validate_https_url, validate_k3s_version, validate_label_selector,
+    validate_no_parent_traversal, validate_safe_token,
 };
 use forge_clients::process::{
     EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy,
 };
+use std::path::Path;
 use std::time::Duration;
 
 fn bounded_process(config: &K3sConfig, argv: Vec<String>, stdin: StdinPolicy) -> ProcessRequest {
@@ -30,6 +33,10 @@ fn bounded_process(config: &K3sConfig, argv: Vec<String>, stdin: StdinPolicy) ->
 }
 
 fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
+    kubectl_argv(config, config.request_timeout_secs)
+}
+
+fn kubectl_argv(config: &K3sConfig, request_timeout_secs: u64) -> Result<Vec<String>, K8sError> {
     let mut argv = vec!["kubectl".to_string()];
     if let Some(kubeconfig) = &config.kubeconfig_path {
         validate_no_parent_traversal("kubeconfig_path", kubeconfig)?;
@@ -41,11 +48,52 @@ fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
         argv.push("--context".to_string());
         argv.push(ctx.clone());
     }
-    argv.push(format!(
-        "--request-timeout={}s",
-        config.request_timeout_secs
-    ));
+    argv.push(format!("--request-timeout={request_timeout_secs}s"));
     Ok(argv)
+}
+
+fn image_process(
+    config: &K3sConfig,
+    argv: Vec<String>,
+    stdin: StdinPolicy,
+    stage: Option<&std::path::Path>,
+) -> ProcessRequest {
+    let mut request = bounded_process(config, argv, stdin);
+    request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(600));
+    request.teardown = TeardownPolicy::ProcessGroup {
+        grace: Duration::from_secs(2),
+        kill_wait: Duration::from_secs(2),
+    };
+    let mut overrides = std::collections::BTreeMap::new();
+    if let Some(stage) = stage {
+        overrides.insert("TMPDIR".into(), stage.to_string_lossy().into_owned());
+    }
+    request.env = EnvPolicy::Cleared {
+        retain: [
+            "PATH",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "no_proxy",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        set: overrides,
+    };
+    request
+}
+
+fn isolated_buildah(stage: &std::path::Path) -> Result<Vec<String>, K8sError> {
+    crate::base_image::archive_path(&stage.join("base.oci.tar"))?;
+    Ok(vec![
+        "buildah".into(),
+        format!("--root={}", stage.join("storage").display()),
+        format!("--runroot={}", stage.join("run").display()),
+        "--storage-driver=vfs".into(),
+    ])
 }
 
 /// Build an explicit-argv, bounded [`ProcessRequest`] for any [`K3sRequest`].
@@ -57,6 +105,467 @@ pub fn build_k3s_process_request(
     req: &K3sRequest,
 ) -> Result<ProcessRequest, K8sError> {
     match req {
+        K3sRequest::BuildBaseImage {
+            from,
+            image,
+            workdir,
+            recipe,
+            stage,
+        } => {
+            let containerfile = crate::base_image::containerfile(from, image, workdir, *recipe)?;
+            let mut argv = isolated_buildah(stage)?;
+            argv.extend([
+                "bud".into(),
+                "--isolation=chroot".into(),
+                "--format=oci".into(),
+                "--timestamp=0".into(),
+                "--file=-".into(),
+                "--tag".into(),
+                image.clone(),
+                stage.join("context").to_string_lossy().into_owned(),
+            ]);
+            Ok(image_process(
+                config,
+                argv,
+                StdinPolicy::Bytes(containerfile.into_bytes()),
+                Some(stage),
+            ))
+        }
+        K3sRequest::ExportBaseImage { image, stage } => {
+            validate_safe_token("image", image)?;
+            let mut argv = isolated_buildah(stage)?;
+            argv.extend([
+                "push".into(),
+                format!("--digestfile={}", stage.join("digest").display()),
+                image.clone(),
+                format!(
+                    "oci-archive:{}:{image}",
+                    stage.join("base.oci.tar").display()
+                ),
+            ]);
+            Ok(image_process(config, argv, StdinPolicy::Null, Some(stage)))
+        }
+        K3sRequest::ReadOciEntry { archive, entry } => {
+            crate::base_image::archive_path(archive)?;
+            if entry != "index.json"
+                && !entry
+                    .strip_prefix("blobs/sha256/")
+                    .is_some_and(|hash| crate::base_image::sha256_digest(&format!("sha256:{hash}")))
+            {
+                return Err(K8sError::Validation("invalid OCI entry path".into()));
+            }
+            Ok(image_process(
+                config,
+                vec![
+                    "tar".into(),
+                    "--extract".into(),
+                    "--to-stdout".into(),
+                    "--file".into(),
+                    archive.to_string_lossy().into_owned(),
+                    "--".into(),
+                    entry.clone(),
+                ],
+                StdinPolicy::Null,
+                None,
+            ))
+        }
+        K3sRequest::PublishOciArchive { from, to } => {
+            crate::base_image::archive_path(from)?;
+            crate::base_image::archive_path(to)?;
+            Ok(image_process(
+                config,
+                vec![
+                    "ln".into(),
+                    "--no-target-directory".into(),
+                    "--".into(),
+                    from.to_string_lossy().into_owned(),
+                    to.to_string_lossy().into_owned(),
+                ],
+                StdinPolicy::Null,
+                None,
+            ))
+        }
+        K3sRequest::ImportOciArchive { archive } => {
+            crate::base_image::archive_path(archive)?;
+            let argv = vec![
+                "k3s".into(),
+                "ctr".into(),
+                "--namespace".into(),
+                "k8s.io".into(),
+                "images".into(),
+                "import".into(),
+                "--digests".into(),
+                archive.to_string_lossy().into_owned(),
+            ];
+            Ok(image_process(config, argv, StdinPolicy::Null, None))
+        }
+        K3sRequest::ListLocalOciImages => Ok(image_process(
+            config,
+            ["k3s", "ctr", "--namespace", "k8s.io", "images", "list"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            StdinPolicy::Null,
+            None,
+        )),
+        K3sRequest::PinLocalOciImage { source, reference } => {
+            validate_safe_token("source image", source)?;
+            validate_safe_token("image reference", reference)?;
+            Ok(image_process(
+                config,
+                [
+                    "k3s",
+                    "ctr",
+                    "--namespace",
+                    "k8s.io",
+                    "images",
+                    "tag",
+                    source,
+                    reference,
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+                StdinPolicy::Null,
+                None,
+            ))
+        }
+        K3sRequest::AgentSmokeExec { agent, probe } => {
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend([
+                "exec".into(),
+                format!("deployment/forge-{}-proxy-smoke", agent.name()),
+                "--namespace".into(),
+                crate::agent_smoke::NAMESPACE.into(),
+                "--container".into(),
+                "smoke".into(),
+                "--".into(),
+                "/usr/bin/timeout".into(),
+                "--kill-after=2s".into(),
+                "20s".into(),
+            ]);
+            argv.extend(probe.argv(*agent));
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
+        K3sRequest::WorkloadLogs {
+            namespace,
+            release,
+            container,
+            target,
+            tail_lines,
+        } => {
+            validate_dns_label("namespace", namespace)?;
+            validate_dns_label("release", release)?;
+            validate_dns_label("container", container)?;
+            let mut argv = kubectl_base_argv(config)?;
+            let kind = match target {
+                WorkloadLogTarget::Deployment => "deployment",
+                WorkloadLogTarget::Job => "job",
+            };
+            argv.extend([
+                "logs".into(),
+                format!("{kind}/{release}"),
+                "--namespace".into(),
+                namespace.clone(),
+                "--container".into(),
+                container.clone(),
+                format!("--tail={tail_lines}"),
+            ]);
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
+        K3sRequest::HostPostgresDump { .. } | K3sRequest::HostPostgresQuery { .. } => {
+            let mut argv = ["/usr/bin/sudo", "-n", "-u", "postgres", "--"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let stdin = match req {
+                K3sRequest::HostPostgresDump { globals: true } => {
+                    argv.extend(
+                        [
+                            "/usr/lib/postgresql/16/bin/pg_dumpall",
+                            "--globals-only",
+                            "--quote-all-identifiers",
+                            "--host=/var/run/postgresql",
+                            "--port=5432",
+                            "--no-password",
+                        ]
+                        .map(str::to_owned),
+                    );
+                    StdinPolicy::Null
+                }
+                K3sRequest::HostPostgresDump { globals: false } => {
+                    argv.extend(
+                        [
+                            "/usr/lib/postgresql/16/bin/pg_dump",
+                            "--format=custom",
+                            "--host=/var/run/postgresql",
+                            "--port=5432",
+                            "--no-password",
+                            "--dbname=forge_agent",
+                        ]
+                        .map(str::to_owned),
+                    );
+                    StdinPolicy::Null
+                }
+                K3sRequest::HostPostgresQuery { database, sql } => {
+                    validate_database(database)?;
+                    argv.extend(
+                        [
+                            "/usr/lib/postgresql/16/bin/psql",
+                            "--no-psqlrc",
+                            "--no-password",
+                            "--host=/var/run/postgresql",
+                            "--port=5432",
+                            "-At",
+                            "-v",
+                            "ON_ERROR_STOP=1",
+                        ]
+                        .map(str::to_owned),
+                    );
+                    argv.push(format!("--dbname={database}"));
+                    argv.push("--file=-".into());
+                    StdinPolicy::Bytes(sql.clone())
+                }
+                _ => unreachable!(),
+            };
+            let mut dump_config = config.clone();
+            dump_config.max_capture_bytes = 128 * 1024 * 1024;
+            let mut request = bounded_process(&dump_config, argv, stdin);
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
+        K3sRequest::RestoreHostPostgresArchive(archive) => {
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "PostgreSQL restore requires an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_argv(config, 180)?;
+            argv.extend(
+                [
+                    "exec",
+                    "--namespace",
+                    POSTGRES_NAMESPACE,
+                    "postgres16-0",
+                    "--container=postgres",
+                    "--stdin",
+                    "--",
+                    "pg_restore",
+                    "--no-password",
+                    "--host=/var/run/postgresql",
+                    "--port=5432",
+                    "--username=postgres",
+                    "--dbname=postgres",
+                    "--create",
+                    "--exit-on-error",
+                ]
+                .map(str::to_owned),
+            );
+            let mut request = bounded_process(config, argv, StdinPolicy::Bytes(archive.clone()));
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(180));
+            request.env = EnvPolicy::Cleared {
+                retain: vec!["PATH".into(), "HOME".into()],
+                set: [("KUBECTL_REMOTE_COMMAND_WEBSOCKETS".into(), "false".into())].into(),
+            };
+            Ok(request)
+        }
+        K3sRequest::FenceHostPostgresSource => {
+            let mut request = bounded_process(
+                config,
+                [
+                    "/usr/bin/systemctl",
+                    "--no-ask-password",
+                    "mask",
+                    "--now",
+                    "postgresql@16-main.service",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                StdinPolicy::Null,
+            );
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(120));
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
+        K3sRequest::TcpForwardUnit(action) => {
+            let mut request = bounded_process(config, action.argv()?, StdinPolicy::Null);
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
+        K3sRequest::DeletePostgresManagerDraft {
+            uid,
+            resource_version,
+            volume_claim_uid,
+        } => {
+            let valid_uid = |uid: &str| {
+                uid.len() == 36 && uid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            };
+            if config.kubeconfig_path.is_none()
+                || !valid_uid(uid)
+                || volume_claim_uid.as_deref().is_some_and(|id| !valid_uid(id))
+                || resource_version.is_empty()
+                || !resource_version.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Err(K8sError::Validation(
+                    "invalid manager draft deletion preconditions".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            let path = volume_claim_uid.as_ref().map_or_else(
+                || "/api/v1/namespaces/database/persistentvolumeclaims/postgres-manager".into(),
+                |id| format!("/api/v1/persistentvolumes/pvc-{id}"),
+            );
+            argv.extend(["delete", "--raw", &path, "-f", "-"].map(str::to_owned));
+            let options = serde_json::json!({
+                "apiVersion": "v1", "kind": "DeleteOptions",
+                "preconditions": { "uid": uid, "resourceVersion": resource_version }
+            });
+            Ok(bounded_process(
+                config,
+                argv,
+                StdinPolicy::Bytes(options.to_string().into_bytes()),
+            ))
+        }
+        K3sRequest::ReadJetStreamAdmin => {
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "JetStream configuration requires an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend([
+                "get", "secret/forge-jetstream-admin", "--namespace", crate::jetstream::NAMESPACE,
+                "--output",
+                r#"go-template={{printf "{\"username\":%q,\"password\":%q}" (.data.username | base64decode) (.data.password | base64decode)}}"#,
+            ].map(str::to_owned));
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
+        K3sRequest::ReadPostgresManagerCredentials => {
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "PostgreSQL manager credentials require an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend([
+                "get", "secret/postgres-manager", "--namespace", POSTGRES_NAMESPACE, "--output",
+                r#"go-template={{printf "{\"databasePassword\":%q,\"certificate\":%q}" (.data.databasePassword | base64decode) (.data.tlsCertificate | base64decode)}}"#,
+            ].map(str::to_owned));
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
+        K3sRequest::RuntimeMainCommit | K3sRequest::InstallRuntimeBinary { .. } => {
+            let argv = match req {
+                K3sRequest::RuntimeMainCommit => [
+                    "/usr/bin/sudo",
+                    "-n",
+                    "-u",
+                    "lrocha",
+                    "--",
+                    "/usr/bin/git",
+                    "rev-parse",
+                    "--verify",
+                    "refs/remotes/origin/main",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                K3sRequest::InstallRuntimeBinary {
+                    artifact,
+                    destination,
+                } => {
+                    validate_no_parent_traversal("runtime source", artifact)?;
+                    validate_no_parent_traversal("runtime destination", destination)?;
+                    let allowed_binary = [
+                        crate::runtime_release::RuntimeRole::PgProxy,
+                        crate::runtime_release::RuntimeRole::Ci,
+                        crate::runtime_release::RuntimeRole::EventRelay,
+                    ]
+                    .iter()
+                    .any(|role| {
+                        artifact.file_name().and_then(|name| name.to_str()) == Some(role.binary())
+                            && destination.ends_with(Path::new("bin").join(role.binary()))
+                    });
+                    if !artifact.is_absolute()
+                        || !destination.starts_with("/opt/homelab-forge/releases")
+                        || !allowed_binary
+                    {
+                        return Err(K8sError::Validation(
+                            "invalid runtime binary staging path".into(),
+                        ));
+                    }
+                    let mut argv = [
+                        "/usr/bin/install",
+                        "-D",
+                        "-m",
+                        "0755",
+                        "-o",
+                        "root",
+                        "-g",
+                        "root",
+                        "--",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec();
+                    argv.push(artifact.to_string_lossy().into_owned());
+                    argv.push(destination.to_string_lossy().into_owned());
+                    argv
+                }
+                _ => unreachable!(),
+            };
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.env = EnvPolicy::Cleared {
+                retain: vec![],
+                set: Default::default(),
+            };
+            Ok(request)
+        }
+        K3sRequest::ControlHostService { service, enabled } => {
+            let argv = [
+                "/usr/bin/systemctl",
+                "--no-ask-password",
+                if *enabled { "enable" } else { "disable" },
+                "--now",
+                "--",
+                service.unit(),
+            ]
+            .map(str::to_owned)
+            .to_vec();
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(90));
+            Ok(request)
+        }
+        K3sRequest::StopHostPostgresClients => {
+            let argv = [
+                "/usr/bin/systemctl",
+                "--no-ask-password",
+                "stop",
+                "--",
+                "forge-agent-runner.service",
+                "forge-coding-worker.service",
+                "forge-codex-author-worker.service",
+                "forge-gemini-worker.service",
+                "forge-grok-worker.service",
+                "forge-publication-worker.service",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(120));
+            request.env = EnvPolicy::Cleared {
+                retain: Default::default(),
+                set: Default::default(),
+            };
+            Ok(request)
+        }
         K3sRequest::Hostname => Ok(bounded_process(
             config,
             vec!["hostname".to_string()],
@@ -67,7 +576,7 @@ pub fn build_k3s_process_request(
             vec!["k3s".to_string(), "--version".to_string()],
             StdinPolicy::Null,
         )),
-        K3sRequest::SystemctlEnable { service } => {
+        K3sRequest::SystemctlEnableAndStart { service } => {
             validate_safe_token("service", service)?;
             Ok(bounded_process(
                 config,
@@ -76,6 +585,8 @@ pub fn build_k3s_process_request(
                     "-n".to_string(),
                     "systemctl".to_string(),
                     "enable".to_string(),
+                    "--now".to_string(),
+                    "--no-block".to_string(),
                     service.clone(),
                 ],
                 StdinPolicy::Null,
@@ -222,6 +733,58 @@ pub fn build_k3s_process_request(
             ]);
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
+        K3sRequest::PostgresSql { database, sql }
+        | K3sRequest::PostgresSchema { database, sql, .. } => {
+            validate_database(database)?;
+            let pod = match req {
+                K3sRequest::PostgresSchema { pod, .. } => pod.as_str(),
+                _ => "postgres-0",
+            };
+            validate_dns_label("PostgreSQL pod", pod)?;
+            if config.kubeconfig_path.is_none() {
+                return Err(K8sError::Config(
+                    "PostgreSQL SQL import requires an explicit kubeconfig".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.pop();
+            argv.push(format!(
+                "--request-timeout={}s",
+                config.command_timeout_secs
+            ));
+            argv.extend([
+                "exec".into(),
+                "--namespace".into(),
+                POSTGRES_NAMESPACE.into(),
+                pod.into(),
+                "--container=postgres".into(),
+                "--stdin".into(),
+                "--".into(),
+                "psql".into(),
+                "--no-psqlrc".into(),
+                "--no-password".into(),
+                "--host=/var/run/postgresql".into(),
+                "--port=5432".into(),
+                "--username=postgres".into(),
+                format!("--dbname={database}"),
+                "--set=ON_ERROR_STOP=1".into(),
+            ]);
+            if matches!(req, K3sRequest::PostgresSql { .. }) {
+                argv.push("--single-transaction".into());
+            }
+            argv.push("--file=-".into());
+            let mut request = bounded_process(config, argv, StdinPolicy::Bytes(sql.clone()));
+            request.env = EnvPolicy::Cleared {
+                retain: vec!["PATH".into(), "HOME".into(), "LANG".into(), "LC_ALL".into()],
+                set: if matches!(req, K3sRequest::PostgresSchema { .. }) {
+                    // The WebSocket exec stream can wait for stdin after an early psql exit.
+                    [("KUBECTL_REMOTE_COMMAND_WEBSOCKETS".into(), "false".into())].into()
+                } else {
+                    Default::default()
+                },
+            };
+            Ok(request)
+        }
         K3sRequest::FetchUrl { url } => {
             validate_https_url("url", url)?;
             Ok(bounded_process(
@@ -230,20 +793,9 @@ pub fn build_k3s_process_request(
                 StdinPolicy::Null,
             ))
         }
-        K3sRequest::ChmodExecutable { path } => {
-            validate_no_parent_traversal("executable_path", path)?;
-            Ok(bounded_process(
-                config,
-                vec![
-                    "chmod".to_string(),
-                    "0755".to_string(),
-                    path.to_string_lossy().into_owned(),
-                ],
-                StdinPolicy::Null,
-            ))
-        }
         K3sRequest::RunK3sInstaller {
             installer_path,
+            version,
             write_kubeconfig_mode,
             node_name,
         } => {
@@ -258,20 +810,27 @@ pub fn build_k3s_process_request(
                     "write_kubeconfig_mode must be a 3-digit octal mode".into(),
                 ));
             }
-            Ok(bounded_process(
-                config,
-                vec![
-                    "sudo".to_string(),
-                    "-n".to_string(),
-                    installer_path.to_string_lossy().into_owned(),
-                    "server".to_string(),
-                    "--write-kubeconfig-mode".to_string(),
-                    write_kubeconfig_mode.clone(),
-                    "--node-name".to_string(),
-                    node_name.clone(),
-                ],
-                StdinPolicy::Null,
-            ))
+            let mut argv = vec!["sudo".to_string(), "-n".to_string()];
+            if let Some(version) = version {
+                validate_k3s_version(version)?;
+                argv.push(format!("INSTALL_K3S_VERSION={version}"));
+            }
+            argv.extend([
+                "/bin/sh".to_string(),
+                "--".to_string(),
+                installer_path.to_string_lossy().into_owned(),
+                "server".to_string(),
+                "--write-kubeconfig-mode".to_string(),
+                write_kubeconfig_mode.clone(),
+                "--node-name".to_string(),
+                node_name.clone(),
+            ]);
+            let mut request = bounded_process(config, argv, StdinPolicy::Null);
+            request.teardown = TeardownPolicy::ProcessGroup {
+                grace: Duration::from_secs(2),
+                kill_wait: Duration::from_secs(2),
+            };
+            Ok(request)
         }
         K3sRequest::AptUpdate => Ok(bounded_process(
             config,

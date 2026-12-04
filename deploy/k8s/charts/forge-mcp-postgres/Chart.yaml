@@ -1,0 +1,5 @@
+apiVersion: v2
+name: forge-mcp-postgres
+description: Restricted access and authenticated gateway for Homelab PostgreSQL on K3s
+type: application
+version: 0.1.0

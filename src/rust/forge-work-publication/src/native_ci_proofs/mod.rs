@@ -18,7 +18,7 @@ use forge_work::canonical::{canonical_json, sha256_hex};
 use forge_work::WorkError;
 use serde_json::{json, Value};
 
-use crate::ci_contract::CiGateContractFactory;
+use crate::ci_contract::{CiGateContractFactory, SCOPED_PROFILE};
 use crate::ci_phases::EVENT_PROFILE;
 use crate::durable_files::read_private;
 use crate::publication_clients::{CommandExecutor, ProcessCommandExecutor};
@@ -87,6 +87,14 @@ pub(super) fn const_str(node: &Value) -> Option<&str> {
         node.get("value").and_then(Value::as_str)
     } else {
         None
+    }
+}
+
+fn policy_profile(name: &str) -> Option<&'static str> {
+    match name {
+        "EVENT_PROFILE" => Some(EVENT_PROFILE),
+        "SCOPED_PROFILE" => Some(SCOPED_PROFILE),
+        _ => None,
     }
 }
 
@@ -198,12 +206,10 @@ impl GatePolicy {
             "Name" => {
                 let id = fld(node, "id").as_str().unwrap_or("");
                 match id {
-                    "EVENT_PROFILE" => Ok(AstVal::Str(EVENT_PROFILE.to_string())),
-                    "SCOPED_PROFILE" => Ok(AstVal::Str("forge-sdlc-jenkins-v2".to_string())),
                     "V2_PROTECTED_PATHS" => Ok(AstVal::StrSet(self.v2_paths.clone())),
-                    _ => env
-                        .get(id)
-                        .cloned()
+                    _ => policy_profile(id)
+                        .map(|profile| AstVal::Str(profile.to_string()))
+                        .or_else(|| env.get(id).cloned())
                         .ok_or_else(|| store("Unbound verifier policy name")),
                 }
             }
@@ -214,8 +220,12 @@ impl GatePolicy {
                     .map(|a| a.as_slice())
                     .unwrap_or(&[])
                 {
+                    let member = match ntype(element) {
+                        "Name" => policy_profile(text(element, "id")),
+                        _ => const_str(element),
+                    };
                     values.insert(
-                        const_str(element)
+                        member
                             .ok_or_else(|| store("Unsupported verifier policy set"))?
                             .to_string(),
                     );
@@ -312,9 +322,18 @@ impl GatePolicy {
                 let AstVal::StrList(parts) = self.eval(fld(node, "value"), env)? else {
                     return Err(store("Verifier policy subscript of a non-list"));
                 };
-                let index = fld(node, "slice")["value"]
-                    .as_i64()
-                    .ok_or_else(|| store("Verifier policy subscript index"))?;
+                let slice = fld(node, "slice");
+                let operand = fld(slice, "operand");
+                let index = match ntype(slice) {
+                    "Constant" => fld(slice, "value").as_i64(),
+                    "UnaryOp"
+                        if ntype(fld(slice, "op")) == "USub" && ntype(operand) == "Constant" =>
+                    {
+                        fld(operand, "value").as_i64().and_then(i64::checked_neg)
+                    }
+                    _ => None,
+                }
+                .ok_or_else(|| store("Verifier policy subscript index"))?;
                 let resolved = if index < 0 {
                     parts.len() as i64 + index
                 } else {
@@ -599,7 +618,9 @@ mod pass_proof;
 mod postfix_proof;
 mod stopped_proof;
 
-pub use pass_proof::{NativePostfixPassConfig, NativePostfixPassProof};
+pub use pass_proof::{
+    NativePostfixPassConfig, NativePostfixPassProof, PassProofRead, ProtectedPassProofFiles,
+};
 pub use postfix_proof::{NativePostfixProof, NativePostfixProofConfig};
 pub use stopped_proof::{NativeCiProofConfig, NativeCiStoppedProof};
 

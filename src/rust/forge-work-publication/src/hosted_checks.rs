@@ -117,6 +117,21 @@ impl GitHubHostedChecksProvider {
         }
     }
 
+    fn validate_open_pull_request(
+        &mut self,
+        path: &str,
+        identity: &Value,
+        head: &str,
+    ) -> Result<(), PublicationError> {
+        let pr = self.client.api("GET", path, None)?;
+        self.client.validated(identity, head, &pr)?;
+        if pr["state"] == "open" && pr.get("merged_at").is_some_and(Value::is_null) {
+            Ok(())
+        } else {
+            Err(PublicationError::Code("hosted_review_target_closed".into()))
+        }
+    }
+
     fn logs(&mut self, repository: &str, job_id: i64) -> Vec<u8> {
         let argv: Vec<String> = [
             "/usr/bin/gh",
@@ -177,24 +192,11 @@ impl GitHubHostedChecksProvider {
                 "invalid_hosted_review_target".to_string(),
             ));
         }
-        let number = number.to_string();
+        let pr_path = format!("repos/{repository}/pulls/{number}");
         let mut identity = job.clone();
         identity["publication_id"] = json!(target);
         identity["target_publication_id"] = json!(target);
-        let pr = self
-            .client
-            .api("GET", &format!("repos/{repository}/pulls/{number}"), None)?;
-        self.client.validated(&identity, &head, &pr)?;
-        if pr.get("state").and_then(|value| value.as_str()) != Some("open")
-            || !pr
-                .get("merged_at")
-                .map(|value| value.is_null())
-                .unwrap_or(false)
-        {
-            return Err(PublicationError::Code(
-                "hosted_review_target_closed".to_string(),
-            ));
-        }
+        self.validate_open_pull_request(&pr_path, &identity, &head)?;
         let run_query = query(&[
             ("head_sha", head.clone()),
             ("event", "pull_request".to_string()),
@@ -547,13 +549,9 @@ impl GitHubHostedChecksProvider {
             "failed" => "Required hosted verification reported a failure.",
             _ => "Required hosted checks are still pending.",
         };
-        // Recheck identity after the bounded observations. A
-        // concurrent manual head change cannot be accepted as a
-        // pass for this leased candidate.
-        let pr = self
-            .client
-            .api("GET", &format!("repos/{repository}/pulls/{number}"), None)?;
-        self.client.validated(&identity, &head, &pr)?;
+        // The pull request must still be open on the admitted head when the
+        // observation finishes.
+        self.validate_open_pull_request(&pr_path, &identity, &head)?;
         Ok(HostedCheckReport {
             status: status.to_string(),
             checks: observations,

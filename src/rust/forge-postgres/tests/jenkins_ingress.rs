@@ -6,7 +6,7 @@ use forge_jenkins::{
     store::{JenkinsStoreError, JenkinsStorePort},
 };
 use forge_postgres::{
-    jenkins_store_adapter::PgJenkinsStore,
+    ci_event_store::PgCiEventStore,
     pg_fixture::{pg16_available, DisposablePostgresCluster},
     PgConfig,
 };
@@ -15,10 +15,14 @@ use uuid::Uuid;
 struct Fixture {
     cluster: DisposablePostgresCluster,
     runtime: tokio::runtime::Runtime,
-    store: PgJenkinsStore,
+    store: PgCiEventStore,
 }
 impl Fixture {
     fn start() -> Option<Self> {
+        Self::start_with_consumers(&["observer"])
+    }
+
+    fn start_with_consumers(names: &[&str]) -> Option<Self> {
         if !pg16_available() {
             return None;
         }
@@ -27,11 +31,15 @@ impl Fixture {
             .enable_all()
             .build()
             .unwrap();
+        let consumers: Vec<_> = names
+            .iter()
+            .map(|name| json!({"name":name,"handler":"observation","max_attempts":2}))
+            .collect();
         let config = parse_jenkins_config(&json!({
             "owner":"fixture","allowed_projects":["homelab"],
             "allowed_instances":{"primary":{"origin":"https://jenkins.example.com"}},
             "allowed_jobs":{"homelab":["forge-native-candidate"]},
-            "consumers":[{"name":"observer","handler":"observation","max_attempts":2}]
+            "consumers":consumers
         }))
         .unwrap();
         let pg = PgConfig {
@@ -39,7 +47,7 @@ impl Fixture {
             user: "forge_agent".into(),
             ..PgConfig::new("fixture")
         };
-        let store = PgJenkinsStore::new(config, pg);
+        let store = PgCiEventStore::new(config, pg);
         Some(Self {
             cluster,
             runtime,
@@ -51,6 +59,76 @@ impl Fixture {
             .block_on(self.cluster.admin_exec(&[sql], false))
             .unwrap();
     }
+}
+
+#[test]
+fn delivery_pages_keep_all_consumers_at_the_same_event_sequence() {
+    let Some(mut fixture) = Fixture::start_with_consumers(&["observer", "reviewer"]) else {
+        return;
+    };
+    let first = fixture.store.emit(&event("page-a", true)).unwrap();
+    let mut next = event("page-b", true);
+    next.build_number = Some(163);
+    next.commit_sha = Some("b".repeat(40));
+    let second = fixture.store.emit(&next).unwrap();
+
+    let project = "homelab";
+    let mut sequence = 0;
+    let mut consumer = None;
+    for (expected_seq, expected_name, expected_event) in [
+        (1, "observer", &first["event_id"]),
+        (1, "reviewer", &first["event_id"]),
+        (2, "observer", &second["event_id"]),
+        (2, "reviewer", &second["event_id"]),
+    ] {
+        let page = fixture
+            .store
+            .list_deliveries(
+                project,
+                None,
+                Some("pending"),
+                sequence,
+                consumer.as_deref(),
+                1,
+            )
+            .unwrap();
+        let [delivery] = page["deliveries"].as_array().unwrap().as_slice() else {
+            panic!("page must contain exactly one delivery");
+        };
+        assert_eq!(&delivery["event_id"], expected_event);
+        assert_eq!(delivery["event_sequence"], expected_seq);
+        assert_eq!(delivery["consumer_name"], expected_name);
+        assert!(delivery.get("lease_token").is_none());
+        assert_eq!(
+            page["has_more"],
+            expected_seq == 1 || expected_name == "observer"
+        );
+        sequence = page["next_after_sequence"].as_i64().unwrap();
+        consumer = page["next_after_consumer"].as_str().map(str::to_owned);
+    }
+    let empty = fixture
+        .store
+        .list_deliveries(project, None, None, sequence, consumer.as_deref(), 1)
+        .unwrap();
+    assert_eq!(empty["deliveries"], json!([]));
+    assert_eq!(empty["next_after_sequence"], 2);
+    assert_eq!(empty["next_after_consumer"], "reviewer");
+    let filtered = fixture
+        .store
+        .list_events(
+            project,
+            0,
+            10,
+            Some("forge-native-candidate"),
+            Some(forge_jenkins::events::JenkinsEventKind::StageCompleted),
+            next.commit_sha.as_deref(),
+        )
+        .unwrap();
+    let [record] = filtered["events"].as_array().unwrap().as_slice() else {
+        panic!("only the exact source should match");
+    };
+    assert_eq!(record["event_id"], second["event_id"]);
+    assert_eq!(filtered["next_after_sequence"], 2);
 }
 fn event(id: &str, completed: bool) -> JenkinsEventEmit {
     JenkinsEventEmit::create(JenkinsEventEmitParams {

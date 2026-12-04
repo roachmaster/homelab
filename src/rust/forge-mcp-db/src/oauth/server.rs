@@ -174,8 +174,9 @@ impl OAuthServer {
         let authorization = header_get(headers, "Authorization")
             .unwrap_or_default()
             .to_string();
-        let (client_id, secret, used_basic) = if authorization.len() >= 6
-            && authorization[..6].eq_ignore_ascii_case("basic ")
+        let (client_id, secret, used_basic) = if authorization
+            .get(..6)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("basic "))
         {
             if form.contains_key("client_secret") {
                 return Err(OAuthError::new(

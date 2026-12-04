@@ -2,7 +2,7 @@
 
 use forge_clients::fs::FsOps;
 use forge_jenkins::strict_json::strict_parse;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -30,16 +30,25 @@ impl fmt::Display for ConfigError {
 
 impl Error for ConfigError {}
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceMode {
+    #[default]
+    Verification,
+    Planning,
+}
+
 /// Boot-time configuration for `forge-ci-service`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceConfig {
+    pub mode: ServiceMode,
     /// Must be IPv4 `127.0.0.1:<port>` (port `0` allowed for ephemeral test binds).
     pub bind_addr: SocketAddr,
-    /// Bearer token required on every HTTP request (at least 16 bytes, no whitespace).
+    /// Bearer token for authenticated API requests (at least 16 bytes, no whitespace).
     pub bearer_token: String,
     /// Persistent directory holding `ledger.json` and `runs/run-<N>.log`.
     pub state_dir: PathBuf,
-    /// Mandatory verifier results directory where `<action_id>.json` receipts are checked.
+    /// Verifier results directory where `<action_id>.json` receipts are checked.
     pub results_root: PathBuf,
     /// Verifier argv prefix; `<action_id>` is appended as the final argument.
     pub check_command: Vec<String>,
@@ -47,6 +56,10 @@ pub struct ServiceConfig {
     pub timeout_seconds: u64,
     /// Maximum captured output bytes kept per run log/response.
     pub max_output_bytes: usize,
+    /// Aggregate byte budget for captured run logs.
+    pub max_retained_log_bytes: u64,
+    /// Maximum number of captured run logs kept after a run finishes.
+    pub max_retained_logs: usize,
     /// Default/maximum entries returned by unbounded history queries.
     pub max_history_entries: usize,
     /// Grace window in seconds for child termination during timeout/cancel/shutdown.
@@ -56,9 +69,12 @@ pub struct ServiceConfig {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfigFile {
+    #[serde(default)]
+    mode: ServiceMode,
     bind_addr: SocketAddr,
     state_dir: PathBuf,
     results_root: PathBuf,
+    #[serde(default)]
     check_command: Vec<String>,
     #[serde(default)]
     token_file: Option<PathBuf>,
@@ -66,6 +82,10 @@ struct RawConfigFile {
     timeout_seconds: u64,
     #[serde(default = "default_max_output")]
     max_output_bytes: usize,
+    #[serde(default = "default_retained_log_bytes")]
+    max_retained_log_bytes: u64,
+    #[serde(default = "default_retained_logs")]
+    max_retained_logs: usize,
     #[serde(default = "default_max_history")]
     max_history_entries: usize,
     #[serde(default = "default_grace")]
@@ -78,6 +98,14 @@ fn default_timeout() -> u64 {
 
 fn default_max_output() -> usize {
     8 * 1024 * 1024
+}
+
+fn default_retained_log_bytes() -> u64 {
+    128 * 1024 * 1024
+}
+
+fn default_retained_logs() -> usize {
+    32
 }
 
 fn default_max_history() -> usize {
@@ -113,6 +141,7 @@ pub fn load_config_file(fs: &dyn FsOps, path: &Path) -> Result<ServiceConfig, Co
             .to_string()
     };
     let cfg = ServiceConfig {
+        mode: file_cfg.mode,
         bind_addr: file_cfg.bind_addr,
         bearer_token,
         state_dir: file_cfg.state_dir,
@@ -120,6 +149,8 @@ pub fn load_config_file(fs: &dyn FsOps, path: &Path) -> Result<ServiceConfig, Co
         check_command: file_cfg.check_command,
         timeout_seconds: file_cfg.timeout_seconds,
         max_output_bytes: file_cfg.max_output_bytes,
+        max_retained_log_bytes: file_cfg.max_retained_log_bytes,
+        max_retained_logs: file_cfg.max_retained_logs,
         max_history_entries: file_cfg.max_history_entries,
         shutdown_grace_seconds: file_cfg.shutdown_grace_seconds,
     };
@@ -136,6 +167,7 @@ impl ServiceConfig {
         let state_dir = state_dir.into();
         let results_root = state_dir.join("results");
         Self {
+            mode: ServiceMode::Verification,
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8792),
             bearer_token: bearer_token.into(),
             state_dir,
@@ -143,6 +175,8 @@ impl ServiceConfig {
             check_command: vec!["/usr/local/libexec/forge-native-ci-check".to_string()],
             timeout_seconds: 3600,
             max_output_bytes: 8 * 1024 * 1024,
+            max_retained_log_bytes: default_retained_log_bytes(),
+            max_retained_logs: default_retained_logs(),
             max_history_entries: 200,
             shutdown_grace_seconds: 5,
         }
@@ -168,8 +202,19 @@ impl ServiceConfig {
         }
         validate_abs_clean_path(&self.state_dir, "state_dir")?;
         validate_abs_clean_path(&self.results_root, "results_root")?;
-        if self.check_command.is_empty() || self.check_command[0].trim().is_empty() {
-            return Err(ConfigError::new("check_command must be non-empty"));
+        match (self.mode, self.check_command.first()) {
+            (ServiceMode::Verification, Some(executable)) => {
+                validate_abs_clean_path(&PathBuf::from(executable), "check_command[0]")?;
+            }
+            (ServiceMode::Verification, None) => {
+                return Err(ConfigError::new("verification mode requires check_command"));
+            }
+            (ServiceMode::Planning, Some(_)) => {
+                return Err(ConfigError::new(
+                    "planning mode cannot configure check_command",
+                ));
+            }
+            (ServiceMode::Planning, None) => {}
         }
         for (idx, part) in self.check_command.iter().enumerate() {
             if part.trim().is_empty() {
@@ -178,7 +223,6 @@ impl ServiceConfig {
                 )));
             }
         }
-        validate_abs_clean_path(&PathBuf::from(&self.check_command[0]), "check_command[0]")?;
         if !(1..=14_400).contains(&self.timeout_seconds) {
             return Err(ConfigError::new(
                 "timeout_seconds must be within 1..=14400 seconds",
@@ -187,6 +231,13 @@ impl ServiceConfig {
         if !(1024..=64 * 1024 * 1024).contains(&self.max_output_bytes) {
             return Err(ConfigError::new(
                 "max_output_bytes must be within 1024..=67108864",
+            ));
+        }
+        if self.max_retained_log_bytes < self.max_output_bytes as u64
+            || !(1..=10_000).contains(&self.max_retained_logs)
+        {
+            return Err(ConfigError::new(
+                "log retention must fit one captured run and retain between 1 and 10000 logs",
             ));
         }
         if !(1..=10_000).contains(&self.max_history_entries) {

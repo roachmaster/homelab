@@ -1,5 +1,87 @@
 # Optional PostgreSQL proxy
 
+## PostgreSQL request and connection boundary
+
+Route each external database request through the existing authenticated API
+and its Forge Bridge. The Bridge selects the backend task from the route
+header and checks the payload matches the operation. Bootstrap injects the
+PostgreSQL manager into that task.
+
+1. The manager selects the operation, owner scope, and connection profile
+   from trusted configuration and the admitted request.
+2. The DAO owns SQL, bind parameters, and the transaction plan for that
+   operation. It executes the prepared request through its injected
+   `IoClient`. Transaction-dependent decisions can use typed reads and
+   writes on the same transaction.
+3. The native `IoClient` opens the configured connection, passes prepared
+   statements and parameters to the driver, and returns typed results.
+   Route selection, grants, and request preparation stay above this client.
+
+Branch tests select a memory or scripted client through the same factory.
+Main's required disposable PostgreSQL 16 suite verifies database roles,
+SQL, locks, and transaction atomicity.
+
+Run `forge-repo audit-postgres-connections src/rust` to locate raw driver
+dials. The report includes fixtures and existing transport implementations
+for review. Use `--format json` for machine-readable file and line
+locations. A file can also depend on concrete `PgSession` or `Tx` operations
+without opening a socket itself. Those callers need a separate migration
+to the manager and DAO boundary.
+
+## Declared row CRUD
+
+The MCP service's authenticated `/forge/v1/dispatch` gateway binds one row
+CRUD destination to each supported method. Table creation, column
+addition, and exact-key deletion accept POST under separate target
+grants. Their admin Task uses the PostgreSQL manager, DAO, and injected
+I/O client. Exact-key deletion checks catalog safety and the full primary
+key inside the same transaction as the delete.
+
+| Method | Destination | Operation arguments |
+| --- | --- | --- |
+| POST | `postgres.crud.create` | `resource`, UUID `id`, object of text `fields` |
+| GET | `postgres.crud.read` | Query parameters `resource` and optional `id`, or `after` and `limit` for a page |
+| PATCH | `postgres.crud.update` | `resource`, UUID `id`, `expected_revision`, text `fields` |
+| DELETE | `postgres.crud.delete` | `resource`, UUID `id` |
+
+Use the normal Forge route headers with contract version 1. The mutation
+arguments belong in a JSON `payload` object. GET accepts an empty body.
+Only the owner derived from the configured grant can access the row. An
+update whose key and expected revision match no visible row returns 409.
+
+`resources/crud_policies.yaml` declares the table, allowed columns, and
+strategy IDs. The render macro compiles it into the strategy catalog.
+The opt-in `postgres_admin.row_crud` server settings bind a profile and
+grant operations to authenticated subjects. This example grants Alice's
+static token identity all four operations on a prepared table.
+
+```json
+{
+  "postgres_admin": {
+    "dsn": "host=/run/postgresql dbname=forge_agent user=forge_row_crud",
+    "row_crud": {
+      "profile": "agent_store",
+      "grants": [
+        {
+          "subject": "static:aaaaaaaaaaaa",
+          "resource": "agent_labels",
+          "owner": "alice",
+          "operations": ["create", "read", "update", "delete"]
+        }
+      ]
+    }
+  }
+}
+```
+
+The declared `agent_labels` table uses a UUID primary key, text owner,
+bigint revision, bounded non-null text label, and nullable timestamp
+`deleted_at`. The main PG16 test creates that schema in its disposable
+fixture. Deployments need a provisioned table and a dedicated role with
+the table grants required by the enabled strategies.
+
+## Proxy operation
+
 `forge-pg-proxy --config /etc/homelab-forge/forge-pg-proxy/config.json` is the
 native replacement for the retired Python proxy. The source unit selects
 `/opt/homelab-forge/event-current/bin/forge-pg-proxy`, inside the same immutable

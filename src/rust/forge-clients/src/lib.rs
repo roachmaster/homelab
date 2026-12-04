@@ -19,6 +19,8 @@ pub mod git;
 pub mod gpg;
 #[cfg(feature = "ip")]
 pub mod ip;
+#[cfg(feature = "jetstream")]
+pub mod jetstream;
 #[cfg(feature = "kill")]
 pub mod kill;
 #[cfg(feature = "make")]

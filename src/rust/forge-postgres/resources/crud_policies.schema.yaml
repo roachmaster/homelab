@@ -1,0 +1,27 @@
+type: object
+allow_unknown: false
+fields:
+  resources:
+    required: true
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          alias: {schema: text, required: true}
+          profile: {schema: text, required: true}
+          schema: {schema: text, required: true}
+          table: {schema: text, required: true}
+          key: {schema: text, required: true}
+          owner: {schema: text, required: true}
+          revision: {schema: text, required: true}
+          deleted_at: {schema: text, required: true}
+          create: {schema: text, required: true}
+          read: {schema: text, required: true}
+          update: {schema: text, required: true}
+          delete: {schema: text, required: true}
+          max_page_size: {schema: int, required: true}
+          fields:
+            required: true
+            schema: {type: list, item: text}

@@ -488,11 +488,28 @@ pub fn parse_review_verdict(raw: &[u8], target: &Value) -> PResult<Value> {
     parse_verdict_inner(raw, target, false)
 }
 
-/// Live approval closure; historical verdict parsing remains
-/// compatible.
+pub const PLAN_FINDINGS_CHECK: &str = "verdict.plan.actionable_findings";
+
+/// Apply live review admission while preserving historical artifact parsing.
 pub fn validate_live_review_verdict(raw: &[u8], target: &Value) -> PResult<Value> {
     let verdict = parse_review_verdict(raw, target)?;
     let target_object = target.as_object().ok_or_else(|| parse_failure("type"))?;
+    if target_object["target_kind"] == "plan" && verdict["decision"] == "revise" {
+        let findings = verdict["findings"]
+            .as_array()
+            .ok_or_else(|| parse_failure("type"))?;
+        require(
+            findings.iter().all(|finding| {
+                ["check_id", "actual", "expected"].iter().all(|field| {
+                    finding[*field]
+                        .as_str()
+                        .is_some_and(|value| !value.trim().is_empty())
+                })
+            }),
+            PLAN_FINDINGS_CHECK,
+        )?;
+    }
+
     let mut required = std::collections::BTreeSet::new();
     if let Some(findings) = target_object["findings"].as_array() {
         for finding in findings {

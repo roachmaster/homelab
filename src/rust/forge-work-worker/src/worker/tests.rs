@@ -179,6 +179,15 @@ fn stop_cause_downgrades_unproven_scope_stop() {
 
 #[test]
 fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publishing() {
+    workspace_refusal(false);
+}
+
+#[test]
+fn supervisor_stop_error_still_releases_the_renewal_store() {
+    workspace_refusal(true);
+}
+
+fn workspace_refusal(stop_fails: bool) {
     use std::sync::atomic::AtomicUsize;
 
     #[derive(Default)]
@@ -189,6 +198,15 @@ fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publis
 
     struct SpyWorkerStore {
         state: Arc<Mutex<SpyStoreState>>,
+        drop_signal: Option<StopFlag>,
+    }
+
+    impl Drop for SpyWorkerStore {
+        fn drop(&mut self) {
+            if let Some(signal) = &self.drop_signal {
+                signal.set();
+            }
+        }
     }
 
     impl WorkerStorePort for SpyWorkerStore {
@@ -366,6 +384,7 @@ fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publis
 
     struct SpySupervisor {
         stops: Arc<Mutex<Vec<String>>>,
+        stop_fails: bool,
     }
 
     impl SupervisorPort for SpySupervisor {
@@ -392,6 +411,9 @@ fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publis
 
         fn stop(&mut self, unit_name: &str) -> Result<StopProof, WorkerError> {
             lock(&self.stops).push(unit_name.to_string());
+            if self.stop_fails {
+                return Err(WorkerError::protocol("test stop failed"));
+            }
             self.proof(unit_name)
         }
     }
@@ -485,6 +507,7 @@ fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publis
     let store_state = Arc::new(Mutex::new(SpyStoreState::default()));
     let supervisor_stops = Arc::new(Mutex::new(Vec::new()));
     let runner_calls = Arc::new(AtomicUsize::new(0));
+    let renew_dropped = StopFlag::new();
     let policy_digest = config.policy_digest();
     let resource_profile = config.resource_profile.clone();
     let cooldowns = crate::boot::memory::NullCooldown::new(&config);
@@ -494,12 +517,15 @@ fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publis
         StoreHandles {
             worker: Box::new(SpyWorkerStore {
                 state: Arc::clone(&store_state),
+                drop_signal: None,
             }),
             renew: Box::new(SpyWorkerStore {
                 state: Arc::clone(&store_state),
+                drop_signal: Some(renew_dropped.clone()),
             }),
             progress: Box::new(SpyWorkerStore {
                 state: Arc::clone(&store_state),
+                drop_signal: None,
             }),
             contexts: Box::new(StubContexts),
             reconciler: Box::new(StubReconciler),
@@ -510,6 +536,7 @@ fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publis
         Box::new(FailingWorkspace),
         Box::new(SpySupervisor {
             stops: Arc::clone(&supervisor_stops),
+            stop_fails,
         }),
         Box::new(crate::boot::memory::FakeGit::returning("")),
         None,
@@ -537,13 +564,24 @@ fn i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publis
     });
 
     let err = worker.process(test_lease.clone()).unwrap_err();
+    drop(worker);
+    assert!(
+        renew_dropped.wait_timeout(2.0),
+        "renewal retained its store"
+    );
+    assert_eq!(*lock(&supervisor_stops), vec![test_lease.unit_name.clone()]);
+    assert_eq!(runner_calls.load(Ordering::SeqCst), 0);
+    if stop_fails {
+        assert!(matches!(err, WorkerError::Protocol(ref message) if message == "test stop failed"));
+        let recorded = lock(&store_state);
+        assert_eq!(recorded.publish_calls, 0);
+        assert!(recorded.recorded_stops.is_empty());
+        return;
+    }
     assert!(
         matches!(err, WorkerError::Execution { ref outcome, .. } if outcome == "needs_reconcile"),
         "expected needs_reconcile error, got {err:?}"
     );
-    assert_eq!(*lock(&supervisor_stops), vec![test_lease.unit_name.clone()]);
-    assert_eq!(runner_calls.load(Ordering::SeqCst), 0);
-
     let recorded = lock(&store_state);
     assert_eq!(recorded.publish_calls, 0);
     assert_eq!(recorded.recorded_stops.len(), 1);

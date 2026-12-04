@@ -131,6 +131,49 @@ pub fn select_one_hop_affected(
     include_dev: bool,
     repo_root: &Path,
 ) -> Result<Value, RepoToolError> {
+    if !matches!(scope, "all" | "portal") {
+        return Err(RepoToolError::Config(format!(
+            "SCOPE must be 'all' or 'portal', got {scope:?}"
+        )));
+    }
+    select(
+        graph,
+        changed_files,
+        baseline_graph,
+        mode,
+        scope,
+        include_dev,
+        repo_root,
+    )
+}
+
+/// Select every reverse dependent on main and expand explicit foundation changes.
+pub fn select_main_affected(
+    graph: &Value,
+    changed_files: &[String],
+    baseline_graph: Option<&Value>,
+    repo_root: &Path,
+) -> Result<Value, RepoToolError> {
+    select(
+        graph,
+        changed_files,
+        baseline_graph,
+        "build",
+        "main",
+        true,
+        repo_root,
+    )
+}
+
+fn select(
+    graph: &Value,
+    changed_files: &[String],
+    baseline_graph: Option<&Value>,
+    mode: &str,
+    scope: &str,
+    include_dev: bool,
+    repo_root: &Path,
+) -> Result<Value, RepoToolError> {
     validate_graph_schema(graph, "AST graph")?;
     if let Some(bg) = baseline_graph {
         validate_graph_schema(bg, "AST baseline graph")?;
@@ -138,12 +181,7 @@ pub fn select_one_hop_affected(
     if !matches!(mode, "build" | "check" | "test" | "check-portal-ui") {
         return Err(RepoToolError::Config(format!("unsupported mode: {mode:?}")));
     }
-    if !matches!(scope, "all" | "portal") {
-        return Err(RepoToolError::Config(format!(
-            "SCOPE must be 'all' or 'portal', got {scope:?}"
-        )));
-    }
-
+    let main = scope == "main";
     let mut allowed_edge_kinds: BTreeSet<&str> =
         ["normal", "build", "asset", "import"].into_iter().collect();
     if include_dev || mode == "test" {
@@ -206,9 +244,24 @@ pub fn select_one_hop_affected(
         }
     }
 
-    let (raw_changed, global_files, unmapped_files) =
+    let (raw_changed, global_files, mut unmapped_files) =
         map_files_to_modules(graph, changed_files, baseline_graph);
+    let mut main_verification_inputs = Vec::new();
+    if main {
+        unmapped_files.retain(|path| {
+            if main_verification_input(path) {
+                main_verification_inputs.push(path.clone());
+                return false;
+            }
+            !(matches!(path.as_str(), "README.md" | "deploy/k8s/README.md")
+                || (path.starts_with("docs/") && path.ends_with(".md")))
+        });
+    }
     let changed_all: BTreeSet<String> = raw_changed.into_iter().collect();
+    let root_changes: Vec<&str> = ["crate:forge-core", "crate:forge-foundation"]
+        .into_iter()
+        .filter(|id| main && changed_all.contains(*id))
+        .collect();
     let changed_surviving: BTreeSet<String> = changed_all
         .iter()
         .filter(|id| by_id_cur.contains_key(*id))
@@ -305,13 +358,23 @@ pub fn select_one_hop_affected(
         )
     };
 
-    let selected: Vec<String> = scoped_changed
-        .iter()
-        .chain(scoped_direct.iter())
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let selected: Vec<String> = if !root_changes.is_empty() {
+        by_id_cur.keys().cloned().collect()
+    } else if main {
+        visited
+            .iter()
+            .filter(|id| by_id_cur.contains_key(*id))
+            .cloned()
+            .collect()
+    } else {
+        scoped_changed
+            .iter()
+            .chain(&scoped_direct)
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
 
     let portal_ui_affected = conservative_invalidation
         || visited
@@ -374,7 +437,7 @@ pub fn select_one_hop_affected(
         .into_iter()
         .collect();
 
-    Ok(json!({
+    let mut plan = json!({
         "format_version": 1,
         "mode": mode,
         "scope": scope,
@@ -393,16 +456,45 @@ pub fn select_one_hop_affected(
         "changed_modules": scoped_changed,
         "direct_dependents": scoped_direct,
         "selected_modules": selected,
-        "skipped_transitive": transitive_skipped,
+        "skipped_transitive": if main { Vec::new() } else { transitive_skipped.clone() },
         "filtered_out_of_scope": filtered_out_of_scope,
         "portal_ui_affected": portal_ui_affected,
         "selected_rust_crates": rust_crates,
         "selected_python_modules": python_modules,
         "build_ui_assets": build_ui_assets,
         "build_wasm_web": build_wasm_web,
-        "cargo_note": "Cargo -p builds only changed + 1-hop direct-dependent crates (skipping downstream transitive dependents); Cargo may still compile required upstream prerequisites for dependency correctness. Run `make ci` for authoritative full-graph verification.",
+        "cargo_note": if main {
+            "Main selects changed crates and transitive reverse dependencies, or the full workspace for a declared root crate change."
+        } else {
+            "Cargo -p builds only changed + 1-hop direct-dependent crates (skipping downstream transitive dependents); Cargo may still compile required upstream prerequisites for dependency correctness. Run `make ci` for authoritative full-graph verification."
+        },
         "commands": commands,
-    }))
+    });
+    if main {
+        plan["transitive_dependents"] = json!(transitive_skipped);
+        plan["root_crate_changes"] = json!(root_changes);
+        plan["main_verification_inputs"] = json!(main_verification_inputs);
+        if let Some(argv) = plan["commands"]
+            .as_array_mut()
+            .and_then(|steps| steps.iter_mut().find(|step| step["kind"] == "cargo"))
+            .and_then(|step| step["argv"].as_array_mut())
+        {
+            argv.push(json!("--all-features"));
+        }
+    }
+    Ok(plan)
+}
+
+fn main_verification_input(path: &str) -> bool {
+    let extension = Path::new(path).extension().and_then(|value| value.to_str());
+    match extension {
+        Some("sql") => path.starts_with("deploy/mission-control/sql/"),
+        Some("yaml" | "yml") => {
+            path.starts_with("deploy/k8s/") || path.starts_with(".github/workflows/")
+        }
+        Some("tpl") => path.starts_with("deploy/k8s/charts/"),
+        _ => false,
+    }
 }
 
 fn build_execution_commands(

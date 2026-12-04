@@ -66,6 +66,13 @@ pub trait DeliveryStorePort: Send + Sync {
         receipt: &Value,
         summary: &str,
     ) -> Result<bool, ProviderError>;
+    fn delivery_retry_verification(
+        &self,
+        _job: &Value,
+        _cleanup: &Value,
+    ) -> Result<bool, ProviderError> {
+        Ok(false)
+    }
     fn delivery_project_head(&self, project_alias: &str) -> Result<Option<Value>, ProviderError>;
     fn delivery_observe(
         &self,
@@ -94,6 +101,9 @@ pub trait PostMergeStorePort: Send + Sync {
     fn post_merge_renew(&self, job: &Value) -> Result<bool, ProviderError>;
     fn post_merge_start_allowed(&self, job: &Value) -> Result<bool, ProviderError>;
     fn post_merge_checkpoint(&self, job: &Value, request: &Value) -> Result<bool, ProviderError>;
+    fn post_merge_retry(&self, _job: &Value, _cleanup: &Value) -> Result<bool, ProviderError> {
+        Ok(false)
+    }
     fn post_merge_finish(
         &self,
         job: &Value,
@@ -136,6 +146,10 @@ impl PostMergeStorePort for DeliveryVerificationStore {
 
     fn post_merge_checkpoint(&self, job: &Value, request: &Value) -> Result<bool, ProviderError> {
         self.store.delivery_checkpoint(job, request)
+    }
+
+    fn post_merge_retry(&self, job: &Value, cleanup: &Value) -> Result<bool, ProviderError> {
+        self.store.delivery_retry_verification(job, cleanup)
     }
 
     fn post_merge_finish(

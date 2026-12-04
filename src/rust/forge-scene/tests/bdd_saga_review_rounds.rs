@@ -6,7 +6,6 @@
 //! round or advances the workflow to publishing.
 
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
 use forge_work::execution_policy::sha256_canonical;
 
 /// The target validator binds source_result_sha256 to the
@@ -16,9 +15,7 @@ fn digest_of(content: &str) -> String {
     forge_work::canonical::sha256_hex(content.as_bytes())
 }
 use forge_work::pinned_recipe::PinnedRecipe;
-use forge_work::work_error::WorkError;
-use forge_work::work_requests::ResumeRequest;
-use forge_work::workflow::{CoordinatorConfig, WorkflowDecisionPort, WorkflowStore};
+use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -26,6 +23,9 @@ use uuid::Uuid;
 #[path = "saga_harness.rs"]
 mod saga_harness;
 use saga_harness::{shared_db, SharedDb};
+
+#[path = "saga_peer_verdict/cases.rs"]
+mod peer_verdict_ingress;
 
 fn native_matcher(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> bool {
     true
@@ -107,72 +107,6 @@ impl WorkflowCatalog for ResolvingCatalog {
     }
 }
 
-struct SagaDecisions;
-
-impl WorkflowDecisionPort for SagaDecisions {
-    fn plan_decide(&self, _request: &PlanDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide(&self, _request: &ReviewDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume(&self, request: &ResumeRequest) -> Result<Value, WorkError> {
-        Ok(json!({"status": "resumed", "task_id": request.task_id.to_string()}))
-    }
-    fn resume_corrected(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::reviewer_correction::BoundReviewerCorrectionAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_native_retry(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::workflow_ingress::BoundNativeRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_plan_lineage(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::plan_lineage::BoundPlanLineageAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_preparation(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::workflow_ingress::BoundPreparationRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_owner(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::owner_reverification::BoundOwnerVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_postfix(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::native_ci_postfix::BoundPostfixVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn handoff_author(
-        &self,
-        _command: &forge_work::operator_dtos::AuthorHandoff,
-        _target_profile: &str,
-        _recipe: &PinnedRecipe,
-        _workspace_digest: Option<&str>,
-        _authority: &forge_work::agent_handoff::BoundAuthorHandoffAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-}
-
 fn workflow_id() -> Uuid {
     Uuid::from_u128(601)
 }
@@ -207,6 +141,10 @@ impl World {
     }
 
     fn store(&self) -> WorkflowStore {
+        self.store_with_repair_policy(json!({}))
+    }
+
+    fn store_with_repair_policy(&self, repair_policy: Value) -> WorkflowStore {
         let profile = |model: &str| CatalogProfile {
             execution_enabled: true,
             backend: "antigravity".to_string(),
@@ -233,14 +171,13 @@ impl World {
                 ProjectWorkflowPolicy::new("agy-author", "codex-reviewer", 3, false)
                     .expect("the project policy is valid"),
             )],
-            repair_policy: json!({}),
+            repair_policy,
             workflow_policy_compatibility: "forge-autonomy-v1".to_string(),
         };
         WorkflowStore::new(
             config,
             Box::new(ResolvingCatalog { profiles }),
             Box::new(saga_harness::SagaTxFactory { db: self.db() }),
-            Box::new(SagaDecisions),
             Box::new(native_matcher),
             false,
         )
@@ -436,7 +373,10 @@ impl World {
     /// claim + process once (admits the reviewer for the
     /// pending review action).
     fn admit_reviewer(&mut self) -> Result<(), String> {
-        let store = self.store();
+        self.admit_reviewer_with(&self.store())
+    }
+
+    fn admit_reviewer_with(&mut self, store: &WorkflowStore) -> Result<(), String> {
         let job = store
             .claim("saga-coordinator")
             .map_err(|e| e.to_string())?
@@ -745,3 +685,6 @@ fn saga_review_rounds_feature() {
     .unwrap_or_else(|errors| panic!("saga_review_rounds.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 2);
 }
+
+#[path = "saga_preparation_ingress/cases.rs"]
+mod preparation_ingress;

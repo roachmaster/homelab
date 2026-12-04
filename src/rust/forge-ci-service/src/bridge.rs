@@ -5,6 +5,9 @@ use crate::supervisor::SupervisorEngine;
 use forge_core::bridge::{Bridge, DuplicateRoute, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header, Payload, RouteKey};
 use forge_jenkins::native_policy::NATIVE_PROFILE;
+use forge_jenkins::pipeline_policy::{
+    plan_pipeline, PipelinePlan, PipelineScope, PIPELINE_PROFILE,
+};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt;
@@ -17,6 +20,7 @@ pub const ROUTE_RESULT: &str = "ci.verifier.result";
 pub const ROUTE_CANCEL: &str = "ci.verifier.cancel";
 pub const ROUTE_HISTORY: &str = "ci.verifier.history";
 pub const ROUTE_SHADOW_COMPARE: &str = "ci.verifier.shadow_compare";
+pub const ROUTE_PIPELINE_PLAN: &str = "ci.pipeline.plan";
 
 /// Host-issued caller authentication proof produced at the trusted HTTP/IPC boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +69,7 @@ pub enum CiServiceKind {
     Cancel,
     History,
     ShadowCompare,
+    PipelinePlan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +127,11 @@ pub struct ShadowCompareArgs {
     pub jenkins: JenkinsShadowVerdict,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipelinePlanArgs {
+    pub scope: PipelineScope,
+}
+
 /// Typed dispatch payload accepted by the `forge-ci-service` [`Bridge`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CiServicePayload {
@@ -131,6 +141,7 @@ pub enum CiServicePayload {
     Cancel(RunLookupArgs),
     History(HistoryQueryArgs),
     ShadowCompare(ShadowCompareArgs),
+    PipelinePlan(PipelinePlanArgs),
 }
 
 impl Payload for CiServicePayload {
@@ -144,6 +155,7 @@ impl Payload for CiServicePayload {
             Self::Cancel(_) => CiServiceKind::Cancel,
             Self::History(_) => CiServiceKind::History,
             Self::ShadowCompare(_) => CiServiceKind::ShadowCompare,
+            Self::PipelinePlan(_) => CiServiceKind::PipelinePlan,
         }
     }
 }
@@ -177,6 +189,10 @@ pub enum CiServiceResponse {
     },
     ShadowCompared {
         run: RunRecord,
+    },
+    PipelinePlanned {
+        profile: &'static str,
+        plan: PipelinePlan,
     },
 }
 
@@ -250,7 +266,7 @@ pub type VerifierBridge = Bridge<
     TokenAdmission,
 >;
 
-/// Build the frozen Forge `Bridge` binding all six `ci.verifier.*@1` destinations.
+/// Build the frozen Forge `Bridge` for the verifier and pipeline planner.
 pub fn build_bridge(engine: Arc<SupervisorEngine>) -> Result<VerifierBridge, DuplicateRoute> {
     let mut reg = RegistryBuilder::new();
 
@@ -368,6 +384,18 @@ pub fn build_bridge(engine: Arc<SupervisorEngine>) -> Result<VerifierBridge, Dup
             },
         )?;
     }
+
+    reg.register(
+        RouteKey::new(ROUTE_PIPELINE_PLAN, CONTRACT_VERSION).expect("static valid route"),
+        CiServiceKind::PipelinePlan,
+        |payload, _| match payload {
+            CiServicePayload::PipelinePlan(args) => Ok(CiServiceResponse::PipelinePlanned {
+                profile: PIPELINE_PROFILE,
+                plan: plan_pipeline(args.scope),
+            }),
+            _ => Err(CiServiceError::InvalidRequest("variant mismatch".into())),
+        },
+    )?;
 
     Ok(Bridge::new(reg.freeze(), TokenAdmission))
 }

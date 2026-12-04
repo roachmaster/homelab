@@ -19,12 +19,9 @@ use std::cell::RefCell;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
 use crate::peer_review::{IncompleteApproval, PeerReviewError};
-use crate::pinned_recipe::PinnedRecipe;
 use crate::work_actors::{Actor, ActorKind};
 use crate::work_error::WorkError;
-use crate::work_requests::ResumeRequest;
 use crate::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
 use crate::workflow_tx::{WorkflowTx, WorkflowTxFactory};
 
@@ -178,89 +175,6 @@ pub(crate) fn denied() -> WorkError {
 
 pub(crate) fn mismatch() -> WorkError {
     WorkError::rejected(409, "result_mismatch")
-}
-
-/// Legacy standalone decision adapter retained for constructor compatibility.
-/// Managed workflow decisions use WorkflowTx::transition so authority checks,
-/// task/control writes and workflow/action updates share one transaction.
-pub trait WorkflowDecisionPort {
-    fn plan_decide(&self, request: &PlanDecideRequest) -> Result<Value, WorkError>;
-    fn review_decide(&self, request: &ReviewDecideRequest) -> Result<Value, WorkError>;
-    fn resume(&self, request: &ResumeRequest) -> Result<Value, WorkError>;
-    /// WorkStore.handoff_author under a BoundAuthorHandoffAuthority
-    /// minted by the handoff service (F5a): re-queues the stopped
-    /// task under the delegated profile/recipe and returns the
-    /// Python receipt document.
-    /// WorkStore.resume under a BoundReviewerCorrectionAuthority
-    /// (F5b): the adapter validates the authority against the
-    /// locked task and the workflow/peer rows, then delegates
-    /// to the S0 resume and returns the Python receipt
-    /// document (with recipe_digest).
-    fn resume_corrected(
-        &self,
-        request: &ResumeRequest,
-        authority: &crate::reviewer_correction::BoundReviewerCorrectionAuthority,
-    ) -> Result<Value, WorkError>;
-    /// WorkStore.resume under a BoundNativeRetryAuthority
-    /// (F5c feedback recovery): the adapter validates the
-    /// authority against the locked task, then delegates to
-    /// the S0 resume and returns the Python receipt document.
-    fn resume_native_retry(
-        &self,
-        request: &ResumeRequest,
-        authority: &crate::workflow_ingress::BoundNativeRetryAuthority,
-    ) -> Result<Value, WorkError>;
-    /// WorkStore.resume under a BoundPlanLineageAuthority
-    /// (main delta 4c2ba8b, Plan lineage recovery): the
-    /// adapter validates the authority against the locked
-    /// task, then delegates to the S0 resume and returns the
-    /// Python receipt document (with recipe_digest).
-    fn resume_plan_lineage(
-        &self,
-        request: &ResumeRequest,
-        authority: &crate::plan_lineage::BoundPlanLineageAuthority,
-    ) -> Result<Value, WorkError>;
-    /// WorkStore.review_decide under a BoundPreparationRetryAuthority
-    /// (F5d owner verification v1): the adapter re-validates the
-    /// authority against the locked task and review rows inside
-    /// the decision transaction; the automatic infrastructure
-    /// cap applies. Returns the Python result document.
-    fn review_decide_preparation(
-        &self,
-        request: &ReviewDecideRequest,
-        authority: &crate::workflow_ingress::BoundPreparationRetryAuthority,
-    ) -> Result<Value, WorkError>;
-    /// WorkStore.review_decide under a
-    /// BoundOwnerVerificationAuthority (F5d): the adapter
-    /// re-validates the authority and runs its validate_append
-    /// inside the decision transaction; the automatic cap is
-    /// skipped for this manual authority (the policy row must
-    /// still exist). Returns the Python result document.
-    fn review_decide_owner(
-        &self,
-        request: &ReviewDecideRequest,
-        authority: &crate::owner_reverification::BoundOwnerVerificationAuthority,
-    ) -> Result<Value, WorkError>;
-    /// WorkStore.review_decide under a
-    /// BoundPostfixVerificationAuthority (the M38 native-CI
-    /// post-fix exception): the adapter re-validates the
-    /// authority and runs its validate_append inside the
-    /// decision transaction; the automatic cap is skipped for
-    /// this manual authority (the policy row must still
-    /// exist). Returns the Python result document.
-    fn review_decide_postfix(
-        &self,
-        request: &ReviewDecideRequest,
-        authority: &crate::native_ci_postfix::BoundPostfixVerificationAuthority,
-    ) -> Result<Value, WorkError>;
-    fn handoff_author(
-        &self,
-        command: &crate::operator_dtos::AuthorHandoff,
-        target_profile: &str,
-        recipe: &PinnedRecipe,
-        workspace_digest: Option<&str>,
-        authority: &crate::agent_handoff::BoundAuthorHandoffAuthority,
-    ) -> Result<Value, WorkError>;
 }
 
 /// The execution-policy overlay (work_provider_model_route's
@@ -435,7 +349,6 @@ pub struct WorkflowStore {
     config: CoordinatorConfig,
     catalog: Box<dyn WorkflowCatalog>,
     tx_factory: Box<dyn WorkflowTxFactory>,
-    _legacy_decisions: Box<dyn WorkflowDecisionPort>,
     native_policy_matches: crate::workflow_policy::SharedNativePolicyMatcher,
     /// Mirrors Python's `self.retry_events is not None`: the
     /// transaction itself implements RetryEvents; this flag says

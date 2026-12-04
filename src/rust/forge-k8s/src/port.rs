@@ -34,12 +34,56 @@ impl KubectlOutput {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostService {
+    Ci,
+    Mcp,
+    SourceAgent,
+}
+
+impl HostService {
+    pub(crate) fn unit(self) -> &'static str {
+        match self {
+            Self::Ci => "forge-ci-service.service",
+            Self::Mcp => "homelab-mcp.service",
+            Self::SourceAgent => "homelab-agent.service",
+        }
+    }
+}
+
 /// Typed requests executed through the `k3s` / `kubectl` CLI port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum K3sRequest {
     Hostname,
+    StopHostPostgresClients,
+    ControlHostService {
+        service: HostService,
+        enabled: bool,
+    },
+    RuntimeMainCommit,
+    InstallRuntimeBinary {
+        artifact: PathBuf,
+        destination: PathBuf,
+    },
+    ReadPostgresManagerCredentials,
+    ReadJetStreamAdmin,
+    DeletePostgresManagerDraft {
+        uid: String,
+        resource_version: String,
+        volume_claim_uid: Option<String>,
+    },
+    TcpForwardUnit(crate::tcp_forward::UnitAction),
+    FenceHostPostgresSource,
+    RestoreHostPostgresArchive(Vec<u8>),
+    HostPostgresDump {
+        globals: bool,
+    },
+    HostPostgresQuery {
+        database: String,
+        sql: Vec<u8>,
+    },
     K3sVersion,
-    SystemctlEnable {
+    SystemctlEnableAndStart {
         service: String,
     },
     SystemctlStatus {
@@ -76,14 +120,59 @@ pub enum K3sRequest {
         condition: String,
         timeout_secs: u64,
     },
+    BuildBaseImage {
+        from: String,
+        image: String,
+        workdir: String,
+        recipe: crate::base_image::ImageRecipe,
+        stage: PathBuf,
+    },
+    ExportBaseImage {
+        image: String,
+        stage: PathBuf,
+    },
+    ReadOciEntry {
+        archive: PathBuf,
+        entry: String,
+    },
+    PublishOciArchive {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    ImportOciArchive {
+        archive: PathBuf,
+    },
+    ListLocalOciImages,
+    PinLocalOciImage {
+        source: String,
+        reference: String,
+    },
+    WorkloadLogs {
+        namespace: String,
+        release: String,
+        container: String,
+        target: WorkloadLogTarget,
+        tail_lines: u32,
+    },
+    AgentSmokeExec {
+        agent: crate::agent_smoke::Agent,
+        probe: crate::agent_smoke::Probe,
+    },
+    PostgresSchema {
+        database: String,
+        pod: String,
+        sql: Vec<u8>,
+    },
+    PostgresSql {
+        database: String,
+        sql: Vec<u8>,
+    },
     FetchUrl {
         url: String,
     },
-    ChmodExecutable {
-        path: PathBuf,
-    },
     RunK3sInstaller {
         installer_path: PathBuf,
+        version: Option<String>,
         write_kubeconfig_mode: String,
         node_name: String,
     },
@@ -100,6 +189,13 @@ pub enum K3sRequest {
     },
 }
 
+/// Controller type for a bounded workload log read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkloadLogTarget {
+    Deployment,
+    Job,
+}
+
 /// Bounded response returned from a `K3sRequest`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct K3sResponse {
@@ -114,10 +210,42 @@ impl K3sResponse {
     }
 }
 
+/// Distinguishes local chart inspection, server preflight, and release creation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelmInstallMode {
+    Inspect,
+    Preflight,
+    Apply,
+}
+
 /// Typed requests executed through the `helm` CLI port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelmRequest {
     Version,
+    RepoAdd {
+        name: String,
+        url: String,
+        workspace: PathBuf,
+    },
+    SearchRepo {
+        chart: String,
+        workspace: PathBuf,
+    },
+    Pull {
+        chart: String,
+        version: String,
+        workspace: PathBuf,
+    },
+    ShowValues {
+        chart: PathBuf,
+    },
+    Install {
+        release: String,
+        chart: PathBuf,
+        namespace: String,
+        values_file: Option<PathBuf>,
+        mode: HelmInstallMode,
+    },
     Lint {
         chart_dir: PathBuf,
         values_files: Vec<PathBuf>,

@@ -1,7 +1,117 @@
 use super::*;
 use crate::fs::modules::memory::MemoryFsClient;
 use crate::fs::modules::spy::{spy_fs, FsSpyRecorder};
+use std::fs::{self, OpenOptions};
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+const SCOPED_ROOT: &str = "/srv/forge";
+
+fn unique_label(prefix: &str) -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{prefix}-{nanos}-{seq}-{}", std::process::id())
+}
+
+struct RestoreMode {
+    path: PathBuf,
+    mode: u32,
+}
+
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode));
+    }
+}
+
+struct ScopedFs {
+    client: SystemFsClient,
+    scope: PathBuf,
+}
+
+impl ScopedFs {
+    fn open(label: &str) -> Self {
+        let client = SystemFsClient::new(FsConfig::with_root(SCOPED_ROOT));
+        assert_eq!(client.config(), &FsConfig::with_root(SCOPED_ROOT));
+        let scope = std::env::temp_dir().join(unique_label(label));
+        assert_eq!(
+            client
+                .execute(FsRequest::CreateDirAll(scope.clone()))
+                .unwrap(),
+            FsResponse::Unit
+        );
+        Self { client, scope }
+    }
+
+    fn fresh_dir(&self, prefix: &str) -> PathBuf {
+        let path = match self
+            .client
+            .execute(FsRequest::CreateTempDir {
+                parent: Some(self.scope.clone()),
+                prefix: prefix.to_string(),
+            })
+            .unwrap()
+        {
+            FsResponse::Path(path) => path,
+            other => panic!("unexpected CreateTempDir response: {other:?}"),
+        };
+        assert_eq!(path.parent(), Some(self.scope.as_path()));
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap();
+        assert!(name.starts_with(&format!("{prefix}-{}-", std::process::id())));
+        assert_eq!(
+            self.client.execute(FsRequest::IsDir(path.clone())).unwrap(),
+            FsResponse::Bool(true)
+        );
+        path
+    }
+}
+
+impl Drop for ScopedFs {
+    fn drop(&mut self) {
+        let _ = self
+            .client
+            .execute(FsRequest::RemoveDirAll(self.scope.clone()));
+    }
+}
+
+#[track_caller]
+fn assert_unit(client: &SystemFsClient, request: FsRequest) {
+    assert_eq!(client.execute(request).unwrap(), FsResponse::Unit);
+}
+
+#[track_caller]
+fn assert_bool(client: &SystemFsClient, request: FsRequest, expected: bool) {
+    assert_eq!(client.execute(request).unwrap(), FsResponse::Bool(expected));
+}
+
+#[track_caller]
+fn assert_bytes(client: &SystemFsClient, path: impl Into<PathBuf>, expected: &[u8]) {
+    assert_eq!(
+        client.execute(FsRequest::ReadBytes(path.into())).unwrap(),
+        FsResponse::Bytes(expected.to_vec())
+    );
+}
+
+#[track_caller]
+fn assert_io(client: &SystemFsClient, request: FsRequest, detail: String) {
+    assert_eq!(client.execute(request).unwrap_err(), FsError::Io(detail));
+}
+
+fn write_file(client: &SystemFsClient, path: PathBuf, bytes: &[u8]) {
+    assert_unit(
+        client,
+        FsRequest::WriteBytes {
+            path,
+            bytes: bytes.to_vec(),
+        },
+    );
+}
 
 #[test]
 fn fs_config_validates_purely() {
@@ -84,3 +194,12 @@ fn memory_and_spy_fs_record_operations() {
     assert_eq!(entries[1].seq, 2);
     assert!(entries[1].outcome.is_err());
 }
+
+#[path = "system_test/copy_tree.rs"]
+mod copy_tree;
+
+#[path = "system_test/file_operations.rs"]
+mod file_operations;
+
+#[path = "system_test/inspection.rs"]
+mod inspection;

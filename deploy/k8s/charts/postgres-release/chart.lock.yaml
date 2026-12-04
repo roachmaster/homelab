@@ -1,0 +1,7 @@
+chart: cloudpirates/postgres
+repository: https://cloudpirates-io.github.io/helm-charts
+version: 0.22.1
+app_version: 18.7.0
+archive_sha256: b91ff42303454341cc157eb259056b5d70dc8fff667ebe3c8c597811c89702bf
+data_sha256: 8feba2e4277b88c71802e6fde102e2440c7bab17b2c17c9f5bf38daa74678425
+rendered_sha256: 3005a0f385fdd6d7c168140caba3b23046cba9b3a970cc10a0a9aa43fa885e4b

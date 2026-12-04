@@ -95,6 +95,23 @@ impl IsolatedCheckRunner {
         repository: &Path,
         stop: &AtomicBool,
     ) -> Result<VerificationReport, VerificationFailure> {
+        self.run_inner_with(
+            job,
+            repository,
+            stop,
+            &SystemProcessSession::default(),
+            attempt_helper::stage,
+        )
+    }
+
+    fn run_inner_with(
+        &mut self,
+        job: &Value,
+        repository: &Path,
+        stop: &AtomicBool,
+        session: &dyn ProcessSessionOps,
+        stage_companion: fn(&Path, &str) -> std::io::Result<std::path::PathBuf>,
+    ) -> Result<VerificationReport, VerificationFailure> {
         let directory = repository
             .parent()
             .unwrap_or_else(|| Path::new("/"))
@@ -157,7 +174,7 @@ impl IsolatedCheckRunner {
         }
         let unavailable = || fail_report(&self.config.checks, "verification_process_unavailable");
         let helper =
-            attempt_helper::stage(&directory, attempt_helper::CHECKS).map_err(|_| unavailable())?;
+            stage_companion(&directory, attempt_helper::CHECKS).map_err(|_| unavailable())?;
         let plan = directory.join("checks.json");
         let mut output = exclusive_output(&plan).map_err(|_| unavailable())?;
         serde_json::to_writer(&mut output, &self.config.checks).map_err(|_| unavailable())?;
@@ -263,7 +280,7 @@ impl IsolatedCheckRunner {
                 ("PATH".to_string(), "/usr/bin:/bin".to_string()),
                 ("LANG".to_string(), "C.UTF-8".to_string()),
             ]);
-            let mut handle = match SystemProcessSession::default().spawn(StreamSpawnRequest {
+            let mut handle = match session.spawn(StreamSpawnRequest {
                 argv,
                 cwd: None,
                 env: EnvPolicy::Cleared {
@@ -487,3 +504,7 @@ impl ChecksPort for IsolatedCheckRunner {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "publication_checks_workflow_tests.rs"]
+mod workflow_tests;

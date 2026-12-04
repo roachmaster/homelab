@@ -1,0 +1,179 @@
+//! Resolve the private K3s broker and apply the declared JetStream topology.
+
+use crate::error::K8sError;
+use crate::mcp_release::small_file;
+use crate::port::{K3sRequest, K3sResponse, KubectlOutput};
+use crate::validation::validate_dns_label;
+use forge_clients::fs::FsOps;
+use forge_clients::jetstream::{
+    ConfigureReport, ConfigureRequest, Credentials, JetStreamError, Topology,
+};
+use forge_core::io_client::IoClient;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeSet, net::Ipv4Addr, path::Path, time::Duration};
+
+pub const NAMESPACE: &str = "cicd";
+const SERVICE: &str = "forge-jetstream";
+const PORT: u16 = 4222;
+const MIB: i64 = 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Declaration {
+    task_max_bytes: i64,
+    release_max_bytes: i64,
+    release_max_age_seconds: u64,
+    task_pools: Vec<String>,
+    #[serde(default)]
+    retire_empty_task_consumers: Vec<String>,
+    release_consumers: Vec<String>,
+}
+
+impl Declaration {
+    fn topology(self) -> Result<Topology, K8sError> {
+        if !(MIB..=512 * MIB).contains(&self.task_max_bytes)
+            || !(MIB..=128 * MIB).contains(&self.release_max_bytes)
+            || !(60..=31 * 86400).contains(&self.release_max_age_seconds)
+        {
+            return Err(K8sError::Validation(
+                "JetStream capacity or retention is outside its declared envelope".into(),
+            ));
+        }
+        validate_consumers("task pool", &self.task_pools)?;
+        validate_consumers("release consumer", &self.release_consumers)?;
+        if !self.retire_empty_task_consumers.is_empty() {
+            validate_consumers("retiring task consumer", &self.retire_empty_task_consumers)?;
+            if self
+                .retire_empty_task_consumers
+                .iter()
+                .any(|name| self.task_pools.contains(name))
+            {
+                return Err(K8sError::Validation(
+                    "active task pools cannot be retired".into(),
+                ));
+            }
+        }
+        Ok(Topology {
+            task_max_bytes: self.task_max_bytes,
+            release_max_bytes: self.release_max_bytes,
+            release_max_age: Duration::from_secs(self.release_max_age_seconds),
+            task_pools: self.task_pools,
+            retire_empty_task_consumers: self.retire_empty_task_consumers,
+            release_consumers: self.release_consumers,
+        })
+    }
+}
+
+fn validate_consumers(field: &str, values: &[String]) -> Result<(), K8sError> {
+    if values.is_empty() || values.len() > 32 {
+        return Err(K8sError::Validation(format!("invalid {field} count")));
+    }
+    let mut seen = BTreeSet::new();
+    for value in values {
+        validate_dns_label(field, value)?;
+        if !seen.insert(value) {
+            return Err(K8sError::Validation(format!("duplicate {field}")));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Admin {
+    username: String,
+    password: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub task_consumers: usize,
+    pub release_consumers: usize,
+}
+
+pub fn configure(
+    fs: &dyn FsOps,
+    k3s: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    broker: &impl IoClient<
+        Request = ConfigureRequest,
+        Response = ConfigureReport,
+        Error = JetStreamError,
+    >,
+    path: &Path,
+) -> Result<Report, K8sError> {
+    let declaration = small_file(fs, path, 16 * 1024)?;
+    let declaration: Declaration = serde_yaml_ng::from_slice(&declaration)
+        .map_err(|_| K8sError::Validation("invalid JetStream declaration".into()))?;
+    let topology = declaration.topology()?;
+
+    let service = k3s.execute(K3sRequest::KubectlGet {
+        resource: format!("service/{SERVICE}"),
+        namespace: Some(NAMESPACE.into()),
+        all_namespaces: false,
+        selector: None,
+        output: Some(KubectlOutput::Json),
+    })?;
+    if service.exit_code != 0 {
+        return Err(K8sError::NotReady(
+            "private JetStream Service is unavailable".into(),
+        ));
+    }
+    let endpoint = endpoint(&service.stdout)?;
+
+    let secret = k3s.execute(K3sRequest::ReadJetStreamAdmin)?;
+    if secret.exit_code != 0 {
+        return Err(K8sError::NotReady(
+            "JetStream administrator Secret is unavailable".into(),
+        ));
+    }
+    let admin: Admin = serde_json::from_slice(&secret.stdout)
+        .map_err(|_| K8sError::Validation("invalid JetStream administrator Secret".into()))?;
+    if admin.username != "admin" || admin.password.len() < 32 {
+        return Err(K8sError::Validation(
+            "incomplete JetStream administrator Secret".into(),
+        ));
+    }
+    let report = broker
+        .execute(ConfigureRequest {
+            endpoint,
+            credentials: Credentials {
+                username: admin.username,
+                password: admin.password,
+            },
+            topology,
+        })
+        .map_err(|error| K8sError::NotReady(error.to_string()))?;
+    Ok(Report {
+        task_consumers: report.task_consumers,
+        release_consumers: report.release_consumers,
+    })
+}
+
+fn endpoint(service: &[u8]) -> Result<String, K8sError> {
+    let invalid = || K8sError::Validation("expected the private Forge JetStream Service".into());
+    let service: Value = serde_json::from_slice(service).map_err(|_| invalid())?;
+    let matches = |path, value| service.pointer(path).and_then(Value::as_str) == Some(value);
+    let ports = service.pointer("/spec/ports").and_then(Value::as_array);
+    if !matches("/metadata/name", SERVICE)
+        || !matches("/metadata/namespace", NAMESPACE)
+        || !matches("/metadata/annotations/meta.helm.sh~1release-name", SERVICE)
+        || !matches("/spec/selector/app.kubernetes.io~1name", SERVICE)
+        || !matches("/spec/type", "ClusterIP")
+        || service
+            .pointer("/spec/externalIPs")
+            .and_then(Value::as_array)
+            .is_some_and(|ips| !ips.is_empty())
+        || !ports.is_some_and(|ports| {
+            ports.len() == 1 && ports[0]["port"].as_u64() == Some(u64::from(PORT))
+        })
+    {
+        return Err(invalid());
+    }
+    let ip = service
+        .pointer("/spec/clusterIP")
+        .and_then(Value::as_str)
+        .and_then(|value| value.parse::<Ipv4Addr>().ok())
+        .filter(Ipv4Addr::is_private)
+        .ok_or_else(invalid)?;
+    Ok(format!("nats://{ip}:{PORT}"))
+}

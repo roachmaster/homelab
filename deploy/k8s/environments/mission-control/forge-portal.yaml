@@ -1,0 +1,18 @@
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+role: portal
+release:
+  sourceRef: refs/heads/main
+  commit: 1d6f0f57f296db79da6c68ade336b610d0712403
+  sha256: 9016c7ddfeda3e39663145dea67f4d963fa4b5761709caa9c0719c93caf28a95
+  binaryPath: /opt/homelab-forge/releases/portal-auto-1d6f0f57f296db79da6c68ade336b610d0712403-63dcb2b3-bd03-4539-a132-ab3b859e1bd8/bin/forge-ide-web-host
+portal:
+  assetsManifestSha256: 8f8b862f29116b084a1cba19fde2e0442d4378c0816fa0d1a6b7c0fff8991ea7
+  bridgeImage: docker.io/library/haproxy:3.2-alpine@sha256:6e68cf7542cc9e23f052ce6bf95af9d3373685fe1f766caa58a6620188f34099
+  configPath: /etc/homelab-forge/web/automatic-63dcb2b3-bd03-4539-a132-ab3b859e1bd8.json
+  files:
+    - {name: portal-config, path: /etc/homelab-forge/web/automatic-63dcb2b3-bd03-4539-a132-ab3b859e1bd8.json}
+    - {name: agent-root, path: /etc/homelab-forge/web/ca.der}
+    - {name: agent-certificate, path: /etc/homelab-forge/web/client.der}
+    - {name: agent-key, path: /etc/homelab-forge/web/client.key.der}
+    - {name: runner-token, path: /etc/homelab-forge/web/agent-runner.token}
+    - {name: presence-token, path: /etc/homelab-forge/web/mcp-presence-reader.token}

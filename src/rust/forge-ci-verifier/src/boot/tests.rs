@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-ci-verifier`.
+
 use super::*;
 use crate::boot::memory::{MemoryProcess, MemorySeed, MemoryStageEmitter, MemoryVerifierFs};
 use crate::ProcessAuthority;

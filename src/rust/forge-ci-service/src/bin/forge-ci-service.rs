@@ -3,7 +3,7 @@
 //! until SIGINT/SIGTERM.
 
 use forge_ci_service::boot::{register as register_service, RunningCiService};
-use forge_ci_service::config::load_config_file;
+use forge_ci_service::config::{load_config_file, ServiceMode};
 use forge_ci_service::http::token_fingerprint;
 use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
 use forge_clients::fs::{FsConfig, FsService, SystemFsClient};
@@ -11,6 +11,7 @@ use forge_clients::process::ProcessSessionConfig;
 use forge_core::bootstrap::Registry;
 use forge_core::provider::Factory;
 use forge_jenkins::native_policy::{native_policy_sha256, NATIVE_PROFILE};
+use forge_jenkins::pipeline_policy::PIPELINE_PROFILE;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,9 +44,12 @@ fn run_daemon() -> Result<(), String> {
     let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
     let cfg = load_config_file(&fs, &cfg_path).map_err(|e| e.to_string())?;
 
-    let facade_cfg = FacadeConfig::empty()
-        .with_fs(CoreMode::Production(FsConfig::default()))
-        .with_process_session(CoreMode::Production(ProcessSessionConfig));
+    let facade_cfg = match cfg.mode {
+        ServiceMode::Verification => FacadeConfig::empty()
+            .with_fs(CoreMode::Production(FsConfig::default()))
+            .with_process_session(CoreMode::Production(ProcessSessionConfig)),
+        ServiceMode::Planning => FacadeConfig::empty(),
+    };
     let frozen = Registry::new()
         .register(register_clients(facade_cfg).map_err(|e| e.to_string())?)
         .map_err(|e| format!("{:?}", e.reason()))?
@@ -61,14 +65,17 @@ fn run_daemon() -> Result<(), String> {
         .create()
         .map_err(|e| e.to_string())?;
 
+    let verifies = cfg.mode == ServiceMode::Verification;
     println!(
         "{}",
         serde_json::json!({
             "service": "forge-ci-service",
             "bind_addr": runtime.bound_addr().to_string(),
             "token_fingerprint": token_fingerprint(&cfg.bearer_token),
-            "verification_profile": NATIVE_PROFILE,
-            "policy_sha256": native_policy_sha256(),
+            "mode": cfg.mode,
+            "pipeline_plan_profile": PIPELINE_PROFILE,
+            "verification_profile": verifies.then_some(NATIVE_PROFILE),
+            "policy_sha256": verifies.then(native_policy_sha256),
         })
     );
 

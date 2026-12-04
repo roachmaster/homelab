@@ -56,6 +56,41 @@ replaces the scan with true delivery (outbox relay + durable queue). Until
 it lands, this contract is the whole delivery story, and any delivery work
 that assumes more than it is building on a falsehood.
 
+## K3s target with NATS JetStream
+
+PostgreSQL owns task state, leases, retry budgets, failures, and audit history.
+Forge commits a task change and its delivery event in the same database
+transaction. The existing task event log supplies the outbox. The Forge
+outbox relay publishes committed events to JetStream and records each
+publication after the broker acknowledges it. A failed or uncertain publish
+leaves the event eligible for another publish with the same `Nats-Msg-Id`.
+[JetStream publisher deduplication](https://docs.nats.io/using-nats/developing-with-nats/js/model_deep_dive#message-deduplication)
+
+Use a file-backed work-queue stream for task dispatch. An eligible worker
+pool shares a durable pull consumer. An agent proxy acknowledges a delivery
+after PostgreSQL commits its claim or confirms a durable disposition for
+the notification. Transport redelivery can happen more than once. The
+PostgreSQL claim prevents a second lease for the same attempt, and the
+retry path fences expired owners and handles abandoned leases.
+[JetStream consumers](https://docs.nats.io/nats-concepts/jetstream/consumers)
+
+Forge records dead-lettered attempts in PostgreSQL and evaluates the
+original task under its existing retry policy. An eligible retry commits
+its next attempt and delivery event together. JetStream redelivery and
+Forge work retries track separate events and counters.
+
+Release-ready announcements use a separate bounded stream. Each intended
+service has independent durable delivery progress and can reconcile to the
+current published version after older announcements expire.
+[JetStream stream retention](https://docs.nats.io/nats-concepts/jetstream/streams)
+
+Forge deploys JetStream as a private K3s ClusterIP service with file storage on a
+dedicated PVC, subject permissions for each service identity, and one
+replica on Mission Control. A full task stream rejects new publications
+and leaves them pending in PostgreSQL. The PVC survives a pod restart.
+Host or disk failures require recovery on the single-node cluster.
+[Forge deployment specification](../../src/rust/forge-scene/features/forge_jetstream_k3s.feature)
+
 ## Verification
 
 `deploy/mission-control/agent-runner/test_work_delivery_contract.py`

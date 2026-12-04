@@ -535,21 +535,58 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
+    workspace_graph(
+        fs,
+        proc,
+        repo_root,
+        metadata_override,
+        rust_ast_override,
+        true,
+    )
+}
+
+/// Build the dependency graph needed for a Cargo build without requiring
+/// a complete IDE reference index.
+pub(crate) fn build_compilation_graph<F, P>(
+    fs: &F,
+    proc: &P,
+    repo_root: &Path,
+) -> Result<Value, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let mut graph = workspace_graph(fs, proc, repo_root, None, None, false)?;
+    graph["graph_kind"] = json!("cargo-compilation");
+    Ok(graph)
+}
+
+fn workspace_graph<F, P>(
+    fs: &F,
+    proc: &P,
+    repo_root: &Path,
+    metadata_override: Option<Value>,
+    rust_ast_override: Option<Value>,
+    include_rust_index: bool,
+) -> Result<Value, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
     let rust_root = repo_root.join("src/rust");
     let manifest = rust_root.join("Cargo.toml");
     let metadata = match metadata_override {
         Some(m) => m,
         None => run_cargo_metadata(proc, &manifest)?,
     };
-    let rust_ast = match rust_ast_override {
-        Some(a) => a,
-        None => run_forge_ide_ast_graph(proc, &rust_root, &manifest)?,
+    let rust_ast = match (include_rust_index, rust_ast_override) {
+        (true, Some(report)) => report,
+        (true, None) => run_forge_ide_ast_graph(proc, &rust_root, &manifest)?,
+        (false, _) => Value::Null,
     };
 
-    let mut complete = rust_ast
-        .get("complete")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let mut complete =
+        !include_rust_index || rust_ast.get("complete").and_then(Value::as_bool) == Some(true);
     let mut incomplete_reasons: Vec<String> = Vec::new();
     if !complete {
         incomplete_reasons.push("rust_ast_report_incomplete".into());
@@ -596,6 +633,18 @@ where
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if !include_rust_index
+        && (packages.is_empty()
+            || packages.iter().any(|package| {
+                package["name"].as_str().is_none()
+                    || package["manifest_path"].as_str().is_none()
+                    || !package["dependencies"].is_array()
+            }))
+    {
+        return Err(RepoToolError::Parse(
+            "incomplete Cargo workspace metadata".into(),
+        ));
+    }
     let workspace_crate_names: BTreeSet<String> = packages
         .iter()
         .filter_map(|p| p.get("name").and_then(Value::as_str).map(String::from))
@@ -771,6 +820,9 @@ where
             let Some(dep_name) = dep.get("name").and_then(Value::as_str) else {
                 continue;
             };
+            if !include_rust_index && dep.get("source").is_some_and(|source| !source.is_null()) {
+                continue;
+            }
             if !workspace_crate_names.contains(dep_name) {
                 continue;
             }

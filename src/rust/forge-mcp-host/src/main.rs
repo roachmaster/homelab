@@ -4,10 +4,11 @@
 //! external effects; live only when explicitly configured), validates the
 //! selection before construction, and then opens stdio or Streamable HTTP.
 
-use forge_mcp_host::{Backend, FakePort, LivePort, McpServer};
+use forge_core::provider::InstanceProvider;
+use forge_mcp_host::{boot, Backend, FakePort, McpServer};
 
 struct Config {
-    backend: Backend,
+    server: McpServer,
     http_addr: Option<String>,
 }
 
@@ -23,28 +24,31 @@ fn configure() -> Result<Config, Box<dyn std::error::Error>> {
             other => return Err(format!("unknown argument {other}").into()),
         }
     }
-    let backend = match std::env::var("FORGE_MCP_BACKEND").as_deref() {
+    let server = match std::env::var("FORGE_MCP_BACKEND").as_deref() {
         Ok("live") => {
             let token = match std::env::var("FORGE_MCP_TOKEN_FILE") {
                 Ok(path) => Some(std::fs::read_to_string(&path)?.trim().to_owned()),
                 Err(_) => None,
             };
-            Backend::Live(LivePort::new(
-                std::env::var("FORGE_MCP_PG_DSN").ok(),
-                std::env::var("FORGE_MCP_DISPATCH_URL")
+            boot::assemble(boot::Config {
+                pg_dsn: std::env::var("FORGE_MCP_PG_DSN").ok(),
+                dispatch_url: std::env::var("FORGE_MCP_DISPATCH_URL")
                     .unwrap_or_else(|_| "http://127.0.0.1:18083/v1/dispatch".into()),
                 token,
-            ))
+                require_mission_control: false,
+            })?
+            .acquire()?
+            .clone()
         }
-        _ => Backend::Fake(FakePort),
+        _ => McpServer::new(Backend::Fake(FakePort)),
     };
-    Ok(Config { backend, http_addr })
+    Ok(Config { server, http_addr })
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = configure()?;
-    let handler = McpServer::new(config.backend);
+    let handler = config.server;
     match config.http_addr {
         Some(addr) => {
             use rmcp::transport::streamable_http_server::{

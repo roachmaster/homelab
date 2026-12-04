@@ -38,6 +38,14 @@ fn validates_loopback_token_paths_and_bounds_purely() {
     rel_cmd.check_command = vec!["forge-native-ci-check".into()];
     assert!(rel_cmd.validate().is_err());
 
+    let mut planning = valid.clone();
+    planning.mode = ServiceMode::Planning;
+    assert!(planning.validate().is_err());
+    planning.check_command.clear();
+    assert!(planning.validate().is_ok());
+    planning.mode = ServiceMode::Verification;
+    assert!(planning.validate().is_err());
+
     let mut bad_timeout = valid;
     bad_timeout.timeout_seconds = 0;
     assert!(bad_timeout.validate().is_err());
@@ -59,6 +67,7 @@ fn shipped_example_config_validates_through_binary_loader_and_avoids_portal_port
 
     let cfg = load_config_file(&fs, Path::new("/etc/homelab-forge/ci-service/config.json"))
         .expect("shipped example config must pass binary load_config_file validation");
+    assert_eq!(cfg.mode, ServiceMode::Verification);
     assert_eq!(cfg.bind_addr.port(), 8792);
     assert_ne!(cfg.bind_addr.port(), 8788, "must not take portal port 8788");
     assert!(cfg.bind_addr.ip().is_loopback());

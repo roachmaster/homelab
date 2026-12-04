@@ -8,6 +8,7 @@ allowed_edges:
   - { source: forge-ci-service, target: forge-jenkins, kind: normal }
   - { source: forge-ci-service, target: forge-scene, kind: dev }
   - { source: forge-k8s, target: forge-core, kind: normal }
+  - { source: forge-k8s, target: forge-macros, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: dev }
   - { source: forge-jenkins, target: forge-core, kind: normal }
@@ -29,12 +30,17 @@ allowed_edges:
   - { source: forge-services, target: forge-clients, kind: dev }
   - { source: forge-services, target: forge-scene, kind: dev }
   - { source: forge-studio, target: forge-core, kind: normal }
+  - { source: forge-studio, target: forge-postgres, kind: normal }
   - { source: forge-studio, target: forge-clients, kind: normal }
   - { source: forge-studio, target: forge-clients, kind: dev }
   - { source: forge-studio, target: forge-scene, kind: dev }
   - { source: forge-clients, target: forge-core, kind: normal }
   - { source: forge-clients, target: forge-macros, kind: normal }
   - { source: forge-mcp-db, target: forge-core, kind: normal }
+  - { source: forge-mcp-db, target: forge-mcp, kind: normal }
+  - { source: forge-mcp-db, target: forge-macros, kind: normal }
+  - { source: forge-mcp-db, target: forge-postgres, kind: normal }
+  - { source: forge-mcp-db, target: forge-postgres, kind: dev }
   - { source: forge-ide-ui, target: forge-macros, kind: normal }
   - { source: forge-ide-web, target: forge-ide-ui, kind: normal }
   - { source: forge-ide-web, target: forge-core, kind: normal }
@@ -54,6 +60,7 @@ allowed_edges:
   - { source: forge-scene, target: forge-ci-service, kind: dev }
   - { source: forge-scene, target: forge-k8s, kind: dev }
   - { source: forge-scene, target: forge-mcp-db, kind: dev }
+  - { source: forge-scene, target: forge-postgres, kind: dev }
   - { source: forge-scene, target: forge-core, kind: dev }
   - { source: forge-scene, target: forge-foundation, kind: dev }
   - { source: forge-scene, target: forge-jobs, kind: dev }
@@ -97,9 +104,8 @@ allowed_edges:
   - { source: forge-terminal, target: forge-jobs, kind: normal }
   - { source: forge-mcp, target: forge-core, kind: normal }
   - { source: forge-mcp-host, target: forge-core, kind: normal }
+  - { source: forge-mcp-host, target: forge-postgres, kind: normal }
   - { source: forge-mcp-host, target: forge-mcp, kind: normal }
-  - { source: forge-postgres, target: forge-mcp-db, kind: dev }
-  - { source: forge-postgres, target: forge-scene, kind: dev }
   - { source: forge-postgres, target: forge-core, kind: normal }
   - { source: forge-postgres, target: forge-macros, kind: normal }
   - { source: forge-postgres, target: forge-clients, kind: normal }
@@ -132,6 +138,7 @@ allowed_edges:
   - { source: forge-host, target: forge-usage, kind: normal }
   - { source: forge-host, target: forge-postgres, kind: normal }
   - { source: forge-host, target: forge-postgres, kind: dev }
+  - { source: forge-host, target: forge-mcp-db, kind: dev }
   - { source: forge-host, target: forge-work, kind: dev }
   - { source: forge-host, target: forge-scene, kind: dev }
   - { source: forge-design-forge, target: forge-core, kind: normal }
@@ -148,6 +155,7 @@ allowed_edges:
   - { source: forge-repo-tools, target: forge-macros, kind: normal }
   - { source: forge-repo-tools, target: forge-clients, kind: normal }
   - { source: forge-repo-tools, target: forge-clients, kind: dev }
+  - { source: forge-hello-service, target: forge-core, kind: normal }
 
 workspace_members:
   - forge-ci-verifier
@@ -200,7 +208,7 @@ external_allowed:
     crates: [serde, serde_json, sha2, uuid, ctrlc]
   - kind: normal
     package: forge-k8s
-    crates: [serde, serde_json, serde_yaml_ng, sha2]
+    crates: [serde, serde_json, serde_yaml_ng, sha2, ureq]
   - kind: normal
     package: forge-hello-service
     crates: [serde, serde_json, ctrlc]
@@ -224,10 +232,13 @@ external_allowed:
     crates: [serde, serde_json, sha2, tokio, tokio-postgres, uuid]
   - kind: normal
     package: forge-mcp-db
-    crates: [serde_json, sha2, base64, tokio, tokio-postgres, rusqlite, nix, uuid, chrono]
+    crates: [serde, serde_json, sha2, base64, tokio, tokio-postgres, rusqlite, nix, uuid, chrono, ureq]
   - kind: normal
     package: forge-host
     crates: [serde_json, ctrlc, ureq]
+  - kind: dev
+    package: forge-host
+    crates: [tokio]
   - kind: normal
     package: forge-ide-ui
     crates: [serde]
@@ -263,13 +274,13 @@ external_allowed:
     crates: [tokio, rmcp, serde, serde_json, reqwest, tokio-postgres, uuid, axum]
   - kind: normal
     package: forge-postgres
-    crates: [bytes, futures-util, chrono, nix, serde_json, sha2, tokio, tokio-postgres, uuid]
+    crates: [bytes, ctrlc, futures-util, chrono, nix, serde_json, sha2, tokio, tokio-postgres, uuid]
   - kind: normal
     package: forge-work
     crates: [serde_json, sha2, uuid]
   - kind: normal
     package: forge-clients
-    crates: [nix]
+    crates: [async-nats, futures-util, nix, tokio]
   - kind: normal
     package: forge-work-worker
     crates: [serde_json, sha2, uuid, nix]
@@ -296,7 +307,7 @@ external_allowed:
     crates: [trybuild]
   - kind: dev
     package: forge-scene
-    crates: [uuid, tokio]
+    crates: [uuid, tokio, tokio-postgres]
   - kind: dev
     package: forge-ide-ui
     crates: [serde_json]

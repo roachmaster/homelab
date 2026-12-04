@@ -324,3 +324,6 @@ fn producer_walks_the_lifecycle_and_emits_each_transition() {
     assert_eq!(emitted_file.len(), 3);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[path = "progress_workflow_tests.rs"]
+mod progress_workflow;

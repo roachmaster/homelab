@@ -64,6 +64,145 @@ Working rules that go with it:
 - A branch merges when its in-memory stages pass. Out-of-memory tests
   never gate a branch.
 
+### CI/CD acceptance features
+
+The pipeline acceptance specification defines the evidence required to advance
+at each gate and the outcome when that evidence is missing or invalid.
+
+- [Plan review](../../src/rust/forge-scene/features/forge_pipeline_plan_review.feature) defines the brief, the record for each requested redo, and how reviewers evaluate compromises.
+- [Agent proxy](../../src/rust/forge-scene/features/forge_pipeline_agent_proxy.feature) owns the assigned PostgreSQL events, persistent workspace, and feature CI for one agent.
+- [Agent handoff](../../src/rust/forge-scene/features/forge_pipeline_agent_handoff.feature) lets idle, eligible agents claim released work without sharing branches or volumes.
+- [Branch verification](../../src/rust/forge-scene/features/forge_pipeline_branch_verification.feature) qualifies a reviewed candidate commit for merge.
+- [Main merge lock](../../src/rust/forge-scene/features/forge_pipeline_main_merge_lock.feature) serializes approved merges and notifies agents to sync after main changes.
+- [Main verification](../../src/rust/forge-scene/features/forge_pipeline_main_verification.feature) qualifies the exact merged source for release.
+- [Main recovery](../../src/rust/forge-scene/features/forge_pipeline_main_recovery.feature) holds merges after a failed main test and prioritizes the repair.
+- [Dead-letter queue](../../src/rust/forge-scene/features/forge_pipeline_dead_letter.feature) preserves terminal failures and supports authorized replay.
+- [Release branch](../../src/rust/forge-scene/features/forge_pipeline_release_branch.feature) promotes the verified delta and triggers K3s deployment.
+- [Artifact distribution](../../src/rust/forge-scene/features/forge_pipeline_artifact_distribution.feature) publishes release binaries to the global PVC and delivers them to service PVCs.
+- [K3s promotion](../../src/rust/forge-scene/features/forge_pipeline_k3s_promotion.feature) defines when a verified artifact can be applied and declared healthy.
+
+Plan review sends one consolidated revision request per round and records
+each blocker against the accepted brief. The planner can resolve a blocker
+with a correction or an alternative that satisfies the same requirement.
+Repeated disagreements receive independent review within the existing retry
+budget.
+
+Forge runs one logical K3s proxy microservice per agent. Its Git-tracked
+declaration selects a released binary using the shared base image and
+`FORGE_ROLE=agent-proxy`, with the agent identity configured separately. The
+proxy claims that agent's work from the authenticated PostgreSQL event stream,
+reconciles the PVC, runs branch CI, and records progress and verdicts in
+PostgreSQL. A replacement resumes from those records and reuses the claim.
+A passing candidate enters the reviewed merge workflow, which owns the
+handoff to main verification.
+
+Feature work belongs to the event and the proxy holds a renewable lease.
+An agent that cannot continue can release its work through Forge, an
+authorized caller can revoke ownership, and an expired lease is recovered
+automatically. An idle, eligible agent can claim the same event and continue
+from its durable checkpoint on its own branch and PVC. The handoff preserves
+review history and retry budgets. An expired or revoked owner loses authority
+to complete or publish the event.
+
+A portable checkpoint contains the task's changes and progress independently
+of the agent's claim. After an unexpected exit, a successor resumes from the
+last completed checkpoint or reconstructs from the brief and retained evidence.
+
+Each agent has one persistent feature branch and one dedicated Kubernetes
+persistent volume claim for its checkout and compiled binary cache. Replacement
+workers reuse their agent's claim. Branch verification requires zero compilation
+errors, zero unit and component test failures, and **strictly more than 85
+percent** line coverage. Use the candidate's own executable Rust workspace
+lines and the branch test suites to measure coverage. Compare the unrounded
+measurement to the threshold. The
+[historical workspace baseline](code-specification-sheet.md#4-coverage) was
+55.5 percent, so qualification requires a fresh measurement and coverage work
+where the candidate falls short.
+
+An approved pull request acquires the main merge lock when its turn arrives.
+Forge sends a pending notice to the other agent proxies when it grants the
+lock. After confirming the merge, Forge records the result and sends a durable
+main-updated event. Each proxy can sync and recheck its own branch while the
+queue waits. The lock stays held until the full main test matrix passes and
+Forge durably records the passing receipt and release candidate.
+
+Main compilation compares the confirmed merge with main immediately before
+the merge. It recompiles changed crates and their transitive dependents.
+A declared root crate change selects the full workspace. An incomplete
+dependency graph triggers replanning, and a merge with no Rust build input
+changes skips recompilation. This compilation policy preserves the required
+main verification stages. The
+[existing one-hop planner](../../src/rust/forge-scene/features/forge_repo_affected.feature)
+has a narrower scope than the main build policy.
+
+A complete main receipt includes the executed Playwright journeys and QA
+assertions, PostgreSQL integration tests, and K3s smoke evidence. Forge runs the
+deployment smoke against candidate binaries, assets, and tracked role
+declarations in a disposable environment before promotion. It verifies role
+startup, readiness, authenticated requests, PostgreSQL event delivery to the
+agent proxy, and teardown. Each required suite must show executed tests and a
+verdict. The browser QA harness checks are recorded separately from the
+Playwright journeys.
+
+Smoke also rehearses dependency transitions from supported running versions
+and database schemas. Its receipt records the tested artifact manifest and
+the inputs needed to reproduce the release build.
+
+When a required main test fails, Forge preserves the merged change, opens a
+high-priority repair task, and holds ordinary merges. Queued pull requests keep
+their place while agents continue working on their own branches. The reviewed
+repair linked to the active failure can merge after the branch gate and the
+previously failing tests pass on the candidate integrated with current main.
+Forge tells waiting owners at hold entry to expect a sync. Once the repair
+merge is confirmed, the durable main-updated notice tells their proxies to
+fetch and integrate current main and recheck their candidates while main
+verification runs. The queue resumes after required post-merge checks pass and
+Forge records the repaired release candidate. Each waiting pull request keeps
+its position and must sync and pass its required checks before it can proceed.
+
+When a repair is dead-lettered, Forge schedules a linked high-priority repair
+if a different approach is available within the active failure's budget.
+If recovery stalls, the hold stays visible and new evidence or eligible
+capacity can trigger a bounded follow-up.
+
+The release candidate covers the verified delta from the current release branch
+to passing main. The release branch's only check is for merge conflicts.
+Forge fast-forwards along verified main history and reuses the passing main
+receipt for test evidence. All fixes enter through main. If the release branch
+moves while promotion is pending, Forge reconciles the remaining delta.
+Unexpected divergence enters recovery with the existing history intact.
+The confirmed branch update triggers Forge to build the release binaries and
+publish the versioned bundle to the global release PVC. Forge emits a durable
+release-ready event after the complete bundle is available. Each microservice
+copies the artifact for its declared role from the shared claim into its own
+PVC. The shared base image uses that local copy, and Forge confirms the
+running version after readiness and service health checks. Promotion,
+publication, and deployment run independently of the main merge lock.
+
+Only a bundle matching the smoke-tested artifacts can be published as ready.
+Discovery follows release-branch promotion order when builds finish out of
+order. During rollout, roles advance in a compatible order. A failed activation
+keeps the last healthy version serving or restores it for an in-place restart
+that supports the previous version against the current data.
+
+Git SHAs and artifact checksums are evidence for tracing and validating attempts.
+A mismatch triggers reconciliation within the existing event. Forge refreshes
+the candidate, replaces stale evidence, or restages the artifact as needed.
+Deterministic repairs run automatically. Conflicts that require judgment go
+to an authorized agent on the assigned feature branch, followed by review and
+verification. A failed required check records a failed verdict for that attempt.
+A non-retryable failure or an exhausted retry budget moves the work to a
+PostgreSQL-backed dead-letter queue. Forge records the terminal result and
+releases the active slot in the same transaction. Authorized callers can
+inspect the recorded evidence and replay repaired work through Forge. A replay
+creates a linked event and preserves the original failure. Queue progress
+requires no operator input.
+
+These acceptance scenarios describe the intended end-to-end contract. Existing
+executable component coverage includes [CI verdicts](../../src/rust/forge-scene/features/forge_ci_service.feature),
+[post-merge recovery](../../src/rust/forge-scene/features/post_merge_recovery.feature),
+and [Helm preflight and smoke checks](../../src/rust/forge-scene/features/forge_k8s_helm.feature).
+
 ## 2. Historical measured state (2026-11-22)
 
 At that checkpoint, `make ci` used **11 cargo configurations**: 1 all-features workspace

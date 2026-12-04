@@ -8,7 +8,7 @@
 
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::canonical::sha256_hex;
-use forge_work::decision_requests::{PlanDecideRequest, ReviewDecideRequest};
+use forge_work::decision_requests::ReviewDecideRequest;
 use forge_work::execution_policy::sha256_canonical;
 use forge_work::external_grants::{EvidenceLock, ExternalGrantProvider};
 use forge_work::external_workflow::{ExternalProfileInfo, ExternalWorkflowStore};
@@ -18,8 +18,7 @@ use forge_work::flow_config::{
 use forge_work::operator_dtos::ExternalPlanApproveOverride;
 use forge_work::pinned_recipe::PinnedRecipe;
 use forge_work::work_error::WorkError;
-use forge_work::work_requests::ResumeRequest;
-use forge_work::workflow::{CoordinatorConfig, WorkflowDecisionPort, WorkflowStore};
+use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -118,72 +117,6 @@ impl WorkflowCatalog for ResolvingCatalog {
     }
 }
 
-struct SagaDecisions;
-
-impl WorkflowDecisionPort for SagaDecisions {
-    fn plan_decide(&self, _request: &PlanDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide(&self, _request: &ReviewDecideRequest) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume(&self, request: &ResumeRequest) -> Result<Value, WorkError> {
-        Ok(json!({"status": "resumed", "task_id": request.task_id.to_string()}))
-    }
-    fn resume_corrected(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::reviewer_correction::BoundReviewerCorrectionAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_native_retry(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::workflow_ingress::BoundNativeRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn resume_plan_lineage(
-        &self,
-        _request: &ResumeRequest,
-        _authority: &forge_work::plan_lineage::BoundPlanLineageAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_preparation(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::workflow_ingress::BoundPreparationRetryAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_owner(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::owner_reverification::BoundOwnerVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn review_decide_postfix(
-        &self,
-        _request: &ReviewDecideRequest,
-        _authority: &forge_work::native_ci_postfix::BoundPostfixVerificationAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-    fn handoff_author(
-        &self,
-        _command: &forge_work::operator_dtos::AuthorHandoff,
-        _target_profile: &str,
-        _recipe: &PinnedRecipe,
-        _workspace_digest: Option<&str>,
-        _authority: &forge_work::agent_handoff::BoundAuthorHandoffAuthority,
-    ) -> Result<Value, WorkError> {
-        Ok(json!({}))
-    }
-}
-
 fn native_workflow_id() -> Uuid {
     Uuid::from_u128(701)
 }
@@ -267,6 +200,14 @@ impl ExternalGrantProvider for SagaGrants {
 }
 
 fn external_store(db: &SharedDb) -> ExternalWorkflowStore {
+    external_store_with_grants(db, false, None)
+}
+
+fn external_store_with_grants(
+    db: &SharedDb,
+    retry_events: bool,
+    grants: Option<Arc<dyn ExternalGrantProvider>>,
+) -> ExternalWorkflowStore {
     let policy = ExternalWorkflowPolicy::new(
         AUTHOR,
         REVIEWER,
@@ -305,8 +246,8 @@ fn external_store(db: &SharedDb) -> ExternalWorkflowStore {
         Arc::new(ExternalSagaTxFactory { db: db.clone() }),
         profiles,
         "content-v2".to_string(),
-        false,
-        None,
+        retry_events,
+        grants,
         Some(Arc::new(SagaGrants)),
         None,
     )
@@ -395,6 +336,18 @@ impl World {
     }
 
     fn native_store(&self) -> WorkflowStore {
+        self.native_store_with_repair_policy(json!({}))
+    }
+
+    fn native_store_with_repair_policy(&self, repair_policy: Value) -> WorkflowStore {
+        self.native_store_with_retry_events(repair_policy, false)
+    }
+
+    fn native_store_with_retry_events(
+        &self,
+        repair_policy: Value,
+        retry_events: bool,
+    ) -> WorkflowStore {
         let profile = |model: &str| CatalogProfile {
             execution_enabled: true,
             backend: "antigravity".to_string(),
@@ -421,16 +374,15 @@ impl World {
                 ProjectWorkflowPolicy::new("agy-author", "codex-reviewer", 3, false)
                     .expect("the project policy is valid"),
             )],
-            repair_policy: json!({}),
+            repair_policy,
             workflow_policy_compatibility: "forge-autonomy-v1".to_string(),
         };
         WorkflowStore::new(
             config,
             Box::new(ResolvingCatalog { profiles }),
             Box::new(SagaTxFactory { db: self.db() }),
-            Box::new(SagaDecisions),
             Box::new(native_matcher),
-            false,
+            retry_events,
         )
     }
 
@@ -786,3 +738,9 @@ fn saga_owner_recovery_feature() {
     .unwrap_or_else(|errors| panic!("saga_owner_recovery.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 2);
 }
+
+#[path = "saga_owner_control/cases.rs"]
+mod owner_control_cases;
+
+#[path = "saga_owner_control/external_recovery.rs"]
+mod external_recovery_cases;

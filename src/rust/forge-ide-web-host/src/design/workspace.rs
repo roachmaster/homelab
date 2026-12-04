@@ -53,7 +53,7 @@ pub(super) const BODY: &[Node] = &[
         element!(P [Class = "contract-note"]; text("Unsent Mail drafts are current-page and same-tab-handoff state, not durable cross-device drafts. The normal reload/leave guard is a separate path. Without configured runner persistence, the host’s bounded in-memory checkpoint fallback is lost on session rotation or host restart.")),
         element!(P;
             text("Source evidence: "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-postgres/src/workspace_store.rs"]; text("workspace transactions")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-postgres/src/manager/strategies/work/workspace_store.rs"]; text("workspace transactions")),
             text(" · "),
             element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-ide-web/src/generate/javascript.rs"]; text("generated checkpoint and navigation adapter")),
             text(" · "),

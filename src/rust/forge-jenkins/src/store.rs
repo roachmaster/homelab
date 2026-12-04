@@ -1,7 +1,7 @@
 //! The Jenkins store port (jenkins_store.py's JenkinsStore surface),
 //! its error taxonomy, the grant-scope SQL builders, and the row
 //! decoders shared by store implementations. The PostgreSQL
-//! implementation lives in forge-postgres (PgJenkinsStore); the SQL is
+//! implementation lives in forge-postgres (PgCiEventStore); the SQL is
 //! raw forge_agent.jenkins_* SQL, not the reconciler API envelope.
 
 use serde_json::Value;

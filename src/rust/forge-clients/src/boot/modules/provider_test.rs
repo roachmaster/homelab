@@ -1,3 +1,5 @@
+//! Facade runtime creation and provider acquisition tests.
+
 use super::*;
 
 #[test]

@@ -17,9 +17,9 @@ pub fn job() -> Value {
     })
 }
 pub fn request(job: &Value) -> Value {
-    let action = Uuid::parse_str(job["post_merge_id"].as_str().unwrap()).unwrap();
+    let action = forge_work_publication::post_merge::verification_action_id(job).unwrap();
     json!({
-        "action_id": job["post_merge_id"],
+        "action_id": action.to_string(),
         "prepare_action_id": Uuid::new_v5(&action, b"prepare-v1").to_string(),
         "workflow_id": job["workflow_id"],
         "project_alias": job["project_alias"],

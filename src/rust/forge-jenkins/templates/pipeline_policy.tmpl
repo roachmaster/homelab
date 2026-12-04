@@ -1,0 +1,16 @@
+/// Identity of the planning contract, separate from the admitted verifier profiles.
+pub const PIPELINE_PROFILE: &str = {{{profile.rust_str()}}};
+const LINE_COVERAGE_EXCLUSIVE_PERCENT: u8 = {{line_coverage_exclusive_percent}};
+const _: () = assert!(LINE_COVERAGE_EXCLUSIVE_PERCENT < 100);
+
+const BRANCH_GATES: &[PipelineGate] = &[
+{{#branch_gates}}
+    gate({{{.rust_str()}}}),
+{{/branch_gates}}
+];
+
+const MAIN_GATES: &[PipelineGate] = &[
+{{#main_gates}}
+    gate({{{.rust_str()}}}),
+{{/main_gates}}
+];

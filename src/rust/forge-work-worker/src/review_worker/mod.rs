@@ -394,3 +394,7 @@ pub(super) fn str_field(value: &Value, key: &str) -> Result<String, ReviewError>
 
 mod local;
 mod remote;
+
+#[cfg(test)]
+#[path = "remote_test.rs"]
+mod remote_tests;

@@ -1,0 +1,23 @@
+type: object
+allow_unknown: false
+fields:
+  version: { schema: int, required: true }
+  postgres_major: { schema: int, required: true }
+  held_migrations:
+    schema: { type: list, item: text }
+    required: true
+  phases:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          name: { schema: text, required: true }
+          database: { schema: text, required: true }
+          role: { schema: text, required: true }
+          skip_if_migration: { schema: int, required: true }
+          scripts:
+            schema: { type: list, item: text }
+            required: true
+    required: true

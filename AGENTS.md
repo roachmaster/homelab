@@ -50,10 +50,18 @@ of routine messages.
 
 # Forge plug-and-play
 
+Target K3s for every new Homelab microservice. Declare the service in the
+Forge runtime Helm chart, select it with `FORGE_ROLE`, and pin its reviewed
+release binary. Each role must declare its storage and bound application logs.
+
 Start with [Wire Forge Providers](.agents/skills/wire-forge-providers/SKILL.md)
 before designing, implementing, or reviewing a Forge capability, module,
 service, adapter, worker, or runtime dependency. Use specialist skills from
 that entry point when the task calls for them.
+
+Use [Improve Forge Coverage](.agents/skills/improve-forge-coverage/SKILL.md)
+for coverage audits and test batches. Map uncovered AST spans to production
+behavior and reuse typed doubles at the I/O boundary.
 
 In the normal application path, bootstrap selects the implementation and
 scope through typed configuration. Stage effect-free registrars, validate and

@@ -262,9 +262,10 @@ fn peer_context_valid(
     peer: &Value,
     critic: &Value,
 ) -> Result<bool, WorkError> {
-    let result = tx.artifact(uuid_of(critic, "id"), uuid_of(peer, "reviewer_attempt_id"))?;
-    if result["content"] != peer["verdict_json"]
-        || result["result_sha256"] != peer["verdict_sha256"]
+    let reviewer_result =
+        tx.artifact(uuid_of(critic, "id"), uuid_of(peer, "reviewer_attempt_id"))?;
+    if reviewer_result["content"] != peer["verdict_json"]
+        || reviewer_result["result_sha256"] != peer["verdict_sha256"]
     {
         return Ok(false);
     }
@@ -283,7 +284,7 @@ fn peer_context_valid(
         || target["review_id"].as_str() != review["review_id"].as_str()
         || target["integration_base"] != review["verification"]["integration_base"]
         || target["source_attempt_id"].as_str() != packet["parent_attempt_id"].as_str()
-        || target["source_result_sha256"] != result["result_sha256"]
+        || target["source_result_sha256"] != peer["source_result_sha256"]
         || target["review_id"].as_str()
             == Some(attempt["repair_source_review_id"].as_str().unwrap_or(""))
     {

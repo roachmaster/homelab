@@ -74,26 +74,42 @@ pub(super) fn run_other_subcmd(
         "affected" => {
             let Some(mode) = rest.first().map(String::as_str) else {
                 return Err(
-                    "usage: forge-repo affected <build|check|test|check-portal-ui> [--changed-file PATH ...]"
+                    "usage: forge-repo affected <build|check|test|check-portal-ui> [--changed-file PATH ...] [--main] [--dry-run]"
                         .into(),
                 );
             };
             let mut explicit_files = Vec::new();
+            let mut main = false;
+            let mut dry_run = env_bool("DRY_RUN")?;
             let mut i = 1;
             while i < rest.len() {
                 if rest[i] == "--changed-file" && i + 1 < rest.len() {
                     explicit_files.push(rest[i + 1].clone());
                     i += 2;
+                } else if rest[i] == "--main" {
+                    main = true;
+                    i += 1;
+                } else if rest[i] == "--dry-run" {
+                    dry_run = true;
+                    i += 1;
                 } else {
                     return Err(format!("affected: unexpected argument {:?}", rest[i]));
                 }
             }
             let opts = AffectedOptions {
                 mode: mode.to_string(),
-                scope: env_str("SCOPE", "all"),
-                base_ref: env_str("BASE_REF", "HEAD"),
+                scope: if main {
+                    "main".into()
+                } else {
+                    env_str("SCOPE", "all")
+                },
+                base_ref: if main {
+                    "HEAD^1..HEAD".into()
+                } else {
+                    env_str("BASE_REF", "HEAD")
+                },
                 include_dev: env_bool("INCLUDE_DEV")?,
-                dry_run: env_bool("DRY_RUN")?,
+                dry_run,
                 allow_global: env_bool("ALLOW_GLOBAL")?,
                 refresh_ast: env_bool_default("REFRESH_AST", true)?,
                 ast_out: env_opt_path("AST_OUT"),

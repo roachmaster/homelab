@@ -144,7 +144,7 @@ impl CommandRunnerProvider {
             }
         }
         if progress {
-            crate::progress::provision(&scratch)
+            (self.provision_progress)(&scratch)
                 .map_err(|_| failed("Agent public progress channel is unavailable."))?;
             prompt.push_str(
                 "\n\nPublish a plan before editing (required for success), then report milestones:\n\
@@ -208,6 +208,8 @@ impl CommandRunnerProvider {
                  including integration and CI-related findings. You cannot forge, change or waive check results. \
                  If any open finding cannot be independently validated, return revise or escalate, never a partial approval. \
                  For Plan approval, attested_finding_ids must remain empty. \
+                 For each Plan revision blocker, set check_id to the unmet task requirement, actual to concrete evidence from the plan, and expected to an observable resolution. \
+                 Report all material blockers in one verdict. Keep preferences and alternative approaches that meet the requirements out of the blocking findings. \
                  For every revise or escalate decision, attested_finding_ids MUST be an empty array, \
                  even when some earlier findings were fixed; describe that progress in summary instead. \
                  You cannot choose another agent, alter the merge target or perform publication.",

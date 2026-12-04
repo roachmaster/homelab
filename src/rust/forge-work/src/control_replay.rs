@@ -55,6 +55,24 @@ fn build(
         allowed_modes: None,
     }
 }
+pub(crate) fn resume_intent(
+    project_alias: &str,
+    task_id: &str,
+    expected_revision: i64,
+    agent_profile: &str,
+    reconciliation_receipt_id: &str,
+    note: &str,
+) -> Value {
+    json!({
+        "project_alias": project_alias,
+        "task_id": task_id,
+        "expected_revision": expected_revision,
+        "agent_profile": agent_profile,
+        "reconciliation_receipt_id": reconciliation_receipt_id,
+        "note": note,
+    })
+}
+
 pub fn resume(request: &ResumeRequest) -> ControlReplayRequest {
     let mut result = build(
         ControlReplayAction::Resume,
@@ -62,9 +80,14 @@ pub fn resume(request: &ResumeRequest) -> ControlReplayRequest {
         request.task_id,
         &request.idempotency_key,
         request.expected_revision,
-        json!({
-            "project_alias":request.project_alias,"task_id":request.task_id.to_string(),"expected_revision":request.expected_revision,"agent_profile":request.agent_profile,"reconciliation_receipt_id":request.reconciliation_receipt_id.to_string(),"note":request.note,
-        }),
+        resume_intent(
+            &request.project_alias,
+            &request.task_id.to_string(),
+            request.expected_revision,
+            &request.agent_profile,
+            &request.reconciliation_receipt_id.to_string(),
+            &request.note,
+        ),
     );
     result.allowed_modes = Some(request.allowed_modes.clone());
     result

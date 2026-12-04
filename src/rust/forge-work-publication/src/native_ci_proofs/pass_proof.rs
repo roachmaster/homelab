@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use forge_core::io_client::IoClient;
+use forge_core::provider::{InstanceProvider, Singleton};
 use forge_work::native_ci_completion::{NativePostfixPassEvidence, PostfixPassProofPort};
 use forge_work::WorkError;
 use serde_json::{json, Value};
@@ -33,21 +35,27 @@ impl NativePostfixPassConfig {
         results_root: PathBuf,
         worker_uid: u32,
     ) -> Result<Self, String> {
+        let config = Self {
+            state_root,
+            spool_root,
+            results_root,
+            worker_uid,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let valid = |path: &Path| {
             path.is_absolute()
                 && !path
                     .components()
                     .any(|part| part == std::path::Component::ParentDir)
         };
-        if !valid(&state_root) || !valid(&spool_root) || !valid(&results_root) {
+        if !valid(&self.state_root) || !valid(&self.spool_root) || !valid(&self.results_root) {
             return Err("Invalid private post-fix pass proof scope".to_string());
         }
-        Ok(Self {
-            state_root,
-            spool_root,
-            results_root,
-            worker_uid,
-        })
+        Ok(())
     }
 }
 
@@ -62,19 +70,55 @@ pub(super) fn is_hex(value: &str, length: usize) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Root-owned passed-CI evidence for the completion
-/// resolver.
-pub struct NativePostfixPassProof {
-    config: NativePostfixPassConfig,
+/// Reads needed to verify a saved native CI pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PassProofRead {
+    WorkerOwned { path: PathBuf, owner_uid: u32 },
+    RootOwned { path: PathBuf, maximum_bytes: usize },
 }
 
-impl NativePostfixPassProof {
-    pub fn new(config: NativePostfixPassConfig) -> Self {
-        Self { config }
+/// Filesystem client for the trusted proof store. Ownership, path safety,
+/// permissions and size are checked by the protected read helpers.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProtectedPassProofFiles;
+
+impl IoClient for ProtectedPassProofFiles {
+    type Request = PassProofRead;
+    type Response = Vec<u8>;
+    type Error = WorkError;
+
+    fn execute(&self, request: PassProofRead) -> Result<Vec<u8>, WorkError> {
+        match request {
+            PassProofRead::WorkerOwned { path, owner_uid } => {
+                read_private(&path, 262144, Some(owner_uid)).map_err(WorkError::store)
+            }
+            PassProofRead::RootOwned {
+                path,
+                maximum_bytes,
+            } => root_read(&path, maximum_bytes),
+        }
     }
 }
 
-impl PostfixPassProofPort for NativePostfixPassProof {
+/// Verifies saved CI evidence for the completion resolver.
+pub struct NativePostfixPassProof<C = ProtectedPassProofFiles> {
+    config: NativePostfixPassConfig,
+    file_provider: Singleton<C>,
+}
+
+impl<C> NativePostfixPassProof<C> {
+    pub(crate) fn new(config: NativePostfixPassConfig, file_provider: Singleton<C>) -> Self {
+        Self {
+            config,
+            file_provider,
+        }
+    }
+}
+
+impl<C> PostfixPassProofPort for NativePostfixPassProof<C>
+where
+    C: IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError>,
+{
     fn acquire(
         &self,
         review: &Value,
@@ -102,8 +146,12 @@ impl PostfixPassProofPort for NativePostfixPassProof {
         {
             return Err(store("Historical CI source scope changed"));
         }
+        let Ok(files) = self.file_provider.acquire();
         let local = |path: &Path| -> Result<Vec<u8>, WorkError> {
-            read_private(path, 262144, Some(c.worker_uid)).map_err(WorkError::store)
+            files.execute(PassProofRead::WorkerOwned {
+                path: path.to_path_buf(),
+                owner_uid: c.worker_uid,
+            })
         };
         let index_raw = local(
             &c.state_root
@@ -171,7 +219,10 @@ impl PostfixPassProofPort for NativePostfixPassProof {
         let helper_path = Path::new("/opt/forge-ci")
             .join(format!("native-verifier-{}", &expected_helper_sha[..16]))
             .join("verify-candidate.py");
-        let helper_raw = root_read_default(&helper_path)?;
+        let helper_raw = files.execute(PassProofRead::RootOwned {
+            path: helper_path,
+            maximum_bytes: 2 * 1024 * 1024,
+        })?;
         if sha256_of(&helper_raw) != expected_helper_sha {
             return Err(store("Selected post-fix helper changed"));
         }
@@ -221,7 +272,10 @@ impl PostfixPassProofPort for NativePostfixPassProof {
             return Err(store("Submitted CI request changed"));
         }
         let request_sha = sha256_of(&submitted_raw);
-        let root_raw = root_read(&c.results_root.join(format!("{action}.json")), 262144)?;
+        let root_raw = files.execute(PassProofRead::RootOwned {
+            path: c.results_root.join(format!("{action}.json")),
+            maximum_bytes: 262144,
+        })?;
         let root = strict(&root_raw)?;
         let digest = sha256_of(&root_raw);
         let root_matches = expected

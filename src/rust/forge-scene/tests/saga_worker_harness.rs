@@ -43,18 +43,17 @@ use saga_harness::{lock_db, record_event, SagaDb, SharedDb};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-/// RAII temporary directory rooted under canonicalized `/tmp` with mode `0o700`,
-/// satisfying `O_NOFOLLOW` + non-group-writable ancestor invariants on both
-/// Linux and macOS (where `/tmp` resolves to root-owned sticky `/private/tmp`).
+/// RAII temporary directory under the canonical system temp directory.
+/// Its `0o700` mode and the configured temp root must satisfy the provider
+/// state store's ownership and ancestor checks.
 pub struct SafeTempDir {
     path: PathBuf,
 }
 
 impl SafeTempDir {
     pub fn new(prefix: &str) -> Result<Self, String> {
-        let base = Path::new("/tmp")
+        let base = std::env::temp_dir()
             .canonicalize()
-            .or_else(|_| std::env::temp_dir().canonicalize())
             .map_err(|e| format!("canonicalize temp root: {e}"))?;
         let path = base.join(format!("{prefix}-{}", Uuid::new_v4().simple()));
         std::fs::DirBuilder::new()

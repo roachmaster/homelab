@@ -80,7 +80,7 @@ fn default_node_name() -> String {
 }
 
 fn default_kubeconfig_mode() -> String {
-    "644".to_string()
+    "600".to_string()
 }
 
 fn default_data_dir() -> PathBuf {

@@ -12,6 +12,13 @@ the same typed port without changing business logic or request routing.
 
 ## Wire the normal application path
 
+Use `boot/mod.rs` for module declarations, imports, and re-exports. Define
+configuration and factory types, registrars, construction logic, memory clients,
+and tests in sibling files under `boot/`.
+Keep rendered items in the facade to those same declarations and references.
+Keep each boot source file cohesive and at most 750 lines, including its docs.
+Use module doc comments to describe each file's responsibility.
+
 1. **Choose the port and scope.** Use the consumer-owned contract and record who
    configures, constructs, acquires, and releases the dependency. Prefer an
    existing typed port such as `IoClient`. Keep pure computation, domain values,
@@ -55,6 +62,10 @@ pooling, request scope, lease constraints, and failure recovery. The
   worker executes I/O and returns correlated results.
 
 ## Verify the wiring
+
+Run `forge-repo boot-check` for workspace bring-up verification. Add each new
+crate boot facade and its typed construction test to the boot suite
+declarations in `forge-repo-tools/resources/boot-check.yaml`.
 
 Follow the normal entry point through registration, freeze, creation, and use.
 Prove the selected instance is used and that rejection occurs before the

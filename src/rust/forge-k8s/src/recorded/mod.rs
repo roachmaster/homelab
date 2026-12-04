@@ -412,6 +412,13 @@ impl IoClient for RecordedHelmClient {
     fn execute(&self, req: Self::Request) -> Result<Self::Response, Self::Error> {
         let mut st = self.state.lock().expect("cluster lock");
         match req {
+            HelmRequest::RepoAdd { .. }
+            | HelmRequest::SearchRepo { .. }
+            | HelmRequest::Pull { .. }
+            | HelmRequest::ShowValues { .. }
+            | HelmRequest::Install { .. } => Err(K8sError::Validation(
+                "chart preparation is outside the recorded smoke fixture".into(),
+            )),
             HelmRequest::Version => Ok(HelmResponse {
                 exit_code: 0,
                 stdout: RECORDED_HELM_VERSION_OUTPUT.to_string(),

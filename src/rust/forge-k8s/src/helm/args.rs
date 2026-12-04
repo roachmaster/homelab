@@ -2,10 +2,10 @@
 
 use crate::config::HelmConfig;
 use crate::error::K8sError;
-use crate::port::HelmRequest;
+use crate::port::{HelmInstallMode, HelmRequest};
 use crate::validation::{
-    validate_chart_path, validate_dns_label, validate_no_parent_traversal, validate_safe_token,
-    validate_set_pair,
+    validate_chart_path, validate_dns_label, validate_https_url, validate_no_parent_traversal,
+    validate_safe_token, validate_set_pair,
 };
 use forge_clients::process::{
     EnvPolicy, ProcessRequest, StdinPolicy, StdioPolicy, TeardownPolicy, TimeoutPolicy,
@@ -79,6 +79,99 @@ pub fn build_helm_process_request(
             config,
             vec!["helm".to_string(), "version".to_string()],
         )),
+        HelmRequest::RepoAdd {
+            name,
+            url,
+            workspace,
+        } => {
+            validate_dns_label("repo_name", name)?;
+            validate_https_url("repo_url", url)?;
+            repository_command(config, workspace, &["repo", "add", name, url])
+        }
+        HelmRequest::SearchRepo { chart, workspace } => {
+            validate_safe_token("chart", chart)?;
+            repository_command(
+                config,
+                workspace,
+                &["search", "repo", chart, "--output", "json"],
+            )
+        }
+        HelmRequest::Pull {
+            chart,
+            version,
+            workspace,
+        } => {
+            validate_safe_token("chart", chart)?;
+            validate_safe_token("version", version)?;
+            repository_command(
+                config,
+                workspace,
+                &[
+                    "pull",
+                    chart,
+                    "--version",
+                    version,
+                    "--destination",
+                    &workspace.to_string_lossy(),
+                ],
+            )
+        }
+        HelmRequest::ShowValues { chart } => {
+            let path = validate_chart_path(&config.chart_root, chart)?;
+            Ok(bounded_helm_process(
+                config,
+                vec![
+                    "helm".into(),
+                    "show".into(),
+                    "values".into(),
+                    path.to_string_lossy().into_owned(),
+                ],
+            ))
+        }
+        HelmRequest::Install {
+            release,
+            chart,
+            namespace,
+            values_file,
+            mode,
+        } => {
+            validate_dns_label("release", release)?;
+            validate_dns_label("namespace", namespace)?;
+            let path = validate_chart_path(&config.chart_root, chart)?;
+            let mut argv = vec![
+                "helm".into(),
+                "install".into(),
+                release.clone(),
+                path.to_string_lossy().into_owned(),
+                "--namespace".into(),
+                namespace.clone(),
+            ];
+            match mode {
+                HelmInstallMode::Inspect => {
+                    argv.extend(["--dry-run=client".into(), "--hide-secret".into()]);
+                }
+                HelmInstallMode::Preflight | HelmInstallMode::Apply => {
+                    push_kube_flags(config, &mut argv)?;
+                    argv.push("--create-namespace".into());
+                    if *mode == HelmInstallMode::Preflight {
+                        argv.extend(["--dry-run=server".into(), "--hide-secret".into()]);
+                    } else {
+                        let timeout = config.command_timeout_secs.saturating_sub(5).max(1);
+                        argv.extend([
+                            "--wait".into(),
+                            "--rollback-on-failure".into(),
+                            "--timeout".into(),
+                            format!("{timeout}s"),
+                        ]);
+                    }
+                }
+            }
+            if let Some(values) = values_file {
+                let values = validate_chart_path(&config.chart_root, values)?;
+                argv.extend(["--values".into(), values.to_string_lossy().into_owned()]);
+            }
+            Ok(bounded_helm_process(config, argv))
+        }
         HelmRequest::Lint {
             chart_dir,
             values_files,
@@ -154,7 +247,8 @@ pub fn build_helm_process_request(
                 argv.push("--wait".to_string());
             }
             if *dry_run {
-                argv.push("--dry-run".to_string());
+                argv.push("--dry-run=server".to_string());
+                argv.push("--hide-secret".to_string());
             }
             argv.push("--timeout".to_string());
             argv.push(format!("{}s", (*timeout_secs).clamp(10, 600)));
@@ -217,4 +311,24 @@ pub fn build_helm_process_request(
             Ok(bounded_helm_process(config, argv))
         }
     }
+}
+
+fn repository_command(
+    config: &HelmConfig,
+    workspace: &std::path::Path,
+    args: &[&str],
+) -> Result<ProcessRequest, K8sError> {
+    validate_no_parent_traversal("repository workspace", workspace)?;
+    let mut argv = vec!["helm".into()];
+    argv.extend(args.iter().map(|arg| (*arg).to_string()));
+    argv.extend([
+        "--repository-config".into(),
+        workspace
+            .join("repositories.yaml")
+            .to_string_lossy()
+            .into_owned(),
+        "--repository-cache".into(),
+        workspace.join("index").to_string_lossy().into_owned(),
+    ]);
+    Ok(bounded_helm_process(config, argv))
 }

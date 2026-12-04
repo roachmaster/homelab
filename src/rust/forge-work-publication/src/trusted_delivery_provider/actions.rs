@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::artifact_identity::VerificationPolicySnapshot;
 use crate::ci_contract::SCOPED_PROFILE;
-use crate::durable_files::{durable_json, group_id, read_private};
+use crate::durable_files::{durable_json, read_private};
 use crate::external_identity::{ci_policy_body, ExternalCandidateIdentityProvider};
 use crate::identity_store::read_identity_snapshot;
 use crate::publication_clients::artifact_guard;
@@ -157,7 +157,7 @@ impl TrustedDeliveryPort {
         let path = self.config.spool_root.join(validate_uid(
             request["action_id"].as_str().unwrap_or_default(),
         )?);
-        let jenkins_gid = group_id("jenkins")
+        let jenkins_gid = (self.spool_group)("jenkins")
             .ok_or_else(|| DeliveryError::value("Unknown jenkins group".to_string()))?;
         if !path.exists() {
             {

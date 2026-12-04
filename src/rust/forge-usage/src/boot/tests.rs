@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-usage`.
+
 use super::*;
 use crate::boot::memory::{FakeUsageRpc, FakeUsageStore, MemorySeed, MemoryUsageFs};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};

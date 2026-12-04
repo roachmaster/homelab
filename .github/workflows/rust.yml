@@ -158,3 +158,26 @@ jobs:
             ${{ runner.temp }}/forge-pr-fast-target/ast/dead-code-report.yaml
           if-no-files-found: ignore
           retention-days: 7
+
+  forge-runtime-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-24.04
+    container:
+      image: docker.io/library/rust@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Build the released Forge microservices for the shared base image
+        run: cargo build --manifest-path src/rust/Cargo.toml --locked --release --target-dir /tmp/forge-runtime-target -p forge-postgres -p forge-ci-service -p forge-host --features forge-host/jetstream --bin forge-pg-proxy --bin forge-ci-service --bin forge-event-relay --bin forge-coding-worker
+      - name: Package the binaries with their executable modes
+        run: tar -C /tmp/forge-runtime-target/release -czf forge-runtime-linux-amd64.tar.gz forge-pg-proxy forge-ci-service forge-event-relay forge-coding-worker
+      - name: Publish the main runtime bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: forge-runtime-linux-amd64-${{ github.sha }}
+          path: forge-runtime-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 30

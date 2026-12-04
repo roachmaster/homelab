@@ -1,0 +1,198 @@
+{{- if not (has .Values.phase (list "implement" "login")) -}}
+{{- $agent := default "" .Values.agent -}}
+{{- $phase := default "" .Values.phase -}}
+{{- $scope := default "crate" .Values.scope -}}
+{{- if not (has $scope (list "crate" "workspace")) -}}
+{{- fail "coverage scope must be crate or workspace" -}}
+{{- end -}}
+{{- $workspace := eq $scope "workspace" -}}
+{{- $sourceRevision := default "" .Values.sourceRevision -}}
+{{- if $workspace -}}
+{{- if or (ne $agent "codex") (ne $phase "baseline") .Values.crate .Values.candidate (not (regexMatch "^[0-9a-f]{40}$" $sourceRevision)) -}}
+{{- fail "workspace coverage requires the Codex baseline and its selected source revision" -}}
+{{- end -}}
+{{- else if $sourceRevision -}}
+{{- fail "sourceRevision belongs to the workspace coverage phase" -}}
+{{- end -}}
+{{- $crate := "" -}}
+{{- if not $workspace -}}
+{{- $crate = include "forge-agent-coverage.crate" . -}}
+{{- end -}}
+{{- $delay := int (include "forge-agent-coverage.startDelay" .) -}}
+{{- if or (not (has $phase (list "baseline" "verify"))) (ne .Release.Namespace "cicd") -}}
+{{- fail "coverage requires an assigned agent and an offline phase in cicd" -}}
+{{- end -}}
+{{- if not (regexMatch (printf "^forge-%s-coverage-%s-[0-9]+$" $agent $phase) .Release.Name) -}}
+{{- fail "coverage release must identify its agent, phase and run number" -}}
+{{- end -}}
+{{- $image := required "specify the shared Forge base image" .Values.image -}}
+{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image) -}}
+{{- fail "coverage requires the digest-pinned shared Forge base" -}}
+{{- end -}}
+{{- $root := "/workspace/coverage" -}}
+{{- $rust := "/forge-rust" -}}
+{{- $cargo := printf "%s/bin/cargo" $rust -}}
+{{- $report := printf "%s/%s.txt" $root .Release.Name -}}
+{{- $summary := printf "%s/%s.json" $root .Release.Name -}}
+{{- $lcov := printf "%s/%s.lcov" $root .Release.Name -}}
+{{- $jobs := ternary "4" "2" $workspace -}}
+{{- $manifest := list "--manifest-path" "src/rust/Cargo.toml" -}}
+{{- $common := concat $manifest (list "--offline" "--locked" "--jobs" $jobs) -}}
+{{- if $workspace -}}
+{{- $common = concat $common (list "--workspace" "--no-fail-fast") -}}
+{{- else -}}
+{{- $common = concat $common (list "-p" $crate) -}}
+{{- end -}}
+{{- $workspaceFeatures := dict
+    "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
+    "forge-mcp" "test-doubles"
+    "forge-mcp-db" "test-doubles"
+    "forge-mcp-host" "test-doubles"
+    "forge-postgres" "pg-fixture,test-doubles"
+-}}
+{{- with get $workspaceFeatures $crate -}}
+{{- $common = concat $common (list "--features" .) -}}
+{{- end -}}
+{{- $checkout := "homelab" -}}
+{{- if eq $phase "verify" -}}
+{{- $run := required "specify the candidate implementation release" .Values.candidate -}}
+{{- if not (regexMatch (printf "^forge-%s-coverage-implement-[0-9]+$" $agent) $run) -}}
+{{- fail "the candidate must belong to the selected agent" -}}
+{{- end -}}
+{{- $checkout = printf "coverage/%s" $run -}}
+{{- end -}}
+{{- $steps := list (dict "name" "source" "command" (list "/usr/bin/git" "--no-optional-locks" "log" "-1" "--format=%H%n%D")) -}}
+{{- if $workspace -}}
+{{- $git := list "/usr/bin/git" "--no-optional-locks" -}}
+{{- $steps = concat $steps (list
+    (dict "name" "require-source" "command" (concat $git (list "merge-base" "--is-ancestor" $sourceRevision "HEAD")))
+    (dict "name" "require-exact-head" "command" (concat $git (list "merge-base" "--is-ancestor" "HEAD" $sourceRevision)))
+    (dict "name" "clean-checkout" "command" (concat $git (list "diff" "--quiet" "HEAD")))
+) -}}
+{{- end -}}
+{{- if eq $phase "verify" -}}
+{{- $steps = concat $steps (list
+    (dict "name" "changes" "command" (list "/usr/bin/git" "--no-optional-locks" "status" "--porcelain=v1" "--untracked-files=all"))
+    (dict "name" "diff-check" "command" (list "/usr/bin/git" "--no-optional-locks" "diff" "--check"))
+) -}}
+{{- end -}}
+{{- if not $workspace -}}
+{{- $steps = concat $steps (list
+    (dict "name" "build" "command" (concat (list $cargo "build" "--all-targets") $common))
+    (dict "name" "test" "command" (concat (list $cargo "test") $common))
+) -}}
+{{- end -}}
+{{- $steps = concat $steps (list
+    (dict "name" "coverage-tool" "command" (list $cargo "install" "cargo-llvm-cov" "--version" "0.9.2" "--offline" "--locked" "--jobs" $jobs "--root" (printf "%s/tools" $root)))
+    (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $common))
+) -}}
+{{- if $workspace -}}
+{{- $steps = concat $steps (list
+    (dict "name" "summary" "command" (concat (list $cargo "llvm-cov" "report" "--json" "--summary-only" "--output-path" $summary) $manifest))
+    (dict "name" "lcov" "command" (concat (list $cargo "llvm-cov" "report" "--lcov" "--output-path" $lcov) $manifest))
+    (dict "name" "coverage-total" "command" (list "/usr/bin/tail" "-n" "1" $report))
+    (dict "name" "source-after" "command" (list "/usr/bin/git" "--no-optional-locks" "log" "-1" "--format=%H%n%D"))
+) -}}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if $workspace }}
+      # The pod sandbox reaps orphaned children in the workspace process tests.
+      shareProcessNamespace: true
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        {{- if $delay }}
+        {{- include "forge-agent-coverage.wait" (dict "image" $image "seconds" $delay) | nindent 8 }}
+        {{- end }}
+        - name: prepare
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-d", "-m", "0700", {{ $root | quote }}, {{ printf "%s/cargo/registry" $root | quote }}, {{ printf "%s/tmp" $root | quote }}]
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+        {{- range $steps }}
+        - name: {{ .name }}
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          workingDir: /workspace/homelab
+          command: {{ .command | toJson }}
+          env:
+            - {name: FORGE_ROLE, value: agent-coverage}
+            - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+            - {name: FORGE_DISABLE_DISPOSABLE_POSTGRES, value: "1"}
+            - {name: HOME, value: {{ $root | quote }}}
+            - {name: TMPDIR, value: {{ printf "%s/tmp" $root | quote }}}
+            - {name: CARGO_HOME, value: {{ printf "%s/cargo" $root | quote }}}
+            - {name: CARGO_TARGET_DIR, value: {{ printf "%s/target" $root | quote }}}
+            {{- if and $workspace (eq .name "coverage") }}
+            - {name: FORGE_PUBLIC_CONSUMER_TARGET_DIR, value: {{ printf "%s/public-consumer" $root | quote }}}
+            {{- end }}
+            - {name: LLVM_COV, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov}
+            - {name: LLVM_PROFDATA, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata}
+            - {name: PATH, value: "/workspace/coverage/tools/bin:/forge-rust/bin:/usr/local/bin:/usr/bin:/bin"}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: {{ $jobs | quote }}, memory: {{ ternary "16Gi" "8Gi" $workspace }}}
+          securityContext: *restricted
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace/homelab, subPath: {{ $checkout | quote }}, readOnly: true}
+            - {name: workspace, mountPath: /workspace/coverage, subPath: coverage}
+            - {name: registry, mountPath: /workspace/coverage/cargo/registry, readOnly: true}
+            - {name: toolchain, mountPath: /forge-rust, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        {{- end }}
+      containers:
+        - name: report
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          {{- if $workspace }}
+          command: ["/usr/bin/cat", {{ $summary | quote }}]
+          {{- else }}
+          command: ["/usr/bin/tail", "-n", "1", {{ $report | quote }}]
+          {{- end }}
+          securityContext: *restricted
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace/coverage, subPath: coverage, readOnly: true}
+      volumes:
+        - name: workspace
+          persistentVolumeClaim: {claimName: {{ printf "forge-%s-proxy-smoke-workspace" $agent | quote }}}
+        - name: toolchain
+          hostPath: {path: /home/lrocha/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu, type: Directory}
+        - name: registry
+          hostPath: {path: /home/lrocha/.cargo/registry, type: Directory}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+{{- end }}

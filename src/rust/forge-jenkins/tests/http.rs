@@ -5,7 +5,7 @@ use forge_core::provider::Factory;
 use forge_jenkins::{register_http, Config, Credentials, Error, Request, Response};
 use std::{
     io::{Read, Write},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -351,13 +351,11 @@ fn oversized_header_and_duplicate_queue_location_are_rejected() {
 
 #[test]
 fn failed_socket_is_reported_without_exposing_credentials() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    let result =
-        client(format!("http://{address}/"), Duration::from_secs(1), 1024).execute(Request::Jobs);
+    // Keep the port reserved until the test client connects, then close without a reply.
+    let (endpoint, request, server) = fixture(Vec::new(), Duration::ZERO);
+    let result = client(endpoint, Duration::from_secs(1), 1024).execute(Request::Jobs);
     assert_eq!(result, Err(Error::Transport));
     assert!(!format!("{result:?}").contains("fixture-token"));
-    // Prove this fixture did not accidentally leave a listening socket.
-    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    assert!(request.recv().unwrap().starts_with(b"GET /api/json?"));
+    server.join().unwrap();
 }

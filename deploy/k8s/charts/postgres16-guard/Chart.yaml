@@ -1,0 +1,5 @@
+apiVersion: v2
+name: postgres16-guard
+description: Retained storage and ingress policy for the PostgreSQL 16 migration target
+type: application
+version: 0.1.0

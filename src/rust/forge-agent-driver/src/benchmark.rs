@@ -3,12 +3,16 @@
 //! forge-agent-driver bin).
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Transient};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -46,18 +50,44 @@ impl std::fmt::Display for ForgeError {
 
 impl std::error::Error for ForgeError {}
 
+impl From<Infallible> for ForgeError {
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
+}
+
 fn forge_error(message: String) -> ForgeError {
     ForgeError(message)
 }
 
-/// The local Forge HTTP client (127.0.0.1:18082) over a plain
-/// TcpStream, mirroring the http.client calls upstream.
-pub struct Forge {
+/// Typed runtime HTTP request executed across the `IoClient` boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeRequest {
+    pub method: String,
+    pub path: String,
+    pub payload: Option<Value>,
+}
+
+impl RuntimeRequest {
+    pub fn new(method: impl Into<String>, path: impl Into<String>, payload: Option<Value>) -> Self {
+        Self {
+            method: method.into(),
+            path: path.into(),
+            payload,
+        }
+    }
+}
+
+const LOCAL_FORGE_ENDPOINT: &str = "127.0.0.1:18082";
+const LOCAL_FORGE_TIMEOUT: Duration = Duration::from_secs(185);
+
+/// Default local Forge HTTP client (127.0.0.1:18082) over a plain `TcpStream`.
+pub struct LocalForgeClient {
     token: String,
 }
 
-impl Forge {
-    pub fn new() -> Result<Forge, ForgeError> {
+impl LocalForgeClient {
+    pub fn new() -> Result<Self, ForgeError> {
         let token = std::fs::read_to_string(TOKEN_PATH)
             .map_err(|error| forge_error(error.to_string()))?
             .trim()
@@ -65,34 +95,37 @@ impl Forge {
         if token.is_empty() {
             return Err(forge_error("The local Forge token is empty".to_string()));
         }
-        Ok(Forge { token })
+        Ok(Self { token })
     }
+}
 
-    pub fn request(
-        &self,
-        method: &str,
-        path: &str,
-        payload: Option<&Value>,
-    ) -> Result<Value, ForgeError> {
+impl IoClient for LocalForgeClient {
+    type Request = RuntimeRequest;
+    type Response = Value;
+    type Error = ForgeError;
+
+    fn execute(&self, request: RuntimeRequest) -> Result<Value, ForgeError> {
+        let method = request.method.as_str();
+        let path = request.path.as_str();
         let failed = |kind: &str| forge_error(format!("{method} {path} failed ({kind})"));
-        let mut stream = TcpStream::connect(("127.0.0.1", 18082)).map_err(|_| failed("OSError"))?;
+        let mut stream = TcpStream::connect(LOCAL_FORGE_ENDPOINT).map_err(|_| failed("OSError"))?;
         stream
-            .set_read_timeout(Some(Duration::from_secs(185)))
+            .set_read_timeout(Some(LOCAL_FORGE_TIMEOUT))
             .map_err(|_| failed("OSError"))?;
         stream
-            .set_write_timeout(Some(Duration::from_secs(185)))
+            .set_write_timeout(Some(LOCAL_FORGE_TIMEOUT))
             .map_err(|_| failed("OSError"))?;
-        let body = payload.map(|value| value.to_string());
-        let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:18082\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nConnection: close\r\n",
+        let body = request.payload.as_ref().map(Value::to_string);
+        let mut wire = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {LOCAL_FORGE_ENDPOINT}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nConnection: close\r\n",
             self.token
         );
         if let Some(body) = &body {
-            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+            wire.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
-        request.push_str("\r\n");
+        wire.push_str("\r\n");
         stream
-            .write_all(request.as_bytes())
+            .write_all(wire.as_bytes())
             .and_then(|_| {
                 if let Some(body) = &body {
                     stream.write_all(body.as_bytes())?;
@@ -124,6 +157,70 @@ impl Forge {
             return Ok(Value::Null);
         }
         serde_json::from_slice(data).map_err(|_| failed("ValueError"))
+    }
+}
+
+/// Repeatable factory that constructs the loopback `LocalForgeClient`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LocalForgeClientFactory;
+
+impl Factory<LocalForgeClient> for LocalForgeClientFactory {
+    type Error = ForgeError;
+
+    fn create(&self) -> Result<LocalForgeClient, ForgeError> {
+        LocalForgeClient::new()
+    }
+}
+
+struct BorrowedClient<'a, C: ?Sized>(&'a C);
+
+impl<C> IoClient for BorrowedClient<'_, C>
+where
+    C: IoClient + ?Sized,
+{
+    type Request = C::Request;
+    type Response = C::Response;
+    type Error = C::Error;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        self.0.execute(request)
+    }
+}
+
+/// The local Forge HTTP client (127.0.0.1:18082) over a plain
+/// TcpStream, mirroring the http.client calls upstream.
+pub struct Forge<C = LocalForgeClient> {
+    client: C,
+}
+
+impl Forge<LocalForgeClient> {
+    pub fn new() -> Result<Forge, ForgeError> {
+        let provider = Transient::new(LocalForgeClientFactory);
+        let client = InstanceProvider::<LocalForgeClient>::acquire(&provider)?.into_inner();
+        Ok(Forge { client })
+    }
+}
+
+impl<C> Forge<C>
+where
+    C: IoClient<Request = RuntimeRequest, Response = Value, Error = ForgeError>,
+{
+    pub fn with_client(client: C) -> Self {
+        Self { client }
+    }
+
+    pub fn client(&self) -> &C {
+        &self.client
+    }
+
+    pub fn request(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Option<&Value>,
+    ) -> Result<Value, ForgeError> {
+        self.client
+            .execute(RuntimeRequest::new(method, path, payload.cloned()))
     }
 
     pub fn select(&self, model: &str) -> Result<(), ForgeError> {
@@ -264,13 +361,16 @@ fn seconds(started: Instant) -> f64 {
     (started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0
 }
 
-pub fn score(
-    forge: &Forge,
+pub fn score<C>(
+    forge: &Forge<C>,
     model: &str,
     case: &Case,
     directory: &Path,
     identity: (u32, u32),
-) -> Map<String, Value> {
+) -> Map<String, Value>
+where
+    C: IoClient<Request = RuntimeRequest, Response = Value, Error = ForgeError>,
+{
     let mut row = Map::new();
     row.insert("model".to_string(), json!(model));
     row.insert("case".to_string(), json!(case.id));
@@ -380,7 +480,47 @@ pub fn run_benchmark(
     fixtures: &Path,
     identity: (u32, u32),
 ) -> Result<i32, ForgeError> {
-    let forge = Forge::new()?;
+    let provider = Transient::new(LocalForgeClientFactory);
+    run_benchmark_with_provider::<_, LocalForgeClient>(
+        &provider,
+        models,
+        destination,
+        cases,
+        fixtures,
+        identity,
+    )
+}
+
+pub fn run_benchmark_with_provider<P, C>(
+    provider: &P,
+    models: &[String],
+    destination: &Path,
+    cases: &[Case],
+    fixtures: &Path,
+    identity: (u32, u32),
+) -> Result<i32, ForgeError>
+where
+    C: IoClient<Request = RuntimeRequest, Response = Value, Error = ForgeError> + ?Sized,
+    P: InstanceProvider<C>,
+    P::Error: Into<ForgeError>,
+{
+    let lease = provider.acquire().map_err(Into::into)?;
+    let client: &C = Deref::deref(&lease);
+    let forge = Forge::with_client(BorrowedClient(client));
+    run_benchmark_with(&forge, models, destination, cases, fixtures, identity)
+}
+
+pub fn run_benchmark_with<C>(
+    forge: &Forge<C>,
+    models: &[String],
+    destination: &Path,
+    cases: &[Case],
+    fixtures: &Path,
+    identity: (u32, u32),
+) -> Result<i32, ForgeError>
+where
+    C: IoClient<Request = RuntimeRequest, Response = Value, Error = ForgeError>,
+{
     let original = forge.request("GET", "/v1/runtime", None)?;
     if !matches!(
         original.get("state").and_then(Value::as_str),
@@ -442,7 +582,7 @@ pub fn run_benchmark(
             forge.select(model)?;
             let mut counts: BTreeMap<String, i64> = BTreeMap::new();
             for case in cases {
-                let row = score(&forge, model, case, fixtures, identity);
+                let row = score(forge, model, case, fixtures, identity);
                 let result = row
                     .get("result")
                     .and_then(Value::as_str)

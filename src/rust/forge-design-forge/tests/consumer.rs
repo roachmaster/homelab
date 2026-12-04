@@ -4,8 +4,8 @@ use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider};
 use forge_design_forge::{
-    register_design_forge_with, DesignForgeConfig, DesignForgeError, FsError, FsRequest,
-    FsResponse, LlmError, LlmRequest, LlmResponse,
+    register_design_forge_with, ChatMessage, DesignForgeConfig, DesignForgeError, FsError,
+    FsRequest, FsResponse, LlmError, LlmRequest, LlmResponse,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -228,5 +228,110 @@ fn generate_handles_need_round_and_hallucination_clear_retry() {
     let log = fs.get("/out/llm-log.jsonl").unwrap();
     assert!(log.contains("\"outcome\":\"invented\""));
     assert!(log.contains("\"outcome\":\"memory_cleared\""));
+    assert!(log.contains("\"slot_erase_ok\":true"));
+}
+
+#[test]
+fn timed_out_completion_retries_once_even_when_slot_erase_fails() {
+    let fs = MemFs::default();
+    let llm = ScriptedLlm::default();
+    llm.push(Err(LlmError::Timeout { elapsed_secs: 3.5 }));
+    llm.push(Err(LlmError::Transport("cache unavailable".into())));
+    llm.push(Err(LlmError::Timeout { elapsed_secs: 4.0 }));
+    let config = DesignForgeConfig::default();
+    let frozen = Registry::new()
+        .register(register_design_forge_with(config.clone(), fs.clone(), llm.clone()).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((), factories) = frozen.into_factories();
+    let service = factories.service.create().unwrap();
+    let messages = [ChatMessage {
+        role: "user".into(),
+        content: "write a function".into(),
+    }];
+    let error = service
+        .call_model_with_policy(Path::new("/out"), &messages, "generate", None, 32)
+        .unwrap_err();
+    assert_eq!(error, DesignForgeError::Timeout { elapsed_secs: 4.0 });
+
+    let completion = LlmRequest::ChatCompletion {
+        url: config.api_url,
+        model: config.model,
+        messages: messages.to_vec(),
+        temperature: 0.2,
+        max_tokens: 32,
+        timeout_secs: config.abort_secs,
+    };
+    assert_eq!(
+        llm.recorded(),
+        [
+            completion.clone(),
+            LlmRequest::EraseSlot {
+                slots_url: config.slots_url,
+                timeout_secs: config.erase_timeout_secs,
+            },
+            completion,
+        ]
+    );
+    let log = fs.get("/out/llm-log.jsonl").unwrap();
+    let records: Vec<serde_json::Value> = log
+        .lines()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0]["outcome"], "timeout");
+    assert_eq!(records[0]["elapsed_s"], 3.5);
+    assert_eq!(records[1]["outcome"], "memory_cleared");
+    assert_eq!(records[1]["slot_erase_ok"], false);
+    assert_eq!(records[1]["body"], "LLM transport error: cache unavailable");
+    assert_eq!(records[2]["outcome"], "timeout");
+    assert_eq!(records[2]["label"], "generate:retry");
+    assert_eq!(records[2]["elapsed_s"], 4.0);
+}
+
+#[test]
+fn truncated_completion_reports_the_retry_protocol_error() {
+    let fs = MemFs::default();
+    let llm = ScriptedLlm::default();
+    llm.push(Ok(LlmResponse::Completion {
+        content: "pub fn partial".into(),
+        finish_reason: Some("length".into()),
+        elapsed_secs: 1.0,
+    }));
+    llm.push(Ok(LlmResponse::SlotErased {
+        http_status: Some(200),
+        body: "erased".into(),
+    }));
+    llm.push(Err(LlmError::Protocol("unexpected reply shape".into())));
+    let frozen = Registry::new()
+        .register(
+            register_design_forge_with(DesignForgeConfig::default(), fs.clone(), llm.clone())
+                .unwrap(),
+        )
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((), factories) = frozen.into_factories();
+    let service = factories.service.create().unwrap();
+    assert_eq!(
+        service
+            .call_model_with_policy(Path::new("/out"), &[], "generate", None, 32)
+            .unwrap_err(),
+        DesignForgeError::Transport("unexpected reply shape".into())
+    );
+    let requests = llm.recorded();
+    assert!(matches!(
+        requests.as_slice(),
+        [
+            LlmRequest::ChatCompletion { .. },
+            LlmRequest::EraseSlot { .. },
+            LlmRequest::ChatCompletion { .. }
+        ]
+    ));
+    assert_eq!(requests[0], requests[2]);
+    let log = fs.get("/out/llm-log.jsonl").unwrap();
+    assert_eq!(log.lines().count(), 2);
+    assert!(log.contains("\"outcome\":\"truncated\""));
     assert!(log.contains("\"slot_erase_ok\":true"));
 }

@@ -39,3 +39,19 @@ Feature: Worker supervisor verifies systemd scope stop proofs strictly
     Given the supervisor can stop a coding scope over an injected executor
     When stop is requested for a valid coding scope
     Then systemctl stop runs before systemctl show and confirms the scope is stopped
+
+  Scenario: A historical failed unit can be certified without a remaining cgroup
+    Given the supervisor can inspect systemd state over an injected executor
+    When systemctl returns exit code four with failed state and MainPID zero
+    Then the stop proof confirms the scope is stopped
+
+  Scenario: Missing population evidence leaves an existing cgroup unproven
+    Given the supervisor can inspect systemd state over an injected executor
+    When an inactive unit has an existing cgroup without a population value
+    Then the stop proof reports the scope is still running
+
+  Scenario: A stop transport error still requires fresh scope evidence
+    Given the supervisor can stop a coding scope over an injected executor
+    When the stop command fails and systemctl still reports a live scope
+    Then the stop proof reports the scope is still running
+    And the supervisor requests fresh state after the stop error
