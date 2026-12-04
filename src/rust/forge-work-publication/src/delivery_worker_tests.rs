@@ -3,6 +3,9 @@ use super::*;
 use serde_json::json;
 use std::{collections::VecDeque, sync::Mutex};
 
+#[path = "release_actor_workflow_tests.rs"]
+mod actor_workflow;
+
 #[derive(Clone, Copy)]
 enum Persistence {
     Ack,
@@ -15,6 +18,9 @@ struct State {
     active: Option<Value>,
     claimed: Vec<String>,
     finishes: Vec<(String, String, Value, String)>,
+    start_admissions: VecDeque<bool>,
+    checkpoint_allowed: Option<bool>,
+    checkpoints: Vec<Value>,
     renew: bool,
     persistence: Persistence,
     fail_lease_after_actor: bool,
@@ -78,11 +84,24 @@ impl DeliveryStorePort for Store {
         let s = self.0.lock().unwrap();
         Ok(s.renew && s.active.as_ref() == Some(job))
     }
-    fn delivery_release_start_allowed(&self, _: &Value) -> Result<bool, ProviderError> {
-        Ok(true)
+    fn delivery_release_start_allowed(&self, job: &Value) -> Result<bool, ProviderError> {
+        let mut state = self.0.lock().unwrap();
+        assert_eq!(state.active.as_ref(), Some(job));
+        Ok(state.start_admissions.pop_front().unwrap_or(true))
     }
-    fn delivery_release_checkpoint(&self, _: &Value, _: &Value) -> Result<bool, ProviderError> {
-        panic!("unexpected checkpoint")
+    fn delivery_release_checkpoint(
+        &self,
+        job: &Value,
+        request: &Value,
+    ) -> Result<bool, ProviderError> {
+        let mut state = self.0.lock().unwrap();
+        assert_eq!(state.active.as_ref(), Some(job));
+        assert!(state.renew);
+        let allowed = state.checkpoint_allowed.expect("unexpected checkpoint");
+        if allowed {
+            state.checkpoints.push(request.clone());
+        }
+        Ok(allowed)
     }
     fn delivery_release_finish(
         &self,
@@ -204,6 +223,9 @@ fn worker(jobs: Vec<Value>, persistence: Persistence) -> (ReleaseWorker, Arc<Mut
         active: None,
         claimed: vec![],
         finishes: vec![],
+        start_admissions: VecDeque::new(),
+        checkpoint_allowed: None,
+        checkpoints: vec![],
         renew: true,
         persistence,
         fail_lease_after_actor: false,

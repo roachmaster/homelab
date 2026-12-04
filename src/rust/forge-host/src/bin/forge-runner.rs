@@ -6,7 +6,10 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use forge_host::runner_http::{configured_listener, load_token, load_work_config, serve, Services};
+use forge_host::runner_http::{
+    configured_listener, load_task_submit_token, load_token, load_work_config,
+    serve_with_task_submission, Services,
+};
 use forge_postgres::runner_composition::{
     create_usage_service, create_work_service, runner_pg_config,
 };
@@ -24,6 +27,11 @@ fn main() {
     };
     let token = match load_token(&environ) {
         Ok(token) => token,
+        Err(error) => fail(&error),
+    };
+
+    let task_submit_token = match load_task_submit_token(&environ, &token) {
+        Ok(token) => token.map(Arc::new),
         Err(error) => fail(&error),
     };
 
@@ -92,7 +100,7 @@ fn main() {
             let store_factory: forge_jenkins::consumer::StoreFactory = Arc::new(move || {
                 let pg =
                     runner_pg_config(&store_config.owner).expect("runner database configuration");
-                Box::new(forge_postgres::jenkins_store_adapter::PgJenkinsStore::new(
+                Box::new(forge_postgres::ci_event_store::PgCiEventStore::new(
                     store_config.clone(),
                     pg,
                 )) as Box<dyn forge_jenkins::store::JenkinsStorePort>
@@ -203,10 +211,11 @@ fn main() {
         jenkins: jenkins_service,
         usage: usage_service,
     });
-    serve(
+    serve_with_task_submission(
         listener,
         services,
         Arc::new(token),
+        task_submit_token,
         ready,
         Arc::clone(&stop),
     );

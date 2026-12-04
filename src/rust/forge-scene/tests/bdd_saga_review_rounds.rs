@@ -27,6 +27,9 @@ use uuid::Uuid;
 mod saga_harness;
 use saga_harness::{shared_db, SharedDb};
 
+#[path = "saga_peer_verdict/cases.rs"]
+mod peer_verdict_ingress;
+
 fn native_matcher(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> bool {
     true
 }
@@ -207,6 +210,10 @@ impl World {
     }
 
     fn store(&self) -> WorkflowStore {
+        self.store_with_repair_policy(json!({}))
+    }
+
+    fn store_with_repair_policy(&self, repair_policy: Value) -> WorkflowStore {
         let profile = |model: &str| CatalogProfile {
             execution_enabled: true,
             backend: "antigravity".to_string(),
@@ -233,7 +240,7 @@ impl World {
                 ProjectWorkflowPolicy::new("agy-author", "codex-reviewer", 3, false)
                     .expect("the project policy is valid"),
             )],
-            repair_policy: json!({}),
+            repair_policy,
             workflow_policy_compatibility: "forge-autonomy-v1".to_string(),
         };
         WorkflowStore::new(
@@ -436,7 +443,10 @@ impl World {
     /// claim + process once (admits the reviewer for the
     /// pending review action).
     fn admit_reviewer(&mut self) -> Result<(), String> {
-        let store = self.store();
+        self.admit_reviewer_with(&self.store())
+    }
+
+    fn admit_reviewer_with(&mut self, store: &WorkflowStore) -> Result<(), String> {
         let job = store
             .claim("saga-coordinator")
             .map_err(|e| e.to_string())?
@@ -745,3 +755,6 @@ fn saga_review_rounds_feature() {
     .unwrap_or_else(|errors| panic!("saga_review_rounds.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 2);
 }
+
+#[path = "saga_preparation_ingress/cases.rs"]
+mod preparation_ingress;

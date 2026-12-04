@@ -1,7 +1,7 @@
 //! In-memory test doubles for `forge-postgres::boot`.
 
 use crate::boot::{
-    BootError, ProofFsRequest, ProofFsResponse, FS_BINDING, JENKINS_STORE_BINDING, PROXY_BINDING,
+    BootError, ProofFsRequest, ProofFsResponse, CI_EVENT_STORE_BINDING, FS_BINDING, PROXY_BINDING,
     PUBLICATION_STORE_BINDING, RECONCILER_SESSION_BINDING, USAGE_STORE_BINDING,
     WORKER_SESSION_BINDING, WORKER_STORE_BINDING, WORK_EXTERNAL_BINDING, WORK_STORE_BINDING,
 };
@@ -85,7 +85,7 @@ pub fn register(seed: MemorySeed) -> Result<PreparedGroup<MemoryFsFactory>, Boot
             WORK_EXTERNAL_BINDING,
             WORKER_STORE_BINDING,
             PUBLICATION_STORE_BINDING,
-            JENKINS_STORE_BINDING,
+            CI_EVENT_STORE_BINDING,
             USAGE_STORE_BINDING,
         ],
         &[],

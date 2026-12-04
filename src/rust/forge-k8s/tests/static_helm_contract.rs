@@ -1,5 +1,4 @@
-//! Tier 3 static Helm contract checks: validates the checked-in `forge-hello` chart files
-//! and proves deliberately broken manifests fail `HelmContractCheckTask` RED.
+//! Tier 3 checks for the stateless hello chart and agent proxy smoke workspaces.
 
 use forge_clients::process::boot::memory::MemoryProcessClient;
 use forge_clients::process::boot::Config as ProcessConfig;
@@ -7,6 +6,8 @@ use forge_clients::process::{ProcessOps, ProcessService, SystemProcessClient};
 use forge_core::task::Task;
 use forge_k8s::config::K8sConfig;
 use forge_k8s::error::K8sError;
+use forge_k8s::helm::parse::parse_rendered_documents;
+use forge_k8s::helm::tasks::{HelmTemplateInput, HelmTemplateTask};
 use forge_k8s::port::CliHelmClient;
 use forge_k8s::verify::contract::{
     validate_rendered_manifest, HelmContractCheckInput, HelmContractCheckTask,
@@ -257,4 +258,104 @@ fn tier3_live_helm_cli_contract_check() {
         ))
         .expect("real helm lint + template + contract verification must pass");
     assert_eq!(report.document_count, 5);
+}
+
+#[test]
+#[ignore = "requires helm binary installed on host"]
+fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
+    let k8s_root = repo_root().join("deploy/k8s");
+    let mut config = K8sConfig::default().helm;
+    config.chart_root = k8s_root.join("charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let task = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
+    let values_dir = k8s_root.join("environments/mission-control");
+    for (agent, credentials) in [
+        ("grok", &["/home/lrocha/.grok/auth.json"][..]),
+        (
+            "agy",
+            &[
+                "/home/lrocha/.gemini/antigravity-cli/antigravity-oauth-token",
+                "/home/lrocha/.config/antigravity/credential-user-scope",
+            ][..],
+        ),
+    ] {
+        let release = format!("forge-{agent}-proxy-smoke");
+        let input = HelmTemplateInput {
+            release: release.clone(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![values_dir.join(format!("{release}.yaml"))],
+            set_values: Default::default(),
+            set_string_values: Default::default(),
+        };
+        let report = task
+            .run(input.clone())
+            .expect("render agent smoke workload");
+        let documents = parse_rendered_documents(&report.manifest_yaml).unwrap();
+        assert_eq!(documents.len(), 4);
+        let document = |kind: &str| documents.iter().find(|doc| doc["kind"] == kind).unwrap();
+        let claim = &document("PersistentVolumeClaim")["metadata"];
+        assert_eq!(
+            claim["name"].as_str().unwrap(),
+            format!("{release}-workspace")
+        );
+        assert_eq!(claim["annotations"]["helm.sh/resource-policy"], "keep");
+
+        let deployment = &document("Deployment")["spec"];
+        assert_eq!(deployment["strategy"]["type"], "Recreate");
+        let pod = &deployment["template"]["spec"];
+        assert_eq!(pod["automountServiceAccountToken"].as_bool(), Some(false));
+        let volumes = pod["volumes"].as_sequence().unwrap();
+        assert!(volumes
+            .iter()
+            .any(|volume| { volume["persistentVolumeClaim"]["claimName"] == claim["name"] }));
+        let sources: Vec<_> = volumes
+            .iter()
+            .filter(|volume| volume["name"].as_str().unwrap().starts_with("credential-"))
+            .map(|volume| volume["hostPath"]["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(sources, credentials);
+        let policy = &document("NetworkPolicy")["spec"];
+        assert!(policy["ingress"].as_sequence().unwrap().is_empty());
+        assert!(policy["egress"].as_sequence().unwrap().is_empty());
+
+        if agent == "grok" {
+            let init = pod["initContainers"].as_sequence().unwrap();
+            let stage = |name: &str| init.iter().position(|item| item["name"] == name).unwrap();
+            let seed = stage("install-credential-0");
+            assert!(stage("prepare-grok-auth") < seed);
+            let seed_command = init[seed]["command"].as_sequence().unwrap();
+            assert!(seed_command.iter().any(|arg| arg == "--no-clobber"));
+            let adopt = stage("adopt-codex-tree");
+            for check in [
+                "clean-worktree",
+                "clean-index",
+                "verify-agent-ancestry",
+                "verify-codex-ancestry",
+                "verify-codex-tree",
+            ] {
+                assert!(
+                    stage(check) < adopt,
+                    "{check} must precede the fast-forward"
+                );
+            }
+            let command = init[adopt]["command"].as_sequence().unwrap();
+            assert!(command.iter().any(|arg| arg == "--ff-only"));
+        }
+
+        let other_agent = if agent == "grok" { "agy" } else { "grok" };
+        let error = task
+            .run(HelmTemplateInput {
+                release: format!("forge-{other_agent}-proxy-smoke"),
+                ..input
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            K8sError::CommandFailed { stderr, .. }
+                if stderr.contains("dedicated cicd smoke release")
+        ));
+    }
 }

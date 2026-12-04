@@ -56,6 +56,12 @@ SELECT jsonb_build_object('kind',c.relkind::text,'persistence',c.relpersistence:
  IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=55 AND name='pg_proxy_cutover') THEN
   expected := jsonb_set(expected,'{acl}',(SELECT jsonb_agg(CASE WHEN entry::text='"forge_agent=ar/forge_agent_owner"' THEN '"forge_agent=r/forge_agent_owner"'::jsonb ELSE entry END ORDER BY ord) FROM jsonb_array_elements(expected->'acl') WITH ORDINALITY AS a(entry,ord)));
  END IF;
+ IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=61 AND name='jetstream_outbox') THEN
+  expected := jsonb_set(expected,'{triggers}',jsonb_build_array(jsonb_build_array(
+   'capture_jetstream_task_event',
+   $trigger$CREATE TRIGGER capture_jetstream_task_event AFTER INSERT ON forge_agent.coding_events FOR EACH ROW WHEN ((new.event_kind = ANY (ARRAY['queued'::text, 'resumed'::text]))) EXECUTE FUNCTION forge_agent.capture_jetstream_task_event()$trigger$,
+   'O')) || (expected->'triggers'));
+ END IF;
  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'Task event catalogue drift';END IF;
  SELECT p0.*,l.lanname INTO p FROM pg_proc p0 JOIN pg_language l ON l.oid=p0.prolang WHERE p0.oid='forge_external_agent_api.event_binding(text,text,uuid)'::regprocedure;
  IF NOT FOUND OR p.proowner<>'forge_agent_owner'::regrole OR p.lanname<>'plpgsql' OR p.prokind<>'f' OR NOT p.prosecdef OR p.proisstrict OR p.proleakproof OR p.proretset

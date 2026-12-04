@@ -1,0 +1,12 @@
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+role: pg-proxy
+# Fill from a reviewed main release and its binary checksum before applying.
+release:
+  sourceRef: "refs/heads/main"
+  commit: "48f17e71533d4337de8dbbe26de58061c55f329c"
+  sha256: "e8b515988ffcdb3b7d10e518450a9bee0d561201fab0f64a728af8e5c36a5319"
+  binaryPath: "/opt/homelab-forge/releases/forge-runtime-48f17e71533d4337de8dbbe26de58061c55f329c/bin/forge-pg-proxy"
+  buildUid: "7eb2ee35-0f3b-4c60-87be-43ade09530e7"
+postgres:
+  # The chart generates the operator bearer token inside Kubernetes.
+  credentialsSecret: forge-pg-proxy-credentials

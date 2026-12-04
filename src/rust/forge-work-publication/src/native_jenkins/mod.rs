@@ -25,7 +25,9 @@ use crate::publication_clients::{
     GitHubPullRequestClient, GitRepositoryProvider, PublicationError,
 };
 use crate::publication_config::PublicationConfig;
-use crate::trusted_delivery::{canonical_bytes, contract_for_config, validate_uid};
+use crate::trusted_delivery::{
+    canonical_bytes, contract_for_config, validate_uid, DeliveryResult, RequireLease,
+};
 use crate::trusted_delivery_provider::TrustedDeliveryPort;
 
 pub(super) type Clock = Box<dyn Fn() -> f64 + Send>;
@@ -40,12 +42,52 @@ pub fn monotonic_now() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
+/// Narrow transport boundary for observing and stopping an admitted verification.
+pub(super) trait VerificationTransport: Send {
+    fn observe(
+        &mut self,
+        delivery: &mut TrustedDeliveryPort,
+        request: &Value,
+        require_lease: &RequireLease<'_>,
+    ) -> DeliveryResult<Value>;
+
+    fn cancel(
+        &mut self,
+        delivery: &mut TrustedDeliveryPort,
+        request: &Value,
+        require_lease: &RequireLease<'_>,
+    ) -> DeliveryResult<Value>;
+}
+
+struct TrustedVerificationTransport;
+
+impl VerificationTransport for TrustedVerificationTransport {
+    fn observe(
+        &mut self,
+        delivery: &mut TrustedDeliveryPort,
+        request: &Value,
+        require_lease: &RequireLease<'_>,
+    ) -> DeliveryResult<Value> {
+        delivery.verify(request, require_lease)
+    }
+
+    fn cancel(
+        &mut self,
+        delivery: &mut TrustedDeliveryPort,
+        request: &Value,
+        require_lease: &RequireLease<'_>,
+    ) -> DeliveryResult<Value> {
+        delivery.cancel(request, require_lease)
+    }
+}
+
 pub struct NativeJenkinsVerification {
     pub config: PublicationConfig,
     pub store: Box<dyn NativeCiStorePort>,
     pub git: GitRepositoryProvider,
     pub candidates: ReviewedCandidateProvider,
     pub delivery: TrustedDeliveryPort,
+    pub(super) transport: Box<dyn VerificationTransport>,
     pub supervisor: Box<dyn SupervisorPort + Send>,
     pub client: Option<GitHubPullRequestClient>,
     pub identities: Option<NativeVerificationIdentityProvider>,
@@ -85,6 +127,7 @@ impl NativeJenkinsVerification {
             git,
             candidates,
             delivery,
+            transport: Box::new(TrustedVerificationTransport),
             supervisor,
             client: None,
             identities: None,
@@ -367,5 +410,7 @@ pub use run_loop::NativeRunError;
 
 use accounting::{err, is_int, read_json, sha256_hex, text, text_map, write_json};
 
+#[cfg(test)]
+mod lifecycle_tests;
 #[cfg(test)]
 mod tests;

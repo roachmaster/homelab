@@ -13,6 +13,12 @@ workspace = true
 pg-fixture = []
 test-support = ["pg-fixture"]
 test-doubles = []
+jetstream = ["forge-clients/jetstream", "dep:ctrlc"]
+
+[[bin]]
+name = "forge-event-relay"
+path = "src/bin/forge-event-relay.rs"
+required-features = ["jetstream"]
 
 [dependencies]
 forge-core.workspace = true
@@ -24,6 +30,7 @@ forge-work-publication.workspace = true
 forge-work-worker.workspace = true
 forge-usage.workspace = true
 bytes = "1"
+ctrlc = { version = "3", features = ["termination"], optional = true }
 chrono = "0.4"
 futures-util = "0.3"
 sha2 = "0.10"
@@ -36,14 +43,7 @@ uuid = { version = "1", features = ["v4", "v5"] }
 nix = { version = "0.31", features = ["fs", "user", "signal"] }
 
 [dev-dependencies]
-forge-mcp-db.workspace = true
 forge-clients = { path = "../forge-clients", features = ["process", "git", "test-doubles"] }
-forge-scene = { path = "../forge-scene" }
-
-[[test]]
-name = "bdd_boot"
-path = "tests/bdd_boot.rs"
-required-features = ["test-doubles"]
 
 [[bin]]
 name = "forge-pg-proxy"

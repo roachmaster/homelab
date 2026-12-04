@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-jenkins`.
+
 use super::*;
 use crate::boot::memory::{MemoryJenkinsFs, MemorySeed, StubConnection, StubTransport};
 use crate::Request;

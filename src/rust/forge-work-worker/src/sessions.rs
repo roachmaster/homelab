@@ -464,3 +464,7 @@ impl SessionPort for CodexSessionProvider {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "sessions_test.rs"]
+mod tests;

@@ -66,3 +66,6 @@ fn subprocess_run_with_translates_request_and_checks_exit() {
     assert_eq!(recorded[0].stdin, StdinPolicy::Null);
     assert_eq!(recorded[0].timeout, TimeoutPolicy::Unbounded);
 }
+
+#[path = "lifecycle_test.rs"]
+mod lifecycle;

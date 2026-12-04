@@ -1,0 +1,12 @@
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+role: event-relay
+# Use a reviewed main release. Populate these fields from its immutable release receipt.
+release:
+  sourceRef: refs/heads/main
+  commit: ""
+  sha256: ""
+  binaryPath: ""
+relay:
+  # PostgreSQL must enroll this owner for the forge_event_relay peer identity.
+  # The forge-jetstream Helm release supplies the publisher Secret in cicd.
+  owner: mission-control

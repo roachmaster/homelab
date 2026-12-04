@@ -4,9 +4,10 @@
 //! store. The DSN names Studio's own forge_game roles — this store
 //! deliberately does not use the forge_agent adapter.
 
-use std::str::FromStr;
+mod strategies;
 
-use tokio_postgres::{Client, Config, IsolationLevel, NoTls, Transaction};
+use strategies::connect;
+use tokio_postgres::{Client, IsolationLevel, Transaction};
 use uuid::Uuid;
 
 pub const MAX_ATTEMPTS: i32 = 3;
@@ -29,13 +30,13 @@ impl StoreError {
 
 pub type StoreResult<T> = Result<T, StoreError>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventRow {
     pub sequence: i32,
     pub state: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRow {
     pub build_id: String,
     pub node_alias: String,
@@ -78,22 +79,6 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         .build()
         .expect("tokio runtime")
         .block_on(future)
-}
-
-async fn connect(dsn: &str) -> StoreResult<Client> {
-    let mut config = Config::from_str(dsn).map_err(|error| StoreError::Db(error.to_string()))?;
-    config
-        .application_name("forge-studio")
-        .options("-c statement_timeout=5000 -c lock_timeout=4000");
-    let connect = config.connect(NoTls);
-    let (client, connection) = tokio::time::timeout(std::time::Duration::from_secs(4), connect)
-        .await
-        .map_err(|_| StoreError::Db("connection timed out".to_string()))?
-        .map_err(|error| StoreError::Db(error.to_string()))?;
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    Ok(client)
 }
 
 async fn begin_tx(client: &mut Client, read_only: bool) -> StoreResult<Transaction<'_>> {

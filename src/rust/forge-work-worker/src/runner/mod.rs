@@ -12,6 +12,7 @@ use crate::error::WorkerError;
 use crate::grok_policy::GROK_BINARY_SHA256;
 use crate::lease::Lease;
 use crate::ports_runtime::{GitRunner, SessionPort, SupervisorPort};
+use forge_clients::process::{ProcessSessionOps, SystemProcessSession};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -163,6 +164,24 @@ pub(super) fn mkdir_700(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
+/// Monotonic time and bounded waits used by the execution pump.
+trait RunnerClock {
+    fn now(&self) -> Instant;
+    fn sleep(&self, duration: Duration);
+}
+
+struct SystemRunnerClock;
+
+impl RunnerClock for SystemRunnerClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
 pub struct CommandRunnerProvider {
     config: WorkerConfig,
     supervisor: Box<dyn SupervisorPort>,
@@ -172,6 +191,9 @@ pub struct CommandRunnerProvider {
     grok_transport_factory: Option<Box<dyn crate::grok_acp::GrokTransportFactory>>,
     binary_hashes: BTreeMap<String, (PathBuf, [u8; 32])>,
     git: Box<dyn GitRunner>,
+    process_sessions: Box<dyn ProcessSessionOps>,
+    clock: Box<dyn RunnerClock>,
+    provision_progress: fn(&Path) -> Result<PathBuf, crate::progress::ProgressFailure>,
 }
 
 impl CommandRunnerProvider {
@@ -199,6 +221,9 @@ impl CommandRunnerProvider {
             grok_transport_factory,
             binary_hashes: BTreeMap::new(),
             git,
+            process_sessions: Box::new(SystemProcessSession::default()),
+            clock: Box::new(SystemRunnerClock),
+            provision_progress: crate::progress::provision,
         })
     }
 
@@ -326,3 +351,6 @@ mod execute;
 mod invocation;
 
 pub use execute::utf8_chunks;
+
+#[cfg(test)]
+mod tests;

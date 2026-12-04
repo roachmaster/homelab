@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 forge-core.workspace = true
+forge-postgres.workspace = true
 forge-mcp = { workspace = true }
 tokio = { version = "1", features = ["full"] }
 rmcp = { version = "0.8", features = ["server", "transport-io", "transport-streamable-http-server"] }

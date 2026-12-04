@@ -1,0 +1,9 @@
+role: ci
+image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+# Populate from the reviewed main bundle before applying this declaration.
+release: null
+ci:
+  logging:
+    maxOutputBytes: 8388608
+    maxRetainedLogBytes: 134217728
+    maxRetainedLogs: 32

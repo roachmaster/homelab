@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::peer_review::{parse_review_target, PeerReviewError};
 use crate::pinned_recipe::PinnedRecipe;
 use crate::retry_policy::AGENT_RETRY_LIMIT;
-use crate::superseding_classify::{classify_context_transcription, classify_revision_attestations};
+use crate::superseding_classify::{
+    classify_context_transcription, classify_plan_findings, classify_revision_attestations,
+};
 use crate::work_error::WorkError;
 use crate::workflow::{
     bool_of, coordinator_actor, denied, int_of, text, uuid_of, CorrectionContext, SupersedingHook,
@@ -253,7 +255,7 @@ impl SupersedingReviewProvider {
             text(peer, "target_sha256"),
         )
         .map_err(|_| peer_error())?;
-        let bindings: [(&str, Value); 12] = [
+        let bindings: [(&str, Value); 11] = [
             ("workflow_id", w["workflow_id"].clone()),
             ("workflow_review_id", peer["workflow_review_id"].clone()),
             ("policy_digest", w["policy_digest"].clone()),
@@ -265,12 +267,8 @@ impl SupersedingReviewProvider {
             ("source_attempt_id", source["latest_attempt_id"].clone()),
             ("source_revision", source["revision"].clone()),
             ("source_result_sha256", peer["source_result_sha256"].clone()),
-            ("target_kind", peer["target_kind"].clone()),
         ];
-        if bindings
-            .iter()
-            .any(|(key, value)| target[key].as_str() != value.as_str() && target[key] != *value)
-        {
+        if bindings.iter().any(|(key, value)| target[key] != *value) {
             return Err(mismatch());
         }
         let artifact = tx.artifact(uuid_of(source, "id"), uuid_of(source, "latest_attempt_id"))?;
@@ -393,7 +391,8 @@ impl SupersedingReviewProvider {
             }
         }
         let diagnostics = classify_context_transcription(text(result, "content"), &target)
-            .or_else(|| classify_revision_attestations(text(result, "content"), &target));
+            .or_else(|| classify_revision_attestations(text(result, "content"), &target))
+            .or_else(|| classify_plan_findings(text(result, "content"), &target));
         let Some(diagnostics) = diagnostics else {
             return Ok(None);
         };
@@ -523,7 +522,7 @@ impl SupersedingReviewProvider {
             flow.escalate(
                 tx,
                 w,
-                "Independent reviewer context transcription exhausted twenty attempts for this event.",
+                "Independent reviewer corrections exhausted twenty attempts for this event.",
                 None,
             )?;
             tx.update_workflow_review(peer_id, &json!({"status": "escalated"}))?;

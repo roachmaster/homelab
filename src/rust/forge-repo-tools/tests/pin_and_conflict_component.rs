@@ -589,7 +589,18 @@ fn forge_repo_cli_emits_json_for_pin_check_and_conflict_scan() {
     assert!(!bad.status.success(), "invalid pin-check must fail");
 
     // 3. conflict-scan --format json against HEAD vs HEAD (clean, zero mutation).
+    let repo = TempGitRepo::new("forge-cli-conflict");
+    repo.git(&["init", "-b", "main"], "Forge Test", "forge@example.test");
+    repo.write("fixture.txt", "conflict scan fixture\n");
+    repo.git(&["add", "fixture.txt"], "Forge Test", "forge@example.test");
+    repo.git(
+        &["commit", "-m", "add conflict scan fixture"],
+        "Forge Test",
+        "forge@example.test",
+    );
     let scan = Command::new(bin)
+        .env("GIT_DIR", repo.root.join(".git"))
+        .env("GIT_WORK_TREE", &repo.root)
         .args([
             "conflict-scan",
             "--base",

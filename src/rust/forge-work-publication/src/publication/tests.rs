@@ -4,7 +4,7 @@ use forge_work_worker::config::WorkerConfig;
 use forge_work_worker::config_profile::{AccountConfig, DatabaseConfig};
 use std::path::PathBuf;
 
-fn config() -> PublicationConfig {
+pub(crate) fn config() -> PublicationConfig {
     let worker = WorkerConfig {
         worker_id: "worker-1".to_string(),
         owner: "leonardo".to_string(),
@@ -50,7 +50,7 @@ fn config() -> PublicationConfig {
     .expect("config")
 }
 
-fn job() -> Value {
+pub(crate) fn job() -> Value {
     json!({
         "publication_id": "123e4567-e89b-42d3-a456-426614174000",
         "task_id": "123e4567-e89b-42d3-a456-426614174001",
@@ -93,3 +93,6 @@ fn validate_job_requires_authorization() {
     value["direct_implementation"] = json!(true);
     assert!(validate_job(&config(), &value).is_ok());
 }
+
+#[path = "orchestration_tests.rs"]
+mod orchestration;

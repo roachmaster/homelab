@@ -1,0 +1,4 @@
+image: docker.io/library/nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+nodeClientCidrs:
+  - 192.168.4.162/32
+  - 10.42.0.1/32

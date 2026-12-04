@@ -36,6 +36,7 @@ pub fn app(client: Arc<TaskReadClient>) -> McpApp {
         allowed_origins: Default::default(),
         token_file: "unused".into(),
         dsn: "unselected".into(),
+        dsn_password_file: None,
         max_rows: 100,
         default_page_size: 20,
         cursor_ttl_seconds: 300,
@@ -48,6 +49,8 @@ pub fn app(client: Arc<TaskReadClient>) -> McpApp {
         rate_limit: RateLimit::default(),
         oauth: OAuthConfig::default(),
         presence: PresenceConfig::default(),
+        postgres_admin: None,
+        task_submit: None,
     };
     McpApp::new(
         Arc::new(config),

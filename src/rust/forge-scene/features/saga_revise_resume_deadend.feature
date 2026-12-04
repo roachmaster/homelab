@@ -23,7 +23,7 @@
 #   src/rust/forge-scene/tests/pinpoint_incidents.rs
 #   (`i1a_coordinator_escalation_on_needs_reconcile_preserves_plan_artifact`)
 # - I-1(b) cancelled-task resume surface over MemoryResumePort (Option A pinned as-is):
-#   src/rust/forge-postgres/src/work_admission_resume.rs
+#   src/rust/forge-postgres/src/manager/strategies/work/work_admission_resume.rs
 #   (`tests::i1b_cancelled_workflow_task_resume_rejected_not_reviewable`,
 #    `tests::i1b_cancelled_standalone_task_without_attempt_rejected_reconcile_required`,
 #    `tests::i1b_cancelled_standalone_task_with_stopped_attempt_and_receipt_resumes_to_queued`)

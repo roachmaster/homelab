@@ -30,7 +30,7 @@ Feature: Main verification determines whether a merged commit can be released
     When the affected crate set cannot be determined
     Then Forge retries build planning under the same verification event
     And an incomplete graph does not trigger a full workspace rebuild
-    And exhausted recovery records a terminal planning failure in the dead-letter queue
+    And Forge records exhausted planning attempts in the dead-letter queue for retry evaluation
 
   Scenario: Playwright journeys and their QA assertions run against the main candidate
     Given Forge can start the candidate portal and its browser fixture in an isolated environment
@@ -87,5 +87,5 @@ Feature: Main verification determines whether a merged commit can be released
   Scenario: Exhausted verification recovery keeps main locked
     Given main verification recovery needs a bounded retry budget
     When recovery exhausts that budget without a usable verification result
-    Then Forge records the terminal verification attempt in the dead-letter queue with the evidence failure
+    Then Forge records the verification attempt and evidence failure in the dead-letter queue for retry evaluation
     And ordinary merges stay paused and eligible verification recovery work is scheduled

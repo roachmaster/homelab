@@ -6,9 +6,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use forge_core::io_client::IoClient;
 use serde_json::{json, Map, Value};
 
 use crate::artifact;
+use crate::boot::{StudioStoreRequest, StudioStoreResponse};
 use crate::store::{BuildRow, Store, StoreError};
 
 pub const PROFILE: &str = "static-web";
@@ -243,14 +245,24 @@ const ROUTES: [(&str, &str, &str); 6] = [
     ),
 ];
 
-pub struct Service {
-    pub store: Store,
+pub struct Service<S = Store> {
+    pub store: S,
     pub catalog: Catalog,
     pub preview_origin: String,
     pub signing_key: Vec<u8>,
 }
 
-impl Service {
+impl<S> Service<S>
+where
+    S: IoClient<Request = StudioStoreRequest, Response = StudioStoreResponse, Error = StoreError>,
+{
+    fn load_build(&self, request: StudioStoreRequest) -> ServiceResult<BuildRow> {
+        match self.store.execute(request)? {
+            StudioStoreResponse::Build(build) => build.ok_or_else(not_found),
+            StudioStoreResponse::LeaseUpdated(_) => Err(Rejected::new(503, "unavailable")),
+        }
+    }
+
     fn artifact_view(&self, row: &BuildRow) -> Value {
         match &row.artifact_digest {
             None => Value::Null,
@@ -334,15 +346,15 @@ impl Service {
                 if !revision_ok(revision) || profile != PROFILE || !intent_ok(intent) {
                     return Err(invalid());
                 }
-                let record = self.store.submit(
-                    &key,
-                    revision,
-                    profile,
-                    intent,
-                    self.catalog.max_builds,
-                    &project.revision,
-                    &project.source_recipe(),
-                )?;
+                let record = self.load_build(StudioStoreRequest::Submit {
+                    project: key,
+                    revision: revision.into(),
+                    profile: profile.into(),
+                    intent: intent.into(),
+                    max_builds: self.catalog.max_builds,
+                    approved_revision: project.revision.clone(),
+                    source_recipe: project.source_recipe(),
+                })?;
                 fields.insert("build".to_string(), self.build_view(&record));
                 status = 202;
             } else {
@@ -363,12 +375,18 @@ impl Service {
                     return Err(invalid());
                 }
                 if destination == "game.build.cancel" {
-                    let record = self.store.cancel(&key, build_id)?;
+                    let record = self.load_build(StudioStoreRequest::Cancel {
+                        project: key,
+                        build_id: build_id.into(),
+                    })?;
                     fields.insert("build".to_string(), self.build_view(&record));
                 } else {
-                    let record =
-                        self.store
-                            .status(&key, build_id, cursor.as_i64().unwrap_or(0) as i32)?;
+                    let record = self.load_build(StudioStoreRequest::Status {
+                        node_alias: key.0,
+                        project_alias: key.1,
+                        build_id: build_id.into(),
+                        after_sequence: cursor.as_i64().unwrap_or(0) as i32,
+                    })?;
                     if destination == "game.artifact.get" {
                         let preview = self.artifact_view(&record);
                         if preview.is_null() {

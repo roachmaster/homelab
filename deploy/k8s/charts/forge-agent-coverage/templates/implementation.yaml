@@ -1,0 +1,244 @@
+{{- if has .Values.phase (list "implement" "login") -}}
+{{- $agent := default "" .Values.agent -}}
+{{- $crate := include "forge-agent-coverage.crate" . -}}
+{{- $login := eq .Values.phase "login" -}}
+{{- $delay := int (include "forge-agent-coverage.startDelay" .) -}}
+{{- if or (and $login (ne $agent "grok")) (ne .Release.Namespace "cicd") (not (regexMatch (printf "^forge-%s-coverage-%s-[0-9]+$" $agent .Values.phase) .Release.Name)) -}}
+{{- fail "implementation requires the agent's named coverage release in cicd" -}}
+{{- end -}}
+{{- $image := required "specify the shared Forge base image" .Values.image -}}
+{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image) -}}
+{{- fail "implementation requires the digest-pinned shared Forge base" -}}
+{{- end -}}
+{{- $digest := required "pin the staged agent binary" .Values.cliSha256 -}}
+{{- if not (regexMatch "^[0-9a-f]{64}$" $digest) -}}
+{{- fail "invalid staged agent binary checksum" -}}
+{{- end -}}
+{{- $grok := eq $agent "grok" -}}
+{{- $hosts := ternary (list "cli-chat-proxy.grok.com" "code.grok.com" "api.x.ai" "accounts.x.ai" "auth.x.ai") (list "cloudcode-pa.googleapis.com" "daily-cloudcode-pa.googleapis.com" "oauth2.googleapis.com" "oauth2.mtls.googleapis.com" "accounts.google.com" "antigravity.google.com" "aicode.googleapis.com" "www.googleapis.com") $grok -}}
+{{- $endpoints := required "provide resolved provider endpoints" .Values.endpoints -}}
+{{- $ips := list -}}
+{{- range $hostname, $ip := $endpoints -}}
+{{- if or (not (has $hostname $hosts)) (not (regexMatch "^([0-9]{1,3}[.]){3}[0-9]{1,3}$" $ip)) -}}
+{{- fail "use only the selected provider's IPv4 endpoints" -}}
+{{- end -}}
+{{- $ips = append $ips $ip -}}
+{{- end -}}
+{{- $resume := default "" .Values.resumeCandidate -}}
+{{- if and $resume (or $login (not (regexMatch (printf "^forge-%s-coverage-implement-[0-9]+$" $agent) $resume))) -}}
+{{- fail "resume requires a candidate from the selected agent" -}}
+{{- end -}}
+{{- $candidate := printf "coverage/%s" (default .Release.Name $resume) -}}
+{{- $repo := "/workspace/homelab" -}}
+{{- $cratePath := printf "%s/src/rust/%s" $repo $crate -}}
+{{- $cli := printf "/agent-bin/%s" $agent -}}
+{{- $home := "/run/agent-home" -}}
+{{- $branch := printf "feature/%s" $agent -}}
+{{- $credentials := ternary (list ".grok/auth.json") (list ".gemini/antigravity-cli/antigravity-oauth-token" ".config/antigravity/credential-user-scope") $grok -}}
+{{- $prompt := "" -}}
+{{- if not $login -}}
+{{- $assignment := required "declare one bounded coverage assignment" .Values.assignment -}}
+{{- $prompt = printf "Save the first focused test in the PVC checkout before investigating other modules. Write each completed change to disk as you go. Preserve existing edits when resuming.\n\n%s" $assignment -}}
+{{- end -}}
+{{- $argv := ternary
+    (list $cli "--no-auto-update" "--trust" "--prompt-file" "/assignment/prompt.txt" "--output-format" "json" "--model" "grok-4.7" "--cwd" $repo "--leader-socket" "/tmp/grok-leader.sock" "--no-memory" "--no-subagents" "--no-plan" "--disable-web-search" "--permission-mode" "dontAsk" "--tools" "read_file,grep,list_dir,search_replace,write" "--allow" "Read(*)" "--allow" "Edit(*)" "--deny" "MCPTool(*)")
+    (list $cli "--settings" "/assignment/agy.json" "--mode" "accept-edits" "--model" "Gemini 4 Neon (High)" "--disable-slash-commands" "--output-format" "stream-json" "--print" $prompt)
+    $grok -}}
+{{- if $login -}}
+{{- $argv = list $cli "login" "--device-code" -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+data:
+  prompt.txt: {{ $prompt | quote }}
+  cli.sha256: {{ printf "%s  %s\n" $digest $cli | quote }}
+  agy.json: {{ dict "useG1Credits" false "permissions" (dict "allow" (list (printf "read_file(%s)" $repo) (printf "write_file(%s)" $cratePath)) "ask" (list) "deny" (list "command(*)" "read_url(*)" "execute_url(*)" "mcp(*)")) | toJson | quote }}
+  grok.toml: |
+    [cli]
+    auto_update = false
+    use_leader = false
+    session_registry = false
+    [session]
+    load_envrc = false
+    [features]
+    shared_daemon = false
+    auto_wake = false
+    cloud_agents = false
+    backend_tools = false
+    telemetry = false
+    [managed_mcps]
+    enabled = false
+    gateway_tools_enabled = false
+    [memory]
+    enabled = false
+    [workflows]
+    enabled = false
+    [compat.claude]
+    hooks = false
+    mcps = false
+    [compat.codex]
+    hooks = false
+    [compat.cursor]
+    hooks = false
+    mcps = false
+    [telemetry]
+    otel_enabled = false
+    trace_upload = false
+  managed.toml: |
+    allow_managed_hooks_only = true
+    allow_managed_mcp_servers_only = true
+    allowed_mcp_servers = []
+    enable_all_project_mcp_servers = false
+    strict_known_marketplaces = []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - ports: [{protocol: TCP, port: 443}]
+      to:
+        {{- range $ip := uniq $ips }}
+        - ipBlock: {cidr: {{ printf "%s/32" $ip | quote }}}
+        {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  backoffLimit: 0
+  {{- if $login }}
+  activeDeadlineSeconds: {{ add 1200 $delay }}
+  {{- end }}
+  template:
+    metadata:
+      labels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostAliases:
+        {{- range $ip := uniq $ips }}
+        - ip: {{ $ip | quote }}
+          hostnames:
+            {{- range $hostname, $address := $endpoints }}
+            {{- if eq $address $ip }}
+            - {{ $hostname | quote }}
+            {{- end }}
+            {{- end }}
+        {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        {{- if $delay }}
+        {{- include "forge-agent-coverage.wait" (dict "image" $image "seconds" $delay) | nindent 8 }}
+        {{- end }}
+        {{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) }}
+        {{- if $resume }}
+        - name: source
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          workingDir: /seed
+          command: ["/usr/bin/git", "--no-optional-locks", "rev-parse", "--verify", {{ printf "refs/heads/%s" $branch | quote }}]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: GIT_CONFIG_NOSYSTEM, value: "1"}
+            - {name: GIT_CONFIG_GLOBAL, value: /dev/null}
+          securityContext: {{ $restricted | toJson }}
+          volumeMounts:
+            - {name: workspace, mountPath: /seed, subPath: {{ $candidate | quote }}, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        {{- else if not $login }}
+        - name: source
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/git", "clone", "--no-local", "--single-branch", "--branch", {{ $branch | quote }}, "/seed", {{ printf "/workspace/%s" $candidate | quote }}]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: GIT_CONFIG_NOSYSTEM, value: "1"}
+            - {name: GIT_CONFIG_GLOBAL, value: /dev/null}
+          securityContext: {{ $restricted | toJson }}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+            - {name: workspace, mountPath: /seed, subPath: homelab, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        {{- end }}
+        - name: verify-cli
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "--check", "--strict", "/assignment/cli.sha256"]
+          securityContext: {{ $restricted | toJson }}
+          volumeMounts:
+            - {name: assignment, mountPath: /assignment, readOnly: true}
+            - {name: workspace, mountPath: /agent-bin, subPath: bin, readOnly: true}
+        {{- if not $login }}
+        {{- range $index, $relative := $credentials }}
+        - name: credential-{{ $index }}
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-D", "-m", "0600", "--", {{ printf "/seed/%s" $relative | quote }}, {{ printf "%s/%s" $home $relative | quote }}]
+          securityContext: {{ $restricted | toJson }}
+          volumeMounts:
+            - {name: workspace, mountPath: /seed, subPath: home, readOnly: true}
+            - {name: home, mountPath: {{ $home | quote }}}
+        {{- end }}
+        {{- end }}
+      containers:
+        - name: implement
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          workingDir: {{ ternary $home $repo $login }}
+          command: {{ $argv | toJson }}
+          env:
+            - {name: HOME, value: {{ $home | quote }}}
+            - {name: FORGE_ROLE, value: agent-coverage}
+            - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+            - {name: FORGE_DISABLE_DISPOSABLE_POSTGRES, value: "1"}
+            - {name: GIT_CONFIG_NOSYSTEM, value: "1"}
+            - {name: GIT_CONFIG_GLOBAL, value: /dev/null}
+            {{- if $grok }}
+            - {name: GROK_HOME, value: /run/agent-home/.grok}
+            - {name: GROK_CONFIG_PATH, value: /run/agent-home/.grok/config.toml}
+            {{- end }}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          securityContext: {{ $restricted | toJson }}
+          volumeMounts:
+            {{- if $login }}
+            - {name: workspace, mountPath: {{ $home | quote }}, subPath: home}
+            {{- else }}
+            - {name: workspace, mountPath: {{ $repo }}, subPath: {{ $candidate | quote }}, readOnly: true}
+            - {name: workspace, mountPath: {{ $cratePath }}, subPath: {{ printf "%s/src/rust/%s" $candidate $crate | quote }}}
+            - {name: home, mountPath: {{ $home | quote }}}
+            {{- end }}
+            - {name: workspace, mountPath: /agent-bin, subPath: bin, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: assignment, mountPath: /assignment, readOnly: true}
+            {{- if $grok }}
+            - {name: assignment, mountPath: /run/agent-home/.grok/config.toml, subPath: grok.toml, readOnly: true}
+            - {name: assignment, mountPath: /run/agent-home/.grok/managed_config.toml, subPath: managed.toml, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: workspace
+          persistentVolumeClaim: {claimName: {{ printf "forge-%s-proxy-smoke-workspace" $agent | quote }}}
+        - name: assignment
+          configMap: {name: {{ .Release.Name | quote }}}
+        - name: home
+          emptyDir: {medium: Memory, sizeLimit: 128Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+{{- end }}

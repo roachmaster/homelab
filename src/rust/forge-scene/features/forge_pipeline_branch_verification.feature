@@ -83,11 +83,11 @@ Feature: Branch verification determines whether a reviewed change can merge
   Scenario: Exhausted repair attempts release the queue slot
     Given publication recovery needs a bounded retry budget
     When automated repair and agent retries exhaust that budget without producing a mergeable candidate
-    Then Forge settles the event in the dead-letter queue with the unresolved conflict and the attempted repairs
+    Then Forge records the original event, unresolved conflict, and attempted repairs in the dead-letter queue for retry evaluation
     And the next queued publication can proceed without operator input
 
   Scenario: An interrupted verifier run supplies no merge approval
     Given Forge can distinguish a passing run from one that is interrupted or incomplete
     When the verifier is cancelled, times out, or exits before all required evidence is recorded
     Then the run records the interruption or incomplete evidence
-    And Forge schedules an eligible retry automatically or closes the event when recovery is exhausted
+    And Forge schedules an eligible retry automatically or records the exhausted attempt in the dead-letter queue

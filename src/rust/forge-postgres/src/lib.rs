@@ -1,92 +1,59 @@
+//! Forge's PostgreSQL tasks, store implementations, and native client bindings.
+
 pub mod boot;
-pub mod branch;
-pub mod candidate_source;
-pub mod client;
-pub mod config;
-pub mod context_providers;
-pub mod delivery_repair_adapter;
-pub mod delivery_workers_adapter;
-pub mod error;
-pub mod external_adapter;
-pub mod external_context;
-pub mod external_delivery_adapter;
-pub mod factory;
-pub mod gpu_adapter;
-pub mod gpu_worker;
-pub mod inference_runs;
-pub mod jenkins_store_adapter;
-pub mod model_route_proofs;
-pub mod peer_validator;
-/// This adapter provides a synchronous facade over tokio-postgres, dedicated to PostgreSQL operations.
-/// It uses explicit leases, which are values that expire server-side and are not cleaned up by Drop.
-/// The transport decision is handled by forge-postgres, and this crate does not route through forge-pg-proxy.
-/// The work_* modules implement forge-work's three driven ports (PgWorkStore)
-/// over the same session/transaction surface; their helpers stay crate-internal.
+mod dao;
+pub mod io_client;
+mod manager;
+pub mod task;
+mod util;
+
+pub use boot::compatibility::{client, factory, registrar};
+#[cfg(feature = "jetstream")]
+pub use boot::jetstream_worker;
+pub use boot::{config, publication_composition, runner_composition, worker_composition};
+pub(crate) use dao::projection::{work_projection, work_projection_cicd, work_projection_review};
+pub use dao::{
+    branch, external_adapter, gpu_worker, jetstream_outbox, reconciler, retry_evidence, tx,
+    work_read_scope, work_rows, worker, worker_context, workflow_adapter,
+};
+pub(crate) use dao::{work_receipt_replay, work_transition};
+pub use io_client::error;
+pub use io_client::open as open_native_session;
 #[cfg(any(test, feature = "pg-fixture"))]
-pub mod pg_fixture;
-pub mod postfix_ledger;
-pub mod proxy;
-pub mod publication_composition;
-pub mod publication_store_adapter;
-pub mod reconciler;
-pub mod registrar;
-pub mod retry_evidence;
-pub mod review_store;
-pub mod runner_composition;
-pub mod tx;
-pub mod usage_store_adapter;
-pub mod work_admission;
-pub mod work_admission_ops;
-pub mod work_admission_resume;
-pub mod work_admission_submit;
-pub mod work_common;
-pub mod work_control;
-pub mod work_control_policy;
-pub mod work_decision;
-pub mod work_decision_more;
-pub mod work_decision_plan;
-pub mod work_decision_review;
-mod work_projection;
-mod work_projection_cicd;
-mod work_projection_queries;
-mod work_projection_review;
-pub mod work_read;
-pub mod work_read_cicd;
-pub mod work_read_events;
-pub mod work_read_get;
-pub mod work_read_list;
-pub mod work_read_result;
-pub mod work_read_scope;
-pub mod work_rows;
-pub mod work_store;
-pub mod worker;
-pub mod worker_adapter;
-pub mod worker_adapter_reconciler;
-pub mod worker_composition;
-pub mod worker_context;
-pub mod workflow_adapter;
-pub mod workflow_decision;
-mod workspace_snapshot;
-pub mod workspace_store;
+pub use io_client::pg_fixture;
+pub use manager::strategies::context::{
+    candidate_source, context_providers, external_context, model_route_proofs, peer_validator,
+};
+pub use manager::strategies::delivery::{
+    delivery_repair_adapter, delivery_workers_adapter, external_delivery_adapter,
+    publication_store_adapter,
+};
+pub use manager::strategies::work::{
+    work_admission, work_admission_ops, work_admission_resume, work_admission_submit, work_control,
+    work_control_policy, work_decision, work_decision_more, work_decision_plan,
+    work_decision_review, work_read, work_read_cicd, work_read_events, work_read_get,
+    work_read_list, work_read_result, workflow_decision, workspace_store,
+};
+pub use manager::strategies::worker::{
+    review_store, usage_store_adapter, worker_adapter, worker_adapter_reconciler,
+};
+pub use manager::strategies::{gpu_store as gpu_adapter, postfix_ledger};
+pub use manager::{ci_event_store, jenkins_store_adapter, work_store};
+pub use task::{inference_runs, proxy};
+pub use util::work_common;
+pub(crate) use util::workspace_snapshot;
 
 pub use branch::{AgentBranch, AgentBranchUpsert};
-pub use client::PgSession;
 pub use config::PgConfig;
+pub use dao::DatabaseSession;
+pub use dao::DatabaseSession as PgSession;
 pub use error::AdapterError;
 pub use factory::PgSessionFactory;
+pub use manager::{PgWorkStore, ReviewPolicy};
 pub use reconciler::{ReconcilerApi, RecoveryLease};
 pub use tx::Tx;
-pub use work_store::{PgWorkStore, ReviewPolicy};
 pub use worker::{
     AdvertisedProfile, AdvertisedProject, Claim, PublishReceipt, PublishResult, RenewDeadline,
     RenewStatus, ResultManifest, StopProof, WorkerApi,
 };
 pub use worker_context::NativeDeliveryContext;
-
-mod work_receipt_replay;
-
-mod work_transition;
-
-#[cfg(test)]
-#[path = "lib_sql_redacted_guard_test.rs"]
-mod sql_redacted_guard_tests;

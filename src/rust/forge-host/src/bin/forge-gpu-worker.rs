@@ -6,20 +6,20 @@ use forge_work_worker::gpu::{ForgeGpuWorker, GpuStorePort, HttpModelAdapter};
 use forge_work_worker::runner::StopFlag;
 use std::{
     env,
+    ffi::OsString,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
 };
 
-fn port(key: &str, default: u16) -> Result<u16, String> {
-    match env::var(key) {
-        Err(env::VarError::NotPresent) => Ok(default),
-        Ok(s) => s
-            .parse::<u16>()
-            .ok()
+fn port(get: &impl Fn(&str) -> Option<OsString>, key: &str, default: u16) -> Result<u16, String> {
+    match get(key) {
+        None => Ok(default),
+        Some(value) => value
+            .to_str()
+            .and_then(|s| s.parse::<u16>().ok())
             .filter(|p| *p > 0)
             .ok_or_else(|| format!("Invalid {key}")),
-        _ => Err(format!("Invalid {key}")),
     }
 }
 fn secret(path: &Path) -> Result<String, String> {
@@ -35,34 +35,53 @@ fn secret(path: &Path) -> Result<String, String> {
     }
     Ok(value.into())
 }
-fn run() -> Result<(), String> {
-    let path =
-        env::var_os("FORGE_WORKER_MODEL_TOKEN_FILE").ok_or("Missing model credential path")?;
+struct Runtime {
+    token: String,
+    model_port: u16,
+    store: Box<dyn GpuStorePort>,
+}
+
+fn prepare(get: impl Fn(&str) -> Option<OsString>) -> Result<Runtime, String> {
+    let path = get("FORGE_WORKER_MODEL_TOKEN_FILE").ok_or("Missing model credential path")?;
     let token = secret(Path::new(&path))?;
     if !(32..=128).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid model credential".into());
     }
-    let model_port = port("FORGE_WORKER_MODEL_PORT", 18080)?;
-    let store: Box<dyn GpuStorePort> = match (
-        env::var_os("FORGE_PG_PROXY_URL"),
-        env::var_os("FORGE_PG_PROXY_TOKEN_FILE"),
-    ) {
-        (Some(url), Some(file)) => Box::new(
-            GpuProxyStore::new(
-                url.to_str().ok_or("Invalid proxy URL")?,
-                &secret(Path::new(&file))?,
-            )
-            .map_err(|e| e.to_string())?,
-        ),
-        (None, None) => {
-            let path = PathBuf::from(env::var_os("PGPASSFILE").ok_or("Missing GPU passfile")?);
-            Box::new(
-                DirectGpuStore::from_passfile(&path, port("FORGE_WORKER_POSTGRES_PORT", 15432)?)
+    let model_port = port(&get, "FORGE_WORKER_MODEL_PORT", 18080)?;
+    let store: Box<dyn GpuStorePort> =
+        match (get("FORGE_PG_PROXY_URL"), get("FORGE_PG_PROXY_TOKEN_FILE")) {
+            (Some(url), Some(file)) => Box::new(
+                GpuProxyStore::new(
+                    url.to_str().ok_or("Invalid proxy URL")?,
+                    &secret(Path::new(&file))?,
+                )
+                .map_err(|e| e.to_string())?,
+            ),
+            (None, None) => {
+                let path = PathBuf::from(get("PGPASSFILE").ok_or("Missing GPU passfile")?);
+                Box::new(
+                    DirectGpuStore::from_passfile(
+                        &path,
+                        port(&get, "FORGE_WORKER_POSTGRES_PORT", 15432)?,
+                    )
                     .map_err(|e| e.to_string())?,
-            )
-        }
-        _ => return Err("GPU proxy requires URL and token file together".into()),
-    };
+                )
+            }
+            _ => return Err("GPU proxy requires URL and token file together".into()),
+        };
+    Ok(Runtime {
+        token,
+        model_port,
+        store,
+    })
+}
+
+fn run() -> Result<(), String> {
+    let Runtime {
+        token,
+        model_port,
+        store,
+    } = prepare(|key| env::var_os(key))?;
     let stop = StopFlag::new();
     let signal = stop.clone();
     ctrlc::set_handler(move || signal.set())
@@ -71,6 +90,10 @@ fn run() -> Result<(), String> {
         .run_forever(&stop);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "forge-gpu-worker/config_test.rs"]
+mod tests;
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::durable_files::{effective_uid, home_dir};
+use crate::durable_files::{effective_uid, group_id, home_dir};
 use crate::external_identity::ExternalCandidateIdentityProvider;
 use crate::publication_clients::CommandExecutor;
 use crate::trusted_delivery::{
@@ -49,6 +49,7 @@ pub struct TrustedDeliveryPort {
     pub identities: Option<ExternalCandidateIdentityProvider>,
     pub env: Vec<(String, String)>,
     pub owner: u32,
+    spool_group: fn(&str) -> Option<u32>,
 }
 
 impl TrustedDeliveryPort {
@@ -93,6 +94,7 @@ impl TrustedDeliveryPort {
             identities,
             env,
             owner: effective_uid(),
+            spool_group: group_id,
         }
     }
 

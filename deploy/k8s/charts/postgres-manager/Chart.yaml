@@ -1,0 +1,5 @@
+apiVersion: v2
+name: postgres-manager
+description: Private Mission Control PostgreSQL administration
+type: application
+version: 0.1.0

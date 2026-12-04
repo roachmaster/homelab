@@ -499,15 +499,19 @@ fn review_chain(
         } else {
             source_key(workflow_id, previous_id)
         };
-        let expected = json!({
+        let mut expected = json!({
             "project_alias": task["project_alias"],
             "task_id": uuid_of(task, "id").to_string(),
             "base_revision": previous["source_revision"],
             "revision": q["source_revision"],
             "status": "awaiting_review",
             "review_id": q_id.to_string(),
-            "actor": {"kind": "operator", "id": text(task, "owner_id")},
         });
+        // The Rust adapter returns the plain control receipt and attributes its event
+        // separately. Historical receipts can also carry that same authenticated actor.
+        if finish["receipt"].get("actor").is_some() {
+            expected["actor"] = json!({"kind": "operator", "id": text(task, "owner_id")});
+        }
         if text(action, "status") != "completed"
             || text(action, "source_key") != expected_key
             || finish["status"].as_str() != Some(STATUS)

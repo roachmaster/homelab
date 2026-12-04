@@ -8,6 +8,7 @@ use forge_postgres::{
     reconciler::ReconcilerApi,
     PgConfig,
 };
+use forge_work_publication::ci_contract::CiGateContractFactory;
 use forge_work_publication::delivery_stores::{
     DeliveryStorePort, DeliveryVerificationStore, PostMergeStorePort,
 };
@@ -276,4 +277,165 @@ fn unstarted_release_boolean_calls_keep_revocation_and_epoch_fences() {
             "unstarted fixture"
         )
         .unwrap());
+}
+
+enum ReplacementOutcome {
+    Cancelled,
+    FailedBuild,
+    Passed,
+}
+
+fn assert_observed_main_retry(outcome: ReplacementOutcome) {
+    let Some(f) = Fixture::start() else { return };
+    f.grants();
+    let store = std::sync::Arc::new(f.store());
+    let delivery = DeliveryVerificationStore {
+        store: store.clone(),
+    };
+    let observed = store
+        .delivery_observe(
+            "homelab",
+            "fixture/repository",
+            &"c".repeat(40),
+            &"d".repeat(40),
+            None,
+        )
+        .unwrap();
+    let first = delivery
+        .post_merge_claim("fixture-publisher")
+        .unwrap()
+        .unwrap();
+    assert_eq!(first["post_merge_id"], observed["verification_id"]);
+    assert_eq!(first["retry_unusable_evidence"], true);
+    let first_request = request(&first);
+    assert!(delivery
+        .post_merge_checkpoint(&first, &first_request)
+        .unwrap());
+    let stale = json!({"retry_after_cleanup":true});
+    assert!(delivery
+        .post_merge_finish(&first, "pending", &stale, "Unusable main evidence")
+        .unwrap());
+    f.admin(&[
+        "UPDATE forge_agent.delivery_operations SET next_poll_at=clock_timestamp() WHERE kind='verify'",
+    ]);
+    let cleanup_lease = delivery
+        .post_merge_claim("fixture-publisher")
+        .unwrap()
+        .unwrap();
+    let foreign = json!({
+        "provider":"jenkins","target_action_id":Uuid::from_u128(100).to_string(),"process_started":false
+    });
+    assert!(delivery.post_merge_retry(&cleanup_lease, &foreign).is_err());
+    let cleanup = json!({
+        "provider":"jenkins","target_action_id":first_request["action_id"],"process_started":false
+    });
+    assert!(delivery.post_merge_retry(&cleanup_lease, &cleanup).unwrap());
+    assert!(delivery.post_merge_retry(&cleanup_lease, &cleanup).unwrap());
+    let replacement = delivery
+        .post_merge_claim("fixture-publisher")
+        .unwrap()
+        .unwrap();
+    assert_eq!(replacement["post_merge_id"], first["post_merge_id"]);
+    assert_eq!(replacement["workflow_id"], first["workflow_id"]);
+    assert_eq!(replacement["correlation_id"], first["correlation_id"]);
+    assert_eq!(replacement["merge_commit"], first["merge_commit"]);
+    assert_eq!(replacement["merge_tree"], first["merge_tree"]);
+    assert!(replacement["request"].is_null());
+    assert_ne!(
+        replacement["verification_attempt_id"],
+        first_request["action_id"]
+    );
+    assert!(delivery
+        .post_merge_checkpoint(&replacement, &first_request)
+        .is_err());
+    let attempt =
+        Uuid::parse_str(replacement["verification_attempt_id"].as_str().unwrap()).unwrap();
+    let mut retry_request = request(&replacement);
+    retry_request["action_id"] = json!(attempt.to_string());
+    retry_request["prepare_action_id"] = json!(Uuid::new_v5(&attempt, b"prepare-v1").to_string());
+    assert!(delivery
+        .post_merge_checkpoint(&replacement, &retry_request)
+        .unwrap());
+    assert!(delivery
+        .post_merge_finish(&replacement, "failed", &cleanup, "Late cleanup")
+        .is_err());
+    let exact = json!({
+        "provider":"jenkins","target_action_id":retry_request["action_id"],"process_started":false
+    });
+    assert!(!delivery.post_merge_retry(&replacement, &exact).unwrap());
+    let (status, receipt) = match outcome {
+        ReplacementOutcome::Cancelled => ("failed", exact),
+        ReplacementOutcome::FailedBuild => {
+            let mut receipt = retry_request;
+            receipt["version"] = json!(4);
+            receipt["expected_main"] = replacement["merge_commit"].clone();
+            receipt["result"] = json!("FAILURE");
+            receipt["provider"] = json!("jenkins");
+            receipt["cleanup_confirmed"] = json!(true);
+            receipt["check_receipt_sha256"] = json!("f".repeat(64));
+            ("failed", receipt)
+        }
+        ReplacementOutcome::Passed => {
+            let profile = retry_request["verification_profile"].as_str().unwrap();
+            let plan = CiGateContractFactory::new(profile)
+                .unwrap()
+                .create()
+                .plan("main")
+                .unwrap();
+            let mut receipt = retry_request.clone();
+            receipt["version"] = json!(plan.result_version());
+            receipt["result_version"] = json!(plan.result_version());
+            receipt["expected_main"] = replacement["merge_commit"].clone();
+            receipt["result"] = json!("SUCCESS");
+            receipt["provider"] = json!("jenkins");
+            receipt["cleanup_confirmed"] = json!(true);
+            receipt["coverage"] = plan.coverage().unwrap();
+            for key in ["bundle_sha256", "check_receipt_sha256", "log_sha256"] {
+                receipt[key] = json!("f".repeat(64));
+            }
+            receipt["checks"] = json!(plan
+                .checks
+                .iter()
+                .enumerate()
+                .map(|(index, argv)| { json!({"index": index, "argv": argv, "returncode": 0}) })
+                .collect::<Vec<_>>());
+            let witness = forge_work_publication::ci_phases::event_stage_evidence_for_profile(
+                profile,
+                "main",
+                &receipt["checks"],
+                None,
+            )
+            .unwrap();
+            for key in ["phase_results", "passed_kinds", "failure_kind"] {
+                receipt[key] = witness[key].clone();
+            }
+            ("passed", receipt)
+        }
+    };
+    assert!(delivery
+        .post_merge_finish(&replacement, status, &receipt, "Replacement verified")
+        .unwrap());
+    if status == "passed" {
+        let release = store
+            .delivery_release_claim("fixture-publisher")
+            .unwrap()
+            .unwrap();
+        assert_eq!(release["ci_action_id"], receipt["action_id"]);
+        assert_eq!(release["commit_sha"], first["merge_commit"]);
+    }
+}
+
+#[test]
+fn observed_main_retry_archives_cleanup_and_fences_the_replacement() {
+    assert_observed_main_retry(ReplacementOutcome::Cancelled);
+}
+
+#[test]
+fn observed_main_retry_can_finish_with_a_bound_build_failure() {
+    assert_observed_main_retry(ReplacementOutcome::FailedBuild);
+}
+
+#[test]
+fn observed_main_retry_can_qualify_a_release_using_its_own_action() {
+    assert_observed_main_retry(ReplacementOutcome::Passed);
 }

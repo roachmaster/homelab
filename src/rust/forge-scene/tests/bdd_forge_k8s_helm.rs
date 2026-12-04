@@ -302,7 +302,7 @@ fn steps() -> Steps<K8sWorld> {
                 ensure(
                     w.preflight_err
                         && reqs.len() == 1
-                        && reqs[0].argv.contains(&"--dry-run".to_string()),
+                        && reqs[0].argv.iter().any(|arg| arg == "--dry-run=server"),
                     "only dry-run preflight should have run",
                 )
             },

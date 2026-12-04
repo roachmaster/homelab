@@ -1,0 +1,356 @@
+//! Admit a locally verified main role build without changing the active host selector.
+
+use crate::error::K8sError;
+use crate::mcp_release::{invalid, read_json, small_file};
+use crate::port::{K3sRequest, K3sResponse, KubectlOutput};
+use forge_clients::fs::{FsOps, FsRequest, FsResponse};
+use forge_core::io_client::IoClient;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+const ROOT: &str = "/opt/homelab-forge/releases";
+const SMOKE_RESULTS_ROOT: &str = "/var/lib/forge-provisioning/delivery-ci-results";
+const SMOKE_RECEIPT_LIMIT: usize = 16 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RuntimeRole {
+    #[default]
+    PgProxy,
+    Ci,
+    EventRelay,
+}
+
+impl RuntimeRole {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::PgProxy => "pg-proxy",
+            Self::Ci => "ci",
+            Self::EventRelay => "event-relay",
+        }
+    }
+
+    pub(crate) const fn binary(self) -> &'static str {
+        match self {
+            Self::PgProxy => "forge-pg-proxy",
+            Self::Ci => "forge-ci-service",
+            Self::EventRelay => "forge-event-relay",
+        }
+    }
+
+    const fn package(self) -> &'static str {
+        match self {
+            Self::PgProxy => "forge-postgres",
+            Self::Ci => "forge-ci-service",
+            Self::EventRelay => "forge-postgres",
+        }
+    }
+
+    fn job(self, commit: &str) -> String {
+        match self {
+            Self::PgProxy => "job/forge-proxy-main-build".into(),
+            Self::Ci => format!("job/forge-ci-main-build-{commit}"),
+            Self::EventRelay => format!("job/forge-relay-build-{commit}"),
+        }
+    }
+}
+
+impl std::str::FromStr for RuntimeRole {
+    type Err = K8sError;
+
+    fn from_str(role: &str) -> Result<Self, Self::Err> {
+        match role {
+            "pg-proxy" => Ok(Self::PgProxy),
+            "ci" => Ok(Self::Ci),
+            "event-relay" => Ok(Self::EventRelay),
+            _ => Err(invalid(
+                "runtime release role must be pg-proxy, ci, or event-relay",
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub role: RuntimeRole,
+    pub artifact: PathBuf,
+    pub commit: String,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    source_ref: String,
+    commit: String,
+    sha256: String,
+    binary_path: PathBuf,
+    build_uid: String,
+}
+
+/// Protected verifier wire format. A build Job and the release caller
+/// have no authority to provide or override this evidence.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmokeEvidence {
+    version: u32,
+    source_ref: String,
+    source_commit: String,
+    role: String,
+    artifact: SmokeArtifact,
+    status: SmokeStatus,
+    cleanup_confirmed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SmokeArtifact {
+    path: String,
+    sha256: String,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum SmokeStatus {
+    Passed,
+    Failed,
+}
+
+fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
+    let path = Path::new(SMOKE_RESULTS_ROOT).join(format!(
+        "{}.{}-smoke.json",
+        input.commit,
+        input.role.name()
+    ));
+    let FsResponse::Bytes(raw) = fs
+        .execute(FsRequest::ReadRootOwnedFile {
+            path,
+            max_bytes: SMOKE_RECEIPT_LIMIT,
+        })
+        .map_err(|_| invalid("passing runtime smoke receipt is unavailable"))?
+    else {
+        return Err(invalid("passing runtime smoke receipt is unavailable"));
+    };
+    let evidence: SmokeEvidence =
+        serde_json::from_slice(&raw).map_err(|_| invalid("runtime smoke receipt is malformed"))?;
+    if evidence.version != 1
+        || evidence.source_ref != "refs/heads/main"
+        || evidence.source_commit != input.commit
+        || evidence.role != input.role.name()
+        || evidence.artifact.path != format!("bin/{}", input.role.binary())
+        || evidence.artifact.sha256 != input.sha256
+        || evidence.status != SmokeStatus::Passed
+        || !evidence.cleanup_confirmed
+    {
+        return Err(invalid(
+            "runtime smoke receipt does not prove this artifact and cleanup",
+        ));
+    }
+    Ok(())
+}
+
+fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), K8sError> {
+    let bytes = small_file(fs, path, 128 * 1024 * 1024)?;
+    if !bytes.starts_with(b"\x7fELF") || format!("{:x}", Sha256::digest(&bytes)) != expected {
+        return Err(invalid("main runtime ELF checksum mismatch"));
+    }
+    Ok(())
+}
+
+fn completed_build(
+    client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    input: &Input,
+) -> Result<String, K8sError> {
+    let response = client.execute(K3sRequest::KubectlGet {
+        resource: input.role.job(&input.commit),
+        namespace: Some("cicd".into()),
+        all_namespaces: false,
+        selector: None,
+        output: Some(KubectlOutput::Json),
+    })?;
+    if response.exit_code != 0 {
+        return Err(K8sError::NotReady(
+            "the local main build Job is unavailable".into(),
+        ));
+    }
+    let job = read_json(&response.stdout)?;
+    let spec = &job["spec"]["template"]["spec"];
+    let complete = job["status"]["conditions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|condition| condition["type"] == "Complete" && condition["status"] == "True");
+    let output = spec["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|volume| volume["name"] == "output")
+        .and_then(|volume| volume["hostPath"]["path"].as_str())
+        .map(|path| {
+            Path::new(path)
+                .join("target/release")
+                .join(input.role.binary())
+        });
+    let container = &spec["containers"][0];
+    let mounts = container["volumeMounts"].as_array().into_iter().flatten();
+    let has_output = mounts.clone().any(|mount| {
+        mount["name"] == "output" && mount["mountPath"] == "/out" && mount["readOnly"] != true
+    });
+    let has_source = mounts.clone().any(|mount| {
+        mount["name"] == "source" && mount["mountPath"] == "/source" && mount["readOnly"] == true
+    });
+    let target_matches = container["env"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|env| env["name"] == "CARGO_TARGET_DIR" && env["value"] == "/out/target");
+    let source_dir_exists = spec["volumes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|volume| volume["name"] == "source" && volume["hostPath"]["type"] == "Directory");
+    let mut args = vec![
+        "build",
+        "--manifest-path",
+        "/source/src/rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "--release",
+        "-p",
+        input.role.package(),
+        "--bin",
+        input.role.binary(),
+    ];
+    if input.role == RuntimeRole::EventRelay {
+        args.extend(["--features", "jetstream"]);
+    }
+    if !complete
+        || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
+        || output.as_deref() != Some(input.artifact.as_path())
+        || container["command"] != serde_json::json!(["/usr/local/cargo/bin/cargo"])
+        || !has_output
+        || !has_source
+        || !source_dir_exists
+        || !target_matches
+        || container["args"] != serde_json::json!(args)
+        || !container["image"]
+            .as_str()
+            .and_then(|image| image.strip_prefix("localhost/forge-base@"))
+            .is_some_and(crate::base_image::sha256_digest)
+    {
+        return Err(invalid(
+            "artifact does not match the completed main runtime build Job",
+        ));
+    }
+    job["metadata"]["uid"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| invalid("completed main build Job has no UID"))
+}
+
+pub(crate) fn stage(
+    fs: &dyn FsOps,
+    client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    input: Input,
+) -> Result<Report, K8sError> {
+    crate::validation::validate_no_parent_traversal("main runtime artifact", &input.artifact)?;
+    if !input.artifact.is_absolute()
+        || input.artifact.file_name().and_then(|s| s.to_str()) != Some(input.role.binary())
+        || input.commit.len() != 40
+        || !input
+            .commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !crate::base_image::sha256_digest(&format!("sha256:{}", input.sha256))
+    {
+        return Err(invalid(
+            "expected a main commit and pinned runtime artifact",
+        ));
+    }
+    let host = client.execute(K3sRequest::Hostname)?;
+    let main = client.execute(K3sRequest::RuntimeMainCommit)?;
+    if host.exit_code != 0
+        || host.stdout_str().trim() != "mission-control"
+        || main.exit_code != 0
+        || main.stdout_str().trim() != input.commit
+    {
+        return Err(invalid(
+            "main release must match origin/main on Mission Control",
+        ));
+    }
+    let build_uid = completed_build(client, &input)?;
+    require_smoke(fs, &input)?;
+    let root = Path::new(ROOT);
+    let destination = match input.role {
+        RuntimeRole::PgProxy => root.join(format!("forge-runtime-{}", input.commit)),
+        RuntimeRole::Ci => root.join(format!("forge-runtime-ci-{}", input.commit)),
+        RuntimeRole::EventRelay => root.join(format!("forge-runtime-event-relay-{}", input.commit)),
+    };
+    let binary_path = Path::new("bin").join(input.role.binary());
+    let report = Report {
+        source_ref: "refs/heads/main".into(),
+        commit: input.commit,
+        sha256: input.sha256,
+        binary_path: destination.join(&binary_path),
+        build_uid,
+    };
+    if fs.exists(destination.clone())? {
+        verify(fs, &report.binary_path, &report.sha256)?;
+        let stored: Report = serde_json::from_slice(&small_file(
+            fs,
+            &destination.join("release.json"),
+            16 * 1024,
+        )?)
+        .map_err(|_| invalid("unreadable immutable runtime receipt"))?;
+        if stored.source_ref != report.source_ref
+            || stored.commit != report.commit
+            || stored.sha256 != report.sha256
+            || stored.binary_path != report.binary_path
+        {
+            return Err(invalid(
+                "immutable runtime receipt does not match the requested release",
+            ));
+        }
+        return Ok(stored);
+    }
+    verify(fs, &input.artifact, &report.sha256)?;
+    let FsResponse::Path(staged) = fs.execute(FsRequest::CreateTempDir {
+        parent: Some(root.into()),
+        prefix: "forge-runtime-stage".into(),
+    })?
+    else {
+        return Err(K8sError::Io(
+            "expected runtime release staging directory".into(),
+        ));
+    };
+    let publish = || -> Result<(), K8sError> {
+        let binary = staged.join(binary_path);
+        let result = client.execute(K3sRequest::InstallRuntimeBinary {
+            artifact: input.artifact,
+            destination: binary.clone(),
+        })?;
+        if result.exit_code != 0 {
+            return Err(K8sError::CommandFailed {
+                command: "stage main runtime binary".into(),
+                exit_code: result.exit_code,
+                stderr: result.stderr,
+            });
+        }
+        verify(fs, &binary, &report.sha256)?;
+        fs.write_bytes(
+            staged.join("release.json"),
+            serde_json::to_vec_pretty(&report)
+                .map_err(|_| invalid("could not serialize runtime release"))?,
+        )?;
+        fs.execute(FsRequest::Rename {
+            from: staged.clone(),
+            to: destination,
+        })?;
+        Ok(())
+    };
+    if let Err(error) = publish() {
+        fs.execute(FsRequest::RemoveDirAll(staged))?;
+        return Err(error);
+    }
+    Ok(report)
+}

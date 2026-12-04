@@ -5,7 +5,7 @@ k3s:
   kubeconfig_path: /etc/rancher/k3s/k3s.yaml
   context_name: null
   node_name: mission-control
-  kubeconfig_mode: "644"
+  kubeconfig_mode: "600"
   data_dir: /mnt/data
   command_timeout_secs: 60
   request_timeout_secs: 10

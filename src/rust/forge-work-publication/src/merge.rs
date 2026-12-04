@@ -472,17 +472,18 @@ impl MergeProviderPort for GitHubExactTreeMergeProvider {
             &format!("{}/git/commits", self.prefix(job)?),
             Some(&intent["commit_payload"]),
         )?;
-        let parents: Vec<&str> = value["parents"]
-            .as_array()
-            .map(|rows| rows.iter().filter_map(|row| row["sha"].as_str()).collect())
-            .unwrap_or_default();
+        let parents = value["parents"].as_array().and_then(|rows| {
+            rows.iter()
+                .map(|row| row["sha"].as_str())
+                .collect::<Option<Vec<_>>>()
+        });
         let expected_parents: Vec<&str> = intent["commit_payload"]["parents"]
             .as_array()
             .map(|rows| rows.iter().filter_map(|row| row.as_str()).collect())
             .unwrap_or_default();
         if value["sha"].as_str() != intent["merge_commit"].as_str()
             || value["tree"]["sha"].as_str() != intent["candidate_tree"].as_str()
-            || parents != expected_parents
+            || parents.as_deref() != Some(expected_parents.as_slice())
         {
             return Err(ProviderError::Publication(PublicationError::Code(
                 "merge_commit_response_changed".to_string(),

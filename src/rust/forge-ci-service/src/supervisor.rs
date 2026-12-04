@@ -1,13 +1,13 @@
 //! Single-slot FIFO subprocess supervisor built over `forge-clients/process-streaming`
 //! (`ProcessSessionOps`, `ProcessHandle`) and `forge-clients::fs` (`FsOps`).
 
-use crate::config::ServiceConfig;
+use crate::config::{ServiceConfig, ServiceMode};
 use crate::ledger::{
     DurableLedger, EnqueueRequest, JenkinsShadowVerdict, LedgerError, RunCompletion, RunRecord,
     RunStatus, Verdict,
 };
 use forge_clients::boot::FacadeProvider;
-use forge_clients::fs::FsOps;
+use forge_clients::fs::{FsError, FsOps};
 use forge_clients::process::{
     EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent, StreamSpawnRequest,
 };
@@ -65,13 +65,20 @@ impl SupervisorEngine {
         config
             .validate()
             .map_err(|err| LedgerError::InvalidRequest(err.to_string()))?;
-        let fs = facade
-            .fs()
-            .map_err(|err| LedgerError::Storage(err.to_string()))?;
-        let _ = facade
-            .process_session()
-            .map_err(|err| LedgerError::Storage(err.to_string()))?;
-        let ledger = DurableLedger::load_or_init(fs, &config.state_dir)?;
+        let ledger = match config.mode {
+            ServiceMode::Verification => {
+                let fs = facade
+                    .fs()
+                    .map_err(|err| LedgerError::Storage(err.to_string()))?;
+                let _ = facade
+                    .process_session()
+                    .map_err(|err| LedgerError::Storage(err.to_string()))?;
+                let ledger = DurableLedger::load_or_init(fs, &config.state_dir)?;
+                maintain_run_logs(fs, &config);
+                ledger
+            }
+            ServiceMode::Planning => DurableLedger::empty(&config.state_dir),
+        };
 
         let engine = Arc::new(Self {
             config,
@@ -81,6 +88,9 @@ impl SupervisorEngine {
             worker: Mutex::new(None),
         });
 
+        if engine.config.mode == ServiceMode::Planning {
+            return Ok(engine);
+        }
         let weak = Arc::downgrade(&engine);
         let handle = thread::Builder::new()
             .name("forge-ci-service-slot".to_string())
@@ -111,6 +121,7 @@ impl SupervisorEngine {
         verification_profile: String,
         supplied_manifest_sha256: Option<String>,
     ) -> Result<(RunRecord, bool), LedgerError> {
+        self.require_verification()?;
         let fs = self.fs()?;
         let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
         let outcome = ledger.enqueue(
@@ -132,6 +143,7 @@ impl SupervisorEngine {
 
     /// Cancel a queued run immediately or signal the active run in the single execution slot.
     pub fn cancel(&self, run_number: u64) -> Result<(RunRecord, bool), LedgerError> {
+        self.require_verification()?;
         let fs = self.fs()?;
         let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
         let (record, immediate) = ledger.try_cancel_queued(fs, run_number, now_ms())?;
@@ -181,6 +193,7 @@ impl SupervisorEngine {
         run_number: u64,
         jenkins: &JenkinsShadowVerdict,
     ) -> Result<RunRecord, LedgerError> {
+        self.require_verification()?;
         let fs = self.fs()?;
         let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
         ledger.record_shadow_comparison(fs, run_number, jenkins)
@@ -195,11 +208,11 @@ impl SupervisorEngine {
         };
         let fs = self.fs()?;
         let full = self.config.state_dir.join(rel_path);
-        if !fs.exists(full.clone())? {
-            return Ok(String::new());
+        match fs.read_bytes(full) {
+            Ok(raw) => Ok(String::from_utf8_lossy(&raw).into_owned()),
+            Err(FsError::NotFound(_)) => Ok(String::new()),
+            Err(error) => Err(error.into()),
         }
-        let raw = fs.read_bytes(full)?;
-        Ok(String::from_utf8_lossy(&raw).into_owned())
     }
 
     pub fn stats(&self) -> EngineStats {
@@ -235,6 +248,15 @@ impl SupervisorEngine {
         self.facade
             .fs()
             .map_err(|err| LedgerError::Storage(err.to_string()))
+    }
+
+    fn require_verification(&self) -> Result<(), LedgerError> {
+        match self.config.mode {
+            ServiceMode::Verification => Ok(()),
+            ServiceMode::Planning => Err(LedgerError::Conflict(
+                "verification is disabled in planning mode".into(),
+            )),
+        }
     }
 
     fn session(&self) -> Result<&dyn ProcessSessionOps, LedgerError> {
@@ -296,8 +318,11 @@ impl SupervisorEngine {
     fn execute_one(&self, record: &RunRecord) {
         let completion = self.run_subprocess(record);
         if let Ok(fs) = self.fs() {
-            let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
-            let _ = ledger.mark_finished(fs, record.run_number, completion);
+            {
+                let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
+                let _ = ledger.mark_finished(fs, record.run_number, completion);
+            }
+            maintain_run_logs(fs, &self.config);
         }
     }
 
@@ -520,6 +545,12 @@ impl SupervisorEngine {
 impl Drop for SupervisorEngine {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn maintain_run_logs(fs: &dyn FsOps, config: &ServiceConfig) {
+    if let Err(error) = crate::log_retention::prune_run_logs(fs, config) {
+        eprintln!("forge-ci-service: could not enforce run log retention: {error}");
     }
 }
 

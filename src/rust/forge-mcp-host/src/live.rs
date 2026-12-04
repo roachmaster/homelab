@@ -4,13 +4,14 @@
 //! its own; the dispatch call carries the configured bearer credential
 //! and dispatch grants decide.
 
-use forge_mcp::{
-    EventView, McError, McRequest, McResponse, MissionControlPort, WorkView, WorkflowView,
-};
+use crate::read_client::{PostgresReader, ReadClient, ReadRequest};
+use forge_mcp::{McError, McRequest, McResponse, MissionControlPort};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
+#[derive(Clone)]
 pub struct LivePort {
-    pg_dsn: Option<String>,
+    reads: Arc<dyn ReadClient>,
     dispatch_url: String,
     token: Option<String>,
     http: reqwest::Client,
@@ -18,27 +19,20 @@ pub struct LivePort {
 
 impl LivePort {
     pub fn new(pg_dsn: Option<String>, dispatch_url: String, token: Option<String>) -> Self {
+        Self::with_reads(Arc::new(PostgresReader::new(pg_dsn)), dispatch_url, token)
+    }
+
+    pub(crate) fn with_reads(
+        reads: Arc<dyn ReadClient>,
+        dispatch_url: String,
+        token: Option<String>,
+    ) -> Self {
         Self {
-            pg_dsn,
+            reads,
             dispatch_url,
             token,
             http: reqwest::Client::new(),
         }
-    }
-
-    async fn pg(&self) -> Result<tokio_postgres::Client, McError> {
-        let dsn = self.pg_dsn.as_deref().ok_or_else(|| McError::Unavailable {
-            detail: "no Postgres DSN configured for reads".into(),
-        })?;
-        let (client, connection) = tokio_postgres::connect(dsn, tokio_postgres::NoTls)
-            .await
-            .map_err(|e| McError::Unavailable {
-                detail: format!("postgres connect: {e}"),
-            })?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        Ok(client)
     }
 
     async fn dispatch(&self, destination: &str, body: Value) -> Result<Value, McError> {
@@ -108,105 +102,24 @@ impl MissionControlPort for LivePort {
     async fn execute(&self, request: McRequest) -> Result<McResponse, McError> {
         match request {
             McRequest::WorkGet { task_id } => {
-                let client = self.pg().await?;
-                let rows = client
-                    .query(
-                        "SELECT id::text, status, agent_profile, base_revision \
-                         FROM forge_agent.coding_tasks WHERE id::text = $1",
-                        &[&task_id],
-                    )
-                    .await
-                    .map_err(|e| McError::Unavailable {
-                        detail: format!("work_get: {e}"),
-                    })?;
-                let row = rows.into_iter().next().ok_or(McError::NotFound {
-                    what: format!("task {task_id}"),
-                })?;
-                Ok(McResponse::Work(WorkView {
-                    task_id: row.get(0),
-                    status: row.get(1),
-                    agent_profile: row.get(2),
-                    base_revision: row.get(3),
-                }))
+                self.reads.execute(ReadRequest::Work { task_id }).await
             }
             McRequest::WorkflowGet { workflow_id } => {
-                let client = self.pg().await?;
-                // External (muse-db) workflows carry an explicit phase.
-                let rows = client
-                    .query(
-                        "SELECT phase, enabled FROM forge_external_workflow.workflows \
-                         WHERE workflow_id::text = $1",
-                        &[&workflow_id],
-                    )
+                self.reads
+                    .execute(ReadRequest::Workflow { workflow_id })
                     .await
-                    .unwrap_or_default();
-                if let Some(row) = rows.into_iter().next() {
-                    return Ok(McResponse::Workflow(WorkflowView {
-                        workflow_id,
-                        phase: row.get(0),
-                        enabled: row.get(1),
-                    }));
-                }
-                // Native workflows: the phase column is authoritative
-                // (the snapshot JSONB carries no phase key).
-                let rows = client
-                    .query(
-                        "SELECT phase, enabled FROM forge_agent.coding_workflows \
-                         WHERE workflow_id::text = $1",
-                        &[&workflow_id],
-                    )
-                    .await
-                    .map_err(|e| McError::Unavailable {
-                        detail: format!("workflow_get: {e}"),
-                    })?;
-                let row = rows.into_iter().next().ok_or(McError::NotFound {
-                    what: format!("workflow {workflow_id}"),
-                })?;
-                Ok(McResponse::Workflow(WorkflowView {
-                    workflow_id,
-                    phase: row
-                        .get::<_, Option<String>>(0)
-                        .unwrap_or_else(|| "unknown".into()),
-                    enabled: row.get(1),
-                }))
             }
             McRequest::EventsList { limit } => {
-                let client = self.pg().await?;
-                let rows = client
-                    .query(
-                        "SELECT sequence, event_kind, task_id::text \
-                         FROM forge_agent.coding_events ORDER BY sequence DESC LIMIT $1",
-                        &[&(limit as i64)],
-                    )
-                    .await
-                    .map_err(|e| McError::Unavailable {
-                        detail: format!("events_list: {e}"),
-                    })?;
-                let events = rows
-                    .iter()
-                    .map(|row| EventView {
-                        sequence: row.get::<_, i64>(0) as u64,
-                        kind: row.get(1),
-                        task_id: row.get(2),
-                    })
-                    .collect();
-                Ok(McResponse::Events(events))
+                self.reads.execute(ReadRequest::Events { limit }).await
             }
             McRequest::WorkSubmit(submit) => {
                 let request_id = uuid::Uuid::new_v4().to_string();
-                let body = json!({
-                    "kind": "work_submit",
-                    "request_id": request_id,
-                    "project_alias": submit.project_alias,
-                    "base_revision": submit.base_revision,
-                    "mode": "plan",
-                    "agent_profile": submit.agent_profile,
-                    "prompt": submit.prompt,
-                    "acceptance_criteria": submit.acceptance_criteria,
-                    "idempotency_key": submit.idempotency_key,
-                    "workflow_policy_digest": submit.workflow_policy_digest,
-                });
-                let value = self.dispatch("ide.work.submit", body).await?;
+                let value = self
+                    .dispatch(
+                        forge_mcp::WORK_SUBMIT_DESTINATION,
+                        submit.dispatch_body(&request_id),
+                    )
+                    .await?;
                 // The reply envelope is {event: {kind: work_submitted,
                 // task_id, ...}} - the receipt fields live under event.
                 let task_id = value

@@ -1,0 +1,24 @@
+postgres:
+  service: postgres
+  database: homelab
+  adminSecret: postgres
+  adminPasswordKey: postgres-password
+  clientImage: docker.io/library/postgres@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+  podLabels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/instance: postgres
+
+gateway:
+  # Enable after the immutable Forge image and verifier Secret are available.
+  enabled: false
+  image: ""
+  tokenSecret: ""
+  clusterIP: ""
+  allowedHosts: [mcp.thedevex.com]
+  grants: []
+
+loadBalancer: {}
+
+cloudflare:
+  # The existing host tunnel connects to the gateway's ClusterIP.
+  hostname: mcp.thedevex.com

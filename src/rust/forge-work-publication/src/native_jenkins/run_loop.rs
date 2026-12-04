@@ -94,7 +94,9 @@ impl NativeJenkinsVerification {
                     _ => Err(DeliveryError::LeaseLost),
                 }
             };
-            let result = self.delivery.verify(&binding["request"], &require_lease);
+            let result =
+                self.transport
+                    .observe(&mut self.delivery, &binding["request"], &require_lease);
             match result {
                 Ok(result) => {
                     let directory = self
@@ -110,7 +112,11 @@ impl NativeJenkinsVerification {
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     if status == "passed" || status == "failed" {
-                        self.persist_stage_artifacts(binding, &result);
+                        self.persist_stage_artifacts(
+                            binding,
+                            &result,
+                            store_cell.borrow_mut().as_mut(),
+                        );
                         let mut report = self
                             .report(binding, &result, None, None)
                             .map_err(NativeRunError::Publication)?;
@@ -288,6 +294,14 @@ impl NativeJenkinsVerification {
         {
             return Err(err("native_ci_gate_changed"));
         }
+        self.observe_saved_action(&job, &binding)
+    }
+
+    pub(super) fn observe_saved_action(
+        &mut self,
+        job: &Value,
+        binding: &Value,
+    ) -> Result<HostedReportData, PublicationError> {
         let action = text(&binding["request"], "action_id").to_string();
         if !self.directory(&action)?.join("jenkins.json").exists() {
             return Err(err("native_ci_submission_journal_required"));
@@ -299,11 +313,10 @@ impl NativeJenkinsVerification {
         let result = {
             use std::cell::Cell;
             let inactive = Cell::new(false);
-            let binding_ref = &binding;
             let store_cell = std::cell::RefCell::new(store);
             let require_source = || -> Result<(), DeliveryError> {
                 let mut store = store_cell.borrow_mut();
-                match self_current(&mut store, binding_ref) {
+                match self_current(&mut store, binding) {
                     Ok(true) => Ok(()),
                     Ok(false) => {
                         inactive.set(true);
@@ -312,9 +325,11 @@ impl NativeJenkinsVerification {
                     Err(error) => Err(DeliveryError::Publication(error)),
                 }
             };
-            let observed = self.delivery.verify(&binding["request"], &require_source);
+            let observed =
+                self.transport
+                    .observe(&mut self.delivery, &binding["request"], &require_source);
             if inactive.get() {
-                let _ = self.cancel_once(&binding);
+                let _ = self.cancel_once(binding);
                 self.store = store_cell.into_inner();
                 return Err(err("native_ci_source_inactive"));
             }
@@ -322,7 +337,7 @@ impl NativeJenkinsVerification {
             observed
         };
         let result = result.map_err(|error| PublicationError::new(&error.to_string()))?;
-        self.pr(&job)?;
+        self.pr(job)?;
         let receipt = result.get("receipt").cloned().unwrap_or(Value::Null);
         if !receipt.is_object() {
             return Err(err("native_ci_check_accounting_invalid"));
@@ -332,10 +347,10 @@ impl NativeJenkinsVerification {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let plan = self.plan(&binding)?;
+        let plan = self.plan(binding)?;
         let (status, checks, findings) = if status == "passed" || status == "failed" {
-            let report = self.report(&binding, &result, None, None)?;
-            let commands = self.commands(&binding)?;
+            let report = self.report(binding, &result, None, None)?;
+            let commands = self.commands(binding)?;
             let accounting = native_check_accounting(&commands, Some(&receipt));
             if !accounting.valid || (status == "passed" && !report.checks_passed) {
                 return Err(err("native_ci_check_accounting_invalid"));

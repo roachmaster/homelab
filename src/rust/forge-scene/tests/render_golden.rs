@@ -123,17 +123,70 @@ fn semantic_rules_catch_wiring_the_template_cannot_compile() {
 #[test]
 fn feature_files_parse_into_the_feature_schema() {
     use forge_scene::bdd::{check_voice, parse, FEATURE_SCHEMA};
+    use std::{collections::BTreeSet, fs, path::Path};
+
     let schema: serde_json::Value = serde_json::from_str(FEATURE_SCHEMA).unwrap();
+    let validate = |source: &str| {
+        let feature = parse(source).unwrap();
+        forge_scene::json_schema::validate(&schema, &feature.to_json()).unwrap();
+        let violations = check_voice(&feature);
+        assert!(violations.is_empty(), "{}: {violations:?}", feature.title);
+        feature
+    };
+
     for source in [
         include_str!("../features/dog.feature"),
         include_str!("../features/forge_core_providers.feature"),
         include_str!("../features/forge_jobs.feature"),
         include_str!("../features/forge_template_renderers.feature"),
+        include_str!("../features/forge_jetstream_k3s.feature"),
+        include_str!("../features/forge_pipeline_agent_proxy.feature"),
+        include_str!("../features/forge_pipeline_artifact_distribution.feature"),
+        include_str!("../features/forge_pipeline_branch_verification.feature"),
+        include_str!("../features/forge_pipeline_dead_letter.feature"),
+        include_str!("../features/forge_pipeline_k3s_promotion.feature"),
+        include_str!("../features/forge_pipeline_main_recovery.feature"),
+        include_str!("../features/forge_pipeline_main_verification.feature"),
+        include_str!("../features/forge_pipeline_plan_review.feature"),
         include_str!("../features/saga_revise_resume_deadend.feature"),
         include_str!("../features/saga_release_cascade.feature"),
     ] {
-        let feature = parse(source).unwrap();
-        forge_scene::json_schema::validate(&schema, &feature.to_json()).unwrap();
-        assert!(check_voice(&feature).is_empty(), "{}", feature.title);
+        validate(source);
     }
+
+    let features_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("features");
+    let mut edges = BTreeSet::new();
+    for entry in fs::read_dir(features_dir).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("forge_edge_") || !name.ends_with(".feature") {
+            continue;
+        }
+        let feature = validate(&fs::read_to_string(entry.path()).unwrap());
+        let [source, destination, direction, ..] = feature.narrative.as_slice() else {
+            panic!("{name} must declare its source, destination, and direction");
+        };
+        let source = source
+            .strip_prefix("Source = ")
+            .filter(|value| !value.is_empty());
+        let destination = destination
+            .strip_prefix("Destination = ")
+            .filter(|value| !value.is_empty());
+        let (Some(source), Some(destination)) = (source, destination) else {
+            panic!("{name} must name both ends");
+        };
+        assert!(
+            matches!(
+                direction.as_str(),
+                "Direction = Unidirectional" | "Direction = Bidirectional"
+            ),
+            "{name} must declare a valid direction"
+        );
+        assert!(
+            edges.insert((source.to_owned(), destination.to_owned())),
+            "duplicate edge in {name}"
+        );
+    }
+    assert!(!edges.is_empty(), "component edge features must exist");
 }

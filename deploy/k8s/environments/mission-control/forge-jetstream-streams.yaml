@@ -1,0 +1,22 @@
+task_max_bytes: 268435456
+release_max_bytes: 67108864
+release_max_age_seconds: 1209600
+task_pools:
+  - codex-primary
+  - codex-author
+  - agy-primary
+  - grok-primary
+  - muse-primary
+  - muse-db-primary
+  - dot-primary
+retire_empty_task_consumers:
+  - codex
+  - gemini
+  - grok
+  - muse
+release_consumers:
+  - portal
+  - mcp
+  - source-agent
+  - ci
+  - pg-proxy

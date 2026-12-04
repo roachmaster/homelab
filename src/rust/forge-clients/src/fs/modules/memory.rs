@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Default, Debug)]
 struct MemoryFsState {
     files: BTreeMap<PathBuf, Vec<u8>>,
+    protected_files: BTreeSet<PathBuf>,
     dirs: BTreeSet<PathBuf>,
     symlinks: BTreeMap<PathBuf, PathBuf>,
     executables: BTreeMap<String, PathBuf>,
@@ -39,6 +40,17 @@ impl MemoryFsClient {
             cur = dir.parent();
         }
         st.files.insert(path, bytes.into());
+    }
+
+    /// Seed bytes the caller may acquire through the root-owned read boundary.
+    pub fn seed_root_owned_file(&self, path: impl Into<PathBuf>, bytes: impl Into<Vec<u8>>) {
+        let path = path.into();
+        self.seed_file(path.clone(), bytes);
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .protected_files
+            .insert(path);
     }
 
     pub fn seed_dir(&self, path: impl Into<PathBuf>) {
@@ -80,6 +92,17 @@ impl IoClient for MemoryFsClient {
                 .cloned()
                 .map(FsResponse::Bytes)
                 .ok_or_else(|| FsError::NotFound(path.display().to_string())),
+            FsRequest::ReadRootOwnedFile { path, max_bytes } => st
+                .files
+                .get(&path)
+                .filter(|bytes| {
+                    bytes.len() <= max_bytes
+                        && st.protected_files.contains(&path)
+                        && !st.symlinks.contains_key(&path)
+                })
+                .cloned()
+                .map(FsResponse::Bytes)
+                .ok_or_else(|| FsError::Io("expected a protected root-owned file".into())),
             FsRequest::WriteBytes { path, bytes } => {
                 if let Some(parent) = path.parent() {
                     if !parent.as_os_str().is_empty() {
@@ -117,6 +140,18 @@ impl IoClient for MemoryFsClient {
             }
             FsRequest::CreateDirAll(path) => {
                 st.dirs.insert(path);
+                Ok(FsResponse::Unit)
+            }
+            FsRequest::RemoveFile(path) => {
+                if st.dirs.contains(&path) {
+                    return Err(FsError::Io(format!(
+                        "remove_file {}: is a directory",
+                        path.display()
+                    )));
+                }
+                st.files.remove(&path);
+                st.symlinks.remove(&path);
+                st.protected_files.remove(&path);
                 Ok(FsResponse::Unit)
             }
             FsRequest::RemoveDir(path) | FsRequest::RemoveDirAll(path) => {

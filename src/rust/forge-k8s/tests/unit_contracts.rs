@@ -24,6 +24,7 @@ use forge_k8s::helm::args::build_helm_process_request;
 use forge_k8s::helm::parse::{parse_helm_status_json, parse_rendered_documents};
 use forge_k8s::helm::tasks::HelmUpgradeInstallInput;
 use forge_k8s::k3s::args::build_k3s_process_request;
+
 use forge_k8s::k3s::parse::{
     parse_deployments_json, parse_namespaces_json, parse_nodes_json, parse_pods_json,
     parse_service_contracts_json, parse_services_and_endpoints_json, rewrite_kubeconfig_host,
@@ -31,6 +32,7 @@ use forge_k8s::k3s::parse::{
 use forge_k8s::k3s::tasks::K3sNamespacesInput;
 use forge_k8s::port::{
     CliHelmClient, CliK3sClient, HelmRequest, K3sRequest, KubectlOutput, MemoryHttpProbeClient,
+    WorkloadLogTarget,
 };
 use forge_k8s::validation::{
     validate_api_host, validate_chart_path, validate_dns_label, validate_https_url,
@@ -41,6 +43,37 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+
+#[test]
+fn workload_logs_selects_a_job_or_deployment_without_shell_arguments() {
+    for (target, resource) in [
+        (WorkloadLogTarget::Deployment, "deployment/coverage-run"),
+        (WorkloadLogTarget::Job, "job/coverage-run"),
+    ] {
+        let request = build_k3s_process_request(
+            &K8sConfig::default().k3s,
+            &K3sRequest::WorkloadLogs {
+                namespace: "cicd".into(),
+                release: "coverage-run".into(),
+                container: "report".into(),
+                target,
+            },
+        )
+        .unwrap();
+        assert!(request.argv.ends_with(
+            &[
+                "logs",
+                resource,
+                "--namespace",
+                "cicd",
+                "--container",
+                "report",
+                "--tail=100"
+            ]
+            .map(str::to_owned)
+        ));
+    }
+}
 
 fn repo_root() -> PathBuf {
     let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -169,7 +202,8 @@ fn argv_builders_emit_explicit_bounded_commands_without_shells() {
     )
     .unwrap();
     assert_eq!(helm_up.argv[0], "helm");
-    assert!(helm_up.argv.contains(&"--dry-run".to_string()));
+    assert!(helm_up.argv.contains(&"--dry-run=server".to_string()));
+    assert!(helm_up.argv.contains(&"--hide-secret".to_string()));
     assert!(helm_up.argv.contains(&"--set".to_string()));
     assert!(helm_up.argv.contains(&"--set-string".to_string()));
     assert!(helm_up
@@ -346,6 +380,95 @@ fn make_bridge_ctx(
 }
 
 #[test]
+fn postgres_install_rejects_other_namespace_authority_before_helm_io() {
+    let cfg = K8sConfig::default();
+    let bridge = build_bridge(&cfg).unwrap();
+    let (process, context) = make_bridge_ctx(&cfg, K8sCallerContext::mutating_namespace("storage"));
+    let route = RouteKey::new(forge_k8s::bridge::ROUTE_POSTGRES_INSTALL, CONTRACT_VERSION).unwrap();
+    let envelope = Envelope::new(
+        Header::new(route, "postgres-denied").unwrap(),
+        K8sPayload::PostgresInstall,
+    );
+    let error = bridge.dispatch(envelope, &context).unwrap_err();
+    assert!(matches!(error, DispatchError::Admission(_)));
+    assert!(process.recorded_requests().is_empty());
+}
+
+#[test]
+fn host_postgres_client_stop_requires_host_scope_and_targets_fixed_units() {
+    let cfg = K8sConfig::default();
+    let bridge = build_bridge(&cfg).unwrap();
+    let route = RouteKey::new(
+        forge_k8s::bridge::ROUTE_POSTGRES_HOST_CLIENTS_STOP,
+        CONTRACT_VERSION,
+    )
+    .unwrap();
+    for caller in [
+        K8sCallerContext::read_only(),
+        K8sCallerContext::mutating_namespace("database"),
+    ] {
+        let (process, context) = make_bridge_ctx(&cfg, caller);
+        let envelope = Envelope::new(
+            Header::new(route.clone(), "host-stop-denied").unwrap(),
+            K8sPayload::StopHostPostgresClients,
+        );
+        assert!(matches!(
+            bridge.dispatch(envelope, &context),
+            Err(DispatchError::Admission(_))
+        ));
+        assert!(process.recorded_requests().is_empty());
+    }
+
+    let request =
+        build_k3s_process_request(&cfg.k3s, &K3sRequest::StopHostPostgresClients).unwrap();
+    assert_eq!(
+        request.argv,
+        [
+            "/usr/bin/systemctl",
+            "--no-ask-password",
+            "stop",
+            "--",
+            "forge-agent-runner.service",
+            "forge-coding-worker.service",
+            "forge-codex-author-worker.service",
+            "forge-gemini-worker.service",
+            "forge-grok-worker.service",
+            "forge-publication-worker.service",
+        ]
+    );
+    assert_eq!(request.stdin, StdinPolicy::Null);
+    assert_eq!(
+        request.timeout,
+        TimeoutPolicy::Bounded(Duration::from_secs(120))
+    );
+}
+
+#[test]
+fn postgres_sql_requires_mutating_k3s_database_scope() {
+    let cfg = K8sConfig::default();
+    let bridge = build_bridge(&cfg).unwrap();
+    let route = RouteKey::new(forge_k8s::bridge::ROUTE_POSTGRES_SQL, CONTRACT_VERSION).unwrap();
+    for caller in [
+        K8sCallerContext::mutating_namespace("storage"),
+        K8sCallerContext {
+            target_namespace: Some("database".into()),
+            ..K8sCallerContext::read_only()
+        },
+    ] {
+        let (process, context) = make_bridge_ctx(&cfg, caller);
+        let envelope = Envelope::new(
+            Header::new(route.clone(), "sql-denied").unwrap(),
+            K8sPayload::PostgresSql("/unused.sql".into()),
+        );
+        assert!(matches!(
+            bridge.dispatch(envelope, &context),
+            Err(DispatchError::Admission(_))
+        ));
+        assert!(process.recorded_requests().is_empty());
+    }
+}
+
+#[test]
 fn bridge_rejects_unauthenticated_disallowed_namespace_mutation_and_mismatch_with_zero_io() {
     let cfg = K8sConfig::default();
     let bridge = build_bridge(&cfg).unwrap();
@@ -509,4 +632,35 @@ fn bridge_rejects_unauthenticated_disallowed_namespace_mutation_and_mismatch_wit
         )
         .unwrap_err();
     assert!(matches!(err, DispatchError::Admission(_)));
+}
+
+#[test]
+fn host_cutover_controls_only_the_selected_application_unit() {
+    use forge_k8s::port::HostService;
+
+    for (service, unit) in [
+        (HostService::Ci, "forge-ci-service.service"),
+        (HostService::Mcp, "homelab-mcp.service"),
+        (HostService::SourceAgent, "homelab-agent.service"),
+    ] {
+        for (enabled, action) in [(false, "disable"), (true, "enable")] {
+            let request = build_k3s_process_request(
+                &K8sConfig::default().k3s,
+                &K3sRequest::ControlHostService { service, enabled },
+            )
+            .unwrap();
+            assert_eq!(
+                request.argv,
+                [
+                    "/usr/bin/systemctl",
+                    "--no-ask-password",
+                    action,
+                    "--now",
+                    "--",
+                    unit,
+                ],
+            );
+            assert_eq!(request.stdin, StdinPolicy::Null);
+        }
+    }
 }

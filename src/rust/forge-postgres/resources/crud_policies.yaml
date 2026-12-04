@@ -1,0 +1,15 @@
+resources:
+  - alias: agent_labels
+    profile: agent_store
+    schema: forge_agent
+    table: agent_labels
+    key: id
+    owner: owner_id
+    revision: revision
+    deleted_at: deleted_at
+    fields: [label]
+    max_page_size: 100
+    create: insert
+    read: scoped_page
+    update: compare_revision
+    delete: soft_delete

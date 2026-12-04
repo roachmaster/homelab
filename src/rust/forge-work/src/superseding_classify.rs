@@ -6,7 +6,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::canonical::canonical_json;
-use crate::peer_review::{validate_live_review_verdict, MAX_VERDICT_BYTES};
+use crate::peer_review::{validate_live_review_verdict, MAX_VERDICT_BYTES, PLAN_FINDINGS_CHECK};
 use crate::strict_json::parse_strict;
 
 const VERDICT_FIELDS: [&str; 13] = [
@@ -64,8 +64,18 @@ pub fn classify_context_transcription(raw: &str, target: &Value) -> Option<Value
     }))
 }
 
-/// Recognize misplaced known IDs; never return or accept a changed
-/// verdict.
+/// Classify an admitted plan revision that lacks actionable findings.
+pub fn classify_plan_findings(raw: &str, target: &Value) -> Option<Value> {
+    let failure = validate_live_review_verdict(raw.as_bytes(), target).err()?;
+    (failure.check.as_deref() == Some(PLAN_FINDINGS_CHECK)).then(|| {
+        json!({
+            "check": PLAN_FINDINGS_CHECK,
+            "reason": "plan_revision_findings_incomplete",
+        })
+    })
+}
+
+/// Recognize misplaced known IDs without accepting a changed verdict.
 pub fn classify_revision_attestations(raw: &str, target: &Value) -> Option<Value> {
     let value = parse_verdict_document(raw)?;
     if target["target_kind"].as_str() != Some("code")

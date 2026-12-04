@@ -1,0 +1,12 @@
+# Shared by the Forge load-balancer command and the gateway Helm chart.
+# The existing Cloudflare tunnel keeps the fallback for MCP and OAuth.
+loadBalancer:
+  provider: cloudflare-tunnel
+  hostname: mcp.thedevex.com
+  path: /forge/v1/dispatch
+  fallbackOrigin: http://127.0.0.1:8791
+  service:
+    namespace: database
+    release: forge-mcp-postgres
+    clusterIP: 10.43.0.241
+    port: 8791

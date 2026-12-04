@@ -66,7 +66,11 @@ fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
         }
         "check-core-layers" => "usage: forge-repo check-core-layers [--root <PATH> | <PATH>]",
         "check-deps" => "usage: forge-repo check-deps [--root <PATH> | <PATH>]",
+        "boot-check" => "usage: forge-repo boot-check [--root <PATH> | <PATH>]",
         "check-process-exec" => "usage: forge-repo check-process-exec [--root <PATH> | <PATH>]",
+        "audit-postgres-connections" => {
+            "usage: forge-repo audit-postgres-connections [--root <PATH> | <PATH>] [--format json|text]"
+        }
         "check-test-summary" => {
             "usage: forge-repo check-test-summary [--file <PATH>] [--min-passed <N>] [--max-ignored <M>]"
         }
@@ -312,6 +316,60 @@ fn run() -> Result<i32, CliError> {
             }
             Ok(0)
         }
+        "boot-check" => {
+            let u = subcmd_usage("boot-check").unwrap();
+            let root = match parse_root_args(rest, u, false, false)? {
+                RootParse::Help => {
+                    println!("{u}");
+                    return Ok(0);
+                }
+                RootParse::Parsed { root, .. } => root,
+            };
+            let suites = svc.check_boot(root.as_deref()).map_err(|e| e.to_string())?;
+            let mut passed = 0;
+            for suite in &suites {
+                println!(
+                    "{} / {}  {} passed",
+                    suite.package, suite.target, suite.passed
+                );
+                passed += suite.passed;
+            }
+            println!(
+                "Forge boot check passed {} suites and {passed} tests",
+                suites.len()
+            );
+            Ok(0)
+        }
+        "audit-postgres-connections" => {
+            let u = subcmd_usage("audit-postgres-connections").unwrap();
+            let (root, format) = match parse_root_args(rest, u, true, false)? {
+                RootParse::Help => {
+                    println!("{u}");
+                    return Ok(0);
+                }
+                RootParse::Parsed { root, format, .. } => (root, format),
+            };
+            let target = root.as_deref().unwrap_or_else(|| svc.rust_root());
+            let sites = svc
+                .audit_postgres_connections(Some(target))
+                .map_err(|e| e.to_string())?;
+            if format == "json" {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&sites).map_err(|e| e.to_string())?
+                );
+            } else {
+                for site in &sites {
+                    println!(
+                        "{}:{}: raw PostgreSQL connection",
+                        target.join(&site.file).display(),
+                        site.line
+                    );
+                }
+                println!("PostgreSQL connection audit: {} site(s)", sites.len());
+            }
+            Ok(0)
+        }
         "check-process-exec" => {
             let u = subcmd_usage("check-process-exec").unwrap();
             let root = match parse_root_args(rest, u, false, false)? {
@@ -343,7 +401,7 @@ fn run() -> Result<i32, CliError> {
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|check-process-exec|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
 }
 
 fn main() -> ExitCode {

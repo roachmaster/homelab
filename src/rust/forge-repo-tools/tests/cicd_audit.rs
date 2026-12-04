@@ -1,5 +1,6 @@
 //! CI/CD audit and graph integrity regression tests (ported from `test_cicd_audit_regressions.py`).
 
+use forge_repo_tools::affected_build::select_main_affected;
 use forge_repo_tools::{
     build_compiler_profiles, detect_ast_baseline_changed_files, load_yaml_strict,
     select_one_hop_affected, validate_graph_schema,
@@ -332,6 +333,81 @@ fn baseline_diff_detects_global_and_dev_edges_and_compiler_profiles() {
     assert_eq!(profiles[2].name, "wasm32-forge-ide-web");
 }
 
+fn affected_crate(name: &str) -> Value {
+    json!({
+        "id": format!("crate:{name}"),
+        "kind": "rust_crate",
+        "path": format!("src/rust/{name}"),
+        "files": [{"path": format!("src/rust/{name}/src/lib.rs")}],
+    })
+}
+
+#[test]
+fn main_affected_reaches_surviving_consumers_of_a_deleted_crate_using_baseline_edges() {
+    let removed = affected_crate("adapter");
+    let service = affected_crate("service");
+    let api = affected_crate("api");
+    let unrelated = affected_crate("unrelated");
+    let baseline = json!({
+        "format_version": 1,
+        "complete": true,
+        "modules": [removed, service, api, unrelated],
+        "edges": [{"from": "crate:service", "to": "crate:adapter", "kind": "build"}],
+    });
+    let current = json!({
+        "format_version": 1,
+        "complete": true,
+        "modules": [service, api, unrelated],
+        "edges": [{"from": "crate:api", "to": "crate:service", "kind": "dev"}],
+    });
+
+    let plan = select_main_affected(
+        &current,
+        &["src/rust/adapter/src/lib.rs".into()],
+        Some(&baseline),
+        Path::new("/repo"),
+    )
+    .unwrap();
+    assert_eq!(plan["deleted_modules"], json!(["crate:adapter"]));
+    assert_eq!(plan["changed_modules"], json!([]));
+    assert_eq!(plan["direct_dependents"], json!(["crate:service"]));
+    assert_eq!(plan["transitive_dependents"], json!(["crate:api"]));
+    assert_eq!(plan["selected_rust_crates"], json!(["api", "service"]));
+    assert_eq!(plan["conservative_invalidation"], false);
+    assert_eq!(
+        plan["commands"],
+        json!([{
+            "kind": "cargo",
+            "argv": [
+                "cargo", "build", "--manifest-path", "/repo/src/rust/Cargo.toml", "--offline",
+                "--locked", "--all-targets", "-p", "api", "-p", "service", "--all-features"
+            ],
+        }])
+    );
+}
+
+#[test]
+fn main_affected_rejects_a_dangling_dependency_in_the_baseline_graph() {
+    let service = affected_crate("service");
+    let current = json!({
+        "format_version": 1,
+        "complete": true,
+        "modules": [service],
+        "edges": [],
+    });
+    let mut baseline = current.clone();
+    baseline["edges"] = json!([{"from": "crate:service", "to": "crate:missing", "kind": "normal"}]);
+    let error = select_main_affected(
+        &current,
+        &["src/rust/service/src/lib.rs".into()],
+        Some(&baseline),
+        Path::new("/repo"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("AST baseline graph"));
+    assert!(error.to_string().contains("references unknown module"));
+}
+
 #[test]
 fn pr_fast_gate_uses_rust_forge_repo_without_inline_python() {
     let wf_text = fs::read_to_string(repo_root().join(".github/workflows/rust.yml")).unwrap();
@@ -512,6 +588,10 @@ fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_
     );
 
     let pg_root = repo_root().join("src/rust/forge-postgres");
+    let fixture_sources = [
+        pg_root.join("src/io_client/tests/pg_fixture.rs"),
+        pg_root.join("src/io_client/tests/pg_fixture_checks.rs"),
+    ];
     for subdir in ["src", "tests"] {
         let mut stack = vec![pg_root.join(subdir)];
         while let Some(dir) = stack.pop() {
@@ -521,10 +601,7 @@ fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_
                 if path.is_dir() {
                     stack.push(path);
                 } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
-                    && !matches!(
-                        path.file_name().and_then(|n| n.to_str()),
-                        Some("pg_fixture.rs" | "pg_fixture_test.rs")
-                    )
+                    && !fixture_sources.contains(&path)
                 {
                     let text = fs::read_to_string(&path).unwrap();
                     assert!(
@@ -539,7 +616,7 @@ fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_
 }
 
 #[test]
-fn branch_backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
+fn backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
     let makefile = fs::read_to_string(repo_root().join("Makefile")).unwrap();
     let section = makefile
         .split("\nbackend-suites:")
@@ -547,8 +624,8 @@ fn branch_backend_suites_runs_forge_postgres_bdd_boot_with_summary_guard() {
         .and_then(|rest| rest.split("\nci-preflight:").next())
         .expect("Makefile backend-suites: section exists");
     assert!(
-        section.contains("-p forge-postgres --features test-doubles --test bdd_boot"),
-        "backend-suites SCOPE=branch must run forge-postgres bdd_boot with test-doubles"
+        section.contains("-p forge-scene --test bdd_forge_postgres_boot"),
+        "backend-suites must run the PostgreSQL boot and CRUD BDD target"
     );
     assert!(
         section.matches("check-test-summary").count() >= 2,

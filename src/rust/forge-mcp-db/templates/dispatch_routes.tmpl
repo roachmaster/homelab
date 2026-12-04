@@ -1,0 +1,26 @@
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+{{#routes}}
+    {{kind.rust_ident()}},
+{{/routes}}
+}
+
+impl Kind {
+    pub fn route(self) -> RouteKey {
+        let destination = match self {
+{{#routes}}
+            Self::{{kind.rust_ident()}} => {{{destination.rust_str()}}},
+{{/routes}}
+        };
+        RouteKey::new(destination, 1).expect("valid dispatch route")
+    }
+
+    pub(crate) fn from_destination(destination: &str) -> Option<Self> {
+        match destination {
+{{#routes}}
+            {{{destination.rust_str()}}} => Some(Self::{{kind.rust_ident()}}),
+{{/routes}}
+            _ => None,
+        }
+    }
+}

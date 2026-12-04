@@ -2,4 +2,5 @@
 
 pub mod args;
 pub mod parse;
+pub mod postgres;
 pub mod tasks;

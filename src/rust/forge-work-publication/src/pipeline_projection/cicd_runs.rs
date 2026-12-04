@@ -703,11 +703,6 @@ pub fn project_correlation_cicd(params: CorrelationParams) -> Value {
                     stage_status
                 };
                 let mut stage = empty_stage(sid, label, status);
-                stage["returncode"] = if stage_status == "passed" {
-                    json!(0)
-                } else {
-                    Value::Null
-                };
                 stage["error_excerpt"] = if stage_status == "failed" {
                     pm.get("summary").cloned().unwrap_or(Value::Null)
                 } else {

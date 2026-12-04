@@ -1,0 +1,31 @@
+# The image builder and smoke workload share the same local image name.
+baseImage:
+  from: docker.io/library/rust@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
+  name: localhost/forge-base:rust-1.97.1-bookworm-v1
+  workdir: /workspace
+  digest: sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
+
+persistence:
+  claimName: forge-base-workspace
+  storageClassName: forge-workspace-local
+  size: 5Gi
+
+smoke:
+  checks:
+    - {name: uname, command: ["uname", "-s"]}
+    - {name: cargo, command: ["cargo", "--version"]}
+    - {name: rustc, command: ["rustc", "--version"]}
+    - {name: git, command: ["git", "--version"]}
+    - {name: curl, command: ["curl", "--version"]}
+    - {name: make, command: ["make", "--version"]}
+    - {name: tar, command: ["tar", "--version"]}
+    - name: workspace-write
+      mountWorkspace: true
+      command: ["/usr/bin/mkdir", "-p", "-m", "0700", "/workspace/.forge-volume-ready"]
+    - name: workspace-stat
+      mountWorkspace: true
+      command: ["/usr/bin/stat", "-c", "Forge workspace marker: device=%d inode=%i created=%W", "/workspace/.forge-volume-ready"]
+  hello:
+    command: ["/usr/bin/echo", "Hello world"]
+  keepAlive:
+    command: ["/usr/bin/sleep", "infinity"]

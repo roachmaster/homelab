@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::control_replay::resume_intent;
 use crate::execution_policy::sha256_canonical;
 use crate::peer_review::{parse_review_target, validate_live_review_verdict, IncompleteApproval};
 use crate::pinned_recipe::PinnedRecipe;
@@ -64,26 +65,32 @@ pub(crate) fn resume_intent_digest(
     reconciliation_receipt_id: &str,
     note: &str,
 ) -> String {
-    sha256_canonical(&json!({
-        "action": "resume",
-        "project_alias": project_alias,
-        "task_id": task_id,
-        "expected_revision": expected_revision,
-        "agent_profile": agent_profile,
-        "reconciliation_receipt_id": reconciliation_receipt_id,
-        "note": note,
-    }))
+    legacy_resume_intent_digest(resume_intent(
+        project_alias,
+        task_id,
+        expected_revision,
+        agent_profile,
+        reconciliation_receipt_id,
+        note,
+    ))
 }
 
-fn digest_from_resume_request(request: &Value) -> Option<String> {
-    Some(resume_intent_digest(
+fn legacy_resume_intent_digest(mut intent: Value) -> String {
+    intent["action"] = json!("resume");
+    sha256_canonical(&intent)
+}
+
+fn digests_from_resume_request(request: &Value) -> Option<(String, String)> {
+    let intent = resume_intent(
         request["project_alias"].as_str()?,
         request["task_id"].as_str()?,
         request["expected_revision"].as_i64()?,
         request["agent_profile"].as_str()?,
         request["reconciliation_receipt_id"].as_str()?,
         request["note"].as_str()?,
-    ))
+    );
+    let control_digest = sha256_canonical(&intent);
+    Some((legacy_resume_intent_digest(intent), control_digest))
 }
 
 /// BoundReviewerCorrectionAuthority: minted inside the
@@ -759,15 +766,18 @@ impl ReviewerCorrectionProvider {
                         "status": "queued",
                         "recipe_digest": recipe_digest,
                     });
-                    let bound = (|| -> Option<(String, String)> {
-                        let digest = digest_from_resume_request(&intent["resume_request"])?;
+                    let bound = (|| {
+                        let (legacy, current) =
+                            digests_from_resume_request(&intent["resume_request"])?;
                         let key = correction_source_key(
                             &opt_uuid(old, "workflow_review_id")?,
                             &opt_uuid(intent, "bad_attempt_id")?,
                         );
-                        Some((digest, key))
+                        Some((legacy, current, key))
                     })();
-                    let (Some((bound_digest, bound_key)), Some(control)) = (bound, control) else {
+                    let (Some((legacy_digest, current_digest, bound_key)), Some(control)) =
+                        (bound, control)
+                    else {
                         return Err(reconcile_required());
                     };
                     if text(old, "status") != "completed"
@@ -789,8 +799,9 @@ impl ReviewerCorrectionProvider {
                         || intent["resume_request"]["reconciliation_receipt_id"].as_str()
                             != Some(&command.reconciliation_receipt_id.to_string())
                         || text(&control, "action") != "resume"
-                        || control["intent_digest"].as_str() != Some(bound_digest.as_str())
-                        || intent["resume_intent_digest"].as_str() != Some(bound_digest.as_str())
+                        || !matches!(control["intent_digest"].as_str(), Some(digest)
+                            if digest == current_digest || digest == legacy_digest)
+                        || intent["resume_intent_digest"].as_str() != Some(legacy_digest.as_str())
                         || int_of(&control, "base_revision") != command.expected_revision
                         || int_of(&control, "result_revision") != command.expected_revision + 1
                         || *receipt != control["receipt_json"]

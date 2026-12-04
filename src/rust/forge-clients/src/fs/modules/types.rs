@@ -38,6 +38,11 @@ impl FsConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FsRequest {
     ReadBytes(PathBuf),
+    /// Read a bounded regular file beneath directories writable only by root.
+    ReadRootOwnedFile {
+        path: PathBuf,
+        max_bytes: usize,
+    },
     WriteBytes {
         path: PathBuf,
         bytes: Vec<u8>,
@@ -55,6 +60,7 @@ pub enum FsRequest {
         to: PathBuf,
     },
     CreateDirAll(PathBuf),
+    RemoveFile(PathBuf),
     RemoveDir(PathBuf),
     RemoveDirAll(PathBuf),
     IsFile(PathBuf),

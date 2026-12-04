@@ -13,6 +13,8 @@ use super::*;
 /// Factory type aliases: the selected implementations the host
 /// substitutes at the composition root.
 pub type StoreFactory = Box<dyn Fn(&WorkerConfig) -> Result<StoreHandles, WorkerError>>;
+pub type WorkDeliveryFactory =
+    Box<dyn Fn(&WorkerConfig) -> Result<Box<dyn WorkDeliveryPort>, WorkerError>>;
 pub type RunnerFactory =
     Box<dyn Fn(&WorkerConfig, Box<dyn SupervisorPort>) -> Result<Box<dyn RunnerPort>, WorkerError>>;
 pub type WorkspaceFactory =
@@ -34,6 +36,7 @@ pub type ExternalContextFactory =
 pub struct CodingWorkerFactory {
     pub config: WorkerConfig,
     pub store_factory: StoreFactory,
+    pub delivery_factory: Option<WorkDeliveryFactory>,
     pub runner_factory: Option<RunnerFactory>,
     pub workspace_factory: Option<WorkspaceFactory>,
     pub supervisor_factory: Option<SupervisorFactory>,
@@ -60,6 +63,7 @@ impl CodingWorkerFactory {
         Ok(CodingWorkerFactory {
             config,
             store_factory,
+            delivery_factory: None,
             runner_factory: None,
             workspace_factory: None,
             supervisor_factory: None,
@@ -134,6 +138,11 @@ impl CodingWorkerFactory {
     pub fn create(&self) -> Result<CodingWorker, WorkerError> {
         let config = &self.config;
         let handles = (self.store_factory)(config)?;
+        let delivery = self
+            .delivery_factory
+            .as_ref()
+            .map(|factory| factory(config))
+            .transpose()?;
         let supervisor_worker = self.supervisor()?;
         let supervisor_runner = self.supervisor()?;
         let mut workspaces: Box<dyn WorkspacePort> = match &self.workspace_factory {
@@ -174,7 +183,7 @@ impl CodingWorkerFactory {
         } else {
             None
         };
-        Ok(CodingWorker::new(
+        let mut worker = CodingWorker::new(
             config.clone(),
             handles,
             runner,
@@ -190,6 +199,8 @@ impl CodingWorkerFactory {
             self.verdict_validator.clone(),
             self.clock.clone(),
             self.stop.clone(),
-        ))
+        );
+        worker.delivery = delivery;
+        Ok(worker)
     }
 }

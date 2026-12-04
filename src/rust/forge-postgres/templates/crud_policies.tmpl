@@ -1,0 +1,20 @@
+pub(super) const RESOURCES: &[ResourceDeclaration] = &[
+{{#resources}}
+    ResourceDeclaration {
+        alias: {{{alias.rust_str()}}},
+        profile: {{{profile.rust_str()}}},
+        schema: {{{schema.rust_str()}}},
+        table: {{{table.rust_str()}}},
+        key: {{{key.rust_str()}}},
+        owner: {{{owner.rust_str()}}},
+        revision: {{{revision.rust_str()}}},
+        deleted_at: {{{deleted_at.rust_str()}}},
+        create: {{{create.rust_str()}}},
+        read: {{{read.rust_str()}}},
+        update: {{{update.rust_str()}}},
+        delete: {{{delete.rust_str()}}},
+        max_page_size: {{max_page_size}},
+        fields: &[{{#fields}}{{{.rust_str()}}}, {{/fields}}],
+    },
+{{/resources}}
+];

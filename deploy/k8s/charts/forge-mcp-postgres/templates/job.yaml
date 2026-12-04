@@ -1,0 +1,73 @@
+{{- range $action := list "provision" "disable" }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $.Release.Name }}-{{ $action }}
+  annotations:
+    helm.sh/hook: {{ ternary "post-install,post-upgrade" "pre-delete" (eq $action "provision") | quote }}
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 100
+  template:
+    metadata:
+      labels:
+        {{- include "forge-mcp-postgres.selector" $ | nindent 8 }}
+        forge-role: database-access
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: psql
+          image: {{ $.Values.postgres.clientImage | quote }}
+          command: ["psql"]
+          args: ["--no-psqlrc", "--no-password", "--single-transaction", "--set=ON_ERROR_STOP=1", {{ printf "--file=/sql/%s.sql" $action | quote }}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: FORGE_ACCESS_OWNER
+              value: {{ printf "forge:%s/%s/%s" $.Release.Namespace $.Release.Name $.Values.postgres.database | quote }}
+            - name: PGHOST
+              value: {{ include "forge-mcp-postgres.serviceHost" $ | quote }}
+            - name: PGDATABASE
+              value: {{ $.Values.postgres.database | quote }}
+            - name: PGUSER
+              value: postgres
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.postgres.adminSecret | quote }}
+                  key: {{ $.Values.postgres.adminPasswordKey | quote }}
+            - name: PGCONNECT_TIMEOUT
+              value: "5"
+            {{- if eq $action "provision" }}
+            - name: FORGE_READER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "forge-mcp-postgres.credentials" $ }}
+                  key: reader-password
+            - name: FORGE_WRITER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "forge-mcp-postgres.credentials" $ }}
+                  key: writer-password
+            {{- end }}
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+      volumes:
+        - name: sql
+          configMap:
+            name: {{ $.Release.Name }}-database-access
+{{- end }}

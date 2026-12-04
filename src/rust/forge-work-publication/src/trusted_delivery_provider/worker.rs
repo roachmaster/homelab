@@ -294,6 +294,7 @@ impl ExternalDeliveryWorker {
                             let scope =
                                 forge_work_worker::agent_branch::branch_scope_for_branch(&resolved)
                                     .map_err(|error| DeliveryError::value(error.to_string()))?;
+                            require()?;
                             self.dao
                                 .borrow_mut()
                                 .agent_branch_upsert(
@@ -350,6 +351,7 @@ impl ExternalDeliveryWorker {
                         let scope =
                             forge_work_worker::agent_branch::branch_scope_for_branch(selected)
                                 .map_err(|error| DeliveryError::value(error.to_string()))?;
+                        require()?;
                         self.dao
                             .borrow_mut()
                             .agent_branch_upsert(
@@ -402,6 +404,7 @@ impl ExternalDeliveryWorker {
                     let epoch = reservation["reservation_epoch"]
                         .as_i64()
                         .unwrap_or_default();
+                    require()?;
                     self.dao
                         .borrow_mut()
                         .agent_branch_release(
@@ -426,6 +429,7 @@ impl ExternalDeliveryWorker {
                     let epoch = reservation["reservation_epoch"]
                         .as_i64()
                         .unwrap_or_default();
+                    require()?;
                     self.dao
                         .borrow_mut()
                         .agent_branch_release(

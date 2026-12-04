@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-work-worker`.
+
 use super::*;
 use crate::boot::memory::{FakeProcessExec, FakeStore, FakeWorkspaceFs, MemorySeed};
 use crate::ports_runtime::GitRunner;

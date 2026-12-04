@@ -25,7 +25,7 @@ resolved executable identify the version actually deployed.
 | `forge-mcp-oauth` | OAuth 2.1 authorization server (code + PKCE S256, refresh rotation, revocation), `DualAuth`, and a root-only CLI for clients, grants and the operator password. |
 | `forge-mcp-db/src/presence.rs` | Optional authenticated heartbeat, bounded SQLite presence and private portal-reader authentication. |
 | `forge-mcp-db/src/sql_guard.rs` | Defense-in-depth check that a query is one read-only statement. |
-| `forge-mcp-tokens` | Root-only CLI: `create`, `list`, `revoke`. |
+| `forge-mcp-tokens` | Root-only CLI for issuing, listing, rotating and revoking static agent credentials. |
 | `homelab-mcp.service` | Hardened systemd unit. |
 | `server.example.json` | Config template for `/etc/homelab-forge/mcp/server.json`. |
 | `sql/grant-mcp-readonly.sql`, `sql/verify-mcp-readonly.sql` | Grant and verify the SELECT-only reader. |
@@ -155,10 +155,10 @@ worker changes are required by this implementation.
 ## Security model
 
 - **Authentication.** Every `/mcp` request needs `Authorization: Bearer hmcp_<id>_<secret>`. A missing or bad token gets `401` with `WWW-Authenticate: Bearer realm="homelab-mcp"` (plus `error="invalid_token"` when a token was sent).
-- **Token storage.** Tokens carry 256 random bits. Only their SHA-256 is stored, in `/etc/homelab-forge/mcp/tokens.json`. That file is `root:homelab_mcp 0640`, written only by root through `forge-mcp-tokens`.
+- **Token storage.** Tokens carry 256 random bits. New credentials use a domain-separated SHA-256 verifier with a random 128-bit salt. The verifier store at `/etc/homelab-forge/mcp/tokens.json` is `root:homelab_mcp 0640`. Existing unsalted records remain valid until rotation.
   - The server refuses the file if it is group-writable or world-accessible. If the file is unreadable or invalid, the server rejects every request until it is fixed.
-  - It reloads the file whenever it changes, so `create` and `revoke` take effect without a restart.
-- **Expiry and scopes.** Every token expires (default 90 days, maximum 365) and carries a scope. Only `read` exists. The optional heartbeat additionally requires an administrator-configured authenticated identity mapping.
+  - It reloads the file whenever it changes, so issuance, rotation and revocation take effect without a restart once the updated server is active.
+- **Expiry and scopes.** Every token expires (90 days by default on issuance, 30 days on rotation, maximum 365) and carries a scope. Only `read` exists. The optional heartbeat additionally requires an administrator-configured authenticated identity mapping.
 - **Rate limiting.** 10 failed attempts within 60 s from one client lock that client out for 5 minutes (`429` with `Retry-After`). A global ceiling of 120 failures per minute applies on top.
   - The client key is the `CF-Connecting-IP` header, used only when the TCP peer is loopback (cloudflared). It is used only to group failures, never as an identity.
 - **Host and Origin checks.** `Host` must be in `allowed_hosts`, otherwise the response is `421`. A request that sends `Origin` must match `allowed_origins`, which is empty by default; otherwise the response is `403`. This blocks DNS rebinding and browser pages. Agents don't send `Origin`.
@@ -293,16 +293,175 @@ Clients that only speak stdio, such as Claude Desktop, can use the `mcp-remote` 
 }
 ```
 
-## Token operations
+## Agent credential operations
+
+Activate the updated MCP server and token CLI together through the reviewed
+release workflow before issuing salted credentials. Use one static credential
+ID per enrolled agent. The `read` scope continues to use the restricted
+`homelab_mcp` PostgreSQL role.
 
 ```bash
-sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens list
-sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens create --name "ci agent" --ttl-days 30
-sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens revoke <id>
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens create \
+  --name "ci agent" --ttl-days 30 --output /run/ci-agent.token
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens list --json
 ```
 
-To rotate a token, create the new one, update the client, then revoke the old one.
-Revoked and expired tokens stay in the file for audit.
+Issuance with `--output` writes the bearer once to a new owner-only file.
+Choose an operator-owned directory protected from other writers. Deliver the
+file's contents through the recipient's approved secret channel, then remove
+the handoff file. The verifier store keeps the stable ID, scope, dates, salt
+and verifier. For agents that report presence, bind the ID once through the
+administrator-managed `static:<id>` subject mapping.
+
+```bash
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens rotate TOKEN_ID \
+  --ttl-days 30 --overlap-hours 1 --output /run/ci-agent-next.token
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens finish-rotation TOKEN_ID ROTATION_ID
+sudo /opt/homelab-forge/mcp/current/forge-mcp-tokens revoke TOKEN_ID
+```
+
+Rotation preserves the token ID, scope and presence binding. The previous
+credential can work for up to the configured overlap, capped at 24 hours and
+at its original expiry. Distribute and verify the replacement before finishing
+that rotation. Use `--overlap-hours 0` for immediate replacement. Revocation
+blocks both the current and previous credential and preserves the audit record.
+Remove the associated presence mapping when offboarding an agent from the roster.
+OAuth credentials have their own lifecycle.
+
+### Credential administration API
+
+The optional `homelab-mcp-credential-admin.service` serves HTTP over
+`/run/homelab-mcp-admin/api.sock`. The kernel verifies the peer UID, and the
+credential Bridge admits local root callers. The CLI and HTTP adapter submit
+typed envelopes to the same Bridge and share the verifier-store mutation lock.
+
+Every credential operation uses `POST /forge/v1/dispatch`. Send
+`Forge-Envelope-Version: 1`, `Forge-Contract-Version: 1`, a unique
+`Forge-Request-Id`, and one `Forge-Destination` from the table. The
+destination selects the binding and the type of arguments accepted under
+`payload`. Send the envelope as `application/json`.
+
+| Forge-Destination | JSON envelope | Result |
+|---|---|---|
+| `agent-credentials.create` | `{"payload":{"name":"ci agent","ttl_days":30}}` | 201 with credential metadata and `handoff_file` |
+| `agent-credentials.list` | `{"payload":{}}` | 200 with metadata for all credential IDs |
+| `agent-credentials.rotate` | `{"payload":{"id":"TOKEN_ID","ttl_days":30,"overlap_hours":1}}` | 200 with replacement metadata and `handoff_file` |
+| `agent-credentials.finish-rotation` | `{"payload":{"id":"TOKEN_ID","rotation_id":"ROTATION_ID"}}` | 200 with a retirement result |
+| `agent-credentials.revoke` | `{"payload":{"id":"TOKEN_ID"}}` | 200 with the revoked record. Repeats retain the original revocation time. |
+
+After the reviewed release activates the binary with
+`--credential-admin-socket`, install and start the optional unit on the MCP
+host.
+
+```bash
+sudo install -m 0644 deploy/mission-control/mcp-postgres/homelab-mcp-credential-admin.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now homelab-mcp-credential-admin.service
+sudo curl --fail-with-body --unix-socket /run/homelab-mcp-admin/api.sock \
+  -H 'Forge-Envelope-Version: 1' -H 'Forge-Contract-Version: 1' \
+  -H 'Forge-Destination: agent-credentials.create' -H "Forge-Request-Id: $(cat /proc/sys/kernel/random/uuid)" \
+  -H 'Content-Type: application/json' -d '{"payload":{"name":"ci agent","ttl_days":30}}' \
+  http://localhost/forge/v1/dispatch
+```
+
+The response carries the path to an owner-only file. Deliver its contents
+through the recipient's approved secret channel and remove the file. Handoff
+files live in the service runtime directory and can disappear when the service
+stops. If a create or rotate response is lost, list credential metadata and
+match its ID and issuance time with the private `credential-<id>-*.token`
+files before retrying. Request IDs correlate calls. A retry can issue another
+credential. If the credential changed and the handoff is unavailable, revoke
+and reissue it or initiate a new rotation when allowed.
+
+## Submit a task to the Forge event stream
+
+Authorized clients discover `forge.work_submit` through `tools/list` and call
+it over the existing authenticated `/mcp` session. The tool passes a plan
+submission to the runner's `ide.work.submit` Bridge destination. The runner
+pins the workflow policy and commits the task and the initial `queued` event
+in one transaction. The result includes the task ID, status and event
+sequence. Use `get_task` with that ID to follow its progress.
+
+Enable the tool in the protected MCP server configuration with the
+`task_submit` block in
+[server.task-submit.example.json](server.task-submit.example.json). Grants
+match the verified static bearer subject, project alias and agent profile. Use a
+dedicated credential and load it as `task-submit.token` in the runner's
+systemd credentials directory. Mount the same credential privately for MCP.
+The runner restricts this credential to ordinary plan submissions. Existing
+runner credentials keep their current permissions. The host already uses
+runner port 18083. When the services are in separate pods, configure the
+private HTTPS runner endpoint with the same `/v1/dispatch` path.
+
+A call takes `project_alias`, `agent_profile`, the exact 40-character
+`base_revision`, the selected 64-character `workflow_policy_digest`, `prompt`,
+`acceptance_criteria`, and an `idempotency_key`. Reuse that key for retries of
+the same task under the same subject. A timeout can leave the outcome
+unknown, and replay returns the same committed task receipt. Accepted plans
+are available to the existing planning workers.
+
+## Authenticated PostgreSQL administration
+
+The MCP server dispatches PostgreSQL operations through its existing bearer
+authentication at `POST /forge/v1/dispatch`. The versioned
+`Forge-Destination` header selects a typed Bridge binding. The payload supplies
+the target and arguments. Each grant authorizes one verified subject on one
+schema and table for a defined list of destinations.
+
+Enable the gateway by adding a `postgres_admin` block to the host's protected
+`server.json`. The example subject is a placeholder for an existing token ID.
+
+```json
+{
+  "postgres_admin": {
+    "dsn": "host=/var/run/postgresql dbname=homelab user=homelab_mcp_writer",
+    "grants": [
+      {
+        "subject": "static:000000000001",
+        "target": {"schema": "app", "table": "notes"},
+        "destinations": [
+          "postgres.table.create",
+          "postgres.column.add",
+          "postgres.row.delete"
+        ]
+      }
+    ]
+  }
+}
+```
+
+Use `static:<token-id>` or `oauth:<client-id>` for the subject. An OAuth client
+grant applies to every token authenticated as that client. Remove a grant from
+the server configuration and restart the service to remove that access. The
+writer DSN selects the database. The Kubernetes profile uses a cluster Service
+DNS name and a mounted password file. The host profile accepts one local
+socket or numeric loopback address. See the [K3s deployment](../../k8s/README.md#k3s-postgresql-administration-and-the-existing-cloudflare-tunnel). Provision a dedicated PostgreSQL login with permissions
+limited to its intended objects. Table creation requires `CREATE` in the
+target schema. Column addition requires table ownership. Deletion requires
+`DELETE` on the table and `SELECT` on its primary-key columns. The gateway
+rejects superusers, roles that can create databases or roles, roles that can
+bypass row-level security, and roles with server-wide write or file access.
+
+Send `Authorization: Bearer …`, `Content-Type: application/json`,
+`Forge-Envelope-Version: 1`, `Forge-Contract-Version: 1`, a unique
+`Forge-Request-Id`, and one of the following `Forge-Destination` values.
+
+| Forge-Destination | JSON envelope | Result |
+|---|---|---|
+| `postgres.table.create` | `{"payload":{"target":{"schema":"app","table":"notes"},"columns":[{"name":"id","type":"bigint","identity":true}],"primary_key":["id"]}}` | 201 with `{"created":true}` |
+| `postgres.column.add` | `{"payload":{"target":{"schema":"app","table":"notes"},"column":{"name":"archived_at","type":"timestamptz"}}}` | 200 with `{"added":true}` |
+| `postgres.row.delete` | `{"payload":{"target":{"schema":"app","table":"notes"},"key":{"id":42}}}` | 200 with `{"deleted":true,"key":{"id":"42"}}`, or `{"deleted":false,"key":null}` |
+
+A delete requires every column of the database's primary key. Forge binds the
+values and returns the actual deleted key as text. Supported key types include
+integer types, UUID, text, varchar, boolean and numeric. Delete targets must be
+ordinary non-partitioned tables without row-level security, application DELETE
+triggers or rules, or foreign-key actions that modify dependent rows. Creation
+and column addition accept the same column type names as
+`forge-k8s postgres-render`. Forge runs each operation in one transaction.
+Request IDs correlate calls. If a commit response is lost, inspect the target
+before retrying.
+
 
 ## Tests
 

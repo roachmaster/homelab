@@ -1,0 +1,4 @@
+# Copy to the operator's private configuration area with the existing IDs.
+# Supply the scoped management API token separately via --api-token-file.
+account: "00000000000000000000000000000000"
+tunnel: "00000000-0000-4000-8000-000000000000"

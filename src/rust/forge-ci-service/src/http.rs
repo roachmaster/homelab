@@ -2,16 +2,18 @@
 
 use crate::bridge::{
     build_bridge, CiServiceError, CiServicePayload, CiServiceResponse, HistoryQueryArgs,
-    ResultLookupArgs, RunLookupArgs, ShadowCompareArgs, SubmitArgs, VerifiedCallerContext,
-    CONTRACT_VERSION, ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_RESULT, ROUTE_SHADOW_COMPARE,
-    ROUTE_STATUS, ROUTE_SUBMIT,
+    PipelinePlanArgs, ResultLookupArgs, RunLookupArgs, ShadowCompareArgs, SubmitArgs,
+    VerifiedCallerContext, CONTRACT_VERSION, ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_PIPELINE_PLAN,
+    ROUTE_RESULT, ROUTE_SHADOW_COMPARE, ROUTE_STATUS, ROUTE_SUBMIT,
 };
+use crate::config::ServiceMode;
 use crate::ledger::{RunRecord, RunStatus};
 use crate::manifest::sha256_hex;
 use crate::supervisor::SupervisorEngine;
 use forge_core::bridge::DispatchError;
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_jenkins::native_policy::{native_policy_sha256, NATIVE_PROFILE};
+use forge_jenkins::pipeline_policy::PIPELINE_PROFILE;
 use forge_jenkins::strict_json::strict_parse;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -278,6 +280,7 @@ fn decode_dispatch_payload(
         ROUTE_CANCEL => "cancel",
         ROUTE_HISTORY => "history",
         ROUTE_SHADOW_COMPARE => "shadow_compare",
+        ROUTE_PIPELINE_PLAN => "pipeline_plan",
         _ => return Err((404, format!("unknown destination: {destination}"))),
     };
     if let Some(kind) = inner.get("kind").and_then(Value::as_str) {
@@ -308,6 +311,9 @@ fn decode_dispatch_payload(
         ROUTE_SHADOW_COMPARE => serde_json::from_value::<ShadowCompareArgs>(inner)
             .map(CiServicePayload::ShadowCompare)
             .map_err(|e| (400, format!("invalid shadow_compare payload: {e}"))),
+        ROUTE_PIPELINE_PLAN => serde_json::from_value::<PipelinePlanArgs>(inner)
+            .map(CiServicePayload::PipelinePlan)
+            .map_err(|e| (400, format!("invalid pipeline_plan payload: {e}"))),
         _ => Err((404, format!("unknown destination: {destination}"))),
     }
 }
@@ -558,6 +564,17 @@ fn handle_connection(mut stream: TcpStream, engine: Arc<SupervisorEngine>, token
         return;
     };
 
+    if request.method == "GET" && request.path == "/readyz" {
+        let ready = !engine.is_stopping();
+        respond_json(
+            &mut stream,
+            if ready { 200 } else { 503 },
+            &json!({ "ready": ready }),
+            &[],
+        );
+        return;
+    }
+
     let expected_auth = format!("Bearer {token}");
     let auths = header_values(&request.headers, "Authorization");
     let authorized = if request.path == DISPATCH_PATH {
@@ -575,13 +592,16 @@ fn handle_connection(mut stream: TcpStream, engine: Arc<SupervisorEngine>, token
             let stats = engine.stats();
             let stopping = engine.is_stopping();
             let status = if stopping { 503 } else { 200 };
+            let verifies = engine.config().mode == ServiceMode::Verification;
             respond_json(
                 &mut stream,
                 status,
                 &json!({
                     "ready": !stopping,
-                    "verification_profile": NATIVE_PROFILE,
-                    "policy_sha256": native_policy_sha256(),
+                    "mode": engine.config().mode,
+                    "pipeline_plan_profile": PIPELINE_PROFILE,
+                    "verification_profile": verifies.then_some(NATIVE_PROFILE),
+                    "policy_sha256": verifies.then(native_policy_sha256),
                     "active_run": stats.active_run,
                     "queue_depth": stats.queue_depth,
                     "next_run_number": stats.next_run_number,

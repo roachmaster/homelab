@@ -1,0 +1,13 @@
+type: object
+allow_unknown: false
+fields:
+  routes:
+    required: true
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          kind: {schema: text, required: true}
+          destination: {schema: text, required: true}

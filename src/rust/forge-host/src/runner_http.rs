@@ -338,11 +338,19 @@ fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
     let _ = stream.flush();
 }
 
+fn plan_submission(command: &work_api::WorkCommand) -> bool {
+    matches!(command, work_api::WorkCommand::Submit(input) if input.mode == "plan"
+        && !input.auto_repair && input.delivery_admission.is_none()
+        && input.task_kind == "feature" && input.defect.is_none()
+        && input.workflow_policy_id.is_none() && input.workflow_policy_digest.is_some())
+}
+
 fn dispatch(
     services: &Services,
     headers: &Headers,
     raw_body: &[u8],
     body_headers_ok: bool,
+    task_submit_only: bool,
 ) -> (u16, Value) {
     let api = select_api(headers);
     let correlation = request_id(headers);
@@ -403,6 +411,9 @@ fn dispatch(
                     )
                 }
             };
+            if task_submit_only && !plan_submission(&command) {
+                return failed(api, Some(correlation), 403, "denied");
+            }
             let Some(service) = &services.work else {
                 return failed(api, Some(correlation), 503, "unavailable");
             };
@@ -450,7 +461,19 @@ fn dispatch(
     }
 }
 
-fn handle_connection(mut stream: TcpStream, services: &Services, token: &str, ready: &AtomicBool) {
+fn task_submit_route(method: &str, path: &str, headers: &Headers) -> bool {
+    method == "POST"
+        && path == DISPATCH_PATH
+        && dispatch_destination(headers).as_deref() == Ok("ide.work.submit")
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    services: &Services,
+    token: &str,
+    task_submit_token: Option<&str>,
+    ready: &AtomicBool,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let Some(request) = read_request(&mut stream) else {
@@ -466,7 +489,15 @@ fn handle_connection(mut stream: TcpStream, services: &Services, token: &str, re
             .iter()
             .any(|value| constant_time_eq(value, &format!("Bearer {token}")))
     };
-    if !authorized {
+    let task_submit_only = !authorized
+        && authorization.len() == 1
+        && task_submit_token
+            .is_some_and(|token| constant_time_eq(authorization[0], &format!("Bearer {token}")));
+    if task_submit_only && !task_submit_route(&request.method, &request.path, &request.headers) {
+        respond(&mut stream, 403, &json!({"error": "denied"}));
+        return;
+    }
+    if !authorized && !task_submit_only {
         respond(&mut stream, 401, &json!({"error": "unauthorized"}));
         return;
     }
@@ -513,6 +544,7 @@ fn handle_connection(mut stream: TcpStream, services: &Services, token: &str, re
             &request.headers,
             &request.body,
             request.body_headers_ok,
+            task_submit_only,
         );
         if serde_json::to_string(&body)
             .map(|text| text.len())
@@ -553,6 +585,17 @@ pub fn serve(
     ready: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
+    serve_with_task_submission(listener, services, token, None, ready, stop)
+}
+
+pub fn serve_with_task_submission(
+    listener: TcpListener,
+    services: Arc<Services>,
+    token: Arc<String>,
+    task_submit_token: Option<Arc<String>>,
+    ready: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) {
     let _ = listener.set_nonblocking(true);
     let slots = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
@@ -567,8 +610,15 @@ pub fn serve(
                 let services = Arc::clone(&services);
                 let token = Arc::clone(&token);
                 let ready = Arc::clone(&ready);
+                let task_submit_token = task_submit_token.clone();
                 std::thread::spawn(move || {
-                    handle_connection(stream, &services, &token, &ready);
+                    handle_connection(
+                        stream,
+                        &services,
+                        &token,
+                        task_submit_token.as_deref().map(String::as_str),
+                        &ready,
+                    );
                     slots.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -621,6 +671,30 @@ pub fn load_token(environ: &std::collections::HashMap<String, String>) -> Result
         return Err("Invalid runner credentials".to_string());
     }
     Ok(token)
+}
+
+/// Optional independently generated systemd credential for submitting plans only.
+pub fn load_task_submit_token(
+    env: &std::collections::HashMap<String, String>,
+    runner_token: &str,
+) -> Result<Option<String>, String> {
+    let directory = env
+        .get("CREDENTIALS_DIRECTORY")
+        .ok_or("CREDENTIALS_DIRECTORY is not set")?;
+    let path = std::path::Path::new(directory).join("task-submit.token");
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Unable to read task submission credentials".into()),
+    };
+    let token = raw.trim();
+    if !(32..=128).contains(&token.len())
+        || !token.bytes().all(|b| b.is_ascii_hexdigit())
+        || constant_time_eq(token, runner_token)
+    {
+        return Err("Invalid independent task submission credential".into());
+    }
+    Ok(Some(token.into()))
 }
 
 /// Loads and freezes one work config document (the runner's

@@ -5,15 +5,21 @@
 //! synchronous `Task` units with `DescribeCommand` metadata, effect-free
 //! `PreparedGroup` bootstrap registration, and header-routed `Bridge` admission.
 
+pub mod agent_smoke;
 pub mod assembly;
 pub mod bridge;
 pub mod config;
 pub mod describe;
 pub mod error;
 pub mod helm;
+pub mod jetstream;
 pub mod k3s;
+mod manager_draft;
 pub mod port;
+mod postgres_host_migration;
 pub mod recorded;
+pub mod runtime_release;
+pub mod tcp_forward;
 pub mod validation;
 pub mod verify;
 
@@ -37,3 +43,9 @@ pub use port::{
 pub use recorded::{
     RecordedHelmClient, RecordedHttpProbeClient, RecordedK3sClient, RecordedLiveSmokeCluster,
 };
+
+pub mod mcp_release;
+
+pub mod load_balancer;
+
+pub mod base_image;

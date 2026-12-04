@@ -1,4 +1,4 @@
-//! Strictly 1-hop direct-dependent selective build/check/test planner and executor
+//! Selective build/check/test planner and executor
 //! (port of `affected_build.py` + `pr-fast-gate` plan verification).
 
 mod detect;
@@ -9,7 +9,7 @@ mod select;
 pub use detect::{detect_ast_baseline_changed_files, detect_git_changes};
 pub use execute::{check_affected_plan_deferral, run_affected, AffectedRunOutcome};
 pub use schema::validate_graph_schema;
-pub use select::{map_files_to_modules, select_one_hop_affected};
+pub use select::{map_files_to_modules, select_main_affected, select_one_hop_affected};
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

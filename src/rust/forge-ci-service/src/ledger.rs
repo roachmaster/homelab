@@ -157,6 +157,14 @@ pub struct DurableLedger {
 }
 
 impl DurableLedger {
+    pub(crate) fn empty(state_dir: &Path) -> Self {
+        Self {
+            state_dir: state_dir.to_path_buf(),
+            ledger_path: state_dir.join(LEDGER_FILENAME),
+            state: LedgerState::default(),
+        }
+    }
+
     /// Load `ledger.json` from `state_dir` via `fs`, recovering any mid-flight `Running`
     /// entry fail-closed as `Interrupted` while preserving all `Queued` runs in FIFO order.
     pub fn load_or_init(fs: &dyn FsOps, state_dir: &Path) -> Result<Self, LedgerError> {
@@ -208,11 +216,7 @@ impl DurableLedger {
             }
             instance
         } else {
-            let instance = Self {
-                state_dir: state_dir.to_path_buf(),
-                ledger_path,
-                state: LedgerState::default(),
-            };
+            let instance = Self::empty(state_dir);
             instance.persist(fs)?;
             instance
         };

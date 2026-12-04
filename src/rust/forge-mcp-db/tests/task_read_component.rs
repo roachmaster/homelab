@@ -76,6 +76,144 @@ fn app(memory: Arc<MemoryTasks>) -> McpApp {
 fn call(app: &McpApp, arguments: Value, read: bool) -> Value {
     support::call(app, arguments, &support::principal(read), 9)
 }
+
+#[test]
+fn rpc_admission_preserves_ids_and_discovers_only_configured_tools() {
+    let memory = Arc::new(MemoryTasks::default());
+    let app = app(memory.clone());
+    let principal = support::principal(true);
+    let cases = [
+        (json!([]), json!(null), -32600),
+        (
+            json!({"jsonrpc":"1.0","id":"wrong-version","method":"ping"}),
+            json!("wrong-version"),
+            -32600,
+        ),
+        (
+            json!({"jsonrpc":"2.0","id":17,"method":"ping","params":[1]}),
+            json!(17),
+            -32602,
+        ),
+        (
+            json!({"jsonrpc":"2.0","id":18,"method":"unknown"}),
+            json!(18),
+            -32601,
+        ),
+    ];
+    for (request, id, code) in cases {
+        let response = app.handle_rpc(&request, &principal).unwrap();
+        assert_eq!(response["id"], id);
+        assert_eq!(response["error"]["code"], code);
+    }
+    assert!(app
+        .handle_rpc(
+            &json!({"jsonrpc":"2.0","method":"ping","params":[1]}),
+            &principal
+        )
+        .is_none());
+    let response = app
+        .handle_rpc(
+            &json!({"jsonrpc":"2.0","id":19,"method":"initialize","params":{"protocolVersion":"future"}}),
+            &principal,
+        )
+        .unwrap();
+    assert_eq!(
+        response["result"]["protocolVersion"],
+        forge_mcp_db::app::PROTOCOL_VERSIONS[0]
+    );
+    assert_eq!(
+        response["result"]["serverInfo"]["title"],
+        "Homelab PostgreSQL (read-only)"
+    );
+    let response = app
+        .handle_rpc(
+            &json!({"jsonrpc":"2.0","id":20,"method":"tools/list"}),
+            &principal,
+        )
+        .unwrap();
+    let names: Vec<_> = response["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["query", "list_tables", "describe_table", "get_task"]
+    );
+    assert!(memory.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn query_shape_and_cursor_errors_return_before_any_database_attempt() {
+    let memory = Arc::new(MemoryTasks::default());
+    let app = app(memory.clone());
+    let principal = support::principal(true);
+    for (name, arguments, detail) in [
+        ("query", json!("SELECT 1"), "arguments must be an object"),
+        (
+            "query",
+            json!({"sql":"SELECT 1","unexpected":true}),
+            "unexpected arguments (use sql, page_size, cursor)",
+        ),
+        (
+            "query",
+            json!({"sql":"SELECT 1","page_size":1.5}),
+            "page_size must be a positive integer",
+        ),
+        (
+            "query",
+            json!({"sql":"SELECT 1","cursor":9}),
+            "invalid cursor",
+        ),
+        (
+            "list_tables",
+            json!({"schema":false}),
+            "arguments are schema (string), page_size and cursor",
+        ),
+        (
+            "list_tables",
+            json!({"schema":"public","cursor":"malformed"}),
+            "invalid cursor",
+        ),
+        (
+            "describe_table",
+            json!({"schema":"public","table":null}),
+            "schema and table must be strings",
+        ),
+    ] {
+        let result = app.call_tool(&json!({"name":name,"arguments":arguments}), &principal);
+        assert_eq!(result["isError"], true);
+        assert_eq!(result["content"][0]["text"], detail);
+    }
+    assert!(memory.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cell_conversion_preserves_typed_and_unicode_values_with_a_character_cap() {
+    use forge_mcp_db::app::json_value;
+
+    assert_eq!(
+        json_value(
+            &Cell::Array(vec![
+                Cell::Bool(true),
+                Cell::Float(f64::NAN),
+                Cell::Float(f64::INFINITY),
+                Cell::Float(f64::NEG_INFINITY),
+                Cell::Float(1.25),
+                Cell::Text("é界🧪abc".into()),
+                Cell::Bytes(vec![0x00, 0x11, 0xfe]),
+                Cell::Json(json!({"nested":["é界🧪abc",true],"n":7})),
+            ]),
+            4,
+        ),
+        json!([
+            true, "nan", "inf", "-inf", 1.25, "é界🧪a…", "\\x0011…",
+            {"nested":["é界🧪a…",true],"n":7}
+        ])
+    );
+}
+
 #[test]
 fn normal_dispatch_selects_in_memory_port_and_preserves_all_public_views() {
     let memory = Arc::new(MemoryTasks::default());

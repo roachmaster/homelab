@@ -1,3 +1,5 @@
+//! Boot registry and factory conformance tests for `forge-ide-web-host`.
+
 use super::*;
 use crate::boot::memory::{
     MemoryAssetsClient, MemoryInspectionClient, MemoryRelayClient, MemorySeed,
