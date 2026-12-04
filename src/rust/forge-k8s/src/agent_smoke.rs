@@ -18,6 +18,8 @@ pub enum Agent {
     Grok,
     #[serde(rename = "agy")]
     Antigravity,
+    #[serde(rename = "muse")]
+    Muse,
 }
 
 impl Agent {
@@ -26,6 +28,7 @@ impl Agent {
             Self::Codex => "codex",
             Self::Grok => "grok",
             Self::Antigravity => "agy",
+            Self::Muse => "muse",
         }
     }
 }
@@ -38,7 +41,10 @@ impl std::str::FromStr for Agent {
             "codex" => Ok(Self::Codex),
             "grok" => Ok(Self::Grok),
             "agy" => Ok(Self::Antigravity),
-            _ => Err(K8sError::Validation("expected codex, grok, or agy".into())),
+            "muse" => Ok(Self::Muse),
+            _ => Err(K8sError::Validation(
+                "expected codex, grok, agy, or muse".into(),
+            )),
         }
     }
 }
@@ -185,6 +191,38 @@ mod tests {
             assert_eq!(report.includes_codex, includes_codex);
             assert!(report.worktree_clean);
         }
+    }
+
+    #[test]
+    fn exec_argv_binds_the_muse_deployment_and_cli() {
+        let request = crate::k3s::args::build_k3s_process_request(
+            &K3sConfig::default(),
+            &K3sRequest::AgentSmokeExec {
+                agent: Agent::Muse,
+                probe: Probe::CliVersion,
+            },
+        )
+        .unwrap();
+        assert!(request.argv.ends_with(
+            &[
+                "exec",
+                "deployment/forge-muse-proxy-smoke",
+                "--namespace",
+                "cicd",
+                "--container",
+                "smoke",
+                "--",
+                "/usr/bin/timeout",
+                "--kill-after=2s",
+                "20s",
+                "/usr/bin/env",
+                "-C",
+                "/workspace/home",
+                "/workspace/bin/muse",
+                "--version",
+            ]
+            .map(str::to_owned)
+        ));
     }
 
     #[test]

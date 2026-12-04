@@ -1,7 +1,7 @@
 {{- if eq .Values.role "agent-proxy" -}}
 {{- $smoke := .Values.agentProxy | default dict -}}
 {{- $agent := default "" $smoke.agent -}}
-{{- if or (ne $smoke.mode "smoke") (not (has $agent (list "codex" "grok" "agy"))) -}}
+{{- if or (ne $smoke.mode "smoke") (not (has $agent (list "codex" "grok" "agy" "muse"))) -}}
 {{- fail "agent-proxy requires smoke mode and a supported agent" -}}
 {{- end -}}
 {{- $isCodex := eq $agent "codex" -}}
@@ -41,12 +41,18 @@
 {{- if $isCodex -}}
 {{- $cliPattern = "^/home/lrocha/[.]codex/packages/standalone/releases/[0-9]+[.][0-9]+[.][0-9]+-x86_64-unknown-linux-musl/bin/codex$" -}}
 {{- end -}}
+{{- if eq $agent "muse" -}}
+{{- $cliPattern = "^/home/lrocha/[.]local/bin/muse-bin-[0-9]+[.][0-9]+[.][0-9]+-R[0-9]+[.][0-9]+$" -}}
+{{- end -}}
 {{- if not (regexMatch $cliPattern (default "" $smoke.cliSource)) -}}
 {{- fail "use the approved local executable for the selected agent" -}}
 {{- end -}}
 {{- $credentialPaths := ternary (list ".grok/auth.json") (list ".gemini/antigravity-cli/antigravity-oauth-token" ".config/antigravity/credential-user-scope") (eq $agent "grok") -}}
 {{- if $isCodex -}}
 {{- $credentialPaths = list -}}
+{{- end -}}
+{{- if eq $agent "muse" -}}
+{{- $credentialPaths = list ".config/muse/auth.json" -}}
 {{- end -}}
 {{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
 {{- $init := list
@@ -220,8 +226,8 @@ spec:
           resources:
             requests: {cpu: 5m, memory: 8Mi}
             limits:
-              cpu: {{ ternary "500m" "100m" (eq $agent "agy") | quote }}
-              memory: {{ ternary "512Mi" "32Mi" (eq $agent "agy") | quote }}
+              cpu: {{ ternary "500m" "100m" (or (eq $agent "agy") (eq $agent "muse")) | quote }}
+              memory: {{ ternary "512Mi" "32Mi" (or (eq $agent "agy") (eq $agent "muse")) | quote }}
           volumeMounts:
             - {name: workspace, mountPath: /workspace, readOnly: true}
       volumes:

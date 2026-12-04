@@ -346,8 +346,8 @@ socket. The role deployment does not require migration 55.
 
 ### Agent proxy smoke workspaces
 
-The `forge-codex-proxy-smoke`, `forge-grok-proxy-smoke`, and
-`forge-agy-proxy-smoke` releases in `cicd` select
+The `forge-codex-proxy-smoke`, `forge-grok-proxy-smoke`,
+`forge-agy-proxy-smoke`, and `forge-muse-proxy-smoke` releases in `cicd` select
 `FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
 `forge-workspace-local` claim. Startup fetches only the agent's Homelab
 branch from the Mission Control checkout's fetched origin refs and
@@ -355,7 +355,7 @@ fast-forwards the PVC checkout. Refresh the origin refs on the node before
 creating or replacing the pods to pick up newer commits.
 
 The init containers install the checksum-pinned CLI in `/workspace/bin`.
-Grok and Antigravity also copy the named provider login files into
+Grok, Antigravity, and Muse also copy the named provider login files into
 `/workspace/home` with mode `0600`. Grok seeds its login file once and retains the credential
 from a later device sign-in on its PVC. Forge logs the checkout identity,
 the credential file modes, and the result of a bounded CLI version check.
@@ -367,7 +367,7 @@ values file under `environments/mission-control`. Use `forge-k8s
 workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
 `cli-version` to see the smoke evidence.
 
-`forge-k8s agent-smoke-check <codex|grok|agy>` runs the CLI version and help
+`forge-k8s agent-smoke-check <codex|grok|agy|muse>` runs the CLI version and help
 commands in the live container and reports the current branch, clean
 worktree status and Codex ancestry. An optional `agentProxy.codex` block
 selects a local Codex commit to fetch from the node's Git object store.
