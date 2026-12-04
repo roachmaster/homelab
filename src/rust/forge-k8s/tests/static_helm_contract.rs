@@ -282,6 +282,7 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
                 "/home/lrocha/.config/antigravity/credential-user-scope",
             ][..],
         ),
+        ("muse", &["/home/lrocha/.config/muse/auth.json"][..]),
     ] {
         let release = format!("forge-{agent}-proxy-smoke");
         let input = HelmTemplateInput {
