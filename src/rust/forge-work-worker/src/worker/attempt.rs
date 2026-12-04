@@ -2,9 +2,12 @@
 
 use super::{
     lock, protocol, renew_loop, stop_cause, validate_lease, AdvertiseShared, AttemptControl,
-    CodingWorker, FlowError, Lease, StopFlag, StopProof, WorkerError,
+    CodingWorker, FlowError,
 };
-use crate::types::CliOutcome;
+use crate::error::WorkerError;
+use crate::lease::Lease;
+use crate::runner::StopFlag;
+use crate::types::{CliOutcome, StopProof};
 use crate::workspace::WorkspaceLease;
 use std::sync::Arc;
 
