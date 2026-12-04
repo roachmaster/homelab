@@ -381,10 +381,9 @@ fast-forward. The modes operate offline and keep publication separate.
 
 The Codex smoke proxy requests a 64 GiB claim for workspace-wide
 coverage. It stages its standalone CLI and leaves provider credentials
-out of the pod. Set `agentProxy.sourceRevision` in a local overlay to the
-selected local `feature/codex` commit. The proxy reads the published ref
-and the local branch from the seed repository, verifies their ancestry,
-and fast-forwards its clean checkout to the requested revision.
+out of the pod. Like every other agent proxy, it tracks the tip of its
+branch: it fetches the published ref from the seed repository and
+fast-forwards its checkout to that tip.
 
 ### Agent coverage jobs
 
