@@ -1,3 +1,5 @@
+//! Launch, observe, and settle a coding agent process.
+
 use crate::cli_argv::EXTENDED_WALL_BOUND_SECONDS;
 use crate::cli_parser::CliParser;
 use crate::error::WorkerError;
@@ -17,8 +19,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-/// Mutable run state shared by the pump, settled() and the finally
-/// cleanup (the locals of work_executor.run).
+/// Mutable run state shared by the process pump, settlement, and cleanup.
 struct RunState {
     process: Option<Box<dyn ProcessHandle>>,
     reaped: bool,
@@ -547,42 +548,23 @@ impl CommandRunnerProvider {
                 interrupted = true;
                 let _ = self.supervisor.stop(&lease.unit_name);
             }
-            // Bounded wait for the launcher (process.wait(15)).
             let wait_limit = self.clock.now() + Duration::from_secs(15);
-            let mut returncode: Option<i32> = None;
-            let map_code = |status: ExitStatus| match status {
-                ExitStatus::Exited(code) => Some(code),
-                ExitStatus::Signaled(_) => None,
+            let try_exit = |process: &mut Option<Box<dyn ProcessHandle>>| {
+                process.as_deref_mut()?.try_wait().ok().flatten()
             };
-            loop {
-                let status = state
-                    .process
-                    .as_mut()
-                    .and_then(|handle| handle.try_wait().ok().flatten());
-                match status {
-                    Some(status) => {
-                        returncode = map_code(status);
-                        break;
-                    }
-                    None => {
-                        if self.clock.now() >= wait_limit {
-                            break;
-                        }
-                        self.clock.sleep(Duration::from_millis(50));
-                    }
+            let exit_status = loop {
+                if let Some(status) = try_exit(&mut state.process) {
+                    break Some(status);
                 }
-            }
-            if returncode.is_none() {
-                state.reaped = terminate_opt(&mut state.process);
-                returncode = state
-                    .process
-                    .as_mut()
-                    .and_then(|handle| handle.try_wait().ok().flatten())
-                    .and_then(map_code);
-                errors.push(failed(
-                    "The approved agent launcher did not exit within its bound.",
-                ));
-            }
+                if self.clock.now() >= wait_limit {
+                    state.reaped = terminate_opt(&mut state.process);
+                    errors.push(failed(
+                        "The approved agent launcher did not exit within its bound.",
+                    ));
+                    break try_exit(&mut state.process);
+                }
+                self.clock.sleep(Duration::from_millis(50));
+            };
             let proof = self
                 .supervisor
                 .stop(&lease.unit_name)
@@ -623,7 +605,9 @@ impl CommandRunnerProvider {
             }
             let outcome = parser
                 .finish(
-                    returncode.unwrap_or(-1),
+                    exit_status
+                        .map(ExitStatus::code_or_neg_signal)
+                        .unwrap_or(-1),
                     proof.clone(),
                     interrupted || stop.is_set(),
                 )
@@ -636,7 +620,9 @@ impl CommandRunnerProvider {
                 && errors.is_empty()
                 && state.reaped
                 && proof.scope_stopped
-                && returncode.map(|code| code != 0).unwrap_or(false)
+                && exit_status
+                    .and_then(ExitStatus::code)
+                    .is_some_and(|code| code != 0)
                 && !BLOCKED_FAILURES.contains(&outcome.status.as_str())
                 && !parser.has_blocked_diagnostic()
                 && !parser.saw_work

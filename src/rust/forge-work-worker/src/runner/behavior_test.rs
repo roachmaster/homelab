@@ -415,3 +415,73 @@ fn cancellation_in_the_final_output_batch_cannot_return_a_reviewable_result() {
         assert_eq!(f.process.recorded_spawns().len(), 1);
     }
 }
+
+#[test]
+fn signaled_cancellation_reports_cancelled_instead_of_launcher_timeout() {
+    let f = Fixture::new();
+    let mut runner = f.runner(true, true);
+    runner.prepare().unwrap();
+    let (_, probe) = install_pump(&f, &mut runner, PumpControls::default());
+    f.process.push_session(
+        vec![
+            (
+                StreamKind::Stdout,
+                StreamEvent::Chunk(b"{\"type\":\"turn.started\"}\n".to_vec()),
+            ),
+            (StreamKind::Stdout, StreamEvent::Eof),
+            (StreamKind::Stderr, StreamEvent::Eof),
+        ],
+        ExitStatus::Signaled(15),
+    );
+    let stop = StopFlag::new();
+    let requested = stop.clone();
+    let callbacks = RunCallbacks {
+        report_activity: Some(Box::new(move || requested.set())),
+        ..Default::default()
+    };
+
+    let outcome = f.run(&mut runner, callbacks, &stop);
+    assert_eq!(outcome.status, "cancelled");
+    assert_eq!(
+        outcome.summary,
+        "Agent scope stopped after an interruption request."
+    );
+    assert!(outcome.text.is_empty());
+    assert!(outcome.stop_proof.scope_stopped);
+    assert_eq!(f.process.recorded_spawns().len(), 1);
+    let calls = f.calls.borrow();
+    assert_eq!(calls.sessions, ["prepare", "select", "invalidate"]);
+    assert!(calls.remembered.is_empty());
+    assert_eq!(calls.stops, [f.lease.unit_name.as_str(); 2]);
+    assert_eq!(
+        *probe.reaps.lock().unwrap(),
+        [(Duration::from_secs(2), Duration::from_secs(2))]
+    );
+}
+
+#[test]
+fn signal_exit_does_not_retry_a_stale_conversation() {
+    let f = Fixture::new();
+    let mut runner = f.runner(true, true);
+    runner.prepare().unwrap();
+    f.process.push_session(
+        vec![
+            (
+                StreamKind::Stdout,
+                StreamEvent::Chunk(
+                    b"{\"type\":\"error\",\"message\":\"thread not found\"}\n".to_vec(),
+                ),
+            ),
+            (StreamKind::Stdout, StreamEvent::Eof),
+            (StreamKind::Stderr, StreamEvent::Eof),
+        ],
+        ExitStatus::Signaled(15),
+    );
+
+    let outcome = f.run(&mut runner, RunCallbacks::default(), &StopFlag::new());
+    assert_eq!(outcome.status, "failed");
+    assert!(!outcome.fresh_session);
+    assert!(outcome.stop_proof.scope_stopped);
+    assert_eq!(f.process.recorded_spawns().len(), 1);
+    assert_eq!(f.calls.borrow().stops, [f.lease.unit_name.as_str()]);
+}
