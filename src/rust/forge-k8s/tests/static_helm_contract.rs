@@ -291,11 +291,7 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
             chart_dir: "forge-runtime".into(),
             values_files: vec![values_dir.join(format!("{release}.yaml"))],
             set_values: Default::default(),
-            set_string_values: if agent == "codex" {
-                [("agentProxy.sourceRevision".into(), "a".repeat(40))].into()
-            } else {
-                Default::default()
-            },
+            set_string_values: Default::default(),
         };
         let report = task
             .run(input.clone())
@@ -328,15 +324,36 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
         assert!(policy["ingress"].as_sequence().unwrap().is_empty());
         assert!(policy["egress"].as_sequence().unwrap().is_empty());
         if agent == "codex" {
-            assert_eq!(
-                deployment["template"]["metadata"]["annotations"]
-                    ["forge.thedevex.com/source-revision"],
-                "a".repeat(40).as_str()
-            );
+            // The Codex proxy tracks its branch tip like every other agent:
+            // no pinned source revision annotation and no pin-only stages.
+            assert!(deployment["template"]["metadata"]["annotations"]
+                .get("forge.thedevex.com/source-revision")
+                .is_none());
             let stages = pod["initContainers"].as_sequence().unwrap();
-            let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
-            assert!(stage("verify-codex-source") < stage("checkout-branch"));
-            assert!(stage("verify-published-base") < stage("checkout-branch"));
+            let names: Vec<_> = stages
+                .iter()
+                .map(|item| item["name"].as_str().unwrap())
+                .collect();
+            for pin_stage in [
+                "fetch-codex-source",
+                "verify-codex-source",
+                "verify-published-base",
+                "verify-checkout-source",
+                "verify-exact-checkout",
+            ] {
+                assert!(
+                    !names.contains(&pin_stage),
+                    "codex proxy must not render pin stage {pin_stage}"
+                );
+            }
+            let checkout = stages
+                .iter()
+                .find(|item| item["name"] == "checkout-branch")
+                .unwrap();
+            let command = checkout["command"].as_sequence().unwrap();
+            assert!(command
+                .iter()
+                .any(|arg| arg == "refs/remotes/origin/feature/codex"));
         }
 
         if agent == "grok" {
