@@ -417,6 +417,10 @@ fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
     assert!(args.iter().any(|arg| arg == "--workspace"));
     assert!(args.iter().any(|arg| arg == "--offline"));
     assert!(args.iter().any(|arg| arg == "--locked"));
+    assert!(coverage["env"].as_sequence().unwrap().iter().any(|var| {
+        var["name"] == "FORGE_PUBLIC_CONSUMER_TARGET_DIR"
+            && var["value"] == "/workspace/coverage/public-consumer"
+    }));
     assert!(coverage["volumeMounts"]
         .as_sequence()
         .unwrap()

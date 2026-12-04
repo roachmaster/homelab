@@ -157,6 +157,9 @@ spec:
             - {name: TMPDIR, value: {{ printf "%s/tmp" $root | quote }}}
             - {name: CARGO_HOME, value: {{ printf "%s/cargo" $root | quote }}}
             - {name: CARGO_TARGET_DIR, value: {{ printf "%s/target" $root | quote }}}
+            {{- if and $workspace (eq .name "coverage") }}
+            - {name: FORGE_PUBLIC_CONSUMER_TARGET_DIR, value: {{ printf "%s/public-consumer" $root | quote }}}
+            {{- end }}
             - {name: LLVM_COV, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov}
             - {name: LLVM_PROFDATA, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata}
             - {name: PATH, value: "/workspace/coverage/tools/bin:/forge-rust/bin:/usr/local/bin:/usr/bin:/bin"}
