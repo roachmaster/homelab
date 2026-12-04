@@ -193,5 +193,5 @@ fn steps() -> Steps<World> {
 fn forge_postgres_work_store_feature() {
     let report = verify(FEATURE, &steps())
         .unwrap_or_else(|errors| panic!("forge_postgres_work_store.feature failed:\n{errors}"));
-    assert_eq!(report.scenarios, 10);
+    assert_eq!(report.scenarios, 11);
 }
