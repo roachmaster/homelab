@@ -510,7 +510,34 @@ fn jetstream_relay_contract() {
                     "retry must keep event identity and finish acknowledgments in order",
                 )
             },
-        );
+        )
+        .given("the outbox can supply a committed release and lose its first confirmation write", |world, _| {
+            let mut records = world.records.borrow_mut();
+            records.committed = vec![release()];
+            records.fail_confirmation = true;
+            Ok(())
+        })
+        .when("a fresh relay reconciles that release after the store failure", |world, _| {
+            world.turn();
+            world.first_result = world.result.take();
+            world.turn();
+            Ok(())
+        })
+        .then("the relay publishes the same release identity again and records a single successful confirmation", |world, _| {
+            let records = world.records.borrow();
+            ensure(
+                world.first_result == Some(Err(DeliveryError::Store("confirmation write failed".into())))
+                    && world.result == Some(Ok(1))
+                    && records.confirmed == [RELEASE_EVENT]
+                    && records.effects == [
+                        Effect::Publish(release()),
+                        Effect::Confirm(RELEASE_EVENT),
+                        Effect::Publish(release()),
+                        Effect::Confirm(RELEASE_EVENT),
+                    ],
+                "replacement relay changed the release identity or lost the pending release",
+            )
+        });
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(report.scenarios, 11);
+    assert_eq!(report.scenarios, 12);
 }

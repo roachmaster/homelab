@@ -98,7 +98,9 @@ impl IoClient for CompletedBuild {
                 ..
             } if resource
                 == match self.fs.1 {
-                    RuntimeRole::PgProxy => "job/forge-proxy-main-build",
+                    RuntimeRole::PgProxy => {
+                        "job/forge-proxy-main-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
                     RuntimeRole::Ci => {
                         "job/forge-ci-main-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }

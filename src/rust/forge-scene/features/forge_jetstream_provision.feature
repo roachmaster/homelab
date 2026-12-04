@@ -13,3 +13,13 @@ Feature: Forge applies declared broker topology through scoped I/O
     Given Forge can validate stream policy and consumer names from YAML
     When the declaration lists the same task pool twice
     Then validation fails before the Kubernetes and broker ports receive a request
+
+  Scenario: Release roles receive independent durable consumer identities
+    Given Forge can load the tracked release consumer declarations
+    When the topology command receives the tracked declaration
+    Then the broker receives a distinct release consumer identity for each declared runtime role
+
+  Scenario: Duplicate release consumers are rejected before provisioning
+    Given Forge can validate consumer names from a release topology declaration
+    When the declaration repeats a release consumer name
+    Then validation fails before the Kubernetes and broker ports receive a request

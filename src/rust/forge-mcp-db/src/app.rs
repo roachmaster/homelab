@@ -379,6 +379,14 @@ impl McpApp {
         self
     }
 
+    /// Select the runner transport for configured submission without changing admission.
+    pub fn with_task_submission_client(mut self, client: Arc<crate::SubmitClient>) -> Self {
+        if let Some(submitter) = &mut self.task_submitter {
+            submitter.bind(client);
+        }
+        self
+    }
+
     fn can_submit(&self, principal: &Principal) -> bool {
         self.task_submitter
             .as_ref()
