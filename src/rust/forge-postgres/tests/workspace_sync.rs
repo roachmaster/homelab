@@ -162,6 +162,36 @@ fn database_serializes_writers_on_an_assigned_claim() {
         assert_eq!(intent["lease"], lease.to_string());
         assert_eq!(intent["assignment"], serde_json::json!(agy));
         assert_eq!(intent["main"], "d".repeat(40));
+        let supervisor=cluster.connect("forge_workspace_supervisor").await.unwrap();
+        let query="SELECT forge_workspace_supervisor_api.bind_pod($1,$2,$3)";
+        let job=Uuid::new_v4();
+        let pod=Uuid::new_v4();
+        let pending=supervisor.query_one("SELECT intent FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",&[&lease]).await.unwrap();
+        assert_eq!(pending.get::<_,serde_json::Value>(0),intent);
+        let first:serde_json::Value=supervisor.query_one(query,&[&lease,&job,&pod]).await.unwrap().get(0);
+        let again:serde_json::Value=supervisor.query_one(query,&[&lease,&job,&pod]).await.unwrap().get(0);
+        assert_eq!(first,again);assert_eq!(first["pod_uid"],pod.to_string());assert_eq!(first["job_uid"],job.to_string());
+        assert!(first["generation"].as_i64().unwrap()>0);
+        for (l,j,p) in [(lease,Uuid::new_v4(),pod),(lease,job,Uuid::new_v4()),(Uuid::new_v4(),job,pod)]{
+            assert!(supervisor.query_one(query,&[&l,&j,&p]).await.unwrap().get::<_,Option<serde_json::Value>>(0).is_none());
+        }
+        for principal in ["forge_agent","forge_coding_worker"]{
+            assert!(cluster.connect(principal).await.unwrap().query_one(query,&[&lease,&job,&pod]).await.is_err());
+        }
+        let record="SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)";
+        let mut evidence=serde_json::json!({"pod":{"metadata":{"uid":pod,"namespace":"cicd","ownerReferences":[{"apiVersion":"batch/v1","kind":"Job","uid":job,"controller":true}]},"status":{"phase":"Succeeded"}},"outcome":{"status":"published"}});
+        assert!(!supervisor.query_one(record,&[&lease,&job,&pod,&evidence]).await.unwrap().get::<_,bool>(0));
+        evidence["outcome"]=serde_json::json!({"status":"retry","reason":"fetch unavailable"});
+        assert!(!supervisor.query_one(record,&[&lease,&job,&pod,&evidence]).await.unwrap().get::<_,bool>(0));
+        evidence["pod"]["kind"]=serde_json::json!("Pod");
+        evidence["pod"]["apiVersion"]=serde_json::json!("v1");
+        evidence["pod"]["spec"]=serde_json::json!({"containers":[{"name":"writer"}]});
+        evidence["pod"]["status"]["containerStatuses"]=serde_json::json!([{"name":"writer","state":{"terminated":{
+            "exitCode":0,"finishedAt":"2026-12-05T07:00:00Z","message":evidence["outcome"].to_string()}}}]);
+        for _ in 0..2{assert!(supervisor.query_one(record,&[&lease,&job,&pod,&evidence]).await.unwrap().get::<_,bool>(0));}
+        assert!(supervisor.query("SELECT * FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",&[&lease]).await.unwrap().is_empty());
+        let recorded=admin.query_one("SELECT result FROM forge_agent.workspace_job_orders WHERE lease=$1",&[&lease]).await.unwrap();
+        assert_eq!(recorded.get::<_,serde_json::Value>(0),evidence);
     });
     let wrong = store(Assignment {
         claim: "different-workspace".into(),

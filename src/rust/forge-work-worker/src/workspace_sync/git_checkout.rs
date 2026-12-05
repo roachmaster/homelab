@@ -200,11 +200,41 @@ impl<'a> WorkspaceCheckout<'a> {
             _ => Err(bad("refusing a symlink in the workspace control path")),
         }
     }
+    fn clone_into(&self, path: &Path) -> Result<Vec<u8>, GitError> {
+        self.git.run_bytes(
+            path,
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "clone",
+                "--no-local",
+                "--no-tags",
+                "--single-branch",
+                "--branch",
+                &self.assignment.branch,
+                "--",
+                &self.remote,
+                ".",
+            ],
+        )
+    }
     fn seed(&self) -> Result<(), CheckoutError> {
         self.plain(&self.workspace)?;
         let gitdir = self.workspace.join(".git");
         if self.fs.exists(self.workspace.clone()).map_err(fs_error)? {
             self.plain(&gitdir)?;
+            if self.fs.is_dir(self.workspace.clone()).map_err(fs_error)?
+                && self
+                    .fs
+                    .list_dir(self.workspace.clone())
+                    .map_err(fs_error)?
+                    .is_empty()
+            {
+                // Kubernetes can mount an empty existing PVC subdirectory. Never remove
+                // the mountpoint or clone over preexisting dirty files after a failure.
+                self.clone_into(&self.workspace).map_err(git_failure)?;
+                return Ok(());
+            }
             if !self.fs.is_dir(gitdir).map_err(fs_error)? {
                 return Err(bad("workspace requires an owned Git directory"));
             }
@@ -224,22 +254,7 @@ impl<'a> WorkspaceCheckout<'a> {
         else {
             return Err(bad("no temporary clone directory"));
         };
-        let clone = self.git.run_bytes(
-            &stage,
-            &[
-                "-c",
-                "core.hooksPath=/dev/null",
-                "clone",
-                "--no-local",
-                "--no-tags",
-                "--single-branch",
-                "--branch",
-                &self.assignment.branch,
-                "--",
-                &self.remote,
-                ".",
-            ],
-        );
+        let clone = self.clone_into(&stage);
         if let Err(e) = clone {
             let error = git_failure(e);
             if !matches!(error, CheckoutError::Uncertain(_)) {

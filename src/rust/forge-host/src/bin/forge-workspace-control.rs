@@ -17,6 +17,9 @@ use std::{
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args == ["--supervise"] {
+        return forge_host::workspace_supervisor::run();
+    }
     if args == ["--ready"] {
         return Request::Readiness
             .send(SOCKET.as_ref())

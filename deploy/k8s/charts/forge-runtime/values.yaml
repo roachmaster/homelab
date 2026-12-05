@@ -3,3 +3,7 @@ proxyInfrastructure:
   distributionClaim: forge-global-binaries
   storageClass: forge-workspace-local
   workspaceSize: 64Gi
+# Designate approved Kubernetes API and Git HTTPS endpoint addresses at installation.
+workspaceSupervisor:
+  apiCidrs: []
+  gitCidrs: []

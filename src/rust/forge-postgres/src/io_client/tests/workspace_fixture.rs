@@ -18,12 +18,19 @@ const SQL_SAVE: &str = "UPDATE forge_agent.workspace_sync SET state=$4 WHERE own
 
 #[derive(Default)]
 pub struct WorkspaceDatabase {
+    assignment: Option<Assignment>,
     saved: Mutex<Option<Value>>,
     desired: Mutex<Option<Target>>,
     orders: Mutex<BTreeMap<Uuid, Value>>,
     observations: Mutex<BTreeMap<Uuid, Value>>,
 }
 impl WorkspaceDatabase {
+    pub fn assigned(assignment: Assignment) -> Self {
+        Self {
+            assignment: Some(assignment),
+            ..Default::default()
+        }
+    }
     pub fn desire(&self, target: Target) {
         *self.desired.lock().unwrap() = Some(target);
     }
@@ -47,6 +54,7 @@ impl TransactionClient for WorkspaceDatabase {
         assert_eq!(mode, TransactionMode::Default);
         let mut saved = self.saved.lock().unwrap();
         let mut transaction = Row {
+            assignment: self.assignment.clone().unwrap_or_else(assignment),
             saved: saved.clone(),
             desired: self.desired.lock().unwrap().clone(),
             locked: false,
@@ -61,6 +69,7 @@ impl TransactionClient for WorkspaceDatabase {
 }
 
 struct Row {
+    assignment: Assignment,
     desired: Option<Target>,
     saved: Option<Value>,
     locked: bool,
@@ -81,7 +90,7 @@ fn arg<T: FromSqlOwned>(request: &Statement<'_>, index: usize, kind: Type) -> T 
 
 impl StatementClient for Row {
     fn execute(&mut self, request: Statement<'_>) -> Result<StatementResult, AdapterError> {
-        let assignment = assignment();
+        let assignment = &self.assignment;
         assert_eq!(
             arg::<String>(&request, 0, Type::TEXT),
             assignment.scope.owner
@@ -179,3 +188,7 @@ pub fn assignment() -> Assignment {
         branch: "feature/grok".into(),
     }
 }
+
+#[path = "supervisor_wire.rs"]
+mod supervisor_wire;
+pub use supervisor_wire::SupervisorWire;

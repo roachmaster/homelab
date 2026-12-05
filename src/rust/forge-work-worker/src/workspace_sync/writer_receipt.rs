@@ -15,6 +15,13 @@ struct ConflictAttachment {
     sha256: String,
 }
 
+pub(super) fn attachment_length(raw: &str) -> Option<usize> {
+    let reference: ConflictAttachment = serde_json::from_str(raw).ok()?;
+    (reference.sha256.len() == 64
+        && reference.sha256.bytes().all(|c| c.is_ascii_hexdigit())
+        && (4097..=super::MAX_PROJECTED_BYTES).contains(&reference.conflict_bytes))
+    .then_some(reference.conflict_bytes)
+}
 pub fn write_termination(
     message: &WriterMessage,
     output: &mut impl Write,

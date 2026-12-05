@@ -758,5 +758,6 @@ ORDER BY version;
 \ir verify-jetstream-outbox.sql
 \ir verify-workspace-sync.sql
 \ir verify-runtime-schema-admission.sql
+\ir verify-workspace-pod-grants.sql
 
 COMMIT;

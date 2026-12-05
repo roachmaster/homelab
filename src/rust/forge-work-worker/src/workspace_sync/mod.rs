@@ -6,14 +6,17 @@ mod ledger;
 mod port;
 mod runtime;
 mod termination;
+mod writer_files;
+pub use writer_files::{persist_writer_attachment, read_writer_attachment};
 mod writer_message;
+mod writer_observation;
 mod writer_receipt;
 mod writer_task;
 
 pub use termination::pod_stopped;
 pub use writer_message::WriterMessage;
 pub use writer_receipt::write_termination;
-pub use writer_task::{WorkspaceJobOrder, WorkspaceWriterTask};
+pub use writer_task::{WorkspaceJobOrder, WorkspaceWriterTask, MAX_PROJECTED_BYTES};
 
 pub use coordinator::WorkspaceSync;
 pub use git_checkout::{CheckoutError, CheckoutReceipt, WorkspaceCheckout};
@@ -24,3 +27,9 @@ pub use port::{
 };
 
 pub use runtime::{Proxy, RepairDisposition, RepairObservation, RepairStop, RepairStore, Turn};
+
+mod pod_grant;
+pub use pod_grant::{
+    GrantClusterRequest, GrantClusterResult, GrantStoreRequest, GrantStoreResult, GrantTurn,
+    PendingWriter, WorkspaceGrantTask, WriterIntent,
+};

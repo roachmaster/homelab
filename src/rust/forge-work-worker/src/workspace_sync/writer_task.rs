@@ -7,10 +7,13 @@ use std::{io::Read, path::Path};
 use uuid::Uuid;
 
 // Leave room for Kubernetes object metadata within a one-MiB projection.
-const MAX_PROJECTED_BYTES: usize = 960 * 1024;
+pub const MAX_PROJECTED_BYTES: usize = 960 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceJobOrder {
+    generation: i64,
+    job_uid: Uuid,
+    pod_uid: Uuid,
     assignment: Assignment,
     kind: String,
     main: String,
@@ -19,7 +22,14 @@ pub struct WorkspaceJobOrder {
 }
 
 impl WorkspaceJobOrder {
-    pub fn read(input: impl Read, role: &str, agent: &str, lease: &str) -> Result<Self, String> {
+    pub fn read(
+        input: impl Read,
+        role: &str,
+        agent: &str,
+        lease: &str,
+        job_uid: &str,
+        pod_uid: &str,
+    ) -> Result<Self, String> {
         let mut bytes = vec![];
         input
             .take((MAX_PROJECTED_BYTES + 1) as u64)
@@ -38,6 +48,12 @@ impl WorkspaceJobOrder {
             || agent != assigned.scope.agent
             || lease.parse::<Uuid>().ok() != Some(order.lease)
             || order.lease.is_nil()
+            || order.generation < 1
+            || job_uid.parse().ok() != Some(order.job_uid)
+            || pod_uid.parse().ok() != Some(order.pod_uid)
+            || order.job_uid.is_nil()
+            || order.pod_uid.is_nil()
+            || order.job_uid == order.pod_uid
             || assigned.namespace != "cicd"
             || assigned.scope.owner != "mission-control"
             || assigned.scope.project != "homelab"

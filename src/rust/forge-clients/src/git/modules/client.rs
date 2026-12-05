@@ -33,6 +33,8 @@ pub struct GitPolicy {
     pub timeout: Duration,
     pub teardown: TeardownPolicy,
     pub no_optional_locks: bool,
+    /// Use the fixed, read-only repository credential projection in a workspace Job.
+    pub workspace_reader: bool,
 }
 
 impl Default for GitPolicy {
@@ -48,6 +50,7 @@ impl Default for GitPolicy {
                 kill_wait: Duration::from_secs(DEFAULT_GIT_KILL_WAIT_SECS),
             },
             no_optional_locks: false,
+            workspace_reader: false,
         }
     }
 }
@@ -74,15 +77,19 @@ impl GitPolicy {
     /// Return the pinned cleared environment policy (`PATH=/usr/bin`, `LANG=C`,
     /// `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`).
     pub fn env_policy(&self) -> EnvPolicy {
+        let mut set = BTreeMap::from([
+            ("PATH".to_string(), DEFAULT_GIT_PATH.to_string()),
+            ("LANG".to_string(), "C".to_string()),
+            ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
+            ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
+            ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
+        ]);
+        if self.workspace_reader {
+            set.insert("HOME".into(), "/home/forge".into());
+        }
         EnvPolicy::Cleared {
             retain: Vec::new(),
-            set: BTreeMap::from([
-                ("PATH".to_string(), DEFAULT_GIT_PATH.to_string()),
-                ("LANG".to_string(), "C".to_string()),
-                ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
-                ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
-                ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
-            ]),
+            set,
         }
     }
 }

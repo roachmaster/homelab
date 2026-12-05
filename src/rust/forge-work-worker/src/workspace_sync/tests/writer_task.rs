@@ -2,17 +2,43 @@
 use super::WorkspaceJobOrder;
 use serde_json::json;
 use uuid::Uuid;
+const JOB: &str = "11200000-0000-4000-8000-000000000001";
+const POD: &str = "11200000-0000-4000-8000-000000000002";
 
 #[test]
 fn corrupted_foreign_and_unbounded_orders_are_refused_at_admission() {
     let lease = Uuid::new_v4();
     let scope = json!({"owner":"mission-control","project":"homelab","agent":"codex"});
     let assignment = json!({"scope":scope,"namespace":"cicd","claim":"forge-codex-proxy-smoke-workspace","branch":"feature/codex"});
-    let order = json!({"assignment":assignment,"lease":lease,"kind":"Sync","main":"a".repeat(40)});
+    let order = json!({"generation":1,"job_uid":JOB,"pod_uid":POD,"assignment":assignment,"lease":lease,"kind":"Sync","main":"a".repeat(40)});
     let parse = |bytes: &[u8], role: &str, agent: &str, id: Uuid| {
-        WorkspaceJobOrder::read(bytes, role, agent, &id.to_string())
+        WorkspaceJobOrder::read(bytes, role, agent, &id.to_string(), JOB, POD)
     };
     let bytes = serde_json::to_vec(&order).unwrap();
+    assert!(
+        WorkspaceJobOrder::read(
+            &bytes[..],
+            "workspace-job",
+            "codex",
+            &lease.to_string(),
+            JOB,
+            &Uuid::new_v4().to_string()
+        )
+        .is_err(),
+        "recreated Pod reused the predecessor's grant"
+    );
+    assert!(
+        WorkspaceJobOrder::read(
+            &bytes[..],
+            "workspace-job",
+            "codex",
+            &lease.to_string(),
+            &Uuid::new_v4().to_string(),
+            POD
+        )
+        .is_err(),
+        "recreated Job reused the predecessor's grant"
+    );
     assert!(parse(&bytes, "agent-proxy", "codex", lease).is_err());
     assert!(parse(&bytes, "workspace-job", "grok", lease).is_err());
     assert!(parse(&bytes, "workspace-job", "codex", Uuid::new_v4()).is_err());

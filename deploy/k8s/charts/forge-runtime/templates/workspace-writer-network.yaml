@@ -1,0 +1,27 @@
+{{- if eq .Values.role "workspace-supervisor" }}
+{{- range $role,$cidrs := dict "supervisor" .Values.workspaceSupervisor.apiCidrs "writer" .Values.workspaceSupervisor.gitCidrs }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: forge-workspace-{{ $role }}}
+spec:
+  podSelector:
+{{- if eq $role "writer" }}
+    matchExpressions: [{key: forge.thedevex.com/workspace-agent, operator: Exists}]
+{{- else }}
+    matchLabels: {app.kubernetes.io/name: forge-workspace-supervisor}
+{{- end }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+{{- range $cidr := $cidrs }}
+{{- if not (regexMatch "^([0-9.]+/32|[a-fA-F0-9:]+/128)$" $cidr) }}{{ fail "workspace egress requires explicit endpoint addresses" }}{{ end }}
+    - to: [{ipBlock: {cidr: {{ $cidr | quote }}}}]
+      ports: [{port: 443, protocol: TCP}{{ if eq $role "supervisor" }}, {port: 6443, protocol: TCP}{{ end }}]
+{{- end }}
+{{- end }}
+{{- end }}

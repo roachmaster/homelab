@@ -10,6 +10,12 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
+The later frozen `845c962b` passed the 11 branch verification steps. Its official
+measurement is 155,559 / 216,653 lines (71.800990524%, 61,094 missed). The
+884-row ledger matched 649 typed receipts, 233 without a matched typed receipt,
+and two historical incident regressions. The matching archive in the input Drive
+folder is `Homelab Mission Control evidence 845c962b.zip`. The gate remains open.
+
 The frozen `6e97a64c` workspace passed formatting, import/dependency/process/line
 guards, boot construction, compilation, the branch backend and workspace suites.
 Its matched LLVM report has 155,179 covered of 216,195 lines (61,016 missed).
@@ -893,3 +899,17 @@ replacement pod passed the same checks with the integrated source.
 
 Evidence and the full conflict list are under
 `/mnt/data/homelab-build/forge-agent-pod-check.V3rBUL0k`.
+
+The workspace supervisor is staged on feature/codex. Its protected shared image must contain
+both `forge-workspace-control --supervise` and `forge-proxy-bootstrap --writer`.
+M74 gives the supervisor a dedicated peer identity and binds each leased Job to one Pod.
+Helm renders an administrator-controlled writer specification and a per-agent grant projection.
+The stopped writer's inline or digest-bound conflict reaches the owning proxy. A single
+bounded report file per agent handles large path lists without granting access to Pod logs.
+Multiple owner retries, the authenticated agent's actual conflict-editing process, protected
+candidate verification and Git publication still require a joined end-to-end run. Legacy
+coverage Jobs use private cache and login subpaths. Serialization of all PVC writes across
+those Jobs and supervisor grants remains open. A prepared checkout stays leased
+until independent verification and publication. Protected qualification requires PG16,
+K3s admission with the installed controller identities, scoped HTTPS egress, the read-only
+Git reader Secret, and a candidate-matched shared image. No live activation is recorded.

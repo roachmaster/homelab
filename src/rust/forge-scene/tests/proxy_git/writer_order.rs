@@ -8,6 +8,8 @@ use forge_work_worker::workspace_sync::{
 };
 use serde_json::json;
 use uuid::Uuid;
+const JOB: &str = "11200000-0000-4000-8000-000000000001";
+const POD: &str = "11200000-0000-4000-8000-000000000002";
 
 #[derive(Default)]
 struct Rebase {
@@ -24,10 +26,16 @@ impl Rebase {
             &["rev-parse", "refs/heads/feature/codex"],
         );
         let lease = Uuid::new_v4();
-        let payload = json!({"assignment":f.assignment,"kind":"Sync","main":f.main,"lease":lease,"repair":null});
+        let payload = json!({"generation":1,"job_uid":JOB,"pod_uid":POD,"assignment":f.assignment,"kind":"Sync","main":f.main,"lease":lease,"repair":null});
         let bytes = serde_json::to_vec(&payload).unwrap();
-        let order =
-            WorkspaceJobOrder::read(&bytes[..], "workspace-job", "codex", &lease.to_string())?;
+        let order = WorkspaceJobOrder::read(
+            &bytes[..],
+            "workspace-job",
+            "codex",
+            &lease.to_string(),
+            JOB,
+            POD,
+        )?;
         let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
         match (WorkspaceWriterTask {
             git: f.git.as_ref(),
@@ -96,8 +104,8 @@ fn replacement_jobs_cannot_select_a_different_feature_branch() {
                 let lease=Uuid::new_v4();
                 let mut assignment=f.assignment.clone();
                 assignment.branch=branch.into();
-                let bytes=serde_json::to_vec(&json!({"assignment":assignment,"kind":"Sync","main":f.main,"lease":lease})).unwrap();
-                let result=WorkspaceJobOrder::read(&bytes[..],"workspace-job","codex",&lease.to_string());
+                let bytes=serde_json::to_vec(&json!({"generation":1,"job_uid":JOB,"pod_uid":POD,"assignment":assignment,"kind":"Sync","main":f.main,"lease":lease})).unwrap();
+                let result=WorkspaceJobOrder::read(&bytes[..],"workspace-job","codex",&lease.to_string(),JOB,POD);
                 if branch=="feature/grok" {
                     w.rejected=result.is_err();
                 } else {

@@ -1,4 +1,4 @@
-{{- if ne .Values.role "agent-proxy" -}}
+{{- if not (has .Values.role (list "agent-proxy" "workspace-supervisor")) -}}
 {{- include "forge-runtime.validate" . -}}
 {{- $portal := eq .Values.role "portal" -}}
 {{- $ci := eq .Values.role "ci" -}}

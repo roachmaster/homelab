@@ -165,6 +165,20 @@ impl IoClient for RepairOrders {
         let main = &a.repair.conflict.main_revision;
         match self.0.observe("Repair", a.lease, main, json!(a.repair))? {
             None => Ok(RepairObservation::Pending),
+            Some(WorkspaceJobResult::Conflict { conflict })
+                if a.repair.stage.job_action() == Some("continue")
+                    && conflict.main_revision == *main
+                    && conflict.feature_revision == a.repair.conflict.feature_revision
+                    && !conflict.paths.is_empty() =>
+            {
+                Ok(RepairObservation::Stopped {
+                    writer_lease: a.lease,
+                    task_id: a.repair.task_id,
+                    outcome: RepairStop::Failure(
+                        "owner repair stopped on unresolved conflicts".into(),
+                    ),
+                })
+            }
             Some(WorkspaceJobResult::Retry { reason })
                 if a.repair.stage.job_action() == Some("continue")
                     && !reason.trim().is_empty()

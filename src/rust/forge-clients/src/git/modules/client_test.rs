@@ -144,3 +144,27 @@ fn maps_success_nonzero_truncation_timeout_and_unconfirmed_cleanup() {
     ));
     assert_eq!(double.recorded_requests().len(), 7);
 }
+
+#[test]
+fn only_the_workspace_reader_uses_the_protected_credential_home() {
+    for enabled in [false, true] {
+        let git = GitClient::new(
+            MemoryProcessClient::new(),
+            GitPolicy {
+                workspace_reader: enabled,
+                ..Default::default()
+            },
+        );
+        let req = git.build_request(Path::new("/workspace/homelab"), &["fetch", "origin"], None);
+        let EnvPolicy::Cleared { retain, set } = req.env else {
+            panic!("git must clear inherited credentials")
+        };
+        assert!(retain.is_empty());
+        assert_eq!(
+            set.get("HOME").map(String::as_str),
+            enabled.then_some("/home/forge")
+        );
+        assert_eq!(set.get("GIT_CONFIG_GLOBAL").unwrap(), "/dev/null");
+        assert_eq!(set.get("GIT_TERMINAL_PROMPT").unwrap(), "0");
+    }
+}

@@ -545,6 +545,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=73) A
 \ir migrations/0073_runtime_schema_admission.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(73,'runtime_schema_admission');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=74) AS apply_0074
+\gset
+\if :apply_0074
+\ir migrations/0074_workspace_pod_grants.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(74,'workspace_pod_grants');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

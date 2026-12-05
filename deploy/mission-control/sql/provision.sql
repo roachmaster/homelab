@@ -28,6 +28,10 @@ SELECT 'CREATE ROLE muse_proxy_writer LOGIN NOINHERIT'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'muse_proxy_writer')
 \gexec
 
+SELECT 'CREATE ROLE forge_workspace_supervisor LOGIN NOINHERIT'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'forge_workspace_supervisor')
+\gexec
+
 SELECT 'CREATE ROLE forge_event_relay LOGIN NOINHERIT'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'forge_event_relay')
 \gexec
@@ -39,17 +43,17 @@ BEGIN
         WHERE rolname IN (
             'forge_agent_owner', 'forge_agent', 'forge_gpu_worker',
             'forge_coding_worker', 'forge_coding_reconciler',
-            'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay'
+            'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay', 'forge_workspace_supervisor'
         )
           AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
                OR rolcanlogin <> (rolname <> 'forge_agent_owner')
-               OR (rolname IN ('forge_gpu_worker', 'forge_coding_worker', 'forge_coding_reconciler', 'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay') AND rolinherit))
+               OR (rolname IN ('forge_gpu_worker', 'forge_coding_worker', 'forge_coding_reconciler', 'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay', 'forge_workspace_supervisor') AND rolinherit))
     ) OR EXISTS (
         SELECT FROM pg_auth_members
-        WHERE member IN (
+        WHERE roleid='forge_workspace_supervisor'::regrole OR member IN (
             'forge_agent_owner'::regrole, 'forge_agent'::regrole, 'forge_gpu_worker'::regrole,
             'forge_coding_worker'::regrole, 'forge_coding_reconciler'::regrole,
-            'forge_pg_proxy'::regrole, 'muse_proxy_writer'::regrole, 'forge_event_relay'::regrole
+            'forge_pg_proxy'::regrole, 'muse_proxy_writer'::regrole, 'forge_event_relay'::regrole, 'forge_workspace_supervisor'::regrole
         )
     ) THEN
         RAISE EXCEPTION 'Existing Forge roles have unexpected privileges';
@@ -75,3 +79,4 @@ GRANT CONNECT ON DATABASE forge_agent TO forge_coding_reconciler;
 GRANT CONNECT ON DATABASE forge_agent TO forge_pg_proxy;
 GRANT CONNECT ON DATABASE forge_agent TO muse_proxy_writer;
 GRANT CONNECT ON DATABASE forge_agent TO forge_event_relay;
+GRANT CONNECT ON DATABASE forge_agent TO forge_workspace_supervisor;

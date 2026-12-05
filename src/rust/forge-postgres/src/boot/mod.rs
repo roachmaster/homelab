@@ -83,3 +83,7 @@ pub use workspace_sync::{
 
 mod admitted_session;
 mod schema_sessions;
+
+pub use crate::dao::workspace_pod_grants::PgWriterGrants;
+mod workspace_grants;
+pub use workspace_grants::{register_workspace_supervisor, GrantFactory};
