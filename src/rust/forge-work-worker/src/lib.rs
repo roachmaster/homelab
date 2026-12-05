@@ -68,3 +68,6 @@ pub use types::{
     SessionSelection, StopProof,
 };
 pub use workspace::WorkspaceLease;
+
+#[cfg(test)]
+mod offline_coverage_tests;

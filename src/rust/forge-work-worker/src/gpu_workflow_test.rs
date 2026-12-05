@@ -477,6 +477,7 @@ fn listener() -> TcpListener {
 }
 
 fn check_request(socket: &TcpStream, line: &str, expected_body: Option<&Value>, port: u16) {
+    socket.set_nonblocking(false).unwrap();
     let mut reader = BufReader::new(socket);
     let mut actual = String::new();
     reader.read_line(&mut actual).unwrap();

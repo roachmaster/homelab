@@ -47,3 +47,8 @@ pub mod trusted_delivery;
 pub mod trusted_delivery_provider;
 pub mod verification;
 pub mod verifier_parity;
+
+#[cfg(test)]
+mod offline_delivery_tests;
+#[cfg(test)]
+mod offline_proofs_tests;

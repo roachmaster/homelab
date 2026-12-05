@@ -704,3 +704,6 @@ fn git_failure(err: GitError) -> CheckoutError {
 fn fs_error(err: forge_clients::fs::FsError) -> CheckoutError {
     CheckoutError::Operational(err.to_string())
 }
+
+#[cfg(test)]
+mod offline_tests;

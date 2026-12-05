@@ -46,6 +46,30 @@ pub fn effective_uid() -> u32 {
     uid
 }
 
+/// The process effective gid (Python: os.getegid()).
+#[cfg(not(target_os = "macos"))]
+pub fn effective_gid() -> u32 {
+    std::fs::metadata("/proc/self")
+        .map(|meta| meta.gid())
+        .unwrap_or(0)
+}
+
+/// The process effective gid without `/proc/self` on macOS.
+#[cfg(target_os = "macos")]
+pub fn effective_gid() -> u32 {
+    let probe = std::env::temp_dir().join(format!(".forge-gid-{}", uuid::Uuid::new_v4()));
+    let gid = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&probe)
+        .and_then(|file| file.metadata())
+        .map(|meta| meta.gid())
+        .unwrap_or(0);
+    let _ = std::fs::remove_file(&probe);
+    gid
+}
+
 /// A group id by name (Python: grp.getgrnam(name).gr_gid),
 /// parsed from /etc/group.
 pub fn group_id(name: &str) -> Option<u32> {

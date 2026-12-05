@@ -45,4 +45,6 @@ use routing::*;
 use serializers::*;
 
 #[cfg(test)]
+mod dispatch_offline;
+#[cfg(test)]
 mod tests;

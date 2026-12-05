@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 fn owner() -> u32 {
-    std::fs::metadata("/proc/self").unwrap().uid()
+    crate::durable_files::effective_uid()
 }
 
 #[test]

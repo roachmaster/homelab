@@ -1,9 +1,8 @@
 use super::*;
 
 fn fixture_spool_group(name: &str) -> Option<u32> {
-    use std::os::unix::fs::MetadataExt;
     assert_eq!(name, "jenkins");
-    Some(std::fs::metadata("/proc/self").unwrap().gid())
+    Some(crate::durable_files::effective_gid())
 }
 
 fn stage_verification(fixture: &mut DeliveryFixture) -> Value {
