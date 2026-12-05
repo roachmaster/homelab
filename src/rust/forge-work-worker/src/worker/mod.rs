@@ -492,6 +492,7 @@ pub(super) enum BodyOutcome {
 pub struct CodingWorker {
     config: WorkerConfig,
     delivery: Option<Box<dyn WorkDeliveryPort>>,
+    delivery_schedule: delivery_schedule::DeliverySchedule,
     store: Box<dyn WorkerStorePort>,
     renew_store: Arc<Mutex<Box<dyn WorkerStorePort>>>,
     progress_store: Arc<Mutex<Box<dyn WorkerStorePort>>>,
@@ -528,6 +529,7 @@ pub struct StoreHandles {
 }
 
 mod attempt;
+mod delivery_schedule;
 mod engine;
 mod factory;
 

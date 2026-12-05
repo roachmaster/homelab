@@ -187,6 +187,7 @@ fn published_workspace_wakes_fan_out_and_ack_independently() {
             topology: Topology {
                 task_max_bytes: 8 << 20,
                 task_max_deliver: Some(2),
+                task_max_age: Duration::from_secs(600),
                 release_max_bytes: 8 << 20,
                 release_max_age: Duration::from_secs(600),
                 task_pools: vec!["grok-primary".into()],
@@ -271,6 +272,11 @@ fn exhausted_task_emits_a_durable_advisory_with_its_original_publisher_id() {
     let topology = |limit| Topology {
         task_max_bytes: 8 << 20,
         task_max_deliver: limit,
+        task_max_age: if limit.is_some() {
+            Duration::from_secs(125)
+        } else {
+            Duration::ZERO
+        },
         release_max_bytes: 8 << 20,
         release_max_age: Duration::from_secs(600),
         task_pools: vec!["grok-primary".into()],
@@ -378,4 +384,23 @@ fn exhausted_task_emits_a_durable_advisory_with_its_original_publisher_id() {
     }
     .execute(())
     .unwrap();
+    // Exhaustion leaves the original in the WorkQueue. Bounded broker retention
+    // reclaims the bytes without any sequence-delete authority on the relay.
+    // A pre-existing stream uses the server's 120-second deduplication window.
+    // Preserve that setting during the one-time unlimited-to-bounded transition.
+    let deadline = std::time::Instant::now() + Duration::from_secs(135);
+    loop {
+        if publisher
+            .original_dispatch_id(&replay, "grok-primary", publish.sequence)
+            .unwrap()
+            .is_none()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "exhausted task notification retained beyond MaxAge"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }

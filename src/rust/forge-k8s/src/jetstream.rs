@@ -24,6 +24,8 @@ struct Declaration {
     task_max_bytes: i64,
     #[serde(default)]
     task_max_deliver: Option<i64>,
+    #[serde(default)]
+    task_max_age_seconds: Option<u64>,
     release_max_bytes: i64,
     release_max_age_seconds: u64,
     task_pools: Vec<String>,
@@ -39,6 +41,10 @@ impl Declaration {
         if self
             .task_max_deliver
             .is_some_and(|n| !(2..=100).contains(&n))
+            || self
+                .task_max_age_seconds
+                .is_some_and(|s| !(3600..=31 * 86400).contains(&s))
+            || self.task_max_deliver.is_some() && self.task_max_age_seconds.is_none()
             || !(MIB..=512 * MIB).contains(&self.task_max_bytes)
             || !(MIB..=128 * MIB).contains(&self.release_max_bytes)
             || !(60..=31 * 86400).contains(&self.release_max_age_seconds)
@@ -67,6 +73,7 @@ impl Declaration {
         Ok(Topology {
             task_max_bytes: self.task_max_bytes,
             task_max_deliver: self.task_max_deliver,
+            task_max_age: Duration::from_secs(self.task_max_age_seconds.unwrap_or_default()),
             release_max_bytes: self.release_max_bytes,
             release_max_age: Duration::from_secs(self.release_max_age_seconds),
             task_pools: self.task_pools,

@@ -137,6 +137,7 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(requests.len() == 1, "expected one bounded broker operation")?;
             ensure(requests[0].endpoint == "nats://10.43.4.9:4222", "expected the private Service")?;
             ensure(requests[0].credentials.username == "admin", "expected the broker credential")?;
+            ensure(requests[0].topology.task_max_age == std::time::Duration::from_secs(604800), "task hints must expire without deleting durable tasks")?;
             ensure(requests[0].topology.task_max_bytes == 268435456, "expected the tracked task limit")?;
             let report = world.result.as_ref().and_then(|result| result.as_ref().ok());
             let principals: Vec<String> = serde_json::from_str(include_str!("../../../../deploy/k8s/charts/forge-jetstream/files/workspace-agents.json")).unwrap();
@@ -159,4 +160,22 @@ fn jetstream_provisioning_uses_scoped_ports() {
     )
     .expect("JetStream provisioning scenarios");
     assert_eq!(report.scenarios, 5);
+}
+
+#[test]
+fn finite_delivery_or_invalid_retention_is_refused_before_external_io() {
+    for ttl in [
+        "",
+        "task_max_age_seconds: 3599",
+        "task_max_age_seconds: 2678401",
+    ] {
+        let mut world = World::default();
+        let declaration = DECLARATION
+            .replace("task_max_age_seconds: 604800", ttl)
+            .replace("task_max_deliver: null", "task_max_deliver: 3");
+        world.configure(&declaration);
+        assert!(matches!(world.result, Some(Err(K8sError::Validation(_)))));
+        assert!(world.broker.0.borrow().is_empty());
+        assert!(world.kubernetes.calls.borrow().is_empty());
+    }
 }

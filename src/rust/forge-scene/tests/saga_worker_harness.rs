@@ -1710,6 +1710,29 @@ pub fn build_coding_worker(
     script: RunnerScript,
     clock: ManualClock,
 ) -> Result<BuiltWorker, String> {
+    build_coding_worker_with_delivery(
+        db,
+        root,
+        config,
+        project_alias,
+        base_revision,
+        script,
+        clock,
+        None,
+    )
+}
+
+/// Select the same optional event-assisted admission client as the installed host.
+pub fn build_coding_worker_with_delivery(
+    db: SharedDb,
+    root: &SafeTempDir,
+    config: WorkerConfig,
+    project_alias: &str,
+    base_revision: &str,
+    script: RunnerScript,
+    clock: ManualClock,
+    delivery: Option<forge_work_worker::worker::WorkDeliveryFactory>,
+) -> Result<BuiltWorker, String> {
     let cgroup_root = root.subdir(&format!("cgroup-{}", config.worker_id))?;
     let supervisor_exec = ScriptedSupervisorExec::new(cgroup_root);
     let workspaces =
@@ -1723,6 +1746,7 @@ pub fn build_coding_worker(
     let mut factory = CodingWorkerFactory::new(config.clone(), store_factory)
         .map_err(|e| format!("CodingWorkerFactory::new: {e}"))?;
 
+    factory.delivery_factory = delivery;
     let script_clone = script.clone();
     factory.runner_factory = Some(Box::new(move |_cfg, _sup| {
         Ok(Box::new(ScriptedRunner::new(script_clone.clone())) as Box<dyn RunnerPort>)

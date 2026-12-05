@@ -1,6 +1,7 @@
-# Keep dispatch eligible during a long database outage. Finite delivery is
-# exercised by the protected broker fixture until exhausted originals can be
-# retired and eligible work redispatched with a fresh, durable receipt.
+# PostgreSQL remains authoritative after a task notification expires. Enable a
+# finite consumer ceiling after the protected worker fallback and broker expiry
+# tests qualify together; existing acknowledged messages retain their history.
+task_max_age_seconds: 604800
 task_max_deliver: null
 task_max_bytes: 268435456
 release_max_bytes: 67108864

@@ -31,6 +31,7 @@ pub struct Credentials {
 pub struct Topology {
     pub task_max_bytes: i64,
     pub task_max_deliver: Option<i64>,
+    pub task_max_age: Duration,
     pub release_max_bytes: i64,
     pub release_max_age: Duration,
     pub task_pools: Vec<String>,
@@ -292,6 +293,13 @@ impl JetStreamSession {
     }
 
     fn configure(&self, topology: Topology) -> Result<ConfigureReport, JetStreamError> {
+        if topology
+            .task_max_deliver
+            .is_some_and(|limit| !(2..=100).contains(&limit))
+            || topology.task_max_deliver.is_some() && topology.task_max_age.is_zero()
+        {
+            return Err(failed("finite redelivery requires bounded task retention"));
+        }
         self.runtime.block_on(async {
             let task_config = stream::Config {
                 name: TASK_STREAM.into(),
@@ -299,6 +307,7 @@ impl JetStreamSession {
                 retention: RetentionPolicy::WorkQueue,
                 discard: DiscardPolicy::New,
                 max_bytes: topology.task_max_bytes,
+                max_age: topology.task_max_age,
                 ..stream_defaults()
             };
             let release_config = stream::Config {
@@ -416,13 +425,41 @@ async fn ensure_stream(
         || actual.num_replicas != desired.num_replicas
         || actual.max_messages != desired.max_messages
         || actual.max_bytes != desired.max_bytes
-        || actual.max_age != desired.max_age
         || actual.max_message_size != desired.max_message_size
     {
         return Err(JetStreamError(format!(
             "JetStream stream {} differs from its declaration",
             desired.name
         )));
+    }
+    if actual.max_age != desired.max_age {
+        if desired.name != TASK_STREAM
+            || !actual.max_age.is_zero()
+            || desired.max_age.is_zero()
+            || desired.max_age < actual.duplicate_window
+        {
+            return Err(failed("stream retention differs from its declaration"));
+        }
+        // This is an explicit, one-time retention transition for disposable task
+        // notifications. Copy the current config so unowned settings survive.
+        let created = stream.cached_info().created;
+        let mut config = actual.clone();
+        config.max_age = desired.max_age;
+        let installed = context
+            .update_stream(config)
+            .await
+            .map_err(|_| failed("updating task notification retention"))?;
+        let refreshed = context
+            .get_stream(TASK_STREAM)
+            .await
+            .map_err(|_| failed("reading installed task retention"))?;
+        if installed.created != created
+            || refreshed.cached_info().created != created
+            || refreshed.cached_info().config.max_age != desired.max_age
+        {
+            return Err(failed("task retention update did not preserve the stream"));
+        }
+        return Ok(refreshed);
     }
     Ok(stream)
 }
