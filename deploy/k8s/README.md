@@ -599,3 +599,11 @@ submitting a create-only or fast-forward request, then reads the exact
 upstream ref before queuing a build. A lost response is recoverable on
 the next observation. The build order identifies the source, tree and
 protected main receipt. Role artifact activation has its own admission.
+
+The Mission Control broker issues each release consumer a separate
+`forge-jetstream-release-<role>` Secret. A release role can pull and
+acknowledge its own durable, and can receive replies on its own inbox
+prefix. The chart retains existing Secrets across upgrades. The release
+roles in the stream declaration correspond to the broker chart's
+`files/release-roles.json`. Configure each service with its own role
+identity when enabling its subscriber.

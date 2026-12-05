@@ -113,9 +113,10 @@ fn jetstream_provisioning_uses_scoped_ports() {
         })
         .then("the broker receives a distinct release consumer identity for each declared runtime role", |world, _| {
             let requests = world.broker.0.borrow();
+            let principals:Vec<String>=serde_json::from_str(include_str!("../../../../deploy/k8s/charts/forge-jetstream/files/release-roles.json")).unwrap();
             ensure(
-                requests.len() == 1
-                    && requests[0].topology.release_consumers == ["portal", "mcp", "source-agent", "ci", "pg-proxy"],
+                requests.len() == 1 && principals==["portal","mcp","source-agent","ci","pg-proxy"]
+                    && requests[0].topology.release_consumers == principals,
                 "each runtime role needs its own declared durable consumer",
             )
         })

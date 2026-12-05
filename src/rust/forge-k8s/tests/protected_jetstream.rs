@@ -242,3 +242,92 @@ fn exhausted_task_emits_a_durable_advisory_with_its_original_publisher_id() {
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+
+#[test]
+#[ignore = "dedicated disposable JetStream in protected main"]
+fn a_release_service_can_only_pull_and_settle_its_own_durable() {
+    use forge_clients::jetstream::RELEASE_STREAM;
+    let mut broker = Broker::start();
+    let endpoint = broker.endpoint();
+    SystemJetStream
+        .execute(ConfigureRequest {
+            endpoint: endpoint.clone(),
+            credentials: broker.credentials("admin"),
+            topology: Topology {
+                task_max_bytes: 8 << 20,
+                task_max_deliver: None,
+                task_max_age: Duration::from_secs(600),
+                release_max_bytes: 8 << 20,
+                release_max_age: Duration::from_secs(600),
+                task_pools: vec!["codex-author".into()],
+                retire_empty_task_consumers: vec![],
+                release_consumers: vec!["portal".into(), "pg-proxy".into()],
+                workspace_consumers: vec![],
+            },
+        })
+        .unwrap();
+    let publisher = JetStreamSession::connect(
+        &endpoint,
+        broker.credentials("publisher"),
+        "_INBOX.FORGE.PUBLISHER",
+    )
+    .unwrap();
+    let announcement=PublishRequest{stream:RELEASE_STREAM.into(),subject:"forge.releases.ready".into(),
+        message_id:"4a2d8dd7-2be5-4b13-bc6e-6bdd34bc1c7b".into(),payload:br#"{"schema_version":1,"event_id":"4a2d8dd7-2be5-4b13-bc6e-6bdd34bc1c7b","kind":"release_ready","version":"release-1","roles":["portal","pg-proxy"]}"#.to_vec()};
+    let first = publisher.execute(announcement.clone()).unwrap();
+    assert_eq!(publisher.execute(announcement.clone()).unwrap(), first);
+    for (role, other) in [("pg-proxy", "portal"), ("portal", "pg-proxy")] {
+        let consumer = JetStreamSession::connect(
+            &endpoint,
+            broker.credentials(&format!("release-{role}")),
+            &format!("_INBOX.FORGE.RELEASE.{}", role.to_ascii_uppercase()),
+        )
+        .unwrap();
+        let pull = |target: &str| {
+            PullClient(&consumer).execute(PullRequest {
+                stream: RELEASE_STREAM,
+                consumer: target.into(),
+                wait: Duration::from_millis(250),
+            })
+        };
+        assert!(pull(other).is_err(), "role may only access its own durable");
+        assert!(
+            consumer.execute(announcement.clone()).is_err(),
+            "a subscriber cannot announce a release"
+        );
+        let delivery = pull(role).unwrap().expect("independent role delivery");
+        assert_eq!(delivery.payload(), announcement.payload);
+        assert_eq!(delivery.delivery_count().unwrap(), 1);
+        let ack = AcknowledgeClient {
+            session: &consumer,
+            delivery: &delivery,
+        };
+        if role == "pg-proxy" {
+            ack.retry_after(Duration::from_millis(50)).unwrap();
+        } else {
+            ack.execute(()).unwrap();
+            assert!(pull(role).unwrap().is_none());
+        }
+    }
+    let proxy = JetStreamSession::connect(
+        &endpoint,
+        broker.credentials("release-pg-proxy"),
+        "_INBOX.FORGE.RELEASE.PG-PROXY",
+    )
+    .unwrap();
+    let redelivery = PullClient(&proxy)
+        .execute(PullRequest {
+            stream: RELEASE_STREAM,
+            consumer: "pg-proxy".into(),
+            wait: Duration::from_secs(1),
+        })
+        .unwrap()
+        .expect("the proxy's failed rollout remains pending");
+    assert_eq!(redelivery.delivery_count().unwrap(), 2);
+    AcknowledgeClient {
+        session: &proxy,
+        delivery: &redelivery,
+    }
+    .execute(())
+    .unwrap();
+}
