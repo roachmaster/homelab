@@ -464,3 +464,6 @@ fn a_missing_task_hint_still_drives_the_durable_plan_once() {
         ["queued", "started", "checkpoint", "awaiting_review"]
     );
 }
+
+#[path = "native_execution/broker_claim.rs"]
+mod broker_claim;

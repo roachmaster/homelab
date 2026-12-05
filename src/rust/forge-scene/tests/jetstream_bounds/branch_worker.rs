@@ -312,3 +312,73 @@ mod duplicate_window;
 
 #[path = "branch_advisory.rs"]
 mod branch_advisory;
+
+#[test]
+fn a_database_outage_defers_the_same_delivery_without_charging_an_attempt() {
+    const EDGE: &str = include_str!("../../features/forge_edge_jetstream_agent_proxies.feature");
+    let steps = Steps::<World>::new()
+        .given(
+            "JetStream can redeliver a notification lacking a committed disposition",
+            |w, _| {
+                w.setup(false);
+                Ok(())
+            },
+        )
+        .when(
+            "an agent receives the notification during a database outage",
+            |w, _| {
+                w.failed = w.consume().is_err();
+                w.before_recovery = w.history();
+                Ok(())
+            },
+        )
+        .then(
+            "the notification remains eligible for redelivery after the outage",
+            |w, _| {
+                ensure(
+                    w.failed
+                        && w.before_recovery
+                            == [
+                                Effect::Pull(17),
+                                Effect::Connect,
+                                Effect::Reply(
+                                    17,
+                                    DeliveryReply::Advise(Advice::RetryAfter(Duration::from_secs(
+                                        2,
+                                    ))),
+                                ),
+                            ],
+                    "delivery lost its delayed retry",
+                )?;
+                {
+                    let mut s = w.wire.shared.0.lock().unwrap();
+                    s.disconnected = false;
+                    s.deliveries.push_back((17, 3, task_event(PROFILE)));
+                }
+                w.recovered = w.consume()?;
+                ensure(w.recovered, "redelivery did not resolve")
+            },
+        )
+        .then(
+            "Forge preserves the task's retry budget until a work attempt runs",
+            |w, _| {
+                ensure(
+                    w.history()[w.before_recovery.len()..]
+                        == [
+                            Effect::Pull(17),
+                            Effect::Connect,
+                            Effect::Claim,
+                            Effect::Commit,
+                            Effect::Reply(17, DeliveryReply::Acknowledge),
+                        ],
+                    "expected one disposition and no retry-budget mutation",
+                )
+            },
+        );
+    verify_scenarios(
+        EDGE,
+        &steps,
+        &["A delivery can be retried while PostgreSQL is unavailable"],
+    )
+    .unwrap();
+}
