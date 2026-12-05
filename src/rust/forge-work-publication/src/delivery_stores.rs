@@ -98,6 +98,13 @@ pub trait DeliveryStorePort: Send + Sync {
         &self,
         observation: ObservedReleaseCandidate<'_>,
     ) -> Result<bool, ProviderError>;
+    /// Schedule the matching admitted candidate for the exact remote release tip.
+    fn observe_promoted_build(
+        &self,
+        project: &str,
+        repository: &str,
+        promoted: &str,
+    ) -> Result<bool, ProviderError>;
     fn delivery_release_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError>;
     fn delivery_release_renew(&self, job: &Value) -> Result<bool, ProviderError>;
     fn delivery_release_start_allowed(&self, job: &Value) -> Result<bool, ProviderError>;

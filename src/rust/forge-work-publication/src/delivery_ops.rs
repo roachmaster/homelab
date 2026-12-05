@@ -586,6 +586,8 @@ pub fn create_release_provider(
     })
 }
 
+mod release_observation;
+
 pub struct SourceObserver {
     pub config: PublicationConfig,
     pub store: Box<dyn DeliveryStorePort>,
@@ -681,30 +683,7 @@ impl SourceObserver {
             .store
             .delivery_observe(&project, &repository, &commit, &tree, previous.as_deref())
             .map_err(provider_message)?;
-        if observed["candidate_due"] == true {
-            let verification = observed["verification_id"]
-                .as_str()
-                .and_then(|v| uuid::Uuid::parse_str(v).ok())
-                .ok_or("invalid protected verification identity")?;
-            let baseline = self
-                .delivery
-                .release_baseline(&project, &commit)
-                .map_err(|e| e.to_string())?;
-            if !self
-                .store
-                .record_release_candidate(crate::delivery_stores::ObservedReleaseCandidate {
-                    project: &project,
-                    repository: &repository,
-                    verification,
-                    commit: &commit,
-                    tree: &tree,
-                    release_baseline: baseline.as_deref(),
-                })
-                .map_err(provider_message)?
-            {
-                return Err("main verification changed during release observation".into());
-            }
-        }
+        self.observe_release(&project, &repository, &commit, &tree, &observed)?;
         Ok(true)
     }
 }

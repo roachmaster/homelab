@@ -217,7 +217,10 @@ fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted
     // Model an already accepted main receipt as fixture input. This test
     // covers the candidate/claim transaction; protected CI verifies the receipt itself.
     f.seed(r#"UPDATE forge_agent.delivery_ledger SET verification_status='passed',
-        verification_receipt=jsonb_build_object('result','SUCCESS','cleanup_confirmed',true,'candidate_commit',commit_sha,'candidate_tree',tree_sha);
+        verification_receipt=jsonb_build_object('result','SUCCESS','cleanup_confirmed',true,'candidate_commit',commit_sha,'candidate_tree',tree_sha,
+            'action_id','a93df79a-bbc1-4d5d-ae61-f526039c8763','check_receipt_sha256',repeat('e',64),
+            'expected_main',commit_sha,'branch_scope','main','verification_profile','forge-sdlc-jenkins-v4',
+            'gate_manifest_sha256','forge-sdlc-jenkins-v4:main');
         INSERT INTO forge_agent.delivery_operations(verification_id,owner_id,project_alias,kind)
         SELECT verification_id,owner_id,project_alias,'release' FROM forge_agent.delivery_ledger;"#);
     let mut merges = f.store.create();
@@ -248,6 +251,62 @@ fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted
     assert_eq!(row.get::<_, String>(1), main);
     assert_eq!(row.get::<_, String>(2), tree);
     assert_eq!(row.get::<_, String>(3), "SUCCESS");
+    // A promoted ref may still be on the preceding release. Only an admitted
+    // candidate for the same project and repository queues an immutable build.
+    assert_eq!(observe()["release_build_due"], true);
+    assert!(!db
+        .observe_promoted_build("homelab", "fixture/homelab", &base)
+        .unwrap());
+    assert!(!db
+        .observe_promoted_build("homelab", "different/repo", &main)
+        .unwrap());
+    assert!(db
+        .observe_promoted_build("ungranted", "fixture/homelab", &main)
+        .is_err());
+    // Simulate a stored historical receipt for a different gate. Re-observing
+    // the release must not create a build from this unsupported evidence.
+    f.seed(
+        "UPDATE forge_agent.main_release_candidates SET passing_receipt=jsonb_set(passing_receipt,
+        '{gate_manifest_sha256}', to_jsonb('forge-sdlc-jenkins-v4:branch/test'::text))",
+    );
+    assert!(db
+        .observe_promoted_build("homelab", "fixture/homelab", &main)
+        .is_err());
+    assert!(f
+        .rt
+        .block_on(client.query("SELECT FROM forge_agent.release_build_orders", &[]))
+        .unwrap()
+        .is_empty());
+    f.seed(
+        "UPDATE forge_agent.main_release_candidates SET passing_receipt=jsonb_set(passing_receipt,
+        '{gate_manifest_sha256}', to_jsonb('forge-sdlc-jenkins-v4:main'::text))",
+    );
+    for _ in 0..2 {
+        assert!(db
+            .observe_promoted_build("homelab", "fixture/homelab", &main)
+            .unwrap());
+    }
+    let rows =
+        f.rt.block_on(client.query(
+            "SELECT verification_id, promoted_commit, promoted_tree,
+        main_action::text,receipt_sha256,gate_contract FROM forge_agent.release_build_orders",
+            &[],
+        ))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<_, uuid::Uuid>(0), id);
+    assert_eq!(rows[0].get::<_, String>(1), main);
+    assert_eq!(rows[0].get::<_, String>(2), tree);
+    assert_eq!(
+        rows[0].get::<_, String>(3),
+        "a93df79a-bbc1-4d5d-ae61-f526039c8763"
+    );
+    assert_eq!(rows[0].get::<_, String>(4), "e".repeat(64));
+    assert_eq!(
+        rows[0].get::<_, String>(5),
+        forge_jenkins::native_policy::native_gate_contract("main").unwrap()
+    );
+    assert_eq!(observe()["release_build_due"], false);
     assert_eq!(merges.claim("worker").unwrap().unwrap().generation, 1);
 }
 

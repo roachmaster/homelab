@@ -420,14 +420,8 @@ impl DeliveryStorePort for PgDeliveryWorkers {
     ) -> Result<Value, ProviderError> {
         let alias = validate_identifier(project_alias, "project_alias")?;
         let previous = expected_previous_commit.map(|value| value.to_string());
-        let mut api = self.api().map_err(provider_error)?;
-        let upgraded=api.call_bool_params("SELECT to_regprocedure('forge_coding_reconciler_api.observe_release_target(text,text,text,text,text)') IS NOT NULL",&[]).map_err(provider_error)?;
         let value = self.delivery_call(
-            if upgraded {
-                "observe_release_target"
-            } else {
-                "delivery_observe"
-            },
+            "observe_release_distribution",
             &[&alias, &repository, &commit_sha, &tree_sha, &previous],
         )?;
         value.ok_or_else(|| ProviderError::Other("delivery_observe returned no row".to_string()))
@@ -447,6 +441,17 @@ impl DeliveryStorePort for PgDeliveryWorkers {
                 &observation.tree,
                 &observation.release_baseline,
             ],
+        )
+    }
+    fn observe_promoted_build(
+        &self,
+        project: &str,
+        repository: &str,
+        promoted: &str,
+    ) -> Result<bool, ProviderError> {
+        self.delivery_bool(
+            "observe_promoted_build",
+            &[&project, &repository, &promoted],
         )
     }
     fn delivery_release_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError> {

@@ -293,6 +293,7 @@ struct FakeStoreState {
     post_merge_jobs: VecDeque<Value>,
     project_heads: BTreeMap<String, Value>,
     release_candidates: BTreeMap<uuid::Uuid, Value>,
+    promoted_builds: BTreeMap<uuid::Uuid, String>,
     finished: Vec<(String, String, Value)>,
     recorded_evidence: Vec<(Value, Vec<Value>)>,
 }
@@ -318,24 +319,6 @@ impl FakeStore {
                 ..Default::default()
             })),
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn seed_observed_head(&self, alias: &str, head: Value) {
-        self.state
-            .lock()
-            .unwrap()
-            .project_heads
-            .insert(alias.to_owned(), head);
-    }
-    #[cfg(test)]
-    pub(crate) fn release_candidate(&self, verification: uuid::Uuid) -> Option<Value> {
-        self.state
-            .lock()
-            .unwrap()
-            .release_candidates
-            .get(&verification)
-            .cloned()
     }
 
     pub fn push_merge_job(&self, job: Value) {
@@ -509,7 +492,8 @@ impl DeliveryStorePort for FakeStore {
             .and_then(|head| head["verification_id"].as_str())
             .and_then(|id| uuid::Uuid::parse_str(id).ok());
         let entry = json!({"project_alias":project_alias,"repository":repository,"commit_sha":commit_sha,
-            "tree_sha":tree_sha,"verification_id":verification,"candidate_due":verification.is_some_and(|id| !state.release_candidates.contains_key(&id))});
+            "tree_sha":tree_sha,"verification_id":verification,"candidate_due":verification.is_some_and(|id| !state.release_candidates.contains_key(&id)),
+            "release_build_due":verification.is_some_and(|id| !state.promoted_builds.contains_key(&id)) || state.release_candidates.iter().any(|(id,c)|c["project"]==project_alias && c["repository"]==repository && !state.promoted_builds.contains_key(id))});
         state
             .project_heads
             .insert(project_alias.to_string(), entry.clone());
@@ -530,8 +514,30 @@ impl DeliveryStorePort for FakeStore {
         {
             return Ok(false);
         }
-        state.release_candidates.entry(observation.verification).or_insert_with(|| json!({"commit":observation.commit,"tree":observation.tree,"release":observation.release_baseline}));
+        state.release_candidates.entry(observation.verification).or_insert_with(|| json!({"project":observation.project,"repository":observation.repository,"commit":observation.commit,"tree":observation.tree,"release":observation.release_baseline}));
         Ok(true)
+    }
+    fn observe_promoted_build(
+        &self,
+        project: &str,
+        repository: &str,
+        promoted: &str,
+    ) -> Result<bool, ProviderError> {
+        let mut state = self.state.lock().unwrap();
+        let id = state
+            .release_candidates
+            .iter()
+            .find(|(_, c)| {
+                c["project"] == project && c["repository"] == repository && c["commit"] == promoted
+            })
+            .map(|(id, _)| *id);
+        if let Some(id) = id {
+            state
+                .promoted_builds
+                .entry(id)
+                .or_insert_with(|| promoted.to_owned());
+        }
+        Ok(id.is_some())
     }
     fn delivery_release_claim(&self, _worker_id: &str) -> Result<Option<Value>, ProviderError> {
         Ok(self
@@ -714,3 +720,7 @@ pub fn register(seed: MemorySeed) -> Result<PreparedGroup<MemoryFactories>, Boot
     )
     .map_err(BootError::Registration)
 }
+
+#[cfg(test)]
+#[path = "memory/release_fixture.rs"]
+mod release_fixture;

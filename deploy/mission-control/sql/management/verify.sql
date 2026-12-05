@@ -762,5 +762,6 @@ ORDER BY version;
 \ir verify-workspace-stall.sql
 \ir verify-workspace-oom.sql
 \ir verify-workspace-lock-successor.sql
+\ir verify-release-build-orders.sql
 
 COMMIT;

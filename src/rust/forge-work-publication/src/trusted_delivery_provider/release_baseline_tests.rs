@@ -23,6 +23,7 @@ fn resumed_external_merge_cannot_write_against_the_original_base() {
 fn protected_observer_records_only_an_exact_reachable_release_or_confirmed_initial_absence() {
     for outcome in [
         "ancestor",
+        "promoted",
         "absent",
         "unrelated",
         "bad-ref",
@@ -51,6 +52,7 @@ fn protected_observer_records_only_an_exact_reachable_release_or_confirmed_initi
         );
         if outcome != "pending" {
             let remote = match outcome {
+                "promoted" => Ok(format!("{CANDIDATE}\trefs/heads/release\n").into_bytes()),
                 "absent" => Ok(vec![]),
                 "bad-ref" => Ok(format!("{BASE}\trefs/heads/release-other\n").into_bytes()),
                 "transport" => Err(PublicationError::new("fixture_ref_unavailable").into()),
@@ -70,19 +72,23 @@ fn protected_observer_records_only_an_exact_reachable_release_or_confirmed_initi
                 None,
                 remote,
             );
-            if matches!(outcome, "ancestor" | "unrelated") {
+            if matches!(outcome, "ancestor" | "unrelated" | "promoted") {
                 f.git(
                     Some(f.canonical()),
                     &[
                         "rev-list",
                         "--max-count=1",
                         "--count",
-                        BASE,
+                        if outcome == "promoted" {
+                            CANDIDATE
+                        } else {
+                            BASE
+                        },
                         "--not",
                         CANDIDATE,
                     ],
                     None,
-                    Ok(if outcome == "ancestor" {
+                    Ok(if outcome != "unrelated" {
                         b"0\n"
                     } else {
                         b"1\n"
@@ -96,20 +102,29 @@ fn protected_observer_records_only_an_exact_reachable_release_or_confirmed_initi
         let mut observer = create_source_observer(&config, Box::new(store.clone()), port).unwrap();
         assert_eq!(
             observer.run_once().is_ok(),
-            matches!(outcome, "ancestor" | "absent" | "pending"),
+            matches!(outcome, "ancestor" | "promoted" | "absent" | "pending"),
             "{outcome}"
         );
         let candidate = store.release_candidate(id);
-        if matches!(outcome, "ancestor" | "absent") {
+        if matches!(outcome, "ancestor" | "promoted" | "absent") {
             assert_eq!(
                 candidate,
                 Some(
-                    json!({"commit":CANDIDATE,"tree":TREE,"release":(outcome=="ancestor").then_some(BASE)})
+                    json!({"project":"homelab","repository":repo,"commit":CANDIDATE,"tree":TREE,"release":match outcome {"promoted"=>Some(CANDIDATE),"ancestor"=>Some(BASE),_=>None}})
                 )
             );
         } else {
             assert_eq!(candidate, None, "{outcome}");
         }
+        assert_eq!(
+            store.promoted_builds(),
+            if outcome == "promoted" {
+                vec![CANDIDATE]
+            } else {
+                vec![]
+            },
+            "{outcome}"
+        );
         f.assert_finished();
     }
 }

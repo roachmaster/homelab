@@ -72,6 +72,9 @@ impl DeliveryStorePort for Store {
     ) -> Result<bool, ProviderError> {
         unreachable!("unexpected release observation")
     }
+    fn observe_promoted_build(&self, _: &str, _: &str, _: &str) -> Result<bool, ProviderError> {
+        unreachable!("unexpected build observation")
+    }
     fn delivery_release_claim(&self, _: &str) -> Result<Option<Value>, ProviderError> {
         let mut s = self.0.lock().unwrap();
         assert!(
