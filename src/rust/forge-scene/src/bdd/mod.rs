@@ -13,14 +13,14 @@
 //! fixed function; outcomes come from the code under test, so a scenario can
 //! observe behaviour but never invent it. An unbound phrase is an error.
 
+mod execution;
 mod grammar;
 mod steps;
-mod verify;
 mod voice;
 
+pub use execution::{verify, verify_scenarios};
 pub use grammar::{parse, ParseError};
 pub use steps::{ensure, Report, StepError, Steps};
-pub use verify::{verify, verify_scenarios};
 pub use voice::{check_voice, VoiceError};
 
 /// A step as written, with its 1-based line number.
