@@ -116,7 +116,7 @@ impl MergeStorePort for PgDeliveryWorkers {
         let worker_id = validate_identifier(worker_id, "worker_id")?;
         let mut api = self.api().map_err(provider_error)?;
         api.call_json_params(
-            "SELECT forge_coding_reconciler_api.merge_claim($1)",
+            "SELECT forge_coding_reconciler_api.merge_claim_v2($1)",
             &[&worker_id],
         )
         .map_err(provider_error)
@@ -147,6 +147,18 @@ impl MergeStorePort for PgDeliveryWorkers {
             )
             .map_err(provider_error)?;
         result.ok_or_else(|| ProviderError::Other("merge_intent returned no row".to_string()))
+    }
+
+    fn merge_observed_base(&self, job: &Value, observed: &str) -> Result<bool, ProviderError> {
+        let id = coerce_uuid(job, "merge_id")?;
+        let token = coerce_uuid(job, "lease_token")?;
+        self.api()
+            .map_err(provider_error)?
+            .call_bool_params(
+                "SELECT forge_coding_reconciler_api.merge_observed_base($1, $2, $3)",
+                &[&id, &token, &observed],
+            )
+            .map_err(provider_error)
     }
 
     fn merge_finish(

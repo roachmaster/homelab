@@ -352,7 +352,7 @@ impl PublicationClaimPort for PgPublicationStore {
         let worker_id = validate_identifier_provider(worker_id, "worker_id")?;
         let mut api = self.api().map_err(adapter_provider)?;
         api.call_json_params(
-            "SELECT forge_coding_reconciler_api.merge_claim($1)",
+            "SELECT forge_coding_reconciler_api.merge_claim_v2($1)",
             &[&worker_id],
         )
         .map_err(adapter_provider)

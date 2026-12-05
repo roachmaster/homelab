@@ -24,6 +24,18 @@ A failed main selects only its admitted repair root. The PostgreSQL 16
 contention and receipt tests require the protected fixture. Existing historical
 native actions already escalated to needs_reconcile retain their evidence.
 
+M69 separates observation leases from write admission for both Main writers.
+It drains unsettled earlier-version merges during transactional preflight and
+keeps legacy claim routes available for other work. Both updated writers
+use GitHub's atomic before/after ref compare with fast-forward enforcement.
+An exact unchanged-base observation is fenced to its lease and cannot be
+reused after another generation. The protected PostgreSQL fixture checks
+mixed claimants, stale generations, and replay. The native worker holds an
+ambiguous write, sends confirmed rejections through bounded repair and
+retains historical needs_reconcile on confirmed mutable conflicts. The full
+coverage attempt at `10ebb643` exposed four regressions in that saga and
+produced no accepted percentage. Requalify the repaired candidate.
+
 The Pod now stages Forge and vendor executables as one verified local bundle.
 Its staged proxy sends only a wake byte to a fixed Unix socket. A separate
 trusted coordinator uses the existing K3s peer-authenticated PostgreSQL socket

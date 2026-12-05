@@ -288,6 +288,23 @@ impl MergeStorePort for SagaDeliveryStore {
         Ok(intent.clone())
     }
 
+    fn merge_observed_base(&self, job: &Value, observed: &str) -> Result<bool, ProviderError> {
+        let mut db = self.db.lock().unwrap();
+        let row = db
+            .actions
+            .get_mut(job["merge_id"].as_str().unwrap())
+            .unwrap();
+        if row["status"] != "leased"
+            || row["lease_token"] != job["lease_token"]
+            || row["intent"]["expected_main"].as_str() != Some(observed)
+        {
+            return Ok(false);
+        }
+        row["observed_base"] = json!(observed);
+        row["status"] = json!("pending");
+        Ok(true)
+    }
+
     fn merge_finish(
         &self,
         job: &Value,

@@ -200,6 +200,14 @@ impl ExternalDeliveryWorker {
         request["action_id"] = json!(action.action_id);
         request["workflow_id"] = json!(action.workflow_id);
         request["project_alias"] = json!(action.project_alias);
+        if action.kind == "merge" {
+            request["observation_generation"] = json!(action.generation);
+            // A new generation cannot checkpoint its predecessor's observation as its own.
+            if let Some(previous) = request["previous_receipt"].as_object_mut() {
+                previous.remove("observation_generation");
+                previous.remove("observed_unchanged_main");
+            }
+        }
         let agent_profile = request["agent_profile"].as_str().map(str::to_string);
         let mut branch_reservation: Option<Value> = None;
         let mut branch_name_selected: Option<String> = None;

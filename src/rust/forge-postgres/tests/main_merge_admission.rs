@@ -26,7 +26,8 @@ INSERT INTO forge_external_workflow.workflows(owner_id,project_alias,root_task_i
 SELECT owner_id,project_alias,id,id,agent_profile,'codex-reviewer',repeat('a',64),'{}','merging'
  FROM forge_agent.coding_tasks WHERE owner_id='fixture';
 INSERT INTO forge_external_workflow.actions(workflow_id,owner_id,project_alias,workflow_revision,kind,source_key,intent)
-SELECT w.workflow_id,w.owner_id,w.project_alias,w.revision,'merge',t.title,jsonb_build_object('fixture',t.title)
+SELECT w.workflow_id,w.owner_id,w.project_alias,w.revision,'merge',t.title,jsonb_build_object('fixture',t.title,
+ 'candidate_commit',repeat('c',40),'candidate_tree',repeat('d',40),'integration_base',repeat('b',40))
  FROM forge_external_workflow.workflows w JOIN forge_agent.coding_tasks t ON t.id=w.root_task_id;
 "#;
 
@@ -203,4 +204,76 @@ fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted
     assert_eq!(row.get::<_, String>(2), tree);
     assert_eq!(row.get::<_, String>(3), "SUCCESS");
     assert_eq!(merges.claim("worker").unwrap().unwrap().generation, 1);
+}
+
+#[test]
+fn mixed_workers_and_main_holds_fence_reobservation_before_the_same_action_can_write() {
+    let Some(f) = Fixture::start() else { return };
+    f.seed(
+        "UPDATE forge_external_workflow.workflows SET enabled=false
+        WHERE root_task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='second')",
+    );
+    let mut current = f.store.create();
+    let lease = current.claim("new-writer").unwrap().unwrap();
+    let legacy =
+        f.rt.block_on(f.cluster.connect("forge_coding_reconciler"))
+            .unwrap();
+    let old_claim = || {
+        f.rt.block_on(legacy.query_one(
+            "SELECT forge_external_workflow_delivery_api.claim('fixture','old-writer')",
+            &[],
+        ))
+        .unwrap()
+        .get::<_, Option<serde_json::Value>>(0)
+    };
+    current
+        .checkpoint(
+            &lease,
+            &json!({"status":"pending","summary":"uncertain","receipt":{}}),
+        )
+        .unwrap();
+    f.seed("UPDATE forge_external_workflow.actions SET poll_after=clock_timestamp();
+        INSERT INTO forge_agent.delivery_projects(owner_id,project_alias,repository) VALUES('fixture','homelab','fixture/homelab');
+        INSERT INTO forge_agent.post_merge_verifications(owner_id,project_alias,source_kind,workflow_id,source_action_id,
+        root_task_id,merge_commit,merge_tree,merge_receipt)
+        SELECT owner_id,project_alias,'native',gen_random_uuid(),gen_random_uuid(),id,repeat('a',40),repeat('b',40),'{}'
+        FROM forge_agent.coding_tasks WHERE title='first'");
+    assert!(old_claim().is_none());
+    let observation = current.claim("observer").unwrap().unwrap();
+    assert_eq!(observation.action_id, lease.action_id);
+    assert_eq!(observation.request["observation_only"], true);
+    assert!(current.renew(&lease).is_err());
+    let response = json!({"status":"pending","summary":"unchanged","receipt":{
+        "observation_generation":observation.generation, "observed_unchanged_main":"b".repeat(40),"expected_main":"b".repeat(40),
+        "candidate_commit":"c".repeat(40),"candidate_tree":"d".repeat(40),"workflow_id":observation.workflow_id}});
+    current.checkpoint(&observation, &response).unwrap();
+    current.checkpoint(&observation, &response).unwrap();
+    f.seed("UPDATE forge_external_workflow.actions SET poll_after=clock_timestamp()");
+    assert!(old_claim().is_none());
+    assert!(current.claim("premature-writer").unwrap().is_none());
+    f.seed("UPDATE forge_agent.post_merge_verifications SET status='failed',receipt='{}' WHERE owner_id='fixture';
+        UPDATE forge_agent.delivery_operations SET status='admitted',task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='first')
+        WHERE owner_id='fixture' AND kind='repair'");
+    assert!(
+        old_claim().is_none(),
+        "legacy claimant cannot take a recovery generation"
+    );
+    let resumed = current.claim("admitted-repair").unwrap().unwrap();
+    assert_eq!(resumed.action_id, lease.action_id);
+    assert_eq!(
+        resumed.request["candidate_commit"],
+        lease.request["candidate_commit"]
+    );
+    assert_eq!(resumed.request["observation_only"], false);
+    assert_eq!(resumed.request["previous_receipt"], response["receipt"]);
+    assert_eq!(resumed.generation, observation.generation + 1);
+    assert_ne!(resumed.token, observation.token);
+    assert!(current.renew(&observation).is_err());
+    // Simulate an unavailable upstream which returns its *previous* receipt.
+    // Even a worker that retains the marker cannot promote it to this generation.
+    current.checkpoint(&resumed, &response).unwrap();
+    f.seed("UPDATE forge_external_workflow.actions SET poll_after=clock_timestamp()");
+    let reobserve = current.claim("restart").unwrap().unwrap();
+    assert_eq!(reobserve.action_id, resumed.action_id);
+    assert_eq!(reobserve.request["observation_only"], true);
 }

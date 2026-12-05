@@ -121,7 +121,11 @@ impl Commands {
         ]
         .map(str::to_string)
         .to_vec();
-        argv.push(format!("repos/{REPOSITORY}/{endpoint}"));
+        argv.push(match endpoint {
+            "" => format!("repos/{REPOSITORY}"),
+            "graphql" => "graphql".into(),
+            path => format!("repos/{REPOSITORY}/{path}"),
+        });
         if input.is_some() {
             argv.extend(["--input".to_string(), "-".to_string()]);
         }
@@ -328,18 +332,28 @@ impl Fixture {
     }
 
     fn update_main(&self, intent: &Value, response: PublicationResult<Value>) {
+        let commit = &intent["merge_commit"];
         self.commands.gh(
-            "PATCH",
-            "git/refs/heads/main",
-            Some(json!({
-                "sha":intent["merge_commit"],"force":false,
-            })),
-            response,
+            "GET",
+            "",
+            None,
+            Ok(json!({"full_name":REPOSITORY,"node_id":"repo-node"})),
         );
+        self.commands.gh("POST","graphql",Some(json!({"query":"mutation ForgeUpdateMain($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}","variables":{"input":{
+            "clientMutationId":commit,"repositoryId":"repo-node","refUpdates":[{
+                "name":"refs/heads/main","beforeOid":BASE,"afterOid":commit,"force":false
+            }]
+        }}})),response.map(|_|json!({"data":{"updateRefs":{"clientMutationId":commit}}})));
+    }
+
+    fn object(&self, oid: &str, object: Value) {
+        self.commands.gh("POST","graphql",Some(json!({"query":"query ForgeMergeObject($owner:String!,$repo:String!,$oid:GitObjectID!){repository(owner:$owner,name:$repo){nameWithOwner object(oid:$oid){__typename oid}}}","variables":{"owner":"fixture","repo":"project","oid":oid}})),
+            Ok(json!({"data":{"repository":{"nameWithOwner":REPOSITORY,"object":object}}})));
     }
 
     fn compare(&self, intent: &Value, status: &str, merge_base: &str) {
         let merge = intent["merge_commit"].as_str().unwrap();
+        self.object(merge, json!({"__typename":"Commit","oid":merge}));
         self.commands.gh(
             "GET",
             &format!("compare/{merge}...{ADVANCED}"),
@@ -591,4 +605,14 @@ fn durable_intent_rejects_body_shape_parent_metadata_or_id_drift_at_admission() 
         "merge_intent_changed",
     );
     fixture.complete();
+}
+
+#[test]
+fn absent_planned_commit_after_main_advances_is_an_observed_non_merge() {
+    let mut f = Fixture::new();
+    let intent = f.prepare();
+    f.main(ADVANCED);
+    f.object(intent["merge_commit"].as_str().unwrap(), Value::Null);
+    assert!(!f.provider.reconcile(&f.job, &intent).unwrap());
+    f.complete();
 }

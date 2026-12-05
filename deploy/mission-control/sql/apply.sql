@@ -515,6 +515,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=68) A
 \ir migrations/0068_main_merge_admission.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(68,'main_merge_admission');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=69) AS apply_0069
+\gset
+\if :apply_0069
+\ir migrations/0069_fenced_merge_recovery.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(69,'fenced_merge_recovery');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

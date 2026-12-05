@@ -279,13 +279,31 @@ impl DeliveryFixture {
         &self.port.config.projects["homelab"].canonical_repo
     }
 
+    fn update_main(&self) {
+        self.api(
+            "GET",
+            "",
+            None,
+            json!({"full_name":"lrocha/homelab","node_id":"repo-node"}),
+        );
+        self.api("POST","graphql",Some(json!({"query":"mutation ForgeUpdateMain($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}","variables":{"input":{
+            "clientMutationId":CANDIDATE,"repositoryId":"repo-node","refUpdates":[{
+                "name":"refs/heads/main","beforeOid":BASE,"afterOid":CANDIDATE,"force":false
+            }]
+        }}})),json!({"data":{"updateRefs":{"clientMutationId":CANDIDATE}}}));
+    }
+
     fn api(&self, method: &str, path: &str, input: Option<Value>, response: Value) {
         let mut argv = vec![
             "/usr/bin/gh".into(),
             "api".into(),
             "--method".into(),
             method.into(),
-            format!("repos/lrocha/homelab/{path}"),
+            match path {
+                "" => "repos/lrocha/homelab".into(),
+                "graphql" => "graphql".into(),
+                suffix => format!("repos/lrocha/homelab/{suffix}"),
+            },
         ];
         if input.is_some() {
             argv.extend(["--input".into(), "-".into()]);
@@ -835,12 +853,7 @@ fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_review
             });
         }
         if matches!(outcome, "pending" | "merged") {
-            fixture.api(
-                "PATCH",
-                "git/refs/heads/main",
-                Some(json!({"sha":CANDIDATE, "force":false})),
-                json!({}),
-            );
+            fixture.update_main();
             fixture.main(if outcome == "merged" { CANDIDATE } else { BASE });
         }
         let result = fixture.port.merge(&valid_merge(), &lease_ok);

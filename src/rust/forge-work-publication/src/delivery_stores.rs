@@ -37,6 +37,8 @@ pub trait MergeStorePort: Send + Sync {
     fn merge_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError>;
     fn merge_renew(&self, job: &Value) -> Result<bool, ProviderError>;
     fn merge_intent(&self, job: &Value, intent: &Value) -> Result<Value, ProviderError>;
+    /// Fence this lease after observing its exact unchanged Main base.
+    fn merge_observed_base(&self, job: &Value, observed: &str) -> Result<bool, ProviderError>;
     fn merge_finish(
         &self,
         job: &Value,

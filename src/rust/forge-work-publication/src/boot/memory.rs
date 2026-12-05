@@ -405,6 +405,17 @@ impl MergeStorePort for FakeStore {
         Ok(json!({ "job": job, "intent": intent }))
     }
 
+    fn merge_observed_base(&self, job: &Value, observed: &str) -> Result<bool, ProviderError> {
+        if job["intent"]["expected_main"].as_str() != Some(observed) {
+            return Ok(false);
+        }
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).finished.push((
+            "merge".into(), "observed_base".into(),
+            json!({"merge_id": job["merge_id"], "lease_token": job["lease_token"], "observed": observed}),
+        ));
+        Ok(true)
+    }
+
     fn merge_finish(
         &self,
         job: &Value,

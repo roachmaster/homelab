@@ -118,8 +118,8 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
         worker_id: &str,
     ) -> Result<Option<ExternalDeliveryLease>, DeliveryStoreError> {
         let value = self.call(
-            "forge_external_workflow_delivery_api",
-            "claim",
+            "forge_coding_reconciler_api",
+            "external_delivery_claim_v2",
             &[&self.owner.as_str(), &worker_id],
             true,
         )?;

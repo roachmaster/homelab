@@ -11,8 +11,10 @@ fn resumed_external_merge_cannot_write_against_the_original_base() {
     f.main(BASE);
     let mut request = valid_merge();
     request["observation_only"] = json!(true);
+    request["observation_generation"] = json!(2);
     let result = f.port.merge(&request, &|| Ok(())).unwrap();
-    assert_eq!(result["status"], "main_changed");
+    assert_eq!(result["status"], "pending");
+    assert_eq!(result["receipt"]["observed_unchanged_main"], BASE);
     assert_eq!(result["receipt"]["expected_main"], BASE);
     f.assert_finished();
 }

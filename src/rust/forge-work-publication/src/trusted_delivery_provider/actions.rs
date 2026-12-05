@@ -588,8 +588,15 @@ impl TrustedDeliveryPort {
             return Ok(json!({"status":status,"receipt":observed,"summary":summary}));
         }
         if request["observation_only"].as_bool() == Some(true) {
-            return Ok(json!({"status":"main_changed","receipt":receipt,
-                "summary":"The resumed merge observed its unchanged base. Fresh admission is required before a write."}));
+            let mut observed = receipt;
+            let generation = request["observation_generation"]
+                .as_i64()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| DeliveryError::value("Invalid merge observation generation"))?;
+            observed["observation_generation"] = json!(generation);
+            observed["observed_unchanged_main"] = json!(current);
+            return Ok(json!({"status":"pending","receipt":observed,
+                "summary":"Main still matches the verified base. The same merge awaits fresh write admission."}));
         }
         // Only the sanitized commit and its already-public
         // main ancestry leave the quarantine. The raw
@@ -641,11 +648,14 @@ impl TrustedDeliveryPort {
             }));
         }
         require_lease()?;
-        self.api(
-            &project,
-            "PATCH",
-            "git/refs/heads/main",
-            Some(&json!({"sha": candidate, "force": false})),
+        crate::publication_clients::main_ref::update(
+            &project_config.repository,
+            &expected,
+            &candidate,
+            |method, path, payload| {
+                require_lease()?;
+                self.github_request(method, path, payload)
+            },
         )?;
         if self.source_head(&project)? != candidate {
             return Ok(json!({

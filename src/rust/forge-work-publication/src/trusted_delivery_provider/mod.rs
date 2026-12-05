@@ -147,12 +147,21 @@ impl TrustedDeliveryPort {
             .get(project)
             .map(|item| item.repository.clone())
             .unwrap_or_default();
+        self.github_request(method, &format!("repos/{repository}/{suffix}"), payload)
+    }
+
+    fn github_request(
+        &mut self,
+        method: &str,
+        path: &str,
+        payload: Option<&Value>,
+    ) -> DeliveryResult<Value> {
         let mut argv = vec![
             "/usr/bin/gh".to_string(),
             "api".to_string(),
             "--method".to_string(),
             method.to_string(),
-            format!("repos/{repository}/{suffix}"),
+            path.to_string(),
         ];
         let data;
         if let Some(payload) = payload {
