@@ -121,6 +121,21 @@ impl TrustedDeliveryPort {
         }
     }
 
+    pub(crate) fn read_stage_proof(&self, read: PassProofRead) -> Result<Vec<u8>, WorkError> {
+        self.pass_files.execute(read)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_fixture_proof_files(
+        &mut self,
+        files: impl IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        self.pass_files = Box::new(files);
+    }
+
     pub fn git(
         &mut self,
         repository: Option<&Path>,

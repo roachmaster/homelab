@@ -206,7 +206,7 @@ impl VerificationReport {
 /// The caller has already verified the protected file,
 /// request/source identity and cleanup. No diagnostic output
 /// participates in this classification. `plan_profile` / `plan_scope`
-/// are the gate contract's profile and scope.
+/// are the gate contract's profile and the frozen source branch scope.
 pub fn protected_retry_observation(
     plan_profile: &str,
     plan_scope: &str,
@@ -227,6 +227,8 @@ pub fn protected_retry_observation(
             receipt.get("cleanup_confirmed") == Some(&Value::Bool(true))
                 && receipt.get("verification_profile").and_then(|v| v.as_str())
                     == Some(plan_profile)
+                && (plan_profile != forge_jenkins::native_policy::NATIVE_PROFILE
+                    || receipt.get("branch_scope").and_then(Value::as_str) == Some(plan_scope))
                 && (version.as_i64().is_some() || version.as_u64().is_some())
                 && version.as_i64()
                     == Some(

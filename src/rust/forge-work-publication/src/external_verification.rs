@@ -68,11 +68,12 @@ impl ExternalVerificationPort for CiGateVerification {
         let profile = receipt["verification_profile"]
             .as_str()
             .ok_or_else(|| "Unsupported Jenkins verification profile".to_string())?;
-        let plan = CiGateContractFactory::new(profile)?.create().plan(
-            candidate["branch_scope"]
-                .as_str()
-                .ok_or_else(|| "Invalid CI branch scope".to_string())?,
-        )?;
+        let branch_scope = candidate["branch_scope"]
+            .as_str()
+            .ok_or_else(|| "Invalid CI branch scope".to_string())?;
+        let plan = CiGateContractFactory::new(profile)?
+            .create()
+            .plan(branch_scope)?;
         if !is_int(&receipt["version"])
             || receipt["version"].as_i64() != Some(plan.result_version())
         {
@@ -102,7 +103,7 @@ impl ExternalVerificationPort for CiGateVerification {
             }));
         }
         let observation =
-            protected_retry_observation(&plan.profile, &plan.scope, Some(receipt), Some(digest))?
+            protected_retry_observation(&plan.profile, branch_scope, Some(receipt), Some(digest))?
                 .ok_or_else(|| "Protected retry observation changed".to_string())?;
         if observation != receipt["retry_observation"] {
             return Err("Protected retry observation changed".to_string());

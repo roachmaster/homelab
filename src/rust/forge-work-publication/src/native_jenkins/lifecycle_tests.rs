@@ -13,6 +13,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use uuid::Uuid;
 
+#[path = "measured_stage_lifecycle.rs"]
+mod measured_stage_lifecycle;
 #[path = "source_publication_tests.rs"]
 mod source_publication;
 

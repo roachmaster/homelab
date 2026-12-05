@@ -34,6 +34,11 @@ impl WorkspaceCoverage {
     /// Verify the gate against exact integers. The planning declaration owns
     /// the threshold. Reusing another action's counts never authorizes a merge.
     pub fn qualifies(&self, action: &str, commit: &str, tree: &str) -> bool {
+        self.bound_to(action, commit, tree)
+            && branch_line_threshold().accepts(self.covered_lines, self.measured_lines)
+    }
+
+    fn bound_to(&self, action: &str, commit: &str, tree: &str) -> bool {
         let valid_hex =
             |v: &str, n| v.len() == n && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         let threshold = branch_line_threshold();
@@ -45,31 +50,33 @@ impl WorkspaceCoverage {
             && valid_hex(tree, 40)
             && valid_hex(&self.report_sha256, 64)
             && self.required_exclusive_percent == threshold.exclusive_percent()
-            && threshold.accepts(self.covered_lines, self.measured_lines)
+            && self.measured_lines > 0
+            && self.covered_lines <= self.measured_lines
     }
 }
 
 /// Check the typed line evidence within a protected result for its declared action.
 pub fn qualifying_receipt(result: &serde_json::Value) -> bool {
-    let Ok(proof) =
-        serde_json::from_value::<WorkspaceCoverage>(result["workspace_line_coverage"].clone())
-    else {
-        return false;
-    };
-    let (Some(action), Some(commit), Some(tree)) = (
-        result["action_id"].as_str(),
-        result["candidate_commit"].as_str(),
-        result["candidate_tree"].as_str(),
-    ) else {
-        return false;
-    };
-    let Some(scope) = result["branch_scope"].as_str() else {
-        return false;
-    };
-    crate::native_policy::requires_workspace_line_coverage(scope) == Ok(true)
-        && crate::native_policy::native_manifest_sha256(scope)
-            .is_ok_and(|expected| expected == proof.policy_manifest_sha256)
-        && proof.qualifies(action, commit, tree)
+    measured_receipt(result).is_some_and(|proof| {
+        branch_line_threshold().accepts(proof.covered_lines, proof.measured_lines)
+    })
+}
+
+/// Read valid numerical evidence, including measurements below the merge threshold.
+/// The enclosing receipt has to be acquired from the protected result store by the caller.
+pub fn measured_receipt(result: &serde_json::Value) -> Option<WorkspaceCoverage> {
+    let proof: WorkspaceCoverage =
+        serde_json::from_value(result.get("workspace_line_coverage")?.clone()).ok()?;
+    let scope = result["branch_scope"].as_str()?;
+    (crate::native_policy::requires_workspace_line_coverage(scope) == Ok(true)
+        && crate::native_policy::native_manifest_sha256(scope).ok()?
+            == proof.policy_manifest_sha256
+        && proof.bound_to(
+            result["action_id"].as_str()?,
+            result["candidate_commit"].as_str()?,
+            result["candidate_tree"].as_str()?,
+        ))
+    .then_some(proof)
 }
 
 #[cfg(test)]

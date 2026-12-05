@@ -384,7 +384,7 @@ impl TrustedDeliveryPort {
             // fields; never classify a failure from logs.
             let witness = crate::verification::protected_retry_observation(
                 &plan.profile,
-                &plan.scope,
+                record["branch_scope"].as_str().unwrap_or_default(),
                 Some(&result),
                 Some(&check_receipt_sha256),
             )?;
