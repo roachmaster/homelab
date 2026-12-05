@@ -10,8 +10,14 @@ const SAVE_RECEIPT: &str = "INSERT INTO forge_agent.coding_control_receipts (own
 const APPEND_EVENT: &str = "INSERT INTO forge_agent.coding_events(owner_id,project_alias,task_id,sequence,event_kind,payload) SELECT $1,$2,$3,coalesce(max(sequence),0)+1,$4,$5 FROM forge_agent.coding_events WHERE owner_id=$6 AND project_alias=$7 AND task_id=$8";
 
 impl Transaction<'_> {
-    pub(super) fn locked_plan(&self) -> StatementResult {
+    pub(super) fn locked_task(&self) -> StatementResult {
         row(vec![
+            FixtureColumn::new("plan_decision_id", Type::UUID, &Option::<Uuid>::None),
+            FixtureColumn::new("workflow_id", Type::UUID, &Option::<Uuid>::None),
+            FixtureColumn::new("repair_root_task_id", Type::UUID, &Option::<Uuid>::None),
+            FixtureColumn::new("title", Type::TEXT, &Option::<String>::None),
+            FixtureColumn::new("correlation_id", Type::UUID, &EVENT),
+            FixtureColumn::new("review_required", Type::BOOL, &true),
             FixtureColumn::new("status", Type::TEXT, &self.0.status),
             FixtureColumn::new("mode", Type::TEXT, &self.0.mode),
             FixtureColumn::new("revision", Type::INT8, &self.0.revision),
@@ -84,11 +90,12 @@ impl Transaction<'_> {
             SAVE_RECEIPT => {
                 scoped(s);
                 let stored = (
+                    "plan_decide".into(),
                     value(s, 3, Type::TEXT),
                     value(s, 4, Type::TEXT),
                     value(s, 7, Type::JSONB),
                 );
-                assert!(self.0.plan_receipt.replace(stored).is_none());
+                assert!(self.0.receipt.replace(stored).is_none());
                 StatementResult::Affected(1)
             }
             APPEND_EVENT => {

@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 #[path = "control_plan.rs"]
 mod plan;
+#[path = "control_review.rs"]
+mod review;
+pub use review::{ReviewProjection, REPAIR_CHILD, REVIEW};
 use std::sync::{Arc, Mutex};
 use tokio_postgres::types::{FromSqlOwned, IsNull, Type};
 use uuid::Uuid;
@@ -29,7 +32,8 @@ pub struct ControlProjection {
     pub decisions: Vec<Uuid>,
     pub notifications: Vec<String>,
     pub decision_event: Option<Value>,
-    plan_receipt: Option<(String, String, Value)>,
+    pub review: Option<ReviewProjection>,
+    receipt: Option<(String, String, String, Value)>,
     pub receipt_key: Option<String>,
     pub cancellation_calls: Vec<String>,
     pub commits: usize,
@@ -48,6 +52,15 @@ impl ControlDatabase {
             status: "awaiting_review".into(),
             ..Default::default()
         })))
+    }
+    pub fn for_review(schedulable: bool) -> Self {
+        let db = Self::at_revision(7);
+        {
+            let mut state = db.0.lock().unwrap();
+            state.mode = "implement".into();
+            state.review = Some(ReviewProjection::new(schedulable));
+        }
+        db
     }
     pub fn projection(&self) -> ControlProjection {
         self.0.lock().unwrap().clone()
@@ -185,14 +198,14 @@ impl StatementClient for Transaction<'_> {
             }
             LOCKED_TASK => {
                 scoped(&s);
-                self.locked_plan()
+                self.locked_task()
             }
             PLAN_RECEIPT | PRIOR_DECISION => {
                 scoped(&s);
                 let key = value::<String>(&s, 3, Type::TEXT);
-                match &self.0.plan_receipt {
-                    Some((saved, intent, receipt)) if saved == &key => row(vec![
-                        FixtureColumn::new("action", Type::TEXT, &"plan_decide"),
+                match &self.0.receipt {
+                    Some((action, saved, intent, receipt)) if saved == &key => row(vec![
+                        FixtureColumn::new("action", Type::TEXT, action),
                         FixtureColumn::new("intent_digest", Type::TEXT, intent),
                         FixtureColumn::new("receipt_json", Type::JSONB, receipt),
                     ]),
@@ -220,6 +233,7 @@ impl StatementClient for Transaction<'_> {
                 );
                 row(vec![FixtureColumn::new("event_id", Type::UUID, &EVENT)])
             }
+            _ if self.0.review.is_some() => self.review_statement(&s),
             _ => self.plan_statement(&s),
         })
     }
