@@ -146,9 +146,7 @@ impl IoClient for SyncOrders {
             .map_err(JobError::Uncertain)?
         {
             None => Ok(JobOutcome::Pending),
-            Some(WorkspaceJobResult::OomKilled) => Err(JobError::Retryable(
-                "bound workspace writer was OOMKilled".into(),
-            )),
+            Some(WorkspaceJobResult::OomKilled) => Err(JobError::WriterOom),
             Some(WorkspaceJobResult::RemoteChanged { observed }) => {
                 Err(JobError::MainChanged(observed))
             }

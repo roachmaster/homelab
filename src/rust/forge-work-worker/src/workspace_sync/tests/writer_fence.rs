@@ -49,7 +49,9 @@ fn second_live_writer_and_older_generation_cannot_enter() {
     let assignment = assignment();
     let writer = identity(13);
     first.admit(&assignment, &writer).unwrap();
-    first.begin(&repo, &assignment, &writer, None).unwrap();
+    first
+        .begin(&repo, &assignment, &writer, None, None)
+        .unwrap();
     drop(first);
     let successor = WriterFence::acquire(&root).unwrap();
     assert!(successor.admit(&assignment, &identity(12)).is_err());
@@ -69,10 +71,10 @@ fn inherited_lock_is_preserved_without_a_matching_preoperation_marker() {
     let next = identity(2);
     let scope = assignment();
     assert!(fence
-        .begin(&f.0.join("repo"), &scope, &previous, None)
+        .begin(&f.0.join("repo"), &scope, &previous, None, None)
         .is_err());
     assert!(fence
-        .begin(&f.0.join("repo"), &scope, &next, Some(&previous))
+        .begin(&f.0.join("repo"), &scope, &next, Some(&previous), None)
         .is_err());
     assert_eq!(fs::read(lock).unwrap(), b"already present");
 }
@@ -88,18 +90,24 @@ fn confirmed_predecessor_cannot_unlink_aliased_files_or_a_replaced_git_directory
     let prior = identity(8);
     let next = identity(9);
     let scope = assignment();
-    fence.begin(&repo, &scope, &prior, None).unwrap();
+    fence.begin(&repo, &scope, &prior, None, None).unwrap();
     symlink(&outside, &lock).unwrap();
-    assert!(fence.begin(&repo, &scope, &next, Some(&prior)).is_err());
+    assert!(fence
+        .begin(&repo, &scope, &next, Some(&prior), None)
+        .is_err());
     assert!(lock.is_symlink());
     fs::remove_file(&lock).unwrap();
     fs::hard_link(&outside, &lock).unwrap();
-    assert!(fence.begin(&repo, &scope, &next, Some(&prior)).is_err());
+    assert!(fence
+        .begin(&repo, &scope, &next, Some(&prior), None)
+        .is_err());
     fs::remove_file(&lock).unwrap();
     fs::rename(&git, repo.join("original.git")).unwrap();
     fs::create_dir(&git).unwrap();
     fs::write(&lock, b"new checkout").unwrap();
-    assert!(fence.begin(&repo, &scope, &next, Some(&prior)).is_err());
+    assert!(fence
+        .begin(&repo, &scope, &next, Some(&prior), None)
+        .is_err());
     assert_eq!(fs::read(lock).unwrap(), b"new checkout");
     assert_eq!(fs::read(outside).unwrap(), b"preserve");
 }

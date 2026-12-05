@@ -241,3 +241,40 @@ fn stopped_repairs_retry_once_then_require_the_original_checkpoint() {
     );
     assert!(!recovered.acquire_feature(id(9)));
 }
+
+#[test]
+fn an_oom_before_conflict_evidence_keeps_its_target_across_new_main_and_restart() {
+    let mut state = ledger();
+    state.desire(target(1, "a")).unwrap();
+    let old = acquire(&mut state, id(1), id(2));
+    state.desire(target(2, "b")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            state.settle_sync(id(1), old.clone(), SyncResult::WriterOom),
+            Ok(Settlement::RetryScheduled)
+        );
+    }
+    let stored = serde_json::to_value(state).unwrap();
+    assert_eq!(
+        stored["last_sync"]["result"]["Retry"]["reason"],
+        "bound workspace writer was OOMKilled"
+    );
+    let mut recovered: WorkspaceLedger = serde_json::from_value(stored).unwrap();
+    let retry = acquire(&mut recovered, id(1), id(3));
+    assert_eq!(retry.main_revision, old.main_revision);
+    assert_eq!(
+        recovered.settle_sync(id(1), retry.clone(), conflict(&retry)),
+        Ok(Settlement::RepairQueued { task_id: id(3) })
+    );
+    let owner = recovered.acquire_repair(id(1), id(4)).unwrap();
+    assert_eq!(owner.repair.task_id, id(3));
+    assert!(
+        !recovered.finish_repair(id(1), &owner, &old.main_revision),
+        "the newer main still requires synchronization"
+    );
+    assert!(recovered.acquire_repair(id(1), id(6)).is_none());
+    assert_eq!(
+        acquire(&mut recovered, id(1), id(5)).main_revision,
+        "b".repeat(40)
+    );
+}

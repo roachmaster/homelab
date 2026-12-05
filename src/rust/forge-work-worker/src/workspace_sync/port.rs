@@ -48,6 +48,8 @@ pub enum JobOutcome {
 pub enum JobError {
     /// Git observed a newer main before it changed the workspace.
     MainChanged(String),
+    /// The bound Job and Pod terminated from OOM. Inspect their unfinished checkout first.
+    WriterOom,
     /// The merge preview reported conflicts and the Job can no longer write.
     Conflict(Conflict),
     /// The operation failed and the Job is confirmed unable to write.
@@ -58,6 +60,7 @@ pub enum JobError {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SyncResult {
+    WriterOom,
     MainChanged { observed: String },
     Synced,
     Conflict(Conflict),

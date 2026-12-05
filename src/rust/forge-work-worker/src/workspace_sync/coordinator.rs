@@ -80,6 +80,7 @@ where
             Err(JobError::MainChanged(_)) => {
                 return Err(SyncError::Contract("invalid observed main ref"))
             }
+            Err(JobError::WriterOom) => SyncResult::WriterOom,
             Err(JobError::Retryable(reason)) => SyncResult::Retry { reason },
             Err(JobError::Uncertain(reason)) => return Err(SyncError::JobUncertain(reason)),
         };
@@ -98,7 +99,7 @@ where
             )
             | (SyncResult::Synced, SyncStoreResponse::Settled(settlement @ Settlement::Complete))
             | (
-                SyncResult::Retry { .. },
+                SyncResult::Retry { .. } | SyncResult::WriterOom,
                 SyncStoreResponse::Settled(
                     settlement @ (Settlement::RetryScheduled | Settlement::RetryExhausted),
                 ),

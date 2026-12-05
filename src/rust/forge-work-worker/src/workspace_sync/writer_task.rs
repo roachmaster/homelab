@@ -126,15 +126,37 @@ impl Task for WorkspaceWriterTask<'_> {
             lease: order.repair.as_ref().map_or(order.lease, |r| r.task_id),
             main_revision: order.main.clone(),
         };
-        if let Err(error) = checkout.inspect_for_writer(&attempt, order.repair.as_ref()) {
-            return classify(Err(error));
+        let source = if self.action == "prepare" {
+            fence.recovery_source(self.checkout, assigned, order.stopped_predecessor.as_ref())?
+        } else {
+            None
+        };
+        let interrupted = match source {
+            Some(source) => match checkout.interrupted_conflict(&attempt, source) {
+                Ok(value) => value,
+                Err(error) => return classify(Err(error)),
+            },
+            None => None,
+        };
+        if interrupted.is_none() {
+            if let Err(error) = checkout.inspect_for_writer(&attempt, order.repair.as_ref()) {
+                return classify(Err(error));
+            }
         }
         fence.begin(
             self.checkout,
             assigned,
             &identity,
             order.stopped_predecessor.as_ref(),
+            source.filter(|_| interrupted.is_some()),
         )?;
+        if let Some(proof) = interrupted {
+            return classify(
+                checkout
+                    .adopt_conflict(&attempt, proof)
+                    .map(|conflict| WriterMessage::Conflict { conflict }),
+            );
+        }
         let result = match self.action {
             "prepare" => checkout
                 .prepare(attempt)

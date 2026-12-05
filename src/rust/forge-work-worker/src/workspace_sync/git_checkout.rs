@@ -8,6 +8,8 @@ use forge_clients::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod interrupted;
+
 /// The Job controller persists this evidence before it requests verification.
 /// It contains both fetched objects and the last clean recoverable checkout.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +345,17 @@ impl<'a> WorkspaceCheckout<'a> {
             checkpoint,
         )
     }
+    fn conflict_paths(&self) -> Result<Vec<String>, CheckoutError> {
+        self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                std::str::from_utf8(s)
+                    .map(str::to_owned)
+                    .map_err(|_| bad("invalid conflict path"))
+            })
+            .collect()
+    }
     fn apply_rebase(
         &self,
         args: &[&str],
@@ -354,19 +367,10 @@ impl<'a> WorkspaceCheckout<'a> {
                 return Err(failure);
             }
 
-            let paths = self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?;
+            let paths = self.conflict_paths()?;
             if paths.is_empty() {
                 return Err(failure);
             }
-            let paths = paths
-                .split(|b| *b == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| {
-                    std::str::from_utf8(s)
-                        .map(str::to_owned)
-                        .map_err(|_| bad("invalid conflict path"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
             return Err(CheckoutError::Conflict(Conflict {
                 feature_revision: checkpoint.into(),
                 main_revision: main.into(),

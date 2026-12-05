@@ -125,6 +125,8 @@ enum Writer {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct SyncReceipt {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    writer_oom: bool,
     holder: Uuid,
     attempt: SyncAttempt,
     result: SyncResult,
@@ -144,6 +146,10 @@ pub struct WorkspaceLedger {
     repair: Option<Repair>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repair_target: Option<Target>,
+    /// Keep inspecting the stopped checkout at its original target even if
+    /// subsequent main events advance the durable desired revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery_target: Option<Target>,
     last_sync: Option<SyncReceipt>,
     failures: u8,
 }
@@ -159,6 +165,7 @@ impl WorkspaceLedger {
             writer: None,
             repair: None,
             repair_target: None,
+            recovery_target: None,
             last_sync: None,
             failures: 0,
         })
@@ -192,7 +199,9 @@ impl WorkspaceLedger {
         }
         self.awaiting_confirmation = None;
         self.desired = Some(target);
-        self.failures = 0;
+        if self.recovery_target.is_none() {
+            self.failures = 0;
+        }
         Ok(true)
     }
 
@@ -244,7 +253,7 @@ impl WorkspaceLedger {
         if self.failures >= MAX_FAILURES {
             return Acquire::RetryExhausted;
         }
-        match &self.desired {
+        match self.recovery_target.as_ref().or(self.desired.as_ref()) {
             Some(target) if self.awaiting_confirmation.as_ref() == Some(target) => {
                 Acquire::AwaitingConfirmedMain
             }
@@ -278,9 +287,19 @@ impl WorkspaceLedger {
         if attempt.scope != self.assignment.scope {
             return Err("settlement has a foreign workspace");
         }
+        // Older ledgers understand Retry. Preserve its wire shape with the
+        // authenticated stop fact separately available to upgraded readers.
+        let writer_oom = matches!(result, SyncResult::WriterOom);
+        let retained = if writer_oom {
+            SyncResult::Retry {
+                reason: "bound workspace writer was OOMKilled".into(),
+            }
+        } else {
+            result.clone()
+        };
         if let Some(receipt) = &self.last_sync {
             if receipt.holder == holder && receipt.attempt == attempt {
-                return if receipt.result == result {
+                return if receipt.result == retained && receipt.writer_oom == writer_oom {
                     Ok(receipt.settlement.clone())
                 } else {
                     Err("conflicting sync settlement replay")
@@ -302,7 +321,9 @@ impl WorkspaceLedger {
         // A stopped Git writer can leave a conflicted rebase even after a newer
         // target arrived. That checkout must be repaired before the next sync.
         let settlement = if self.desired.as_ref() != Some(target)
-            && !matches!(&result, SyncResult::Conflict(_))
+            && !matches!(&result, SyncResult::Conflict(_) | SyncResult::WriterOom)
+            && !(self.recovery_target.as_ref() == Some(target)
+                && matches!(&result, SyncResult::Retry { .. }))
         {
             Settlement::Superseded
         } else {
@@ -335,7 +356,11 @@ impl WorkspaceLedger {
                     });
                     Settlement::RepairQueued { task_id: *lease }
                 }
-                SyncResult::Retry { .. } => {
+                SyncResult::Retry { .. } | SyncResult::WriterOom => {
+                    if matches!(result, SyncResult::WriterOom) {
+                        self.recovery_target = Some(target.clone());
+                    }
+
                     self.failures += 1;
                     if self.failures >= MAX_FAILURES {
                         Settlement::RetryExhausted
@@ -345,11 +370,15 @@ impl WorkspaceLedger {
                 }
             }
         };
+        if !matches!(result, SyncResult::Retry { .. } | SyncResult::WriterOom) {
+            self.recovery_target = None;
+        }
         self.writer = None;
         self.last_sync = Some(SyncReceipt {
+            writer_oom,
             holder,
             attempt,
-            result,
+            result: retained,
             settlement: settlement.clone(),
         });
         Ok(settlement)

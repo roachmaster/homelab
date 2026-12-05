@@ -51,6 +51,8 @@ struct Marker {
     assignment: Assignment,
     device: u64,
     inode: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rebase_source: Option<Uuid>,
 }
 
 /// The kernel drops the exclusive lock on process exit, including SIGKILL.
@@ -120,12 +122,36 @@ impl WriterFence {
         }
         Ok(())
     }
+    /// Associate detached rebase metadata with the exact stopped predecessor,
+    /// including when Git had already released its index lock before the OOM.
+    pub fn recovery_source(
+        &self,
+        checkout: &Path,
+        assignment: &Assignment,
+        prior: Option<&WriterIdentity>,
+    ) -> Result<Option<Uuid>, String> {
+        let Some(old) = self.marker()? else {
+            return Ok(None);
+        };
+        if old.assignment != *assignment || prior.is_some_and(|p| p != &old.writer) {
+            return Ok(None);
+        }
+        let source = old.rebase_source.or_else(|| prior.map(|p| p.lease));
+        if source.is_none() {
+            return Ok(None);
+        }
+        let dir = open_directory(&checkout.join(".git"))?;
+        let st = fstat(&dir).map_err(|_| "missing Git directory identity")?;
+        Ok(source.filter(|_| old.device == st.st_dev && old.inode == st.st_ino))
+    }
+
     pub fn begin(
         &self,
         checkout: &Path,
         assignment: &Assignment,
         writer: &WriterIdentity,
         prior: Option<&WriterIdentity>,
+        rebase_source: Option<Uuid>,
     ) -> Result<(), String> {
         let git = open_directory(&checkout.join(".git"))?;
         let directory = fstat(&git).map_err(|_| "missing Git directory identity")?;
@@ -134,6 +160,7 @@ impl WriterFence {
             assignment: assignment.clone(),
             device: directory.st_dev,
             inode: directory.st_ino,
+            rebase_source,
         };
         let old = self.marker()?;
         match fstatat(&git, "index.lock", AtFlags::AT_SYMLINK_NOFOLLOW) {

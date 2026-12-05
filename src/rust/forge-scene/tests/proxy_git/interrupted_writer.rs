@@ -40,6 +40,15 @@ fn run(
     io: &dyn GitOps,
     grant: &Value,
 ) -> Result<WriterMessage, String> {
+    run_action(f, dir, io, grant, "prepare")
+}
+fn run_action(
+    f: &GitFixture,
+    dir: &Path,
+    io: &dyn GitOps,
+    grant: &Value,
+    action: &str,
+) -> Result<WriterMessage, String> {
     let order = WorkspaceJobOrder::read(
         &serde_json::to_vec(grant).unwrap()[..],
         "workspace-job",
@@ -55,7 +64,7 @@ fn run(
         checkout: &f.repo,
         evidence: dir,
         remote: f.remote.to_str().unwrap(),
-        action: "prepare",
+        action,
     }
     .run(order)
 }
@@ -168,4 +177,163 @@ fn dirty_edits_survive_the_interrupted_writer_before_rebase() {
         &["Dirty working tree changes are checkpointed before synchronization starts"],
     )
     .unwrap();
+}
+
+/// Git reached a real source conflict; the Pod died before returning the paths
+/// or a termination attachment. Its unmerged index is left intact on the PVC.
+struct LostRebaseReply;
+impl IoClient for LostRebaseReply {
+    type Request = ProcessRequest;
+    type Response = ProcessResponse;
+    type Error = ProcessError;
+    fn execute(&self, request: ProcessRequest) -> Result<ProcessResponse, ProcessError> {
+        let rebasing = request.argv.iter().any(|arg| arg == "rebase");
+        let response = SystemProcessClient::default().execute(request)?;
+        if rebasing && !response.status.success() {
+            return Err(ProcessError::CleanupUnconfirmed(
+                "writer stopped after conflicting rebase".into(),
+            ));
+        }
+        Ok(response)
+    }
+}
+
+/// Lose the reply after the local atomic ref update, before the replacement
+/// can report the conflict to its controller.
+struct LostCheckpointReply;
+impl IoClient for LostCheckpointReply {
+    type Request = ProcessRequest;
+    type Response = ProcessResponse;
+    type Error = ProcessError;
+    fn execute(&self, request: ProcessRequest) -> Result<ProcessResponse, ProcessError> {
+        let transfer = request.argv.iter().any(|s| s == "fetch")
+            && request
+                .argv
+                .iter()
+                .any(|s| s.contains(":refs/forge/workspace/"));
+        let response = SystemProcessClient::default().execute(request)?;
+        if transfer && response.status.success() {
+            return Err(ProcessError::CleanupUnconfirmed(
+                "checkpoint reply lost".into(),
+            ));
+        }
+        Ok(response)
+    }
+}
+#[test]
+fn a_confirmed_dead_sync_transfers_the_existing_conflict_and_original_refs_to_the_successors_repair(
+) {
+    let mut world = World::default();
+    world.seed().unwrap();
+    let dir = world.temp.as_deref().unwrap();
+    let f = world.fixture.as_ref().unwrap();
+    // Both main and the local agent independently added this file.
+    super::save(
+        f.git.as_ref(),
+        &f.repo,
+        "main-only",
+        "independent feature content",
+    );
+    let checkpoint = git(f.git.as_ref(), &f.repo, &["rev-parse", "HEAD"]);
+    let identity = |generation| json!({"lease":Uuid::new_v4(),"pod_uid":Uuid::new_v4(),"job_uid":Uuid::new_v4(),"generation":generation});
+    let order = |id: &Value| {
+        let mut order = id.clone();
+        order["kind"] = json!("Sync");
+        order["main"] = json!(f.main);
+        order["assignment"] = json!(f.assignment);
+        order
+    };
+    let prior = identity(13);
+    assert!(run(
+        f,
+        dir,
+        &GitClient::with_default_policy(LostRebaseReply),
+        &order(&prior)
+    )
+    .is_err());
+    let index = git(f.git.as_ref(), &f.repo, &["ls-files", "--unmerged"]);
+    assert!(!index.is_empty());
+    let next = identity(14);
+    let mut request = order(&next);
+    let lock = f.repo.join(".git/index.lock");
+    fs::write(&lock, b"held by stopped git").unwrap();
+    request["stopped_predecessor"] = identity(13);
+    assert!(!matches!(
+        run(f, dir, f.git.as_ref(), &request),
+        Ok(WriterMessage::Conflict { .. })
+    ));
+    assert!(lock.exists());
+    let onto = f.repo.join(".git/rebase-merge/onto");
+    let original_onto = fs::read(&onto).unwrap();
+    fs::write(&onto, format!("{checkpoint}\n")).unwrap();
+    request["stopped_predecessor"] = prior.clone();
+    assert!(!matches!(
+        run(f, dir, f.git.as_ref(), &request),
+        Ok(WriterMessage::Conflict { .. })
+    ));
+    assert!(lock.exists());
+    fs::write(&onto, original_onto).unwrap();
+    assert!(run(
+        f,
+        dir,
+        &GitClient::with_default_policy(LostCheckpointReply),
+        &request
+    )
+    .is_err());
+    // No subsequent index lock exists. The durable marker pins the original
+    // stopped writer and the new order recovers from the lost transfer reply.
+    let next = identity(15);
+    let request = order(&next);
+    let WriterMessage::Conflict { conflict } = run(f, dir, f.git.as_ref(), &request).unwrap()
+    else {
+        panic!("missing adopted source conflict")
+    };
+    assert_eq!(conflict.paths, ["main-only"]);
+    assert_eq!(conflict.main_revision, f.main);
+    assert_eq!(conflict.feature_revision, checkpoint);
+    assert!(!lock.exists());
+    assert_eq!(
+        git(f.git.as_ref(), &f.repo, &["ls-files", "--unmerged"]),
+        index
+    );
+    for field in ["checkpoint", "main", "feature", "remote-ready"] {
+        let saved = |id: &Value| {
+            git(
+                f.git.as_ref(),
+                &f.repo,
+                &[
+                    "rev-parse",
+                    &format!(
+                        "refs/forge/workspace/{}/{field}",
+                        id["lease"].as_str().unwrap()
+                    ),
+                ],
+            )
+        };
+        assert_eq!(saved(&prior), saved(&next));
+    }
+    // The normal replacement Repair order continues the adopted namespace.
+    fs::write(
+        f.repo.join("main-only"),
+        "resolved without losing the feature edit",
+    )
+    .unwrap();
+    git(f.git.as_ref(), &f.repo, &["add", "--", "main-only"]);
+    let mut repair = order(&identity(16));
+    repair["kind"] = json!("Repair");
+    repair["repair"] = json!({"task_id":next["lease"],"conflict":conflict});
+    let WriterMessage::Prepared { checkout } =
+        run_action(f, dir, f.git.as_ref(), &repair, "continue").unwrap()
+    else {
+        panic!("lost repair checkpoint")
+    };
+    assert_eq!(checkout.checkpoint, checkpoint);
+    assert_eq!(
+        git(f.git.as_ref(), &f.repo, &["show", "HEAD:main-only"]),
+        "resolved without losing the feature edit"
+    );
+    assert_eq!(
+        git(f.git.as_ref(), &f.repo, &["merge-base", &f.main, "HEAD"]),
+        f.main
+    );
 }
