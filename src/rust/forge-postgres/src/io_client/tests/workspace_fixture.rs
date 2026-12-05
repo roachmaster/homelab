@@ -46,6 +46,15 @@ impl WorkspaceDatabase {
     pub fn orders(&self) -> BTreeMap<Uuid, Value> {
         self.orders.lock().unwrap().clone()
     }
+    /// The checkout submitted at the protected verification SQL boundary.
+    pub fn verification_input(&self, lease: Uuid) -> Option<Value> {
+        self.observations
+            .lock()
+            .unwrap()
+            .get(&lease)?
+            .get("verification_input")
+            .cloned()
+    }
     pub fn observe(&self, lease: Uuid, evidence: Value) {
         assert!(
             self.orders.lock().unwrap().contains_key(&lease),

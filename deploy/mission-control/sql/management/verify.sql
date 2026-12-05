@@ -764,5 +764,6 @@ ORDER BY version;
 \ir verify-workspace-lock-successor.sql
 \ir verify-release-build-orders.sql
 \ir verify-release-ref-promotion.sql
+\ir verify-workspace-verification-inputs.sql
 
 COMMIT;

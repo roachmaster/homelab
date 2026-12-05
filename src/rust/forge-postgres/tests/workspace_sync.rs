@@ -190,6 +190,7 @@ fn database_serializes_writers_on_an_assigned_claim() {
         evidence["pod"]["status"]["containerStatuses"]=serde_json::json!([{"name":"writer","state":{"terminated":{
             "exitCode":0,"finishedAt":"2026-12-05T07:00:00Z","message":evidence["outcome"].to_string()}}}]);
         exercise_oom_stop(&cluster, lease, job, pod, &evidence).await;
+        exercise_prepared_input(&cluster, &first, &evidence).await;
         for _ in 0..2{assert!(supervisor.query_one(record,&[&lease,&job,&pod,&evidence]).await.unwrap().get::<_,bool>(0));}
         assert!(supervisor.query("SELECT * FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",&[&lease]).await.unwrap().is_empty());
         assert!(admin.query_one("SELECT recovered_at IS NOT NULL FROM forge_workspace_supervisor_api.workspace_stall_dead_letters WHERE lease=$1",&[&lease]).await.unwrap().get::<_,bool>(0));
@@ -290,6 +291,113 @@ fn database_serializes_writers_on_an_assigned_claim() {
         ..assignment.clone()
     });
     assert!(wrong.execute(acquire()).unwrap_err().contains("stored PVC"));
+}
+
+/// A stopped writer can queue its exact bundle once. Use a transaction so
+/// the ordinary recovery test can exercise the same original lease afterward.
+async fn exercise_prepared_input(
+    cluster: &DisposablePostgresCluster,
+    grant: &serde_json::Value,
+    evidence: &serde_json::Value,
+) {
+    use serde_json::{json, Value};
+    let uid = |k: &str| grant[k].as_str().unwrap().parse::<Uuid>().unwrap();
+    let (lease, job, pod) = (uid("lease"), uid("job_uid"), uid("pod_uid"));
+    let mut connection = cluster.connect("postgres").await.unwrap();
+    let tx = connection.transaction().await.unwrap();
+    tx.batch_execute("SET LOCAL ROLE forge_workspace_supervisor")
+        .await
+        .unwrap();
+    let record = "SELECT forge_workspace_supervisor_api.record_prepared($1,$2,$3,$4)";
+    let checkout = json!({
+        "attempt":{"scope":grant["assignment"]["scope"],"lease":lease,"main_revision":grant["main"]},
+        "assigned_branch":grant["assignment"]["branch"],"fetched_feature":"1".repeat(40),
+        "checkpoint":"2".repeat(40),"candidate":"3".repeat(40),"candidate_tree":"4".repeat(40),
+        "bundle":{"bytes":8192,"sha256":"a".repeat(64)}
+    });
+    let record_input = async |statement: &str, job: Uuid, input: &Value| -> bool {
+        let mut observed = evidence.clone();
+        observed["outcome"] = json!({"status":"prepared","checkout":input});
+        observed["pod"]["status"]["containerStatuses"][0]["state"]["terminated"]["message"] =
+            json!(observed["outcome"].to_string());
+        tx.query_one(statement, &[&lease, &job, &pod, &observed])
+            .await
+            .unwrap()
+            .get(0)
+    };
+    for (field, value) in [
+        ("/attempt/scope/agent", json!("grok")),
+        ("/attempt/lease", json!(Uuid::new_v4())),
+        ("/attempt/main_revision", json!("5".repeat(40))),
+        ("/assigned_branch", json!("main")),
+        ("/bundle/sha256", json!("invalid")),
+        ("/bundle/bytes", json!(134217729)),
+        ("/candidate_tree", json!("unusable")),
+    ] {
+        let mut wrong = checkout.clone();
+        *wrong.pointer_mut(field).unwrap() = value;
+        assert!(!record_input(record, job, &wrong).await, "{field}");
+    }
+    assert!(!record_input(record, Uuid::new_v4(), &checkout).await);
+    assert_eq!(
+        tx.query(
+            "SELECT lease FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",
+            &[&lease]
+        )
+        .await
+        .unwrap()
+        .len(),
+        1
+    );
+    let previous = "SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)";
+    let mut legacy = checkout.clone();
+    legacy.as_object_mut().unwrap().remove("bundle");
+    for (input, expected) in [(&legacy, "capture_required"), (&checkout, "bundle_ready")] {
+        tx.batch_execute("SAVEPOINT previous_client").await.unwrap();
+        assert!(record_input(previous, job, input).await);
+        assert!(record_input(previous, job, input).await);
+        tx.batch_execute("RESET ROLE").await.unwrap();
+        let row=tx.query_one("SELECT input_state,checkout FROM forge_agent.workspace_verification_inputs WHERE lease=$1",&[&lease]).await.unwrap();
+        assert_eq!(row.get::<_, String>(0), expected);
+        assert_eq!(&row.get::<_, Value>(1), input);
+        tx.batch_execute(
+            "ROLLBACK TO SAVEPOINT previous_client; RELEASE SAVEPOINT previous_client",
+        )
+        .await
+        .unwrap();
+    }
+    let mut extra = checkout.clone();
+    extra["bundle"]["unrecognized"] = json!(true);
+    assert!(!record_input(record, job, &extra).await);
+    assert!(record_input(record, job, &checkout).await);
+    assert!(record_input(record, job, &checkout).await);
+    let mut replacement = checkout.clone();
+    replacement["bundle"]["bytes"] = json!(8193);
+    assert!(!record_input(record, job, &replacement).await);
+    tx.batch_execute("RESET ROLE").await.unwrap();
+    let row=tx.query_one("SELECT i.verification_id,i.generation,i.job_uid,i.pod_uid,i.checkout,o.result IS NULL,
+        NOT has_table_privilege('forge_workspace_supervisor',i.tableoid,'SELECT')
+        FROM forge_agent.workspace_verification_inputs i JOIN forge_agent.workspace_job_orders o USING(lease)
+        WHERE i.lease=$1",&[&lease]).await.unwrap();
+    // PostgreSQL preserves numbers wider than Rust's ordinary JSON number.
+    // An all-digit number can match a hex regex while failing the Rust DTO.
+    for (path, digits) in [("candidate", 40), ("bundle,sha256", 64)] {
+        let invalid = tx
+            .query_one(
+                "SELECT forge_agent.workspace_input_state($1,$2,
+            jsonb_set($3,string_to_array($4,','),repeat('1',$5)::jsonb)) IS NULL",
+                &[grant, &lease, &checkout, &path, &digits],
+            )
+            .await
+            .unwrap();
+        assert!(invalid.get::<_, bool>(0));
+    }
+    assert!(!row.get::<_, Uuid>(0).is_nil());
+    assert_eq!(row.get::<_, i64>(1), grant["generation"].as_i64().unwrap());
+    assert_eq!((row.get::<_, Uuid>(2), row.get::<_, Uuid>(3)), (job, pod));
+    assert_eq!(row.get::<_, Value>(4), checkout);
+    assert!(row.get::<_, bool>(5) && row.get::<_, bool>(6));
+    tx.rollback().await.unwrap();
 }
 
 /// An actual supervisor transaction can persist a bound OOM once. Roll back the

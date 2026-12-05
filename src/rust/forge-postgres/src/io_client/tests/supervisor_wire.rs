@@ -99,6 +99,7 @@ impl StatementClient for SupervisorWire {
                 Ok(one(FixtureColumn::new("bind_pod", Type::JSONB, &grant)))
             }
             "SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)"
+            | "SELECT forge_workspace_supervisor_api.record_prepared($1,$2,$3,$4)"
             | "SELECT forge_workspace_supervisor_api.record_oom($1,$2,$3,$4)" => {
                 let lease: Uuid = arg(&s, 0, Type::UUID);
                 let row = observations.get_mut(&lease).unwrap();
@@ -110,6 +111,9 @@ impl StatementClient for SupervisorWire {
                     evidence["outcome"]["status"] == "oom_killed"
                 );
                 assert!(row.get("stop").is_none());
+                if s.sql.contains("record_prepared") {
+                    row["verification_input"] = evidence["outcome"]["checkout"].clone();
+                }
                 row["stop"] = evidence.clone();
                 if evidence["outcome"]["status"] != "prepared" {
                     row["result"] = evidence;

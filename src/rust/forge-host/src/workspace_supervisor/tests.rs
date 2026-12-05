@@ -135,6 +135,7 @@ struct GrantEvidence {
 #[derive(Clone, Copy, PartialEq)]
 enum WriterExit {
     Prepared,
+    LegacyPrepared,
     Conflict,
     WideConflict,
     Oom,
@@ -142,7 +143,7 @@ enum WriterExit {
 
 fn installed_flow(exit: WriterExit) -> GrantEvidence {
     let wide = exit == WriterExit::WideConflict;
-    let prepared = exit == WriterExit::Prepared;
+    let prepared = matches!(exit, WriterExit::Prepared | WriterExit::LegacyPrepared);
     let assignment = grok_assignment();
     let main = "a".repeat(40);
     let db = Arc::new(WorkspaceDatabase::assigned(assignment.clone()));
@@ -228,12 +229,15 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
     } else {
         vec!["src/lib.rs".into()]
     };
-    let changes = if prepared {
+    let mut changes = if prepared {
         json!({"status":"prepared","checkout":{"attempt":{"scope":assignment.scope,"lease":lease,"main_revision":main},
         "assigned_branch":assignment.branch,"fetched_feature":"f".repeat(40),"checkpoint":"b".repeat(40),"candidate":"c".repeat(40),"candidate_tree":"d".repeat(40)}})
     } else {
         json!({"status":"conflict","conflict":{"main_revision":main,"feature_revision":"f".repeat(40),"paths":paths}})
     };
+    if exit == WriterExit::Prepared {
+        changes["checkout"]["bundle"] = json!({"bytes": 8192, "sha256": "e".repeat(64)});
+    }
     let mut receipt = changes.clone();
     let mut body = Vec::new();
     if wide {
@@ -289,6 +293,12 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
     }
     assert_eq!(supervisor.run(()).unwrap().recorded, 1);
     assert_eq!(supervisor.run(()).unwrap().recorded, 0);
+    let input = db.verification_input(lease);
+    if exit == WriterExit::Prepared {
+        assert_eq!(input.unwrap(), changes["checkout"]);
+    } else {
+        assert!(input.is_none());
+    }
     let settlement = proxy.run(()).unwrap();
     if exit == WriterExit::Oom {
         assert_eq!(
@@ -349,6 +359,7 @@ fn an_oom_with_a_live_init_container_holds_the_writer_then_schedules_one_operati
 #[test]
 fn a_finished_checkout_keeps_the_lease_until_independent_verification() {
     installed_flow(WriterExit::Prepared);
+    installed_flow(WriterExit::LegacyPrepared);
 }
 
 #[test]

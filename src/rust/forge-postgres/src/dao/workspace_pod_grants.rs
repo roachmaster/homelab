@@ -63,6 +63,10 @@ impl PgWriterGrants {
                 .call_bool(
                     if evidence["outcome"]["status"] == "oom_killed" {
                         "SELECT forge_workspace_supervisor_api.record_oom($1,$2,$3,$4)"
+                    } else if evidence["outcome"]["status"] == "prepared"
+                        && evidence["outcome"]["checkout"].get("bundle").is_some()
+                    {
+                        "SELECT forge_workspace_supervisor_api.record_prepared($1,$2,$3,$4)"
                     } else {
                         "SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)"
                     },
