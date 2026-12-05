@@ -256,7 +256,7 @@ pub(super) fn provider_publication(error: ProviderError) -> PublicationError {
 }
 
 pub(super) fn libc_o_nofollow() -> i32 {
-    0o400000
+    crate::durable_files::O_NOFOLLOW
 }
 
 /// The PublicationWorkerFactory frozen-configuration checks

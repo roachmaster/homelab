@@ -35,7 +35,7 @@ use crate::publication_config::PublicationConfig;
 use crate::verification::{project_verification, VerificationMetadata, VerificationReport};
 use forge_work_worker::attempt_helper;
 
-const O_NOFOLLOW: i32 = 0o400000;
+use crate::durable_files::O_NOFOLLOW;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 const CAPTURE_TAIL_BYTES: usize = 32768;
 

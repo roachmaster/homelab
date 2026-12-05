@@ -1,18 +1,31 @@
 //! The private helper is a distinct executable installed root:root0700 and is
 //! never present in sudoers. Public launchers have no child-mode flag.
+#[cfg(target_os = "linux")]
 use crate::filesystem::read_owned;
+#[cfg(target_os = "linux")]
 use crate::process::{ChildSpec, ChildState, ChildStatus};
+#[cfg(target_os = "linux")]
 use nix::fcntl::{fcntl, FcntlArg, FdFlag, OFlag};
+#[cfg(target_os = "linux")]
 use nix::sched::{unshare, CloneFlags};
+#[cfg(target_os = "linux")]
 use nix::sys::prctl::{set_no_new_privs, set_pdeathsig};
+#[cfg(target_os = "linux")]
 use nix::sys::signal::Signal;
+#[cfg(target_os = "linux")]
 use nix::unistd::{geteuid, getuid, setgroups, setresgid, setresuid, Gid, Uid};
+#[cfg(target_os = "linux")]
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
+#[cfg(target_os = "linux")]
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
+#[cfg(target_os = "linux")]
 fn capabilities_cleared() -> Result<bool, String> {
     let mut raw = String::new();
     std::fs::File::open("/proc/self/status")
@@ -35,6 +48,8 @@ fn capabilities_cleared() -> Result<bool, String> {
     }
     Ok(found == 4)
 }
+
+#[cfg(target_os = "linux")]
 fn record_status(
     file: &mut std::fs::File,
     spec: &ChildSpec,
@@ -57,6 +72,7 @@ fn record_status(
         .map_err(|_| "child_status_write_failed".into())
 }
 
+#[cfg(target_os = "linux")]
 pub fn private_child_main() -> Result<(), String> {
     let executable = std::env::current_exe().map_err(|_| "private_helper_identity")?;
     let parent = executable.parent().ok_or("private_helper_identity")?;
@@ -201,4 +217,9 @@ pub fn private_child_main() -> Result<(), String> {
         let _ = record_status(&mut witness, &spec, state, Some(reason.clone()));
     }
     execution
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn private_child_main() -> Result<(), String> {
+    Err("linux_isolation_required".into())
 }

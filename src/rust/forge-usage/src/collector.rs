@@ -360,7 +360,7 @@ impl UsageCollectorFactory {
 pub fn read_hmac_key(path: &Path, euid: u32) -> Result<Vec<u8>, String> {
     let mut file = OpenOptions::new()
         .read(true)
-        .custom_flags(0o400000 | 0o4000) // O_NOFOLLOW | O_NONBLOCK
+        .custom_flags(crate::muse_process::o_nofollow() | crate::muse_process::o_nonblock())
         .open(path)
         .map_err(|_| "Unable to read usage HMAC key".to_string())?;
     let metadata = file

@@ -28,8 +28,7 @@ pub enum IdentityStoreError {
 
 pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 
-const O_NOFOLLOW: i32 = 0o400000;
-const O_NONBLOCK: i32 = 0o4000;
+use crate::durable_files::{O_NOFOLLOW, O_NONBLOCK};
 
 fn canonical_bytes(value: &Value) -> Vec<u8> {
     forge_work::canonical::canonical_json(value).into_bytes()

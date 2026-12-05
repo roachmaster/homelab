@@ -217,6 +217,28 @@ pub fn run_cleared_with_facade(
     run_cleared_with(client.raw().as_ref(), request, expected_codes)
 }
 
+pub(crate) const fn o_nofollow() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        0x0100
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0o400000
+    }
+}
+
+pub(crate) const fn o_nonblock() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        0x0004
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0o4000
+    }
+}
+
 /// Read a private owned file with the scripts' fstat discipline
 /// (read_owned in setup-ci.py): regular, single-link, owned by
 /// `owner`, mode & mask == 0, size <= maximum.
@@ -227,7 +249,7 @@ pub fn read_owned(
     mode_mask: u32,
 ) -> Result<Vec<u8>, String> {
     let mut options = std::fs::OpenOptions::new();
-    options.read(true).custom_flags(0o400000 | 0o0004000);
+    options.read(true).custom_flags(o_nofollow() | o_nonblock());
     let mut file = options
         .open(path)
         .map_err(|_| "Unsafe private Jenkins configuration".to_string())?;
@@ -274,7 +296,7 @@ pub fn install_file(
     options
         .write(true)
         .create_new(true)
-        .custom_flags(0o400000)
+        .custom_flags(o_nofollow())
         .mode(mode);
     let mut file = options
         .open(&temporary)
@@ -317,7 +339,7 @@ pub fn write_new(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
     options
         .write(true)
         .create_new(true)
-        .custom_flags(0o400000)
+        .custom_flags(o_nofollow())
         .mode(mode);
     let mut file = options
         .open(&temporary)

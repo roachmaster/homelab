@@ -211,7 +211,7 @@ pub(super) fn append_history(directory: &Path, record: &serde_json::Map<String, 
         .write(true)
         .create(true)
         .append(true)
-        .custom_flags(0o400000) // O_NOFOLLOW
+        .custom_flags(crate::durable_files::O_NOFOLLOW)
         .mode(0o600);
     if let Ok(mut file) = options.open(path) {
         let _ = file.write_all(line.as_bytes());

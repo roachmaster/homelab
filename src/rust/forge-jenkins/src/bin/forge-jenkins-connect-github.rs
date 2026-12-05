@@ -35,7 +35,9 @@ Host github.com
 fn source_secret(path: &Path, owner: u32) -> Result<Vec<u8>, String> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut options = std::fs::OpenOptions::new();
-    options.read(true).custom_flags(0o400000);
+    options
+        .read(true)
+        .custom_flags(forge_jenkins::provisioning::o_nofollow());
     let mut file = options
         .open(path)
         .map_err(|_| "Missing or unsafe operator GitHub source".to_string())?;
@@ -73,7 +75,7 @@ fn install_file_as(path: &Path, content: &[u8], mode: u32) -> Result<(), String>
     options
         .write(true)
         .create_new(true)
-        .custom_flags(0o400000)
+        .custom_flags(forge_jenkins::provisioning::o_nofollow())
         .mode(mode);
     let mut file = options
         .open(&temporary)

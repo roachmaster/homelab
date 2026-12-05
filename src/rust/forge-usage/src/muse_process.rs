@@ -28,6 +28,28 @@ use crate::rpc::{
 };
 
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+
+pub(crate) const fn o_nofollow() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        0x0100
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0o400000
+    }
+}
+
+pub(crate) const fn o_nonblock() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        0x0004
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0o4000
+    }
+}
 pub const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Why auth staging failed: a cleanup failure makes the acquisition
@@ -116,7 +138,7 @@ impl MuseUsageProcess {
     fn verified_executable(&self) -> ProviderResult<File> {
         let file = OpenOptions::new()
             .read(true)
-            .custom_flags(0o400000) // O_NOFOLLOW
+            .custom_flags(o_nofollow())
             .open(&self.config.binary)
             .map_err(|_| ProviderFailure::unavailable())?;
         let metadata = file

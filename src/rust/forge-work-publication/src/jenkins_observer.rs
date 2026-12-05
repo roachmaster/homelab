@@ -145,9 +145,10 @@ impl ObserverReader for ImmutableReader {
     fn read(&self, path: &Path, maximum: usize) -> ObserverResult<Vec<u8>> {
         use std::io::Read;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-        // O_NOFOLLOW | O_NONBLOCK, as literal flags (no libc dep).
         let mut options = std::fs::OpenOptions::new();
-        options.read(true).custom_flags(0o400000 | 0o4000);
+        options
+            .read(true)
+            .custom_flags(crate::durable_files::O_NOFOLLOW | crate::durable_files::O_NONBLOCK);
         let mut file = options
             .open(path)
             .map_err(|error| JenkinsObserverError::Io(error.to_string()))?;

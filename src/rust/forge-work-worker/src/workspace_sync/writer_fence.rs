@@ -18,6 +18,16 @@ use uuid::Uuid;
 const ACTIVE: &str = "checkout-writer.json";
 const NEXT: &str = "checkout-writer.next";
 
+#[cfg(target_os = "macos")]
+fn device_id(raw: i32) -> u64 {
+    u64::from(raw.cast_unsigned())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn device_id(raw: u64) -> u64 {
+    raw
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WriterIdentity {
@@ -142,7 +152,7 @@ impl WriterFence {
         }
         let dir = open_directory(&checkout.join(".git"))?;
         let st = fstat(&dir).map_err(|_| "missing Git directory identity")?;
-        Ok(source.filter(|_| old.device == st.st_dev && old.inode == st.st_ino))
+        Ok(source.filter(|_| old.device == device_id(st.st_dev) && old.inode == st.st_ino))
     }
 
     pub fn begin(
@@ -158,7 +168,7 @@ impl WriterFence {
         let marker = Marker {
             writer: writer.clone(),
             assignment: assignment.clone(),
-            device: directory.st_dev,
+            device: device_id(directory.st_dev),
             inode: directory.st_ino,
             rebase_source,
         };

@@ -274,6 +274,18 @@ fn handle(
     write!(socket, "Content-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len())
 }
 
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &UnixStream) -> Option<u32> {
+    nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)
+        .ok()
+        .map(|peer| peer.uid())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn peer_uid(_stream: &UnixStream) -> Option<u32> {
+    None
+}
+
 /// Run the admin adapter separately from the TCP MCP reader.
 pub fn serve(socket: &Path, store: CredentialStore) -> io::Result<()> {
     let parent = socket
@@ -312,10 +324,7 @@ pub fn serve(socket: &Path, store: CredentialStore) -> io::Result<()> {
     let mut ctx = Context::socket(store);
     for stream in listener.incoming() {
         let stream = stream?;
-        let peer =
-            nix::sys::socket::getsockopt(&stream, nix::sys::socket::sockopt::PeerCredentials)
-                .ok()
-                .map(|peer| peer.uid());
+        let peer = peer_uid(&stream);
         ctx.set_peer_uid(peer);
         let _ = handle(stream, &bridge, &ctx, parent);
     }

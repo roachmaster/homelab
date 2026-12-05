@@ -98,7 +98,9 @@ impl LifecycleProducer {
         let path = self.progress_path(&action_id);
         let mut new_state = state.clone();
         let mut options = std::fs::OpenOptions::new();
-        options.read(true).custom_flags(0o400000); // O_NOFOLLOW
+        options
+            .read(true)
+            .custom_flags(crate::durable_files::O_NOFOLLOW);
         let Ok(mut file) = options.open(&path) else {
             return (Vec::new(), new_state);
         };

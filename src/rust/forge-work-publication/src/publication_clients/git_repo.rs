@@ -292,7 +292,7 @@ impl GitRepositoryProvider {
     }
 }
 
-pub(super) const O_NOFOLLOW_FLAG: i32 = 0o400000;
+pub(super) const O_NOFOLLOW_FLAG: i32 = crate::durable_files::O_NOFOLLOW;
 
 pub(super) fn is_symlink(path: &Path) -> bool {
     path.symlink_metadata()

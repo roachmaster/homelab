@@ -1,7 +1,18 @@
 //! Durable, create-only publication of a directory prepared by its sole writer.
-use super::types::{valid_protected_report_path, FsError};
+#[cfg(any(
+    test,
+    feature = "test-doubles",
+    all(target_os = "linux", target_env = "gnu")
+))]
+use super::types::valid_protected_report_path;
+use super::types::FsError;
 use std::path::Path;
 
+#[cfg(any(
+    test,
+    feature = "test-doubles",
+    all(target_os = "linux", target_env = "gnu")
+))]
 pub(super) fn siblings(from: &Path, to: &Path) -> bool {
     valid_protected_report_path(from)
         && valid_protected_report_path(to)

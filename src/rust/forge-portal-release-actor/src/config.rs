@@ -274,7 +274,7 @@ pub fn read_root(path: &Path, maximum: usize) -> Result<Vec<u8>, String> {
 }
 
 fn libc_o_nofollow_nonblock() -> i32 {
-    0o400000 | 0o0004000 // O_NOFOLLOW | O_NONBLOCK on Linux
+    nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK
 }
 
 /// Write a Root-owned file atomically (write_root).
@@ -304,7 +304,7 @@ pub fn write_root(path: &Path, raw: &[u8], mode: u32, group: u32) -> Result<(), 
     options
         .write(true)
         .create_new(true)
-        .custom_flags(0o400000)
+        .custom_flags(nix::libc::O_NOFOLLOW)
         .mode(mode);
     let result = (|| -> Result<(), String> {
         let mut file = options
