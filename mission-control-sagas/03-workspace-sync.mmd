@@ -6,7 +6,8 @@ flowchart TD
     Sub -->|"ACK after successful coordinator turn"| Socket
     Socket --> Store["Reconcile desired revision and single-writer lease"]
     Store --> Order[("Lease-fenced Sync or Repair Job order")]
-    Order -.->|"Pending trusted Kubernetes controller"| Checkout["Git Job checkpoints dirty edits and fetches main and assigned feature ref"]
+    Order --> Supervisor["Registered workspace supervisor"]
+    Supervisor -->|"Create or observe the same lease-bound Job"| Checkout["Git Job checkpoints dirty edits and fetches main and assigned feature ref"]
     Checkout --> Rebase["Rebase feature onto fetched main"]
     Rebase -->|Conflict| Repair["Persist conflicting paths and both revisions"]
     Repair --> Resume["Continue same repair under a new writer lease"]
@@ -14,7 +15,9 @@ flowchart TD
     Retry -->|"Second stopped failure"| Abort["Admit abort for the original checkpoint"]
     Abort -->|"Bound Pod stopped and checkpoint restored"| Held["Record terminal failure and hold branch"]
     Cancel["Operator cancellation"] -.->|"Pending controller stop and admission"| Abort
-    Rebase -->|Clean| Verify["Candidate verification"]
-    Resume --> Verify
+    Supervisor -->|"Exact Pod UID and completed termination"| Observe["Persist stop observation or retain writer lease"]
+    Observe -->|"Deadline with unknown status"| Stall["One diagnostic for the stalled lease"]
+    Rebase -.->|"Protected candidate handoff pending"| Verify["Candidate verification"]
+    Resume -.-> Verify
     Verify -.->|"Pending protected receipt reader"| Push["Publish assigned branch with explicit force-with-lease"]
     Push -->|Remote advanced| Checkout

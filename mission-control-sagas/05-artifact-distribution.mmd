@@ -1,11 +1,13 @@
 flowchart LR
     %% Dotted edges require the automated global publisher and per-role consumers.
-    Build["Release build Job"] -.-> Global[("Global release PVC")]
+    Order[("Verified release build order")] -.-> Build["Complete role bundle rebuild"]
+    Build -.-> Global[("Global release PVC")]
     Build -.-> Ready["Ready record after verification"]
     Ready --> Relay["Forge outbox relay"]
     Relay --> Stream["JetStream release stream"]
-    Stream -.-> A["Service A consumer"]
-    Stream -.-> B["Service B consumer"]
+    Stream --> Durables["One configured JetStream durable and credential per role"]
+    Durables -.-> A["Service A activation process"]
+    Durables -.-> B["Service B activation process"]
     Global -.->|"Read artifact"| A
     Global -.->|"Read artifact"| B
     A -.-> AStore[("Service A local PVC")]

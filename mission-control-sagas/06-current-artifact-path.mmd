@@ -9,3 +9,7 @@ flowchart LR
     Promote["forge-k8s runtime-release-promote"] -->|"Bind declared role and claim"| Helm["Role Helm release"]
     Claim[("Prepared immutable role PVC")] -->|"Read-only revision mount when selected"| Init
     Helm --> Init
+    Helm --> Confirm["Check deployed Helm revision and observed Deployment generation"]
+    Role -->|"Updated, available and ready replica"| Confirm
+    Claim -->|"Exact bound claim UID when selected"| Confirm
+    Confirm --> Success["Report successful promotion of this role and revision"]

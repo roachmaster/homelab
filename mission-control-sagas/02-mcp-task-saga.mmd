@@ -21,4 +21,9 @@ sequenceDiagram
     NATS-->>Worker: Deliver eligible notification
     Worker->>PG: Resolve ownership before acknowledging
     PG-->>Worker: Acquired, deferred, or resolved
-    Worker->>NATS: Acknowledge durable ownership or delay redelivery
+    alt PostgreSQL committed ownership or resolution
+        Worker->>NATS: Acknowledge on the session that pulled the message
+    else Claim is deferred or the database is unavailable
+        Worker->>NATS: NAK with delay
+    end
+    Note over Worker,NATS: A slow claim sends in-progress before expiry. Redelivery keeps the event ID.

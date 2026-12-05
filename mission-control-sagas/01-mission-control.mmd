@@ -15,5 +15,8 @@ flowchart LR
     Proxy -->|"Unix socket wake"| Control["Workspace coordinator"]
     Control -->|"Lease and Job order"| PG
     NATS -->|"Per-agent durable wakeup"| Control
-    Control -.->|"Pending trusted Job controller"| Git["Assigned branch publication"]
-    Portal -.->|"Protected receipt projection"| Receipts[("CI receipts")]
+    Control -->|"Durable Job order"| Supervisor["Workspace supervisor"]
+    Supervisor -->|"Lease and Pod UID"| Job["Assigned writer Job"]
+    Job -->|"Fetch and rebase"| Git["Assigned agent branch"]
+    Job -.->|"Protected verification and publication handoff pending"| Git
+    Portal -->|"Granted receipt projection"| Receipts[("CI receipts")]
