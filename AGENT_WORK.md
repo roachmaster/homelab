@@ -1,5 +1,32 @@
 # Current Homelab handoff
 
+## Consolidated Mission Control baseline
+
+The archive SHA-256 is `c0a5f698212ad45d14ac343af9030de3d5911c0e7270b84eadd49e8f465c17c3`.
+On main `0e306fc4` plus the five replayed Codex commits, commit `3c4c38fe`
+reconciled 159 features and 884 scenarios. Both previously published feature
+files and all six new saga diagrams are retained. The matched pre-change
+branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
+The evidence directory on Mission Control is
+`/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
+
+The branch now stages one version of the vendor and Forge proxy binaries
+per Pod, with a verified local fallback. Mission Control must publish the
+bootstrap and version directories before adopting the declarations. The
+existing proxy release remains isolated by its default-deny network policy.
+M63 projects new confirmed merge receipts into a durable owner/project target.
+The registered workspace store reads it while holding the workspace row lock,
+including when a replacement connects. The protected PG16 contention test
+now seeds an M28 insertion. The branch component runs with a statement double.
+
+The external merge coordinator closes open retry scope and records correlated
+completion. The MCP gateway routes independently granted cancel and decide
+operations through the runner. Release activation replay now checks the
+actual immutable binary mount and bound claim. Remaining implementation includes
+installed proxy Job execution and Git repair/publication, global release publisher
+and subscribers, and the protected main lock and candidate transaction. Consult
+the scenario ledger for per-scenario receipt scope before promoting any release.
+
 ## Production wiring verification
 
 The workspace ledger and proxy factory share an owner-scoped PostgreSQL
