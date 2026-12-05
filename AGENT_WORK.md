@@ -45,6 +45,14 @@ cleanup and retries confirmation and worker claims after pruning. Run this in
 the protected database suite. The branch counterpart exercises the registered
 SQL session and rejects invalid cleanup counts.
 
+The six presence/auth scenarios now exercise real loopback HTTP, SQLite, PKCE
+and simultaneous static/OAuth clients. Test-only SQL and runner ports record
+effects. Presence validates the original file identity, 0600 mode and trusted
+directory chain, and sets both the byte-derived and 256-page cap on each
+reopen. Its 1 MiB ceiling applies to the main SQLite database file. SQLite
+journaling retains its normal crash-recovery semantics. The six saga diagrams
+identify the pending controller, subscribers and protected release handoffs.
+
 ## Production wiring verification
 
 The workspace ledger and proxy factory share an owner-scoped PostgreSQL

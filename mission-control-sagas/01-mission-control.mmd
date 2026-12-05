@@ -1,20 +1,19 @@
 flowchart LR
     Caller["Portal and MCP clients"] --> Tunnel["Existing Cloudflare tunnel"]
-    Tunnel --> Entry["Mission Control entry"]
-    subgraph K3s["Mission Control K3s"]
-        Entry --> MCP["MCP gateway"]
-        Entry --> Portal["Portal"]
-        MCP --> Runner["Forge work ingress"]
-        MCP -.->|"Read-only SQL & briefs"| PG[("PostgreSQL durable state")]
-        Portal --> Runner
-        Runner --> PG
-        PG --> Relay["Forge event relay"]
-        Relay --> NATS["NATS JetStream"]
-        NATS --> Proxy["Agent proxies (base image)"]
-        BinPVC[("Shared binaries PVC ('latest' symlink)")] -->|"Startup local copy"| Proxy
-        Proxy --> PVC[("Assigned workspace PVCs")]
-        Proxy <-->|"Fetch main & force-with-lease"| Git[("Git remote")]
-        Proxy --> CI["Forge CI verifier"]
-        CI --> Receipts[("Protected CI receipts")]
-        Portal -.->|"Read projections"| Receipts
-    end
+    Tunnel --> Entry["Mission Control ingress"]
+    Entry --> MCP["MCP gateway"]
+    Entry --> Portal["Portal"]
+    MCP -->|"Scoped submit, cancel, decide"| Runner["Forge work ingress"]
+    MCP -->|"Read-only SQL tool"| PG[("PostgreSQL")]
+    MCP -->|"Separately granted admin commands"| PG
+    Runner --> PG
+    PG --> Relay["Forge event relay"] --> NATS["JetStream"]
+    NATS -->|"When worker subscription is enabled"| Worker["Forge coding worker"]
+    Worker -->|"Claim by event ID"| PG
+    BinPVC[("Shared binaries PVC")] -->|"Verify and stage"| Proxy["Installed workspace proxy"]
+    Proxy --> PVC[("Agent PVC")]
+    Proxy -->|"Unix socket wake"| Control["Workspace coordinator"]
+    Control -->|"Lease and Job order"| PG
+    NATS -.->|"Pending workspace subscriber"| Proxy
+    Control -.->|"Pending trusted Job controller"| Git["Assigned branch publication"]
+    Portal -.->|"Protected receipt projection"| Receipts[("CI receipts")]

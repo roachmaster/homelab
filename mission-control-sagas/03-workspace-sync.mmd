@@ -1,14 +1,14 @@
 flowchart TD
-    Trigger["Pod startup or JetStream main-updated wakeup"] --> Dirty{"Uncommitted edits or stale lock?"}
-    Dirty -->|"Yes"| Checkpoint["Clear orphaned lock & checkpoint edits under PVC authority"]
-    Dirty -->|"No"| Fetch["Fetch latest main and assigned feature branch"]
-    Checkpoint --> Fetch
-    Fetch --> Rebase["Attempt git rebase onto main"]
-    Rebase --> Outcome{"Rebase result"}
-    Outcome -->|"Clean"| Checks["Run offline hermetic checks & >85% coverage"]
-    Checks -->|"Pass"| Push["Publish via force-with-lease push & record revisions"]
-    Push -->|"Remote advanced"| Fetch
-    Outcome -->|"Conflict"| Assign["Keep pod operational, hold new claims & assign repair to own agent"]
-    Assign --> Repair{"Owning agent repair (max 1 retry)"}
-    Repair -->|"Resolved"| Checks
-    Repair -->|"2nd failure"| Abort["Abort rebase to pre-rebase tip & surface terminal repair failure"]
+    Boot["Pod startup and periodic proxy wake"] --> Socket["Installed proxy wakes trusted coordinator"]
+    Merge["Confirmed main merge"] --> Desired[("Desired revision and outbox")]
+    Desired -.->|"Pending workspace event relay and subscriber"| Socket
+    Socket --> Store["Reconcile desired revision and single-writer lease"]
+    Store --> Order[("Lease-fenced Sync or Repair Job order")]
+    Order -.->|"Pending trusted Kubernetes controller"| Checkout["Git Job checkpoints dirty edits and fetches main and assigned feature ref"]
+    Checkout --> Rebase["Rebase feature onto fetched main"]
+    Rebase -->|Conflict| Repair["Persist conflicting paths and both revisions"]
+    Repair -.->|"Pending production retry and cancellation scheduling"| Resume["Continue same repair or abort to checkpoint"]
+    Rebase -->|Clean| Verify["Candidate verification"]
+    Resume --> Verify
+    Verify -.->|"Pending protected receipt reader"| Push["Publish assigned branch with explicit force-with-lease"]
+    Push -->|Remote advanced| Checkout

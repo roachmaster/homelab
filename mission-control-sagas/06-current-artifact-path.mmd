@@ -6,3 +6,6 @@ flowchart LR
     Root -->|"Read-only hostPath"| Init["K3s init containers copy and verify"]
     Init --> Vol[("Pod runtime emptyDir")]
     Vol --> Role["Shared image launches FORGE_ROLE"]
+    Promote["forge-k8s runtime-release-promote"] -->|"Bind declared role and claim"| Helm["Role Helm release"]
+    Claim[("Prepared immutable role PVC")] -->|"Read-only revision mount when selected"| Init
+    Helm --> Init

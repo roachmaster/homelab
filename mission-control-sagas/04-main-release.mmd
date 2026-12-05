@@ -1,11 +1,12 @@
 flowchart LR
+    %% Target workflow. The project-wide merge gate and durable candidate-before-unlock handoff remain open.
     Merge["Reviewed change lands on main"] --> CI["Protected main verification"]
     CI --> Gate{"Required evidence passes?"}
-    Gate -->|"No"| Repair["Keep merge and hold ordinary merges"]
+    Gate -.->|"No"| Repair["Keep merge and hold ordinary merges"]
     Repair --> Follow["Reviewed repair enters main"]
     Follow --> CI
-    Gate -->|"Yes"| Candidate["Commit receipt and release candidate"]
-    Candidate --> Unlock["Release main merge lock"]
-    Candidate --> Ref["Check ancestry and advance release ref"]
-    Ref --> Build["Build and verify release bundle"]
-    Build --> Publish["Publish complete bundle and record ready event"]
+    Gate -.->|"Yes"| Candidate["Commit receipt and release candidate"]
+    Candidate -.-> Unlock["Release main merge lock"]
+    Candidate -.-> Ref["Check ancestry and advance release ref"]
+    Ref -.-> Build["Build and verify release bundle"]
+    Build -.-> Publish["Publish complete bundle and record ready event"]
