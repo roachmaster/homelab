@@ -6,7 +6,7 @@ use forge_postgres::io_client::{
     DatabaseRow, FixtureColumn, SessionClient, SessionProvider, Statement, StatementClient,
     StatementKind, StatementResult, TransactionBody, TransactionMode,
 };
-use forge_postgres::jetstream_outbox::PgOutbox;
+use forge_postgres::jetstream_outbox::{PgDeliveryAlerts, PgOutbox};
 use forge_postgres::{AdapterError, PgConfig};
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::event_delivery::{
@@ -29,6 +29,7 @@ enum Sql {
     Pending(Vec<Uuid>),
     Confirm(Uuid),
     Prune(i32, Option<i32>),
+    Alert(bool),
     WorkspacePending(Uuid),
     WorkspaceConfirm(Uuid),
 }
@@ -83,6 +84,26 @@ impl StatementClient for Session {
     fn execute(&mut self, request: Statement<'_>) -> Result<StatementResult, AdapterError> {
         let mut script = self.db.0.lock().unwrap();
         let action = script.sql.pop_front().expect("unexpected outbox statement");
+        if let Sql::Alert(confirmed) = action {
+            assert_eq!(request.kind, StatementKind::OptionalRow);
+            assert_eq!(
+                request.sql,
+                "SELECT forge_event_relay_api.record_max_delivery($1,$2,$3,$4,$5)"
+            );
+            assert_eq!(request.parameters.len(), 5);
+            assert_eq!(argument::<String>(&request, 0, Type::TEXT), "receipt");
+            assert_eq!(argument::<String>(&request, 1, Type::TEXT), PROFILE);
+            assert_eq!(argument::<i64>(&request, 2, Type::INT8), 42);
+            assert_eq!(argument::<i64>(&request, 3, Type::INT8), 8);
+            assert_eq!(argument::<Uuid>(&request, 4, Type::UUID), FIRST);
+            return Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
+                vec![FixtureColumn::new(
+                    "record_max_delivery",
+                    Type::BOOL,
+                    &confirmed,
+                )],
+            ))));
+        }
         if let Sql::Prune(limit, count) = action {
             assert_eq!(request.kind, StatementKind::OptionalRow);
             assert_eq!(
@@ -104,7 +125,7 @@ impl StatementClient for Session {
             script.sessions.push(relay);
         }
         match action {
-            Sql::Prune(_, _) => unreachable!(),
+            Sql::Prune(_, _) | Sql::Alert(_) => unreachable!(),
             Sql::WorkspacePending(id) => {
                 assert_eq!(request.kind, StatementKind::Rows);
                 assert_eq!(
@@ -415,4 +436,43 @@ fn workspace_merge_acknowledgment_loss_replays_the_same_event_before_confirming_
     assert!(world.db.0.lock().unwrap().confirmed.is_empty());
     assert_eq!(relay.run_once(LIMIT), Ok(1));
     world.confirmed(&[FIRST]).unwrap();
+}
+
+#[test]
+fn broker_advisory_reaches_the_registered_sql_session_before_its_ack() {
+    use forge_work::event_delivery::max_delivery::record_before_ack;
+    let world = World::default();
+    let store = PgDeliveryAlerts(PgOutbox::with_sessions(
+        DatabaseSessionFactory::with_provider(
+            PgConfig::new("relay-fixture"),
+            Arc::new(world.db.clone()),
+        ),
+    ));
+    world.expect([Sql::Alert(false), Sql::Alert(true), Sql::Alert(true)], []);
+    let subject = format!("$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.FORGE_TASKS.{PROFILE}");
+    let payload=serde_json::json!({"type":"io.nats.jetstream.advisory.v1.max_deliver","id":"receipt","stream":"FORGE_TASKS","consumer":PROFILE,"stream_seq":42,"deliveries":8}).to_string();
+    let mut acks = 0;
+    for (expected, remaining) in [(false, 2), (false, 1), (true, 0)] {
+        let result = record_before_ack(
+            &subject,
+            payload.as_bytes(),
+            |a| {
+                assert_eq!((a.sequence, a.pool.as_str()), (42, PROFILE));
+                Ok(Some(FIRST.to_string()))
+            },
+            &store,
+            || {
+                assert_eq!(world.db.0.lock().unwrap().sql.len(), remaining);
+                acks += 1;
+                if acks == 1 {
+                    Err(DeliveryError::Publisher("ack response lost".into()))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(result.is_ok(), expected);
+    }
+    assert_eq!(acks, 2);
+    assert!(world.db.0.lock().unwrap().sql.is_empty());
 }

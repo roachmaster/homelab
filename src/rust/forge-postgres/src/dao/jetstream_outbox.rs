@@ -4,6 +4,7 @@ use crate::boot::DatabaseSessionFactory;
 use crate::io_client::DatabaseRow;
 use crate::{AdapterError, DatabaseSession, PgConfig};
 use forge_core::{io_client::IoClient, provider::Factory};
+use forge_work::event_delivery::max_delivery::DeliveryDiagnostic;
 use forge_work::event_delivery::{
     DeliveryError, DeliveryEvent, DeliveryKind, OutboxRequest, OutboxResponse,
     DELIVERY_SCHEMA_VERSION, MAX_BATCH,
@@ -138,6 +139,49 @@ impl IoClient for PgOutbox {
                 Ok(OutboxResponse::Confirmed)
             }
         }
+    }
+}
+
+pub struct PgDeliveryAlerts(pub PgOutbox);
+
+impl PgDeliveryAlerts {
+    /// The installed relay must be able to enroll and record before reporting ready.
+    pub fn check_ready(&self) -> Result<(), DeliveryError> {
+        if self.0.with_session(|db| {
+            db.call_bool("SELECT forge_event_relay_api.delivery_alerts_ready()", &[])
+        })? {
+            Ok(())
+        } else {
+            Err(DeliveryError::Store(
+                "max-delivery storage unavailable".into(),
+            ))
+        }
+    }
+}
+
+impl IoClient for PgDeliveryAlerts {
+    type Request = DeliveryDiagnostic;
+    type Response = ();
+    type Error = DeliveryError;
+
+    fn execute(&self, diagnostic: DeliveryDiagnostic) -> Result<(), DeliveryError> {
+        let a = diagnostic.advisory;
+        let committed = self.0.with_session(|db| {
+            db.call_bool(
+                "SELECT forge_event_relay_api.record_max_delivery($1,$2,$3,$4,$5)",
+                &[
+                    &a.advisory_id,
+                    &a.pool,
+                    &a.sequence,
+                    &a.deliveries,
+                    &diagnostic.event,
+                ],
+            )
+        })?;
+        if !committed {
+            return Err(DeliveryError::Contract("unconfirmed delivery diagnostic"));
+        }
+        Ok(())
     }
 }
 

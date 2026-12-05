@@ -527,6 +527,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=70) A
 \ir migrations/0070_expired_merge_observation.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(70,'expired_merge_observation');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=71) AS apply_0071
+\gset
+\if :apply_0071
+\ir migrations/0071_task_delivery_advisories.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(71,'task_delivery_advisories');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

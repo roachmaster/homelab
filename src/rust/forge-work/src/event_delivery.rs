@@ -2,6 +2,7 @@
 
 pub mod consumer;
 pub mod delivery_advice;
+pub mod max_delivery;
 mod retry;
 
 pub use retry::RelayRetry;

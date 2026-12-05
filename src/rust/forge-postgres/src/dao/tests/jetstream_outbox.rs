@@ -337,3 +337,98 @@ fn jetstream_claim_leases_only_the_task_addressed_by_the_event() {
         older_task.to_string(),
     );
 }
+
+/// A broker's stream sequence may be reused, and a duplicate outside its window
+/// may carry a new sequence. Only exact scoped publication evidence can link an alert.
+#[test]
+fn max_delivery_links_only_a_confirmed_owner_event_and_survives_lost_ack() {
+    use crate::jetstream_outbox::PgDeliveryAlerts;
+    use forge_work::event_delivery::max_delivery::{DeliveryDiagnostic, MaxDelivery};
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let mut admin = PgSession::connect(config(&cluster, "postgres", "fixture")).unwrap();
+    admin
+        .execute_count(
+            "INSERT INTO forge_agent.jetstream_relay_owners VALUES('fixture'),('other')",
+            &[],
+        )
+        .unwrap();
+    let (task, event) = create_task(&mut admin, "fixture");
+    let (_, other) = create_task(&mut admin, "other");
+    let relay = PgOutbox::new(config(&cluster, "forge_event_relay", "fixture"));
+    let store = PgDeliveryAlerts(PgOutbox::new(config(
+        &cluster,
+        "forge_event_relay",
+        "fixture",
+    )));
+    let diagnostic = |id: &str, seq, event| DeliveryDiagnostic {
+        advisory: MaxDelivery {
+            advisory_id: id.into(),
+            pool: "muse-db-primary".into(),
+            sequence: seq,
+            deliveries: 8,
+        },
+        event,
+    };
+    let record = |id: &str, seq, event| store.execute(diagnostic(id, seq, event));
+    assert!(store.check_ready().is_ok());
+    record("early", 1, Some(event)).unwrap();
+    record("unknown", 33, None).unwrap();
+    record("foreign", 37, None).unwrap();
+    record("foreign", 37, Some(other)).unwrap();
+    assert!(admin.call_bool("SELECT count(*)=3 AND count(owner_id)=0 AND count(event_id)=0 FROM forge_agent.task_delivery_alerts",&[]).unwrap());
+    assert!(
+        matches!(relay.execute(OutboxRequest::Pending{limit:8}),Ok(OutboxResponse::Pending(events)) if events.len()==1)
+    );
+    assert_eq!(
+        relay
+            .execute(OutboxRequest::Confirm {
+                event_id: event,
+                receipt: PublishReceipt {
+                    stream: TASK_STREAM.into(),
+                    sequence: 1
+                }
+            })
+            .unwrap(),
+        OutboxResponse::Confirmed
+    );
+    assert!(admin.call_bool("SELECT event_id=$1 AND owner_id='fixture' FROM forge_agent.task_delivery_alerts WHERE advisory_id='early'",&[&event]).unwrap(), "later confirmation links the alert before advisory replay");
+    record("early", 1, Some(event)).unwrap();
+    record("early", 1, None).unwrap();
+    let foreign_store = PgDeliveryAlerts(PgOutbox::new(config(
+        &cluster,
+        "forge_event_relay",
+        "other",
+    )));
+    assert!(foreign_store
+        .execute(diagnostic("early", 1, Some(event)))
+        .is_err());
+    assert!(record("early", 1, Some(other)).is_err());
+    assert!(record("early", 2, Some(event)).is_err());
+    record("duplicate-window", 2, Some(event)).unwrap();
+    assert!(admin.call_bool("SELECT count(*)=1 FROM forge_agent.task_delivery_alerts WHERE event_id=$1 AND owner_id='fixture' AND stream_sequence=1",&[&event]).unwrap());
+    let mut reader =
+        PgSession::connect(config(&cluster, "forge_coding_reconciler", "fixture")).unwrap();
+    let inspect =
+        "SELECT count(*) FROM forge_coding_reconciler_api.task_delivery_alerts WHERE task_id=$1";
+    assert_eq!(
+        reader.call_scalar::<i64>(inspect, &[&task]).unwrap(),
+        Some(0)
+    );
+    admin.execute_count("INSERT INTO forge_agent.delivery_capability_grants VALUES('forge_coding_reconciler','fixture','homelab','observe',true)",&[]).unwrap();
+    assert_eq!(
+        reader.call_scalar::<i64>(inspect, &[&task]).unwrap(),
+        Some(1)
+    );
+    assert!(reader
+        .query_rows("SELECT * FROM forge_agent.task_delivery_alerts", &[])
+        .is_err());
+    assert!(admin
+        .call_bool(
+            "SELECT count(*)=1 FROM forge_agent.coding_events WHERE task_id=$1",
+            &[&task]
+        )
+        .unwrap());
+}

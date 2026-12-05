@@ -1,8 +1,14 @@
 //! Run the PostgreSQL outbox relay as a Forge microservice.
 
-use forge_clients::jetstream::{Credentials, JetStreamSession, PublishRequest};
+use forge_clients::jetstream::{
+    AcknowledgeClient, Credentials, JetStreamSession, PublishRequest, PullClient, PullRequest,
+    ADVISORY_CONSUMER, ADVISORY_STREAM,
+};
 use forge_core::io_client::IoClient;
-use forge_postgres::{jetstream_outbox::PgOutbox, PgConfig};
+use forge_postgres::{
+    jetstream_outbox::{PgDeliveryAlerts, PgOutbox},
+    PgConfig,
+};
 use forge_work::event_delivery::{
     DeliveryError, DeliveryEvent, OutboxRelay, PublishReceipt, RelayRetry,
 };
@@ -44,6 +50,47 @@ impl IoClient for Publisher<'_> {
             sequence: receipt.sequence,
         })
     }
+}
+
+/// Consume one durable broker incident. An unconfirmed SQL write or lost
+/// broker ACK is retried using the original server advisory identity.
+fn consume_advisory(
+    session: &JetStreamSession,
+    store: &PgDeliveryAlerts,
+) -> Result<(), DeliveryError> {
+    let broker_error =
+        |e: forge_clients::jetstream::JetStreamError| DeliveryError::Publisher(e.to_string());
+    store.check_ready()?;
+    let Some(message) = PullClient(session)
+        .execute(PullRequest {
+            stream: ADVISORY_STREAM,
+            consumer: ADVISORY_CONSUMER.into(),
+            wait: Duration::from_millis(100),
+        })
+        .map_err(broker_error)?
+    else {
+        return Ok(());
+    };
+    let ack = AcknowledgeClient {
+        session,
+        delivery: &message,
+    };
+    let result = forge_work::event_delivery::max_delivery::record_before_ack(
+        message.subject(),
+        message.payload(),
+        |a| {
+            session
+                .original_dispatch_id(&message, &a.pool, a.sequence as u64)
+                .map_err(broker_error)
+        },
+        store,
+        || ack.execute(()).map_err(broker_error),
+    );
+    if result.is_err() {
+        ack.retry_after(Duration::from_secs(5))
+            .map_err(broker_error)?;
+    }
+    result
 }
 
 fn env(name: &str) -> Result<String, String> {
@@ -98,6 +145,9 @@ fn run() -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     session.check_streams().map_err(|error| error.to_string())?;
     let relay = OutboxRelay::new(PgOutbox::new(pg.clone()), Publisher(&session));
+    let alerts = PgDeliveryAlerts(PgOutbox::new(pg.clone()));
+    let mut advisory_retry = RelayRetry::default();
+    let mut next_advisory = Instant::now();
     let workspaces = OutboxRelay::new(PgOutbox::new(pg).workspace_wakeups(), Publisher(&session));
     let mut retry = RelayRetry::default();
     let mut next_prune = Instant::now();
@@ -122,6 +172,17 @@ fn run() -> Result<(), String> {
                 }
             }
         }
+        if Instant::now() >= next_advisory {
+            if let Err(error) = consume_advisory(&session, &alerts) {
+                if !advisory_retry.recovering() {
+                    eprintln!("forge-event-relay delivery advisory: {error}");
+                }
+                next_advisory = Instant::now() + advisory_retry.failure_delay();
+            } else {
+                advisory_retry.reset();
+                next_advisory = Instant::now();
+            }
+        }
         if Instant::now() >= next_prune {
             if let Err(error) = relay.prune_confirmed(BATCH) {
                 eprintln!("forge-event-relay retention: {error}");
@@ -130,7 +191,9 @@ fn run() -> Result<(), String> {
         }
         match turn {
             Ok(published) => {
-                if retry.recovering() || !Path::new(READY).is_file() {
+                if advisory_retry.recovering() {
+                    clear_ready().map_err(|_| "cannot clear advisory readiness".to_string())?;
+                } else if retry.recovering() || !Path::new(READY).is_file() {
                     fs::write(READY, b"ready\n")
                         .map_err(|_| "cannot record relay readiness".to_string())?;
                 }

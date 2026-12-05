@@ -186,6 +186,7 @@ fn published_workspace_wakes_fan_out_and_ack_independently() {
             credentials: broker.credentials("admin"),
             topology: Topology {
                 task_max_bytes: 8 << 20,
+                task_max_deliver: Some(2),
                 release_max_bytes: 8 << 20,
                 release_max_age: Duration::from_secs(600),
                 task_pools: vec!["grok-primary".into()],
@@ -259,4 +260,122 @@ fn published_workspace_wakes_fan_out_and_ack_independently() {
         }
         assert!(pull().is_none(), "acknowledged delivery remained pending");
     }
+}
+
+#[test]
+#[ignore = "dedicated disposable JetStream in protected main"]
+fn exhausted_task_emits_a_durable_advisory_with_its_original_publisher_id() {
+    use forge_clients::jetstream::{ADVISORY_CONSUMER, ADVISORY_STREAM, TASK_STREAM};
+    let mut broker = Broker::start();
+    let endpoint = broker.endpoint();
+    let topology = |limit| Topology {
+        task_max_bytes: 8 << 20,
+        task_max_deliver: limit,
+        release_max_bytes: 8 << 20,
+        release_max_age: Duration::from_secs(600),
+        task_pools: vec!["grok-primary".into()],
+        retire_empty_task_consumers: vec![],
+        release_consumers: vec!["portal".into()],
+        workspace_consumers: vec![],
+    };
+    let configure = |limit| {
+        SystemJetStream
+            .execute(ConfigureRequest {
+                endpoint: endpoint.clone(),
+                credentials: broker.credentials("admin"),
+                topology: topology(limit),
+            })
+            .unwrap()
+    };
+    configure(None);
+    let publisher = JetStreamSession::connect(
+        &endpoint,
+        broker.credentials("publisher"),
+        "_INBOX.FORGE.PUBLISHER",
+    )
+    .unwrap();
+    let worker = JetStreamSession::connect(
+        &endpoint,
+        broker.credentials("worker"),
+        "_INBOX.FORGE.WORKER",
+    )
+    .unwrap();
+    let id = "71b77c39-b535-41c0-94ea-0c77bb586800";
+    let publish = publisher
+        .execute(PublishRequest {
+            stream: TASK_STREAM.into(),
+            subject: "forge.tasks.dispatch.grok-primary".into(),
+            message_id: id.into(),
+            payload: b"invalid task body".to_vec(),
+        })
+        .unwrap();
+    let pull = || {
+        PullClient(&worker)
+            .execute(PullRequest {
+                stream: TASK_STREAM,
+                consumer: "grok-primary".into(),
+                wait: Duration::from_millis(500),
+            })
+            .unwrap()
+    };
+    let first = pull().unwrap();
+    assert_eq!(first.delivery_count().unwrap(), 1);
+    configure(Some(2));
+    AcknowledgeClient {
+        session: &worker,
+        delivery: &first,
+    }
+    .retry_after(Duration::from_millis(25))
+    .unwrap();
+    let second = pull().unwrap();
+    assert_eq!(
+        second.delivery_count().unwrap(),
+        2,
+        "updating the existing consumer must preserve pending state"
+    );
+    AcknowledgeClient {
+        session: &worker,
+        delivery: &second,
+    }
+    .retry_after(Duration::from_millis(25))
+    .unwrap();
+    assert!(pull().is_none());
+    let advisory = || {
+        PullClient(&publisher)
+            .execute(PullRequest {
+                stream: ADVISORY_STREAM,
+                consumer: ADVISORY_CONSUMER.into(),
+                wait: Duration::from_secs(2),
+            })
+            .unwrap()
+    };
+    let first = advisory().unwrap();
+    assert_eq!(
+        first.subject(),
+        "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.FORGE_TASKS.grok-primary"
+    );
+    let body: serde_json::Value = serde_json::from_slice(first.payload()).unwrap();
+    assert_eq!(body["stream_seq"], publish.sequence);
+    assert_eq!(body["deliveries"], 2);
+    assert_eq!(
+        publisher
+            .original_dispatch_id(&first, "grok-primary", publish.sequence)
+            .unwrap()
+            .as_deref(),
+        Some(id)
+    );
+    AcknowledgeClient {
+        session: &publisher,
+        delivery: &first,
+    }
+    .retry_after(Duration::from_millis(25))
+    .unwrap();
+    let replay = advisory().unwrap();
+    assert_eq!(replay.payload(), first.payload());
+    AcknowledgeClient {
+        session: &publisher,
+        delivery: &replay,
+    }
+    .execute(())
+    .unwrap();
 }

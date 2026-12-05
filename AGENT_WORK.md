@@ -49,6 +49,21 @@ unresolved submission remain held. The periodic branch reconciler checks
 the epoch and open PRs before releasing a settled terminal workflow.
 Protect real contention and cutover assertions with disposable PostgreSQL 16.
 
+At `21ada1e6`, all eleven local checks passed. Of the 884 scenario keys,
+639 have typed branch receipts, 243 lack one, and two historical incidents
+link to their pinpoint tests. The evidence ZIP in the Mission Control Drive
+folder is `Homelab Mission Control evidence 21ada1e6.zip` (SHA-256
+`39e70d9e6f7c5766094341620c7b649e6696627b1b15b582ad9bea81660203f4`).
+M71 captures broker max-delivery advisories before changing any consumer.
+The relay checks the SQL route, commits an alert and acknowledges afterward.
+Only a confirmed owner, event, pool and stream sequence link the alert to a
+task. The protected delivery observer can read its own project's alerts.
+Late publication confirmation reconciles early observations. Mission Control
+continues unlimited broker redelivery until exhausted originals can be
+safely retired and eligible work independently republished. The protected
+broker and PostgreSQL suites exercise the finite ceiling and its recovery
+evidence. A guarded PostgreSQL test return supplies no branch receipt.
+
 The Pod now stages Forge and vendor executables as one verified local bundle.
 Its staged proxy sends only a wake byte to a fixed Unix socket. A separate
 trusted coordinator uses the existing K3s peer-authenticated PostgreSQL socket

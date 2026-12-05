@@ -1,7 +1,7 @@
 //! Bounded, synchronous JetStream adapter for Forge IoClient consumers.
 
 use async_nats::jetstream::{
-    consumer::{pull, AckPolicy, DeliverPolicy},
+    consumer::{pull, AckPolicy, DeliverPolicy, FromConsumer},
     message::PublishMessage,
     stream::{self, DiscardPolicy, RetentionPolicy, StorageType},
     AckKind, Context, Message,
@@ -13,6 +13,9 @@ use tokio::runtime::{Builder, Runtime};
 
 pub const TASK_STREAM: &str = "FORGE_TASKS";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
+pub const ADVISORY_STREAM: &str = "FORGE_TASK_ADVISORIES";
+pub const ADVISORY_CONSUMER: &str = "forge-relay";
+const MAX_DELIVERY_SUBJECT: &str = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.FORGE_TASKS.*";
 const TASK_ROOT: &str = "forge.tasks.dispatch";
 pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
 const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
@@ -27,6 +30,7 @@ pub struct Credentials {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Topology {
     pub task_max_bytes: i64,
+    pub task_max_deliver: Option<i64>,
     pub release_max_bytes: i64,
     pub release_max_age: Duration,
     pub task_pools: Vec<String>,
@@ -103,7 +107,7 @@ impl IoClient for PullClient<'_> {
     fn execute(&self, request: PullRequest) -> Result<Self::Response, Self::Error> {
         if !matches!(
             request.stream,
-            TASK_STREAM | RELEASE_STREAM | WORKSPACE_STREAM
+            TASK_STREAM | RELEASE_STREAM | WORKSPACE_STREAM | ADVISORY_STREAM
         ) || request.wait.is_zero()
             || request.wait > TIMEOUT
         {
@@ -230,6 +234,44 @@ impl JetStreamSession {
         Ok(Self { runtime, context })
     }
 
+    /// Look up only a dispatch from this advisory's original stream generation.
+    /// Corrupt dispatch bodies are still attributable through the bound publisher header.
+    pub fn original_dispatch_id(
+        &self,
+        advisory: &Delivery,
+        pool: &str,
+        sequence: u64,
+    ) -> Result<Option<String>, JetStreamError> {
+        let metadata = advisory.0.info().map_err(|_| failed("advisory metadata"))?;
+        if metadata.stream != ADVISORY_STREAM
+            || metadata.consumer != ADVISORY_CONSUMER
+            || sequence == 0
+        {
+            return Err(failed("unexpected advisory route"));
+        }
+        self.runtime.block_on(async {
+            let stream = self
+                .context
+                .get_stream_no_info(TASK_STREAM)
+                .await
+                .map_err(|_| failed("task stream lookup"))?;
+            match stream.get_raw_message(sequence).await {
+                Ok(m)
+                    if m.sequence == sequence
+                        && m.time <= metadata.published
+                        && m.subject.as_str() == format!("{TASK_ROOT}.{pool}") =>
+                {
+                    Ok(m.headers.get("Nats-Msg-Id").map(ToString::to_string))
+                }
+                Ok(_) => Ok(None),
+                Err(e) if matches!(e.kind(), stream::RawMessageErrorKind::NoMessageFound) => {
+                    Ok(None)
+                }
+                Err(_) => Err(failed("original task lookup")),
+            }
+        })
+    }
+
     pub fn check_connection(&self) -> Result<(), JetStreamError> {
         self.runtime
             .block_on(async { tokio::time::timeout(TIMEOUT, self.context.client().flush()).await })
@@ -268,6 +310,20 @@ impl JetStreamSession {
                 max_age: topology.release_max_age,
                 ..stream_defaults()
             };
+            // Establish durable capture before changing any live consumer's redelivery limit.
+            let diagnostics = ensure_stream(
+                &self.context,
+                stream::Config {
+                    name: ADVISORY_STREAM.into(),
+                    subjects: vec![MAX_DELIVERY_SUBJECT.into()],
+                    retention: RetentionPolicy::WorkQueue,
+                    discard: DiscardPolicy::New,
+                    max_bytes: topology.release_max_bytes,
+                    ..stream_defaults()
+                },
+            )
+            .await?;
+            ensure_consumer(&diagnostics, ADVISORY_CONSUMER, MAX_DELIVERY_SUBJECT, None).await?;
             let tasks = ensure_stream(&self.context, task_config).await?;
             let workspaces = stream::Config {
                 name: WORKSPACE_STREAM.into(),
@@ -278,14 +334,20 @@ impl JetStreamSession {
             if !topology.workspace_consumers.is_empty() {
                 let wakes = ensure_stream(&self.context, workspaces).await?;
                 for proxy in &topology.workspace_consumers {
-                    ensure_consumer(&wakes, proxy, WORKSPACE_SUBJECT).await?;
+                    ensure_consumer(&wakes, proxy, WORKSPACE_SUBJECT, None).await?;
                 }
             }
             for pool in &topology.task_pools {
-                ensure_consumer(&tasks, pool, &format!("{TASK_ROOT}.{pool}")).await?;
+                ensure_consumer(
+                    &tasks,
+                    pool,
+                    &format!("{TASK_ROOT}.{pool}"),
+                    topology.task_max_deliver,
+                )
+                .await?;
             }
             for service in &topology.release_consumers {
-                ensure_consumer(&releases, service, RELEASE_SUBJECT).await?;
+                ensure_consumer(&releases, service, RELEASE_SUBJECT, None).await?;
             }
             retire_empty_consumers(&tasks, &topology.retire_empty_task_consumers).await?;
             Ok(ConfigureReport {
@@ -369,6 +431,7 @@ async fn ensure_consumer(
     stream: &stream::Stream,
     name: &str,
     subject: &str,
+    max_deliver: Option<i64>,
 ) -> Result<(), JetStreamError> {
     let consumer = stream
         .get_or_create_consumer(
@@ -378,7 +441,7 @@ async fn ensure_consumer(
                 filter_subject: subject.into(),
                 ack_policy: AckPolicy::Explicit,
                 deliver_policy: DeliverPolicy::All,
-                max_deliver: -1,
+                max_deliver: max_deliver.unwrap_or(-1),
                 max_ack_pending: 32,
                 ..Default::default()
             },
@@ -389,12 +452,28 @@ async fn ensure_consumer(
     if actual.filter_subject != subject
         || actual.ack_policy != AckPolicy::Explicit
         || actual.deliver_policy != DeliverPolicy::All
-        || actual.max_deliver != -1
         || actual.max_ack_pending != 32
     {
         return Err(JetStreamError(format!(
             "JetStream consumer {name} differs from its declaration"
         )));
+    }
+    let desired = max_deliver.unwrap_or(-1);
+    if actual.max_deliver != desired {
+        if max_deliver.is_none() || actual.max_deliver != -1 {
+            return Err(failed("consumer delivery limit drift"));
+        }
+        // Keep the durable, its offsets, ack_wait and every unrelated server setting.
+        let mut config = pull::Config::try_from_consumer_config(actual.clone())
+            .map_err(|_| failed("existing pull configuration"))?;
+        config.max_deliver = desired;
+        let updated = stream
+            .update_consumer(config)
+            .await
+            .map_err(|_| failed("update task delivery limit"))?;
+        if updated.cached_info().config.max_deliver != desired {
+            return Err(failed("unconfirmed task delivery limit"));
+        }
     }
     Ok(())
 }

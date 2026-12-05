@@ -184,7 +184,7 @@ backend-suites:
 		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
 	fi; \
 	set +e; \
-	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_forge_postgres_boot >"$$log" 2>&1; \
+	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_forge_postgres_boot --test bdd_jetstream_consumer_bounds >"$$log" 2>&1; \
 	rc=$$?; \
 	set -e; \
 	cat "$$log"; \

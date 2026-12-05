@@ -22,6 +22,8 @@ const MIB: i64 = 1024 * 1024;
 #[serde(deny_unknown_fields)]
 struct Declaration {
     task_max_bytes: i64,
+    #[serde(default)]
+    task_max_deliver: Option<i64>,
     release_max_bytes: i64,
     release_max_age_seconds: u64,
     task_pools: Vec<String>,
@@ -34,7 +36,10 @@ struct Declaration {
 
 impl Declaration {
     fn topology(self) -> Result<Topology, K8sError> {
-        if !(MIB..=512 * MIB).contains(&self.task_max_bytes)
+        if self
+            .task_max_deliver
+            .is_some_and(|n| !(2..=100).contains(&n))
+            || !(MIB..=512 * MIB).contains(&self.task_max_bytes)
             || !(MIB..=128 * MIB).contains(&self.release_max_bytes)
             || !(60..=31 * 86400).contains(&self.release_max_age_seconds)
         {
@@ -61,6 +66,7 @@ impl Declaration {
         }
         Ok(Topology {
             task_max_bytes: self.task_max_bytes,
+            task_max_deliver: self.task_max_deliver,
             release_max_bytes: self.release_max_bytes,
             release_max_age: Duration::from_secs(self.release_max_age_seconds),
             task_pools: self.task_pools,
