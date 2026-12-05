@@ -4,6 +4,8 @@
 //! receipts through them; the external delivery module reuses
 //! them in P5). Errors carry the Python ValueError messages.
 
+pub(crate) mod verification_packet;
+
 use serde_json::Value;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;

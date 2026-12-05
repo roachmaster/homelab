@@ -159,61 +159,28 @@ impl TrustedDeliveryPort {
         )?);
         let jenkins_gid = (self.spool_group)("jenkins")
             .ok_or_else(|| DeliveryError::value("Unknown jenkins group".to_string()))?;
-        if !path.exists() {
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                std::fs::DirBuilder::new()
-                    .mode(0o750)
-                    .create(&path)
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-            }
-            std::os::unix::fs::chown(&path, Some(self.owner), Some(jenkins_gid))
-                .map_err(|error| DeliveryError::value(error.to_string()))?;
-            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o750))
-                .map_err(|error| DeliveryError::value(error.to_string()))?;
-        } else if path
-            .symlink_metadata()
-            .map(|meta| meta.file_type().is_symlink())
-            .unwrap_or(false)
-        {
-            return value_error("Unsafe CI submission");
-        }
         let record =
             submission_request_record(request, &plan, &branch_scope, &sha256_hex(&bundle))?;
-        let request_path = path.join("request.json");
-        if request_path.exists() {
-            let existing = parse_json(&read_private(&request_path, 65536, Some(self.owner))?)?;
-            if existing != record {
-                return value_error("CI submission identity conflict");
-            }
-        } else {
-            let bundle_path = path.join("candidate.bundle");
-            {
-                use std::io::Write;
-                use std::os::unix::fs::OpenOptionsExt;
-                let mut options = std::fs::OpenOptions::new();
-                options
-                    .write(true)
-                    .create_new(true)
-                    .custom_flags(0o400000)
-                    .mode(0o440);
-                let mut file = options
-                    .open(&bundle_path)
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-                std::os::unix::fs::chown(&bundle_path, Some(self.owner), Some(jenkins_gid))
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-                file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o440))
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-                file.write_all(&bundle)
-                    .and_then(|_| file.sync_all())
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-            }
-            crate::durable_files::durable_json_group(
-                &request_path,
-                &record,
-                Some(jenkins_gid),
-                0o440,
-            )?;
+        let mut encoded = canonical_bytes(&record);
+        encoded.push(b'\n');
+        let result = self
+            .submission_files
+            .execute(
+                crate::boot::PublicationFsRequest::PublishVerificationPacket {
+                    directory: path.clone(),
+                    group: jenkins_gid,
+                    bundle,
+                    request: encoded,
+                },
+            )
+            .map_err(|e| match e {
+                crate::boot::PublicationFsError::Busy => {
+                    DeliveryError::Unavailable("verifier packet is still being staged".into())
+                }
+                other => DeliveryError::value(other.to_string()),
+            })?;
+        if !matches!(result, crate::boot::PublicationFsResponse::Written) {
+            return value_error("Verifier packet was not confirmed");
         }
         Ok((path, record))
     }
@@ -224,9 +191,14 @@ impl TrustedDeliveryPort {
         require_lease: &RequireLease,
     ) -> DeliveryResult<Value> {
         let instance = self.config.jenkins_instance.clone();
-        let directory = self.directory(request)?;
+        let directory = self.action_path(request)?;
         let parameters = self.parameters(request)?;
-        let (_submission, record) = self.submission(request)?;
+        if directory
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return value_error("Unsafe delivery state");
+        }
         let journal = directory.join("jenkins.json");
         let previous: Option<Value> = if journal.exists() {
             Some(parse_json(&read_private(
@@ -242,6 +214,9 @@ impl TrustedDeliveryPort {
                 return value_error("Jenkins replay intent changed");
             }
         }
+        require_lease()?;
+        self.directory(request)?;
+        let (_submission, record) = self.submission(request)?;
         require_lease()?;
         let mut receipt = record.clone();
         receipt["provider"] = json!("jenkins");
@@ -275,6 +250,7 @@ impl TrustedDeliveryPort {
             if let Some(instance) = &instance {
                 journal_record["jenkins_instance"] = json!(instance);
             }
+            require_lease()?;
             durable_json(&journal, &journal_record, 0o600)?;
             require_lease()?;
             match self.jenkins.submit(&parameters) {

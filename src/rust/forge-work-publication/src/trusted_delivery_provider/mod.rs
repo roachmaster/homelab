@@ -54,6 +54,14 @@ pub struct TrustedDeliveryPort {
     pub identities: Option<ExternalCandidateIdentityProvider>,
     pub env: Vec<(String, String)>,
     pub owner: u32,
+    submission_files: Box<
+        dyn IoClient<
+                Request = crate::boot::PublicationFsRequest,
+                Response = crate::boot::PublicationFsResponse,
+                Error = crate::boot::PublicationFsError,
+            > + Send
+            + Sync,
+    >,
     spool_group: fn(&str) -> Option<u32>,
     pass_files: Box<
         dyn IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError> + Send + Sync,
@@ -96,7 +104,12 @@ impl TrustedDeliveryPort {
                 "forge@thedevex.com".to_string(),
             ),
         ];
+        let fs = crate::boot::Config::new(config.state_root.clone());
         TrustedDeliveryPort {
+            submission_files: Box::new(crate::boot::SystemPublicationFs::new(
+                fs.state_root,
+                fs.max_snapshot_bytes,
+            )),
             config,
             jenkins,
             execute,
@@ -316,7 +329,7 @@ impl TrustedDeliveryPort {
         }
     }
 
-    pub fn directory(&self, request: &Value) -> DeliveryResult<PathBuf> {
+    fn action_path(&self, request: &Value) -> DeliveryResult<PathBuf> {
         validate_uid(request["action_id"].as_str().unwrap_or_default())?;
         validate_uid(request["workflow_id"].as_str().unwrap_or_default())?;
         if !self
@@ -326,11 +339,15 @@ impl TrustedDeliveryPort {
         {
             return value_error("Delivery project denied");
         }
-        let path = self
+        Ok(self
             .config
             .state_root
             .join("actions")
-            .join(request["action_id"].as_str().unwrap_or_default());
+            .join(request["action_id"].as_str().unwrap_or_default()))
+    }
+
+    pub fn directory(&self, request: &Value) -> DeliveryResult<PathBuf> {
+        let path = self.action_path(request)?;
         {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new()

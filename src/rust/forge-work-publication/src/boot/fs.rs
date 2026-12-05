@@ -32,6 +32,13 @@ pub enum PublicationFsRequest {
         group: Option<u32>,
         mode: u32,
     },
+    /// Publish the immutable verifier bundle and its request as one replayable packet.
+    PublishVerificationPacket {
+        directory: PathBuf,
+        group: u32,
+        bundle: Vec<u8>,
+        request: Vec<u8>,
+    },
     ReadIdentitySnapshot {
         path: PathBuf,
         maximum: usize,
@@ -128,6 +135,22 @@ impl IoClient for SystemPublicationFs {
             } => durable_json_group(&path, &value, group, mode)
                 .map(|()| PublicationFsResponse::Written)
                 .map_err(PublicationFsError::Io),
+            PublicationFsRequest::PublishVerificationPacket {
+                directory,
+                group,
+                bundle,
+                request,
+            } => crate::durable_files::verification_packet::publish(
+                &directory, group, &bundle, &request,
+            )
+            .map(|()| PublicationFsResponse::Written)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    PublicationFsError::Busy
+                } else {
+                    PublicationFsError::Io(e.to_string())
+                }
+            }),
             PublicationFsRequest::ReadIdentitySnapshot {
                 path,
                 maximum,

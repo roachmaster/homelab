@@ -232,6 +232,35 @@ impl IoClient for MemoryPublicationFs {
                 state.files.insert(path, raw);
                 Ok(PublicationFsResponse::Written)
             }
+            PublicationFsRequest::PublishVerificationPacket {
+                directory,
+                bundle,
+                request,
+                ..
+            } => {
+                let data = directory.join("candidate.bundle");
+                let record = directory.join("request.json");
+                if let Some(saved) = state.files.get(&record) {
+                    if saved != &request || state.files.get(&data) != Some(&bundle) {
+                        return Err(PublicationFsError::Invalid(
+                            "CI submission identity conflict".into(),
+                        ));
+                    }
+                } else {
+                    if state
+                        .files
+                        .get(&data)
+                        .is_some_and(|saved| !bundle.starts_with(saved))
+                    {
+                        return Err(PublicationFsError::Invalid(
+                            "CI submission identity conflict".into(),
+                        ));
+                    }
+                    state.files.insert(data, bundle);
+                    state.files.insert(record, request);
+                }
+                Ok(PublicationFsResponse::Written)
+            }
             PublicationFsRequest::ReadIdentitySnapshot { path, maximum, .. } => {
                 let value = state
                     .snapshots

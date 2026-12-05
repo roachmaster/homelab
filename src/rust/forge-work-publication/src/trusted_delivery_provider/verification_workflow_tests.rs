@@ -12,6 +12,11 @@ fn stage_verification(fixture: &mut DeliveryFixture) -> Value {
 
     fixture.port.spool_group = fixture_spool_group;
     std::fs::create_dir_all(&fixture.port.config.spool_root).unwrap();
+    std::fs::set_permissions(
+        &fixture.port.config.spool_root,
+        std::os::unix::fs::PermissionsExt::from_mode(0o750),
+    )
+    .unwrap();
     let bundle = fixture
         .port
         .config
@@ -302,4 +307,66 @@ fn native_main_observation_requires_the_original_verifiers_explicit_success() {
         }
         fixture.assert_finished();
     }
+}
+
+#[test]
+fn interrupted_spool_copy_resumes_without_replacing_a_committed_verifier_input() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mut fixture = DeliveryFixture::new();
+    let request = stage_verification(&mut fixture);
+    let packet = fixture.port.config.spool_root.join(ACTION);
+    std::fs::create_dir(&packet).unwrap();
+    std::fs::set_permissions(&packet, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let bundle = packet.join("candidate.bundle");
+    // The old uncommitted format could leave only the beginning of the frozen file.
+    std::fs::write(&bundle, b"candidate ").unwrap();
+    std::fs::set_permissions(&bundle, std::fs::Permissions::from_mode(0o440)).unwrap();
+    let (_, first) = fixture.port.submission(&request).unwrap();
+    assert_eq!(std::fs::read(&bundle).unwrap(), b"candidate bundle fixture");
+    let manifest = packet.join("request.json");
+    let ids = || [&bundle, &manifest].map(|p| std::fs::metadata(p).unwrap().ino());
+    let original = ids();
+    let next = packet.join(".forge-packet-next");
+    std::fs::hard_link(&manifest, &next).unwrap();
+    assert_eq!(std::fs::metadata(&manifest).unwrap().nlink(), 2);
+    assert_eq!(fixture.port.submission(&request).unwrap().1, first);
+    assert_eq!(ids(), original);
+    assert!(!next.exists());
+    assert_eq!(std::fs::metadata(&manifest).unwrap().nlink(), 1);
+    // Even an authorized replay cannot repair or rebind an already visible request.
+    std::fs::remove_file(&bundle).unwrap();
+    assert!(fixture.port.submission(&request).is_err());
+    assert!(!bundle.exists());
+    assert_eq!(std::fs::metadata(&manifest).unwrap().ino(), original[1]);
+    fixture.assert_finished();
+}
+
+#[test]
+fn an_unconfirmed_lease_or_a_conflicting_spool_never_launches_verification() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut fixture = DeliveryFixture::new();
+    let request = stage_verification(&mut fixture);
+    let packet = fixture.port.config.spool_root.join(ACTION);
+    assert!(fixture
+        .port
+        .verify(&request, &|| Err(DeliveryError::value("lease lost")))
+        .is_err());
+    assert!(!packet.exists());
+    std::fs::create_dir(&packet).unwrap();
+    std::fs::set_permissions(&packet, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let lock = std::fs::File::open(&packet).unwrap();
+    lock.lock().unwrap();
+    assert!(matches!(
+        fixture.port.verify(&request, &lease_ok),
+        Err(DeliveryError::Unavailable(_))
+    ));
+    assert!(!packet.join("request.json").exists());
+    lock.unlock().unwrap();
+    let bundle = packet.join("candidate.bundle");
+    std::fs::write(&bundle, b"other").unwrap();
+    std::fs::set_permissions(&bundle, std::fs::Permissions::from_mode(0o440)).unwrap();
+    assert!(fixture.port.verify(&request, &lease_ok).is_err());
+    assert_eq!(std::fs::read(bundle).unwrap(), b"other");
+    assert!(!packet.join("request.json").exists());
+    fixture.assert_finished();
 }
