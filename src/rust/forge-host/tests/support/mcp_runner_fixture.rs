@@ -1,0 +1,190 @@
+//! Compose real MCP and runner services against an isolated PostgreSQL 16 instance.
+use super::*;
+
+pub(super) struct Harness {
+    // Drop the worker before releasing its database and private socket.
+    _runner: Runner,
+    pub(super) cluster: DisposablePostgresCluster,
+    pub(super) app: Arc<McpApp>,
+    pub(super) token: String,
+    pub(super) reader_token: String,
+    pub(super) snapshot: serde_json::Value,
+    pub(super) lost_reply: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Harness {
+    pub(super) fn new(drop_first_control: bool) -> Self {
+        let cluster = DisposablePostgresCluster::start().unwrap();
+        let work = forge_work::work_config::parse_work_config(&json!({
+        "owner":"mcp-fixture","allowed_projects":["homelab"],"allowed_modes":["plan","review","implement"],
+        "profiles": {
+            "grok-primary":{"backend":"grok","model":"fixture","resource_profile":"forge-coding-v10","branch":"feature/grok","execution_enabled":true},
+            "codex-primary":{"backend":"codex","model":"gpt-5","resource_profile":"forge-coding-v10"}
+        },
+        "project_workflows":{"homelab":{"author_profile":"grok-primary","reviewer_profile":"codex-primary"}},
+        "workflow_policy_compatibility":"forge-frozen-workflow-roles-v1"
+    })).unwrap();
+        let snapshot = work
+            .project_workflow("homelab")
+            .unwrap()
+            .snapshot(
+                &work,
+                &work.repair_policy,
+                &forge_work::work_config::native_policy_matches,
+            )
+            .unwrap();
+        let mut pg = PgConfig::new(&work.owner);
+        pg.host = cluster.root.to_string_lossy().into_owned();
+        pg.user = "forge_agent".into();
+        let service = create_work_service(&work, &pg).unwrap().service;
+
+        let token_hex = "a".repeat(64);
+        let credential = cluster.root.join("mcp-submit.token");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&credential)
+            .unwrap()
+            .write_all(token_hex.as_bytes())
+            .unwrap();
+        let services = Arc::new(Services {
+            workspace: pg,
+            inference_model: None,
+            work: Some(service),
+            jenkins: None,
+            usage: None,
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1/dispatch", listener.local_addr().unwrap());
+        let control_token = "3".repeat(64);
+        let control_file = cluster.root.join("mcp-control.token");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&control_file)
+            .unwrap()
+            .write_all(control_token.as_bytes())
+            .unwrap();
+        let upstream = listener.local_addr().unwrap();
+        let (control_url, lost_reply) = if drop_first_control {
+            let (url, join) = lost_response::forward_control(upstream);
+            (url, Some(join))
+        } else {
+            (format!("http://{upstream}/forge/v1/dispatch"), None)
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let shutdown = stop.clone();
+        let restricted = token_hex.clone();
+        let runner = Runner {
+            stop,
+            thread: Some(std::thread::spawn(move || {
+                serve_with_credentials(
+                    listener,
+                    services,
+                    Arc::new("b".repeat(64)),
+                    Some(Arc::new(restricted)),
+                    Some(Arc::new(control_token)),
+                    Arc::new(AtomicBool::new(true)),
+                    shutdown,
+                )
+            })),
+        };
+
+        let client: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(5)))
+            .build()
+            .into();
+        let denied = client
+            .post(&endpoint)
+            .header("Authorization", format!("Bearer {token_hex}"))
+            .header("Content-Type", "application/json")
+            .header("Forge-Envelope-Version", "1")
+            .header("Forge-Contract-Version", "1")
+            .header("Forge-Request-Id", "fixture-denied")
+            .header("Forge-Destination", "ide.work.cancel")
+            .send("{}")
+            .unwrap();
+        assert_eq!(denied.status().as_u16(), 403);
+
+        let (id, token) = generate_token();
+        let (reader_id, reader_token) = generate_token();
+        let store = cluster.root.join("mcp-tokens.json");
+        let record = |id: &str, token: &str| {
+            let salt = "c".repeat(32);
+            json!({"id":id,"name":"fixture","salt":salt,"sha256":salted_token_hash(&salt, token),
+            "scopes":["read"],"created_at":"2025-01-01T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","revoked_at":null})
+        };
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&store)
+            .unwrap()
+            .write_all(
+                json!({"version":1,"tokens":[record(&id,&token),record(&reader_id,&reader_token)]})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap();
+        let config = cluster.root.join("mcp-server.json");
+        std::fs::write(&config, json!({
+        "allowed_hosts":["mcp.fixture"],"token_file":store,
+        "task_control":{"dispatch_url":control_url, "credential_file":control_file,
+            "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","operation":"cancel"},
+            {"subject":format!("static:{id}"),"project_alias":"homelab","operation":"decide","agent_profile":"grok-primary"}]},
+        "task_submit":{
+            "dispatch_url":endpoint, "credential_file":credential,
+            "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","agent_profile":"grok-primary"}]
+        }
+    }).to_string()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime
+            .block_on(cluster.admin_exec(
+                &[
+                    "CREATE ROLE gateway_reader LOGIN",
+                    "GRANT CONNECT ON DATABASE forge_agent TO gateway_reader",
+                    "ALTER ROLE gateway_reader SET default_transaction_read_only=on",
+                    "CREATE SCHEMA observed",
+                    "CREATE TABLE observed.items (id integer PRIMARY KEY, private_value text)",
+                    "INSERT INTO observed.items VALUES (1, 'one'), (2, 'two')",
+                    "GRANT USAGE ON SCHEMA observed TO gateway_reader",
+                    "GRANT SELECT(id) ON observed.items TO gateway_reader",
+                    "CREATE SCHEMA hidden_observed",
+                    "CREATE TABLE hidden_observed.notes (never_visible text)",
+                    "GRANT SELECT ON hidden_observed.notes TO gateway_reader",
+                ],
+                false,
+            ))
+            .unwrap();
+        let app = McpApp::new(
+            Arc::new(load_config(config.to_str().unwrap()).unwrap()),
+            Arc::new(BearerTokenAuth::new(&store)),
+            forge_mcp_db::boot::assemble_backend(
+                format!(
+                    "host={} dbname=forge_agent user=gateway_reader",
+                    cluster.root.display()
+                ),
+                1000,
+                None,
+            )
+            .unwrap(),
+            Arc::new(FailureLimiter::new(5, 60, 60, 60)),
+        );
+        Self {
+            _runner: runner,
+            cluster,
+            app: Arc::new(app),
+            token,
+            reader_token,
+            snapshot,
+            lost_reply,
+        }
+    }
+}

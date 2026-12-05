@@ -1,7 +1,9 @@
 //! Exercise the HTTP read tools and observe the registered query I/O boundary.
-use super::{application, authenticated, request, transact, McpApp, MCP_PATH};
+use super::{application, authenticated};
+use crate::app::{McpApp, MCP_PATH};
 use crate::backend::{Cell, Param, QueryOutcome, SqlQueryRequest, ToolError};
 use crate::boot::assemble_backend_with;
+use crate::http::test_support::wire::{request, transact};
 use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
