@@ -29,9 +29,6 @@ impl HeldReadClient for NativeHeldRead {
             NativeSession::connect(self.config.clone()).map_err(|error| error.to_string())?,
         );
         let (client, runtime) = guard.0.raw();
-        runtime
-            .block_on(super::schema_check::check(client, &self.config.user))
-            .map_err(|error| error.to_string())?;
         let row = runtime
             .block_on(async {
                 client.batch_execute("BEGIN").await?;
@@ -39,7 +36,11 @@ impl HeldReadClient for NativeHeldRead {
                 client
                     .batch_execute("SET LOCAL statement_timeout='10s'")
                     .await?;
-                client.query_opt(query.sql, query.parameters).await
+                super::schema_check::check(client, &self.config.user).await?;
+                client
+                    .query_opt(query.sql, query.parameters)
+                    .await
+                    .map_err(crate::error::AdapterError::from)
             })
             .map_err(|error| error.to_string())?;
         let Some(row) = row else {

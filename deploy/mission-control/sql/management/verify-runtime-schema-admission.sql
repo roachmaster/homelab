@@ -1,5 +1,6 @@
 DO $verify$ BEGIN
-    IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=73) AND (
+    IF NOT EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=73) THEN RETURN; END IF;
+    IF (
       NOT EXISTS(SELECT FROM pg_proc p WHERE oid='forge_schema_api.admit(integer,integer)'::regprocedure
          AND proowner='forge_agent_owner'::regrole AND prosecdef AND proconfig=ARRAY['search_path=pg_catalog, pg_temp']
          AND encode(sha256(convert_to(prosrc,'UTF8')),'hex')='8e89e9d44687b70dd556d497d8b568c86fc8e353dc990a2277873016f58a2564'

@@ -81,4 +81,5 @@ pub use workspace_sync::{
     register_workspace_store, register_workspace_store_with, WorkspaceStoreFactory,
 };
 
+mod admitted_session;
 mod schema_sessions;

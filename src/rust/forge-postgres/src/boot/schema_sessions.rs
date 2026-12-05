@@ -20,6 +20,9 @@ impl RuntimeSessions {
         let mut session = self.io.acquire()?;
         if self.managed {
             schema_admission::admit(session.as_mut())?;
+            return Ok(Box::new(super::admitted_session::AdmittedSession::new(
+                session,
+            )));
         }
         Ok(session)
     }

@@ -33,7 +33,7 @@ impl Database {
             .map_err(|e| e.to_string())?;
         Ok(Self { cluster, runtime })
     }
-    fn query_from(&self, role: &str) -> Result<i32, String> {
+    fn open(&self, role: &str) -> Result<forge_postgres::PgSession, String> {
         let mut cfg = PgConfig::new("rollout-probe");
         cfg.host = self.cluster.root.to_string_lossy().into_owned();
         cfg.user = role.into();
@@ -44,8 +44,10 @@ impl Database {
             .map_err(|e| e.to_string())?
             .into_factories()
             .1;
-        let mut session = factory.create().map_err(|e| e.to_string())?;
-        session
+        factory.create().map_err(|e| e.to_string())
+    }
+    fn query_from(&self, role: &str) -> Result<i32, String> {
+        self.open(role)?
             .call_scalar::<i32>("SELECT 42", &[])
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "missing result".into())
@@ -63,6 +65,7 @@ struct World {
     after: Vec<Result<i32, String>>,
     versions: Option<(i64, i64, i32)>,
     compatible: Option<String>,
+    cached: Option<forge_postgres::PgSession>,
 }
 fn steps() -> Steps<World> {
     Steps::<World>::new()
@@ -72,18 +75,21 @@ fn steps() -> Steps<World> {
             let owner=db.runtime.block_on(db.cluster.connect("postgres"))?;
             db.sql(&owner,"BEGIN; SET LOCAL ROLE forge_agent_owner; SELECT pg_advisory_xact_lock(20261111,1); INSERT INTO forge_agent.schema_migrations(version,name) VALUES(10001,'test_additive'); COMMIT")?;
             w.before.push(db.query_from("forge_coding_worker"));
+            w.cached=Some(db.open("forge_coding_worker")?);
             db.sql(&owner,"BEGIN; SET LOCAL ROLE forge_agent_owner; SELECT pg_advisory_xact_lock(20261111,1); INSERT INTO forge_agent.schema_migrations(version,name) VALUES(10002,'test_contract'); INSERT INTO forge_schema_api.binary_contracts VALUES(10002,2); COMMIT")?;
             w.db=Some(db);Ok(())
         })
         .when("an operator or failed rollout attempts to start an older binary incompatible with the current migration level",|w,_|{
             let db=w.db.as_ref().unwrap();
             w.after.push(db.query_from("forge_coding_worker"));
+            let old=w.cached.as_mut().unwrap().call_scalar::<i32>("SELECT 42",&[]).map_err(|e|e.to_string()).and_then(|n|n.ok_or_else(||"missing result".into()));
+            w.after.push(old);
             let peer=db.runtime.block_on(db.cluster.connect("forge_coding_worker"))?;
             w.compatible=Some(db.runtime.block_on(peer.query_one("SELECT forge_schema_api.admit(10002,2)",&[])).map_err(|e|e.to_string())?.get(0));
             Ok(())
         })
         .then("Forge refuses the unsafe binary downgrade and requires a forward repair release",|w,_|{
-            ensure(w.before==[Ok(42),Ok(42)] && w.after.len()==1 && w.after[0].as_ref().is_err_and(|e|e.contains("forward binary repair")) && w.compatible.as_deref()==Some("ready"),"old binary must stay compatible after expand, and be refused only after contract")
+            ensure(w.before==[Ok(42),Ok(42)] && w.after.len()==2 && w.after.iter().all(|r|r.as_ref().is_err_and(|e|e.contains("forward binary repair"))) && w.compatible.as_deref()==Some("ready"),"old binary must stay compatible after expand, and be refused only after contract")
         })
         .given("PostgreSQL advisory locks can serialize migration execution across starting pods",|w,_|{
             w.db=Some(Database::new(false)?); Ok(())
@@ -124,4 +130,41 @@ fn admitted_role_sessions_follow_committed_schema_and_abi() {
         "protected rollout verification requires disposable PostgreSQL 16"
     );
     verify_scenarios(SOURCE, &steps(), &[DOWNGRADE, LEADERS]).unwrap();
+}
+
+#[test]
+#[ignore = "protected main requires disposable PostgreSQL 16"]
+fn a_migration_cannot_cross_a_live_business_transaction() {
+    assert!(pg16_available());
+    let db = Database::new(true).unwrap();
+    let inspector = db.runtime.block_on(db.cluster.connect("postgres")).unwrap();
+    let can_migrate = || {
+        db.runtime
+            .block_on(inspector.query_one("SELECT pg_try_advisory_xact_lock(20261111,1)", &[]))
+            .unwrap()
+            .get::<_, bool>(0)
+    };
+    let mut session = db.open("forge_agent").unwrap();
+    thread::scope(|scope| {
+        let (started, waiting) = std::sync::mpsc::sync_channel(1);
+        let (resume, blocked) = std::sync::mpsc::sync_channel(1);
+        let reader = scope.spawn(move || {
+            session.in_tx(|tx| {
+                let rows =
+                    tx.call_scalar::<i64>("SELECT count(*) FROM forge_agent.workspace_sync", &[])?;
+                started.send(rows).unwrap();
+                blocked.recv().unwrap();
+                Ok(())
+            })
+        });
+        assert_eq!(waiting.recv().unwrap(), Some(0));
+        let crossed = can_migrate();
+        resume.send(()).unwrap();
+        reader.join().unwrap().unwrap();
+        assert!(
+            !crossed,
+            "exclusive migration crossed live workspace observation"
+        );
+    });
+    assert!(can_migrate(), "reader retained its lock after commit");
 }

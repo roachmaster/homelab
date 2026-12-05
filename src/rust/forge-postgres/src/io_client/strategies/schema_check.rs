@@ -2,9 +2,9 @@
 use crate::dao::schema_admission::{self, ADMIT, BINARY_ABI, REQUIRED_MIGRATION};
 use crate::error::AdapterError;
 use std::time::Duration;
-use tokio_postgres::Client;
+use tokio_postgres::GenericClient;
 
-pub(super) async fn check(client: &Client, role: &str) -> Result<(), AdapterError> {
+pub(super) async fn check(client: &impl GenericClient, role: &str) -> Result<(), AdapterError> {
     if !schema_admission::managed_role(role) {
         return Ok(());
     }
