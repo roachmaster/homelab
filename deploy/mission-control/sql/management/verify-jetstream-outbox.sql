@@ -62,7 +62,8 @@ BEGIN
     IF EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=71) THEN
         IF NOT EXISTS (SELECT FROM pg_proc p WHERE p.oid='forge_event_relay_api.record_max_delivery(text,text,bigint,bigint,uuid)'::regprocedure
             AND p.proowner='forge_agent_owner'::regrole AND p.prosecdef AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
-            AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='c9fe56d3ab1e7038f615674a8195fa2d9214fd97284329689d5b06dd19b87509'
+            AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=CASE WHEN EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=72)
+                THEN '1f504c3dd60f8ae56dd259091a76b31cfb80da5f852da889e2deee96f6fdb0ba' ELSE 'c9fe56d3ab1e7038f615674a8195fa2d9214fd97284329689d5b06dd19b87509' END
             AND has_function_privilege('forge_event_relay',p.oid,'EXECUTE')
             AND NOT EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee<>p.proowner
                 AND (a.grantee<>'forge_event_relay'::regrole OR a.is_grantable)))

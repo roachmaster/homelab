@@ -432,3 +432,50 @@ fn max_delivery_links_only_a_confirmed_owner_event_and_survives_lost_ack() {
         )
         .unwrap());
 }
+
+/// Both sessions start without an association. A concurrent replay must never
+/// report success for two different broker message IDs on the same diagnostic.
+#[test]
+fn concurrent_advisory_replay_accepts_only_one_original_event_id() {
+    use crate::jetstream_outbox::PgDeliveryAlerts;
+    use forge_work::event_delivery::max_delivery::{DeliveryDiagnostic, MaxDelivery};
+    use std::sync::Barrier;
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let mut admin = PgSession::connect(config(&cluster, "postgres", "fixture")).unwrap();
+    admin
+        .execute_count(
+            "INSERT INTO forge_agent.jetstream_relay_owners VALUES('fixture')",
+            &[],
+        )
+        .unwrap();
+    let sql = config(&cluster, "forge_event_relay", "fixture");
+    let diagnostic = |event| DeliveryDiagnostic {
+        advisory: MaxDelivery {
+            advisory_id: "racing".into(),
+            pool: "muse-db-primary".into(),
+            sequence: 49,
+            deliveries: 2,
+        },
+        event,
+    };
+    PgDeliveryAlerts(PgOutbox::new(sql.clone()))
+        .execute(diagnostic(None))
+        .unwrap();
+    let barrier = Barrier::new(2);
+    let replay = |event| {
+        let store = PgDeliveryAlerts(PgOutbox::new(sql.clone()));
+        barrier.wait();
+        (event, store.execute(diagnostic(Some(event))).is_ok())
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| replay(Uuid::new_v4()));
+        let second = scope.spawn(|| replay(Uuid::new_v4()));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    assert_ne!(a.1, b.1);
+    let winner = if a.1 { a.0 } else { b.0 };
+    assert!(admin.call_bool("SELECT observed_event=$1 AND owner_id IS NULL AND event_id IS NULL FROM forge_agent.task_delivery_alerts WHERE advisory_id='racing'",&[&winner]).unwrap());
+}

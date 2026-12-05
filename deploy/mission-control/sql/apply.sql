@@ -533,6 +533,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=71) A
 \ir migrations/0071_task_delivery_advisories.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(71,'task_delivery_advisories');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=72) AS apply_0072
+\gset
+\if :apply_0072
+\ir migrations/0072_delivery_advisory_replay_lock.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(72,'delivery_advisory_replay_lock');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else
