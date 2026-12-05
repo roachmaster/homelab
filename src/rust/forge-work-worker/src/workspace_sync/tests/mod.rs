@@ -135,3 +135,48 @@ fn retries_exhaust_once_without_queueing_repairs() {
         "b".repeat(40)
     );
 }
+
+#[test]
+fn a_new_merge_cannot_discard_an_unfinished_rebase_before_repair_claim() {
+    for before_settlement in [true, false] {
+        let mut ledger = ledger();
+        ledger.desire(target(1, "a")).unwrap();
+        let attempt = acquire(&mut ledger, id(1), id(2));
+        if before_settlement {
+            ledger.desire(target(2, "b")).unwrap();
+        }
+        let conflict = conflict(&attempt);
+        let result = ledger
+            .settle_sync(id(1), attempt.clone(), conflict.clone())
+            .unwrap();
+        assert_eq!(
+            result,
+            Settlement::RepairQueued {
+                task_id: attempt.lease
+            }
+        );
+        if !before_settlement {
+            // Resume an existing pre-upgrade JSON row. It has no repair_target.
+            let mut saved = serde_json::to_value(&ledger).unwrap();
+            saved.as_object_mut().unwrap().remove("repair_target");
+            ledger = serde_json::from_value(saved).unwrap();
+            ledger.desire(target(2, "b")).unwrap();
+        }
+        let mut restored: WorkspaceLedger =
+            serde_json::from_value(serde_json::to_value(ledger).unwrap()).unwrap();
+        assert_eq!(
+            restored.settle_sync(id(1), attempt.clone(), conflict),
+            Ok(result)
+        );
+        assert!(!restored.acquire_feature(id(5)));
+        assert_eq!(restored.acquire_sync(id(6), id(7)), Acquire::Busy);
+        let repair = restored.acquire_repair(id(1), id(8)).unwrap();
+        assert_eq!(repair.repair.task_id, attempt.lease);
+        assert_eq!(repair.repair.conflict.main_revision, "a".repeat(40));
+        assert!(!restored.finish_repair(id(1), &repair, &"a".repeat(40)));
+        assert_eq!(
+            acquire(&mut restored, id(1), id(9)).main_revision,
+            "b".repeat(40)
+        );
+    }
+}

@@ -104,6 +104,8 @@ pub struct WorkspaceLedger {
     synced: Option<Target>,
     writer: Option<Writer>,
     repair: Option<Repair>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repair_target: Option<Target>,
     last_sync: Option<SyncReceipt>,
     failures: u8,
 }
@@ -117,6 +119,7 @@ impl WorkspaceLedger {
             synced: None,
             writer: None,
             repair: None,
+            repair_target: None,
             last_sync: None,
             failures: 0,
         })
@@ -138,11 +141,18 @@ impl WorkspaceLedger {
                 return Ok(false);
             }
         }
+        // Older serialized ledgers recorded the conflict and the then-current
+        // desired target separately. Preserve that target before advancing it.
+        if let Some(repair) = &self.repair {
+            if self.repair_target.is_none() {
+                self.repair_target = self
+                    .desired
+                    .clone()
+                    .filter(|old| old.revision == repair.conflict.main_revision);
+            }
+        }
         self.desired = Some(target);
         self.failures = 0;
-        if !matches!(self.writer, Some(Writer::Repair { .. })) {
-            self.repair = None;
-        }
         Ok(true)
     }
 
@@ -235,7 +245,11 @@ impl WorkspaceLedger {
         {
             return Ok(Settlement::Superseded);
         }
-        let settlement = if self.desired.as_ref() != Some(target) {
+        // A stopped Git writer can leave a conflicted rebase even after a newer
+        // target arrived. That checkout must be repaired before the next sync.
+        let settlement = if self.desired.as_ref() != Some(target)
+            && !matches!(&result, SyncResult::Conflict(_))
+        {
             Settlement::Superseded
         } else {
             match &result {
@@ -252,6 +266,7 @@ impl WorkspaceLedger {
                         return Err("invalid conflict evidence");
                     }
                     // The completed sync lease is a durable idempotency key.
+                    self.repair_target = Some(target.clone());
                     self.repair = Some(Repair {
                         task_id: *lease,
                         conflict: conflict.clone(),
@@ -280,7 +295,7 @@ impl WorkspaceLedger {
 
     pub fn acquire_repair(&mut self, holder: Uuid, lease: Uuid) -> Option<RepairLease> {
         let repair = self.repair.as_ref()?;
-        let target = self.desired.as_ref()?;
+        let target = self.repair_target.as_ref().or(self.desired.as_ref())?;
         if holder.is_nil() || lease.is_nil() {
             return None;
         }
@@ -331,6 +346,7 @@ impl WorkspaceLedger {
             self.synced = Some(target.clone());
         }
         self.repair = None;
+        self.repair_target = None;
         self.writer = None;
         current_target
     }
