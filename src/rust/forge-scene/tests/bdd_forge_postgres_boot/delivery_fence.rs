@@ -91,6 +91,28 @@ fn valid_and_malformed_generations_follow_the_scoped_external_and_observation_pr
                 ))
             );
         }
+        let changed = json!({"status":"main_changed","receipt":{"observed_main":"a".repeat(40),"merge_commit":"b".repeat(40)}});
+        let mut bound = triple();
+        bound.push(Param::Jsonb(changed.clone()));
+        for summary in [
+            "The previous writer lacked an upstream compare fence. Its submission requires independent settlement.",
+            "Waiting for the protected observer to register the current upstream head.",
+        ] {
+            let pending = json!({"status":"pending","receipt":changed["receipt"],"summary":summary});
+            if kind == "expired_merge_observation" {
+                for _ in 0..2 {
+                    call(&db, checkpoint, bound.clone(), Some(&pending));
+                    assert_eq!(store.checkpoint(&lease,&changed).unwrap(), pending);
+                }
+            } else {
+                call(&db, checkpoint, bound.clone(), Some(&pending));
+                assert!(store.checkpoint(&lease,&changed).is_err());
+            }
+        }
+        let foreign_pending =
+            json!({"status":"pending","receipt":{"observed_main":"f".repeat(40)}});
+        call(&db, checkpoint, bound, Some(&foreign_pending));
+        assert!(store.checkpoint(&lease, &changed).is_err());
         if kind == "merge" {
             let mut mismatched = report.clone();
             mismatched["receipt"]["evidence"] = json!("other action");
@@ -145,15 +167,15 @@ fn valid_and_malformed_generations_follow_the_scoped_external_and_observation_pr
             .iter()
             .filter(|tx| tx.outcome == TransactionOutcome::Committed)
             .count(),
-        7,
-        "only two claims, two renewals, two checkpoints and a bound historical recovery may commit"
+        11,
+        "only validated claims, renewals, receipts, replayed deferrals and historical recovery may commit"
     );
     assert_eq!(
         transactions
             .iter()
             .filter(|tx| tx.outcome == TransactionOutcome::RolledBack)
             .count(),
-        14,
+        18,
         "incomplete, mismatched and foreign confirmations and corrupt claims must roll back"
     );
     db.verify_consumed().unwrap();

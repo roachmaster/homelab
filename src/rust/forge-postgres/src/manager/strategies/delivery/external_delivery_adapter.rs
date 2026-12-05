@@ -60,8 +60,17 @@ fn confirmed_checkpoint(kind: &str, submitted: &Value, saved: &Value) -> bool {
     let Some(status) = submitted.get("status").and_then(Value::as_str) else {
         return false;
     };
-    if saved["status"].as_str() != Some(status) || saved["receipt"].is_null() {
+    if saved["receipt"].is_null() {
         return false;
+    }
+    if saved["status"].as_str() != Some(status) {
+        // M70 keeps the reservation when a changed remote still needs independent
+        // observation or the retired writer lacked a compare-and-swap fence.
+        return kind == "expired_merge_observation"
+            && status == "main_changed"
+            && saved["status"] == "pending"
+            && submitted["receipt"].is_object()
+            && saved["receipt"] == submitted["receipt"];
     }
     let Some(expected) = submitted.get("receipt") else {
         // Some callers request a receipt from the store rather than supplying one.
