@@ -180,6 +180,9 @@ fn classify(result: Result<WriterMessage, CheckoutError>) -> Result<WriterMessag
         Err(CheckoutError::RemoteChanged { observed }) => {
             Ok(WriterMessage::RemoteChanged { observed })
         }
+        Err(CheckoutError::StaleFeatureLease { expected, observed }) => Ok(WriterMessage::Retry {
+            reason: format!("assigned feature ref changed from {expected} to {observed}; fresh verification required"),
+        }),
         Err(CheckoutError::Operational(_)) => Ok(WriterMessage::Retry {
             reason: "workspace Git operation failed".into(),
         }),

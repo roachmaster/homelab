@@ -27,7 +27,16 @@ pub enum CheckoutError {
     Operational(String),
     Uncertain(String),
     Conflict(Conflict),
-    RemoteChanged { observed: String },
+    /// Preparation observed a different main than the confirmed target.
+    RemoteChanged {
+        observed: String,
+    },
+    /// The assigned feature ref advanced between verification and compare-and-swap.
+    /// Reconcile and verify a new checkout against the current confirmed main.
+    StaleFeatureLease {
+        expected: String,
+        observed: String,
+    },
 }
 
 /// The trusted caller provides the canonical remote and scoped Git I/O. The
@@ -635,7 +644,10 @@ impl<'a> WorkspaceCheckout<'a> {
                 return Ok(());
             }
             if observed != receipt.fetched_feature {
-                return Err(CheckoutError::RemoteChanged { observed });
+                return Err(CheckoutError::StaleFeatureLease {
+                    expected: receipt.fetched_feature.clone(),
+                    observed,
+                });
             }
             return Err(err);
         }

@@ -78,3 +78,26 @@ fn corrupted_foreign_and_unbounded_orders_are_refused_at_admission() {
     assert!(bytes.len() > 16384);
     assert!(parse(&bytes, "workspace-job", "codex", lease).is_ok());
 }
+
+#[test]
+fn a_feature_ref_race_schedules_fresh_verification_without_waiting_for_a_main_merge() {
+    use super::classify;
+    use crate::workspace_sync::{CheckoutError, WriterMessage};
+    let expected = "b".repeat(40);
+    let observed = "c".repeat(40);
+    let feature = classify(Err(CheckoutError::StaleFeatureLease {
+        expected: expected.clone(),
+        observed: observed.clone(),
+    }))
+    .unwrap();
+    assert_eq!(feature, WriterMessage::Retry {
+        reason: format!("assigned feature ref changed from {expected} to {observed}; fresh verification required"),
+    });
+    assert_eq!(
+        classify(Err(CheckoutError::RemoteChanged {
+            observed: observed.clone()
+        }))
+        .unwrap(),
+        WriterMessage::RemoteChanged { observed }
+    );
+}

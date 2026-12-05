@@ -22,6 +22,7 @@ struct World {
     main_refused: bool,
     before: String,
     candidate: String,
+    proof: Option<CheckoutReceipt>,
 }
 impl Drop for World {
     fn drop(&mut self) {
@@ -188,6 +189,7 @@ impl World {
         if race {
             self.before = git(f.git.as_ref(), &f.other, &["rev-parse", "HEAD"]);
         }
+        self.proof = Some(proof);
         self.main_refused = f
             .git
             .run_bytes(
@@ -234,7 +236,7 @@ fn verified_branch_publication_against_two_git_writers() {
         })
         .then("the remote rejects the stale lease push and the proxy re-fetches before synchronizing again",|w,_|{
             let f=w.fixture.as_ref().unwrap();
-            ensure(w.result==Some(Err(CheckoutError::RemoteChanged{observed:w.before.clone()})) &&
+            ensure(w.result==Some(Err(CheckoutError::StaleFeatureLease{expected:w.proof.as_ref().unwrap().fetched_feature.clone(), observed:w.before.clone()})) &&
                 git(f.git.as_ref(),&f.repo,&["rev-parse","refs/forge/observed-feature"])==w.before &&
                 git(f.git.as_ref(),&f.remote,&["rev-parse","refs/heads/feature/codex"])==w.before,"stale lease overwrote the other writer or did not refetch")
         });
@@ -247,6 +249,82 @@ fn verified_branch_publication_against_two_git_writers() {
         .scenarios,
         2
     );
+}
+
+#[test]
+fn stale_feature_push_preserves_both_writers_and_requires_fresh_verification() {
+    let mut world = World::default();
+    world.seed().unwrap();
+    world.run(true).unwrap();
+    let f = world.fixture.as_ref().unwrap();
+    let old = world.proof.as_ref().unwrap();
+    let files = forge_clients::fs::FsService::from_io(forge_clients::fs::SystemFsClient::new(
+        forge_clients::fs::FsConfig::default(),
+    ));
+    let checkout = WorkspaceCheckout::new(
+        f.git.as_ref(),
+        &files,
+        f.repo.clone(),
+        f.remote.to_str().unwrap().into(),
+        f.assignment.clone(),
+    )
+    .unwrap();
+    let next = checkout
+        .prepare(SyncAttempt {
+            scope: old.attempt.scope.clone(),
+            main_revision: old.attempt.main_revision.clone(),
+            lease: Uuid::new_v4(),
+        })
+        .unwrap();
+    assert_eq!(next.fetched_feature, world.before);
+    assert_ne!(next.attempt.lease, old.attempt.lease);
+    assert_ne!(next.candidate_tree, old.candidate_tree);
+
+    let stale_approval = ReceiptReader(Some(old.clone()), None);
+    assert!(
+        matches!(checkout.publish_verified(&next, &stale_approval), Err(CheckoutError::Operational(reason)) if reason == "no protected receipt for candidate")
+    );
+    assert_eq!(
+        git(
+            f.git.as_ref(),
+            &f.remote,
+            &["rev-parse", "refs/heads/feature/codex"]
+        ),
+        world.before
+    );
+
+    checkout
+        .publish_verified(&next, &ReceiptReader(Some(next.clone()), None))
+        .unwrap();
+    let feature_ref = "refs/heads/feature/codex";
+    assert_eq!(
+        git(f.git.as_ref(), &f.remote, &["rev-parse", feature_ref]),
+        next.candidate
+    );
+    assert_eq!(
+        git(f.git.as_ref(), &f.remote, &["rev-parse", "refs/heads/main"]),
+        f.main
+    );
+    git(
+        f.git.as_ref(),
+        &f.remote,
+        &["merge-base", "--is-ancestor", &f.main, feature_ref],
+    );
+    for (path, contents) in [
+        ("other-writer", "concurrent"),
+        ("dirty", "saved edit"),
+        ("feature", "independent"),
+        ("main-only", "new-main"),
+    ] {
+        assert_eq!(
+            git(
+                f.git.as_ref(),
+                &f.remote,
+                &["show", &format!("{feature_ref}:{path}")]
+            ),
+            contents
+        );
+    }
 }
 
 #[test]
