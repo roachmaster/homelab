@@ -34,6 +34,11 @@ pub struct PromotionReport {
     pub claim: String,
     pub claim_uid: String,
     pub deployment: Option<HelmUpgradeInstallReport>,
+    /// Candidate-bound Helm storage revision observed for this healthy rollout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helm_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 fn revision(value: &str) -> bool {
@@ -180,7 +185,7 @@ where
             ));
         }
     }
-    if observed.as_deref() == Some(&input.commit) {
+    let workload_ready = || {
         let deployments = k3s.execute(K3sRequest::KubectlGet {
             resource: "deployments".into(),
             namespace: Some(namespace.into()),
@@ -191,21 +196,48 @@ where
         if deployments.exit_code != 0 {
             return Err(invalid("cannot verify the current runtime deployment"));
         }
-        if already_activated(
+        Ok(already_activated(
             &read_json(&deployments.stdout)?,
             release,
             namespace,
             &claim,
             &input,
             &request.claim_uid,
-        ) {
-            return Ok(PromotionReport {
-                commit: input.commit,
-                claim,
-                claim_uid: request.claim_uid,
-                deployment: None,
-            });
+        ))
+    };
+    let confirm = |deployment| {
+        // A successful upgrade can be followed by another release, a loss of
+        // readiness or a recreated claim. Correlate all observations to this role.
+        let status = helm.execute(HelmRequest::Status {
+            release: release.into(),
+            namespace: namespace.into(),
+        })?;
+        let revision = activation_revision(
+            &status,
+            release,
+            namespace,
+            &claim,
+            &request.claim_uid,
+            &build.image,
+            &input,
+        )?;
+        verify_claim()?;
+        if read_head(k3s.execute(K3sRequest::RuntimeReleaseHead)?, RELEASE_REF)?.as_deref()
+            != Some(&input.commit)
+        {
+            return Err(invalid("release changed during activation confirmation"));
         }
+        Ok(PromotionReport {
+            commit: input.commit.clone(),
+            claim: claim.clone(),
+            claim_uid: request.claim_uid.clone(),
+            deployment,
+            helm_revision: Some(revision),
+            role: Some(input.role.name().into()),
+        })
+    };
+    if observed.as_deref() == Some(&input.commit) && workload_ready()? {
+        return confirm(None);
     }
     let mut release_input = HelmUpgradeInstallInput {
         release: release.into(),
@@ -215,10 +247,10 @@ where
         set_values: Default::default(),
         set_string_values: [
             ("role".into(), input.role.name().into()),
-            ("image".into(), build.image),
+            ("image".into(), build.image.clone()),
             ("release.sourceRef".into(), "refs/heads/main".into()),
             ("release.commit".into(), input.commit.clone()),
-            ("release.sha256".into(), input.sha256),
+            ("release.sha256".into(), input.sha256.clone()),
             ("release.claim".into(), claim.clone()),
             ("release.claimUid".into(), request.claim_uid.clone()),
         ]
@@ -248,20 +280,63 @@ where
     release_input.dry_run = false;
     release_input.atomic = true;
     release_input.wait = true;
-    let deployment =
-        HelmUpgradeInstallTask::new(helm_config, helm).run_guarded(release_input, || {
+    let deployment = HelmUpgradeInstallTask::new(helm_config, helm.clone()).run_guarded(
+        release_input,
+        || {
             let head = read_head(k3s.execute(K3sRequest::RuntimeReleaseHead)?, RELEASE_REF)?;
             if head.as_deref() != Some(&input.commit) {
                 return Err(invalid("release advanced during activation preflight"));
             }
             verify_claim()
-        })?;
-    Ok(PromotionReport {
-        commit: input.commit,
-        claim,
-        claim_uid: request.claim_uid,
-        deployment: Some(deployment),
-    })
+        },
+    )?;
+    if !workload_ready()? {
+        return Err(invalid(&format!(
+            "deployment readiness was not confirmed for {} at {}",
+            input.role.name(),
+            input.commit
+        )));
+    }
+    confirm(Some(deployment))
+}
+
+/// Read identity and revision together from the same deployed Helm record.
+fn activation_revision(
+    response: &HelmResponse,
+    release: &str,
+    namespace: &str,
+    claim: &str,
+    uid: &str,
+    image: &str,
+    input: &Input,
+) -> Result<u64, K8sError> {
+    if response.exit_code != 0 {
+        return Err(invalid("cannot observe the Helm activation revision"));
+    }
+    let status: serde_json::Value = serde_json::from_str(&response.stdout)
+        .map_err(|_| invalid("invalid Helm activation observation"))?;
+    let values = &status["config"];
+    let artifact = &values["release"];
+    let revision = status["version"]
+        .as_u64()
+        .filter(|v| *v > 0)
+        .ok_or_else(|| invalid("invalid Helm activation revision"))?;
+    if status["info"]["status"] != "deployed"
+        || status["name"] != release
+        || status["namespace"] != namespace
+        || values["image"] != image
+        || values["role"] != input.role.name()
+        || artifact["sourceRef"] != MAIN_REF
+        || artifact["commit"] != input.commit
+        || artifact["claim"] != claim
+        || artifact["claimUid"] != uid
+        || artifact["sha256"] != input.sha256
+    {
+        return Err(invalid(
+            "Helm activation identity or deployed status differs from the admitted role",
+        ));
+    }
+    Ok(revision)
 }
 
 fn already_activated(

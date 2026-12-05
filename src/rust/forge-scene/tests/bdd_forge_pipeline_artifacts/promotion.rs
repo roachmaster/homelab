@@ -185,6 +185,28 @@ impl World {
         )
     }
 
+    fn workload(&self, ready: u64) {
+        let mut readback = json!({"items":[{
+            "metadata":{"name":"forge-pg-proxy","namespace":"database","generation":2,"annotations":{"meta.helm.sh/release-name":"forge-pg-proxy","meta.helm.sh/release-namespace":"database"}},
+            "spec":{"template":{"metadata":{"annotations":{
+                "forge.thedevex.com/release-commit":MAIN,
+                "forge.thedevex.com/release-sha256":sha256_hex(BINARY),
+                "forge.thedevex.com/release-claim-uid":CLAIM_UID
+            }},"spec":{"initContainers":[{"name":"stage-main-release","volumeMounts":[{"name":"release","mountPath":"/source/forge-role","subPath":format!("releases/{MAIN}/bin/forge-pg-proxy"),"readOnly":true}]}],"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":CLAIM,"readOnly":true}}]}}},
+            "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}
+        }]});
+        readback["items"][0]["status"]["readyReplicas"] = ready.into();
+        self.proc
+            .push_exit(0, readback.to_string().into_bytes(), vec![]);
+    }
+
+    fn confirm_status(&self, revision: &str) {
+        self.proc.push_exit(0,json!({"version":7,"info":{"status":"deployed"},"name":"forge-pg-proxy","namespace":"database",
+            "config":{"image":format!("localhost/forge-base@sha256:{}","b".repeat(64)),"role":"pg-proxy",
+            "release":{"sourceRef":"refs/heads/main","commit":revision,"sha256":sha256_hex(BINARY),"claim":CLAIM,"claimUid":CLAIM_UID}}}).to_string().into_bytes(), vec![]);
+        self.claim(CLAIM_UID);
+        self.head(MAIN);
+    }
     fn push_count(&self) -> usize {
         self.proc
             .recorded_requests()
@@ -229,6 +251,8 @@ fn release_promotion_enters_through_registered_bridge() {
             world.head(MAIN);
             world.claim(CLAIM_UID);
             world.proc.push_exit(0, b"deployed", vec![]);
+            world.workload(1);
+            world.confirm_status(MAIN);
             Ok(())
         })
         .given("the protected receipt can record a failed required check", |world, _| { world.receipt(false); Ok(()) })
@@ -248,15 +272,8 @@ fn release_promotion_enters_through_registered_bridge() {
         .given("Forge can observe the exact promoted revision already healthy on the assigned claim", |world, _| {
             world.prepare(CLAIM_UID);
             world.head(MAIN);
-            world.proc.push_exit(0, json!({"items":[{
-                "metadata":{"name":"forge-pg-proxy","namespace":"database","generation":2,"annotations":{"meta.helm.sh/release-name":"forge-pg-proxy","meta.helm.sh/release-namespace":"database"}},
-                "spec":{"template":{"metadata":{"annotations":{
-                    "forge.thedevex.com/release-commit":MAIN,
-                    "forge.thedevex.com/release-sha256":sha256_hex(BINARY),
-                    "forge.thedevex.com/release-claim-uid":CLAIM_UID
-                }},"spec":{"initContainers":[{"name":"stage-main-release","volumeMounts":[{"name":"release","mountPath":"/source/forge-role","subPath":format!("releases/{MAIN}/bin/forge-pg-proxy"),"readOnly":true}]}],"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":CLAIM,"readOnly":true}}]}}},
-                "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}
-            }]}).to_string().into_bytes(), vec![]);
+            world.workload(1);
+            world.confirm_status(MAIN);
             Ok(())
         })
         .given("Forge can observe the intended ref after an interrupted Git push", |world, _| {
@@ -269,6 +286,8 @@ fn release_promotion_enters_through_registered_bridge() {
             world.head(MAIN);
             world.claim(CLAIM_UID);
             world.proc.push_exit(0, b"deployed", vec![]);
+            world.workload(1);
+            world.confirm_status(MAIN);
             Ok(())
         })
         .given("Forge can observe a replacement claim after confirming the release ref", |world, _| {
@@ -293,7 +312,7 @@ fn release_promotion_enters_through_registered_bridge() {
         .when("the operator repeats the promotion", |world, _| world.invoke())
         .then("the promoted revision and claim reach one guarded activation request", |world, _| {
             let report = world.result.as_ref().unwrap().as_ref().map_err(Clone::clone)?;
-            ensure(report.commit == MAIN && report.claim == CLAIM && report.claim_uid == CLAIM_UID && report.deployment.is_some(), "wrong activation identity")?;
+            ensure(report.commit == MAIN && report.claim == CLAIM && report.claim_uid == CLAIM_UID && report.deployment.is_some() && report.helm_revision==Some(7) && report.role.as_deref()==Some("pg-proxy"), "wrong activation identity or Helm revision")?;
             let requests = world.proc.recorded_requests();
             let activation: Vec<_> = requests.iter().filter(|r| r.argv.iter().any(|a| a == "upgrade")
                 && !r.argv.iter().any(|a| a.starts_with("--dry-run"))).collect();
@@ -372,4 +391,32 @@ fn newer_release_during_final_helm_preflight_prevents_stale_activation() {
         .unwrap();
     assert_eq!(world.push_count(), 1);
     assert_eq!(world.activation_count(), 0);
+}
+
+#[test]
+fn accepted_helm_apply_with_lost_readiness_or_a_replaced_record_emits_no_success_receipt() {
+    for ready in [0, 1] {
+        let mut w = World::default();
+        w.prepare(CLAIM_UID);
+        w.proc.push_exit(0, vec![], vec![]); // release ref absent
+        w.proc.push_exit(0, vec![], vec![]); // dry run
+        w.proc.push_exit(0, vec![], vec![]); // release push
+        w.head(MAIN);
+        w.proc.push_exit(0, vec![], vec![]); // live apply's preflight
+        w.head(MAIN);
+        w.claim(CLAIM_UID);
+        w.proc.push_exit(0, b"deployed", vec![]);
+        w.workload(ready);
+        if ready == 1 {
+            w.confirm_status(OLD);
+        }
+        w.invoke().unwrap();
+        w.rejected(if ready == 0 {
+            "deployment readiness"
+        } else {
+            "Helm activation identity"
+        })
+        .unwrap();
+        assert_eq!((w.push_count(), w.activation_count()), (1, 1));
+    }
 }
