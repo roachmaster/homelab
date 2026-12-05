@@ -246,6 +246,28 @@ fn select(
 
     let (raw_changed, global_files, mut unmapped_files) =
         map_files_to_modules(graph, changed_files, baseline_graph);
+    let mut changed_all: BTreeSet<String> = raw_changed.into_iter().collect();
+    let mut embedded_inputs: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    if main {
+        let paths: BTreeSet<&str> = changed_files.iter().map(String::as_str).collect();
+        for graph in [Some(graph), baseline_graph].into_iter().flatten() {
+            for module in graph["modules"].as_array().into_iter().flatten() {
+                if let Some(id) = module["id"].as_str() {
+                    for path in module["embedded_repository_inputs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                    {
+                        if paths.contains(path) {
+                            embedded_inputs.entry(path).or_default().insert(id);
+                            changed_all.insert(id.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut main_verification_inputs = Vec::new();
     if main {
         unmapped_files.retain(|path| {
@@ -253,11 +275,11 @@ fn select(
                 main_verification_inputs.push(path.clone());
                 return false;
             }
-            !(matches!(path.as_str(), "README.md" | "deploy/k8s/README.md")
-                || (path.starts_with("docs/") && path.ends_with(".md")))
+            !embedded_inputs.contains_key(path.as_str())
+                && !(matches!(path.as_str(), "README.md" | "deploy/k8s/README.md")
+                    || (path.starts_with("docs/") && path.ends_with(".md")))
         });
     }
-    let changed_all: BTreeSet<String> = raw_changed.into_iter().collect();
     let root_changes: Vec<&str> = ["crate:forge-core", "crate:forge-foundation"]
         .into_iter()
         .filter(|id| main && changed_all.contains(*id))
@@ -471,6 +493,7 @@ fn select(
         "commands": commands,
     });
     if main {
+        plan["embedded_inputs"] = json!(embedded_inputs);
         plan["transitive_dependents"] = json!(transitive_skipped);
         plan["root_crate_changes"] = json!(root_changes);
         plan["main_verification_inputs"] = json!(main_verification_inputs);
