@@ -551,33 +551,41 @@ impl TrustedDeliveryPort {
                 None,
                 45.0,
             )?;
-            match self.git(
+            // Count at most one commit reachable from candidate but absent from main.
+            // Both ancestry outcomes are successful Git observations. A broken
+            // fetch/object database must leave the publication pending for reconciliation.
+            let missing = self.git(
                 Some(&repository),
-                &["merge-base", "--is-ancestor", &candidate, &current],
+                &[
+                    "rev-list",
+                    "--max-count=1",
+                    "--count",
+                    &candidate,
+                    "--not",
+                    &current,
+                ],
                 None,
                 None,
                 45.0,
-            ) {
-                Err(DeliveryError::Publication(_)) => {
-                    let mut changed = receipt.clone();
-                    changed["observed_main"] = json!(current);
-                    return Ok(json!({
-                        "status": "main_changed",
-                        "receipt": changed,
-                        "summary": "Main advanced; the candidate needs fresh integration and verification.",
-                    }));
+            )?;
+            let (status, summary) = match missing.as_slice() {
+                b"0\n" => (
+                    "merged",
+                    "The exact verified candidate is already in the current main history.",
+                ),
+                b"1\n" => (
+                    "main_changed",
+                    "Main advanced; the candidate needs fresh integration and verification.",
+                ),
+                _ => {
+                    return Err(DeliveryError::Unavailable(
+                        "invalid merge ancestry observation".into(),
+                    ))
                 }
-                Err(error) => return Err(error),
-                Ok(_) => {
-                    let mut merged = receipt.clone();
-                    merged["observed_main"] = json!(current);
-                    return Ok(json!({
-                        "status": "merged",
-                        "receipt": merged,
-                        "summary": "The exact verified candidate is already in the current main history.",
-                    }));
-                }
-            }
+            };
+            let mut observed = receipt.clone();
+            observed["observed_main"] = json!(current);
+            return Ok(json!({"status":status,"receipt":observed,"summary":summary}));
         }
         // Only the sanitized commit and its already-public
         // main ancestry leave the quarantine. The raw

@@ -544,7 +544,18 @@ fn acknowledgement_loss_requires_descendant_proof_and_does_not_repeat_a_write() 
     assert!(!fixture.provider.reconcile(&fixture.job, &intent).unwrap());
     fixture.main(ADVANCED);
     fixture.compare(&intent, "ahead", BASE);
-    assert!(!fixture.provider.reconcile(&fixture.job, &intent).unwrap());
+    check(
+        fixture
+            .provider
+            .reconcile(&fixture.job, &intent)
+            .unwrap_err(),
+        "merge_comparison_unconfirmed",
+    );
+    for (status, common) in [("diverged", BASE), ("behind", ADVANCED)] {
+        fixture.main(ADVANCED);
+        fixture.compare(&intent, status, common);
+        assert!(!fixture.provider.reconcile(&fixture.job, &intent).unwrap());
+    }
     fixture.main(ADVANCED);
     fixture.compare(&intent, "ahead", merge);
     assert!(fixture.provider.reconcile(&fixture.job, &intent).unwrap());

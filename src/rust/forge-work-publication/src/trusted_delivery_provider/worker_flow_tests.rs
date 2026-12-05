@@ -335,13 +335,20 @@ fn worker_releases_the_branch_only_when_main_contains_the_verified_candidate() {
         fixture.fetch_main(ADVANCED);
         fixture.git(
             Some(fixture.canonical()),
-            &["merge-base", "--is-ancestor", CANDIDATE, ADVANCED],
+            &[
+                "rev-list",
+                "--max-count=1",
+                "--count",
+                CANDIDATE,
+                "--not",
+                ADVANCED,
+            ],
             None,
-            if already_merged {
-                Ok(vec![])
+            Ok(if already_merged {
+                b"0\n".to_vec()
             } else {
-                Err(PublicationError::new("not_ancestor"))
-            },
+                b"1\n".to_vec()
+            }),
         );
         let (mut worker, state) = worker(
             &fixture,
@@ -446,6 +453,49 @@ fn lease_loss_after_terminal_observation_leaves_the_branch_reservation_untouched
         assert_eq!(state.renewals, 3);
         assert_eq!(state.effects, expected);
         assert!(state.checkpoints.is_empty());
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn inconclusive_ancestry_keeps_the_merge_pending_without_releasing_or_writing() {
+    for observation in [
+        Err(PublicationError::new("git_object_unavailable")),
+        Ok(b"invalid count\n".to_vec()),
+    ] {
+        let fixture = DeliveryFixture::new();
+        fixture.main(ADVANCED);
+        fixture.fetch_main(ADVANCED);
+        fixture.git(
+            Some(fixture.canonical()),
+            &[
+                "rev-list",
+                "--max-count=1",
+                "--count",
+                CANDIDATE,
+                "--not",
+                ADVANCED,
+            ],
+            None,
+            observation,
+        );
+        let (mut worker, state) = worker(
+            &fixture,
+            "merge",
+            scoped_request(valid_merge()),
+            State {
+                valid_owner: true,
+                ..State::default()
+            },
+        );
+        assert!(worker.run_once().unwrap());
+        let state = state.borrow();
+        assert_eq!(
+            state.effects,
+            [BranchEffect::Acquire, BranchEffect::CheckOwner]
+        );
+        assert_eq!(state.checkpoints.len(), 1);
+        assert_eq!(state.checkpoints[0]["status"], "pending");
         fixture.assert_finished();
     }
 }

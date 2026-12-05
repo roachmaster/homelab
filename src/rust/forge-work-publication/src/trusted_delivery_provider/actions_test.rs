@@ -760,13 +760,20 @@ fn merge_reobserves_advanced_main_before_deciding_replay_or_new_review() {
         fixture.fetch_main(ADVANCED);
         fixture.git(
             Some(fixture.canonical()),
-            &["merge-base", "--is-ancestor", CANDIDATE, ADVANCED],
+            &[
+                "rev-list",
+                "--max-count=1",
+                "--count",
+                CANDIDATE,
+                "--not",
+                ADVANCED,
+            ],
             None,
-            if already_merged {
-                Ok(vec![])
+            Ok(if already_merged {
+                b"0\n".to_vec()
             } else {
-                Err(PublicationError::new("fixture_cannot_prove_ancestry"))
-            },
+                b"1\n".to_vec()
+            }),
         );
         let outcome = fixture.port.merge(&valid_merge(), &lease_ok).unwrap();
         assert_eq!(

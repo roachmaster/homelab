@@ -526,11 +526,20 @@ impl MergeProviderPort for GitHubExactTreeMergeProvider {
             ),
             None,
         )?;
-        Ok(
-            matches!(value["status"].as_str(), Some("ahead") | Some("identical"))
-                && value["base_commit"]["sha"].as_str() == intent["merge_commit"].as_str()
-                && value["merge_base_commit"]["sha"].as_str() == intent["merge_commit"].as_str(),
-        )
+        let planned = intent["merge_commit"].as_str().unwrap_or_default();
+        let base = sha(&value["base_commit"]["sha"])?;
+        let common = sha(&value["merge_base_commit"]["sha"])?;
+        if base == planned {
+            match value["status"].as_str() {
+                Some("ahead") if common == planned => return Ok(true),
+                Some("behind") if common == main => return Ok(false),
+                Some("diverged") if common != planned && common != main => return Ok(false),
+                _ => {}
+            }
+        }
+        Err(ProviderError::Publication(PublicationError::new(
+            "merge_comparison_unconfirmed",
+        )))
     }
 
     fn main_head(&mut self, job: &Value) -> Result<String, ProviderError> {
