@@ -56,6 +56,17 @@ pub enum FsRequest {
         path: PathBuf,
         max_bytes: usize,
     },
+    /// Read a root:root 0755 executable and validate its metadata on the same descriptor.
+    ReadRootOwnedExecutable {
+        path: PathBuf,
+        max_bytes: usize,
+    },
+    /// Flush a previously published directory and its parent before acknowledging replay.
+    ConfirmDirectoryPublication(PathBuf),
+    /// Make a root-writable staging directory beneath an existing protected release root.
+    CreateProtectedStaging {
+        parent: PathBuf,
+    },
     /// Publish a bounded report once beneath existing root-owned directories.
     ///
     /// The destination name is created only after the bytes are complete.
@@ -78,6 +89,11 @@ pub enum FsRequest {
         to: PathBuf,
     },
     Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// Flush a complete staging tree and atomically give it an unused sibling name.
+    PublishDirectory {
         from: PathBuf,
         to: PathBuf,
     },

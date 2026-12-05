@@ -206,3 +206,7 @@ mod file_operations;
 
 #[path = "system_test/inspection.rs"]
 mod inspection;
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "system_test/directory_publication.rs"]
+mod directory_publication;

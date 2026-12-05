@@ -40,40 +40,36 @@ const CI_SMOKE_RECEIPT: &str =
 const RELEASE_DIR: &str =
     "/opt/homelab-forge/releases/forge-runtime-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// The general memory filesystem supports file rename. Model only the
-/// additional directory rename this staging test exercises.
-#[derive(Clone, Default)]
-struct ReleaseFs(MemoryFsClient, RuntimeRole);
-
+/// Installed staging owns a provisioned root and can lose the durability reply
+/// after a successful no-replace rename.
+#[derive(Clone)]
+struct ReleaseFs(
+    MemoryFsClient,
+    RuntimeRole,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+impl Default for ReleaseFs {
+    fn default() -> Self {
+        let fs = MemoryFsClient::new();
+        fs.seed_protected_dir("/opt/homelab-forge/releases");
+        Self(fs, RuntimeRole::default(), Default::default())
+    }
+}
 impl IoClient for ReleaseFs {
     type Request = FsRequest;
     type Response = FsResponse;
     type Error = FsError;
-
     fn execute(&self, request: FsRequest) -> Result<FsResponse, FsError> {
-        if let FsRequest::Rename { from, to } = &request {
-            let binary_path = match self.1 {
-                RuntimeRole::PgProxy => "bin/forge-pg-proxy",
-                RuntimeRole::Ci => "bin/forge-ci-service",
-                RuntimeRole::EventRelay => "bin/forge-event-relay",
-                RuntimeRole::ProxyBootstrap => "bin/forge-proxy-bootstrap",
-                RuntimeRole::WorkspaceControl => "bin/forge-workspace-control",
-            };
-            let paths = [binary_path, "release.json"];
-            let mut files = Vec::new();
-            for path in paths {
-                let FsResponse::Bytes(bytes) =
-                    self.0.execute(FsRequest::ReadBytes(from.join(path)))?
-                else {
-                    return Err(FsError::Io("expected staged bytes".into()));
-                };
-                files.push((path, bytes));
+        if self.2.load(Ordering::SeqCst) {
+            if matches!(request, FsRequest::PublishDirectory { .. }) {
+                self.0.execute(request)?;
+                return Err(FsError::Io(
+                    "simulated parent sync failure after rename".into(),
+                ));
             }
-            for (path, bytes) in files {
-                self.0.seed_file(to.join(path), bytes);
+            if matches!(request, FsRequest::ConfirmDirectoryPublication(_)) {
+                return Err(FsError::Io("simulated confirmation sync failure".into()));
             }
-            self.0.execute(FsRequest::RemoveDirAll(from.clone()))?;
-            return Ok(FsResponse::Unit);
         }
         self.0.execute(request)
     }
@@ -129,7 +125,7 @@ impl IoClient for CompletedBuild {
                 else {
                     return Err(K8sError::Io("expected binary bytes".into()));
                 };
-                self.fs.0.seed_file(destination, bytes);
+                self.fs.0.seed_root_owned_executable(destination, bytes);
                 Vec::new()
             }
             other => {
@@ -358,7 +354,7 @@ fn stage_requires_and_uses_protected_runtime_smoke_evidence() {
                 "Forge attempted to copy the release artifact without matching protected smoke evidence",
             )?;
             ensure(
-                !world.build.fs.0.recorded_requests().iter().any(|request| matches!(request, FsRequest::CreateTempDir { .. })),
+                !world.build.fs.0.recorded_requests().iter().any(|request| matches!(request, FsRequest::CreateProtectedStaging { .. })),
                 "Forge created a staging directory before admitting smoke evidence",
             )?;
             ensure(
@@ -392,3 +388,61 @@ fn stage_requires_and_uses_protected_runtime_smoke_evidence() {
 
 #[path = "bdd_forge_pipeline_artifacts/promotion.rs"]
 mod promotion;
+
+#[test]
+fn stage_replay_checks_the_installed_binary_and_original_build_uid_before_acceptance() {
+    let mut world = World::default();
+    let fs = world.build.fs.0.clone();
+    fs.seed_file(ARTIFACT, BINARY);
+    fs.seed_root_owned_file(SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
+    dispatch_stage(&mut world).unwrap();
+    let original = world.report.take().expect("first installation");
+    dispatch_stage(&mut world).unwrap();
+    assert_eq!(world.report.take(), Some(original.clone()));
+    let binary = PathBuf::from(RELEASE_DIR).join("bin/forge-pg-proxy");
+    let receipt = PathBuf::from(RELEASE_DIR).join("release.json");
+    fs.seed_root_owned_executable(&binary, b"wrong bytes");
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.report.is_none() && world.validation_error.take().unwrap().contains("checksum"));
+    fs.seed_root_owned_file(&binary, BINARY);
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.report.is_none() && world.validation_error.take().unwrap().contains("0755"));
+    fs.seed_root_owned_executable(&binary, BINARY);
+    let mut other = original;
+    other["buildUid"] = json!("replacement-job");
+    fs.seed_root_owned_file(&receipt, serde_json::to_vec(&other).unwrap());
+    dispatch_stage(&mut world).unwrap();
+    assert!(
+        world.report.is_none()
+            && world
+                .validation_error
+                .take()
+                .unwrap()
+                .contains("admitted build")
+    );
+    fs.execute(FsRequest::RemoveFile(receipt.clone())).unwrap();
+    fs.seed_file(&receipt, serde_json::to_vec(&other).unwrap());
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.report.is_none() && world.validation_error.take().unwrap().contains("ownership"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_visible_version_with_unconfirmed_durability_is_retried_without_another_copy() {
+    let mut w = World::default();
+    let fs = w.build.fs.0.clone();
+    fs.seed_file(ARTIFACT, BINARY);
+    fs.seed_root_owned_file(SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
+    w.build.fs.2.store(true, Ordering::SeqCst);
+    assert!(dispatch_stage(&mut w).is_err());
+    assert!(w.report.is_none());
+    assert_eq!(
+        fs.execute(FsRequest::IsDir(RELEASE_DIR.into())).unwrap(),
+        FsResponse::Bool(true)
+    );
+    assert!(dispatch_stage(&mut w).is_err());
+    w.build.fs.2.store(false, Ordering::SeqCst);
+    dispatch_stage(&mut w).unwrap();
+    assert_eq!(w.report.unwrap()["sha256"], sha256_hex(BINARY));
+    assert_eq!(w.build.copy_attempts.load(Ordering::SeqCst), 1);
+}

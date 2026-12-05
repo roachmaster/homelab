@@ -40,7 +40,16 @@ impl IoClient for SystemFsClient {
                 Err(err) => Err(FsError::Io(format!("read {}: {err}", path.display()))),
             },
             FsRequest::ReadRootOwnedFile { path, max_bytes } => {
-                read_root_owned_file(&path, max_bytes).map(FsResponse::Bytes)
+                read_root_owned_file(&path, max_bytes, false).map(FsResponse::Bytes)
+            }
+            FsRequest::ReadRootOwnedExecutable { path, max_bytes } => {
+                read_root_owned_file(&path, max_bytes, true).map(FsResponse::Bytes)
+            }
+            FsRequest::ConfirmDirectoryPublication(path) => {
+                super::publish_directory::confirm(&path).map(|()| FsResponse::Unit)
+            }
+            FsRequest::CreateProtectedStaging { parent } => {
+                create_protected_staging(&parent).map(FsResponse::Path)
             }
             FsRequest::PublishProtectedReport {
                 path,
@@ -75,6 +84,10 @@ impl IoClient for SystemFsClient {
                             to.display()
                         ))
                     })
+            }
+            FsRequest::PublishDirectory { from, to } => {
+                super::publish_directory::publish(&from, &to)?;
+                Ok(FsResponse::Unit)
             }
             FsRequest::Rename { from, to } => {
                 ensure_parent(&to)?;
@@ -241,7 +254,35 @@ fn ensure_protected_directory_chain(path: &Path) -> Result<(), FsError> {
 }
 
 #[cfg(unix)]
-fn read_root_owned_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, FsError> {
+fn create_protected_staging(parent: &Path) -> Result<PathBuf, FsError> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    ensure_protected_directory_chain(&parent.join("stage"))?;
+    for _ in 0..32 {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = parent.join(format!("forge-runtime-stage-{}-{seq}", std::process::id()));
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                    .map_err(|e| FsError::Io(format!("set release directory permissions: {e}")))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(FsError::Io(format!("create protected staging: {e}"))),
+        }
+    }
+    Err(FsError::Io("protected staging names exhausted".into()))
+}
+#[cfg(not(unix))]
+fn create_protected_staging(_: &Path) -> Result<PathBuf, FsError> {
+    Err(unsafe_protected_file())
+}
+
+#[cfg(unix)]
+fn read_root_owned_file(
+    path: &Path,
+    max_bytes: usize,
+    executable: bool,
+) -> Result<Vec<u8>, FsError> {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
 
@@ -266,6 +307,7 @@ fn read_root_owned_file(path: &Path, max_bytes: usize) -> Result<Vec<u8>, FsErro
     if !named.is_file()
         || named.uid() != 0
         || named.mode() & 0o022 != 0
+        || (executable && (named.gid() != 0 || named.mode() & 0o7777 != 0o755))
         || named.nlink() != 1
         || named.len() > max_bytes as u64
     {
@@ -396,7 +438,11 @@ impl Drop for PrivateTemp {
 }
 
 #[cfg(not(unix))]
-fn read_root_owned_file(_path: &Path, _max_bytes: usize) -> Result<Vec<u8>, FsError> {
+fn read_root_owned_file(
+    _path: &Path,
+    _max_bytes: usize,
+    _executable: bool,
+) -> Result<Vec<u8>, FsError> {
     Err(FsError::Io(
         "protected file reads require Unix metadata".into(),
     ))

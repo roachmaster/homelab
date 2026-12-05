@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 struct MemoryFsState {
     files: BTreeMap<PathBuf, Vec<u8>>,
     protected_files: BTreeSet<PathBuf>,
+    root_executables: BTreeSet<PathBuf>,
     protected_dirs: BTreeSet<PathBuf>,
     dirs: BTreeSet<PathBuf>,
     symlinks: BTreeMap<PathBuf, PathBuf>,
@@ -40,6 +41,7 @@ impl MemoryFsClient {
             st.dirs.insert(dir.to_path_buf());
             cur = dir.parent();
         }
+        st.root_executables.remove(&path);
         st.files.insert(path, bytes.into());
     }
 
@@ -66,6 +68,16 @@ impl MemoryFsClient {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .protected_files
+            .insert(path);
+    }
+
+    pub fn seed_root_owned_executable(&self, path: impl Into<PathBuf>, bytes: impl Into<Vec<u8>>) {
+        let path = path.into();
+        self.seed_root_owned_file(&path, bytes);
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .root_executables
             .insert(path);
     }
 
@@ -119,6 +131,35 @@ impl IoClient for MemoryFsClient {
                 .cloned()
                 .map(FsResponse::Bytes)
                 .ok_or_else(|| FsError::Io("expected a protected root-owned file".into())),
+            FsRequest::ReadRootOwnedExecutable { path, max_bytes } => st
+                .files
+                .get(&path)
+                .filter(|bytes| {
+                    bytes.len() <= max_bytes
+                        && st.protected_files.contains(&path)
+                        && st.root_executables.contains(&path)
+                        && !st.symlinks.contains_key(&path)
+                })
+                .cloned()
+                .map(FsResponse::Bytes)
+                .ok_or_else(|| FsError::Io("expected a root-owned 0755 executable".into())),
+            FsRequest::ConfirmDirectoryPublication(path) => {
+                if st.dirs.contains(&path) && !st.symlinks.keys().any(|p| p.starts_with(&path)) {
+                    Ok(FsResponse::Unit)
+                } else {
+                    Err(FsError::Io("cannot confirm published directory".into()))
+                }
+            }
+            FsRequest::CreateProtectedStaging { parent } => {
+                if !st.protected_dirs.contains(&parent) {
+                    return Err(FsError::Io("expected protected staging parent".into()));
+                }
+                st.next_temp_id += 1;
+                let path = parent.join(format!("forge-runtime-stage-{}", st.next_temp_id));
+                st.dirs.insert(path.clone());
+                st.protected_dirs.insert(path.clone());
+                Ok(FsResponse::Path(path))
+            }
             FsRequest::PublishProtectedReport {
                 path,
                 bytes,
@@ -151,6 +192,7 @@ impl IoClient for MemoryFsClient {
                 st.files.insert(to, bytes);
                 Ok(FsResponse::Unit)
             }
+            FsRequest::PublishDirectory { from, to } => publish_directory(&mut st, from, to),
             FsRequest::Rename { from, to } => {
                 let bytes = st
                     .files
@@ -172,12 +214,15 @@ impl IoClient for MemoryFsClient {
                 }
                 st.files.remove(&path);
                 st.symlinks.remove(&path);
+                st.root_executables.remove(&path);
                 st.protected_files.remove(&path);
                 Ok(FsResponse::Unit)
             }
             FsRequest::RemoveDir(path) | FsRequest::RemoveDirAll(path) => {
                 st.dirs.remove(&path);
                 st.files.retain(|p, _| !p.starts_with(&path));
+                st.root_executables.retain(|p| !p.starts_with(&path));
+                st.protected_files.retain(|p| !p.starts_with(&path));
                 st.protected_dirs
                     .retain(|dir| dir != &path && !dir.starts_with(&path));
                 Ok(FsResponse::Unit)
@@ -283,6 +328,59 @@ impl IoClient for MemoryFsClient {
             }
         }
     }
+}
+
+/// Move one complete directory without overwriting an existing name.
+fn publish_directory(
+    st: &mut MemoryFsState,
+    from: PathBuf,
+    to: PathBuf,
+) -> Result<FsResponse, FsError> {
+    if !super::publish_directory::siblings(&from, &to)
+        || !st.dirs.contains(&from)
+        || st.dirs.contains(&to)
+        || st.files.contains_key(&to)
+        || st.symlinks.contains_key(&to)
+        || st.symlinks.keys().any(|p| p.starts_with(&from))
+    {
+        return Err(FsError::Io(
+            "invalid immutable directory publication".into(),
+        ));
+    }
+    let relocated =
+        |path: &PathBuf| to.join(path.strip_prefix(&from).expect("selected descendant"));
+    let paths: Vec<_> = st
+        .files
+        .keys()
+        .filter(|p| p.starts_with(&from))
+        .cloned()
+        .collect();
+    for p in paths {
+        let bytes = st.files.remove(&p).expect("selected file");
+        let new = relocated(&p);
+        if st.root_executables.remove(&p) {
+            st.root_executables.insert(new.clone());
+        }
+        if st.protected_files.remove(&p) {
+            st.protected_files.insert(new.clone());
+        }
+        st.files.insert(new, bytes);
+    }
+    let paths: Vec<_> = st
+        .dirs
+        .iter()
+        .filter(|p| p.starts_with(&from))
+        .cloned()
+        .collect();
+    for p in paths {
+        let new = relocated(&p);
+        st.dirs.remove(&p);
+        st.dirs.insert(new.clone());
+        if st.protected_dirs.remove(&p) {
+            st.protected_dirs.insert(new);
+        }
+    }
+    Ok(FsResponse::Unit)
 }
 
 fn publish_protected_report(

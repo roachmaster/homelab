@@ -359,28 +359,11 @@ pub(crate) fn stage(
         build_uid,
     };
     if fs.exists(destination.clone())? {
-        verify(fs, &report.binary_path, &report.sha256)?;
-        let stored: Report = serde_json::from_slice(&small_file(
-            fs,
-            &destination.join("release.json"),
-            16 * 1024,
-        )?)
-        .map_err(|_| invalid("unreadable immutable runtime receipt"))?;
-        if stored.source_ref != report.source_ref
-            || stored.commit != report.commit
-            || stored.sha256 != report.sha256
-            || stored.binary_path != report.binary_path
-        {
-            return Err(invalid(
-                "immutable runtime receipt does not match the requested release",
-            ));
-        }
-        return Ok(stored);
+        return installed_release(fs, &destination, &report);
     }
     verify(fs, &input.artifact, &report.sha256)?;
-    let FsResponse::Path(staged) = fs.execute(FsRequest::CreateTempDir {
-        parent: Some(root.into()),
-        prefix: "forge-runtime-stage".into(),
+    let FsResponse::Path(staged) = fs.execute(FsRequest::CreateProtectedStaging {
+        parent: root.into(),
     })?
     else {
         return Err(K8sError::Io(
@@ -400,23 +383,80 @@ pub(crate) fn stage(
                 stderr: result.stderr,
             });
         }
-        verify(fs, &binary, &report.sha256)?;
-        fs.write_bytes(
-            staged.join("release.json"),
-            serde_json::to_vec_pretty(&report)
+        let installed = protected_executable(fs, &binary)?;
+        if !installed.starts_with(b"\x7fELF")
+            || format!("{:x}", Sha256::digest(&installed)) != report.sha256
+        {
+            return Err(invalid(
+                "installed runtime ELF differs from the admitted bytes",
+            ));
+        }
+        fs.execute(FsRequest::PublishProtectedReport {
+            path: staged.join("release.json"),
+            bytes: serde_json::to_vec_pretty(&report)
                 .map_err(|_| invalid("could not serialize runtime release"))?,
-        )?;
-        fs.execute(FsRequest::Rename {
+            max_bytes: 16 * 1024,
+        })?;
+        fs.execute(FsRequest::PublishDirectory {
             from: staged.clone(),
-            to: destination,
+            to: destination.clone(),
         })?;
         Ok(())
     };
     if let Err(error) = publish() {
         fs.execute(FsRequest::RemoveDirAll(staged))?;
-        return Err(error);
+        // Another publisher can win or the rename can succeed before its reply
+        // is lost. Only a matching protected installation settles either case.
+        if !fs.exists(destination.clone())? {
+            return Err(error);
+        }
     }
-    Ok(report)
+    installed_release(fs, &destination, &report)
+}
+
+fn protected_executable(fs: &dyn FsOps, path: &Path) -> Result<Vec<u8>, K8sError> {
+    match fs.execute(FsRequest::ReadRootOwnedExecutable {
+        path: path.to_owned(),
+        max_bytes: 128 * 1024 * 1024,
+    }) {
+        Ok(FsResponse::Bytes(bytes)) => Ok(bytes),
+        _ => Err(invalid(
+            "runtime executable requires protected ownership and mode 0755",
+        )),
+    }
+}
+fn protected_bytes(fs: &dyn FsOps, path: &Path, max_bytes: usize) -> Result<Vec<u8>, K8sError> {
+    match fs.execute(FsRequest::ReadRootOwnedFile {
+        path: path.to_owned(),
+        max_bytes,
+    }) {
+        Ok(FsResponse::Bytes(bytes)) => Ok(bytes),
+        _ => Err(invalid(
+            "immutable runtime data is unavailable or has untrusted ownership",
+        )),
+    }
+}
+
+fn installed_release(
+    fs: &dyn FsOps,
+    directory: &Path,
+    expected: &Report,
+) -> Result<Report, K8sError> {
+    let bytes = protected_executable(fs, &expected.binary_path)?;
+    if !bytes.starts_with(b"\x7fELF") || format!("{:x}", Sha256::digest(&bytes)) != expected.sha256
+    {
+        return Err(invalid("immutable runtime ELF checksum mismatch"));
+    }
+    let raw = protected_bytes(fs, &directory.join("release.json"), 16 * 1024)?;
+    let stored: Report = serde_json::from_slice(&raw)
+        .map_err(|_| invalid("unreadable immutable runtime receipt"))?;
+    if stored != *expected {
+        return Err(invalid(
+            "immutable runtime receipt differs from the admitted build",
+        ));
+    }
+    fs.execute(FsRequest::ConfirmDirectoryPublication(directory.into()))?;
+    Ok(stored)
 }
 
 #[cfg(test)]
