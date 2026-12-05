@@ -32,13 +32,26 @@ still require implementation. Never treat an admitted order as a launched Job.
 The protected PG16 and K3s suites require their designated main pipeline.
 See the per-scenario and ingress evidence tables before making rollout claims.
 
+The proxy bootstrap and database coordinator now have protected image build
+inputs. The shared image pin needs a newly qualified main artifact before
+deployment. The IDE host serves static assets during a blocked remote request
+and keeps timed-out client requests distinct from work still running remotely.
+Five Forge Scene scenarios exercise that host and browser model.
+
+M66 retains each retired task notification's scoped confirmation and worker
+routing identity. The relay prunes bounded batches independently of broker
+acknowledgment. The PG16 fixture compares complete coding event history across
+cleanup and retries confirmation and worker claims after pruning. Run this in
+the protected database suite. The branch counterpart exercises the registered
+SQL session and rejects invalid cleanup counts.
+
 ## Production wiring verification
 
 The workspace ledger and proxy factory share an owner-scoped PostgreSQL
 transaction. The Forge Scene tests drive a conflict from sync into the repair
 port with the assigned claim and one durable lease. The installed agent proxy
-still needs the verified main-merge producer, the JetStream consumer, and
-lease-fenced adapters for all PVC writers. Run the protected main backend suite
+records desired state from confirmed merges and still needs the JetStream
+consumer and lease-fenced adapters for all PVC writers. Run the protected main backend suite
 to verify migration 62 and row contention against disposable PostgreSQL 16.
 
 The host-only `forge-k8s runtime-release-promote` command validates the protected

@@ -180,6 +180,9 @@ pub struct PublishReceipt {
 /// applies to one event ID and must be idempotent if the caller retries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutboxRequest {
+    PruneConfirmed {
+        limit: usize,
+    },
     Pending {
         limit: usize,
     },
@@ -191,6 +194,7 @@ pub enum OutboxRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutboxResponse {
+    Pruned(usize),
     Pending(Vec<DeliveryEvent>),
     Confirmed,
 }
@@ -230,6 +234,21 @@ where
 {
     pub fn new(store: S, publisher: P) -> Self {
         Self { store, publisher }
+    }
+
+    /// Run one bounded maintenance batch on the same owner-scoped store. No broker
+    /// operation is involved and the store may retain unresolved notifications.
+    pub fn prune_confirmed(&self, limit: usize) -> Result<usize, DeliveryError> {
+        if !(1..=MAX_BATCH).contains(&limit) {
+            return Err(DeliveryError::Contract("invalid retention batch size"));
+        }
+        match self
+            .store
+            .execute(OutboxRequest::PruneConfirmed { limit })?
+        {
+            OutboxResponse::Pruned(count) if count <= limit => Ok(count),
+            _ => Err(DeliveryError::Contract("unexpected retention receipt")),
+        }
     }
 
     /// Returns the number of confirmed publications in a successful turn.

@@ -59,6 +59,23 @@ impl IoClient for PgOutbox {
 
     fn execute(&self, request: OutboxRequest) -> Result<OutboxResponse, DeliveryError> {
         match request {
+            OutboxRequest::PruneConfirmed { limit } => {
+                if !(1..=MAX_BATCH).contains(&limit) {
+                    return Err(DeliveryError::Store("invalid retention batch size".into()));
+                }
+                let count = self.with_session(|db| {
+                    db.call_scalar::<i32>(
+                        "SELECT forge_event_relay_api.prune_confirmed($1)",
+                        &[&(limit as i32)],
+                    )
+                })?;
+                count
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n <= limit)
+                    .map(OutboxResponse::Pruned)
+                    .ok_or(DeliveryError::Contract("invalid database retention count"))
+            }
+
             OutboxRequest::Pending { limit } => {
                 if !(1..=MAX_BATCH).contains(&limit) {
                     return Err(DeliveryError::Store("invalid relay batch size".into()));

@@ -28,6 +28,7 @@ const LIMIT: usize = 16;
 enum Sql {
     Pending(Vec<Uuid>),
     Confirm(Uuid),
+    Prune(i32, Option<i32>),
 }
 
 #[derive(Default)]
@@ -79,6 +80,19 @@ fn row(event_id: Uuid) -> DatabaseRow {
 impl StatementClient for Session {
     fn execute(&mut self, request: Statement<'_>) -> Result<StatementResult, AdapterError> {
         let mut script = self.db.0.lock().unwrap();
+        let action = script.sql.pop_front().expect("unexpected outbox statement");
+        if let Sql::Prune(limit, count) = action {
+            assert_eq!(request.kind, StatementKind::OptionalRow);
+            assert_eq!(
+                request.sql,
+                "SELECT forge_event_relay_api.prune_confirmed($1)"
+            );
+            assert_eq!(request.parameters.len(), 1);
+            assert_eq!(argument::<i32>(&request, 0, Type::INT4), limit);
+            return Ok(StatementResult::OptionalRow(count.map(|n| {
+                DatabaseRow::fixture(vec![FixtureColumn::new("prune_confirmed", Type::INT4, &n)])
+            })));
+        }
         let relay = argument::<Uuid>(&request, 0, Type::UUID);
         assert!(!relay.is_nil());
         if let Some(expected) = self.identity {
@@ -87,7 +101,8 @@ impl StatementClient for Session {
             self.identity = Some(relay);
             script.sessions.push(relay);
         }
-        match script.sql.pop_front().expect("unexpected outbox statement") {
+        match action {
+            Sql::Prune(_, _) => unreachable!(),
             Sql::Pending(ids) => {
                 assert_eq!(request.kind, StatementKind::Rows);
                 assert_eq!(
@@ -266,4 +281,35 @@ fn postgres_outbox_edge_executes_over_scripted_sessions() {
         });
     let feature = include_str!("../features/forge_edge_database_outbox_relay.feature");
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 3);
+}
+
+#[test]
+fn relay_retention_is_bounded_and_uses_only_the_owner_database_port() {
+    let world = World::default();
+    world.expect(
+        [
+            Sql::Prune(1, Some(1)),
+            Sql::Prune(256, Some(0)),
+            Sql::Prune(2, Some(3)),
+            Sql::Prune(1, None),
+            Sql::Prune(1, Some(-1)),
+        ],
+        [],
+    );
+    let relay = world.relay();
+    for limit in [0, 257] {
+        assert!(matches!(
+            relay.prune_confirmed(limit),
+            Err(DeliveryError::Contract(_))
+        ));
+    }
+    assert_eq!(relay.prune_confirmed(1), Ok(1));
+    assert_eq!(relay.prune_confirmed(256), Ok(0));
+    for limit in [2, 1, 1] {
+        assert_eq!(
+            relay.prune_confirmed(limit),
+            Err(DeliveryError::Contract("invalid database retention count"))
+        );
+    }
+    world.confirmed(&[]).unwrap();
 }

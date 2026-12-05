@@ -15,7 +15,7 @@ use std::{
         Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const CREDENTIAL_DIR: &str = "/run/forge-relay-nats";
@@ -99,11 +99,18 @@ fn run() -> Result<(), String> {
     session.check_streams().map_err(|error| error.to_string())?;
     let relay = OutboxRelay::new(PgOutbox::new(pg), Publisher(&session));
     let mut retry = RelayRetry::default();
+    let mut next_prune = Instant::now();
     while !stopped.load(Ordering::Relaxed) {
         let turn = session
             .check_connection()
             .map_err(|error| DeliveryError::Publisher(error.to_string()))
             .and_then(|()| relay.run_once(BATCH));
+        if Instant::now() >= next_prune {
+            if let Err(error) = relay.prune_confirmed(BATCH) {
+                eprintln!("forge-event-relay retention: {error}");
+            }
+            next_prune = Instant::now() + Duration::from_secs(60);
+        }
         match turn {
             Ok(published) => {
                 if retry.recovering() || !Path::new(READY).is_file() {

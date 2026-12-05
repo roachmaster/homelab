@@ -34,5 +34,17 @@ BEGIN
     THEN
         RAISE EXCEPTION 'JetStream task admission drift';
     END IF;
+    IF EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=66) AND NOT EXISTS (
+        SELECT FROM pg_proc p WHERE p.oid='forge_event_relay_api.prune_confirmed(integer)'::regprocedure
+           AND p.proowner='forge_agent_owner'::regrole AND p.prosecdef
+           AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+           AND (SELECT array_agg(grantee ORDER BY grantee)
+                  FROM aclexplode(p.proacl) WHERE privilege_type='EXECUTE')
+               = (SELECT array_agg(id ORDER BY id) FROM unnest(ARRAY[
+                    'forge_event_relay'::regrole::oid,'forge_agent_owner'::regrole::oid]) allowed(id))
+           AND NOT EXISTS (SELECT FROM aclexplode(p.proacl) WHERE grantee<>'forge_agent_owner'::regrole AND is_grantable)
+    ) THEN
+        RAISE EXCEPTION 'Unexpected JetStream retention privileges';
+    END IF;
 END;
 $verify$;

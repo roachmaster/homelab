@@ -87,6 +87,9 @@ impl IoClient for Store {
     fn execute(&self, request: OutboxRequest) -> Result<OutboxResponse, DeliveryError> {
         let mut records = self.0.borrow_mut();
         match request {
+            OutboxRequest::PruneConfirmed { .. } => {
+                panic!("unexpected maintenance in publication turn")
+            }
             OutboxRequest::Pending { limit } => Ok(OutboxResponse::Pending(
                 records
                     .committed
