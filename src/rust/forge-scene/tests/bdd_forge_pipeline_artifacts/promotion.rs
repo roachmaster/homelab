@@ -253,7 +253,7 @@ fn release_promotion_enters_through_registered_bridge() {
                     "forge.thedevex.com/release-commit":MAIN,
                     "forge.thedevex.com/release-sha256":sha256_hex(BINARY),
                     "forge.thedevex.com/release-claim-uid":CLAIM_UID
-                }},"spec":{"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":CLAIM,"readOnly":true}}]}}},
+                }},"spec":{"initContainers":[{"name":"stage-main-release","volumeMounts":[{"name":"release","mountPath":"/source/forge-role","subPath":format!("releases/{MAIN}/bin/forge-pg-proxy"),"readOnly":true}]}],"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":CLAIM,"readOnly":true}}]}}},
                 "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"readyReplicas":1}
             }]}).to_string().into_bytes(), vec![]);
             Ok(())
