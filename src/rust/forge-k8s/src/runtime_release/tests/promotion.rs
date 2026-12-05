@@ -1,6 +1,8 @@
 //! Validation and non-rewriting release command contracts.
 
 use super::*;
+#[path = "../../../../tests/support/runtime_artifact_pod.rs"]
+mod observation;
 
 const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -64,18 +66,19 @@ fn healthy_replay_requires_the_exact_read_only_binary_mount() {
         commit: MAIN.into(),
         sha256: "a".repeat(64),
     };
-    let mount = json!({"name":"release","mountPath":"/source/forge-role",
-        "subPath":format!("releases/{MAIN}/bin/forge-ci-service"),"readOnly":true});
+    let image = "localhost/forge-base@sha256:fixture";
+    let spec = observation::pod("ci", "forge-ci-service", "ci", "binaries", MAIN, image);
     let mut deployment = json!({"items":[{
         "metadata":{"name":"ci","namespace":"cicd","generation":1,"annotations":{
             "meta.helm.sh/release-name":"ci","meta.helm.sh/release-namespace":"cicd"}},
         "spec":{"template":{"metadata":{"annotations":{"forge.thedevex.com/release-commit":MAIN,
             "forge.thedevex.com/release-sha256":input.sha256,"forge.thedevex.com/release-claim-uid":"claim-id"}},
-            "spec":{"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":"binaries","readOnly":true}}],
-            "initContainers":[{"name":"stage-main-release","volumeMounts":[mount]}]}}},
+            "spec":spec}},
         "status":{"observedGeneration":1,"availableReplicas":1,"readyReplicas":1,"updatedReplicas":1,"replicas":1}}]});
     let healthy = |observed: &serde_json::Value| {
-        already_activated(observed, "ci", "cicd", "binaries", &input, "claim-id")
+        already_activated(
+            observed, "ci", "cicd", "binaries", &input, "claim-id", image,
+        )
     };
     assert!(healthy(&deployment));
     for (key, value) in [
@@ -89,6 +92,38 @@ fn healthy_replay_requires_the_exact_read_only_binary_mount() {
         changed["items"][0]["spec"]["template"]["spec"]["initContainers"][0]["volumeMounts"][0]
             [key] = value;
         assert!(!healthy(&changed), "{key}");
+    }
+    for (path, value) in [
+        ("/volumes/1/emptyDir", json!(null)),
+        ("/volumes/2/configMap/name", json!("unrelated")),
+        ("/initContainers/0/image", json!("other")),
+        ("/initContainers/0/args/2", json!("/another-binary")),
+        ("/initContainers/0/env/0/value", json!("other-role")),
+        ("/initContainers/1/command", json!(["true"])),
+        ("/initContainers/1/volumeMounts/0/readOnly", json!(false)),
+        ("/containers/0/command", json!(["/other"])),
+        (
+            "/containers/0/securityContext/readOnlyRootFilesystem",
+            json!(false),
+        ),
+        ("/containers/0/volumeMounts/0/readOnly", json!(false)),
+    ] {
+        let mut changed = deployment.clone();
+        *changed["items"][0]["spec"]["template"]["spec"]
+            .pointer_mut(path)
+            .unwrap() = value;
+        assert!(!healthy(&changed), "{path}");
+    }
+    for changes in [
+        json!({"name":"late-writer","volumeMounts":[{"name":"runtime","mountPath":"/other"}]}),
+        json!({"name":"late-writer","volumeMounts":[{"name":"runtime","mountPath":"/other","readOnly":false}]}),
+    ] {
+        let mut changed = deployment.clone();
+        changed["items"][0]["spec"]["template"]["spec"]["initContainers"]
+            .as_array_mut()
+            .unwrap()
+            .push(changes);
+        assert!(!healthy(&changed));
     }
     let mut unavailable = deployment.clone();
     unavailable["items"][0]["status"]["availableReplicas"] = json!(0);

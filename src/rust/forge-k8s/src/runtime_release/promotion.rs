@@ -201,6 +201,7 @@ where
             &claim,
             &input,
             &request.claim_uid,
+            &build.image,
         ))
     };
     let confirm = |deployment| {
@@ -219,6 +220,27 @@ where
             &build.image,
             &input,
         )?;
+        let declaration = k3s.execute(K3sRequest::KubectlGet {
+            resource: format!("configmap/{release}"),
+            namespace: Some(namespace.into()),
+            all_namespaces: false,
+            selector: None,
+            output: Some(KubectlOutput::Json),
+        })?;
+        let map = read_json(&declaration.stdout)?;
+        if declaration.exit_code != 0
+            || map["metadata"]["name"] != release
+            || map["metadata"]["namespace"] != namespace
+            || !map["metadata"]["deletionTimestamp"].is_null()
+            || map["metadata"]["annotations"]["meta.helm.sh/release-name"] != release
+            || map["metadata"]["annotations"]["meta.helm.sh/release-namespace"] != namespace
+            || map["data"]["checksum"]
+                != format!("{}  /opt/forge/runtime/{}", input.sha256, input.role.name())
+        {
+            return Err(invalid(
+                "deployed role checksum does not identify the admitted artifact",
+            ));
+        }
         verify_claim()?;
         if read_head(k3s.execute(K3sRequest::RuntimeReleaseHead)?, RELEASE_REF)?.as_deref()
             != Some(&input.commit)
@@ -344,6 +366,7 @@ fn already_activated(
     claim: &str,
     input: &Input,
     uid: &str,
+    image: &str,
 ) -> bool {
     deployments["items"].as_array().is_some_and(|items| {
         items.iter().any(|item| {
@@ -357,26 +380,13 @@ fn already_activated(
                             && volume["persistentVolumeClaim"]["readOnly"] == true
                     })
                 });
-            let expected_path = format!("releases/{}/bin/{}", input.commit, input.role.binary());
-            let mounts_artifact = item["spec"]["template"]["spec"]["initContainers"]
-                .as_array()
-                .and_then(|inits| {
-                    inits
-                        .iter()
-                        .find(|init| init["name"] == "stage-main-release")
-                })
-                .and_then(|init| init["volumeMounts"].as_array())
-                .is_some_and(|mounts| {
-                    mounts.iter().any(|mount| {
-                        mount["name"] == "release"
-                            && mount["mountPath"] == "/source/forge-role"
-                            && mount["subPath"] == expected_path
-                            && mount["subPathExpr"].is_null()
-                            && mount["readOnly"] == true
-                    })
-                });
             mounts_claim
-                && mounts_artifact
+                && super::activation::consumes_verified_copy(
+                    &item["spec"]["template"]["spec"],
+                    release,
+                    image,
+                    input,
+                )
                 && item["metadata"]["name"] == release
                 && item["metadata"]["namespace"] == namespace
                 && item["metadata"]["annotations"]["meta.helm.sh/release-namespace"] == namespace

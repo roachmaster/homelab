@@ -32,6 +32,9 @@ use forge_work::canonical::sha256_hex;
 use serde_json::json;
 use std::{path::Path, sync::Arc};
 
+#[path = "../../../tests/support/runtime_artifact_pod.rs"]
+mod observation;
+
 const ACTION: &str = "1a000000-0000-4000-8000-000000000001";
 const CLAIM_UID: &str = "2a000000-0000-4000-8000-000000000001";
 const CLAIM: &str = "forge-pg-proxy-artifacts";
@@ -215,7 +218,7 @@ impl World {
                 "forge.thedevex.com/release-commit":MAIN,
                 "forge.thedevex.com/release-sha256":sha256_hex(BINARY),
                 "forge.thedevex.com/release-claim-uid":CLAIM_UID
-            }},"spec":{"initContainers":[{"name":"stage-main-release","volumeMounts":[{"name":"release","mountPath":"/source/forge-role","subPath":format!("releases/{MAIN}/bin/forge-pg-proxy"),"readOnly":true}]}],"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":CLAIM,"readOnly":true}}]}}},
+            }},"spec":observation::pod("pg-proxy","forge-pg-proxy","forge-pg-proxy",CLAIM,MAIN,&format!("localhost/forge-base@sha256:{}","b".repeat(64))) }},
             "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}
         }]});
         readback["items"][0]["status"]["readyReplicas"] = ready.into();
@@ -224,9 +227,15 @@ impl World {
     }
 
     fn confirm_status(&self, revision: &str) {
+        self.status_with_checksum(revision, &sha256_hex(BINARY));
+    }
+    fn status_with_checksum(&self, revision: &str, digest: &str) {
         self.proc.push_exit(0,json!({"version":7,"info":{"status":"deployed"},"name":"forge-pg-proxy","namespace":"database",
             "config":{"image":format!("localhost/forge-base@sha256:{}","b".repeat(64)),"role":"pg-proxy",
             "release":{"sourceRef":"refs/heads/main","commit":revision,"sha256":sha256_hex(BINARY),"claim":CLAIM,"claimUid":CLAIM_UID}}}).to_string().into_bytes(), vec![]);
+        self.proc.push_exit(0,json!({"metadata":{"name":"forge-pg-proxy","namespace":"database",
+            "annotations":{"meta.helm.sh/release-name":"forge-pg-proxy","meta.helm.sh/release-namespace":"database"}},
+            "data":{"checksum":format!("{digest}  /opt/forge/runtime/pg-proxy")}}).to_string().into_bytes(),vec![]);
         self.claim(CLAIM_UID);
         self.head(MAIN);
     }
@@ -442,6 +451,26 @@ fn accepted_helm_apply_with_lost_readiness_or_a_replaced_record_emits_no_success
         .unwrap();
         assert_eq!((w.push_count(), w.activation_count()), (1, 1));
     }
+}
+
+#[test]
+fn replay_of_a_healthy_deployment_with_a_changed_checksum_refuses_the_activation_receipt() {
+    let mut w = World::default();
+    w.prepare(CLAIM_UID);
+    w.head(MAIN);
+    w.workload(1);
+    w.status_with_checksum(MAIN, &"0".repeat(64));
+    w.invoke().unwrap();
+    w.rejected("deployed role checksum").unwrap();
+    w.no_mutation().unwrap();
+    assert!(w
+        .proc
+        .recorded_requests()
+        .last()
+        .unwrap()
+        .argv
+        .iter()
+        .any(|v| v == "configmap/forge-pg-proxy"));
 }
 
 #[test]

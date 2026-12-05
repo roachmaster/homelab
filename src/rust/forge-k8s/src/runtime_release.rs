@@ -13,6 +13,7 @@ const ROOT: &str = "/opt/homelab-forge/releases";
 pub(crate) const SMOKE_RESULTS_ROOT: &str = "/var/lib/forge-provisioning/delivery-ci-results";
 const SMOKE_RECEIPT_LIMIT: usize = 16 * 1024;
 
+mod activation;
 pub mod ci_smoke;
 pub mod promotion;
 
