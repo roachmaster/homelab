@@ -10,6 +10,26 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
+At published checkpoint `22d76354`, all eleven recorded branch checks passed.
+LLVM covered 160,309 of 221,611 executable lines (72.3380157%). The ledger
+matched 682 typed branch scenarios, with 200 unmatched and two historical.
+The evidence archive is Drive file `1Krgqmum7oiiqZwtLFf2CQBeFD1oeVyqv`.
+The later `c7477183` suite matched 686 branch scenarios.
+
+The installed workspace supervisor now drives a real conflicting checkout,
+reconnects to the same repair, and restores the original clean branch on
+exhaustion after two failed repair Jobs (`cae67f01`). Kubernetes activation
+checks the role's exact declared readiness probe (`c40f8e98`). The native
+publication worker verifies frozen branch scope and records exact covered
+and total lines from a digest-checked verifier spool. Equality fails.
+`c5883da4` exercises the operator's paired portal, task list, task reader,
+stage selection, bounded failure detail and cross-correlation refusal.
+The portal deployment's rendered mounts denied overwrite and unlink under
+its own UID. See `portal-reader-full.log`, `portal-mount-scene.log` and
+`portal-publication-full.log` in the evidence directory. PostgreSQL 16
+store replay through the reconciler, the browser journey and deployed pod
+checks require the protected pipeline. The branch threshold remains open.
+
 Published checkpoint `a7678a0e` passed the eleven branch checks. Its
 identical-source coverage retry measured 160,080 of 221,298 lines
 (72.336849%), 61,218 uncovered. Of 884 scenario rows, 678 have matching
