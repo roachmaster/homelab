@@ -20,6 +20,7 @@ pub(super) struct Pod {
     pub root: PathBuf,
     pub digest: String,
     process: Arc<ProcessService>,
+    sources: std::collections::BTreeMap<String, PathBuf>,
 }
 
 pub(super) struct Observation {
@@ -31,44 +32,62 @@ fn string(value: &Value) -> &str {
     value.as_str().expect("rendered manifest string")
 }
 
+pub(super) fn checkout() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn render(
+    release: &str,
+    namespace: &str,
+    process: &Arc<ProcessService>,
+    overrides: std::collections::BTreeMap<String, String>,
+) -> (Value, Value) {
+    let mut helm = K8sConfig::default().helm;
+    helm.chart_root = checkout().join("deploy/k8s/charts");
+    helm.kubeconfig_path = None;
+    let rendered = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process.clone()))
+        .run(HelmTemplateInput {
+            release: release.into(),
+            namespace: namespace.into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![checkout().join(format!(
+                "deploy/k8s/environments/mission-control/{release}.yaml"
+            ))],
+            set_string_values: overrides,
+            set_values: Default::default(),
+        })
+        .expect("render Mission Control runtime declaration");
+    let docs: Vec<Value> = parse_rendered_documents(&rendered.manifest_yaml)
+        .unwrap()
+        .into_iter()
+        .map(|doc| serde_json::to_value(doc).unwrap())
+        .collect();
+    let resource = |kind| {
+        docs.iter()
+            .find(|r| r["kind"] == kind && r["metadata"]["name"] == release)
+            .unwrap()
+    };
+    let spec = resource("Deployment")["spec"]["template"]["spec"].clone();
+    let config = resource("ConfigMap")["data"].clone();
+    (spec, config)
+}
+
 impl Default for Pod {
     fn default() -> Self {
-        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .canonicalize()
-            .unwrap();
         let root = std::env::temp_dir().join(format!("forge-node-stage-{}", Uuid::new_v4()));
         let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
             Config::default(),
         )));
         let digest = sha256_hex(&fs::read("/usr/bin/echo").unwrap());
-        let mut helm = K8sConfig::default().helm;
-        helm.chart_root = checkout.join("deploy/k8s/charts");
-        helm.kubeconfig_path = None;
-        let rendered =
-            HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process.clone()))
-                .run(HelmTemplateInput {
-                    release: "forge-pg-proxy".into(),
-                    namespace: "database".into(),
-                    chart_dir: "forge-runtime".into(),
-                    values_files: vec![checkout
-                        .join("deploy/k8s/environments/mission-control/forge-pg-proxy.yaml")],
-                    set_string_values: [("release.sha256".into(), digest.clone())].into(),
-                    set_values: Default::default(),
-                })
-                .expect("render Mission Control node-backed pg-proxy");
-        let docs: Vec<Value> = parse_rendered_documents(&rendered.manifest_yaml)
-            .unwrap()
-            .into_iter()
-            .map(|doc| serde_json::to_value(doc).unwrap())
-            .collect();
-        let resource = |kind| {
-            docs.iter()
-                .find(|r| r["kind"] == kind && r["metadata"]["name"] == "forge-pg-proxy")
-                .unwrap()
-        };
-        let spec = resource("Deployment")["spec"]["template"]["spec"].clone();
-        let config = &resource("ConfigMap")["data"];
+        let (spec, config) = render(
+            "forge-pg-proxy",
+            "database",
+            &process,
+            [("release.sha256".into(), digest.clone())].into(),
+        );
         for name in [
             "runtime",
             "declaration",
@@ -91,6 +110,17 @@ impl Default for Pod {
         .unwrap();
         fs::write(root.join("configuration-input/operator.token"), "fixture").unwrap();
         Self {
+            sources: [
+                "runtime",
+                "declaration",
+                "private",
+                "configuration-input",
+                "database-socket",
+                "release",
+            ]
+            .into_iter()
+            .map(|name| (name.to_owned(), root.join(name)))
+            .collect(),
             spec,
             root,
             digest,
@@ -106,6 +136,53 @@ impl Drop for Pod {
 }
 
 impl Pod {
+    /// Project the portal's actual hostPath tree into an owned disposable host.
+    pub(super) fn portal() -> Self {
+        let root = std::env::temp_dir().join(format!("forge-portal-receipts-{}", Uuid::new_v4()));
+        let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+            Config::default(),
+        )));
+        let (spec, _) = render(
+            "forge-portal",
+            "mission-control",
+            &process,
+            Default::default(),
+        );
+        let mut sources = std::collections::BTreeMap::new();
+        for volume in spec["volumes"].as_array().unwrap() {
+            let name = string(&volume["name"]);
+            let path = if let Some(path) = volume["hostPath"]["path"].as_str() {
+                let relative = Path::new(path).strip_prefix("/").unwrap();
+                assert!(relative
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))));
+                let path = root.join("host").join(relative);
+                match string(&volume["hostPath"]["type"]) {
+                    "File" => {
+                        fs::create_dir_all(path.parent().unwrap()).unwrap();
+                        fs::write(&path, b"disposable host file").unwrap();
+                    }
+                    "Directory" => fs::create_dir_all(&path).unwrap(),
+                    kind => panic!("unsupported portal hostPath type {kind}"),
+                }
+                path
+            } else {
+                assert!(volume["emptyDir"].is_object() || volume["configMap"].is_object());
+                let path = root.join("volumes").join(name);
+                fs::create_dir_all(&path).unwrap();
+                path
+            };
+            assert!(sources.insert(name.to_owned(), path).is_none());
+        }
+        Self {
+            spec,
+            root,
+            process,
+            sources,
+            digest: String::new(),
+        }
+    }
+
     pub fn init(&self) -> &[Value] {
         self.spec["initContainers"].as_array().unwrap()
     }
@@ -166,20 +243,13 @@ impl Pod {
             .ok_or("missing mounts")?
         {
             let volume = string(&mount["name"]);
-            if ![
-                "runtime",
-                "declaration",
-                "private",
-                "configuration-input",
-                "database-socket",
-                "release",
-            ]
-            .contains(&volume)
-                || mount.get("subPath").is_some()
-            {
-                return Err(format!("unexpected node volume {mount}"));
+            if mount.get("subPath").is_some() {
+                return Err(format!("unsupported mount subPath: {mount}"));
             }
-            let source = self.root.join(volume);
+            let source = self
+                .sources
+                .get(volume)
+                .ok_or_else(|| format!("unknown rendered volume {volume}"))?;
             call = call
                 .arg(if mount["readOnly"] == true {
                     "--ro-bind"

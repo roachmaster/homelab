@@ -1,6 +1,8 @@
 //! Real Helm render and unprivileged Linux mount component for the node-to-emptyDir route.
 #[path = "node_mounts/pod.rs"]
 mod pod;
+#[path = "node_mounts/portal_receipts.rs"]
+mod portal_receipts;
 
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
 use forge_work::canonical::sha256_hex;
