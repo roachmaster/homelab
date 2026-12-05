@@ -226,3 +226,115 @@ fn observed_rows_are_validated_against_the_frozen_agent_set() {
         "presence store contains invalid timestamps or identities"
     );
 }
+
+#[test]
+fn each_presence_connection_bounds_pages_bytes_and_private_file_identity() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let fixture = PrivatePresence::new();
+    let path = fixture.store();
+    fixture.write_private(&path, b"");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA page_size=8192; VACUUM;").unwrap();
+    drop(db);
+    let ids: BTreeSet<String> = (0..16).map(|i| format!("agent-{i}")).collect();
+    let mut excess = ids.clone();
+    excess.insert("seventeenth".into());
+    assert!(SqlitePresenceStore::new(path.to_str().unwrap(), excess).is_err());
+    let store = SqlitePresenceStore::new(path.to_str().unwrap(), ids.clone()).unwrap();
+    for id in &ids {
+        store.heartbeat(id, 60).unwrap();
+    }
+    assert!(store.heartbeat("seventeenth", 120).is_err());
+    assert_eq!(store.last_seen().unwrap().len(), 16);
+    let (pages, bounded, cloexec) = inspect_budget(&store, &path);
+    assert_eq!(pages, 128);
+    assert!(bounded);
+    if cfg!(target_os = "linux") {
+        assert!(cloexec);
+    }
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(store.heartbeat("agent-0", 120).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let original = path.with_extension("original");
+    std::fs::rename(&path, &original).unwrap();
+    symlink(&original, &path).unwrap();
+    assert!(store.heartbeat("agent-0", 120).is_err());
+    let saved = rusqlite::Connection::open(&original).unwrap();
+    assert_eq!(
+        saved
+            .query_row(
+                "SELECT last_seen FROM agent_presence WHERE agent_id='agent-0'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        60
+    );
+}
+
+/// Inspect the actual connection that a presence heartbeat acquires. The write
+/// pressure and the descriptor are confined to the fresh test fixture.
+pub(crate) fn inspect_budget(
+    store: &SqlitePresenceStore,
+    path: &std::path::Path,
+) -> (u32, bool, bool) {
+    let conn = store.connect().unwrap();
+    let pages = conn
+        .query_row("PRAGMA max_page_count", [], |r| r.get(0))
+        .unwrap();
+    conn.execute_batch("CREATE TABLE pressure(bytes BLOB)")
+        .unwrap();
+    let error = conn
+        .execute("INSERT INTO pressure VALUES(zeroblob(1048576))", [])
+        .unwrap_err();
+    let bounded = error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+        && std::fs::metadata(path).unwrap().len() <= 1024 * 1024;
+    #[cfg(target_os = "linux")]
+    let closed_on_exec = {
+        let flags: Vec<_> = std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .filter(|f| std::fs::read_link(f.path()).ok().as_deref() == Some(path))
+            .map(|f| {
+                let info = std::fs::read_to_string(
+                    std::path::Path::new("/proc/self/fdinfo").join(f.file_name()),
+                )
+                .unwrap();
+                let flags = info
+                    .lines()
+                    .find_map(|line| line.strip_prefix("flags:"))
+                    .unwrap();
+                u32::from_str_radix(flags.trim(), 8).unwrap()
+            })
+            .collect();
+        flags.len() >= 2 && flags.iter().all(|v| v & nix::libc::O_CLOEXEC as u32 != 0)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let closed_on_exec = false;
+    (pages, bounded, closed_on_exec)
+}
+
+#[test]
+fn writable_ancestor_and_replaced_regular_file_refuse_presence() {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let fixture = PrivatePresence::new();
+    let inner = fixture.0.join("inner");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&inner)
+        .unwrap();
+    let path = inner.join("presence.db");
+    let ids: BTreeSet<String> = ["reviewer".to_string()].into();
+    std::fs::set_permissions(&fixture.0, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(SqlitePresenceStore::new(path.to_str().unwrap(), ids.clone()).is_err());
+    assert!(!path.exists());
+    std::fs::set_permissions(&fixture.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let store = SqlitePresenceStore::new(path.to_str().unwrap(), ids).unwrap();
+    store.heartbeat("reviewer", 100).unwrap();
+    let original = path.with_extension("old");
+    std::fs::rename(&path, &original).unwrap();
+    std::fs::copy(&original, &path).unwrap();
+    assert!(store.heartbeat("reviewer", 120).is_err());
+    std::fs::rename(original, &path).unwrap();
+    assert_eq!(store.last_seen().unwrap()["reviewer"], 100);
+}

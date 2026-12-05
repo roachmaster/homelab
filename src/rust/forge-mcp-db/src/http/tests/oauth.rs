@@ -197,21 +197,7 @@ fn approved_consent_issues_bearer_and_revocation_is_observable_over_http() {
     assert_eq!(metadata.status, 200);
     assert_eq!(metadata.body["resource"], format!("https://{HOST}/mcp"));
 
-    let mut params = authorize();
-    let (cookie, csrf) = consent(&fixture, params.clone());
-    params.insert("csrf".into(), csrf);
-    params.insert("decision".into(), "allow".into());
-    params.insert("password".into(), PASSWORD.into());
-    let approved = fixture.form("/oauth/authorize", params, Some(&cookie));
-    assert_eq!(approved.status, 302);
-    let (code, state) = header(&approved, "Location")
-        .strip_prefix(&format!("{CALLBACK}?code="))
-        .unwrap()
-        .split_once("&state=")
-        .unwrap();
-    assert_eq!(state, "fixture+state");
-    assert!(header(&approved, "Set-Cookie").contains("Max-Age=0"));
-
+    let code = issue_code(&fixture);
     let invalid = fixture.send(
         "POST",
         "/oauth/token",
@@ -233,7 +219,7 @@ fn approved_consent_issues_bearer_and_revocation_is_observable_over_http() {
             ("grant_type", "authorization_code"),
             ("client_id", CLIENT),
             ("client_secret", SECRET),
-            ("code", code),
+            ("code", &code),
             ("redirect_uri", CALLBACK),
             ("code_verifier", VERIFIER),
         ]),
@@ -265,3 +251,25 @@ fn approved_consent_issues_bearer_and_revocation_is_observable_over_http() {
     assert_eq!(unauthorized.status, 401);
     assert!(header(&unauthorized, "WWW-Authenticate").contains("resource_metadata="));
 }
+
+fn issue_code(fixture: &OAuthFixture) -> String {
+    let mut params = authorize();
+    let (cookie, csrf) = consent(fixture, params.clone());
+    params.insert("csrf".into(), csrf);
+    params.insert("decision".into(), "allow".into());
+    params.insert("password".into(), PASSWORD.into());
+    let approved = fixture.form("/oauth/authorize", params, Some(&cookie));
+    assert_eq!(approved.status, 302);
+    let (code, state) = header(&approved, "Location")
+        .strip_prefix(&format!("{CALLBACK}?code="))
+        .unwrap()
+        .split_once("&state=")
+        .unwrap();
+    assert_eq!(state, "fixture+state");
+    assert!(header(&approved, "Set-Cookie").contains("Max-Age=0"));
+
+    code.to_string()
+}
+
+#[path = "presence_auth_scene.rs"]
+mod presence_auth_scene;
