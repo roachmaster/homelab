@@ -44,6 +44,34 @@ pub(super) fn assignment(agent: &str) -> Result<(String, String), String> {
     ))
 }
 
+/// Render the installed agent overlay through the same typed Forge Helm task.
+pub(super) fn render_agent(agent: &str) -> Result<Vec<Value>, String> {
+    render_release(&format!("forge-{agent}-proxy-smoke"), Default::default())
+}
+fn render_release(
+    release: &str,
+    overrides: std::collections::BTreeMap<String, String>,
+) -> Result<Vec<Value>, String> {
+    let mut config = K8sConfig::default().helm;
+    config.chart_root = root().join("charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        Config::default(),
+    )));
+    let helm = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
+    let output = helm
+        .run(HelmTemplateInput {
+            values_files: vec![root().join(format!("environments/mission-control/{release}.yaml"))],
+            release: release.into(),
+            chart_dir: "forge-runtime".into(),
+            namespace: "cicd".into(),
+            set_values: Default::default(),
+            set_string_values: overrides,
+        })
+        .map_err(err)?;
+    let docs = parse_rendered_documents(&output.manifest_yaml).map_err(err)?;
+    Ok(docs)
+}
+
 #[derive(Default)]
 struct Declarations {
     assignments: Vec<(String, String)>,
@@ -111,27 +139,8 @@ fn every_helm_release_uses_the_shared_rust_image() {
             },
         )
         .when("Kubernetes creates the agent proxy pod", |w, _| {
-            let mut config = K8sConfig::default().helm;
-            config.chart_root = root().join("charts");
-            let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
-                Config::default(),
-            )));
-            let helm = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
             for (agent, _) in &w.assignments {
-                let release = format!("forge-{agent}-proxy-smoke");
-                let output = helm
-                    .run(HelmTemplateInput {
-                        values_files: vec![
-                            root().join(format!("environments/mission-control/{release}.yaml"))
-                        ],
-                        release,
-                        chart_dir: "forge-runtime".into(),
-                        namespace: "cicd".into(),
-                        set_values: Default::default(),
-                        set_string_values: Default::default(),
-                    })
-                    .map_err(err)?;
-                let docs = parse_rendered_documents(&output.manifest_yaml).map_err(err)?;
+                let docs = render_agent(agent)?;
                 let deployment = docs
                     .iter()
                     .find(|d| d["kind"] == "Deployment")
@@ -203,4 +212,25 @@ fn every_helm_release_uses_the_shared_rust_image() {
             .scenarios,
         1
     );
+}
+
+#[test]
+#[ignore = "requires real Helm rendering"]
+fn agent_owned_claims_cannot_be_mounted_as_the_shared_binary_source() {
+    for release in ["forge-codex-proxy-smoke", "forge-workspace-supervisor"] {
+        for claim in [
+            "forge-grok-proxy-smoke-workspace",
+            "forge-codex-writer-evidence",
+        ] {
+            let error = render_release(
+                release,
+                [("proxyInfrastructure.distributionClaim".into(), claim.into())].into(),
+            )
+            .unwrap_err();
+            assert!(
+                error.contains("agent-owned claims cannot provide the shared binary distribution"),
+                "{release} {claim}: {error}"
+            );
+        }
+    }
 }

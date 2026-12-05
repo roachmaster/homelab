@@ -96,3 +96,12 @@
 {{- required "configure the pg-proxy credentials Secret" .Values.postgres.credentialsSecret -}}
 {{- end -}}
 {{- end -}}
+
+{{/* The shared publisher cannot be backed by an agent-owned checkout or evidence claim. */}}
+{{- define "forge-runtime.distributionClaim" -}}
+{{- $claim := required "configure the shared binary distribution claim" .Values.proxyInfrastructure.distributionClaim -}}
+{{- if regexMatch "^forge-(agy|codex|grok|muse)-(proxy-smoke-workspace|writer-evidence)$" $claim -}}
+{{- fail "agent-owned claims cannot provide the shared binary distribution" -}}
+{{- end -}}
+{{- $claim -}}
+{{- end -}}

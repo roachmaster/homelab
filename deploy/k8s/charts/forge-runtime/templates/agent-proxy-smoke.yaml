@@ -136,7 +136,7 @@ spec:
         - name: workspace
           persistentVolumeClaim: {claimName: {{ $name }}-workspace}
         - name: distribution
-          persistentVolumeClaim: {claimName: {{ $infra.distributionClaim | quote }}, readOnly: true}
+          persistentVolumeClaim: {claimName: {{ include "forge-runtime.distributionClaim" . | quote }}, readOnly: true}
         - name: workspace-broker
           secret:
             secretName: forge-jetstream-workspace-{{ $agent }}

@@ -1,7 +1,7 @@
 //! Confirm server defaulting and fail-closed admission before issuing a real workspace Job.
 use super::{
     api::{ApiReply, ApiRequest},
-    cluster::Cluster,
+    cluster::{workspace_volume_index, Cluster},
 };
 use forge_core::io_client::IoClient;
 use forge_work_worker::workspace_sync::{Assignment, SyncScope, WriterIntent};
@@ -43,20 +43,27 @@ pub(super) fn qualify<A: IoClient<Request = ApiRequest, Response = ApiReply, Err
                 positive.status
             ));
         }
-        // The altered command is inert and must be refused specifically by the per-agent template policy.
+        workspace_volume_index(&positive.body, &intent.assignment.claim)?;
+        let index = workspace_volume_index(&job, &intent.assignment.claim)?;
+        let mut other_workspace = job.clone();
+        let other_agent = if agent == "codex" { "grok" } else { "codex" };
+        other_workspace["spec"]["template"]["spec"]["volumes"][index]["persistentVolumeClaim"]
+            ["claimName"] = json!(format!("forge-{other_agent}-proxy-smoke-workspace"));
         job["spec"]["template"]["spec"]["containers"][0]["command"] = json!(["/usr/bin/false"]);
-        let negative = cluster
-            .api
-            .execute(ApiRequest::Create(DRY_RUN.into(), job))?;
-        if !matches!(negative.status, 403 | 422)
-            || negative.body["kind"] != "Status"
-            || !negative.body["message"]
-                .as_str()
-                .is_some_and(|s| s.contains(&format!("forge-workspace-writer-{agent}")))
-        {
-            return Err(format!(
-                "{agent} writer template restriction was not confirmed by Kubernetes admission"
-            ));
+        for (probe, changed) in [("command", job), ("workspace", other_workspace)] {
+            let negative = cluster
+                .api
+                .execute(ApiRequest::Create(DRY_RUN.into(), changed))?;
+            if !matches!(negative.status, 403 | 422)
+                || negative.body["kind"] != "Status"
+                || !negative.body["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains(&format!("forge-workspace-writer-{agent}")))
+            {
+                return Err(format!(
+                    "{agent} writer {probe} restriction was not confirmed by Kubernetes admission"
+                ));
+            }
         }
     }
     Ok(())
@@ -84,6 +91,9 @@ mod tests {
             self.calls.lock().unwrap().push(agent.into());
             if job["spec"]["template"]["spec"]["containers"][0]["command"]
                 == json!(["/usr/bin/false"])
+                || job["spec"]["template"]["spec"]["volumes"][0]["persistentVolumeClaim"]
+                    ["claimName"]
+                    != format!("forge-{agent}-proxy-smoke-workspace")
             {
                 return Ok(match self.negative {
                     "policy" => ApiReply {
@@ -111,7 +121,7 @@ mod tests {
     fn every_canonical_job_must_be_admitted_and_its_policy_must_reject_a_changed_command() {
         for mode in ["policy", "other", "unenforced"] {
             let templates:Value=["codex","grok","agy","muse"].into_iter().map(|agent|
-                (agent.to_string(),json!({"kind":"Job","metadata":{"name":"@job","namespace":"cicd","labels":{"agent":agent}},"spec":{"template":{"spec":{"containers":[{"command":["/run/forge-version/forge-workspace-job"]}]}}}}))).collect();
+                (agent.to_string(),json!({"kind":"Job","metadata":{"name":"@job","namespace":"cicd","labels":{"agent":agent}},"spec":{"template":{"spec":{"containers":[{"command":["/run/forge-version/forge-workspace-job"]}],"volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":"@claim"}}]}}}}))).collect();
             let cluster = Cluster {
                 api: Server {
                     calls: Default::default(),
@@ -123,7 +133,7 @@ mod tests {
             assert_eq!(qualify(&cluster).is_ok(), mode == "policy");
             assert_eq!(
                 cluster.api.calls.lock().unwrap().len(),
-                if mode == "policy" { 8 } else { 2 }
+                if mode == "policy" { 12 } else { 2 }
             );
         }
     }

@@ -441,3 +441,5 @@ fn a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_o
 
 #[path = "tests/conflicted_git.rs"]
 mod conflicted_git;
+
+mod claim_scope;

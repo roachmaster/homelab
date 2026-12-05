@@ -162,3 +162,97 @@ fn production_init_selects_one_version_and_executes_the_local_copy() {
 }
 #[path = "declarations.rs"]
 mod declarations;
+
+#[test]
+#[ignore = "requires the installed Helm client to resolve both Pod and PVC declarations"]
+fn a_replacement_bootstraps_from_the_same_assigned_checkout_and_cache() {
+    let steps = Steps::<World>::new()
+        .given(
+            "Forge can bind an agent identity to one feature branch and one persistent claim",
+            |w, _| {
+                let (agent, branch) = declarations::assignment("codex")?;
+                let docs = declarations::render_agent(&agent)?;
+                let get = |kind: &str| {
+                    docs.iter()
+                        .find(|d| d["kind"] == kind)
+                        .ok_or("missing installed object")
+                };
+                let claim = get("PersistentVolumeClaim")?;
+                let name = claim["metadata"]["name"]
+                    .as_str()
+                    .ok_or("claim has no name")?;
+                let pod = &get("Deployment")?["spec"]["template"]["spec"];
+                let workspace = pod["volumes"]
+                    .as_sequence()
+                    .ok_or("no volumes")?
+                    .iter()
+                    .find(|v| v["name"] == "workspace")
+                    .ok_or("no workspace")?;
+                let proxy = pod["containers"]
+                    .as_sequence()
+                    .ok_or("no containers")?
+                    .iter()
+                    .find(|c| c["name"] == "smoke")
+                    .ok_or("missing proxy")?;
+                ensure(
+                    name == "forge-codex-proxy-smoke-workspace"
+                        && workspace["persistentVolumeClaim"]["claimName"] == name
+                        && claim["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+                        && proxy["volumeMounts"]
+                            .as_sequence()
+                            .unwrap()
+                            .iter()
+                            .any(|v| {
+                                v["name"] == "workspace"
+                                    && v["mountPath"] == "/workspace"
+                                    && v["readOnly"] == true
+                            })
+                        && proxy["env"].as_sequence().unwrap().iter().any(|v| {
+                            v["name"] == "FORGE_AGENT_BRANCH" && v["value"] == branch.as_str()
+                        })
+                        && pod["initContainers"][0]["volumeMounts"]
+                            .as_sequence()
+                            .unwrap()
+                            .iter()
+                            .any(|v| {
+                                v["name"] == "workspace"
+                                    && v["subPath"] == "binaries"
+                                    && v["mountPath"] == "/workspace/binaries"
+                            }),
+                    "assigned proxy/initializer do not share the retained claim",
+                )?;
+                w.git(&["init", "-q", "-b", &branch])?;
+                fs::write(
+                    w.root.join("workspace/homelab/independent.txt"),
+                    b"checkpoint",
+                )
+                .map_err(err)?;
+                w.git(&["add", "independent.txt"])?;
+                w.git(&["commit", "-qm", "preserved independent commit"])?;
+                w.before_branch = w.git(&["rev-parse", "HEAD"])?;
+                w.published()?;
+                w.retain_selection()
+            },
+        )
+        .when("the proxy starts or K3s replaces its pod", |w, _| w.start())
+        .then(
+            "the agent has its assigned branch and binary cache on the same dedicated claim",
+            |w, _| {
+                w.local("stable")?;
+                ensure(
+                    w.selection != *w.previous_selection.as_ref().unwrap()
+                        && w.executed == w.previous
+                        && w.git(&["branch", "--show-current"])? == "feature/codex"
+                        && w.git(&["rev-parse", "HEAD"])? == w.before_branch
+                        && w.git(&["show", "HEAD:independent.txt"])? == "checkpoint",
+                    "replacement changed the checkout or selected a different cache",
+                )
+            },
+        );
+    verify_scenarios(
+        include_str!("../../features/forge_edge_agent_proxies_workspaces.feature"),
+        &steps,
+        &["A replacement proxy reuses the agent's branch and cache"],
+    )
+    .unwrap();
+}

@@ -5,7 +5,7 @@
 {{- $agents := list "codex" "grok" "agy" "muse" -}}
 {{- $templates := dict -}}
 {{- range $agent := $agents }}
-{{- $pod := include "forge-runtime.workspaceWriterSpec" (dict "agent" $agent "image" $image "distribution" $.Values.proxyInfrastructure.distributionClaim) | fromYaml -}}
+{{- $pod := include "forge-runtime.workspaceWriterSpec" (dict "agent" $agent "image" $image "distribution" (include "forge-runtime.distributionClaim" $)) | fromYaml -}}
 {{- $labels := dict "forge.thedevex.com/workspace-agent" $agent "forge.thedevex.com/workspace-lease" "@lease" -}}
 {{- $spec := dict "backoffLimit" 0 "parallelism" 1 "completions" 1 "template" (dict "metadata" (dict "labels" $labels "annotations" (dict "forge.thedevex.com/workspace-action" "@action")) "spec" $pod) -}}
 {{- $_ := set $templates $agent (dict "apiVersion" "batch/v1" "kind" "Job" "metadata" (dict "name" "@job" "namespace" "cicd" "labels" $labels) "spec" $spec) }}

@@ -94,8 +94,33 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> Clu
         {
             return Err("invalid mounted Job template".into());
         }
+        workspace_volume_index(&job, &a.claim)?;
         Ok(job)
     }
+}
+/// Confirm the installed template selects exactly the assigned checkout, including
+/// after a server-side dry run with Kubernetes admission and defaulting.
+pub(super) fn workspace_volume_index(job: &Value, claim: &str) -> Result<usize, String> {
+    let volumes = job
+        .pointer("/spec/template/spec/volumes")
+        .and_then(Value::as_array)
+        .ok_or("writer template has no volumes")?;
+    let mut own = None;
+    for (index, volume) in volumes.iter().enumerate() {
+        let mounted = volume
+            .pointer("/persistentVolumeClaim/claimName")
+            .and_then(Value::as_str);
+        if volume["name"] == "workspace" {
+            if mounted != Some(claim) || own.replace(index).is_some() {
+                return Err("writer template does not select its assigned workspace".into());
+            }
+        } else if mounted.is_some_and(|name| {
+            name.starts_with("forge-") && name.ends_with("-proxy-smoke-workspace")
+        }) {
+            return Err("writer template aliases an agent workspace".into());
+        }
+    }
+    own.ok_or_else(|| "writer template omits its assigned workspace".into())
 }
 fn declared(actual: &Value, expected: &Value) -> bool {
     match expected {
