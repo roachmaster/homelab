@@ -482,4 +482,10 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=63) A
 \ir migrations/0063_workspace_main_target.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(63,'workspace_main_target');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=64) AS apply_0064
+\gset
+\if :apply_0064
+\ir migrations/0064_workspace_merge_wakeups.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(64,'workspace_merge_wakeups');
+\endif
 COMMIT;

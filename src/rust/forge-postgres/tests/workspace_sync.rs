@@ -95,6 +95,34 @@ fn database_serializes_writers_on_an_assigned_claim() {
         SyncStoreResponse::Acquired(Acquire::Busy)
     ));
     assert!(first.acquire_repair().unwrap().is_none());
+    // A disconnected successor does not replace the target while the old
+    // writer is live. The missing link makes both later receipts reachable.
+    runtime.block_on(async {
+        let client = cluster.connect("postgres").await.unwrap();
+        let insertion = "INSERT INTO forge_agent.post_merge_verifications(owner_id,project_alias,source_kind,workflow_id,source_action_id,root_task_id,merge_commit,merge_tree,merge_receipt)
+            SELECT owner_id,project_alias,'external',$1,gen_random_uuid(),id,$2,repeat('f',40),jsonb_build_object('receipt',jsonb_build_object('expected_main',$3::text))
+            FROM forge_agent.coding_tasks WHERE idempotency_key='workspace-projection-test'
+            ON CONFLICT (owner_id,project_alias,source_kind,workflow_id,merge_commit) DO NOTHING";
+        for (revision, parent, expected, sequence) in [
+            ("d", "c", "a", 1_i64), ("c", "b", "a", 1), ("b", "a", "d", 2)
+        ] {
+            let id = Uuid::new_v4();
+            let target = revision.repeat(40);
+            let previous = parent.repeat(40);
+            assert_eq!(client.execute(insertion, &[&id,&target,&previous]).await.unwrap(),1);
+            assert_eq!(client.execute(insertion, &[&id,&target,&previous]).await.unwrap(),0);
+            let observed = client.query_one("SELECT revision,sequence FROM forge_agent.workspace_main_target WHERE owner_id='mission-control' AND project_alias='homelab'",&[]).await.unwrap();
+            assert_eq!(observed.get::<_,String>(0),expected.repeat(40));
+            assert_eq!(observed.get::<_,i64>(1),sequence);
+        }
+        let count: i64 = client.query_one("SELECT count(*) FROM forge_agent.workspace_merge_wakeups WHERE owner_id='mission-control' AND project_alias='homelab' AND published_at IS NULL",&[]).await.unwrap().get(0);
+        assert_eq!(count,4);
+    });
+    assert_eq!(second.execute(acquire()).unwrap(), acquired);
+    assert!(matches!(
+        first.execute(acquire()).unwrap(),
+        SyncStoreResponse::Acquired(Acquire::Busy)
+    ));
     let wrong = store(Assignment {
         claim: "different-workspace".into(),
         ..assignment.clone()
