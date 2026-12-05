@@ -84,6 +84,89 @@ impl AgentBundle {
         self.plain(&path)?;
         small_file(self.fs.as_ref(), &path, LIMIT)
     }
+    fn verify_file(&self, path: &Path, expected: &str) -> Result<(), K8sError> {
+        let output = self
+            .process
+            .call("/usr/bin/sha256sum")
+            .arg("--")
+            .arg(
+                path.to_str()
+                    .ok_or_else(|| invalid("invalid bundle path"))?,
+            )
+            .bounded_timeout(Duration::from_secs(180))
+            .execute()?;
+        if !output.status.success()
+            || output.timed_out
+            || !output.cleanup_confirmed
+            || output.stdout_truncated
+            || output.stderr_truncated
+            || output.stdout.split(|b| *b == b' ').next() != Some(expected.as_bytes())
+        {
+            return Err(invalid("proxy bundle digest mismatch"));
+        }
+        Ok(())
+    }
+
+    /// A checkout Job uses the agent's selected binary. Compare the local manifest to
+    /// the immutable global version and verify the copied bytes in a private pod volume.
+    /// No process from the checkout volume runs before this verification completes.
+    pub fn stage_writer(&self, destination: &Path) -> Result<String, K8sError> {
+        if !destination.is_absolute()
+            || [&self.local, &self.global]
+                .iter()
+                .any(|root| destination.starts_with(root) || root.starts_with(destination))
+        {
+            return Err(invalid("writer requires a private executable volume"));
+        }
+        self.plain(destination)?;
+        let pointer = self.link(self.local.join("active"))?;
+        let name = pointer
+            .to_str()
+            .filter(|name| digest(name))
+            .ok_or_else(|| invalid("invalid selected agent manifest identity"))?;
+        let source = self.local.join(name);
+        let bytes = self.read_manifest(&source)?;
+        if format!("{:x}", Sha256::digest(&bytes)) != name {
+            return Err(invalid("selected manifest digest changed"));
+        }
+        let manifest = Manifest::parse(&bytes, &self.agent)?;
+        let global_version = self.global.join(&manifest.version);
+        self.plain(&global_version)?;
+        if self.read_manifest(&global_version.join(&self.agent))? != bytes {
+            return Err(invalid(
+                "selected writer manifest differs from protected release",
+            ));
+        }
+        let path = "bin/forge-workspace-job";
+        let entry = manifest
+            .files
+            .iter()
+            .find(|e| e.path == path)
+            .ok_or_else(|| invalid("missing selected writer"))?;
+        self.plain(&source.join("bin"))?;
+        self.plain(&source.join(path))?;
+        let staging = destination.join("writer.pending");
+        let executable = destination.join("forge-workspace-job");
+        for candidate in [&staging, &executable] {
+            self.plain(candidate)?;
+        }
+        self.fs.execute(FsRequest::CopyFile {
+            from: source.join(path),
+            to: staging.clone(),
+        })?;
+        self.verify_file(&staging, &entry.sha256)?;
+        if self.fs.execute(FsRequest::FindExecutable(
+            staging.to_string_lossy().into_owned(),
+        ))? != FsResponse::OptPath(Some(staging.clone()))
+        {
+            return Err(invalid("verified writer is not executable"));
+        }
+        self.fs.execute(FsRequest::Rename {
+            from: staging,
+            to: executable,
+        })?;
+        Ok(manifest.version)
+    }
     fn check(&self, root: &Path, manifest: &Manifest) -> Result<(), K8sError> {
         let mut expected = BTreeSet::from([PathBuf::from(MANIFEST)]);
         for entry in &manifest.files {
@@ -96,25 +179,7 @@ impl AgentBundle {
             if !self.fs.is_file(path.clone())? {
                 return Err(invalid("missing bundle file"));
             }
-            let output = self
-                .process
-                .call("/usr/bin/sha256sum")
-                .arg("--")
-                .arg(
-                    path.to_str()
-                        .ok_or_else(|| invalid("invalid bundle path"))?,
-                )
-                .bounded_timeout(Duration::from_secs(180))
-                .execute()?;
-            if !output.status.success()
-                || output.timed_out
-                || !output.cleanup_confirmed
-                || output.stdout_truncated
-                || output.stderr_truncated
-                || output.stdout.split(|b| *b == b' ').next() != Some(entry.sha256.as_bytes())
-            {
-                return Err(invalid("proxy bundle digest mismatch"));
-            }
+            self.verify_file(&path, &entry.sha256)?;
         }
         // Reject extra files too: vendor programs may discover adjacent plugins or helpers.
         let mut pending = vec![PathBuf::new()];

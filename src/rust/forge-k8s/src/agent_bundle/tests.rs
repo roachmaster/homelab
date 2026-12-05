@@ -179,3 +179,29 @@ fn promotion_during_first_copy_keeps_both_executables_on_the_observed_version() 
     }
     assert_eq!(bundle.refresh().unwrap().version, "v2");
 }
+
+#[test]
+fn writer_uses_the_verified_running_version_and_preserves_it_when_the_pvc_changes() {
+    let f = Fixture::new();
+    let private = f.root.join("pod");
+    fs::create_dir(&private).unwrap();
+    f.install("v1");
+    f.promote("v1");
+    let running = f.bundle().refresh().unwrap();
+    f.install("v2");
+    f.promote("v2");
+    assert_eq!(f.bundle().stage_writer(&private).unwrap(), "v1");
+    let binary = private.join("forge-workspace-job");
+    assert_eq!(fs::read(&binary).unwrap(), b"forge-workspace-job-v1");
+    let source = running.root.join("bin/forge-workspace-job");
+    fs::remove_file(&source).unwrap();
+    fs::copy(f.global.join("v2/codex/bin/forge-workspace-job"), &source).unwrap();
+    assert!(f.bundle().stage_writer(&private).is_err());
+    assert_eq!(fs::read(&binary).unwrap(), b"forge-workspace-job-v1");
+    fs::remove_file(&source).unwrap();
+    symlink(&binary, &source).unwrap();
+    assert!(f.bundle().stage_writer(&private).is_err());
+    fs::remove_file(f.global.join("v1/codex/manifest.json")).unwrap();
+    assert!(f.bundle().stage_writer(&private).is_err());
+    assert_eq!(fs::read(&binary).unwrap(), b"forge-workspace-job-v1");
+}

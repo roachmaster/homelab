@@ -16,6 +16,21 @@ pub fn bootstrap_pod(
     mounts: Mounts<'_>,
     warnings: &mut dyn Write,
 ) -> Result<SelectedBundle, String> {
+    let (fs, proc) = clients()?;
+    let selected = stage_for_pod(Arc::new(fs), Arc::new(proc), agent, branch, mounts)
+        .map_err(|err| err.to_string())?;
+    if selected.degraded {
+        writeln!(
+            warnings,
+            "degraded binary refresh: using verified local version {}",
+            selected.version
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(selected)
+}
+
+fn clients() -> Result<(FsService, ProcessService), String> {
     let clients = register(
         FacadeConfig::default()
             .with_process(ProcessCoreMode::production(Config::default()))
@@ -34,15 +49,22 @@ pub fn bootstrap_pod(
         .map_err(|e| e.to_string())?;
     let fs = FsService::new(facade.fs().map_err(|e| e.to_string())?.raw().clone());
     let proc = ProcessService::new(facade.process().map_err(|e| e.to_string())?.raw().clone());
-    let selected = stage_for_pod(Arc::new(fs), Arc::new(proc), agent, branch, mounts)
-        .map_err(|err| err.to_string())?;
-    if selected.degraded {
-        writeln!(
-            warnings,
-            "degraded binary refresh: using verified local version {}",
-            selected.version
-        )
-        .map_err(|err| err.to_string())?;
+    Ok((fs, proc))
+}
+pub fn bootstrap_writer(agent: &str, branch: &str, mounts: Mounts<'_>) -> Result<String, String> {
+    if branch != format!("feature/{agent}") {
+        return Err("wrong writer branch".into());
     }
-    Ok(selected)
+    let (fs, process) = clients()?;
+    let bundle = super::AgentBundle::new(
+        Arc::new(fs),
+        Arc::new(process),
+        mounts.distribution.into(),
+        mounts.binaries.into(),
+        agent,
+    )
+    .map_err(|e| e.to_string())?;
+    bundle
+        .stage_writer(mounts.selection)
+        .map_err(|e| e.to_string())
 }

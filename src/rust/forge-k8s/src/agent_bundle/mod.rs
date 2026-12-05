@@ -3,7 +3,7 @@ mod bootstrap;
 mod manifest;
 mod staging;
 mod startup;
-pub use bootstrap::bootstrap_pod;
+pub use bootstrap::{bootstrap_pod, bootstrap_writer};
 pub use staging::{AgentBundle, SelectedBundle};
 pub use startup::{stage_for_pod, Mounts};
 #[cfg(test)]
