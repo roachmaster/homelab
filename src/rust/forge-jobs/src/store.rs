@@ -147,12 +147,27 @@ impl FileStore {
             .write(true)
             .create(true)
             .clone();
-        let lock = self
-            .directory
-            .open_with("jobs.lock", &options)
-            .map_err(|_| JobError::StoreUnavailable)?
-            .into_std();
+        let read_write = OpenOptions::new().read(true).write(true).clone();
         let start = Instant::now();
+        let lock = loop {
+            match self.directory.open_with("jobs.lock", &options) {
+                Ok(file) => break file.into_std(),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::AlreadyExists
+                            | io::ErrorKind::NotFound
+                            | io::ErrorKind::PermissionDenied
+                    ) && start.elapsed() < wait =>
+                {
+                    if let Ok(file) = self.directory.open_with("jobs.lock", &read_write) {
+                        break file.into_std();
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return Err(JobError::StoreUnavailable),
+            }
+        };
         loop {
             match lock.try_lock() {
                 Ok(()) => break,

@@ -134,11 +134,16 @@ fn proxy_starts_from_local_bundle_and_shared_files_refuse_writes() {
             let unprivileged = fs::metadata(&w.root).map_err(err)?.uid() == 0;
             let process = ProcessService::from_io(SystemProcessClient::new(Config::default()));
             let overwrite = process.call("/usr/bin/truncate").args(["-s","0",exe.to_str().unwrap()]);
-            let repoint = process.call("/usr/bin/ln").args(["-sfn","invalid",latest.to_str().unwrap()]);
+            #[cfg(target_os = "macos")]
+            let ln_bin = "/bin/ln";
+            #[cfg(not(target_os = "macos"))]
+            let ln_bin = "/usr/bin/ln";
+            let repoint = process.call(ln_bin).args(["-sfn","invalid",latest.to_str().unwrap()]);
             for call in [overwrite,repoint] {
                 let call = if unprivileged {call.credentials(UnixCredentials::uid_gid_only(65534,65534))} else {call};
                 let result=call.env(forge_clients::process::EnvPolicy::InheritWith([("LC_ALL".into(),"C".into())].into())).bounded_timeout(std::time::Duration::from_secs(5)).execute().map_err(err)?;
-                w.refusals.push(!result.status.success() && !result.timed_out && result.cleanup_confirmed && String::from_utf8_lossy(&result.stderr).contains("Permission denied"));
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                w.refusals.push(!result.status.success() && !result.timed_out && result.cleanup_confirmed && (stderr.contains("Permission denied") || stderr.contains("Operation not permitted")));
             }
             Ok(())
         })

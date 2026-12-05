@@ -8,11 +8,16 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = env::temp_dir().join(format!("forge-gpu-config-{}-{stamp}", std::process::id()));
+        let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = env::temp_dir().join(format!(
+            "forge-gpu-config-{}-{stamp}-{seq}",
+            std::process::id()
+        ));
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         Self(dir)
     }

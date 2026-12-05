@@ -92,6 +92,9 @@ impl<'a> WorkspaceCheckout<'a> {
             "-c",
             "core.fsmonitor=false",
             "-c",
+            #[cfg(target_os = "macos")]
+            "core.editor=/usr/bin/true",
+            #[cfg(not(target_os = "macos"))]
             "core.editor=/bin/true",
             "-c",
             "user.name=Forge workspace",
@@ -160,6 +163,10 @@ impl<'a> WorkspaceCheckout<'a> {
                 "core.repositoryformatversion" => value == "0",
                 "core.bare" => value == "false",
                 "core.filemode" | "core.logallrefupdates" => matches!(value, "true" | "false"),
+                #[cfg(target_os = "macos")]
+                "core.ignorecase" | "core.precomposeunicode" | "core.trustctime" => {
+                    matches!(value, "true" | "false")
+                }
                 "remote.origin.url" => origin.replace(value).is_none() && value == self.remote,
                 "remote.origin.tagopt" => value == "--no-tags",
                 "remote.origin.fetch" => {

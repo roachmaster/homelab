@@ -707,6 +707,7 @@ fn http_does_not_write_a_request_if_the_attempt_is_already_stopped() {
     let port = listener.local_addr().unwrap().port();
     let server = thread::spawn(move || {
         let mut socket = accept(&listener);
+        let _ = socket.set_nonblocking(false);
         let mut byte = [0];
         assert_eq!(socket.read(&mut byte).unwrap(), 0);
     });

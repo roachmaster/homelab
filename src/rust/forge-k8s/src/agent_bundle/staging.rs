@@ -85,14 +85,22 @@ impl AgentBundle {
         small_file(self.fs.as_ref(), &path, LIMIT)
     }
     fn verify_file(&self, path: &Path, expected: &str) -> Result<(), K8sError> {
+        let path_str = path
+            .to_str()
+            .ok_or_else(|| invalid("invalid bundle path"))?;
+        #[cfg(target_os = "macos")]
+        let output = self
+            .process
+            .call("/usr/bin/shasum")
+            .args(["-a", "256", "--", path_str])
+            .bounded_timeout(Duration::from_secs(180))
+            .execute()?;
+        #[cfg(not(target_os = "macos"))]
         let output = self
             .process
             .call("/usr/bin/sha256sum")
             .arg("--")
-            .arg(
-                path.to_str()
-                    .ok_or_else(|| invalid("invalid bundle path"))?,
-            )
+            .arg(path_str)
             .bounded_timeout(Duration::from_secs(180))
             .execute()?;
         if !output.status.success()
