@@ -73,3 +73,5 @@ pub use workspace::WorkspaceLease;
 mod offline_cli_engine_tests;
 #[cfg(test)]
 mod offline_coverage_tests;
+#[cfg(test)]
+mod offline_worker_runtime_tests;
