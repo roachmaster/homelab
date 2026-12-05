@@ -147,13 +147,37 @@ pub struct TunnelInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TunnelIdentity {
+    access: AccessApplication,
     account: String,
     tunnel: String,
+}
+
+/// Per-application public identity recorded when the Access application is created.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccessApplication {
+    team_name: String,
+    audience: String,
+}
+impl AccessApplication {
+    fn policy(&self) -> Result<Value, K8sError> {
+        validate_dns_label("Cloudflare Access team", &self.team_name)?;
+        if self.audience.len() != 64
+            || !self
+                .audience
+                .bytes()
+                .all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+        {
+            return Err(invalid("supply the MCP Access application's audience tag"));
+        }
+        Ok(json!({"required":true,"teamName":self.team_name,"audTag":[self.audience]}))
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TunnelDeclaration {
+    access: AccessApplication,
     account: String,
     tunnel: String,
     hostname: String,
@@ -182,6 +206,7 @@ pub fn tunnel_origin(
         let identity: TunnelIdentity = serde_yaml_ng::from_slice(&small_file(fs, provider, 8192)?)
             .map_err(|_| invalid("invalid Cloudflare tunnel identity file"))?;
         TunnelDeclaration {
+            access: identity.access,
             account: identity.account,
             tunnel: identity.tunnel,
             hostname: plan.hostname,
@@ -194,6 +219,7 @@ pub fn tunnel_origin(
         serde_yaml_ng::from_slice(&small_file(fs, &input.file, 8192)?)
             .map_err(|_| invalid("invalid tunnel origin declaration"))?
     };
+    declaration.access.policy()?;
     validate_dns_label("namespace", &declaration.namespace)?;
     validate_dns_label("service", &declaration.service)?;
     if !allowed_namespaces.contains(&declaration.namespace) {
@@ -309,6 +335,16 @@ fn reconcile_origin(
     replace: impl FnOnce(Value) -> Result<Value, K8sError>,
 ) -> Result<TunnelReport, K8sError> {
     let snapshot = current()?;
+    let managed_origin = snapshot["ingress"].as_array().is_some_and(|rules| {
+        rules
+            .iter()
+            .any(|r| r["hostname"] == declaration.hostname && r["path"] == DISPATCH_PATH)
+    });
+    let old_origin = if managed_origin {
+        declaration.gateway_origin.clone()
+    } else {
+        declaration.expected_origin.clone()
+    };
     let mut config = snapshot.clone();
     let needs_update = update_origin(&mut config, &declaration, restore)?;
     let changed = apply && needs_update;
@@ -327,12 +363,11 @@ fn reconcile_origin(
             ));
         }
     }
-    let (prior, desired) = if restore {
-        (declaration.gateway_origin, declaration.expected_origin)
+    let desired = if restore {
+        declaration.expected_origin
     } else {
-        (declaration.expected_origin, declaration.gateway_origin)
+        declaration.gateway_origin
     };
-    let old_origin = if needs_update { prior } else { desired.clone() };
     Ok(TunnelReport {
         hostname: declaration.hostname,
         old_origin,
@@ -397,11 +432,22 @@ fn cloudflare(
 
 const DISPATCH_PATH: &str = "^/forge/v1/dispatch$";
 
+fn origin_options(rule: &mut Value) -> Result<&mut serde_json::Map<String, Value>, K8sError> {
+    if rule["originRequest"].is_null() {
+        rule["originRequest"] = json!({});
+    }
+    rule["originRequest"]
+        .as_object_mut()
+        .ok_or_else(|| invalid("invalid tunnel origin request settings"))
+}
+
 fn update_origin(
     config: &mut Value,
     declared: &TunnelDeclaration,
     restore: bool,
 ) -> Result<bool, K8sError> {
+    let policy = declared.access.policy()?;
+    let inherited = config.pointer("/originRequest/access").cloned();
     let rules = config
         .get_mut("ingress")
         .and_then(Value::as_array_mut)
@@ -439,39 +485,57 @@ fn update_origin(
             "the managed dispatch rule is shadowed by earlier rules",
         ));
     }
-    if restore && managed.is_none() {
-        return Ok(false);
+    // cloudflared evaluates ingress in order, including catch-all and wildcard hosts.
+    if rules[..root].iter().any(|r| match r["hostname"].as_str() {
+        None | Some("") | Some("*") => true,
+        Some(host) => host
+            .strip_prefix("*.")
+            .is_some_and(|suffix| declared.hostname.ends_with(&format!(".{suffix}"))),
+    }) {
+        return Err(invalid(
+            "an earlier tunnel rule can shadow the protected MCP fallback",
+        ));
     }
     let mut legacy = rules[root].clone();
     legacy["path"] = json!(DISPATCH_PATH);
     legacy["service"] = json!(declared.gateway_origin);
-    let mut desired = legacy.clone();
-    if desired["originRequest"].is_null() {
-        desired["originRequest"] = json!({});
+    let mut previous = legacy.clone();
+    origin_options(&mut previous)?.insert("httpHostHeader".into(), json!(declared.hostname));
+    let mut fallback = rules[root].clone();
+    let options = origin_options(&mut fallback)?;
+    if options
+        .get("access")
+        .or(inherited.as_ref())
+        .is_some_and(|existing| existing != &policy)
+    {
+        return Err(invalid(
+            "the fallback Access policy differs from the declared MCP application",
+        ));
     }
-    let options = desired["originRequest"]
-        .as_object_mut()
-        .ok_or_else(|| invalid("the fallback rule has invalid originRequest settings"))?;
-    // The existing localhost fallback can override Host. Keep its options,
-    // but send the host that the K3s gateway was rendered to accept.
-    options.insert("httpHostHeader".into(), json!(declared.hostname));
-
+    options.insert("access".into(), policy.clone());
+    let mut desired = previous.clone();
+    desired["originRequest"]["access"] = policy;
+    let root_changed = rules[root] != fallback;
     if let Some(index) = managed {
-        if rules[index] != desired && rules[index] != legacy {
+        if rules[index] != desired && rules[index] != previous && rules[index] != legacy {
             return Err(invalid(
                 "the dispatch rule differs from the Forge-managed route",
             ));
         }
+        let changed = restore || root_changed || rules[index] != desired;
+        rules[root] = fallback;
         if restore {
             rules.remove(index);
-        } else if rules[index] == desired {
-            return Ok(false);
         } else {
             rules[index] = desired;
         }
-    } else {
-        rules.insert(0, desired);
+        return Ok(changed);
     }
+    rules[root] = fallback;
+    if restore {
+        return Ok(root_changed);
+    }
+    rules.insert(0, desired);
     Ok(true)
 }
 
@@ -573,8 +637,14 @@ mod tests {
             {"hostname": "other.example.com", "service": "http://localhost:1234"},
             {"service": "http_status:404"}
         ], "warp-routing": {"enabled":false}});
+        config["ingress"][0]["originRequest"]["access"] =
+            json!({"required":true,"teamName":"fixture-team","audTag":["a".repeat(64)]});
         let original = config.clone();
         let declaration = TunnelDeclaration {
+            access: AccessApplication {
+                team_name: "fixture-team".into(),
+                audience: "a".repeat(64),
+            },
             hostname: "mcp.example.com".into(),
             gateway_origin: "http://10.43.0.241:8791".into(),
             expected_origin: "http://localhost:8791".into(),

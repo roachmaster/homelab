@@ -2,3 +2,8 @@
 # Supply the scoped management API token separately via --api-token-file.
 account: "00000000000000000000000000000000"
 tunnel: "00000000-0000-4000-8000-000000000000"
+
+# Public identifiers of the Access application for this hostname.
+access:
+  team_name: "<your-zero-trust-team>"
+  audience: "<MCP-application-AUD>"

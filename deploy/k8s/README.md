@@ -242,13 +242,13 @@ TCP/UDP 53. The existing node-local Cloudflare connector reaches the gateway's
 ClusterIP on 8791. Only `/forge/v1/dispatch` moves to the K3s origin. The current
 `/mcp` and OAuth traffic keeps its existing fallback.
 
-Supply the existing tunnel IDs in a file based on
+Supply the existing tunnel IDs, Zero Trust team name and MCP Access application audience in a file based on
 [the tunnel identity example](examples/cloudflare-tunnel-identity.example.yaml)
 and a scoped Cloudflare management token in a private file. Before applying,
 Forge checks the declared Service, ready endpoints, and that an unauthenticated
 request from the connector node receives a Bearer challenge. Serialize changes
 to the tunnel configuration because Cloudflare publishes the full document.
-Forge detects edits between reads before publication.
+Forge requires the application audience on both the dispatch route and the MCP/OAuth fallback. It refuses a conflicting application policy and detects edits between reads before publication. Rollback retains connector-side Access verification on the fallback.
 
 ```sh
 sudo forge-k8s load-balancer apply --file deploy/k8s/environments/mission-control/mcp-postgres.yaml --provider-file /etc/homelab-forge/k8s/cloudflare-tunnel.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml
