@@ -62,16 +62,44 @@ fn mcp_reader_keeps_exact_values_across_pages_and_database_denies_writes() {
             true
         )
         .is_ok());
-    // Use RETURNING so the backend executes the read-only role's denied statement.
-    assert!(backend
-        .run(
-            "DELETE FROM forge_agent.coding_tasks WHERE false RETURNING task_id",
-            &[],
-            1,
-            0,
-            true
-        )
-        .is_err());
+    // Prove PostgreSQL refused the mutation, including the actual SQLSTATE.
+    // A syntax error and a nonexistent column must never qualify as read protection.
+    runtime.block_on(async {
+        let mut reader = cluster.connect("homelab_mcp").await.unwrap();
+        let tx = reader.transaction().await.unwrap();
+        assert_eq!(
+            tx.query_one("SHOW transaction_read_only", &[])
+                .await
+                .unwrap()
+                .get::<_, String>(0),
+            "on"
+        );
+        let denied = tx
+            .query(
+                "DELETE FROM forge_agent.coding_tasks WHERE false RETURNING id",
+                &[],
+            )
+            .await
+            .unwrap_err();
+        let code = denied
+            .as_db_error()
+            .expect("PostgreSQL error")
+            .code()
+            .code();
+        assert!(
+            matches!(code, "25006" | "42501"),
+            "unexpected SQLSTATE {code}"
+        );
+        tx.rollback().await.unwrap();
+        assert_eq!(
+            reader
+                .query_one("SELECT current_user::text", &[])
+                .await
+                .unwrap()
+                .get::<_, String>(0),
+            "homelab_mcp"
+        );
+    });
     exercise_agent_views(&cluster, &runtime, backend);
 }
 

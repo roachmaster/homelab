@@ -106,6 +106,7 @@ async fn execute_submit_cancel_and_decide_echo_the_task() {
         other => panic!("response {other:?}"),
     }
     let decide = McRequest::Decide(Box::new(Decide {
+        note: "Review feedback".into(),
         project_alias: "homelab".into(),
         task_id: "task-9".into(),
         expected_revision: 4,

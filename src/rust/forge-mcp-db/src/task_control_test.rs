@@ -89,3 +89,48 @@ fn lost_receipts_preserve_the_same_subject_key_and_validate_the_reply() {
     assert_ne!(log[0]["idempotency_key"], log[2]["idempotency_key"]);
     assert_ne!(log[0]["request_id"], log[1]["request_id"]);
 }
+
+#[test]
+fn revise_forwards_feedback_and_canonical_id_before_receipt_validation() {
+    struct Decision(Mutex<Vec<Value>>);
+    impl IoClient for Decision {
+        type Request = SubmitRequest;
+        type Response = SubmitResponse;
+        type Error = SubmitTransportError;
+        fn execute(&self, req: SubmitRequest) -> Result<SubmitResponse, SubmitTransportError> {
+            assert_eq!(req.destination, "ide.work.plan.decide");
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(body["note"], "Explain the rollback.");
+            assert_eq!(body["decision"], "revise");
+            assert_eq!(body["task_id"], "abcdef00-0000-4000-8000-000000000001");
+            assert_eq!(
+                body["plan_attempt_id"],
+                "abcdef00-0000-4000-8000-000000000002"
+            );
+            self.0.lock().unwrap().push(body.clone());
+            Ok(SubmitResponse{status:202,body:serde_json::to_vec(&json!({"protocol_version":1,"event":{
+                "kind":"work_plan_decided","request_id":req.request_id,"project_alias":"lab","task_id":body["task_id"],"status":"queued","base_revision":3,"revision":4
+            }})).unwrap()})
+        }
+    }
+    let caller = principal("static:000000000001");
+    let client = Arc::new(Decision(Mutex::new(vec![])));
+    let controls=Controls{config:Config::load(&json!({"credential_file":"/private/token","dispatch_url":"http://127.0.0.1/forge/v1/dispatch",
+        "grants":[{"subject":caller.subject,"project_alias":"lab","operation":"decide","agent_profile":"planner"}]})).unwrap(),client:client.clone()};
+    let mut args = json!({"project_alias":"lab","task_id":"ABCDEF00000040008000000000000001","plan_attempt_id":"ABCDEF00-0000-4000-8000-000000000002",
+        "plan_sha256":"a".repeat(64),"approve":false,"agent_profile":"planner","expected_revision":3,"idempotency_key":"revise-1"});
+    for bad in [
+        "".to_owned(),
+        "  ".into(),
+        "nul\0byte".into(),
+        "x".repeat(2049),
+    ] {
+        args["note"] = json!(bad);
+        assert!(controls.execute("forge.decide", &caller, &args).is_err());
+    }
+    assert!(client.0.lock().unwrap().is_empty());
+    args["note"] = json!("Explain the rollback.");
+    let receipt = controls.execute("forge.decide", &caller, &args).unwrap();
+    assert_eq!(receipt["revision"], 4);
+    assert_eq!(client.0.lock().unwrap().len(), 1);
+}

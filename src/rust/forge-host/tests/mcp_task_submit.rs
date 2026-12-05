@@ -4,7 +4,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use forge_host::runner_http::{serve_with_task_submission, Services};
+use forge_host::runner_http::{serve_with_credentials, Services};
 use forge_mcp_db::app::McpApp;
 use forge_mcp_db::auth::{generate_token, salted_token_hash, BearerTokenAuth, FailureLimiter};
 use forge_mcp_db::backend::Backend;
@@ -74,17 +74,30 @@ fn authenticated_mcp_submission_commits_one_task_and_one_queued_event() {
     });
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1/dispatch", listener.local_addr().unwrap());
+    let control_token = "3".repeat(64);
+    let control_file = cluster.root.join("mcp-control.token");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&control_file)
+        .unwrap()
+        .write_all(control_token.as_bytes())
+        .unwrap();
+    let upstream = listener.local_addr().unwrap();
+    let (control_url, lost_reply) = lost_response::forward_control(upstream);
     let stop = Arc::new(AtomicBool::new(false));
     let shutdown = stop.clone();
     let restricted = token_hex.clone();
     let _runner = Runner {
         stop,
         thread: Some(std::thread::spawn(move || {
-            serve_with_task_submission(
+            serve_with_credentials(
                 listener,
                 services,
                 Arc::new("b".repeat(64)),
                 Some(Arc::new(restricted)),
+                Some(Arc::new(control_token)),
                 Arc::new(AtomicBool::new(true)),
                 shutdown,
             )
@@ -132,6 +145,8 @@ fn authenticated_mcp_submission_commits_one_task_and_one_queued_event() {
     let config = cluster.root.join("mcp-server.json");
     std::fs::write(&config, json!({
         "token_file":store,
+        "task_control":{"dispatch_url":control_url, "credential_file":control_file,
+            "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","operation":"cancel"}]},
         "task_submit":{
             "dispatch_url":endpoint, "credential_file":credential,
             "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","agent_profile":"grok-primary"}]
@@ -190,6 +205,23 @@ fn authenticated_mcp_submission_commits_one_task_and_one_queued_event() {
     let conflict = app.handle_rpc(&call, &submitter).unwrap();
     assert_eq!(conflict["result"]["isError"], true);
 
+    let cancel = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"forge.work_cancel","arguments":{
+        "project_alias":"homelab","task_id":first["task_id"],"expected_revision":1,"idempotency_key":"cancel-once","view":"structured"
+    }}});
+    assert_eq!(
+        app.handle_rpc(&cancel, &reader).unwrap()["result"]["isError"],
+        true
+    );
+    let uncertain = app.handle_rpc(&cancel, &submitter).unwrap();
+    assert_eq!(uncertain["result"]["isError"], true, "{uncertain}");
+    let replay = app.handle_rpc(&cancel, &submitter).unwrap();
+    assert_eq!(replay["result"]["isError"], false, "{replay}");
+    assert_eq!(
+        replay["result"]["structuredContent"]["task_id"],
+        first["task_id"]
+    );
+    assert_eq!(replay["result"]["structuredContent"]["status"], "cancelled");
+    lost_reply.join().unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -199,14 +231,19 @@ fn authenticated_mcp_submission_commits_one_task_and_one_queued_event() {
         let rows = db
             .query(
                 "SELECT t.id::text, e.event_kind, e.sequence FROM forge_agent.coding_tasks t
-             JOIN forge_agent.coding_events e ON t.id = e.task_id WHERE t.owner_id = 'mcp-fixture'",
+             JOIN forge_agent.coding_events e ON t.id = e.task_id WHERE t.owner_id = 'mcp-fixture' ORDER BY e.sequence",
                 &[],
             )
             .await
             .unwrap();
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].get::<_,String>(0),first["task_id"]);
+        assert_eq!(rows[1].get::<_,String>(1),"cancelled");
         assert_eq!(rows[0].get::<_, String>(0), first["task_id"]);
         assert_eq!(rows[0].get::<_, String>(1), "queued");
         assert_eq!(rows[0].get::<_, i64>(2), 1);
     });
 }
+
+#[path = "support/lost_response.rs"]
+mod lost_response;

@@ -41,6 +41,9 @@ impl Operation {
             }
         }
         let required: Vec<_> = properties.as_object().unwrap().keys().cloned().collect();
+        if self == Self::Decide {
+            properties["note"] = json!({"type":"string","maxLength":2048,"description":"Required when requesting a revised plan."});
+        }
         properties["view"] = crate::app::view_property();
         json!({"name":self.tool(),"inputSchema":{"type":"object","additionalProperties":false,"properties":properties,"required":required}})
     }
@@ -172,11 +175,16 @@ impl Controls {
                 )
             }
             Operation::Decide => {
-                let decide: forge_mcp::Decide = serde_json::from_value(args.clone())
+                let mut decide: forge_mcp::Decide = serde_json::from_value(args.clone())
                     .map_err(|_| "invalid plan decision fields")?;
-                if Uuid::parse_str(&decide.task_id).is_err()
-                    || Uuid::parse_str(&decide.plan_attempt_id).is_err()
-                    || decide.plan_sha256.len() != 64
+                decide.validate_note()?;
+                decide.task_id = Uuid::parse_str(&decide.task_id)
+                    .map_err(|_| "invalid decision identity")?
+                    .to_string();
+                decide.plan_attempt_id = Uuid::parse_str(&decide.plan_attempt_id)
+                    .map_err(|_| "invalid decision identity")?
+                    .to_string();
+                if decide.plan_sha256.len() != 64
                     || !decide
                         .plan_sha256
                         .bytes()

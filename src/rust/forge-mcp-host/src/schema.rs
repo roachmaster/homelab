@@ -33,10 +33,15 @@ pub fn input_schema(name: &str) -> Map<String, Value> {
             "properties": {
                 "task_id": { "type": "string" },
                 "expected_revision": { "type": "integer" },
+                "project_alias": {"type":"string"},
+                "plan_attempt_id": {"type":"string","format":"uuid"},
+                "plan_sha256": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+                "agent_profile": {"type":"string"},
+                "note": {"type":"string","maxLength":2048,"description":"Required for a revision request."},
                 "approve": { "type": "boolean" },
                 "idempotency_key": { "type": "string" }
             },
-            "required": ["task_id", "expected_revision", "approve", "idempotency_key"]
+            "required": ["project_alias","task_id", "expected_revision", "plan_attempt_id","plan_sha256","agent_profile","approve", "idempotency_key"]
         }),
         _ => json!({ "type": "object" }),
     };
