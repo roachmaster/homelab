@@ -204,13 +204,29 @@ pub fn native_gate_contract(scope: &str) -> Result<String, String> {
     scope_kind(scope)?;
     Ok(format!("{NATIVE_PROFILE}:{scope}"))
 }
+/// Every admitted non-main source must produce a candidate-bound line measurement.
+pub fn requires_workspace_line_coverage(scope: &str) -> Result<bool, String> {
+    Ok(scope_kind(scope)? == "branch")
+}
+
 pub fn native_coverage(scope: &str) -> Result<Value, String> {
-    let kind = scope_kind(scope)?;
-    Ok(
-        json!({"scope":kind,"browser":if kind=="main"{"required"}else{"not_run"},
+    let branch = requires_workspace_line_coverage(scope)?;
+    Ok(coverage_for_pipeline(if branch {
+        crate::pipeline_policy::PipelineScope::Branch
+    } else {
+        crate::pipeline_policy::PipelineScope::Main
+    }))
+}
+
+/// Coverage scope labels persisted by the native v4 protocol.
+pub fn coverage_for_pipeline(scope: crate::pipeline_policy::PipelineScope) -> Value {
+    let kind = match scope {
+        crate::pipeline_policy::PipelineScope::Branch => "branch",
+        crate::pipeline_policy::PipelineScope::Main => "main",
+    };
+    json!({"scope":kind,"browser":if kind=="main"{"required"}else{"not_run"},
         "database":if kind=="main"{"required_zero_skips"}else{"not_run"},
-        "backend_suites":if kind=="main"{"rust"}else{"rust_memory"}}),
-    )
+        "backend_suites":if kind=="main"{"rust"}else{"rust_memory"}})
 }
 pub fn native_policy_descriptor() -> Value {
     sorted_json(json!({"version":1,"verification_profile":NATIVE_PROFILE,

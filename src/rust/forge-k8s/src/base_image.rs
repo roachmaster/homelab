@@ -101,6 +101,7 @@ pub(crate) fn containerfile(
     recipe: ImageRecipe,
 ) -> Result<String, K8sError> {
     validate_image(base, image, workdir)?;
+    let mut builder = String::new();
     let steps = match recipe {
         ImageRecipe::Base => "",
         ImageRecipe::ProxyBase
@@ -118,12 +119,35 @@ pub(crate) fn containerfile(
             if base.starts_with("docker.io/library/ubuntu@")
                 && image.starts_with("localhost/forge-native-ci:") =>
         {
+            let shared: Values = serde_yaml_ng::from_str(include_str!(
+                "../../../../deploy/k8s/environments/mission-control/forge-base.yaml"
+            ))
+            .map_err(|_| invalid("invalid shared Rust builder declaration"))?;
+            validate_image(
+                &shared.base_image.from,
+                &shared.base_image.name,
+                &shared.base_image.workdir,
+            )?;
+            if !shared
+                .base_image
+                .from
+                .starts_with("docker.io/library/rust@sha256:")
+            {
+                return Err(invalid(
+                    "coverage builder requires the pinned shared Rust image",
+                ));
+            }
+            builder = format!(
+                "FROM {} AS coverage-tools\n{}\n",
+                shared.base_image.from,
+                include_str!("../resources/native-ci-coverage.containerfile")
+            );
             include_str!("../resources/native-ci-image.containerfile")
         }
         ImageRecipe::NativeCi => return Err(invalid("native CI requires a pinned Ubuntu image")),
     };
     Ok(format!(
-        "FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\n{steps}"
+        "{builder}FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\n{steps}"
     ))
 }
 
@@ -489,6 +513,18 @@ mod tests {
         let result = containerfile(&image.from, &image.name, &image.workdir, image.recipe).unwrap();
         assert!(result.contains("RUN [\"apt-get\", \"install\""));
         assert!(result.contains("\"sudo\""));
+        let base: Values = serde_yaml_ng::from_str(include_str!(
+            "../../../../deploy/k8s/environments/mission-control/forge-base.yaml"
+        ))
+        .unwrap();
+        assert!(result.starts_with(&format!(
+            "FROM {} AS coverage-tools\n",
+            base.base_image.from
+        )));
+        assert!(result
+            .contains("\"install\", \"cargo-llvm-cov\", \"--version\", \"=0.9.2\", \"--locked\""));
+        assert!(result.contains("COPY --from=coverage-tools --chmod=0555"));
+        assert!(result.contains("RUN [\"/usr/local/libexec/forge-ci-tools/cargo-llvm-cov\", \"llvm-cov\", \"--version\"]"));
         let broker: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
             "../../../../deploy/k8s/environments/mission-control/forge-jetstream.yaml"
         ))

@@ -973,3 +973,6 @@ mod worker_flow_tests;
 
 #[path = "release_baseline_tests.rs"]
 mod release_baseline;
+
+#[path = "merge_line_coverage_tests.rs"]
+mod line_coverage;

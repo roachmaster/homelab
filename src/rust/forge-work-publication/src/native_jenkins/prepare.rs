@@ -455,6 +455,7 @@ impl NativeJenkinsVerification {
         );
         let passed = result.get("status").and_then(Value::as_str) == Some("passed")
             && accounting.complete
+            && plan.accepts_line_evidence(&receipt)
             && receipt
                 .get("failure")
                 .map(|value| value.is_null())

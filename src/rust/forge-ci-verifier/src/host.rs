@@ -4,34 +4,35 @@ use crate::cargo_cache::{
     capture_sources, CacheLayout, CacheOutcome, CargoCacheConfig, NativeCargoCache,
 };
 use crate::cargo_session::CacheLease;
-use crate::filesystem::{atomic_json, digest, directory, new_file, read_owned, write_new};
-use crate::process::{ChildSpec, ChildState, ChildStatus};
-use crate::source::{
-    check_clean, classify_prepare_failure, prepare, trusted_environment, SourcePreparation,
-};
-use crate::{
-    ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, NativeProcess,
-    ProcessAuthority,
-};
+use crate::filesystem::{atomic_json, digest, directory, new_file, read_owned};
+#[path = "host_execution.rs"]
+mod execution;
+#[path = "host_locks.rs"]
+mod locks;
+use crate::source::{check_clean, classify_prepare_failure, prepare, SourcePreparation};
+use crate::{ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, NativeProcess};
+use execution::{monotonic_ms, progress, BuildCommand};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_jenkins::native_policy::{
     native_coverage, native_phases_for_scope, native_policy_descriptor, native_policy_sha256,
     native_stage_evidence,
 };
-use nix::fcntl::{Flock, FlockArg, OFlag};
+use locks::{acquire_run_locks, fixed_uid_lock, LockWait};
 use nix::unistd::{geteuid, getuid, Group, User};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use std::time::{Duration, Instant};
+
+#[path = "workspace_measurement.rs"]
+mod workspace_measurement;
 
 pub struct VerificationHost<P = NativeProcess> {
     config: Config,
@@ -46,91 +47,6 @@ fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     let value = forge_jenkins::strict_json::strict_parse(raw).map_err(|_| "invalid_json")?;
     serde_json::from_value(value).map_err(|_| "invalid_closed_schema".into())
 }
-#[derive(Clone)]
-struct LockWait {
-    deadline: Instant,
-    cancellation: Arc<AtomicBool>,
-    cancel_file: Option<PathBuf>,
-}
-fn owned_lock(path: &Path, owner: u32, wait: &LockWait) -> Result<Flock<File>, String> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK).bits())
-        .open(path)
-        .map_err(|_| "executor_lock_unavailable")?;
-    use std::os::unix::fs::MetadataExt;
-    let m = file.metadata().map_err(|_| "executor_lock_unavailable")?;
-    if !m.is_file() || m.uid() != owner || m.nlink() != 1 || m.mode() & 0o7777 != 0o600 {
-        return Err("unsafe_executor_lock".into());
-    }
-    let mut file = file;
-    loop {
-        if Instant::now() >= wait.deadline
-            || wait.cancellation.load(Ordering::SeqCst)
-            || wait.cancel_file.as_ref().is_some_and(|p| p.exists())
-        {
-            return Err("executor_lock_cancelled_or_timed_out".into());
-        }
-        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-            Ok(lock) => return Ok(lock),
-            Err((returned, nix::errno::Errno::EWOULDBLOCK)) => {
-                file = returned;
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(_) => return Err("executor_lock_failed".into()),
-        }
-    }
-}
-struct RunLocks {
-    _action: Flock<File>,
-    _scope: Flock<File>,
-    _uid: Flock<File>,
-}
-fn acquire_run_locks(
-    global: &Path,
-    results: &Path,
-    action: &str,
-    owner: u32,
-    wait: &LockWait,
-) -> Result<RunLocks, String> {
-    let uid = owned_lock(global, owner, wait)?;
-    let scope = owned_lock(&results.join("executor.lock"), owner, wait)?;
-    let action = owned_lock(&results.join(format!("{action}.lock")), owner, wait)?;
-    Ok(RunLocks {
-        _action: action,
-        _scope: scope,
-        _uid: uid,
-    })
-}
-fn fixed_uid_lock() -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt;
-    directory(Path::new("/run"), 0)?;
-    let root = Path::new("/run/forge-ci");
-    match fs::DirBuilder::new().mode(0o700).create(root) {
-        Ok(()) => (),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-        Err(_) => return Err("uid_lock_directory_unavailable".into()),
-    }
-    directory(root, 0)?;
-    Ok(root.join("build-uid.lock"))
-}
-fn monotonic_ms() -> Result<i64, String> {
-    let t = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)
-        .map_err(|_| "clock_unavailable")?;
-    Ok(t.tv_sec() * 1000 + t.tv_nsec() / 1_000_000)
-}
-fn progress(file: &mut File, value: &Value) -> Result<(), String> {
-    let mut raw = serde_json::to_vec(value).map_err(|_| "progress_encode_failed")?;
-    raw.push(b'\n');
-    file.write_all(&raw)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| "progress_write_failed".into())
-}
-
 fn mark_cancelled(result: &mut Value, scope: &str) -> Result<(), String> {
     result["status"] = json!("failed");
     result["failure"] = json!("cancelled_or_timed_out");
@@ -171,55 +87,6 @@ fn validate_pins(config: &Config) -> Result<(), String> {
 impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>>
     VerificationHost<P>
 {
-    fn quiesce(&self, uid: u32) -> Result<(), String> {
-        if uid == 0 {
-            return Err("unsafe_build_uid".into());
-        }
-        let cancellation = Arc::new(AtomicBool::new(false));
-        let mut kill = ExecutionRequest {
-            argv: vec![
-                "/usr/bin/pkill".into(),
-                "-KILL".into(),
-                "-u".into(),
-                uid.to_string(),
-            ],
-            cwd: None,
-            env: trusted_environment(),
-            deadline: Instant::now() + Duration::from_secs(10),
-            max_output: 65536,
-            cancellation: cancellation.clone(),
-            cancellation_file: None,
-            log: None,
-            authority: ProcessAuthority::TrustedObservation,
-        };
-        let result = self.process.execute(kill)?;
-        if !matches!(result.code, 0 | 1) {
-            return Err("build_termination_failed".into());
-        }
-        for _ in 0..30 {
-            kill = ExecutionRequest {
-                argv: vec!["/usr/bin/pgrep".into(), "-u".into(), uid.to_string()],
-                cwd: None,
-                env: trusted_environment(),
-                deadline: Instant::now() + Duration::from_secs(5),
-                max_output: 65536,
-                cancellation: cancellation.clone(),
-                cancellation_file: None,
-                log: None,
-                authority: ProcessAuthority::TrustedObservation,
-            };
-            let observed = self.process.execute(kill)?;
-            if observed.code == 1 {
-                return Ok(());
-            }
-            if observed.code != 0 {
-                return Err("build_observation_failed".into());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Err("build_not_quiescent".into())
-    }
-
     /// Run one admitted action. This method has real root effects only after all
     /// fixed config, binary/policy and request identities have been validated.
     pub fn run(&self, action: &str, cancellation: Arc<AtomicBool>) -> Result<Value, String> {
@@ -373,6 +240,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let mut stages = Vec::new();
         let mut failure = None;
         let mut sealed = None;
+        let mut workspace_lines = None;
         let mut source = None;
         let mut cache_key = None;
         let mut cache_restore = CacheOutcome {
@@ -554,6 +422,49 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     break;
                 }
             }
+            if failure.is_none()
+                && forge_jenkins::native_policy::requires_workspace_line_coverage(
+                    &request.branch_scope,
+                )?
+            {
+                let measurement = self.measure_workspace(
+                    &request,
+                    submitter.gid.as_raw(),
+                    BuildCommand {
+                        argv: Vec::new(),
+                        layout,
+                        uid: account.uid.as_raw(),
+                        gid: account.gid.as_raw(),
+                        active: &active,
+                        index: 2000,
+                        deadline,
+                        cancellation: cancellation.clone(),
+                        cancelled: &cancelled,
+                        log: &log,
+                    },
+                );
+                match measurement {
+                    Ok(counts) => {
+                        let passed = counts.qualifies(
+                            action,
+                            &request.candidate_commit,
+                            &request.candidate_tree,
+                        );
+                        stages.push(json!({"name":"workspace_line_coverage","status":if passed {"passed"} else {"failed"}}));
+                        workspace_lines = Some(counts);
+                        if !passed {
+                            failure = Some("workspace_line_coverage_threshold_unmet".into());
+                        }
+                    }
+                    Err(reason) => {
+                        writeln!(log, "FORGE_WORKSPACE_COVERAGE_UNAVAILABLE {reason}")
+                            .map_err(|_| "log_write_failed")?;
+                        stages
+                            .push(json!({"name":"workspace_line_coverage","status":"unavailable"}));
+                        return Err("verification_unavailable".into());
+                    }
+                }
+            }
             let mut artifact_commands = Vec::new();
             let mut asset_path = None;
             if request.branch_scope == "main" && failure.is_none() {
@@ -732,6 +643,9 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let evidence =
             native_stage_evidence(&request.branch_scope, &json!(checks), failure.as_deref())?;
         let mut result = json!({"version":4,"action_id":action,"workflow_id":request.workflow_id,"candidate_commit":request.candidate_commit,"candidate_tree":request.candidate_tree,"expected_main":request.expected_main,"gate_manifest_sha256":request.gate_manifest_sha256,"verification_profile":request.verification_profile,"correlation_id":request.correlation_id,"branch_scope":request.branch_scope,"request_sha256":digest(&raw),"checks":checks,"stages":stages,"status":if failure.is_none()&&checks.len()==checked{"passed"}else{"failed"},"failure":failure,"cleanup_confirmed":cleanup_confirmed,"log_sha256":digest(&read_owned(&log_path,0,64*1024*1024)?),"elapsed_ms":started.elapsed().as_millis(),"coverage":native_coverage(&request.branch_scope)?,"cache":{"enabled":false,"provider":"null","restore_status":"disabled","publish_status":"disabled","compat_key":null}});
+        if let Some(counts) = workspace_lines {
+            result["workspace_line_coverage"] = json!(counts);
+        }
         if let Some(object) = evidence.as_object() {
             for (k, v) in object {
                 result[k] = v.clone();
@@ -782,123 +696,6 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         }
         Ok(result)
     }
-    fn build_command(&self, command: BuildCommand<'_>) -> Result<i32, String> {
-        if digest(&read_owned(
-            &self.config.child_path()?,
-            0,
-            128 * 1024 * 1024,
-        )?) != self.config.child_sha256
-        {
-            return Err("child_digest_mismatch".into());
-        }
-        let path = command.active.join(format!("child-{}.json", command.index));
-        let spec = ChildSpec {
-            version: 2,
-            supervisor_pid: std::process::id(),
-            uid: command.uid,
-            gid: command.gid,
-            cwd: command.layout.source.clone(),
-            argv: command.argv,
-            env: command.layout.environment.clone(),
-        };
-        write_new(
-            &path,
-            &serde_json::to_vec(&spec).map_err(|_| "child_spec_encode_failed")?,
-            0,
-            0,
-            0o400,
-        )?;
-        if Instant::now() >= command.deadline {
-            return Ok(124);
-        }
-        let remaining = (63 * 1024 * 1024u64)
-            .saturating_sub(command.log.metadata().map_err(|_| "log_unavailable")?.len())
-            as usize;
-        if remaining == 0 {
-            return Err("process_output_limit".into());
-        }
-        let status_path = path.with_extension("status.json");
-        write_new(&status_path, b"", 0, 0, 0o600)?;
-        let response = self.process.execute(ExecutionRequest {
-            argv: vec![
-                self.config.child_path()?.to_string_lossy().into_owned(),
-                path.to_string_lossy().into_owned(),
-            ],
-            cwd: None,
-            env: BTreeMap::new(),
-            deadline: command.deadline,
-            max_output: remaining,
-            cancellation: command.cancellation,
-            cancellation_file: Some(command.cancelled.to_path_buf()),
-            log: Some(command.log.try_clone().map_err(|_| "log_clone_failed")?),
-            authority: ProcessAuthority::PrivateBuildHelper {
-                executable: self.config.child_path()?,
-            },
-        })?;
-        self.quiesce(command.uid)?;
-        let witness = read_owned(&status_path, 0, 4096).and_then(|raw| strict::<ChildStatus>(&raw));
-        fs::remove_file(path).map_err(|_| "child_spec_cleanup_failed")?;
-        fs::remove_file(status_path).map_err(|_| "child_status_cleanup_failed")?;
-        let witness = match witness {
-            Ok(witness) => witness,
-            Err(_) => {
-                return Err(if response.interrupted {
-                    "cancelled"
-                } else {
-                    "private_child_setup_failed"
-                }
-                .into())
-            }
-        };
-        if witness.version != 1
-            || witness.supervisor_pid != std::process::id()
-            || witness.uid != command.uid
-            || witness.gid != command.gid
-        {
-            return Err("private_child_identity_mismatch".into());
-        }
-        if witness.state == ChildState::SetupFailed {
-            return Err(closed_setup_reason(witness.reason.as_deref()).into());
-        }
-        if witness.state == ChildState::ExecFailed {
-            return Err("private_child_exec_failed".into());
-        }
-        if response.code == 125 {
-            return Err("private_child_setup_failed".into());
-        }
-        Ok(response.code)
-    }
-}
-fn closed_setup_reason(reason: Option<&str>) -> &'static str {
-    match reason {
-        Some("session_isolation_failed") => "session_isolation_failed",
-        Some("capability_proof_failed") => "capability_proof_failed",
-        Some("group_proof_failed") => "group_proof_failed",
-        Some("privilege_proof_failed") => "privilege_proof_failed",
-        Some("network_isolation_failed") => "network_isolation_failed",
-        Some("loopback_setup_failed") => "loopback_setup_failed",
-        Some("supplementary_groups_failed") => "supplementary_groups_failed",
-        Some("group_drop_failed") => "group_drop_failed",
-        Some("uid_drop_failed") => "uid_drop_failed",
-        Some("no_new_privileges_failed") => "no_new_privileges_failed",
-        Some("capabilities_not_cleared") => "capabilities_not_cleared",
-        Some("identity_drop_unproven") => "identity_drop_unproven",
-        Some("parent_death_guard_failed") => "parent_death_guard_failed",
-        Some("supervisor_disappeared") => "supervisor_disappeared",
-        _ => "private_child_setup_failed",
-    }
-}
-struct BuildCommand<'a> {
-    argv: Vec<String>,
-    layout: &'a crate::source::SealedSource,
-    uid: u32,
-    gid: u32,
-    active: &'a Path,
-    index: usize,
-    deadline: Instant,
-    cancellation: Arc<AtomicBool>,
-    cancelled: &'a Path,
-    log: &'a File,
 }
 
 /// Describe is bounded and side-effect-free even from an uninstalled build.
@@ -948,7 +745,3 @@ pub fn public_main() -> Result<i32, String> {
     );
     Ok(if result["status"] == "passed" { 0 } else { 1 })
 }
-
-#[cfg(test)]
-#[path = "host_test.rs"]
-mod tests;

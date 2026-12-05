@@ -10,12 +10,15 @@ use sha2::{Digest, Sha256};
 
 use crate::durable_files::{effective_uid, group_id, home_dir};
 use crate::external_identity::ExternalCandidateIdentityProvider;
+use crate::native_ci_proofs::{PassProofRead, ProtectedPassProofFiles};
 use crate::publication_clients::CommandExecutor;
 use crate::trusted_delivery::{
     canonical_branch_slug, canonical_bytes, sha, validate_branch_name, validate_uid,
     DeliveryConfig, DeliveryError, DeliveryResult, ForgeJenkinsPort, RequireLease,
     EPHEMERAL_BRANCH_PREFIX,
 };
+use forge_core::io_client::IoClient;
+use forge_work::WorkError;
 
 pub(super) fn value_error<T>(message: &str) -> DeliveryResult<T> {
     Err(DeliveryError::value(message.to_string()))
@@ -50,6 +53,9 @@ pub struct TrustedDeliveryPort {
     pub env: Vec<(String, String)>,
     pub owner: u32,
     spool_group: fn(&str) -> Option<u32>,
+    pass_files: Box<
+        dyn IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError> + Send + Sync,
+    >,
 }
 
 impl TrustedDeliveryPort {
@@ -95,6 +101,7 @@ impl TrustedDeliveryPort {
             env,
             owner: effective_uid(),
             spool_group: group_id,
+            pass_files: Box::new(ProtectedPassProofFiles),
         }
     }
 

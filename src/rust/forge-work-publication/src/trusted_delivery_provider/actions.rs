@@ -382,6 +382,9 @@ impl TrustedDeliveryPort {
         if result["stages"].is_array() {
             receipt["stages"] = result["stages"].clone();
         }
+        if let Some(proof) = result.get("workspace_line_coverage") {
+            receipt["workspace_line_coverage"] = proof.clone();
+        }
         let checks = result["checks"].clone();
         let plan = contract_for_config(&self.config)?
             .plan(record["branch_scope"].as_str().unwrap_or_default())
@@ -408,7 +411,8 @@ impl TrustedDeliveryPort {
             }
             receipt["retry_observation"] = witness.unwrap_or(Value::Null);
         }
-        let complete = result["version"].as_i64().is_some()
+        let complete = plan.accepts_line_evidence(&result)
+            && result["version"].as_i64().is_some()
             && result["version"].as_i64() == Some(plan.result_version())
             && (plan.coverage().is_none() || result["coverage"] == plan.coverage().unwrap())
             && checks.is_array()
@@ -525,6 +529,44 @@ impl TrustedDeliveryPort {
             || verification["cleanup_confirmed"].as_bool() != Some(true)
         {
             return value_error("Merge lacks an exact-source successful verification");
+        }
+        if self.config.verification_profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+            let action = validate_uid(verification["action_id"].as_str().unwrap_or_default())?;
+            let bytes = self
+                .pass_files
+                .execute(PassProofRead::RootOwned {
+                    path: self.config.results_root.join(format!("{action}.json")),
+                    maximum_bytes: 262144,
+                })
+                .map_err(|error| DeliveryError::Unavailable(error.to_string()))?;
+            let protected = forge_jenkins::strict_json::strict_parse(&bytes).map_err(|_| {
+                DeliveryError::value("Invalid protected workspace coverage receipt")
+            })?;
+            if sha256_hex(&bytes)
+                != verification["check_receipt_sha256"]
+                    .as_str()
+                    .unwrap_or_default()
+                || protected["action_id"] != action
+                || protected["workflow_id"] != request["workflow_id"]
+                || protected["candidate_commit"] != candidate
+                || protected["candidate_tree"] != tree
+                || protected["expected_main"] != expected
+                || protected["branch_scope"] != verification["branch_scope"]
+                || !protected["branch_scope"].as_str().is_some_and(|scope| {
+                    forge_jenkins::native_policy::requires_workspace_line_coverage(scope)
+                        == Ok(true)
+                })
+                || protected["verification_profile"] != self.config.verification_profile
+                || protected["gate_manifest_sha256"] != request["gate_manifest_sha256"]
+                || protected["cleanup_confirmed"] != true
+                || protected["status"] != "passed"
+                || !protected["failure"].is_null()
+                || !forge_jenkins::workspace_coverage::qualifying_receipt(&protected)
+            {
+                return value_error(
+                    "Native merge requires passing candidate-bound workspace line coverage",
+                );
+            }
         }
         if current == candidate {
             return Ok(json!({

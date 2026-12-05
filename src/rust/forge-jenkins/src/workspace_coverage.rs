@@ -1,0 +1,80 @@
+//! Candidate-bound line counts exchanged between the protected verifier and publication worker.
+use crate::pipeline_policy::branch_line_threshold;
+use serde::{Deserialize, Serialize};
+
+/// The verifier constructs this from the reporter's own stdout. A delivery
+/// consumer accepts it only inside the protected receipt for the same action.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceCoverage {
+    pub action_id: String,
+    pub candidate_commit: String,
+    pub candidate_tree: String,
+    pub report_sha256: String,
+    pub required_exclusive_percent: u8,
+    pub covered_lines: u64,
+    pub measured_lines: u64,
+}
+
+impl WorkspaceCoverage {
+    /// Verify the gate against exact integers. The planning declaration owns
+    /// the threshold. Reusing another action's counts never authorizes a merge.
+    pub fn qualifies(&self, action: &str, commit: &str, tree: &str) -> bool {
+        let valid_hex =
+            |v: &str, n| v.len() == n && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let threshold = branch_line_threshold();
+        self.action_id == action
+            && !action.is_empty()
+            && self.candidate_commit == commit
+            && self.candidate_tree == tree
+            && valid_hex(commit, 40)
+            && valid_hex(tree, 40)
+            && valid_hex(&self.report_sha256, 64)
+            && self.required_exclusive_percent == threshold.exclusive_percent()
+            && threshold.accepts(self.covered_lines, self.measured_lines)
+    }
+}
+
+/// Check the typed line evidence within a protected result for its declared action.
+pub fn qualifying_receipt(result: &serde_json::Value) -> bool {
+    let Ok(proof) =
+        serde_json::from_value::<WorkspaceCoverage>(result["workspace_line_coverage"].clone())
+    else {
+        return false;
+    };
+    let (Some(action), Some(commit), Some(tree)) = (
+        result["action_id"].as_str(),
+        result["candidate_commit"].as_str(),
+        result["candidate_tree"].as_str(),
+    ) else {
+        return false;
+    };
+    proof.qualifies(action, commit, tree)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn proof_is_exclusive_and_bound_to_its_action_and_both_git_identities() {
+        let commit = "a".repeat(40);
+        let tree = "b".repeat(40);
+        let mut receipt = WorkspaceCoverage {
+            action_id: "attempt-17".into(),
+            candidate_commit: commit.clone(),
+            candidate_tree: tree.clone(),
+            report_sha256: "c".repeat(64),
+            required_exclusive_percent: 85,
+            covered_lines: 85001,
+            measured_lines: 100000,
+        };
+        assert!(receipt.qualifies("attempt-17", &commit, &tree));
+        assert!(!receipt.qualifies("attempt-18", &commit, &tree));
+        assert!(!receipt.qualifies("attempt-17", &tree, &commit));
+        for (covered, total) in [(85000, 100000), (84999, 100000), (100001, 100000), (0, 0)] {
+            receipt.covered_lines = covered;
+            receipt.measured_lines = total;
+            assert!(!receipt.qualifies("attempt-17", &commit, &tree));
+        }
+    }
+}

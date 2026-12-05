@@ -921,3 +921,11 @@ component exercises the installed consumer with scripted deadline replies. Concu
 database insert, actual elapsed-time comparison and recovery belong to the protected
 PG16 workspace suite. On startup the supervisor also performs server-side dry runs for
 all four canonical Jobs and their policy-denied counterparts before admitting work.
+
+The native branch verifier now runs the pinned workspace LLVM collector and records the
+candidate commit, tree, action and exact measured line counts in protected evidence.
+Trusted delivery re-reads that receipt before a native merge or replay. The comparison
+is integer-strictly above 85 percent. A measured branch below the gate remains ineligible.
+The verifier, publication, Jenkins-contract and K3s image unit tests exercise the new
+path. Executing the privileged verifier inside the candidate CI image belongs to protected
+qualification. The measured predecessor 9fb6eafd covered 156459 of 217859 lines.

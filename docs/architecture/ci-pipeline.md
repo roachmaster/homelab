@@ -443,3 +443,15 @@ and a route from the protected runner to the newly created hello service
 (`FORGE_HELLO_PROBE_HOST` and `FORGE_HELLO_PROBE_PORT`). The HTTP reply must
 identify the same release as the rendered chart. Candidate qualification still
 needs a protected artifact-bound smoke receipt from a trusted producer.
+
+The native branch verifier uses the protected toolchain's matching LLVM tools
+and cargo-llvm-cov 0.9.2 packaged by the Forge native CI image build. Each
+branch or detached action gets a fresh instrumented target. After the tests
+exit and the build UID is quiescent, a separate restricted reporter exports
+workspace line totals. The verifier checks the tracked Rust paths, per-file
+sums, source manifest and tool version. The protected result store retains
+the LLVM JSON under `<action>.<digest>.coverage.json`. The receipt binds the
+counts and exclusive threshold to the action, commit and tree. Native delivery
+reads the protected result before a main write or a replayed merge acceptance.
+The installed service needs a qualified image, verifier and toolchain including
+`llvm-tools-preview` before its first measurement.

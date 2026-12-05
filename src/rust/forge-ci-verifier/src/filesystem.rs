@@ -152,10 +152,15 @@ pub(crate) fn atomic_json(
     owner: u32,
     group: u32,
 ) -> Result<(), String> {
-    let tmp = path.with_extension(format!("{}.new", uuid::Uuid::new_v4()));
     let mut raw = canonical(value);
     raw.push(b'\n');
-    write_new(&tmp, &raw, owner, group, 0o640)?;
+    atomic_bytes(path, &raw, owner, group)
+}
+
+/// Publish exact reporter bytes durably with the same ownership checks as a receipt.
+pub(crate) fn atomic_bytes(path: &Path, raw: &[u8], owner: u32, group: u32) -> Result<(), String> {
+    let tmp = path.with_extension(format!("{}.new", uuid::Uuid::new_v4()));
+    write_new(&tmp, raw, owner, group, 0o640)?;
     if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file() || m.uid() != owner || m.nlink() != 1)
     {
         let _ = fs::remove_file(&tmp);
