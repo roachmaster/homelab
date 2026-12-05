@@ -221,23 +221,42 @@ fn stopped_collection_report_failure_and_failed_retention_issue_no_proof() {
     ));
 }
 
-/// Replay a previously exported LLVM report against the exact Git tree used to measure it.
+/// A real two-file cargo-llvm-cov 0.9.2 export. Only its source prefix is
+/// normalized. Run the same check on the full retained export when supplied.
 #[test]
-#[ignore = "requires a retained workspace LLVM summary and matching Git source inventory"]
 fn retained_real_workspace_report_preserves_its_exact_line_denominator() {
-    let raw = std::fs::read(std::env::var_os("FORGE_COVERAGE_SUMMARY").expect("summary")).unwrap();
-    let paths =
-        std::fs::read_to_string(std::env::var_os("FORGE_COVERAGE_PATHS").expect("inventory"))
-            .unwrap();
-    let inventory = paths
-        .split_terminator('\0')
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let report: Value = serde_json::from_slice(&raw).unwrap();
-    let manifest = Path::new(report["cargo_llvm_cov"]["manifest_path"].as_str().unwrap());
-    let source = manifest.ancestors().nth(3).unwrap();
+    let fixture = include_bytes!("../tests/fixtures/retained-llvm-summary.json");
+    let inventory = [
+        "src/rust/src/lib.rs".to_owned(),
+        "src/rust/src/second.rs".to_owned(),
+    ];
     assert_eq!(
-        inspect_summary(&raw, source, &inventory).unwrap(),
-        counts(&report["data"][0]["totals"]["lines"]).unwrap()
+        inspect_summary(fixture, Path::new("/sealed"), &inventory).unwrap(),
+        (7, 8)
     );
+    assert!(inspect_summary(fixture, Path::new("/sealed"), &inventory[..1]).is_err());
+    match (
+        std::env::var_os("FORGE_COVERAGE_SUMMARY"),
+        std::env::var_os("FORGE_COVERAGE_PATHS"),
+    ) {
+        (None, None) => (),
+        (Some(summary), Some(paths)) => {
+            let raw = std::fs::read(summary).unwrap();
+            let inventory = std::fs::read_to_string(paths)
+                .unwrap()
+                .split_terminator('\0')
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let report: Value = serde_json::from_slice(&raw).unwrap();
+            let manifest = Path::new(report["cargo_llvm_cov"]["manifest_path"].as_str().unwrap());
+            let source = manifest.ancestors().nth(3).unwrap();
+            assert_eq!(
+                inspect_summary(&raw, source, &inventory).unwrap(),
+                counts(&report["data"][0]["totals"]["lines"]).unwrap()
+            );
+        }
+        _ => panic!(
+            "retained workspace replay requires both the LLVM summary and Git source inventory"
+        ),
+    }
 }
