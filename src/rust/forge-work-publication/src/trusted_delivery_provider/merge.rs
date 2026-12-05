@@ -141,7 +141,11 @@ impl TrustedDeliveryPort {
                 || protected["gate_manifest_sha256"] != request["gate_manifest_sha256"]
                 || protected["cleanup_confirmed"] != true
                 || protected["status"] != "passed"
-                || !protected["failure"].is_null()
+                || forge_jenkins::native_policy::verify_passing_phases(
+                    protected["branch_scope"].as_str().unwrap_or_default(),
+                    &protected,
+                )
+                .is_err()
                 || !forge_jenkins::workspace_coverage::qualifying_receipt(&protected)
             {
                 return value_error(

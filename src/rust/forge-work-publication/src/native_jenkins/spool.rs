@@ -381,7 +381,7 @@ impl NativeJenkinsVerification {
         if plan.profile == forge_jenkins::native_policy::NATIVE_PROFILE
             && plan.scope == "branch"
             && observed["status"] == "passed"
-            && (!plan.accepts_line_evidence(&root)
+            && (!plan.accepts_branch_pass(&root)
                 || root["workspace_line_coverage"] != receipt["workspace_line_coverage"])
         {
             return Some(false);

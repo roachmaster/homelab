@@ -393,7 +393,7 @@ impl TrustedDeliveryPort {
             }
             receipt["retry_observation"] = witness.unwrap_or(Value::Null);
         }
-        let complete = plan.accepts_line_evidence(&result)
+        let complete = plan.accepts_branch_pass(&result)
             && result["version"].as_i64().is_some()
             && result["version"].as_i64() == Some(plan.result_version())
             && (plan.coverage().is_none() || result["coverage"] == plan.coverage().unwrap())

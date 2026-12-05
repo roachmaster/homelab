@@ -27,13 +27,27 @@ fn current_native_merges_require_a_passing_immutable_measurement_before_any_push
     let mut valid = valid_merge();
     valid["verification"]["action_id"] = json!(CORRELATION);
     valid["verification"]["branch_scope"] = json!("branch/feature-codex");
-    let baseline = json!({"status":"passed","cleanup_confirmed":true,"action_id":CORRELATION,
+    let mut baseline = json!({"status":"passed","cleanup_confirmed":true,"action_id":CORRELATION,
         "workflow_id":valid["workflow_id"],"candidate_commit":CANDIDATE,"candidate_tree":TREE,
         "expected_main":BASE,"branch_scope":"branch/feature-codex","verification_profile":native,
         "gate_manifest_sha256":valid["gate_manifest_sha256"],"workspace_line_coverage":{
         "action_id":CORRELATION,"candidate_commit":CANDIDATE,"candidate_tree":TREE,
         "policy_manifest_sha256":forge_jenkins::native_policy::native_manifest_sha256("branch/feature-codex").unwrap(),
         "required_exclusive_percent":85,"covered_lines":85001,"measured_lines":100000,"report_sha256":"a".repeat(64)}});
+    let scope = "branch/feature-codex";
+    let phases = forge_jenkins::native_policy::native_phases_for_scope(scope).unwrap();
+    baseline["checks"] = json!(phases
+        .iter()
+        .enumerate()
+        .map(|(i, p)| json!({"index":i,"argv":p.argv,"returncode":0}))
+        .collect::<Vec<_>>());
+    baseline["failure"] = Value::Null;
+    let witness =
+        forge_jenkins::native_policy::native_stage_evidence(scope, &baseline["checks"], None)
+            .unwrap();
+    for key in ["phase_results", "passed_kinds", "failure_kind"] {
+        baseline[key] = witness[key].clone();
+    }
     for (field, value) in [
         (
             "/workspace_line_coverage/required_exclusive_percent",
@@ -52,6 +66,9 @@ fn current_native_merges_require_a_passing_immutable_measurement_before_any_push
         ),
         ("/workflow_id", json!(CORRELATION)),
         ("/cleanup_confirmed", json!(false)),
+        ("/failure", json!("checks_failed")),
+        ("/checks/1/returncode", json!(1)),
+        ("/phase_results", json!([])),
         ("/branch_scope", json!("main")),
     ] {
         let mut fixture = DeliveryFixture::new();

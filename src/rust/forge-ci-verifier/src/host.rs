@@ -9,6 +9,8 @@ use crate::filesystem::{atomic_json, digest, directory, new_file, read_owned};
 mod execution;
 #[path = "host_locks.rs"]
 mod locks;
+#[path = "host_phases.rs"]
+mod phases;
 use crate::source::{check_clean, classify_prepare_failure, prepare, SourcePreparation};
 use crate::{ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, NativeProcess};
 use execution::{monotonic_ms, progress, BuildCommand};
@@ -336,92 +338,85 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             if cancellation.load(Ordering::SeqCst) {
                 return Err("cancelled".into());
             }
-            let phases = native_phases_for_scope(&request.branch_scope)?;
-            for (index, phase) in phases.iter().enumerate() {
-                let before = Instant::now();
-                if let Some(emitter) = emitter.as_mut() {
-                    if let Some(code) = emitter.started(index, deadline) {
-                        writeln!(log, "FORGE_STAGE_EMIT_FAILED stage_started {code}")
-                            .map_err(|_| "log_write_failed")?;
-                    }
-                }
-                progress(
-                    &mut channel,
-                    &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_started","rc":null,"elapsed_ms":null,"monotonic_ms":monotonic_ms()?}),
-                )?;
-                writeln!(log, "FORGE_FIXED_CHECK_START {index}").map_err(|_| "log_write_failed")?;
-                log.flush().map_err(|_| "log_write_failed")?;
-                let code = match self.build_command(BuildCommand {
-                    argv: phase.argv.clone(),
-                    layout,
-                    uid: account.uid.as_raw(),
-                    gid: account.gid.as_raw(),
-                    active: &active,
-                    index,
-                    deadline,
-                    cancellation: cancellation.clone(),
-                    cancelled: &cancelled,
-                    log: &log,
-                }) {
-                    Ok(code) => code,
-                    Err(reason) => {
-                        let closed = match reason.as_str() {
-                            "session_isolation_failed"
-                            | "capability_proof_failed"
-                            | "group_proof_failed"
-                            | "privilege_proof_failed"
-                            | "network_isolation_failed"
-                            | "loopback_setup_failed"
-                            | "supplementary_groups_failed"
-                            | "group_drop_failed"
-                            | "uid_drop_failed"
-                            | "no_new_privileges_failed"
-                            | "capabilities_not_cleared"
-                            | "identity_drop_unproven"
-                            | "parent_death_guard_failed"
-                            | "supervisor_disappeared"
-                            | "private_child_setup_failed"
-                            | "private_child_exec_failed"
-                            | "private_child_identity_mismatch"
-                            | "child_digest_mismatch"
-                            | "process_output_limit"
-                            | "cancelled" => reason.as_str(),
-                            _ => "process_unavailable",
-                        };
-                        stages.push(json!({"name":format!("check_{index}"),"label":phase.phase_id,"status":"not_run","reason":closed,"elapsed_ms":before.elapsed().as_millis()}));
-                        return Err(if reason == "cancelled" {
-                            reason
-                        } else {
-                            "verification_unavailable".into()
-                        });
-                    }
-                };
-                progress(
-                    &mut channel,
-                    &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_completed","rc":code,"elapsed_ms":before.elapsed().as_millis(),"monotonic_ms":monotonic_ms()?}),
-                )?;
-                writeln!(log, "FORGE_FIXED_CHECK_END {index} rc={code}")
-                    .map_err(|_| "log_write_failed")?;
-                checks.push(json!({"index":index,"argv":phase.argv,"returncode":code}));
-                if let Some(emitter) = emitter.as_mut() {
-                    if let Some(code) = emitter.completed(index, code == 0, deadline) {
-                        writeln!(log, "FORGE_STAGE_EMIT_FAILED stage_completed {code}")
-                            .map_err(|_| "log_write_failed")?;
-                    }
-                }
-                stages.push(json!({"name":format!("check_{index}"),"label":phase.phase_id,"status":if code==0{"passed"}else{"failed"},"returncode":code,"elapsed_ms":before.elapsed().as_millis()}));
-                if code != 0 {
-                    failure = Some(
-                        if code == 124 {
-                            "cancelled_or_timed_out"
-                        } else {
-                            "checks_failed"
+            failure = phases::run(
+                &request.branch_scope,
+                &mut checks,
+                &mut stages,
+                |index, phase, stages| {
+                    let before = Instant::now();
+                    if let Some(emitter) = emitter.as_mut() {
+                        if let Some(code) = emitter.started(index, deadline) {
+                            writeln!(log, "FORGE_STAGE_EMIT_FAILED stage_started {code}")
+                                .map_err(|_| "log_write_failed")?;
                         }
-                        .to_string(),
-                    );
-                    break;
-                }
-            }
+                    }
+                    progress(
+                        &mut channel,
+                        &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_started","rc":null,"elapsed_ms":null,"monotonic_ms":monotonic_ms()?}),
+                    )?;
+                    writeln!(log, "FORGE_FIXED_CHECK_START {index}")
+                        .map_err(|_| "log_write_failed")?;
+                    log.flush().map_err(|_| "log_write_failed")?;
+                    let code = match self.build_command(BuildCommand {
+                        argv: phase.argv.clone(),
+                        layout,
+                        uid: account.uid.as_raw(),
+                        gid: account.gid.as_raw(),
+                        active: &active,
+                        index,
+                        deadline,
+                        cancellation: cancellation.clone(),
+                        cancelled: &cancelled,
+                        log: &log,
+                    }) {
+                        Ok(code) => code,
+                        Err(reason) => {
+                            let closed = match reason.as_str() {
+                                "session_isolation_failed"
+                                | "capability_proof_failed"
+                                | "group_proof_failed"
+                                | "privilege_proof_failed"
+                                | "network_isolation_failed"
+                                | "loopback_setup_failed"
+                                | "supplementary_groups_failed"
+                                | "group_drop_failed"
+                                | "uid_drop_failed"
+                                | "no_new_privileges_failed"
+                                | "capabilities_not_cleared"
+                                | "identity_drop_unproven"
+                                | "parent_death_guard_failed"
+                                | "supervisor_disappeared"
+                                | "private_child_setup_failed"
+                                | "private_child_exec_failed"
+                                | "private_child_identity_mismatch"
+                                | "child_digest_mismatch"
+                                | "process_output_limit"
+                                | "cancelled" => reason.as_str(),
+                                _ => "process_unavailable",
+                            };
+                            stages.push(json!({"name":format!("check_{index}"),"label":phase.phase_id,"status":"not_run","reason":closed,"elapsed_ms":before.elapsed().as_millis()}));
+                            return Err(if reason == "cancelled" {
+                                reason
+                            } else {
+                                "verification_unavailable".into()
+                            });
+                        }
+                    };
+                    progress(
+                        &mut channel,
+                        &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_completed","rc":code,"elapsed_ms":before.elapsed().as_millis(),"monotonic_ms":monotonic_ms()?}),
+                    )?;
+                    writeln!(log, "FORGE_FIXED_CHECK_END {index} rc={code}")
+                        .map_err(|_| "log_write_failed")?;
+                    if let Some(emitter) = emitter.as_mut() {
+                        if let Some(code) = emitter.completed(index, code == 0, deadline) {
+                            writeln!(log, "FORGE_STAGE_EMIT_FAILED stage_completed {code}")
+                                .map_err(|_| "log_write_failed")?;
+                        }
+                    }
+                    Ok(code)
+                },
+            )?;
             if failure.is_none()
                 && forge_jenkins::native_policy::requires_workspace_line_coverage(
                     &request.branch_scope,

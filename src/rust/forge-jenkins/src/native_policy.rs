@@ -243,13 +243,21 @@ pub fn verify_main_release_receipt(
 /// the same ordered phase witnesses. A successful process exit alone cannot
 /// release a main verification reservation.
 pub fn verify_passing_main_phases(receipt: &Value) -> Result<(), String> {
+    verify_passing_phases("main", receipt)
+}
+
+/// Validate all executed phases against the installed scope policy before a
+/// protected result can authorize a branch or main write.
+pub fn verify_passing_phases(scope: &str, receipt: &Value) -> Result<(), String> {
     if receipt.get("failure") != Some(&Value::Null) {
-        return Err("native main receipt lacks a successful completion".into());
+        return Err(format!(
+            "native {scope} receipt lacks a successful completion"
+        ));
     }
-    let phases = native_stage_evidence("main", &receipt["checks"], None)?;
+    let phases = native_stage_evidence(scope, &receipt["checks"], None)?;
     for key in ["phase_results", "passed_kinds", "failure_kind"] {
         if receipt.get(key) != phases.get(key) {
-            return Err(format!("protected main receipt has inconsistent {key}"));
+            return Err(format!("protected {scope} receipt has inconsistent {key}"));
         }
     }
     Ok(())

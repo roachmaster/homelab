@@ -240,11 +240,14 @@ impl CiGatePlan {
         }
     }
 
-    /// A current native branch pass binds a numerical measurement to this receipt's exact source and action.
-    pub(crate) fn accepts_line_evidence(&self, receipt: &serde_json::Value) -> bool {
+    /// A current native branch pass binds the completed phase sequence and line measurement to the reviewed source.
+    pub(crate) fn accepts_branch_pass(&self, receipt: &serde_json::Value) -> bool {
         self.profile != NATIVE_PROFILE
             || self.scope != "branch"
-            || forge_jenkins::workspace_coverage::qualifying_receipt(receipt)
+            || (forge_jenkins::workspace_coverage::qualifying_receipt(receipt)
+                && receipt["branch_scope"].as_str().is_some_and(|scope| {
+                    forge_jenkins::native_policy::verify_passing_phases(scope, receipt).is_ok()
+                }))
     }
 
     pub fn coverage(&self) -> Option<serde_json::Value> {
