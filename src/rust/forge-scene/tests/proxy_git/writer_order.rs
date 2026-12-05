@@ -1,0 +1,124 @@
+//! The same projected Job consumer used by the installed writer, on two local Git clones.
+use super::{git, World};
+use forge_clients::fs::{FsConfig, FsService, SystemFsClient};
+use forge_core::task::Task;
+use forge_scene::bdd::{ensure, verify_scenarios, Steps};
+use forge_work_worker::workspace_sync::{
+    CheckoutReceipt, WorkspaceJobOrder, WorkspaceWriterTask, WriterMessage,
+};
+use serde_json::json;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct Rebase {
+    git: World,
+    remote_feature: String,
+    proof: Option<CheckoutReceipt>,
+}
+impl Rebase {
+    fn execute(&mut self) -> Result<(), String> {
+        let f = self.git.fixture.as_ref().unwrap();
+        self.remote_feature = git(
+            f.git.as_ref(),
+            &f.remote,
+            &["rev-parse", "refs/heads/feature/codex"],
+        );
+        let lease = Uuid::new_v4();
+        let payload = json!({"assignment":f.assignment,"kind":"Sync","main":f.main,"lease":lease,"repair":null});
+        let bytes = serde_json::to_vec(&payload).unwrap();
+        let order =
+            WorkspaceJobOrder::read(&bytes[..], "workspace-job", "codex", &lease.to_string())?;
+        let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+        match (WorkspaceWriterTask {
+            git: f.git.as_ref(),
+            fs: &fs,
+            checkout: &f.repo,
+            remote: f.remote.to_str().unwrap(),
+            action: "prepare",
+        })
+        .run(order)?
+        {
+            WriterMessage::Prepared { checkout } if checkout.attempt.lease == lease => {
+                self.proof = Some(checkout);
+                Ok(())
+            }
+            other => Err(format!(
+                "expected a prepared checkout for this lease, received {other:?}"
+            )),
+        }
+    }
+}
+#[test]
+fn the_installed_writer_rebases_both_fetched_references_in_the_assigned_checkout() {
+    let steps=Steps::<Rebase>::new()
+        .given("the proxy can fetch remote refs and rebase its persistent workspace",|w,_|w.git.seed())
+        .when("main has advanced and the assigned feature branch carries compatible independent commits",|w,_|w.execute())
+        .then("the proxy fetches the latest main and the latest assigned feature branch",|w,_|{
+            let f=w.git.fixture.as_ref().unwrap();
+            let proof=w.proof.as_ref().unwrap();
+            ensure(proof.fetched_feature==w.remote_feature && proof.attempt.main_revision==f.main
+                && git(f.git.as_ref(),&f.repo,&["rev-parse","refs/forge/observed-main"])==f.main &&
+                git(f.git.as_ref(),&f.repo,&["rev-parse","refs/forge/observed-feature"])==w.remote_feature,"job recorded a different pair of fetched inputs")
+        })
+        .then("the feature branch is rebased cleanly onto main preserving the independent feature commits on top",|w,_|{
+            let f=w.git.fixture.as_ref().unwrap();
+            let proof=w.proof.as_ref().unwrap();
+            ensure(git(f.git.as_ref(),&f.repo,&["rev-parse","HEAD^"])==f.main && git(f.git.as_ref(),&f.repo,&["rev-parse","HEAD"])==proof.candidate
+                && git(f.git.as_ref(),&f.repo,&["show","-s","--format=%s","HEAD"])=="independent" &&
+                git(f.git.as_ref(),&f.repo,&["status","--porcelain"]).is_empty(),"main ancestry or feature commit lost")
+        })
+        .then("the resulting source tree is allowed to differ from main by the agent's feature changes",|w,_|{
+            let f=w.git.fixture.as_ref().unwrap();
+            ensure(git(f.git.as_ref(),&f.repo,&["diff","--name-only",&f.main,"HEAD"])=="feature" && std::fs::read(f.repo.join("feature")).unwrap()==b"independent","independent delta missing")
+        });
+    verify_scenarios(
+        include_str!("../../features/agent_proxy_workspace_sync.feature"),
+        &steps,
+        &["A clean rebase incorporates main and keeps the feature changes"],
+    )
+    .unwrap();
+}
+
+#[derive(Default)]
+struct BranchOwner {
+    git: World,
+    branches: Vec<String>,
+    rejected: bool,
+}
+#[test]
+fn replacement_jobs_cannot_select_a_different_feature_branch() {
+    let steps=Steps::<BranchOwner>::new()
+        .given("Forge can bind an agent identity to one assigned feature branch",|w,_|w.git.seed())
+        .when("the agent starts another task or a replacement worker takes over",|w,_|{
+            let f=w.git.fixture.as_ref().unwrap();
+            let fs=FsService::from_io(SystemFsClient::new(FsConfig::default()));
+            for branch in ["feature/codex","feature/codex","feature/grok"]{
+                let lease=Uuid::new_v4();
+                let mut assignment=f.assignment.clone();
+                assignment.branch=branch.into();
+                let bytes=serde_json::to_vec(&json!({"assignment":assignment,"kind":"Sync","main":f.main,"lease":lease})).unwrap();
+                let result=WorkspaceJobOrder::read(&bytes[..],"workspace-job","codex",&lease.to_string());
+                if branch=="feature/grok" {
+                    w.rejected=result.is_err();
+                } else {
+                    let outcome=(WorkspaceWriterTask{git:f.git.as_ref(),fs:&fs,checkout:&f.repo,remote:f.remote.to_str().unwrap(),action:"prepare"}).run(result?)?;
+                    let WriterMessage::Prepared{checkout}=outcome else{return Err(format!("unexpected {outcome:?}"))};
+                    w.branches.push(checkout.assigned_branch);
+                }
+            }
+            Ok(())
+        })
+        .then("the worker uses the same assigned branch and an attempt to use another branch is rejected before checkout",|w,_|{
+            let f=w.git.fixture.as_ref().unwrap();
+            ensure(w.rejected && w.branches==["feature/codex","feature/codex"] &&
+                git(f.git.as_ref(),&f.repo,&["symbolic-ref","--short","HEAD"])=="feature/codex" &&
+                git(f.git.as_ref(),&f.repo,&["for-each-ref","--format=%(refname)","refs/heads/feature/grok"]).is_empty(),
+                "replacement writer changed its persisted branch")
+        });
+    verify_scenarios(
+        include_str!("../../features/forge_pipeline_branch_verification.feature"),
+        &steps,
+        &["Each agent works on one persistent feature branch"],
+    )
+    .unwrap();
+}

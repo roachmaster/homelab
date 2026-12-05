@@ -371,3 +371,6 @@ fn persistent_checkout_cannot_redirect_publication_through_local_git_configurati
     );
     assert!(git(f.git.as_ref(), &f.repo, &["for-each-ref", "refs/forge"]).is_empty());
 }
+
+#[path = "proxy_git/writer_order.rs"]
+mod writer_order;
