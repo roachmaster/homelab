@@ -44,6 +44,49 @@ fn map_delivery_error(error: AdapterError, delivery: bool) -> DeliveryStoreError
     DeliveryStoreError::Store(error.to_string())
 }
 
+fn lease_identity(lease: &ExternalDeliveryLease) -> Result<(Uuid, i32, Uuid), DeliveryStoreError> {
+    let generation = forge_work_publication::delivery_stores::lease_generation(lease.generation)
+        .ok_or_else(|| DeliveryStoreError::Store("Invalid delivery lease generation".into()))?;
+    Ok((
+        parse_uuid(&lease.action_id)?,
+        generation,
+        parse_uuid(&lease.token)?,
+    ))
+}
+
+/// Match the database's confirmation to the submitted outcome. If the caller
+/// already supplied receipt evidence, retain its identity across a lost reply.
+fn confirmed_checkpoint(kind: &str, submitted: &Value, saved: &Value) -> bool {
+    let Some(status) = submitted.get("status").and_then(Value::as_str) else {
+        return false;
+    };
+    if saved["status"].as_str() != Some(status) || saved["receipt"].is_null() {
+        return false;
+    }
+    let Some(expected) = submitted.get("receipt") else {
+        // Some callers request a receipt from the store rather than supplying one.
+        return true;
+    };
+    if &saved["receipt"] == expected {
+        return true;
+    }
+    // An expired observer may recover the original accepted merge receipt.
+    // M70 binds that receipt to the same merged commit, tree and expected main.
+    kind == "expired_merge_observation"
+        && status == "merged"
+        && ["merge_commit", "candidate_tree", "expected_main"]
+            .iter()
+            .all(|key| {
+                expected[key].as_str().is_some_and(|oid| {
+                    oid.len() == 40
+                        && oid
+                            .bytes()
+                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                        && saved["receipt"][key].as_str() == Some(oid)
+                })
+            })
+}
+
 fn parse_uuid(value: &str) -> Result<Uuid, DeliveryStoreError> {
     Uuid::parse_str(value).map_err(|error| DeliveryStoreError::Store(error.to_string()))
 }
@@ -75,13 +118,14 @@ impl PgExternalDeliveryStore {
         })
     }
 
-    fn call(
+    fn call<T>(
         &self,
         schema: &str,
         name: &str,
         params: &[&(dyn ToSql + Sync)],
         delivery: bool,
-    ) -> Result<Option<Value>, DeliveryStoreError> {
+        decode: impl FnOnce(Option<Value>) -> Result<T, AdapterError>,
+    ) -> Result<T, DeliveryStoreError> {
         let mut session = self
             .sessions
             .create()
@@ -97,7 +141,7 @@ impl PgExternalDeliveryStore {
             .in_tx(|tx| {
                 tx.call_void("SET LOCAL lock_timeout='5s'", &[])?;
                 tx.call_void("SET LOCAL statement_timeout='10s'", &[])?;
-                tx.call_json(&sql, params)
+                decode(tx.call_json(&sql, params)?)
             })
             .map_err(|error| map_delivery_error(error, delivery))
     }
@@ -107,8 +151,13 @@ impl PgExternalDeliveryStore {
         name: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Value, DeliveryStoreError> {
-        self.call("forge_external_delivery_api", name, params, false)?
-            .ok_or_else(|| DeliveryStoreError::Store(format!("{name} returned null")))
+        self.call(
+            "forge_external_delivery_api",
+            name,
+            params,
+            false,
+            |value| value.ok_or_else(|| AdapterError::Protocol(format!("{name} returned null"))),
+        )
     }
 }
 
@@ -117,33 +166,37 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
         &mut self,
         worker_id: &str,
     ) -> Result<Option<ExternalDeliveryLease>, DeliveryStoreError> {
-        let value = self.call(
+        self.call(
             "forge_coding_reconciler_api",
             "external_delivery_claim_v3",
             &[&self.owner.as_str(), &worker_id],
             true,
-        )?;
-        match value {
-            None => Ok(None),
-            Some(value) => ExternalDeliveryLease::from_value(&value)
-                .map(Some)
-                .ok_or_else(|| {
-                    DeliveryStoreError::Store("Invalid delivery lease document".to_string())
-                }),
-        }
+            |value| {
+                value
+                    .map(|json| {
+                        ExternalDeliveryLease::from_value(&json).ok_or_else(|| {
+                            AdapterError::Protocol("Invalid delivery lease document".into())
+                        })
+                    })
+                    .transpose()
+            },
+        )
     }
 
     fn renew(&mut self, lease: &ExternalDeliveryLease) -> Result<Value, DeliveryStoreError> {
-        let action_id = parse_uuid(&lease.action_id)?;
-        let token = parse_uuid(&lease.token)?;
-        let generation = lease.generation as i32;
+        let (action_id, generation, token) = lease_identity(lease)?;
         let (schema, rpc) = if lease.kind == "expired_merge_observation" {
             ("forge_coding_reconciler_api", "external_observation_renew")
         } else {
             ("forge_external_workflow_delivery_api", "renew")
         };
-        let value = self.call(schema, rpc, &[&action_id, &generation, &token], true)?;
-        Ok(value.unwrap_or(Value::Null))
+        self.call(
+            schema,
+            rpc,
+            &[&action_id, &generation, &token],
+            true,
+            |value| Ok(value.unwrap_or(Value::Null)),
+        )
     }
 
     fn checkpoint(
@@ -151,9 +204,7 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
         lease: &ExternalDeliveryLease,
         result: &Value,
     ) -> Result<Value, DeliveryStoreError> {
-        let action_id = parse_uuid(&lease.action_id)?;
-        let token = parse_uuid(&lease.token)?;
-        let generation = lease.generation as i32;
+        let (action_id, generation, token) = lease_identity(lease)?;
         let (schema, rpc) = if lease.kind == "expired_merge_observation" {
             (
                 "forge_coding_reconciler_api",
@@ -162,13 +213,17 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
         } else {
             ("forge_external_workflow_delivery_api", "checkpoint")
         };
-        let value = self.call(
+        self.call(
             schema,
             rpc,
             &[&action_id, &generation, &token, &result],
             true,
-        )?;
-        Ok(value.unwrap_or(Value::Null))
+            |value| {
+                value
+                    .filter(|saved| confirmed_checkpoint(&lease.kind, result, saved))
+                    .ok_or_else(|| AdapterError::Protocol("Unconfirmed delivery checkpoint".into()))
+            },
+        )
     }
 
     fn agent_branch_acquire(

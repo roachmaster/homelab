@@ -6,9 +6,16 @@
 //! worker thread and its lease heartbeat thread, and the Pg
 //! adapter opens a session per call.
 
+use crate::publication_clients::{ProviderError, PublicationError};
 use serde_json::Value;
 
-use crate::publication_clients::{ProviderError, PublicationError};
+/// Lease generations are positive, signed 32-bit counters in the delivery ledger.
+/// A wider or negative counter cannot authorize a different generation.
+pub fn lease_generation(value: i64) -> Option<i32> {
+    i32::try_from(value)
+        .ok()
+        .filter(|generation| *generation > 0)
+}
 
 /// The lease guard providers invoke before each effect
 /// (Python's require_lease closure).

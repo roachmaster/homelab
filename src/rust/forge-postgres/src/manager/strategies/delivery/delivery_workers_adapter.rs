@@ -72,8 +72,7 @@ fn coerce_uuid(job: &Value, key: &str) -> Result<Uuid, ProviderError> {
 fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i32, Uuid), ProviderError> {
     let generation = job["generation"]
         .as_i64()
-        .and_then(|value| i32::try_from(value).ok())
-        .filter(|value| *value > 0)
+        .and_then(forge_work_publication::delivery_stores::lease_generation)
         .ok_or_else(|| ProviderError::Other("Invalid delivery lease generation".into()))?;
     Ok((
         coerce_uuid(job, key)?,
