@@ -263,3 +263,6 @@ fn mcp_database_edge_preserves_read_grants_and_rolls_back_refused_writes() {
         2
     );
 }
+
+#[path = "mcp_submit_transaction.rs"]
+mod submission;
