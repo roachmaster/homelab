@@ -5,23 +5,22 @@ use crate::cargo_cache::{
 };
 use crate::cargo_session::CacheLease;
 use crate::filesystem::{atomic_json, digest, directory, new_file, read_owned};
+use crate::host_env::{HostEnv, NativeHostEnv};
+use crate::host_locks as locks;
 #[path = "host_execution.rs"]
-mod execution;
-#[path = "host_locks.rs"]
-mod locks;
+pub(crate) mod execution;
 #[path = "host_phases.rs"]
 mod phases;
 use crate::source::{check_clean, classify_prepare_failure, prepare, SourcePreparation};
 use crate::{ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, NativeProcess};
-use execution::{monotonic_ms, progress, BuildCommand};
+use execution::{progress, BuildCommand};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_jenkins::native_policy::{
     native_coverage, native_phases_for_scope, native_policy_descriptor, native_policy_sha256,
     native_stage_evidence,
 };
-use locks::{acquire_run_locks, fixed_uid_lock, LockWait};
-use nix::unistd::{geteuid, getuid, Group, User};
+use locks::LockWait;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -36,13 +35,39 @@ use std::time::{Duration, Instant};
 #[path = "workspace_measurement.rs"]
 mod workspace_measurement;
 
-pub struct VerificationHost<P = NativeProcess> {
-    config: Config,
-    process: P,
+struct EnvStagePort<'a, E>(&'a E);
+
+impl<E: HostEnv> IoClient for EnvStagePort<'_, E> {
+    type Request = crate::stage::StageRequest;
+    type Response = ();
+    type Error = String;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        self.0.emit_stage(request)
+    }
 }
-impl<P> VerificationHost<P> {
+
+pub struct VerificationHost<P = NativeProcess, E = NativeHostEnv> {
+    pub(super) config: Config,
+    pub(super) process: P,
+    pub(super) env: E,
+}
+impl<P> VerificationHost<P, NativeHostEnv> {
     pub fn new(config: Config, process: P) -> Self {
-        Self { config, process }
+        Self {
+            config,
+            process,
+            env: NativeHostEnv,
+        }
+    }
+}
+impl<P, E> VerificationHost<P, E> {
+    pub fn with_env(config: Config, process: P, env: E) -> Self {
+        Self {
+            config,
+            process,
+            env,
+        }
     }
 }
 fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
@@ -59,23 +84,21 @@ fn mark_cancelled(result: &mut Value, scope: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_pins(config: &Config) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
-    directory(Path::new("/opt/forge-ci"), 0)?;
-    directory(config.policy_path.parent().ok_or("invalid_policy_path")?, 0)?;
-    let child_path = config.child_path()?;
-    let child = fs::symlink_metadata(&child_path).map_err(|_| "child_unavailable")?;
-    if child.uid() != 0 || child.gid() != 0 || child.mode() & 0o7777 != 0o700 {
-        return Err("private_child_mode_invalid".into());
-    }
-    let exe = std::env::current_exe().map_err(|_| "verifier_identity_unavailable")?;
-    if digest(&read_owned(&exe, 0, 128 * 1024 * 1024)?) != config.verifier_sha256 {
+fn validate_pins<E: HostEnv>(config: &Config, env: &E) -> Result<(), String> {
+    let root_uid = env.fs_root_uid();
+    directory(env.opt_base_dir(), root_uid)?;
+    let policy_path = env.resolve_opt_path(&config.policy_path)?;
+    directory(policy_path.parent().ok_or("invalid_policy_path")?, root_uid)?;
+    let child_path = env.resolve_opt_path(&config.child_path()?)?;
+    env.verify_child_metadata(&child_path)?;
+    let exe = env.current_exe()?;
+    if digest(&read_owned(&exe, root_uid, 128 * 1024 * 1024)?) != config.verifier_sha256 {
         return Err("verifier_digest_mismatch".into());
     }
-    if digest(&read_owned(&config.child_path()?, 0, 128 * 1024 * 1024)?) != config.child_sha256 {
+    if digest(&read_owned(&child_path, root_uid, 128 * 1024 * 1024)?) != config.child_sha256 {
         return Err("child_digest_mismatch".into());
     }
-    let raw = read_owned(&config.policy_path, 0, 1024 * 1024)?;
+    let raw = read_owned(&policy_path, root_uid, 1024 * 1024)?;
     let actual: Value = strict(&raw)?;
     if actual != native_policy_descriptor()
         || digest(&crate::filesystem::canonical(&actual)) != config.policy_sha256
@@ -86,53 +109,47 @@ fn validate_pins(config: &Config) -> Result<(), String> {
     Ok(())
 }
 
-impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>>
-    VerificationHost<P>
+impl<
+        P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>,
+        E: HostEnv,
+    > VerificationHost<P, E>
 {
     /// Run one admitted action. This method has real root effects only after all
     /// fixed config, binary/policy and request identities have been validated.
     pub fn run(&self, action: &str, cancellation: Arc<AtomicBool>) -> Result<Value, String> {
-        if getuid().as_raw() != 0
-            || geteuid().as_raw() != 0
-            || !crate::admission::canonical_uuid(action)
-        {
+        self.env.ensure_root_caller()?;
+        if !crate::admission::canonical_uuid(action) {
             return Err("privileged_action_denied".into());
         }
         self.config.validate()?;
-        validate_pins(&self.config)?;
-        let account = User::from_name(&self.config.build_user)
-            .map_err(|_| "build_account_unavailable")?
-            .ok_or("build_account_unavailable")?;
-        let submitter = User::from_name(&self.config.submitter_user)
-            .map_err(|_| "submitter_account_unavailable")?
-            .ok_or("submitter_account_unavailable")?;
-        let group = Group::from_gid(account.gid)
-            .map_err(|_| "build_group_unavailable")?
-            .ok_or("build_group_unavailable")?;
-        if account.uid.as_raw() == 0
-            || submitter.uid.as_raw() == 0
-            || account.uid == submitter.uid
-            || account.gid.as_raw() == 0
-            || account.gid == submitter.gid
-            || group.name != "forge_ci"
+        validate_pins(&self.config, &self.env)?;
+        let accounts = self
+            .env
+            .resolve_accounts(&self.config.build_user, &self.config.submitter_user)?;
+        if accounts.build_uid == 0
+            || accounts.submitter_uid == 0
+            || accounts.build_uid == accounts.submitter_uid
+            || accounts.build_gid == 0
+            || accounts.build_gid == accounts.submitter_gid
+            || accounts.build_group_name != "forge_ci"
         {
             return Err("nonisolated_build_account".into());
         }
-        directory(&self.config.spool_root, submitter.uid.as_raw())?;
-        directory(&self.config.results_root, 0)?;
-        directory(&self.config.work_root, 0)?;
+        directory(&self.config.spool_root, accounts.fs_submitter_uid)?;
+        directory(&self.config.results_root, accounts.fs_root_uid)?;
+        directory(&self.config.work_root, accounts.fs_root_uid)?;
         let request_dir = self.config.spool_root.join(action);
-        directory(&request_dir, submitter.uid.as_raw())?;
+        directory(&request_dir, accounts.fs_submitter_uid)?;
         let raw = read_owned(
             &request_dir.join("request.json"),
-            submitter.uid.as_raw(),
+            accounts.fs_submitter_uid,
             65536,
         )?;
         let request: ActionRequest = strict(&raw)?;
         request.validate(action, &self.config)?;
         let bundle = read_owned(
             &request_dir.join("candidate.bundle"),
-            submitter.uid.as_raw(),
+            accounts.fs_submitter_uid,
             128 * 1024 * 1024,
         )?;
         if digest(&bundle) != request.bundle_sha256 {
@@ -150,11 +167,11 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             cancellation: cancellation.clone(),
             cancel_file: Some(request_dir.join("cancelled")),
         };
-        let _locks = acquire_run_locks(
-            &fixed_uid_lock()?,
+        let _locks = self.env.acquire_run_locks(
+            &self.env.fixed_uid_lock_path()?,
             &self.config.results_root,
             action,
-            0,
+            accounts.fs_root_uid,
             &lock_wait,
         )?;
         let result_path = self.config.results_root.join(format!("{action}.json"));
@@ -186,7 +203,11 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     cache_unavailable_reason.as_deref().unwrap_or("unknown")
                 ));
             }
-            let previous: Value = strict(&read_owned(&result_path, 0, 1024 * 1024)?)?;
+            let previous: Value = strict(&read_owned(
+                &result_path,
+                accounts.fs_root_uid,
+                1024 * 1024,
+            )?)?;
             if previous.get("request_sha256") != Some(&json!(digest(&raw))) {
                 return Err("replay_intent_changed".into());
             }
@@ -196,29 +217,43 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             &self.config.results_root,
             action,
             &raw,
-            0,
-            submitter.gid.as_raw(),
+            accounts.fs_root_uid,
+            accounts.fs_submitter_gid,
         )?;
-        crate::supervision::preserve_abandoned(&self.config.results_root, action, 0)?;
-        self.quiesce(account.uid.as_raw())?;
+        crate::supervision::preserve_abandoned(
+            &self.config.results_root,
+            action,
+            accounts.fs_root_uid,
+        )?;
+        self.quiesce(accounts.build_uid)?;
         let active = self.config.work_root.join("active");
         if active.symlink_metadata().is_ok() {
-            directory(&active, 0)?;
-            crate::supervision::cleanup_recorded_temporary(&active, account.uid.as_raw(), 0)?;
+            directory(&active, accounts.fs_root_uid)?;
+            crate::supervision::cleanup_recorded_temporary_in(
+                &active,
+                accounts.fs_build_uid,
+                accounts.fs_root_uid,
+                self.env.tmp_root(),
+            )?;
             fs::remove_dir_all(&active).map_err(|_| "active_cleanup_failed")?
         }
         fs::create_dir(&active).map_err(|_| "active_create_failed")?;
         fs::set_permissions(&active, fs::Permissions::from_mode(0o711))
             .map_err(|_| "active_mode_failed")?;
         let log_path = self.config.results_root.join(format!("{action}.log"));
-        let mut log = new_file(&log_path, 0, submitter.gid.as_raw(), 0o640)?;
+        let mut log = new_file(
+            &log_path,
+            accounts.fs_root_uid,
+            accounts.fs_submitter_gid,
+            0o640,
+        )?;
         let mut channel = new_file(
             &self
                 .config
                 .results_root
                 .join(format!("{action}.progress.jsonl")),
-            0,
-            submitter.gid.as_raw(),
+            accounts.fs_root_uid,
+            accounts.fs_submitter_gid,
             0o640,
         )?;
         progress(
@@ -228,7 +263,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let mut emitter = match crate::stage::StageEmitter::capture(
             &request,
             &self.config,
-            crate::stage::StageTransport,
+            EnvStagePort(&self.env),
         ) {
             Ok(emitter) => Some(emitter),
             Err(_) => {
@@ -268,12 +303,12 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     request: &request,
                     active: &active,
                     bundle: &bundle,
-                    uid: account.uid.as_raw(),
-                    gid: account.gid.as_raw(),
+                    accounts: &accounts,
                     deadline,
                     cancellation: cancellation.clone(),
                 },
                 &self.process,
+                &self.env,
             );
             match prepared {
                 Ok(prepared) => source = Some(prepared),
@@ -309,7 +344,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                         match lease.restore(
                             &key,
                             &cache_layout,
-                            (account.uid.as_raw(), account.gid.as_raw()),
+                            (accounts.fs_build_uid, accounts.fs_build_gid),
                             &cancellation,
                         ) {
                             Ok(outcome) => cache_restore = outcome,
@@ -353,7 +388,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     }
                     progress(
                         &mut channel,
-                        &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_started","rc":null,"elapsed_ms":null,"monotonic_ms":monotonic_ms()?}),
+                        &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_started","rc":null,"elapsed_ms":null,"monotonic_ms":self.env.monotonic_ms()?}),
                     )?;
                     writeln!(log, "FORGE_FIXED_CHECK_START {index}")
                         .map_err(|_| "log_write_failed")?;
@@ -362,8 +397,11 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                         BuildCommand {
                             argv: phase.argv.clone(),
                             layout,
-                            uid: account.uid.as_raw(),
-                            gid: account.gid.as_raw(),
+                            uid: accounts.build_uid,
+                            gid: accounts.build_gid,
+                            fs_root_uid: accounts.fs_root_uid,
+                            fs_root_gid: accounts.fs_root_gid,
+                            fs_build_uid: accounts.fs_build_uid,
                             active: &active,
                             index,
                             deadline,
@@ -410,7 +448,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     let code = exit.code;
                     progress(
                         &mut channel,
-                        &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_completed","rc":code,"elapsed_ms":before.elapsed().as_millis(),"monotonic_ms":monotonic_ms()?}),
+                        &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_completed","rc":code,"elapsed_ms":before.elapsed().as_millis(),"monotonic_ms":self.env.monotonic_ms()?}),
                     )?;
                     writeln!(log, "FORGE_FIXED_CHECK_END {index} rc={code}")
                         .map_err(|_| "log_write_failed")?;
@@ -430,12 +468,15 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             {
                 let measurement = self.measure_workspace(
                     &request,
-                    submitter.gid.as_raw(),
+                    accounts.fs_submitter_gid,
                     BuildCommand {
                         argv: Vec::new(),
                         layout,
-                        uid: account.uid.as_raw(),
-                        gid: account.gid.as_raw(),
+                        uid: accounts.build_uid,
+                        gid: accounts.build_gid,
+                        fs_root_uid: accounts.fs_root_uid,
+                        fs_root_gid: accounts.fs_root_gid,
+                        fs_build_uid: accounts.fs_build_uid,
                         active: &active,
                         index: 2000,
                         deadline,
@@ -480,8 +521,11 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                         self.build_command(BuildCommand {
                             argv,
                             layout,
-                            uid: account.uid.as_raw(),
-                            gid: account.gid.as_raw(),
+                            uid: accounts.build_uid,
+                            gid: accounts.build_gid,
+                            fs_root_uid: accounts.fs_root_uid,
+                            fs_root_gid: accounts.fs_root_gid,
+                            fs_build_uid: accounts.fs_build_uid,
                             active: &active,
                             index: 1000 + index,
                             deadline,
@@ -501,7 +545,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                 cancellation.clone(),
             )?;
             stages.push(json!({"name":"verify_source_clean","status":"passed"}));
-            self.quiesce(account.uid.as_raw())?;
+            self.quiesce(accounts.build_uid)?;
             if let Some(assets) = asset_path {
                 if cancelled.exists() {
                     cancellation.store(true, Ordering::SeqCst);
@@ -523,9 +567,9 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                         target: &layout.target,
                         assets: &assets,
                         commands: &artifact_commands,
-                        build_uid: account.uid.as_raw(),
+                        build_uid: accounts.build_uid,
                         results: &self.config.results_root,
-                        reader_group: submitter.gid.as_raw(),
+                        reader_group: accounts.fs_submitter_gid,
                         cancelled: &cancellation,
                     },
                     &layout.source,
@@ -550,7 +594,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                             key,
                             &cache_layout,
                             inventory,
-                            account.uid.as_raw(),
+                            accounts.fs_build_uid,
                             action,
                             &cancellation,
                         ) {
@@ -592,8 +636,13 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         // Cleanup cannot be cancelled or borrow the expired execution deadline.
         // Its failure is recorded honestly; no cleanup or pass proof is invented.
         let cleanup = (|| -> Result<(), String> {
-            self.quiesce(account.uid.as_raw())?;
-            crate::supervision::cleanup_recorded_temporary(&active, account.uid.as_raw(), 0)?;
+            self.quiesce(accounts.build_uid)?;
+            crate::supervision::cleanup_recorded_temporary_in(
+                &active,
+                accounts.fs_build_uid,
+                accounts.fs_root_uid,
+                self.env.tmp_root(),
+            )?;
             fs::remove_dir_all(&active).map_err(|_| "active_cleanup_failed")?;
             Ok(())
         })();
@@ -619,7 +668,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let checked = native_phases_for_scope(&request.branch_scope)?.len();
         let evidence =
             native_stage_evidence(&request.branch_scope, &json!(checks), failure.as_deref())?;
-        let mut result = json!({"version":4,"action_id":action,"workflow_id":request.workflow_id,"candidate_commit":request.candidate_commit,"candidate_tree":request.candidate_tree,"expected_main":request.expected_main,"gate_manifest_sha256":request.gate_manifest_sha256,"verification_profile":request.verification_profile,"correlation_id":request.correlation_id,"branch_scope":request.branch_scope,"request_sha256":digest(&raw),"checks":checks,"stages":stages,"status":if failure.is_none()&&checks.len()==checked{"passed"}else{"failed"},"failure":failure,"cleanup_confirmed":cleanup_confirmed,"log_sha256":digest(&read_owned(&log_path,0,64*1024*1024)?),"elapsed_ms":started.elapsed().as_millis(),"coverage":native_coverage(&request.branch_scope)?,"cache":{"enabled":false,"provider":"null","restore_status":"disabled","publish_status":"disabled","compat_key":null}});
+        let mut result = json!({"version":4,"action_id":action,"workflow_id":request.workflow_id,"candidate_commit":request.candidate_commit,"candidate_tree":request.candidate_tree,"expected_main":request.expected_main,"gate_manifest_sha256":request.gate_manifest_sha256,"verification_profile":request.verification_profile,"correlation_id":request.correlation_id,"branch_scope":request.branch_scope,"request_sha256":digest(&raw),"checks":checks,"stages":stages,"status":if failure.is_none()&&checks.len()==checked{"passed"}else{"failed"},"failure":failure,"cleanup_confirmed":cleanup_confirmed,"log_sha256":digest(&read_owned(&log_path,accounts.fs_root_uid,64*1024*1024)?),"elapsed_ms":started.elapsed().as_millis(),"coverage":native_coverage(&request.branch_scope)?,"cache":{"enabled":false,"provider":"null","restore_status":"disabled","publish_status":"disabled","compat_key":null}});
         if let Some(counts) = workspace_lines {
             result["workspace_line_coverage"] = json!(counts);
         }
@@ -640,7 +689,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             if let Err(reason) = pending.finish(
                 &result_path,
                 &result,
-                submitter.gid.as_raw(),
+                accounts.fs_submitter_gid,
                 &cancellation,
                 &cancelled,
             ) {
@@ -662,16 +711,31 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                 for (key, value) in evidence.as_object().ok_or("stage_evidence_invalid")? {
                     result[key] = value.clone();
                 }
-                atomic_json(&result_path, &result, 0, submitter.gid.as_raw())?;
+                atomic_json(
+                    &result_path,
+                    &result,
+                    accounts.fs_root_uid,
+                    accounts.fs_submitter_gid,
+                )?;
             }
         } else {
             if cancellation.load(Ordering::SeqCst) || cancelled.exists() {
                 mark_cancelled(&mut result, &request.branch_scope)?;
             }
-            atomic_json(&result_path, &result, 0, submitter.gid.as_raw())?;
+            atomic_json(
+                &result_path,
+                &result,
+                accounts.fs_root_uid,
+                accounts.fs_submitter_gid,
+            )?;
             if cancellation.load(Ordering::SeqCst) || cancelled.exists() {
                 mark_cancelled(&mut result, &request.branch_scope)?;
-                atomic_json(&result_path, &result, 0, submitter.gid.as_raw())?;
+                atomic_json(
+                    &result_path,
+                    &result,
+                    accounts.fs_root_uid,
+                    accounts.fs_submitter_gid,
+                )?;
             }
         }
         Ok(result)
@@ -725,3 +789,7 @@ pub fn public_main() -> Result<i32, String> {
     );
     Ok(if result["status"] == "passed" { 0 } else { 1 })
 }
+
+#[cfg(test)]
+#[path = "host_offline_tests.rs"]
+mod offline_tests;

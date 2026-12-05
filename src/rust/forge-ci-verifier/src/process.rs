@@ -85,6 +85,7 @@ fn nonblocking(file: &impl AsFd) -> Result<(), String> {
     .map_err(|_| "pipe_setup_failed")?;
     Ok(())
 }
+#[cfg(target_os = "linux")]
 fn leader_stamp(pid: u32) -> Result<Option<u64>, String> {
     let raw = match std::fs::read(format!("/proc/{pid}/stat")) {
         Ok(raw) => raw,
@@ -102,6 +103,16 @@ fn leader_stamp(pid: u32) -> Result<Option<u64>, String> {
         .ok_or("process_identity_invalid")?;
     Ok(Some(start.parse().map_err(|_| "process_identity_invalid")?))
 }
+
+#[cfg(not(target_os = "linux"))]
+fn leader_stamp(pid: u32) -> Result<Option<u64>, String> {
+    let raw = i32::try_from(pid).map_err(|_| "process_identity_invalid".to_string())?;
+    match kill(Pid::from_raw(raw), None) {
+        Ok(()) | Err(nix::errno::Errno::EPERM) => Ok(Some(u64::from(pid))),
+        Err(nix::errno::Errno::ESRCH) => Ok(None),
+        Err(_) => Err("process_identity_unavailable".into()),
+    }
+}
 fn signal_group(child: &Child, stamp: u64, signal: Signal) -> Result<(), String> {
     if leader_stamp(child.id())?.is_some_and(|observed| observed != stamp) {
         return Err("process_identity_changed".into());
@@ -113,6 +124,11 @@ fn signal_group(child: &Child, stamp: u64, signal: Signal) -> Result<(), String>
         Ok(group) if group != pid => kill(pid, signal),
         Ok(_) | Err(nix::errno::Errno::ESRCH) => killpg(pid, signal),
         Err(_) => return Err("process_identity_unavailable".into()),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let result = match result {
+        Err(nix::errno::Errno::EPERM) => kill(pid, signal),
+        other => other,
     };
     match result {
         Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
