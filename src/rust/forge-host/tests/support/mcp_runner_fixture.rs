@@ -148,27 +148,32 @@ impl Harness {
         runtime
             .block_on(cluster.admin_exec(
                 &[
-                    "CREATE ROLE gateway_reader LOGIN",
-                    "GRANT CONNECT ON DATABASE forge_agent TO gateway_reader",
-                    "ALTER ROLE gateway_reader SET default_transaction_read_only=on",
+                    "CREATE ROLE homelab_mcp LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION CONNECTION LIMIT 8",
+                    "GRANT CONNECT ON DATABASE forge_agent TO homelab_mcp",
+                    "ALTER ROLE homelab_mcp SET default_transaction_read_only=on",
                     "CREATE SCHEMA observed",
                     "CREATE TABLE observed.items (id integer PRIMARY KEY, private_value text)",
+                    "CREATE SEQUENCE observed.forbidden_seq",
                     "INSERT INTO observed.items VALUES (1, 'one'), (2, 'two')",
-                    "GRANT USAGE ON SCHEMA observed TO gateway_reader",
-                    "GRANT SELECT(id) ON observed.items TO gateway_reader",
+                    "GRANT USAGE ON SCHEMA observed TO homelab_mcp",
+                    "GRANT SELECT(id) ON observed.items TO homelab_mcp",
                     "CREATE SCHEMA hidden_observed",
                     "CREATE TABLE hidden_observed.notes (never_visible text)",
-                    "GRANT SELECT ON hidden_observed.notes TO gateway_reader",
+                    "GRANT SELECT ON hidden_observed.notes TO homelab_mcp",
                 ],
                 false,
             ))
             .unwrap();
+        let grant = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql");
+        let (code, _out, error) = cluster.run_sql_script(&grant, "postgres").unwrap();
+        assert_eq!(code, 0, "protected read-grant verification: {error}");
         let app = McpApp::new(
             Arc::new(load_config(config.to_str().unwrap()).unwrap()),
             Arc::new(BearerTokenAuth::new(&store)),
             forge_mcp_db::boot::assemble_backend(
                 format!(
-                    "host={} dbname=forge_agent user=gateway_reader",
+                    "host={} dbname=forge_agent user=homelab_mcp",
                     cluster.root.display()
                 ),
                 1000,

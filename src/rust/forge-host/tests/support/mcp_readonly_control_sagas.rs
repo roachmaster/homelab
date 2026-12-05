@@ -196,3 +196,70 @@ fn postgres_readonly_and_control_contracts_through_authenticated_mcp() {
         include_str!("../../../forge-mcp-db/features/readonly_sql_and_control_sagas.feature");
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 5);
 }
+
+/// Real gateways use the least-privileged catalog role. Probe that role in
+/// PostgreSQL as well, since an HTTP guard alone cannot establish its grants.
+#[test]
+fn mcp_database_edge_preserves_read_grants_and_rolls_back_refused_writes() {
+    if !pg16_available() {
+        return;
+    }
+    let steps=Steps::<World>::new()
+        .given("Forge MCP can connect to Private PostgreSQL using the read-only homelab_mcp role",open_reader)
+        .given("Private PostgreSQL can enforce role grants and read-only transaction mode on MCP sessions",open_reader)
+        .when("an authenticated reader requests a task brief or an ordered SELECT query",|w,_|{
+            w.replies.push(w.call("query",json!({"sql":"SELECT id FROM observed.items ORDER BY id"}),false));
+            Ok(())
+        })
+        .then("PostgreSQL returns the scoped rows and refuses any table or sequence mutation",|w,_|{
+            ensure(w.replies[0]["structuredContent"]["rows"]==json!([[1],[2]]),"missing authorized HTTP projection")?;
+            let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e|e.to_string())?;
+            rt.block_on(async {
+                let db=w.host.as_ref().unwrap().cluster.connect("homelab_mcp").await?;
+                let identity=db.query_one("SELECT current_user::text,current_setting('transaction_read_only')",&[]).await.map_err(|e|e.to_string())?;
+                ensure(identity.get::<_,String>(0)=="homelab_mcp" && identity.get::<_,String>(1)=="on","unexpected database identity or transaction mode")?;
+                // A client choosing READ WRITE still cannot use these objects.
+                for sql in ["UPDATE observed.items SET id=7 WHERE id=1","SELECT nextval('observed.forbidden_seq')"]{
+                    db.batch_execute("BEGIN READ WRITE").await.map_err(|e|e.to_string())?;
+                    let error=db.simple_query(sql).await.err().ok_or("reader mutated protected state")?;
+                    ensure(error.code().is_some_and(|c|c.code()=="42501"),"expected a database privilege refusal")?;
+                    db.batch_execute("ROLLBACK").await.map_err(|e|e.to_string())?;
+                }
+                Ok::<(),String>(())
+            })?;
+            ensure(w.inspect("SELECT to_jsonb((last_value,is_called)) FROM observed.forbidden_seq")==json!({"f1":1,"f2":false}),"sequence advanced during refusal")
+        })
+        .when("a session attempts a mutating statement or accesses an ungranted table",|w,_|{
+            w.before=w.inspect("SELECT jsonb_agg(id ORDER BY id) FROM observed.items");
+            let host=w.host.as_ref().unwrap();
+            let req=request("POST","/mcp",&[("Host","mcp.fixture"),("Content-Type","application/json")],r#"{"jsonrpc":"2.0","id":12,"method":"tools/list"}"#);
+            let unauthenticated=transact(host.app.clone(),&[req]).remove(0);
+            ensure(unauthenticated.status==401,"uncredentialed HTTP read was admitted")?;
+            w.replies.push(w.call("query",json!({"sql":"DELETE FROM observed.items"}),false));
+            w.replies.push(w.call("query",json!({"sql":"SELECT never_visible FROM hidden_observed.notes ORDER BY never_visible"}),false));
+            Ok(())
+        })
+        .then("PostgreSQL denies the statement and rolls back the read-only transaction cleanly",|w,_|{
+            ensure(w.replies.iter().all(|v|v["isError"]==true),"protected objects were exposed")?;
+            let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e|e.to_string())?;
+            rt.block_on(async {
+                let db=w.host.as_ref().unwrap().cluster.connect("homelab_mcp").await?;
+                db.batch_execute("BEGIN READ ONLY").await.map_err(|e|e.to_string())?;
+                let err=db.simple_query("UPDATE observed.items SET id=8").await.err().ok_or("read-only write succeeded")?;
+                ensure(err.code().is_some_and(|c|c.code()=="25006"),"expected read_only_sql_transaction")?;
+                db.batch_execute("ROLLBACK").await.map_err(|e|e.to_string())?;
+                let rows=db.query("SELECT id FROM observed.items ORDER BY id",&[]).await.map_err(|e|e.to_string())?;
+                ensure(rows.iter().map(|r|r.get::<_,i32>(0)).collect::<Vec<_>>()==[1,2],"reader did not recover after rollback")
+            })?;
+            ensure(w.inspect("SELECT jsonb_agg(id ORDER BY id) FROM observed.items")==w.before,"fixture rows changed")
+        });
+    assert_eq!(
+        verify(
+            include_str!("../../../forge-scene/features/forge_edge_mcp_database.feature"),
+            &steps
+        )
+        .unwrap()
+        .scenarios,
+        2
+    );
+}
