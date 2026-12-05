@@ -7,14 +7,14 @@ use std::{
     time::Duration,
 };
 
-pub fn forward_control(upstream: SocketAddr) -> (String, JoinHandle<()>) {
+pub fn forward_control(upstream: SocketAddr, requests: usize) -> (String, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!(
         "http://{}/forge/v1/dispatch",
         listener.local_addr().unwrap()
     );
     let worker = std::thread::spawn(move || {
-        for index in 0..2 {
+        for index in 0..requests {
             let (mut client, _) = listener.accept().unwrap();
             let mut runner = TcpStream::connect_timeout(&upstream, Duration::from_secs(5)).unwrap();
             client
@@ -45,8 +45,9 @@ pub fn forward_control(upstream: SocketAddr) -> (String, JoinHandle<()>) {
             runner.write_all(&body).unwrap();
             let mut reply = Vec::new();
             runner.take(128 * 1024).read_to_end(&mut reply).unwrap();
-            assert!(reply.starts_with(b"HTTP/1.1 200 ") || reply.starts_with(b"HTTP/1.1 202 "));
-            if index == 1 {
+            if index == 0 {
+                assert!(reply.starts_with(b"HTTP/1.1 200 ") || reply.starts_with(b"HTTP/1.1 202 "));
+            } else {
                 client.write_all(&reply).unwrap();
             }
         }

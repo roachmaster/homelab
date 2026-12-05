@@ -8,18 +8,28 @@ use crate::{
     },
     AdapterError, Tx,
 };
-use serde_json::json;
+use serde_json::{json, Value};
+
+#[path = "control_plan.rs"]
+mod plan;
 use std::sync::{Arc, Mutex};
 use tokio_postgres::types::{FromSqlOwned, IsNull, Type};
 use uuid::Uuid;
 
 pub const TASK: Uuid = Uuid::from_u128(0xef9990baa14348079fa3c8c0302bc601);
+pub const PLAN_ATTEMPT: Uuid = Uuid::from_u128(0x33333333345640128888000000000001);
 const EVENT: Uuid = Uuid::from_u128(23);
 const OWNER: &str = "mcp-fixture";
 const PROJECT: &str = "homelab";
 
 #[derive(Default, Clone, Debug)]
 pub struct ControlProjection {
+    pub mode: String,
+    pub status: String,
+    pub decisions: Vec<Uuid>,
+    pub notifications: Vec<String>,
+    pub decision_event: Option<Value>,
+    plan_receipt: Option<(String, String, Value)>,
     pub receipt_key: Option<String>,
     pub cancellation_calls: Vec<String>,
     pub commits: usize,
@@ -34,6 +44,8 @@ impl ControlDatabase {
     pub fn at_revision(revision: i64) -> Self {
         Self(Arc::new(Mutex::new(ControlProjection {
             revision,
+            mode: "plan".into(),
+            status: "awaiting_review".into(),
             ..Default::default()
         })))
     }
@@ -125,6 +137,7 @@ impl Transaction<'_> {
         match &self.0.receipt_key {
             None => {
                 self.0.receipt_key = Some(key);
+                self.0.status = "cancelled".into();
                 self.0.events += 1;
                 self.0.revision += 1;
             }
@@ -145,10 +158,10 @@ impl Transaction<'_> {
         for (name, text) in [
             ("project_alias", PROJECT),
             ("base_revision", &"a".repeat(40)),
-            ("mode", "plan"),
+            ("mode", self.0.mode.as_str()),
             ("agent_profile", "grok-primary"),
             ("recipe_digest", &"b".repeat(64)),
-            ("status", "cancelled"),
+            ("status", self.0.status.as_str()),
         ] {
             cols.push(FixtureColumn::new(name, Type::TEXT, &text));
         }
@@ -168,21 +181,23 @@ impl StatementClient for Transaction<'_> {
             }
             TASK_MODE => {
                 scoped(&s);
-                one(FixtureColumn::new("mode", Type::TEXT, &"plan"))
+                one(FixtureColumn::new("mode", Type::TEXT, &self.0.mode))
             }
             LOCKED_TASK => {
                 scoped(&s);
-                row(vec![
-                    FixtureColumn::new("status", Type::TEXT, &"awaiting_review"),
-                    FixtureColumn::new("mode", Type::TEXT, &"plan"),
-                    FixtureColumn::new("revision", Type::INT8, &self.0.revision),
-                    FixtureColumn::new("workflow_required", Type::BOOL, &false),
-                ])
+                self.locked_plan()
             }
             PLAN_RECEIPT | PRIOR_DECISION => {
                 scoped(&s);
-                assert_eq!(s.parameters.len(), 4);
-                StatementResult::Rows(vec![])
+                let key = value::<String>(&s, 3, Type::TEXT);
+                match &self.0.plan_receipt {
+                    Some((saved, intent, receipt)) if saved == &key => row(vec![
+                        FixtureColumn::new("action", Type::TEXT, &"plan_decide"),
+                        FixtureColumn::new("intent_digest", Type::TEXT, intent),
+                        FixtureColumn::new("receipt_json", Type::JSONB, receipt),
+                    ]),
+                    _ => StatementResult::Rows(vec![]),
+                }
             }
             CANCEL_RECEIPT => {
                 scoped(&s);
@@ -205,7 +220,7 @@ impl StatementClient for Transaction<'_> {
                 );
                 row(vec![FixtureColumn::new("event_id", Type::UUID, &EVENT)])
             }
-            other => panic!("unexpected control DAO statement: {other}"),
+            _ => self.plan_statement(&s),
         })
     }
 }

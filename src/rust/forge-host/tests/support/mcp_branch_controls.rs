@@ -27,20 +27,20 @@ struct World {
     replies: Vec<Value>,
 }
 impl World {
-    fn start(&mut self, lost: bool) -> Result<(), String> {
+    fn start(&mut self, revision: i64, lose_first_of: Option<usize>) -> Result<(), String> {
         let work = work_config();
         let dir = std::env::temp_dir().join(format!(
             "forge-mcp-control-{}",
             forge_mcp_db::auth::generate_token().0
         ));
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
-        let db = ControlDatabase::at_revision(if lost { 1 } else { 2 });
+        let db = ControlDatabase::at_revision(revision);
         let mut pg = PgConfig::new(&work.owner);
         pg.host = dir.to_string_lossy().into_owned();
         pg.user = "forge_agent".into();
         let sessions = DatabaseSessionFactory::with_transport(pg.clone(), Arc::new(db.clone()));
         let runner = create_work_service_with(&work, sessions).map_err(|e| e.to_string())?;
-        let http = connect(&dir, pg, runner.service, lost);
+        let http = connect(&dir, pg, runner.service, lose_first_of);
         self.fixture = Some(Fixture { http, db, dir });
         Ok(())
     }
@@ -141,10 +141,10 @@ fn check_decision(w: &mut World, _: &[String]) -> Result<(), String> {
 #[test]
 fn scoped_http_controls_reach_the_registered_runner_and_transaction_boundary() {
     let steps=Steps::<World>::new()
-        .given("the runner transport can drop the first cancellation response after recording the request",|w,_|w.start(true))
+        .given("the runner transport can drop the first cancellation response after recording the request",|w,_|w.start(1, Some(2)))
         .when("the granted caller retries task cancellation with the same subject-scoped idempotency key",retry_cancel)
         .then("the retry returns the settled cancellation receipt without recording a duplicate cancel event",check_cancel)
-        .given("Forge MCP can check decision grants and forward expected task revisions",|w,_|w.start(false))
+        .given("Forge MCP can check decision grants and forward expected task revisions",|w,_|w.start(2, None))
         .when("a caller without decision authority or with a superseded revision submits a plan verdict",stale_decision)
         .then("MCP reports forbidden or conflict and leaves the active workflow phase intact",check_decision);
     let cases = [
@@ -161,4 +161,65 @@ fn scoped_http_controls_reach_the_registered_runner_and_transaction_boundary() {
         .scenarios,
         2
     );
+}
+
+#[test]
+fn retrying_a_lost_plan_approval_returns_the_saved_decision_and_wakes_the_worker_once() {
+    let mut world = World::default();
+    world.start(1, Some(3)).unwrap();
+    let args = json!({
+        "project_alias":"homelab","task_id":TASK,"approve":true,"agent_profile":"grok-primary",
+        "plan_attempt_id":forge_postgres::io_client::control_fixture::PLAN_ATTEMPT,
+        "plan_sha256":"a".repeat(64),"expected_revision":1,"idempotency_key":"one-verdict"
+    });
+    world.invoke("forge.decide", args.clone(), true);
+    assert!(has_error(
+        &world.replies[0],
+        "Retry with the same idempotency key"
+    ));
+    let first = world.fixture.as_ref().unwrap().db.projection();
+    assert_eq!(first.decisions.len(), 1);
+    assert_eq!(first.events, 1);
+    assert_eq!(first.revision, 2);
+    let f = world.fixture.as_ref().unwrap();
+    let foreign = call(
+        &f.http.app,
+        &f.http.other_reviewer_token,
+        "forge.decide",
+        args.clone(),
+    );
+    assert!(
+        has_error(&foreign, "conflicts with the current revision"),
+        "{foreign}"
+    );
+    assert!(foreign.get("structuredContent").is_none());
+    world.invoke("forge.decide", args, true);
+    world
+        .fixture
+        .as_mut()
+        .unwrap()
+        .http
+        .lost_reply
+        .take()
+        .unwrap()
+        .join()
+        .unwrap();
+    let reply = &world.replies[1];
+    assert_eq!(reply["isError"], false, "{reply}");
+    let receipt = &reply["structuredContent"];
+    assert_eq!(receipt["task_id"], json!(TASK));
+    assert_eq!(receipt["revision"], 2);
+    assert_eq!(receipt["status"], "queued");
+    let replay = world.fixture.as_ref().unwrap().db.projection();
+    assert_eq!(replay.status, "queued");
+    assert_eq!(replay.mode, "implement");
+    assert_eq!(replay.revision, 2);
+    assert_eq!(replay.events, 1);
+    assert_eq!(replay.notifications, ["forge_coding_jobs"]);
+    assert_eq!(replay.decisions, first.decisions);
+    assert_eq!(
+        replay.decision_event.unwrap()["decision_id"],
+        json!(first.decisions[0])
+    );
+    assert_eq!(replay.rollbacks, 1);
 }

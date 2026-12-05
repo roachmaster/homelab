@@ -64,7 +64,7 @@ impl Harness {
             reader_token,
             lost_reply,
             ..
-        } = connect(&cluster.root, pg, service, drop_first_control);
+        } = connect(&cluster.root, pg, service, drop_first_control.then_some(2));
         Self {
             _runner: runner,
             cluster,
@@ -90,6 +90,7 @@ pub(super) fn work_config() -> forge_work::work_config::WorkApiConfig {
 }
 
 pub(super) struct Connected {
+    pub(super) other_reviewer_token: String,
     pub(super) subject: String,
     pub(super) runner: Runner,
     pub(super) app: Arc<McpApp>,
@@ -102,7 +103,7 @@ pub(super) fn connect(
     root: &std::path::Path,
     pg: PgConfig,
     service: Arc<forge_work::work_api::WorkApiService>,
-    drop_first_control: bool,
+    lose_first_of: Option<usize>,
 ) -> Connected {
     let services = Arc::new(Services {
         workspace: pg,
@@ -134,8 +135,8 @@ pub(super) fn connect(
         .write_all(control_token.as_bytes())
         .unwrap();
     let upstream = listener.local_addr().unwrap();
-    let (control_url, lost_reply) = if drop_first_control {
-        let (url, join) = lost_response::forward_control(upstream);
+    let (control_url, lost_reply) = if let Some(count) = lose_first_of {
+        let (url, join) = lost_response::forward_control(upstream, count);
         (url, Some(join))
     } else {
         (format!("http://{upstream}/forge/v1/dispatch"), None)
@@ -178,6 +179,7 @@ pub(super) fn connect(
 
     let (id, token) = generate_token();
     let (reader_id, reader_token) = generate_token();
+    let (other_id, other_reviewer_token) = generate_token();
     let store = root.join("mcp-tokens.json");
     let record = |id: &str, token: &str| {
         let salt = "c".repeat(32);
@@ -191,7 +193,7 @@ pub(super) fn connect(
         .open(&store)
         .unwrap()
         .write_all(
-            json!({"version":1,"tokens":[record(&id,&token),record(&reader_id,&reader_token)]})
+            json!({"version":1,"tokens":[record(&id,&token),record(&reader_id,&reader_token),record(&other_id,&other_reviewer_token)]})
                 .to_string()
                 .as_bytes(),
         )
@@ -203,7 +205,8 @@ pub(super) fn connect(
         "statement_timeout_ms":1000,
         "task_control":{"dispatch_url":control_url, "credential_file":control_file,
             "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","operation":"cancel"},
-            {"subject":format!("static:{id}"),"project_alias":"homelab","operation":"decide","agent_profile":"grok-primary"}]},
+            {"subject":format!("static:{id}"),"project_alias":"homelab","operation":"decide","agent_profile":"grok-primary"},
+            {"subject":format!("static:{other_id}"),"project_alias":"homelab","operation":"decide","agent_profile":"grok-primary"}]},
         "task_submit":{
             "dispatch_url":endpoint, "credential_file":credential,
             "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","agent_profile":"grok-primary"}]
@@ -217,6 +220,7 @@ pub(super) fn connect(
     )
     .unwrap();
     Connected {
+        other_reviewer_token,
         subject: format!("static:{id}"),
         runner,
         app,
