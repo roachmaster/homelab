@@ -263,7 +263,7 @@ fn tier3_live_helm_cli_contract_check() {
 
 #[test]
 #[ignore = "requires helm binary installed on host"]
-fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
+fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
     let k8s_root = repo_root().join("deploy/k8s");
     let mut config = K8sConfig::default().helm;
     config.chart_root = k8s_root.join("charts");
@@ -271,186 +271,106 @@ fn agent_proxy_smoke_renders_separate_claims_and_credential_sources() {
         ProcessConfig::default(),
     )));
     let task = HelmTemplateTask::new(config.clone(), CliHelmClient::new(config, process));
-    let values_dir = k8s_root.join("environments/mission-control");
-    for (agent, credentials) in [
-        ("codex", &[][..]),
-        ("grok", &["/home/lrocha/.grok/auth.json"][..]),
-        (
-            "agy",
-            &[
-                "/home/lrocha/.gemini/antigravity-cli/antigravity-oauth-token",
-                "/home/lrocha/.config/antigravity/credential-user-scope",
-            ][..],
-        ),
-        ("muse", &["/home/lrocha/.config/muse/auth.json"][..]),
-    ] {
+    let mut shared_image = None;
+    for agent in ["codex", "grok", "agy", "muse"] {
         let release = format!("forge-{agent}-proxy-smoke");
         let input = HelmTemplateInput {
             release: release.clone(),
             namespace: "cicd".into(),
             chart_dir: "forge-runtime".into(),
-            values_files: vec![values_dir.join(format!("{release}.yaml"))],
+            values_files: vec![
+                k8s_root.join(format!("environments/mission-control/{release}.yaml"))
+            ],
             set_values: Default::default(),
             set_string_values: Default::default(),
         };
-        let report = task
-            .run(input.clone())
-            .expect("render agent smoke workload");
-        let documents = parse_rendered_documents(&report.manifest_yaml).unwrap();
-        assert_eq!(documents.len(), 4);
-        let document = |kind: &str| documents.iter().find(|doc| doc["kind"] == kind).unwrap();
-        let claim = &document("PersistentVolumeClaim")["metadata"];
+        let report = task.run(input.clone()).unwrap();
+        let docs = parse_rendered_documents(&report.manifest_yaml).unwrap();
+        assert_eq!(docs.len(), 3);
+        let doc = |kind: &str| docs.iter().find(|doc| doc["kind"] == kind).unwrap();
+        let claim = doc("PersistentVolumeClaim");
         assert_eq!(
-            claim["name"].as_str().unwrap(),
+            claim["metadata"]["name"].as_str().unwrap(),
             format!("{release}-workspace")
         );
-        assert_eq!(claim["annotations"]["helm.sh/resource-policy"], "keep");
-
-        let deployment = &document("Deployment")["spec"];
+        assert_eq!(
+            claim["metadata"]["annotations"]["helm.sh/resource-policy"],
+            "keep"
+        );
+        assert_eq!(claim["spec"]["resources"]["requests"]["storage"], "64Gi");
+        let deployment = &doc("Deployment")["spec"];
         assert_eq!(deployment["strategy"]["type"], "Recreate");
         let pod = &deployment["template"]["spec"];
         assert_eq!(pod["automountServiceAccountToken"].as_bool(), Some(false));
-        let volumes = pod["volumes"].as_sequence().unwrap();
-        assert!(volumes
-            .iter()
-            .any(|volume| { volume["persistentVolumeClaim"]["claimName"] == claim["name"] }));
-        let sources: Vec<_> = volumes
-            .iter()
-            .filter(|volume| volume["name"].as_str().unwrap().starts_with("credential-"))
-            .map(|volume| volume["hostPath"]["path"].as_str().unwrap())
-            .collect();
-        assert_eq!(sources, credentials);
-        let policy = &document("NetworkPolicy")["spec"];
-        assert!(policy["ingress"].as_sequence().unwrap().is_empty());
-        assert!(policy["egress"].as_sequence().unwrap().is_empty());
+        let init = &pod["initContainers"].as_sequence().unwrap();
+        assert_eq!(init.len(), 1);
         assert_eq!(
-            document("ConfigMap")["data"]["checkout-head"]
-                .as_str()
-                .unwrap(),
-            format!("ref: refs/heads/feature/{agent}\n")
+            init[0]["command"][0],
+            "/distribution/bootstrap/forge-proxy-bootstrap"
         );
-        let stages = pod["initContainers"].as_sequence().unwrap();
-        let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
-        assert!(stage("verify-assigned-branch") < stage("checkout-branch"));
-        if agent == "codex" {
-            // The Codex proxy tracks its branch tip like every other agent:
-            // no pinned source revision annotation and no pin-only stages.
-            assert!(deployment["template"]["metadata"]["annotations"]
-                .get("forge.thedevex.com/source-revision")
-                .is_none());
-            let stages = pod["initContainers"].as_sequence().unwrap();
-            let names: Vec<_> = stages
-                .iter()
-                .map(|item| item["name"].as_str().unwrap())
-                .collect();
-            for pin_stage in [
-                "fetch-codex-source",
-                "verify-codex-source",
-                "verify-published-base",
-                "verify-checkout-source",
-                "verify-exact-checkout",
-            ] {
-                assert!(
-                    !names.contains(&pin_stage),
-                    "codex proxy must not render pin stage {pin_stage}"
-                );
-            }
-            let checkout = stages
-                .iter()
-                .find(|item| item["name"] == "checkout-branch")
-                .unwrap();
-            let command = checkout["command"].as_sequence().unwrap();
-            assert!(command
-                .iter()
-                .any(|arg| arg == "refs/remotes/origin/feature/codex"));
+        let run = &pod["containers"][0];
+        assert_eq!(
+            run["command"][0],
+            "/run/forge-version/current/bin/forge-agent-proxy"
+        );
+        let image = run["image"].as_str().unwrap();
+        assert!(
+            image.starts_with("localhost/forge-base@sha256:")
+                && image.len() == "localhost/forge-base@sha256:".len() + 64
+        );
+        assert_eq!(image, shared_image.get_or_insert_with(|| image.to_owned()));
+        assert_eq!(init[0]["image"].as_str(), Some(image));
+        for container in [&init[0], run] {
+            let env = container["env"].as_sequence().unwrap();
+            let assignment = |name: &str| {
+                env.iter().find(|e| e["name"] == name).unwrap()["value"]
+                    .as_str()
+                    .unwrap()
+            };
+            assert_eq!(assignment("FORGE_AGENT"), agent);
+            assert_eq!(assignment("FORGE_AGENT_BRANCH"), format!("feature/{agent}"));
         }
-
-        if agent == "grok" {
-            let init = pod["initContainers"].as_sequence().unwrap();
-            let stage = |name: &str| init.iter().position(|item| item["name"] == name).unwrap();
-            let seed = stage("install-credential-0");
-            assert!(stage("prepare-grok-auth") < seed);
-            let seed_command = init[seed]["command"].as_sequence().unwrap();
-            assert!(seed_command.iter().any(|arg| arg == "--no-clobber"));
-
-            let override_report = task
-                .run(HelmTemplateInput {
-                    set_values: [("agentProxy.syncMain".into(), "false".into())].into(),
-                    set_string_values: [
-                        ("agentProxy.codex.mode".into(), "source-tree".into()),
-                        ("agentProxy.codex.commit".into(), "b".repeat(40)),
-                        (
-                            "agentProxy.codex.reconciliationCommit".into(),
-                            "c".repeat(40),
-                        ),
-                    ]
-                    .into(),
-                    ..input.clone()
-                })
-                .expect("render a reviewed source-tree override");
-            let docs = parse_rendered_documents(&override_report.manifest_yaml).unwrap();
-            let deployment = docs.iter().find(|doc| doc["kind"] == "Deployment").unwrap();
-            let stages = deployment["spec"]["template"]["spec"]["initContainers"]
-                .as_sequence()
-                .unwrap();
-            let stage = |name: &str| stages.iter().position(|item| item["name"] == name).unwrap();
-            let adopt = stage("adopt-codex-tree");
-            for check in [
-                "clean-worktree",
-                "clean-index",
-                "verify-agent-ancestry",
-                "verify-codex-ancestry",
-                "verify-codex-tree",
-            ] {
-                assert!(
-                    stage(check) < adopt,
-                    "{check} must precede the fast-forward"
-                );
-            }
-            let command = stages[adopt]["command"].as_sequence().unwrap();
-            assert!(command.iter().any(|arg| arg == "--ff-only"));
-        }
-
-        if agent != "codex" {
-            let fetch = stage("fetch-main");
-            assert!(stages[fetch]["command"]
-                .as_sequence()
-                .unwrap()
-                .iter()
-                .any(|arg| arg == "refs/remotes/origin/main:refs/remotes/origin/main"));
-            assert!(fetch < stage("checkout-branch"));
-            for check in ["clean-worktree", "clean-index", "preview-main-merge"] {
-                assert!(stage(check) < stage("merge-main"));
-            }
-            assert!(stage("merge-main") < stage("verify-main-ancestor"));
-            assert!(stages.iter().all(|item| item["name"] != "fetch-codex"));
-
-            let conflicting_sources = HelmTemplateInput {
-                set_string_values: [
-                    ("agentProxy.codex.mode".into(), "fetch".into()),
-                    ("agentProxy.codex.commit".into(), "b".repeat(40)),
-                ]
-                .into(),
+        let volumes = pod["volumes"].as_sequence().unwrap();
+        assert!(volumes.iter().all(|v| v.get("hostPath").is_none()));
+        assert!(volumes.iter().any(|v| v["name"] == "distribution"
+            && v["persistentVolumeClaim"]["claimName"] == "forge-global-binaries"
+            && v["persistentVolumeClaim"]["readOnly"].as_bool() == Some(true)));
+        assert!(run["volumeMounts"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .all(|v| v["name"] != "distribution"
+                && (v["name"] == "tmp" || v["readOnly"].as_bool() == Some(true))));
+        let policy = &doc("NetworkPolicy")["spec"];
+        assert!(
+            policy["ingress"].as_sequence().unwrap().is_empty()
+                && policy["egress"].as_sequence().unwrap().is_empty()
+        );
+        for (key, value) in [
+            ("branch", "main"),
+            ("cliSource", "/tmp/foreign"),
+            ("cliSha256", "bad"),
+            ("commit", "old"),
+        ] {
+            let bad = HelmTemplateInput {
+                set_string_values: [(format!("agentProxy.{key}"), value.into())].into(),
                 ..input.clone()
             };
-            let error = task.run(conflicting_sources).unwrap_err();
-            assert!(error
+            assert!(task
+                .run(bad)
+                .unwrap_err()
                 .to_string()
-                .contains("without a Codex source override"));
+                .contains("assigned feature branch"));
         }
-
-        let other_agent = if agent == "grok" { "agy" } else { "grok" };
-        let error = task
-            .run(HelmTemplateInput {
-                release: format!("forge-{other_agent}-proxy-smoke"),
-                ..input
-            })
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            K8sError::CommandFailed { stderr, .. }
-                if stderr.contains("dedicated cicd smoke release")
-        ));
+        let wrong = HelmTemplateInput {
+            release: "foreign-release".into(),
+            ..input
+        };
+        assert!(task
+            .run(wrong)
+            .unwrap_err()
+            .to_string()
+            .contains("dedicated cicd release"));
     }
 }
 

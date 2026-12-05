@@ -1,153 +1,29 @@
 {{- if eq .Values.role "agent-proxy" -}}
-{{- $smoke := .Values.agentProxy | default dict -}}
-{{- $agent := default "" $smoke.agent -}}
-{{- if or (ne $smoke.mode "smoke") (not (has $agent (list "codex" "grok" "agy" "muse"))) -}}
-{{- fail "agent-proxy requires smoke mode and a supported agent" -}}
+{{- $assignment := required "supply the proxy assignment" .Values.agentProxy -}}
+{{- $agent := required "missing agent" $assignment.agent -}}
+{{- $branch := required "missing feature branch" $assignment.branch -}}
+{{- if or (ne (len $assignment) 2) (not (has $agent (list "codex" "grok" "agy" "muse"))) (ne $branch (printf "feature/%s" $agent)) -}}
+{{- fail "agentProxy requires exactly a supported agent and its assigned feature branch" -}}
 {{- end -}}
-{{- $isCodex := eq $agent "codex" -}}
+{{- $infra := .Values.proxyInfrastructure -}}
 {{- $name := printf "forge-%s-proxy-smoke" $agent -}}
-{{- if or (ne .Release.Namespace "cicd") (ne .Release.Name $name) .Values.release .Values.preview -}}
-{{- fail "use the agent's dedicated cicd smoke release" -}}
+{{- if or (ne .Release.Namespace "cicd") (ne .Release.Name $name) .Values.release .Values.preview .Values.image -}}
+{{- fail "use the agent's dedicated cicd release and shared proxy infrastructure" -}}
 {{- end -}}
-{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" (default "" .Values.image)) -}}
-{{- fail "specify the digest-pinned shared Forge base image" -}}
+{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $infra.image) -}}
+{{- fail "a digest-pinned shared base image is required" -}}
 {{- end -}}
-{{- if not (regexMatch "^[0-9a-f]{64}$" (default "" $smoke.cliSha256)) -}}
-{{- fail "pin the installed agent CLI checksum" -}}
-{{- end -}}
-{{- $home := "/workspace/home" -}}
-{{- $repo := "/workspace/homelab" -}}
-{{- $branch := printf "feature/%s" $agent -}}
-{{- $trackingRef := printf "refs/remotes/origin/%s" $branch -}}
-{{- $codex := default dict $smoke.codex -}}
-{{- $codexRef := "refs/remotes/codex/feature/codex" -}}
-{{- $mainRef := "refs/remotes/origin/main" -}}
-{{- $syncMain := default false $smoke.syncMain -}}
-{{- if or (not (kindIs "bool" $syncMain)) (and $syncMain (or $isCodex $codex)) -}}
-{{- fail "syncMain is a boolean for Grok or Antigravity without a Codex source override" -}}
-{{- end -}}
-{{- if and $isCodex $codex -}}
-{{- fail "Codex synchronization belongs to the coverage workspace, not the proxy" -}}
-{{- end -}}
-{{- if $codex -}}
-{{- if or (not (has $codex.mode (list "fetch" "merge" "source-tree"))) (not (regexMatch "^[0-9a-f]{40}$" (default "" $codex.commit))) -}}
-{{- fail "Codex synchronization requires a mode and an exact source commit" -}}
-{{- end -}}
-{{- if and (eq $codex.mode "source-tree") (not (regexMatch "^[0-9a-f]{40}$" (default "" $codex.reconciliationCommit))) -}}
-{{- fail "source-tree synchronization requires an exact reconciliation commit" -}}
-{{- end -}}
-{{- end -}}
-{{- $cli := printf "/workspace/bin/%s" $agent -}}
-{{- $cliPattern := ternary "^/home/lrocha/[.]local/bin/grok-bin-[0-9]+[.][0-9]+[.][0-9]+$" "^/home/lrocha/[.]local/bin/agy$" (eq $agent "grok") -}}
-{{- if $isCodex -}}
-{{- $cliPattern = "^/home/lrocha/[.]codex/packages/standalone/releases/[0-9]+[.][0-9]+[.][0-9]+-x86_64-unknown-linux-musl/bin/codex$" -}}
-{{- end -}}
-{{- if eq $agent "muse" -}}
-{{- $cliPattern = "^/home/lrocha/[.]local/bin/muse-bin-[0-9]+[.][0-9]+[.][0-9]+-R[0-9]+[.][0-9]+$" -}}
-{{- end -}}
-{{- if not (regexMatch $cliPattern (default "" $smoke.cliSource)) -}}
-{{- fail "use the approved local executable for the selected agent" -}}
-{{- end -}}
-{{- $credentialPaths := ternary (list ".grok/auth.json") (list ".gemini/antigravity-cli/antigravity-oauth-token" ".config/antigravity/credential-user-scope") (eq $agent "grok") -}}
-{{- if $isCodex -}}
-{{- $credentialPaths = list -}}
-{{- end -}}
-{{- if eq $agent "muse" -}}
-{{- $credentialPaths = list ".config/muse/auth.json" -}}
-{{- end -}}
-{{- $restricted := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
-{{- $init := list
-    (dict "name" "prepare-home" "command" (list "/usr/bin/install" "-d" "-m" "0700" $home "/workspace/bin"))
-    (dict "name" "init-checkout" "command" (list "/usr/bin/git" "init" "--template=" "--initial-branch" $branch $repo))
-    (dict "name" "verify-assigned-branch" "command" (list "/usr/bin/cmp" "-s" (printf "%s/.git/HEAD" $repo) "/seed/checksums/checkout-head") "mount" (dict "name" "checksums" "mountPath" "/seed/checksums" "readOnly" true))
-    (dict "name" "set-origin" "command" (list "/usr/bin/git" "-C" $repo "config" "remote.origin.url" "https://github.com/roachmaster/homelab.git"))
-    (dict "name" "scope-origin" "command" (list "/usr/bin/git" "-C" $repo "config" "remote.origin.fetch" (printf "+refs/heads/%s:%s" $branch $trackingRef)))
-    (dict "name" "fetch-branch" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $trackingRef $trackingRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
-  -}}
-{{- $checkout := $trackingRef -}}
-{{- $git := list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" -}}
-{{- if $syncMain -}}
-{{- $init = concat $init (list
-    (dict "name" "fetch-main" "command" (concat $git (list "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $mainRef $mainRef))) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
-    (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
-    (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
-  ) -}}
-{{- end -}}
-{{- $init = concat $init (list
-    (dict "name" "checkout-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "merge" "--ff-only" "--no-stat" $checkout))
-    (dict "name" "track-branch" "command" (list "/usr/bin/git" "-C" $repo "branch" (printf "--set-upstream-to=origin/%s" $branch) $branch))
-    (dict "name" "select-branch" "command" (list "/usr/bin/git" "-C" $repo "-c" "core.hooksPath=/dev/null" "switch" "--no-guess" $branch))
-  ) -}}
-{{- if $syncMain -}}
-{{- $init = concat $init (list
-    (dict "name" "preview-main-merge" "command" (concat $git (list "merge-tree" "--write-tree" "HEAD" $mainRef)))
-    (dict "name" "merge-main" "command" (concat $git (list "-c" (printf "user.name=Forge %s smoke workspace" $agent) "-c" (printf "user.email=%s-smoke@localhost" $agent) "merge" "--no-edit" "--no-gpg-sign" $mainRef)))
-    (dict "name" "verify-main-ancestor" "command" (concat $git (list "merge-base" "--is-ancestor" $mainRef "HEAD")))
-  ) -}}
-{{- end -}}
-{{- if $codex -}}
-{{- $init = append $init (dict "name" "fetch-codex" "command" (list "/usr/bin/git" "-C" $repo "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $codex.commit $codexRef)) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true)) -}}
-{{- if eq $codex.mode "merge" -}}
-{{- $init = concat $init (list
-    (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
-    (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
-    (dict "name" "preview-codex-merge" "command" (concat $git (list "merge-tree" "--write-tree" "HEAD" $codexRef)))
-    (dict "name" "merge-codex" "command" (concat $git (list "-c" (printf "user.name=Forge %s smoke workspace" $agent) "-c" (printf "user.email=%s-smoke@localhost" $agent) "merge" "--no-edit" "--no-gpg-sign" $codexRef)))
-) -}}
-{{- end -}}
-{{- if eq $codex.mode "source-tree" -}}
-{{- $reconciled := "refs/remotes/codex/reconciled" -}}
-{{- $init = concat $init (list
-    (dict "name" "clean-worktree" "command" (concat $git (list "diff" "--quiet")))
-    (dict "name" "clean-index" "command" (concat $git (list "diff" "--cached" "--quiet")))
-    (dict "name" "fetch-reconciled" "command" (concat $git (list "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance" "/seed/git" (printf "%s:%s" $codex.reconciliationCommit $reconciled))) "mount" (dict "name" "source" "mountPath" "/seed/git" "readOnly" true))
-    (dict "name" "verify-agent-ancestry" "command" (concat $git (list "merge-base" "--is-ancestor" $trackingRef $reconciled)))
-    (dict "name" "verify-codex-ancestry" "command" (concat $git (list "merge-base" "--is-ancestor" $codexRef $reconciled)))
-    (dict "name" "verify-codex-tree" "command" (concat $git (list "diff-tree" "--quiet" "--ignore-submodules=none" $codexRef $reconciled)))
-    (dict "name" "adopt-codex-tree" "command" (concat $git (list "merge" "--ff-only" "--no-stat" $reconciled)))
-) -}}
-{{- end -}}
-{{- end -}}
-{{- $init = concat $init (list
-    (dict "name" "checkout-proof" "command" (list "/usr/bin/git" "-C" $repo "log" "-1" "--format=Homelab checkout: %H %D"))
-    (dict "name" "tree-proof" "command" (list "/usr/bin/git" "-C" $repo "rev-parse" "HEAD^{tree}"))
-    (dict "name" "volume-proof" "command" (list "/usr/bin/stat" "-c" "PVC checkout: device=%d inode=%i" $repo))
-    (dict "name" "install-cli" "command" (list "/usr/bin/install" "-C" "-m" "0700" "-T" "/seed/cli" $cli) "mount" (dict "name" "cli-source" "mountPath" "/seed/cli" "readOnly" true))
-    (dict "name" "verify-cli" "command" (list "/usr/bin/sha256sum" "--check" "--strict" "/seed/checksums/cli.sha256") "mount" (dict "name" "checksums" "mountPath" "/seed/checksums" "readOnly" true))
-) -}}
-{{- range $index, $relative := $credentialPaths -}}
-{{- $name := printf "credential-%d" $index -}}
-{{- $destination := printf "%s/%s" $home $relative -}}
-{{- $install := list "/usr/bin/install" "-C" "-D" "-m" "0600" "-T" "/seed/credential" $destination -}}
-{{- if eq $agent "grok" -}}
-{{- $init = append $init (dict "name" "prepare-grok-auth" "command" (list "/usr/bin/install" "-d" "-m" "0700" (dir $destination))) -}}
-{{- $install = list "/usr/bin/cp" "--no-clobber" "--preserve=mode" "--" "/seed/credential" $destination -}}
-{{- end -}}
-{{- $init = append $init (dict "name" (printf "install-%s" $name) "command" $install "mount" (dict "name" $name "mountPath" "/seed/credential" "readOnly" true)) -}}
-{{- $init = append $init (dict "name" (printf "verify-%s" $name) "command" (list "/usr/bin/test" "-s" $destination)) -}}
-{{- $init = append $init (dict "name" (printf "mode-%s" $name) "command" (list "/usr/bin/stat" "-c" "PVC credential: mode=%a uid=%u" $destination)) -}}
-{{- end -}}
-{{- $init = append $init (dict "name" "cli-version" "command" (list "/usr/bin/timeout" "--kill-after=5s" "20s" $cli "--version") "mount" (dict "name" "tmp" "mountPath" "/tmp")) -}}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ $name }}
-data:
-  cli.sha256: {{ printf "%s  %s\n" $smoke.cliSha256 $cli | quote }}
-  checkout-head: {{ printf "ref: refs/heads/%s\n" $branch | quote }}
----
+{{- $security := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ $name }}-workspace
-  annotations:
-    helm.sh/resource-policy: keep
+  annotations: {helm.sh/resource-policy: keep}
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: forge-workspace-local
+  storageClassName: {{ $infra.storageClass | quote }}
   resources:
-    requests:
-      storage: {{ required "declare the agent workspace capacity" $smoke.workspaceSize | quote }}
+    requests: {storage: {{ $infra.workspaceSize | quote }}}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -155,8 +31,7 @@ metadata:
   name: {{ $name }}
 spec:
   podSelector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ $name }}
+    matchLabels: {app.kubernetes.io/instance: {{ $name }}}
   policyTypes: [Ingress, Egress]
   ingress: []
   egress: []
@@ -167,17 +42,12 @@ metadata:
   name: {{ $name }}
 spec:
   replicas: 1
-  strategy:
-    type: Recreate
+  strategy: {type: Recreate}
   selector:
-    matchLabels:
-      app.kubernetes.io/instance: {{ $name }}
+    matchLabels: {app.kubernetes.io/instance: {{ $name }}}
   template:
     metadata:
-      annotations:
-        forge.thedevex.com/cli-sha256: {{ $smoke.cliSha256 | quote }}
-      labels:
-        app.kubernetes.io/instance: {{ $name }}
+      labels: {app.kubernetes.io/instance: {{ $name }}}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -189,65 +59,47 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
       initContainers:
-        {{- range $init }}
-        - name: {{ .name }}
-          image: {{ $.Values.image | quote }}
+        - name: stage-verified-bundle
+          image: {{ $infra.image | quote }}
           imagePullPolicy: Never
-          command: {{ .command | toJson }}
+          command: ["/distribution/bootstrap/forge-proxy-bootstrap"]
           env:
-            - {name: HOME, value: {{ $home }}}
-            - {name: GIT_CONFIG_NOSYSTEM, value: "1"}
-            - {name: GIT_CONFIG_GLOBAL, value: /dev/null}
-          securityContext: {{ $restricted | toJson }}
+            - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+            - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
+          securityContext: {{ $security | toJson }}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+            - {name: selection, mountPath: /run/forge-version}
+            - {name: distribution, mountPath: /distribution, readOnly: true}
+      containers:
+        - name: smoke
+          image: {{ $infra.image | quote }}
+          imagePullPolicy: Never
+          command: ["/run/forge-version/current/bin/forge-agent-proxy"]
+          env:
+            - {name: FORGE_ROLE, value: agent-proxy}
+            - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+            - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
+            - {name: HOME, value: /workspace/home}
+            - {name: PATH, value: "/run/forge-version/current/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"}
+          securityContext: {{ $security | toJson }}
           resources:
             requests: {cpu: 20m, memory: 32Mi}
             limits: {cpu: "1", memory: 512Mi}
           volumeMounts:
-            - {name: workspace, mountPath: /workspace}
-            {{- with .mount }}
-            - {{ . | toJson }}
-            {{- end }}
-        {{- end }}
-      containers:
-        - name: smoke
-          image: {{ .Values.image | quote }}
-          imagePullPolicy: Never
-          command: ["/usr/bin/sleep", "infinity"]
-          workingDir: {{ $repo }}
-          env:
-            - {name: FORGE_ROLE, value: agent-proxy}
-            - {name: FORGE_AGENT, value: {{ $agent }}}
-            - {name: FORGE_AGENT_BRANCH, value: {{ $branch }}}
-            - {name: HOME, value: {{ $home }}}
-          securityContext: {{ $restricted | toJson }}
-          resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits:
-              cpu: {{ ternary "500m" "100m" (or (eq $agent "agy") (eq $agent "muse")) | quote }}
-              memory: {{ ternary "512Mi" "32Mi" (or (eq $agent "agy") (eq $agent "muse")) | quote }}
-          volumeMounts:
             - {name: workspace, mountPath: /workspace, readOnly: true}
+            - {name: selection, mountPath: /run/forge-version, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
       volumes:
         - name: workspace
-          persistentVolumeClaim:
-            claimName: {{ $name }}-workspace
-        - name: source
-          hostPath:
-            path: /home/lrocha/repos/homelab/.git
-            type: Directory
-        - name: cli-source
-          hostPath:
-            path: {{ $smoke.cliSource | quote }}
-            type: File
-        - name: checksums
-          configMap:
-            name: {{ $name }}
+          persistentVolumeClaim: {claimName: {{ $name }}-workspace}
+        - name: distribution
+          persistentVolumeClaim: {claimName: {{ $infra.distributionClaim | quote }}, readOnly: true}
+        - name: selection
+          emptyDir: {sizeLimit: 1Mi}
         - name: tmp
           emptyDir: {sizeLimit: 128Mi}
-        {{- range $index, $relative := $credentialPaths }}
-        - name: credential-{{ $index }}
-          hostPath:
-            path: {{ printf "/home/lrocha/%s" $relative | quote }}
-            type: File
-        {{- end }}
 {{- end }}

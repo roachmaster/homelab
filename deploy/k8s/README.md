@@ -346,50 +346,26 @@ change requires a pod rollout because Forge reads the token at startup.
 The pod checks its loopback health endpoint and uses the database Unix
 socket. The role deployment does not require migration 55.
 
-### Agent proxy smoke workspaces
+### Agent proxy binary distribution
 
-The `forge-codex-proxy-smoke`, `forge-grok-proxy-smoke`,
-`forge-agy-proxy-smoke`, and `forge-muse-proxy-smoke` releases in `cicd` select
-`FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
-`forge-workspace-local` claim. Startup fetches the assigned branch from
-Mission Control's Git object store and fast-forwards the PVC checkout.
-Grok and Antigravity declare `agentProxy.syncMain: true`. Forge also fetches
-`origin/main` from that store, checks the tracked worktree and index,
-previews the merge, and records main ancestry on the assigned branch.
-Refresh the origin refs on the node before creating or replacing the pods.
+The four existing cicd releases retain their agent workspace claims. Each
+environment declaration supplies the identity and its persistent feature branch.
+The chart supplies the shared digest-pinned base image and mounts
+`forge-global-binaries` read-only in the init container. The distribution claim
+must already contain the trusted `bootstrap/forge-proxy-bootstrap` executable
+and an atomically published `latest` symlink. Each version contains
+`<agent>/manifest.json` and a `bin/` tree including `forge-agent-proxy` and
+the vendor CLI named for the agent. The manifest records version, agent, and
+an array of relative file paths with lowercase SHA-256 digests.
 
-The init containers install the checksum-pinned CLI in `/workspace/bin`.
-Grok, Antigravity, and Muse also copy the named provider login files into
-`/workspace/home` with mode `0600`. Grok seeds its login file once and retains the credential
-from a later device sign-in on its PVC. Forge logs the checkout identity,
-the credential file modes, and the result of a bounded CLI version check.
-The running pod keeps the claim mounted read-only. The smoke deployment uses a base-image keepalive,
-denies ingress and egress, and has no Service or event-stream credentials.
-
-Render and apply chart `forge-runtime` using the correspondingly named
-values file under `environments/mission-control`. Use `forge-k8s
-workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
-`cli-version` to see the smoke evidence.
-
-`forge-k8s agent-smoke-check <codex|grok|agy|muse>` runs the CLI version and help
-commands in the live container and reports the current branch, clean
-worktree status, and whether it includes the fetched main revision.
-An optional `agentProxy.codex` block
-selects a local Codex commit to fetch from the node's Git object store.
-`mode: merge` checks the assigned branch, tracked worktree and index and
-previews the merge before updating the PVC checkout. `mode: fetch`
-stages the source ref for reconciliation while preserving the assigned
-branch tip. `mode: source-tree` accepts an explicitly selected local
-reconciliation commit after checking that it preserves both histories
-and has the exact Codex tree. The assigned checkout advances only by
-fast-forward in that mode. Select one source override per declaration.
-The modes operate offline and keep publication separate.
-
-The Codex smoke proxy requests a 64 GiB claim for workspace-wide
-coverage. It stages its standalone CLI and leaves provider credentials
-out of the pod. Like every other agent proxy, it tracks the tip of its
-branch: it fetches the published ref from the seed repository and
-fast-forwards its checkout to that tip.
+The init container verifies the staged executables on the retained PVC. It
+binds a Pod-local symlink to that immutable directory before the runtime starts.
+The running container receives the selection and workspace read-only. Credentials
+already on the claim stay there. Writer Jobs require separate lease admission.
+A missing global target permits reuse of a completely reverified local bundle.
+A missing distribution claim prevents Kubernetes from mounting the Pod at all.
+Promote the bootstrap and complete role bundle through the protected release
+workflow before applying these candidate declarations.
 
 ### Agent coverage jobs
 

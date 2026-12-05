@@ -76,7 +76,7 @@ impl Probe {
                 "/usr/bin/env".into(),
                 "-C".into(),
                 "/workspace/home".into(),
-                format!("/workspace/bin/{}", agent.name()),
+                format!("/run/forge-version/current/bin/{}", agent.name()),
                 flag.into(),
             ];
         }
@@ -235,7 +235,7 @@ mod tests {
                 "/usr/bin/env",
                 "-C",
                 "/workspace/home",
-                "/workspace/bin/muse",
+                "/run/forge-version/current/bin/muse",
                 "--version",
             ]
             .map(str::to_owned)
@@ -267,7 +267,7 @@ mod tests {
                 "/usr/bin/env",
                 "-C",
                 "/workspace/home",
-                "/workspace/bin/grok",
+                "/run/forge-version/current/bin/grok",
                 "--help",
             ]
             .map(str::to_owned)

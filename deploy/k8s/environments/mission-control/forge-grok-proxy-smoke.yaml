@@ -1,10 +1,4 @@
 role: agent-proxy
-image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
-
 agentProxy:
-  mode: smoke
   agent: grok
-  workspaceSize: 64Gi
-  cliSource: /home/lrocha/.local/bin/grok-bin-1.0.92
-  cliSha256: add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
-  syncMain: true
+  branch: feature/grok

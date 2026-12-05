@@ -31,7 +31,7 @@
 {{- $candidate := printf "coverage/%s" (default .Release.Name $resume) -}}
 {{- $repo := "/workspace/homelab" -}}
 {{- $cratePath := printf "%s/src/rust/%s" $repo $crate -}}
-{{- $cli := printf "/agent-bin/%s" $agent -}}
+{{- $cli := printf "/agent-bin/active/bin/%s" $agent -}}
 {{- $home := "/run/agent-home" -}}
 {{- $branch := printf "feature/%s" $agent -}}
 {{- $credentials := ternary (list ".grok/auth.json") (list ".gemini/antigravity-cli/antigravity-oauth-token" ".config/antigravity/credential-user-scope") $grok -}}
@@ -183,7 +183,7 @@ spec:
           securityContext: {{ $restricted | toJson }}
           volumeMounts:
             - {name: assignment, mountPath: /assignment, readOnly: true}
-            - {name: workspace, mountPath: /agent-bin, subPath: bin, readOnly: true}
+            - {name: workspace, mountPath: /agent-bin, subPath: binaries, readOnly: true}
         {{- if not $login }}
         {{- range $index, $relative := $credentials }}
         - name: credential-{{ $index }}
@@ -225,7 +225,7 @@ spec:
             - {name: workspace, mountPath: {{ $cratePath }}, subPath: {{ printf "%s/src/rust/%s" $candidate $crate | quote }}}
             - {name: home, mountPath: {{ $home | quote }}}
             {{- end }}
-            - {name: workspace, mountPath: /agent-bin, subPath: bin, readOnly: true}
+            - {name: workspace, mountPath: /agent-bin, subPath: binaries, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             - {name: assignment, mountPath: /assignment, readOnly: true}
             {{- if $grok }}
