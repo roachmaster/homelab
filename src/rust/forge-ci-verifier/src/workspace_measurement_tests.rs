@@ -48,7 +48,7 @@ fn run(hit: u64) -> Result<(WorkspaceCoverage, Vec<u8>), String> {
         &layout(),
         |phase, name, args| {
             observed.push(name.to_owned());
-            if phase == 0 {
+            if phase < 2 {
                 assert_eq!(
                     args,
                     [
@@ -80,7 +80,7 @@ fn run(hit: u64) -> Result<(WorkspaceCoverage, Vec<u8>), String> {
             Ok(())
         },
     )?;
-    assert_eq!(observed, ["test", "report"]);
+    assert_eq!(observed, ["prebuild", "test", "report"]);
     assert_eq!(stored, bytes);
     Ok((proof, stored))
 }
@@ -111,7 +111,7 @@ fn branch_measurement_records_the_exact_shortfall_and_prevents_merge_eligibility
             let action=request();
             for (proof,_) in &w.results {
                 let receipt=json!({"action_id":action.action_id,"candidate_commit":action.candidate_commit,
-                    "candidate_tree":action.candidate_tree,"workspace_line_coverage":proof});
+                    "candidate_tree":action.candidate_tree,"branch_scope":action.branch_scope,"workspace_line_coverage":proof});
                 ensure(!forge_jenkins::workspace_coverage::qualifying_receipt(&receipt),"publication accepted an insufficient ratio")?;
             }
             Ok(())
@@ -163,6 +163,19 @@ fn malformed_foreign_and_inconsistent_reports_never_supply_counts() {
         *sample.pointer_mut(pointer).unwrap() = replacement;
         assert!(check(&sample).is_err(), "{pointer}");
     }
+    let mut alias = base.clone();
+    alias["data"][0]["files"][0]["filename"] = json!("/sealed/src/rust/pkg/src/oauth/../lib.rs");
+    assert_eq!(check(&alias).unwrap(), (85001, 100000));
+    let mut overlap = alias.clone();
+    overlap["data"][0]["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(base["data"][0]["files"][0].clone());
+    // The arithmetic alone would agree, but the same physical source counts once.
+    overlap["data"][0]["totals"]["lines"] = json!({"covered":170002,"count":200000});
+    assert!(check(&overlap).is_err());
+    alias["data"][0]["files"][0]["filename"] = json!("/sealed/src/rust/../rust/pkg/src/lib.rs");
+    assert!(check(&alias).is_err());
     let mut duplicate = base.clone();
     duplicate["data"][0]["files"]
         .as_array_mut()
@@ -179,7 +192,7 @@ fn malformed_foreign_and_inconsistent_reports_never_supply_counts() {
 
 #[test]
 fn stopped_collection_report_failure_and_failed_retention_issue_no_proof() {
-    for fail in [0, 1, 2] {
+    for fail in [0, 1, 2, 3] {
         let mut stages = Vec::new();
         let result = collect(
             &request(),
@@ -193,12 +206,12 @@ fn stopped_collection_report_failure_and_failed_retention_issue_no_proof() {
                 })
             },
             |_, _| {
-                assert_eq!(fail, 2);
+                assert_eq!(fail, 3);
                 Err("protected storage full".into())
             },
         );
         assert!(result.is_err());
-        assert_eq!(stages.len(), (fail + 1).min(2));
+        assert_eq!(stages.len(), (fail + 1).min(3));
     }
     let (proof, _) = run(85001).unwrap();
     assert!(proof.qualifies(
@@ -206,4 +219,25 @@ fn stopped_collection_report_failure_and_failed_retention_issue_no_proof() {
         &request().candidate_commit,
         &request().candidate_tree
     ));
+}
+
+/// Replay a previously exported LLVM report against the exact Git tree used to measure it.
+#[test]
+#[ignore = "requires a retained workspace LLVM summary and matching Git source inventory"]
+fn retained_real_workspace_report_preserves_its_exact_line_denominator() {
+    let raw = std::fs::read(std::env::var_os("FORGE_COVERAGE_SUMMARY").expect("summary")).unwrap();
+    let paths =
+        std::fs::read_to_string(std::env::var_os("FORGE_COVERAGE_PATHS").expect("inventory"))
+            .unwrap();
+    let inventory = paths
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let report: Value = serde_json::from_slice(&raw).unwrap();
+    let manifest = Path::new(report["cargo_llvm_cov"]["manifest_path"].as_str().unwrap());
+    let source = manifest.ancestors().nth(3).unwrap();
+    assert_eq!(
+        inspect_summary(&raw, source, &inventory).unwrap(),
+        counts(&report["data"][0]["totals"]["lines"]).unwrap()
+    );
 }

@@ -229,10 +229,18 @@ pub fn coverage_for_pipeline(scope: crate::pipeline_policy::PipelineScope) -> Va
         "backend_suites":if kind=="main"{"rust"}else{"rust_memory"}})
 }
 pub fn native_policy_descriptor() -> Value {
-    sorted_json(json!({"version":1,"verification_profile":NATIVE_PROFILE,
+    sorted_json(json!({"version":2,"verification_profile":NATIVE_PROFILE,
         "protected_paths":NATIVE_PROTECTED_PATHS,"protected_prefixes":NATIVE_PROTECTED_PREFIXES,
         "protected_basenames":NATIVE_PROTECTED_BASENAMES,"protected_substrings":NATIVE_PROTECTED_SUBSTRINGS,
         "protected_name_prefixes":NATIVE_PROTECTED_NAME_PREFIXES,
+        "branch_workspace_measurement":{
+            "collector":"cargo-llvm-cov","collector_version":"0.9.2","workspace":"src/rust/Cargo.toml",
+            "test":crate::workspace_coverage::BUILD_AND_TEST,
+            "prebuild_runner":crate::workspace_coverage::PREBUILD_RUNNER,"precompiled_object_inventory":1,
+            "fresh_raw_profile":crate::workspace_coverage::RAW_PROFILE,
+            "report":crate::workspace_coverage::REPORT,"disable_disposable_postgres":true,
+            "exclusive_line_percent":crate::pipeline_policy::branch_line_threshold().exclusive_percent()
+        },
         "branch_phases":phases_for_scope("branch/descriptor"),"main_phases":phases_for_scope("main"),
         "branch_coverage":native_coverage("branch/descriptor").expect("fixed scope"),
         "main_coverage":native_coverage("main").expect("fixed scope")}))

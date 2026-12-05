@@ -10,6 +10,19 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
+The frozen `40e45637` passed all 11 branch checks. The matching LLVM report has
+156,320 covered of 217,688 lines (61,368 missed). The ledger matched 652 typed
+branch receipts, recorded 230 unmatched and two historical regressions. The
+Drive evidence archive is `Homelab Mission Control evidence 40e45637.zip`.
+
+The later frozen `b4e0d7f9` covered 156,703 of 218,270 measured lines. Subsequent
+review found that LLVM emits tracked path aliases, old ambiguous writes require
+observation across a coverage gate upgrade, and the test objects need independent
+custody. The branch now exercises those cases and the real policy digest. The
+authenticated portal → mTLS agent proof reads granted bytes and observes zero opens
+of an ungranted file. Forge release promotion now reads back workload readiness,
+the deployed Helm record, claim UID and release ref before returning success.
+
 The later frozen `845c962b` passed the 11 branch verification steps. Its official
 measurement is 155,559 / 216,653 lines (71.800990524%, 61,094 missed). The
 884-row ledger matched 649 typed receipts, 233 without a matched typed receipt,

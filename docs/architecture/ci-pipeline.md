@@ -455,3 +455,13 @@ counts and exclusive threshold to the action, commit and tree. Native delivery
 reads the protected result before a main write or a replayed merge acceptance.
 The installed service needs a qualified image, verifier and toolchain including
 `llvm-tools-preview` before its first measurement.
+
+
+The verifier includes the collector version, commands, prebuild runner and exclusive
+threshold in the native policy digest. Its first instrumented compile uses a
+no-op Cargo target runner to inventory executable objects. The next phase runs the
+actual tests with fresh profiles. The supervisor checks object identities after UID
+quiescence on both sides of export. The compact numerical receipt includes the
+canonical scope manifest and the digest of the raw report. Requalifying the native
+image requires its matching policy, verifier and child pins together. An old
+ambiguous merge can still be observed and settled without issuing another write.

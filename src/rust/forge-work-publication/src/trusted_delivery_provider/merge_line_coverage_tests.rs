@@ -32,6 +32,7 @@ fn current_native_merges_require_a_passing_immutable_measurement_before_any_push
         "expected_main":BASE,"branch_scope":"branch/feature-codex","verification_profile":native,
         "gate_manifest_sha256":valid["gate_manifest_sha256"],"workspace_line_coverage":{
         "action_id":CORRELATION,"candidate_commit":CANDIDATE,"candidate_tree":TREE,
+        "policy_manifest_sha256":forge_jenkins::native_policy::native_manifest_sha256("branch/feature-codex").unwrap(),
         "required_exclusive_percent":85,"covered_lines":85001,"measured_lines":100000,"report_sha256":"a".repeat(64)}});
     for (field, value) in [
         (
@@ -45,6 +46,10 @@ fn current_native_merges_require_a_passing_immutable_measurement_before_any_push
         ("/workspace_line_coverage/candidate_tree", json!(BASE)),
         ("/workspace_line_coverage/report_sha256", json!("unknown")),
         ("/workspace_line_coverage", Value::Null),
+        (
+            "/workspace_line_coverage/policy_manifest_sha256",
+            json!("f".repeat(64)),
+        ),
         ("/workflow_id", json!(CORRELATION)),
         ("/cleanup_confirmed", json!(false)),
         ("/branch_scope", json!("main")),
@@ -87,24 +92,58 @@ fn current_native_merges_require_a_passing_immutable_measurement_before_any_push
             .join(format!("{CORRELATION}.json")),
         raw,
     });
-    fixture.main(ADVANCED);
-    fixture.fetch_main(ADVANCED);
+    fixture.main(BASE);
+    fixture.git(
+        Some(fixture.canonical()),
+        &["rev-parse", &format!("{CANDIDATE}^{{tree}}")],
+        None,
+        Ok(TREE.as_bytes().to_vec()),
+    );
     fixture.git(
         Some(fixture.canonical()),
         &[
-            "rev-list",
-            "--max-count=1",
-            "--count",
-            CANDIDATE,
-            "--not",
-            ADVANCED,
+            "-c",
+            "credential.helper=!/usr/bin/gh auth git-credential",
+            "push",
+            "--porcelain",
+            "--no-verify",
+            "--",
+            REMOTE,
+            &format!("{CANDIDATE}:refs/heads/forge/external-candidate-{PREPARE}"),
         ],
         None,
-        Ok(b"1\n".to_vec()),
+        Ok(vec![]),
     );
+    fixture.api(
+        "GET",
+        &format!("git/commits/{CANDIDATE}"),
+        None,
+        json!({"sha":CANDIDATE,"tree":{"sha":TREE}}),
+    );
+    fixture.main(BASE);
+    fixture.update_main();
+    fixture.main(CANDIDATE);
     assert_eq!(
         fixture.port.merge(&valid, &lease_ok).unwrap()["status"],
-        "main_changed"
+        "merged"
     );
     fixture.assert_finished();
+}
+
+#[test]
+fn historical_ambiguous_native_writes_can_be_observed_without_new_coverage_or_another_push() {
+    for (current, status) in [(CANDIDATE, "merged"), (BASE, "pending")] {
+        let mut fixture = DeliveryFixture::new();
+        fixture.port.config.verification_profile =
+            forge_jenkins::native_policy::NATIVE_PROFILE.into();
+        let mut request = valid_merge();
+        request["observation_only"] = true.into();
+        request["observation_generation"] = 3.into();
+        fixture.main(current);
+        assert_eq!(
+            fixture.port.merge(&request, &lease_ok).unwrap()["status"],
+            status
+        );
+        fixture.assert_finished();
+    }
 }

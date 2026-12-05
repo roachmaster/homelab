@@ -1,13 +1,17 @@
 //! Collect the branch metric from a fresh instrumented target and a distinct reporter invocation.
 //! Both commands run through the verified privilege-dropping child. The parent never executes
 //! candidate programs or opens a candidate-supplied summary file.
+#[path = "coverage_inputs.rs"]
+mod inputs;
 use super::execution::BuildCommand;
 use super::VerificationHost;
 use crate::filesystem::{digest, directory, no_symlink_components};
 use crate::{ActionRequest, ExecutionRequest, ExecutionResult};
 use forge_core::io_client::IoClient;
 use forge_jenkins::strict_json::strict_parse;
-use forge_jenkins::workspace_coverage::WorkspaceCoverage;
+use forge_jenkins::workspace_coverage::{
+    WorkspaceCoverage, BUILD_AND_TEST, PREBUILD_RUNNER, RAW_PROFILE, REPORT,
+};
 use nix::unistd::{chown, Gid, Uid};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -22,6 +26,35 @@ fn counts(lines: &Value) -> Result<(u64, u64), String> {
     }
 }
 
+/// LLVM retains the spelling of Rust path attributes. Normalize inside the
+/// sealed workspace only; aliases must still refer to one tracked Rust source.
+fn measured_path<'a>(
+    name: &str,
+    source: &Path,
+    inventory: &'a HashSet<&'a str>,
+) -> Result<&'a str, String> {
+    let workspace = source.join("src/rust");
+    let local = Path::new(name)
+        .strip_prefix(&workspace)
+        .map_err(|_| "noncandidate_coverage_file")?;
+    let mut parts = PathBuf::new();
+    for component in local.components() {
+        match component {
+            Component::Normal(part) => parts.push(part),
+            Component::CurDir => (),
+            Component::ParentDir if parts.pop() => (),
+            _ => return Err("unexpected_coverage_inventory".into()),
+        }
+    }
+    if parts.extension().and_then(|s| s.to_str()) != Some("rs") {
+        return Err("unexpected_coverage_inventory".into());
+    }
+    let relative = Path::new("src/rust").join(parts);
+    inventory
+        .get(relative.to_str().ok_or("unexpected_coverage_inventory")?)
+        .copied()
+        .ok_or_else(|| "unexpected_coverage_inventory".into())
+}
 fn inspect_summary(raw: &[u8], source: &Path, inventory: &[String]) -> Result<(u64, u64), String> {
     if raw.len() > 16 * 1024 * 1024 {
         return Err("coverage_report_too_large".into());
@@ -50,18 +83,8 @@ fn inspect_summary(raw: &[u8], source: &Path, inventory: &[String]) -> Result<(u
         let name = file["filename"]
             .as_str()
             .ok_or("missing_coverage_filename")?;
-        let path = Path::new(name)
-            .strip_prefix(source)
-            .map_err(|_| "noncandidate_coverage_file")?;
-        let relative = path.to_str().ok_or("noncandidate_coverage_file")?;
-        if !path.starts_with("src/rust")
-            || path.extension().and_then(|s| s.to_str()) != Some("rs")
-            || path
-                .components()
-                .any(|c| !matches!(c, Component::Normal(_)))
-            || !inventory.contains(relative)
-            || !seen.insert(relative)
-        {
+        let relative = measured_path(name, source, &inventory)?;
+        if !seen.insert(relative) {
             return Err("unexpected_coverage_inventory".into());
         }
         let (file_hit, measured) = counts(&file["summary"]["lines"])?;
@@ -107,22 +130,15 @@ fn collect(
     mut execute: impl FnMut(usize, &str, &[&str]) -> Result<ExecutionResult, String>,
     persist: impl FnOnce(&str, &[u8]) -> Result<(), String>,
 ) -> Result<WorkspaceCoverage, String> {
-    let test = execute(
-        0,
-        "test",
-        &[
-            "--workspace",
-            "--offline",
-            "--locked",
-            "--jobs",
-            "4",
-            "--no-report",
-        ],
-    )?;
+    let compile = execute(0, "prebuild", BUILD_AND_TEST)?;
+    if compile.interrupted || compile.code != 0 {
+        return Err("coverage_precompile_failed".into());
+    }
+    let test = execute(1, "test", BUILD_AND_TEST)?;
     if test.interrupted || test.code != 0 {
         return Err("coverage_test_failed".into());
     }
-    let report = execute(1, "report", &["report", "--json", "--summary-only"])?;
+    let report = execute(2, "report", REPORT)?;
     if report.interrupted || report.code != 0 {
         return Err("coverage_report_failed".into());
     }
@@ -139,6 +155,9 @@ fn collect(
         covered_lines,
         measured_lines,
         report_sha256,
+        policy_manifest_sha256: forge_jenkins::native_policy::native_manifest_sha256(
+            &request.branch_scope,
+        )?,
     })
 }
 
@@ -178,13 +197,19 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let target = scratch.join("target");
         fresh(&target, job.uid, job.gid)?;
         let layout = job.layout;
+        let mut expected_objects = None;
         collect(
             request,
             layout,
             |phase, name, args| {
                 let mut isolated = layout.clone();
-                let home = scratch.join(format!("{name}-home"));
-                let cargo_home = scratch.join(format!("{name}-cargo"));
+                let root_name = if phase == 2 { name } else { "compile" };
+                let home = scratch.join(format!("{root_name}-home"));
+                let cargo_home = scratch.join(format!("{root_name}-cargo"));
+                if phase == 1 {
+                    inputs::retire(&home)?;
+                    inputs::retire(&cargo_home)?;
+                }
                 fresh(&home, job.uid, job.gid)?;
                 fresh(&cargo_home, job.uid, job.gid)?;
                 symlink(&self.config.cargo_registry, cargo_home.join("registry"))
@@ -207,19 +232,44 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                 isolated
                     .environment
                     .insert("FORGE_DISABLE_DISPOSABLE_POSTGRES".into(), "1".into());
+                isolated
+                    .environment
+                    .insert("LLVM_PROFILE_FILE_NAME".into(), RAW_PROFILE.into());
+                if phase == 0 {
+                    isolated.environment.insert(
+                        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER".into(),
+                        PREBUILD_RUNNER.into(),
+                    );
+                }
                 let mut argv = vec![
                     tool.to_str().ok_or("invalid_coverage_path")?.into(),
                     "llvm-cov".into(),
                 ];
                 argv.extend(args.iter().map(|a| a.to_string()));
                 argv.extend(["--manifest-path".into(), "src/rust/Cargo.toml".into()]);
-                self.build_output(BuildCommand {
+                let result = self.build_output(BuildCommand {
                     argv,
                     layout: &isolated,
                     index: job.index + phase,
                     cancellation: job.cancellation.clone(),
                     ..job
-                })
+                })?;
+                if !result.interrupted && result.code == 0 {
+                    if phase == 0 {
+                        inputs::profiles(&target, job.uid, true)?;
+                        expected_objects = Some(inputs::ObjectInventory::capture(&target)?);
+                    } else {
+                        if phase == 1 {
+                            inputs::profiles(&target, job.uid, false)?;
+                        }
+                        if expected_objects.as_ref()
+                            != Some(&inputs::ObjectInventory::capture(&target)?)
+                        {
+                            return Err("coverage_object_inventory_changed".into());
+                        }
+                    }
+                }
+                Ok(result)
             },
             |hash, bytes| {
                 let destination = self

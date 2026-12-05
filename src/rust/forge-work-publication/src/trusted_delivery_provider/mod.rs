@@ -481,6 +481,7 @@ impl TrustedDeliveryPort {
 
 mod actions;
 mod candidate;
+mod merge;
 mod worker;
 
 pub use candidate::submission_request_record;

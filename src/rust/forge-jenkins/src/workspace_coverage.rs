@@ -2,6 +2,19 @@
 use crate::pipeline_policy::branch_line_threshold;
 use serde::{Deserialize, Serialize};
 
+/// Fixed arguments shared by the trusted collector and its canonical policy manifest.
+pub const BUILD_AND_TEST: &[&str] = &[
+    "--workspace",
+    "--offline",
+    "--locked",
+    "--jobs",
+    "4",
+    "--no-report",
+];
+pub const REPORT: &[&str] = &["report", "--json", "--summary-only"];
+pub const PREBUILD_RUNNER: &str = "/usr/bin/true";
+pub const RAW_PROFILE: &str = "forge-%p-%m.profraw";
+
 /// The verifier constructs this from the reporter's own stdout. A delivery
 /// consumer accepts it only inside the protected receipt for the same action.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -11,6 +24,7 @@ pub struct WorkspaceCoverage {
     pub candidate_commit: String,
     pub candidate_tree: String,
     pub report_sha256: String,
+    pub policy_manifest_sha256: String,
     pub required_exclusive_percent: u8,
     pub covered_lines: u64,
     pub measured_lines: u64,
@@ -49,7 +63,13 @@ pub fn qualifying_receipt(result: &serde_json::Value) -> bool {
     ) else {
         return false;
     };
-    proof.qualifies(action, commit, tree)
+    let Some(scope) = result["branch_scope"].as_str() else {
+        return false;
+    };
+    crate::native_policy::requires_workspace_line_coverage(scope) == Ok(true)
+        && crate::native_policy::native_manifest_sha256(scope)
+            .is_ok_and(|expected| expected == proof.policy_manifest_sha256)
+        && proof.qualifies(action, commit, tree)
 }
 
 #[cfg(test)]
@@ -64,6 +84,8 @@ mod tests {
             candidate_commit: commit.clone(),
             candidate_tree: tree.clone(),
             report_sha256: "c".repeat(64),
+            policy_manifest_sha256: crate::native_policy::native_manifest_sha256("branch/test")
+                .unwrap(),
             required_exclusive_percent: 85,
             covered_lines: 85001,
             measured_lines: 100000,
