@@ -2,16 +2,20 @@
 # container and nothing else. Version selection lives in one symlink
 # in a global PVC, never in a pin in a chart, because a hardcoded
 # commit or checksum in the chart blocks the pod every time the thing
-# it names moves. Bindings: none yet — this file is the specification
-# the proxy chart simplification must satisfy.
+# it names moves. The deployment configuration knows only the agent
+# identity and its assigned feature branch. Workspace synchronization
+# itself — the rebase onto main and who repairs its conflicts — is
+# specified in agent_proxy_workspace_sync.feature. Bindings: none
+# yet — this file is the specification the proxy chart
+# simplification must satisfy.
 
 Feature: Agent proxies start from the base container and the global binaries PVC
   Every agent proxy runs the same digest-pinned base image carrying
   the basic Rust tools. At startup the pod brings its own workspace
   and its own binaries up to date by copying, not by proving pins:
-  it fetches the latest of its feature branch and of main, and it
-  copies the latest stable agent binaries from the global PVC into
-  its own long-term PVC.
+  it syncs its workspace with the latest main and its feature
+  branch, and it copies the latest stable agent binaries from the
+  global PVC into its own long-term PVC.
 
   Background:
     Given the global binaries PVC holds the stable agent binaries in versioned directories
@@ -23,19 +27,12 @@ Feature: Agent proxies start from the base container and the global binaries PVC
     Then the pod runs the shared base image with the basic Rust tools
     And no per-agent image is built for the proxy
 
-  Scenario: Startup fetches the feature branch's latest version
-    Given the proxy's feature branch has advanced since the pod last started
-    When the proxy pod starts
-    Then the pod fetches the feature branch from the seed
-    And the workspace checkout fast-forwards to the branch's latest version
-    And no recorded commit is consulted to approve the move
-
-  Scenario: Startup fetches main's latest version without merging it
-    Given main has advanced since the pod last started
-    When the proxy pod starts
-    Then the pod fetches main's latest version into the workspace
-    And the feature branch checkout is not merged with main
-    And a main that would not merge cleanly does not block the startup
+  Scenario: The deployment configuration knows only the agent and its branch
+    Given an agent proxy release is configured
+    When the configuration is read
+    Then it names the agent identity
+    And it names the agent's assigned feature branch
+    And it records no source commit for the workspace or the binaries
 
   Scenario: Startup copies the latest stable binaries through the symlink
     Given the global PVC's "latest" symlink points at a stable version
