@@ -3,7 +3,7 @@
 -- Old binaries use their original RPCs and cannot receive recovery leases.
 -- Drain writes issued under the preceding REST contract before switching the
 -- upstream protocol. The preflight and the real migration take the same locks.
-LOCK TABLE forge_agent.coding_workflow_actions, forge_external_workflow.actions IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE forge_agent.coding_workflow_actions, forge_external_workflow.actions IN ACCESS EXCLUSIVE MODE;
 DO $drain$ BEGIN
     IF EXISTS (SELECT FROM forge_agent.coding_workflow_actions WHERE kind='merge'
                 AND (status='leased' OR (status='pending' AND intent IS NOT NULL)))
@@ -94,6 +94,10 @@ BEGIN
     -- The current protected head may come from a confirmed workflow or the
     -- independent main observer. A failure permits only its admitted repair
     -- root. A pass requires its receipt and durable release operation.
+    -- An initial observer may create a pending baseline for this very OID.
+    -- Acting on an empty set of protected heads would bypass that baseline.
+    IF NOT EXISTS (SELECT FROM forge_agent.delivery_project_main_heads
+                    WHERE (owner_id,project_alias)=(p_owner,p_project)) THEN RETURN false; END IF;
     RETURN NOT EXISTS (
         WITH current_verifications(id) AS (
             SELECT l.verification_id FROM forge_agent.workspace_main_target t

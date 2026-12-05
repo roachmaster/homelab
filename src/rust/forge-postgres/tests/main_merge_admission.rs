@@ -60,6 +60,48 @@ impl Fixture {
             cluster,
         })
     }
+    /// Initial enrollment is intentionally insufficient. Seed a protected passing receipt
+    /// and submit its candidate through the same scoped observer as the installed worker.
+    fn qualify_initial_head(&self) {
+        use forge_work_publication::delivery_stores::{
+            DeliveryStorePort, ObservedReleaseCandidate,
+        };
+        self.seed("INSERT INTO forge_agent.delivery_projects(owner_id,project_alias,repository)
+            VALUES('fixture','homelab','fixture/homelab');
+            INSERT INTO forge_agent.delivery_capability_grants VALUES('forge_coding_reconciler','fixture','homelab','observe',true);
+            INSERT INTO forge_agent.post_merge_verification_grants VALUES('forge_coding_reconciler','fixture','homelab',true)");
+        let mut store = self.store.create();
+        assert!(store.claim("before-first-observation").unwrap().is_none());
+        let db = forge_postgres::delivery_workers_adapter::PgDeliveryWorkers::new(PgConfig {
+            host: self.cluster.root.display().to_string(),
+            user: "forge_coding_reconciler".into(),
+            ..PgConfig::new("fixture")
+        });
+        let head = "b".repeat(40);
+        let tree = "d".repeat(40);
+        let observed = db
+            .delivery_observe("homelab", "fixture/homelab", &head, &tree, None)
+            .unwrap();
+        assert!(store.claim("first-baseline-pending").unwrap().is_none());
+        self.seed("UPDATE forge_agent.delivery_ledger SET verification_status='passed',verification_receipt=
+            jsonb_build_object('result','SUCCESS','cleanup_confirmed',true,'candidate_commit',commit_sha,'candidate_tree',tree_sha)");
+        assert!(store
+            .claim("first-baseline-without-candidate")
+            .unwrap()
+            .is_none());
+        assert!(db
+            .record_release_candidate(ObservedReleaseCandidate {
+                verification: uuid::Uuid::parse_str(observed["verification_id"].as_str().unwrap())
+                    .unwrap(),
+                project: "homelab",
+                repository: "fixture/homelab",
+                commit: &head,
+                tree: &tree,
+                release_baseline: None
+            })
+            .unwrap());
+    }
+
     fn seed(&self, sql: &str) {
         let connection = self.rt.block_on(self.cluster.connect("postgres")).unwrap();
         self.rt.block_on(connection.batch_execute(sql)).unwrap();
@@ -69,6 +111,7 @@ impl Fixture {
 #[test]
 fn native_reconciliation_and_concurrent_external_claims_share_the_project_reservation() {
     let Some(f) = Fixture::start() else { return };
+    f.qualify_initial_head();
     f.seed(r#"INSERT INTO forge_agent.coding_workflows(owner_id,project_alias,root_task_id,policy_digest,snapshot,phase)
         SELECT owner_id,project_alias,id,repeat('a',64),'{}','merging' FROM forge_agent.coding_tasks WHERE title='first';
         INSERT INTO forge_agent.coding_workflow_actions(workflow_id,owner_id,project_alias,kind,source_key,status)
@@ -209,6 +252,7 @@ fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted
 #[test]
 fn mixed_workers_and_main_holds_fence_reobservation_before_the_same_action_can_write() {
     let Some(f) = Fixture::start() else { return };
+    f.qualify_initial_head();
     f.seed(
         "UPDATE forge_external_workflow.workflows SET enabled=false
         WHERE root_task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='second')",
@@ -233,7 +277,6 @@ fn mixed_workers_and_main_holds_fence_reobservation_before_the_same_action_can_w
         )
         .unwrap();
     f.seed("UPDATE forge_external_workflow.actions SET poll_after=clock_timestamp();
-        INSERT INTO forge_agent.delivery_projects(owner_id,project_alias,repository) VALUES('fixture','homelab','fixture/homelab');
         INSERT INTO forge_agent.post_merge_verifications(owner_id,project_alias,source_kind,workflow_id,source_action_id,
         root_task_id,merge_commit,merge_tree,merge_receipt)
         SELECT owner_id,project_alias,'native',gen_random_uuid(),gen_random_uuid(),id,repeat('a',40),repeat('b',40),'{}'
