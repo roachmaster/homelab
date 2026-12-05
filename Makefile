@@ -23,7 +23,7 @@ export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -48,6 +48,7 @@ help:
 	  '  make check-deps        Package DAG and optional-feature regression guard' \
 	  '  make ci                Fixed full + minimal-feature quality gates; no deploy' \
 	  '  make ci-main           Branch gates (make ci) + headless browser QA + live-DB backend suites; main only' \
+	  '  make node-runtime-mount-test  Execute the rendered runtime using Helm and Linux user namespaces' \
 	  '  make backend-suites    Mission Control backend suites, zero silent skips (main only)' \
 	  '  make run ARGS="node.info"  Run the Forge terminal (default: --help)' \
 	  '  make session           Interactive terminal; Ctrl-D or exit finishes' \
@@ -155,6 +156,10 @@ ci:
 	$(MAKE) test lint PACKAGE=forge-ide-web FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) ui-check
 	$(MAKE) ui-qa-check
+
+# Exercise node staging with real read-only mounts, without cluster credentials.
+node-runtime-mount-test:
+	FORGE_SCENE_BDD_EVIDENCE=1 cargo test --manifest-path "$(FORGE_RUST_ROOT)/Cargo.toml" --offline --locked -p forge-scene --test bdd_node_runtime_mounts -- --ignored --nocapture
 
 # Run the backend crates against this checkout. The main gate requires the
 # disposable PostgreSQL fixture to start and verify the candidate SQL.
