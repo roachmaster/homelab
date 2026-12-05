@@ -1035,3 +1035,30 @@ registered Forge command rejects an altered command or executable and
 cleans up the disposable namespace in both cases. The offline Helm test and
 all 11 artifact staging/promotion cases passed. Cluster admission and volume
 behavior still require the protected K3s suite.
+
+The published checkpoint `1db32adb` passed its eleven branch checks and
+measured 158,144 / 219,827 lines. Its 884-row ledger has 663 matched branch
+scenario receipts, 219 without a branch receipt and two historical regressions.
+The verified evidence archive in the input folder is Drive file
+`1Np3cxvzO-A8K_8dd-_EOET3x6VP3U1iC`. At `fda6431c` the same LLVM profile
+measured 158,425 / 220,122 lines (71.971452195%). That candidate remains
+28,679 lines short of strictly greater than 85% at its measured denominator.
+
+The installed runner now selects an author handoff implementation in the normal
+coordinator factory. Stopped AGY-to-Codex handoff preserves the frozen reviewer,
+original stop proof and retry history; a denied grant rolls the transaction
+back. This path is exercised separately from generic portable work transfer.
+The native MCP gateway requires confirmed rollback for a successful read.
+The protected main-lock scenario admits three publications, listens for real
+PostgreSQL notifications and checks that the retired owner cannot release its
+successor's lease. It has been compiled for its protected PG16 suite.
+
+Six additional broker and worker workspace cases enter the installed subscriber
+or reconnect socket and observe the registered proxy's durable Job intents.
+The forge-host library passed 43 tests. At `0dbb8f12` all 208 forge-work-worker
+unit cases and nine real Git component cases passed. A rejected feature push
+protects the competing revision and both writers' edits; a second lease must
+obtain fresh candidate approval. Installing the protected verifier-to-publisher
+handoff, portable cross-agent feature work, the complete global bundle and
+independent role activation remain outstanding. Branch fixtures do not certify
+PostgreSQL locks, JetStream permissions or PVC activation on the cluster.
