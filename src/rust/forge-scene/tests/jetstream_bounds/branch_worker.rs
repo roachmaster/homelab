@@ -309,3 +309,6 @@ fn a_message_for_another_pool_never_opens_postgres_or_acknowledges() {
 
 #[path = "duplicate_window.rs"]
 mod duplicate_window;
+
+#[path = "branch_advisory.rs"]
+mod branch_advisory;

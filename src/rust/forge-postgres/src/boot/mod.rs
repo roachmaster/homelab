@@ -68,6 +68,7 @@ pub(crate) use ci_event_delivery::{compose_ci_events, SharedCiObserver};
 
 pub(crate) mod compatibility;
 pub mod config;
+pub mod delivery_advisory;
 #[cfg(feature = "jetstream")]
 pub mod jetstream_relay;
 #[cfg(feature = "jetstream")]

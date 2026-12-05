@@ -1,8 +1,9 @@
 //! Installed relay adapters for publishing committed rows and durably recording broker incidents.
-use crate::jetstream_outbox::PgDeliveryAlerts;
+pub use super::delivery_advisory::consume_advisory;
+use super::delivery_advisory::{AdvisoryDelivery, AdvisoryPull};
 use forge_clients::jetstream::{
-    AcknowledgeClient, JetStreamSession, PublishRequest, PullClient, PullRequest,
-    ADVISORY_CONSUMER, ADVISORY_STREAM,
+    AcknowledgeClient, Delivery, JetStreamError, JetStreamSession, PublishRequest, PullClient,
+    PullRequest, ADVISORY_CONSUMER, ADVISORY_STREAM,
 };
 use forge_core::io_client::IoClient;
 use forge_work::event_delivery::{DeliveryError, DeliveryEvent, PublishReceipt};
@@ -32,43 +33,61 @@ impl IoClient for Publisher<'_> {
     }
 }
 
-/// Consume one durable broker incident. An unconfirmed SQL write or lost
-/// broker ACK is retried using the original server advisory identity.
-pub fn consume_advisory(
-    session: &JetStreamSession,
-    store: &PgDeliveryAlerts,
-) -> Result<(), DeliveryError> {
-    let broker_error =
-        |e: forge_clients::jetstream::JetStreamError| DeliveryError::Publisher(e.to_string());
-    store.check_ready()?;
-    let Some(message) = PullClient(session)
-        .execute(PullRequest {
-            stream: ADVISORY_STREAM,
-            consumer: ADVISORY_CONSUMER.into(),
-            wait: Duration::from_millis(100),
-        })
-        .map_err(broker_error)?
-    else {
-        return Ok(());
-    };
-    let ack = AcknowledgeClient {
-        session,
-        delivery: &message,
-    };
-    let result = forge_work::event_delivery::max_delivery::record_before_ack(
-        message.subject(),
-        message.payload(),
-        |a| {
-            session
-                .original_dispatch_id(&message, &a.pool, a.sequence as u64)
-                .map_err(broker_error)
-        },
-        store,
-        || ack.execute(()).map_err(broker_error),
-    );
-    if result.is_err() {
-        ack.retry_after(Duration::from_secs(5))
-            .map_err(broker_error)?;
+fn transport_error(error: JetStreamError) -> DeliveryError {
+    DeliveryError::Publisher(error.to_string())
+}
+
+struct PulledAdvisory<'a> {
+    session: &'a JetStreamSession,
+    delivery: Delivery,
+}
+
+impl AdvisoryPull for JetStreamSession {
+    fn pull(
+        &self,
+        wait: Duration,
+    ) -> Result<Option<Box<dyn AdvisoryDelivery + '_>>, DeliveryError> {
+        let message = PullClient(self)
+            .execute(PullRequest {
+                stream: ADVISORY_STREAM,
+                consumer: ADVISORY_CONSUMER.into(),
+                wait,
+            })
+            .map_err(transport_error)?;
+        Ok(message.map(|delivery| {
+            Box::new(PulledAdvisory {
+                session: self,
+                delivery,
+            }) as Box<dyn AdvisoryDelivery>
+        }))
     }
-    result
+}
+
+impl PulledAdvisory<'_> {
+    fn reply(&self) -> AcknowledgeClient<'_> {
+        AcknowledgeClient {
+            session: self.session,
+            delivery: &self.delivery,
+        }
+    }
+}
+
+impl AdvisoryDelivery for PulledAdvisory<'_> {
+    fn subject(&self) -> &str {
+        self.delivery.subject()
+    }
+    fn payload(&self) -> &[u8] {
+        self.delivery.payload()
+    }
+    fn original_event(&self, pool: &str, sequence: u64) -> Result<Option<String>, DeliveryError> {
+        self.session
+            .original_dispatch_id(&self.delivery, pool, sequence)
+            .map_err(transport_error)
+    }
+    fn acknowledge(&self) -> Result<(), DeliveryError> {
+        self.reply().execute(()).map_err(transport_error)
+    }
+    fn retry_after(&self, delay: Duration) -> Result<(), DeliveryError> {
+        self.reply().retry_after(delay).map_err(transport_error)
+    }
 }
