@@ -509,6 +509,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=67) A
 \ir migrations/0067_workspace_wakeup_publication.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(67,'workspace_wakeup_publication');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=68) AS apply_0068
+\gset
+\if :apply_0068
+\ir migrations/0068_main_merge_admission.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(68,'main_merge_admission');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

@@ -66,6 +66,12 @@ impl DeliveryStorePort for Store {
     ) -> Result<Value, ProviderError> {
         panic!("unused")
     }
+    fn record_release_candidate(
+        &self,
+        _: crate::delivery_stores::ObservedReleaseCandidate<'_>,
+    ) -> Result<bool, ProviderError> {
+        unreachable!("unexpected release observation")
+    }
     fn delivery_release_claim(&self, _: &str) -> Result<Option<Value>, ProviderError> {
         let mut s = self.0.lock().unwrap();
         assert!(

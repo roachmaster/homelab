@@ -677,9 +677,34 @@ impl SourceObserver {
             )
             .map_err(|error| error.to_string())?;
         let tree = validate_sha(tree.trim()).map_err(|error| error.to_string())?;
-        self.store
+        let observed = self
+            .store
             .delivery_observe(&project, &repository, &commit, &tree, previous.as_deref())
             .map_err(provider_message)?;
+        if observed["candidate_due"] == true {
+            let verification = observed["verification_id"]
+                .as_str()
+                .and_then(|v| uuid::Uuid::parse_str(v).ok())
+                .ok_or("invalid protected verification identity")?;
+            let baseline = self
+                .delivery
+                .release_baseline(&project, &commit)
+                .map_err(|e| e.to_string())?;
+            if !self
+                .store
+                .record_release_candidate(crate::delivery_stores::ObservedReleaseCandidate {
+                    project: &project,
+                    repository: &repository,
+                    verification,
+                    commit: &commit,
+                    tree: &tree,
+                    release_baseline: baseline.as_deref(),
+                })
+                .map_err(provider_message)?
+            {
+                return Err("main verification changed during release observation".into());
+            }
+        }
         Ok(true)
     }
 }

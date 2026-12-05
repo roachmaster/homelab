@@ -50,6 +50,16 @@ pub trait MergeStorePort: Send + Sync {
     ) -> Result<Value, NativeMergeFailureError>;
 }
 
+/// A protected observer has verified the exact release ref or its absence.
+pub struct ObservedReleaseCandidate<'a> {
+    pub project: &'a str,
+    pub repository: &'a str,
+    pub verification: uuid::Uuid,
+    pub commit: &'a str,
+    pub tree: &'a str,
+    pub release_baseline: Option<&'a str>,
+}
+
 /// The delivery + release claim families (one store in
 /// Python; post-merge verification rides the delivery family
 /// through DeliveryVerificationStore below).
@@ -82,6 +92,10 @@ pub trait DeliveryStorePort: Send + Sync {
         tree_sha: &str,
         expected_previous_commit: Option<&str>,
     ) -> Result<Value, ProviderError>;
+    fn record_release_candidate(
+        &self,
+        observation: ObservedReleaseCandidate<'_>,
+    ) -> Result<bool, ProviderError>;
     fn delivery_release_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError>;
     fn delivery_release_renew(&self, job: &Value) -> Result<bool, ProviderError>;
     fn delivery_release_start_allowed(&self, job: &Value) -> Result<bool, ProviderError>;

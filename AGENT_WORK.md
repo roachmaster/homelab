@@ -10,6 +10,20 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
+At `6f051f76` the same toolchain and LLVM profile measured 154,551 of
+215,499 executable lines. This was 71.717734%, with 60,948 uncovered. The
+strictly greater than 85% requirement was 28,624 lines away. The frozen
+source, JSON, LCOV, AST mapping, and individual gate logs are in
+`check-6f051f76` under the evidence directory above.
+
+The native and external main claimants now use a common project reservation.
+A reclaimed merge with a saved submission is limited to observation. The
+registered periodic source observer records the first release delta from an
+exact remote ref and stores its verified main receipt before opening admission.
+A failed main selects only its admitted repair root. The PostgreSQL 16
+contention and receipt tests require the protected fixture. Existing historical
+native actions already escalated to needs_reconcile retain their evidence.
+
 The Pod now stages Forge and vendor executables as one verified local bundle.
 Its staged proxy sends only a wake byte to a fixed Unix socket. A separate
 trusted coordinator uses the existing K3s peer-authenticated PostgreSQL socket
@@ -69,8 +83,8 @@ identify the pending controller, subscribers and protected release handoffs.
 The workspace ledger and proxy factory share an owner-scoped PostgreSQL
 transaction. The Forge Scene tests drive a conflict from sync into the repair
 port with the assigned claim and one durable lease. The installed agent proxy
-records desired state from confirmed merges and still needs the JetStream
-consumer and lease-fenced adapters for all PVC writers. Run the protected main backend suite
+consumes JetStream merge wakeups against durable desired state. The trusted
+Job controller and lease-fenced adapters for all PVC writers are still open. Run the protected main backend suite
 to verify migration 62 and row contention against disposable PostgreSQL 16.
 
 The host-only `forge-k8s runtime-release-promote` command validates the protected

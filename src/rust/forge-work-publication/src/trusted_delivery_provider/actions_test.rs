@@ -940,3 +940,6 @@ mod candidate_workflow_tests;
 
 #[path = "worker_flow_tests.rs"]
 mod worker_flow_tests;
+
+#[path = "release_baseline_tests.rs"]
+mod release_baseline;

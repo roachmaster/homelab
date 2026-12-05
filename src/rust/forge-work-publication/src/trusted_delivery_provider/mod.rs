@@ -229,6 +229,73 @@ impl TrustedDeliveryPort {
         Ok(observed)
     }
 
+    /// Confirm exact release membership in the locally verified main history.
+    /// Only successful ls-remote with empty output proves first promotion.
+    pub fn release_baseline(
+        &mut self,
+        alias: &str,
+        commit: &str,
+    ) -> DeliveryResult<Option<String>> {
+        let candidate = sha(commit)?;
+        let project = self
+            .config
+            .projects
+            .get(alias)
+            .cloned()
+            .ok_or_else(|| DeliveryError::Value("Unconfigured release project".into()))?;
+        let remote = format!("https://github.com/{}.git", project.repository);
+        let reference = "refs/heads/release";
+        let output = self.git(
+            Some(&project.canonical_repo),
+            &[
+                "-c",
+                "credential.helper=!/usr/bin/gh auth git-credential",
+                "ls-remote",
+                "--refs",
+                "--",
+                &remote,
+                reference,
+            ],
+            None,
+            None,
+            45.0,
+        )?;
+        if output.is_empty() {
+            return Ok(None);
+        }
+        let line = std::str::from_utf8(&output)
+            .ok()
+            .and_then(|line| line.strip_suffix('\n'))
+            .and_then(|line| line.split_once('\t'));
+        let Some((tip, name)) = line else {
+            return value_error("Ambiguous release reference");
+        };
+        if name != reference {
+            return value_error("Unexpected release reference");
+        }
+        let tip = sha(tip)?;
+        // A commit which is an ancestor must be present with the verified main.
+        // Missing objects, diverged refs and command errors cannot yield a candidate.
+        let outside = self.git(
+            Some(&project.canonical_repo),
+            &[
+                "rev-list",
+                "--max-count=1",
+                "--count",
+                &tip,
+                "--not",
+                &candidate,
+            ],
+            None,
+            None,
+            45.0,
+        )?;
+        if outside != b"0\n" {
+            return value_error("Release is outside the verified main history");
+        }
+        Ok(Some(tip))
+    }
+
     pub fn directory(&self, request: &Value) -> DeliveryResult<PathBuf> {
         validate_uid(request["action_id"].as_str().unwrap_or_default())?;
         validate_uid(request["workflow_id"].as_str().unwrap_or_default())?;

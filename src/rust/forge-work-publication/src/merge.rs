@@ -703,6 +703,11 @@ impl MergeWorker {
             self.provider.validate_intent(job, &intent_value)?;
             require_lease().map_err(ProviderError::Publication)?;
             if !self.provider.reconcile(job, &intent_value)? {
+                if job["observation_only"].as_bool() == Some(true) {
+                    return Err(ProviderError::Publication(PublicationError::Code(
+                        "merge_main_requires_reverification".into(),
+                    )));
+                }
                 if reservation.is_some() {
                     if let Some(branch_provider) = self.branch_provider.as_mut() {
                         branch_provider.verify_merge_owner(job)?;
@@ -776,7 +781,11 @@ impl MergeWorker {
                     merged = true
                 }
             }
-            let mutable = mutable || (remote_merged && !merged);
+            // Keep the original lease reclaimable when a write may still be
+            // in flight or its local source synchronization has not finished.
+            if (mutable || remote_merged) && !merged {
+                return Ok(());
+            }
             let code = error_code(error, "merge_unavailable");
             let current_main = if no_merge_confirmed && self.repair_sources.is_some() {
                 self.provider.main_head(job).ok()
@@ -839,8 +848,6 @@ impl MergeWorker {
                 job,
                 if merged {
                     "merged"
-                } else if mutable {
-                    "needs_reconcile"
                 } else {
                     "handoff"
                 },
