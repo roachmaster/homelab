@@ -73,8 +73,18 @@ pub(super) fn is_hex(value: &str, length: usize) -> bool {
 /// Reads needed to verify a saved native CI pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PassProofRead {
-    WorkerOwned { path: PathBuf, owner_uid: u32 },
-    RootOwned { path: PathBuf, maximum_bytes: usize },
+    /// Bounded result written by the root CI verifier into its configured results directory.
+    VerificationResult {
+        path: PathBuf,
+    },
+    WorkerOwned {
+        path: PathBuf,
+        owner_uid: u32,
+    },
+    RootOwned {
+        path: PathBuf,
+        maximum_bytes: usize,
+    },
 }
 
 /// Filesystem client for the trusted proof store. Ownership, path safety,
@@ -89,6 +99,9 @@ impl IoClient for ProtectedPassProofFiles {
 
     fn execute(&self, request: PassProofRead) -> Result<Vec<u8>, WorkError> {
         match request {
+            PassProofRead::VerificationResult { path } => {
+                read_private(&path, 262144, Some(0)).map_err(WorkError::store)
+            }
             PassProofRead::WorkerOwned { path, owner_uid } => {
                 read_private(&path, 262144, Some(owner_uid)).map_err(WorkError::store)
             }

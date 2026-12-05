@@ -348,7 +348,13 @@ impl TrustedDeliveryPort {
                 "summary": "The finished Jenkins build has no trusted verification receipt.",
             }));
         }
-        let raw = read_private(&result_file, 262144, Some(0))?;
+        let raw = self
+            .pass_files
+            .execute(PassProofRead::VerificationResult { path: result_file })
+            .map_err(|error| match error {
+                WorkError::Store { message } => DeliveryError::value(message),
+                other => DeliveryError::Unavailable(other.to_string()),
+            })?;
         let result = parse_json(&raw)?;
         for key in [
             "action_id",
@@ -436,6 +442,15 @@ impl TrustedDeliveryPort {
             && result["cleanup_confirmed"] == Value::Bool(true)
             && complete
         {
+            if plan.profile == forge_jenkins::native_policy::NATIVE_PROFILE && plan.scope == "main"
+            {
+                forge_jenkins::native_policy::verify_main_release_receipt(
+                    &result,
+                    record["action_id"].as_str().unwrap_or_default(),
+                    record["candidate_commit"].as_str().unwrap_or_default(),
+                )
+                .map_err(DeliveryError::value)?;
+            }
             receipt["result"] = json!("SUCCESS");
             receipt["jenkins_result"] = value["result"].clone();
             let summary = if plan.profile == crate::ci_contract::LEGACY_PROFILE {
