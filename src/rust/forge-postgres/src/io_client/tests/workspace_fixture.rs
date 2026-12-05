@@ -23,6 +23,7 @@ pub struct WorkspaceDatabase {
     saved: Mutex<Option<Value>>,
     desired: Mutex<Option<Target>>,
     orders: Mutex<BTreeMap<Uuid, Value>>,
+    sequence: Mutex<Vec<Uuid>>,
     observations: Mutex<BTreeMap<Uuid, Value>>,
 }
 impl WorkspaceDatabase {
@@ -76,12 +77,14 @@ impl TransactionClient for WorkspaceDatabase {
             saved: saved.clone(),
             desired: self.desired.lock().unwrap().clone(),
             locked: false,
+            sequence: self.sequence.lock().unwrap().clone(),
             orders: self.orders.lock().unwrap().clone(),
             observations: self.observations.lock().unwrap().clone(),
         };
         body(&mut Tx::new(&mut transaction))?;
         *saved = transaction.saved;
         *self.orders.lock().unwrap() = transaction.orders;
+        *self.sequence.lock().unwrap() = transaction.sequence;
         Ok(())
     }
 }
@@ -91,6 +94,7 @@ struct Row {
     desired: Option<Target>,
     saved: Option<Value>,
     locked: bool,
+    sequence: Vec<Uuid>,
     orders: std::collections::BTreeMap<Uuid, Value>,
     observations: BTreeMap<Uuid, Value>,
 }
@@ -153,6 +157,9 @@ impl StatementClient for Row {
                 assert_eq!(writer["target"]["revision"], main);
                 let intent = serde_json::json!({"kind":kind,"assignment":state["assignment"],"main":main,"lease":lease,
                     "repair":if kind=="Repair" {state["repair"].clone()} else {Value::Null}});
+                if !self.orders.contains_key(&lease) {
+                    self.sequence.push(lease);
+                }
                 assert_eq!(
                     self.orders.entry(lease).or_insert_with(|| intent.clone()),
                     &intent

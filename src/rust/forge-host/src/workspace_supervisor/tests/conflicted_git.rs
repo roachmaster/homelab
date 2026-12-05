@@ -215,7 +215,7 @@ struct World {
 }
 impl World {
     fn start(&mut self) -> Result<(), String> {
-        let e = Environment::new();
+        let e = self.env.take().unwrap_or_else(Environment::new);
         let assignment = grok_assignment();
         let proxy = installed_workspace_proxy_with(
             assignment.clone(),
@@ -236,9 +236,14 @@ impl World {
         }
         self.ready = e.exchange(&mut health, &proxy, Request::Readiness)?;
         self.before = e.db.committed_state().ok_or("missing persisted repair")?;
+        self.held = self.ordinary_held(&e)?;
+        self.env = Some(e);
+        Ok(())
+    }
+    fn ordinary_held(&self, e: &Environment) -> Result<bool, String> {
         let store = Registry::new()
             .register(register_workspace_store_with(
-                assignment,
+                grok_assignment(),
                 OTHER.parse().unwrap(),
                 e.db.clone(),
             )?)
@@ -249,10 +254,7 @@ impl World {
             .1
             .create()
             .unwrap();
-        self.held =
-            !store.acquire_feature("10000000-0000-4000-8000-000000000028".parse().unwrap())?;
-        self.env = Some(e);
-        Ok(())
+        Ok(!store.acquire_feature("10000000-0000-4000-8000-000000000028".parse().unwrap())?)
     }
     fn restart(&mut self) -> Result<(), String> {
         let e = self.env.as_ref().unwrap();
@@ -273,6 +275,40 @@ impl World {
         self.after =
             e.db.committed_state()
                 .ok_or("missing repair after restart")?;
+        Ok(())
+    }
+    fn exhaust(&mut self) -> Result<(), String> {
+        let e = self.env.as_ref().unwrap();
+        let a = grok_assignment();
+        let proxy = installed_workspace_proxy_with(a.clone(), a.coordinator_id()?, e.db.clone())?;
+        let mut health = CoordinatorHealth::default();
+        for action in ["continue", "continue", "abort"] {
+            e.poll_writer()?;
+            let grant: Value = serde_json::from_str(
+                e.wire.0.lock().unwrap().map["data"]["order.json"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap();
+            ensure(
+                grant["repair"]["task_id"] == self.before["repair"]["task_id"],
+                "repair identity changed",
+            )?;
+            let observed = e.wire.0.lock().unwrap().pod.clone().unwrap();
+            ensure(
+                observed["metadata"]["annotations"]["forge.thedevex.com/workspace-action"]
+                    == action,
+                "incorrect repair action",
+            )?;
+            for _ in 0..2 {
+                ensure(
+                    e.exchange(&mut health, &proxy, Request::Turn)?,
+                    "lost repair turn",
+                )?;
+            }
+        }
+        self.after = e.db.committed_state().ok_or("missing terminal state")?;
+        self.ready = e.exchange(&mut health, &proxy, Request::Readiness)?;
         Ok(())
     }
     fn owner(&self) -> Result<(), String> {
@@ -299,13 +335,34 @@ impl World {
 #[test]
 fn the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_restart() {
     let steps=Steps::<World>::new()
-        .given("a rebase onto main can stop on a source conflict in the agent's workspace",|_,_|Ok(()))
+        .given("a rebase onto main can stop on a source conflict in the agent's workspace",|w,_|{
+            w.env=Some(Environment::new()); Ok(())
+        })
         .when("the proxy detects a rebase conflict during synchronization",|w,_|w.start())
         .then("the proxy pod stays healthy for status, heartbeats, and repair execution",|w,_|ensure(w.ready,"repair turns did not renew coordinator health"))
         .then("exactly one conflict-resolution assignment is queued for the proxy's own agent rather than the orchestrator",|w,_|w.owner())
         .then("the workspace remains in the conflicted rebase state while new ordinary feature claims for that branch are deferred",|w,_|{
             let checkout=w.env.as_ref().unwrap().repos.root.join("checkout");
             ensure(w.held && checkout.join(".git/rebase-merge").is_dir() && git(&checkout,&["diff","--diff-filter=U","--name-only"])=="shared","feature work acquired the conflicted checkout or the conflict was discarded")
+        })
+        .given("the proxy can bound automatic conflict repair to one retry and record the pre-rebase branch tip",|w,_|w.start())
+        .when("the owning agent's initial conflict repair fails and the single retry also fails",|w,_|w.exhaust())
+        .then("the proxy aborts the in-progress rebase and restores the clean pre-rebase branch checkout",|w,_|{
+            let repos=&w.env.as_ref().unwrap().repos;
+            let checkout=repos.root.join("checkout");
+            ensure(git(&checkout,&["rev-parse","HEAD"])==repos.feature && git(&checkout,&["branch","--show-current"])=="feature/grok" &&
+                !checkout.join(".git/rebase-merge").exists() && git(&checkout,&["status","--porcelain"]).is_empty(),"checkpoint or clean branch was not restored")
+        })
+        .then("the proxy stays running with the repair surfaced in a terminal failed state",|w,_|{
+            let failed=&w.after["repair"]["stage"]["failed"];
+            ensure(w.ready && failed["restored"]==w.before["repair"]["conflict"]["feature_revision"] &&
+                ["first_error","retry_error"].iter().all(|s|failed[s].as_str().is_some_and(|v|!v.is_empty())) && w.after["writer"].is_null(),"terminal repair is missing its evidence")
+        })
+        .then("ordinary feature publication on that branch remains held with no further automatic retry",|w,_|{
+            let e=w.env.as_ref().unwrap();
+            let orders=e.db.orders();
+            ensure(w.ordinary_held(e)? && orders.len()==4 && e.wire.0.lock().unwrap().creates==4 &&
+                git(&e.repos.remote,&["rev-parse","refs/heads/feature/grok"])==e.repos.feature,"unexpected retry, lease or push")
         })
         .given("the proxy can persist active conflict-repair state across pod restarts",|w,_|w.start())
         .when("the proxy pod restarts while a conflict repair is already in progress",|w,_|w.restart())
@@ -326,11 +383,12 @@ fn the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_r
             &steps,
             &[
                 "A conflict is assigned to the proxy's own agent while ordinary work waits",
-                "A restart during repair resumes the same assignment without restarting sync"
+                "A restart during repair resumes the same assignment without restarting sync",
+                "A failed repair is retried once and then aborts back to the pre-rebase checkout"
             ]
         )
         .unwrap()
         .scenarios,
-        2
+        3
     );
 }

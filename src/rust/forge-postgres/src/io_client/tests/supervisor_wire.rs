@@ -33,6 +33,9 @@ impl StatementClient for SupervisorWire {
     fn execute(&mut self, s: Statement<'_>) -> Result<StatementResult, AdapterError> {
         let saved = self.0.saved.lock().unwrap();
         let orders = self.0.orders.lock().unwrap();
+        let sequence = self.0.sequence.lock().unwrap();
+        let generation =
+            |lease: &Uuid| (sequence.iter().position(|id| id == lease).unwrap() + 1) as i64;
         let mut observations = self.0.observations.lock().unwrap();
         match s.sql {
             "SELECT forge_workspace_supervisor_api.probe($1,$2,$3,$4)" => {
@@ -73,7 +76,7 @@ impl StatementClient for SupervisorWire {
                     rows.push(DatabaseRow::fixture(vec![
                         FixtureColumn::new("lease", Type::UUID, lease),
                         FixtureColumn::new("intent", Type::JSONB, intent),
-                        FixtureColumn::new("generation", Type::INT8, &1i64),
+                        FixtureColumn::new("generation", Type::INT8, &generation(lease)),
                         FixtureColumn::new("job_uid", Type::UUID, &uid("job_uid")),
                         FixtureColumn::new("pod_uid", Type::UUID, &uid("pod_uid")),
                     ]));
@@ -93,7 +96,7 @@ impl StatementClient for SupervisorWire {
                     let mut g = orders[&lease].clone();
                     g["job_uid"] = json!(job);
                     g["pod_uid"] = json!(pod);
-                    g["generation"] = json!(1);
+                    g["generation"] = json!(generation(&lease));
                     g
                 });
                 Ok(one(FixtureColumn::new("bind_pod", Type::JSONB, &grant)))

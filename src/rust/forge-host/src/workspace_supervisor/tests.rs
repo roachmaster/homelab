@@ -19,47 +19,8 @@ const POD: &str = "44d4fac6-0c9d-47b1-9153-f94d365624e6";
 const OTHER: &str = "191bea99-50a1-4716-a21d-91a651252970";
 const MAP: &str = "/api/v1/namespaces/cicd/configmaps/forge-grok-writer-grant";
 const JOBS: &str = "/apis/batch/v1/namespaces/cicd/jobs";
-#[derive(Default)]
-struct Objects {
-    job: Option<Value>,
-    pod: Option<Value>,
-    map: Value,
-    creates: usize,
-    writes: usize,
-}
-#[derive(Clone, Default)]
-struct Wire(Arc<Mutex<Objects>>);
-impl IoClient for Wire {
-    type Request = ApiRequest;
-    type Response = ApiReply;
-    type Error = String;
-    fn execute(&self, q: ApiRequest) -> Result<ApiReply, String> {
-        let mut state = self.0.lock().unwrap();
-        let (status,body)=match q{
-            ApiRequest::Get(p) if p==MAP=>(200,state.map.clone()),
-            ApiRequest::Get(p) if p==format!("/api/v1/namespaces/cicd/pods?labelSelector=batch.kubernetes.io%2Fcontroller-uid%3D{JOB}&limit=8")=>(200,json!({"apiVersion":"v1","kind":"PodList","items":state.pod.clone().into_iter().collect::<Vec<_>>()})),
-            ApiRequest::Get(p) if p.starts_with(&format!("{JOBS}/forge-ws-"))=>match &state.job{
-                Some(job)=>{assert!(p.ends_with(job["metadata"]["name"].as_str().unwrap()));(200,job.clone())}
-                None=>(404,json!({}))
-            },
-            ApiRequest::Create(p,mut job) if p==JOBS=>{
-                assert!(state.job.is_none());state.creates+=1;
-                job["metadata"]["uid"]=json!(JOB);
-                let mut pod=job["spec"]["template"].clone();
-                pod["apiVersion"]=json!("v1");pod["kind"]=json!("Pod");
-                pod["metadata"]["uid"]=json!(POD);pod["metadata"]["namespace"]=json!("cicd");
-                pod["metadata"]["ownerReferences"]=json!([{"apiVersion":"batch/v1","kind":"Job","controller":true,"uid":JOB,"name":job["metadata"]["name"]}]);
-                pod["status"]=json!({"phase":"Pending"});state.pod=Some(pod);state.job=Some(job);(409,json!({}))
-            },
-            ApiRequest::Replace(p,mut map) if p==MAP=>{
-                assert_eq!(map["metadata"]["resourceVersion"],state.map["metadata"]["resourceVersion"]);state.writes+=1;
-                map["metadata"]["resourceVersion"]=json!(format!("{}",state.writes+1));state.map=map.clone();(200,map)
-            },
-            _=>panic!("unexpected workspace Kubernetes request"),
-        };
-        Ok(ApiReply { status, body })
-    }
-}
+mod kube_wire;
+use kube_wire::Wire;
 fn template() -> Value {
     let metadata = json!({"labels":{"forge.thedevex.com/workspace-agent":"grok","forge.thedevex.com/workspace-lease":"@lease"},"annotations":{"forge.thedevex.com/workspace-action":"@action"}});
     json!({"grok":{"kind":"Job","apiVersion":"batch/v1","metadata":{"namespace":"cicd","name":"@job"},"spec":{"template":{"metadata":metadata,"spec":{
