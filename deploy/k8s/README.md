@@ -586,3 +586,16 @@ and broker outages.
    - Tier 2 (`component_workflows`): `MemoryProcessClient` + `MemoryFsClient` + `MemoryHttpProbeClient` driving every `forge-k8s` Task.
    - Tier 3 (`static_helm_contract`): static manifest & contract verification (`--ignored` runs real `helm lint`/`helm template` when `helm` is present).
    - Tier 4 (`live_k3s_smoke`): `#[ignore]` live cluster smoke gated by `FORGE_K8S_LIVE_SMOKE=1` with isolated timestamped namespace and confirmed cleanup.
+
+### Release source promotion
+
+After schema 79, the publication worker can advance the release ref for a
+registered repository. Enable source observation in the worker and apply
+`environments/mission-control/forge-release-ref-access.yaml` through the
+reviewed Forge PostgreSQL management workflow. The declaration requires
+the existing observation and post-merge verification grants. The writer
+uses its existing scoped GitHub identity. It records its attempt before
+submitting a create-only or fast-forward request, then reads the exact
+upstream ref before queuing a build. A lost response is recoverable on
+the next observation. The build order identifies the source, tree and
+protected main receipt. Role artifact activation has its own admission.

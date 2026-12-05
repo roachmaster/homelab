@@ -20,6 +20,8 @@ use crate::trusted_delivery::{
 use forge_core::io_client::IoClient;
 use forge_work::WorkError;
 
+mod release_ref;
+
 pub(super) fn value_error<T>(message: &str) -> DeliveryResult<T> {
     Err(DeliveryError::value(message.to_string()))
 }
@@ -79,6 +81,7 @@ impl TrustedDeliveryPort {
             ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
             ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
             ("GIT_NO_REPLACE_OBJECTS".to_string(), "1".to_string()),
+            ("GIT_GRAFT_FILE".to_string(), "/dev/null".to_string()),
             ("GIT_AUTHOR_NAME".to_string(), "Forge publisher".to_string()),
             (
                 "GIT_COMMITTER_NAME".to_string(),
@@ -199,10 +202,19 @@ impl TrustedDeliveryPort {
             return value_error("Invalid source ref");
         }
         let observed = sha(result["object"]["sha"].as_str().unwrap_or_default())?;
-        let repository = project.canonical_repo.clone();
+        self.ensure_commit_object(&project.canonical_repo, &project.repository, &observed)?;
+        Ok(observed)
+    }
+
+    fn ensure_commit_object(
+        &mut self,
+        repository: &Path,
+        project: &str,
+        observed: &str,
+    ) -> DeliveryResult<()> {
         let verify = format!("{observed}^{{commit}}");
         let available = self.git_text(
-            Some(&repository),
+            Some(repository),
             &["rev-parse", "--verify", &verify],
             None,
             None,
@@ -211,9 +223,9 @@ impl TrustedDeliveryPort {
         let available = match available {
             Ok(text) => text,
             Err(DeliveryError::Publication(_)) => {
-                let remote = format!("https://github.com/{}.git", project.repository);
+                let remote = format!("https://github.com/{project}.git");
                 self.git(
-                    Some(&repository),
+                    Some(repository),
                     &[
                         "-c",
                         "credential.helper=!/usr/bin/gh auth git-credential",
@@ -223,14 +235,14 @@ impl TrustedDeliveryPort {
                         "--no-write-fetch-head",
                         "--",
                         &remote,
-                        &observed,
+                        observed,
                     ],
                     None,
                     None,
                     45.0,
                 )?;
                 self.git_text(
-                    Some(&repository),
+                    Some(repository),
                     &["rev-parse", "--verify", &verify],
                     None,
                     None,
@@ -242,74 +254,66 @@ impl TrustedDeliveryPort {
         if available != observed {
             return value_error("Configured source object identity changed");
         }
-        Ok(observed)
+        Ok(())
     }
 
     /// Confirm exact release membership in the locally verified main history.
-    /// Only successful ls-remote with empty output proves first promotion.
+    /// Only a repository-confirmed absent ref proves first promotion.
     pub fn release_baseline(
         &mut self,
         alias: &str,
         commit: &str,
     ) -> DeliveryResult<Option<String>> {
         let candidate = sha(commit)?;
+        let Some(tip) = self.release_head(alias)? else {
+            return Ok(None);
+        };
+        if !self.release_ancestor(alias, &tip, &candidate)? {
+            return value_error("Release is outside the verified main history");
+        }
+        Ok(Some(tip))
+    }
+
+    pub(crate) fn release_ancestor(
+        &mut self,
+        alias: &str,
+        ancestor: &str,
+        descendant: &str,
+    ) -> DeliveryResult<bool> {
+        if ancestor == descendant {
+            return Ok(true);
+        }
         let project = self
             .config
             .projects
             .get(alias)
             .cloned()
             .ok_or_else(|| DeliveryError::Value("Unconfigured release project".into()))?;
-        let remote = format!("https://github.com/{}.git", project.repository);
-        let reference = "refs/heads/release";
-        let output = self.git(
-            Some(&project.canonical_repo),
-            &[
-                "-c",
-                "credential.helper=!/usr/bin/gh auth git-credential",
-                "ls-remote",
-                "--refs",
-                "--",
-                &remote,
-                reference,
-            ],
-            None,
-            None,
-            45.0,
-        )?;
-        if output.is_empty() {
-            return Ok(None);
-        }
-        let line = std::str::from_utf8(&output)
-            .ok()
-            .and_then(|line| line.strip_suffix('\n'))
-            .and_then(|line| line.split_once('\t'));
-        let Some((tip, name)) = line else {
-            return value_error("Ambiguous release reference");
+        let repo = &project.canonical_repo;
+        let args = [
+            "rev-list",
+            "--max-count=1",
+            "--count",
+            ancestor,
+            "--not",
+            descendant,
+        ];
+        let outside = match self.git(Some(repo), &args, None, None, 45.0) {
+            Ok(outside) => outside,
+            Err(DeliveryError::Publication(_)) => {
+                // The upstream release may include objects that have never belonged
+                // to the local main checkout. Fetch only the observed OIDs.
+                self.ensure_commit_object(repo, &project.repository, ancestor)?;
+                self.ensure_commit_object(repo, &project.repository, descendant)?;
+                self.git(Some(repo), &args, None, None, 45.0)?
+            }
+            Err(e) => return Err(e),
         };
-        if name != reference {
-            return value_error("Unexpected release reference");
+        match outside.as_slice() {
+            b"0\n" => Ok(true),
+            b"1\n" => Ok(false),
+            _ => value_error("Invalid release ancestry observation"),
         }
-        let tip = sha(tip)?;
-        // A commit which is an ancestor must be present with the verified main.
-        // Missing objects, diverged refs and command errors cannot yield a candidate.
-        let outside = self.git(
-            Some(&project.canonical_repo),
-            &[
-                "rev-list",
-                "--max-count=1",
-                "--count",
-                &tip,
-                "--not",
-                &candidate,
-            ],
-            None,
-            None,
-            45.0,
-        )?;
-        if outside != b"0\n" {
-            return value_error("Release is outside the verified main history");
-        }
-        Ok(Some(tip))
     }
 
     pub fn directory(&self, request: &Value) -> DeliveryResult<PathBuf> {

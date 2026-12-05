@@ -1,8 +1,8 @@
 //! Candidate observations enter through the registered source observer and its scoped Git port.
-use super::{valid_merge, DeliveryFixture, BASE, CANDIDATE, REMOTE, TREE};
+use super::{valid_merge, DeliveryFixture, BASE, CANDIDATE, TREE};
 use crate::boot::memory::FakeStore;
 use crate::delivery_ops::create_source_observer;
-use crate::publication_clients::PublicationError;
+use crate::trusted_delivery_provider::release_ref::RELEASE_TIP;
 use serde_json::json;
 
 #[test]
@@ -20,7 +20,7 @@ fn resumed_external_merge_cannot_write_against_the_original_base() {
 }
 
 #[test]
-fn protected_observer_records_only_an_exact_reachable_release_or_confirmed_initial_absence() {
+fn protected_observer_records_exact_source_before_the_independent_release_lane() {
     for outcome in [
         "ancestor",
         "promoted",
@@ -51,66 +51,66 @@ fn protected_observer_records_only_an_exact_reachable_release_or_confirmed_initi
             Ok(TREE.as_bytes().to_vec()),
         );
         if outcome != "pending" {
-            let remote = match outcome {
-                "promoted" => Ok(format!("{CANDIDATE}\trefs/heads/release\n").into_bytes()),
-                "absent" => Ok(vec![]),
-                "bad-ref" => Ok(format!("{BASE}\trefs/heads/release-other\n").into_bytes()),
-                "transport" => Err(PublicationError::new("fixture_ref_unavailable").into()),
-                _ => Ok(format!("{BASE}\trefs/heads/release\n").into_bytes()),
+            let oid = if outcome == "promoted" {
+                CANDIDATE
+            } else {
+                BASE
             };
+            let name = if outcome == "bad-ref" {
+                "release-other"
+            } else {
+                "release"
+            };
+            let reference=(outcome!="absent").then(||json!({"name":name,"prefix":"refs/heads/","target":{"__typename":"Commit","oid":oid}}));
+            let result = if outcome == "transport" {
+                json!({"errors":[{"message":"unavailable"}]})
+            } else {
+                json!({"data":{"repository":{"nameWithOwner":repo,"ref":reference}}})
+            };
+            f.api(
+                "POST",
+                "graphql",
+                Some(json!({"query":RELEASE_TIP,"variables":{"owner":"lrocha","repo":"homelab"}})),
+                result,
+            );
+        }
+        if matches!(outcome, "ancestor" | "unrelated") {
             f.git(
                 Some(f.canonical()),
                 &[
-                    "-c",
-                    "credential.helper=!/usr/bin/gh auth git-credential",
-                    "ls-remote",
-                    "--refs",
-                    "--",
-                    REMOTE,
-                    "refs/heads/release",
+                    "rev-list",
+                    "--max-count=1",
+                    "--count",
+                    BASE,
+                    "--not",
+                    CANDIDATE,
                 ],
                 None,
-                remote,
+                Ok(if outcome == "ancestor" {
+                    b"0\n"
+                } else {
+                    b"1\n"
+                }
+                .to_vec()),
             );
-            if matches!(outcome, "ancestor" | "unrelated" | "promoted") {
-                f.git(
-                    Some(f.canonical()),
-                    &[
-                        "rev-list",
-                        "--max-count=1",
-                        "--count",
-                        if outcome == "promoted" {
-                            CANDIDATE
-                        } else {
-                            BASE
-                        },
-                        "--not",
-                        CANDIDATE,
-                    ],
-                    None,
-                    Ok(if outcome != "unrelated" {
-                        b"0\n"
-                    } else {
-                        b"1\n"
-                    }
-                    .to_vec()),
-                );
-            }
         }
         let replacement = super::port_with_head(BASE, Default::default());
         let port = std::mem::replace(&mut f.port, replacement);
         let mut observer = create_source_observer(&config, Box::new(store.clone()), port).unwrap();
         assert_eq!(
             observer.run_once().is_ok(),
-            matches!(outcome, "ancestor" | "promoted" | "absent" | "pending"),
+            matches!(
+                outcome,
+                "ancestor" | "promoted" | "absent" | "unrelated" | "pending"
+            ),
             "{outcome}"
         );
         let candidate = store.release_candidate(id);
-        if matches!(outcome, "ancestor" | "promoted" | "absent") {
+        if matches!(outcome, "ancestor" | "promoted" | "absent" | "unrelated") {
             assert_eq!(
                 candidate,
                 Some(
-                    json!({"project":"homelab","repository":repo,"commit":CANDIDATE,"tree":TREE,"release":match outcome {"promoted"=>Some(CANDIDATE),"ancestor"=>Some(BASE),_=>None}})
+                    json!({"project":"homelab","repository":repo,"commit":CANDIDATE,"tree":TREE,"release":match outcome {"promoted"=>Some(CANDIDATE),"ancestor"|"unrelated"=>Some(BASE),_=>None}})
                 )
             );
         } else {

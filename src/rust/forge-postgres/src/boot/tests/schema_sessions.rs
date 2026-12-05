@@ -26,7 +26,7 @@ impl StatementClient for Transport {
             "SELECT forge_schema_api.admit($1,$2)" => {
                 assert_eq!(statement.kind, StatementKind::OptionalRow);
                 assert_eq!(statement.parameters.len(), 2);
-                for (parameter, expected) in statement.parameters.iter().zip([78i32, 1]) {
+                for (parameter, expected) in statement.parameters.iter().zip([79i32, 1]) {
                     let mut bytes = Default::default();
                     assert!(matches!(
                         parameter.to_sql_checked(&Type::INT4, &mut bytes).unwrap(),

@@ -14,16 +14,63 @@ pub(crate) fn update<E: From<PublicationError>>(
     repository: &str,
     expected: &str,
     commit: &str,
+    request: impl FnMut(&str, &str, Option<&Value>) -> Result<Value, E>,
+) -> Result<(), E> {
+    advance_existing(repository, "refs/heads/main", expected, commit, request)
+}
+
+/// The release writer has one fixed destination and uses the same non-forced CAS as main.
+pub(crate) fn advance_release<E: From<PublicationError>>(
+    repository: &str,
+    expected: Option<&str>,
+    commit: &str,
     mut request: impl FnMut(&str, &str, Option<&Value>) -> Result<Value, E>,
 ) -> Result<(), E> {
+    if let Some(before) = expected {
+        return advance_existing(repository, "refs/heads/release", before, commit, request);
+    }
+    checked_repository(repository, &mut request)?;
+    let payload = json!({"ref":"refs/heads/release","sha":commit});
+    let result = request(
+        "POST",
+        &format!("repos/{repository}/git/refs"),
+        Some(&payload),
+    )?;
+    if result["ref"] != "refs/heads/release"
+        || result["object"]["type"] != "commit"
+        || result["object"]["sha"] != commit
+    {
+        return Err(PublicationError::new("release_creation_unconfirmed").into());
+    }
+    Ok(())
+}
+
+fn checked_repository<E: From<PublicationError>>(
+    repository: &str,
+    request: &mut impl FnMut(&str, &str, Option<&Value>) -> Result<Value, E>,
+) -> Result<String, E> {
     let metadata = request("GET", &format!("repos/{repository}"), None)?;
-    let id = metadata["node_id"].as_str().filter(|id| !id.is_empty());
-    if metadata["full_name"].as_str() != Some(repository) || id.is_none() {
+    if metadata["full_name"].as_str() != Some(repository) {
         return Err(PublicationError::new("merge_repository_identity_changed").into());
     }
+    metadata["node_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| PublicationError::new("merge_repository_identity_changed").into())
+}
+
+fn advance_existing<E: From<PublicationError>>(
+    repository: &str,
+    reference: &str,
+    expected: &str,
+    commit: &str,
+    mut request: impl FnMut(&str, &str, Option<&Value>) -> Result<Value, E>,
+) -> Result<(), E> {
+    let id = checked_repository(repository, &mut request)?;
     let input = json!({"query":UPDATE,"variables":{"input":{
         "clientMutationId":commit,"repositoryId":id,"refUpdates":[{
-            "name":"refs/heads/main","beforeOid":expected,"afterOid":commit,"force":false
+            "name":reference,"beforeOid":expected,"afterOid":commit,"force":false
         }]
     }}});
     let result = request("POST", "graphql", Some(&input))?;

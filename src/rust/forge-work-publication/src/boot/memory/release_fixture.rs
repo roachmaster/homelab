@@ -3,14 +3,14 @@ use super::FakeStore;
 use serde_json::Value;
 
 impl FakeStore {
-    pub(crate) fn seed_observed_head(&self, alias: &str, head: Value) {
+    pub fn seed_observed_head(&self, alias: &str, head: Value) {
         self.state
             .lock()
             .unwrap()
             .project_heads
             .insert(alias.to_owned(), head);
     }
-    pub(crate) fn release_candidate(&self, verification: uuid::Uuid) -> Option<Value> {
+    pub fn release_candidate(&self, verification: uuid::Uuid) -> Option<Value> {
         self.state
             .lock()
             .unwrap()
@@ -19,7 +19,7 @@ impl FakeStore {
             .cloned()
     }
 
-    pub(crate) fn promoted_builds(&self) -> Vec<String> {
+    pub fn promoted_builds(&self) -> Vec<String> {
         self.state
             .lock()
             .unwrap()

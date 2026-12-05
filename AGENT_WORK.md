@@ -1004,3 +1004,17 @@ A recreated build can obtain new evidence without overwriting an old receipt.
 The independent rebuild reports the actual SHA-256 of both sealed inputs
 and its binary. The source ref publisher and the complete global bundle
 with independent role subscribers still require further work.
+
+At `c4ddf181` matched branch coverage measured 157,839 / 219,442
+(71.927434%), with 61,603 uncovered. The M79 source observer first persists
+the protected candidate against the observed upstream ref. With its separate
+project grant it compares the exact old release OID or creates an absent ref,
+then confirms the GitHub repository, ref and commit before queuing M78.
+Source divergence retains the candidate and main admission. Unknown replies,
+competing creators, first observation of an existing release and delayed
+finish responses have separate evidence. Three typed release-branch cases
+and two additional disposable Git cases run through the installed source
+observer factory. The 223 publication and 127 PostgreSQL library tests
+passed. The protected main admission target compiled; PostgreSQL 16 lock
+and replay assertions await its trusted run. The global role bundle and
+independent subscribers remain open.

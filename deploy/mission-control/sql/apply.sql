@@ -575,6 +575,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=78) A
 \ir migrations/0078_verified_release_builds.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(78,'verified_release_builds');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=79) AS apply_0079
+\gset
+\if :apply_0079
+\ir migrations/0079_release_ref_promotion.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(79,'release_ref_promotion');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

@@ -269,9 +269,21 @@ fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted
         "UPDATE forge_agent.main_release_candidates SET passing_receipt=jsonb_set(passing_receipt,
         '{gate_manifest_sha256}', to_jsonb('forge-sdlc-jenkins-v4:branch/test'::text))",
     );
-    assert!(db
+    assert!(!db
         .observe_promoted_build("homelab", "fixture/homelab", &main)
-        .is_err());
+        .unwrap());
+    assert_eq!(observe()["release_build_due"], false);
+    let direct =
+        f.rt.block_on(f.cluster.connect("forge_coding_reconciler"))
+            .unwrap();
+    f.rt.block_on(direct.batch_execute("SET forge.coding_owner='fixture'"))
+        .unwrap();
+    let unsupported=f.rt.block_on(direct.query_one("SELECT forge_coding_reconciler_api.observe_promoted_build('homelab','fixture/homelab',$1)",&[&main])).unwrap_err();
+    assert_eq!(
+        unsupported.code().unwrap().code(),
+        "22023",
+        "direct build admission remains strict"
+    );
     assert!(f
         .rt
         .block_on(client.query("SELECT FROM forge_agent.release_build_orders", &[]))
@@ -281,6 +293,7 @@ fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted
         "UPDATE forge_agent.main_release_candidates SET passing_receipt=jsonb_set(passing_receipt,
         '{gate_manifest_sha256}', to_jsonb('forge-sdlc-jenkins-v4:main'::text))",
     );
+    release_source_attempts(&f, &db, &main, &tree, &base);
     for _ in 0..2 {
         assert!(db
             .observe_promoted_build("homelab", "fixture/homelab", &main)
@@ -567,4 +580,139 @@ fn completed_orphan_retains_the_original_receipt_when_main_verification_is_recov
     assert!(row.get::<_, bool>(1));
     assert_eq!(row.get::<_, serde_json::Value>(2), original);
     assert_eq!(row.get::<_, serde_json::Value>(3), original);
+}
+
+/// Executed by the protected PG16 target. The owner fixture advances only database
+/// deadlines, while both competing claimants use the normal scoped adapter.
+fn release_source_attempts(
+    f: &Fixture,
+    db: &forge_postgres::delivery_workers_adapter::PgDeliveryWorkers,
+    main: &str,
+    tree: &str,
+    base: &str,
+) {
+    use forge_work_publication::delivery_stores::{
+        DeliveryStorePort, ReleaseRefAttempt, ReleaseRefOutcome,
+    };
+    let new = || ReleaseRefAttempt {
+        project: "homelab",
+        repository: "fixture/homelab",
+        commit: main,
+        tree,
+        previous: Some(base),
+        token: uuid::Uuid::new_v4(),
+    };
+    let first = new();
+    let replacement = new();
+    assert!(db
+        .next_release_ref(first.project, first.repository)
+        .unwrap()
+        .is_none());
+    assert!(!db.claim_release_ref(&first).unwrap());
+    f.seed("INSERT INTO forge_agent.release_ref_grants VALUES('forge_coding_reconciler','fixture','homelab','fixture/homelab',true)");
+    let target = db
+        .next_release_ref(first.project, first.repository)
+        .unwrap()
+        .unwrap();
+    assert_eq!((target.commit.as_str(), target.tree.as_str()), (main, tree));
+    assert!(
+        !db.claim_release_ref(&ReleaseRefAttempt {
+            previous: None,
+            ..new()
+        })
+        .unwrap(),
+        "cannot recreate a previously observed release"
+    );
+    let fence = std::sync::Barrier::new(2);
+    let won = std::thread::scope(|scope| {
+        let other = scope.spawn(|| {
+            fence.wait();
+            db.claim_release_ref(&replacement).unwrap()
+        });
+        fence.wait();
+        let one = db.claim_release_ref(&first).unwrap();
+        assert_ne!(
+            one,
+            other.join().unwrap(),
+            "exactly one concurrent session acquires the repository"
+        );
+        one
+    });
+    let (first, replacement) = if won {
+        (first, replacement)
+    } else {
+        (replacement, first)
+    };
+    assert!(!db.claim_release_ref(&replacement).unwrap());
+    assert!(!db
+        .finish_release_ref(&replacement, Some(main), ReleaseRefOutcome::Accepted)
+        .unwrap());
+    assert!(db
+        .finish_release_ref(&first, None, ReleaseRefOutcome::RemoteUnavailable)
+        .unwrap());
+    assert!(
+        db.finish_release_ref(&first, None, ReleaseRefOutcome::RemoteUnavailable)
+            .unwrap(),
+        "identical lost response"
+    );
+    assert!(
+        !db.finish_release_ref(&first, Some(main), ReleaseRefOutcome::Accepted)
+            .unwrap(),
+        "conflicting replay"
+    );
+    assert!(db.claim_release_ref(&replacement).unwrap());
+    assert!(db
+        .finish_release_ref(&replacement, Some(base), ReleaseRefOutcome::DifferentRef)
+        .unwrap());
+    let last = new();
+    assert!(db.claim_release_ref(&last).unwrap());
+    assert!(db
+        .finish_release_ref(&last, None, ReleaseRefOutcome::RemoteUnavailable)
+        .unwrap());
+    assert!(db
+        .next_release_ref(first.project, first.repository)
+        .unwrap()
+        .is_none());
+    f.seed("UPDATE forge_agent.release_ref_attempts SET retry_after=clock_timestamp()-interval '1 minute' WHERE status='exhausted'");
+    let retry = new();
+    assert!(db.claim_release_ref(&retry).unwrap());
+    f.seed("UPDATE forge_agent.release_ref_attempts SET lease_until=clock_timestamp()-interval '1 second' WHERE status='running'");
+    let live = new();
+    assert!(db.claim_release_ref(&live).unwrap());
+    assert!(!db
+        .finish_release_ref(&retry, Some(main), ReleaseRefOutcome::Accepted)
+        .unwrap());
+    assert!(db
+        .finish_release_ref(&live, None, ReleaseRefOutcome::RemoteUnavailable)
+        .unwrap());
+    assert!(db
+        .observe_promoted_build(first.project, first.repository, main)
+        .unwrap());
+    assert!(
+        db.finish_release_ref(&live, None, ReleaseRefOutcome::RemoteUnavailable)
+            .unwrap(),
+        "the original lost settlement response still replays after confirmation"
+    );
+    assert!(!db
+        .finish_release_ref(&live, Some(main), ReleaseRefOutcome::Accepted)
+        .unwrap());
+    assert!(!db.claim_release_ref(&new()).unwrap());
+    let connection = f.rt.block_on(f.cluster.connect("postgres")).unwrap();
+    let rows =
+        f.rt.block_on(connection.query(
+            "SELECT attempt,status FROM forge_agent.release_ref_attempts ORDER BY started_at,token",
+            &[],
+        ))
+        .unwrap();
+    let history: Vec<(i32, String)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    assert_eq!(
+        history,
+        vec![
+            (1, "uncertain".into()),
+            (2, "retry".into()),
+            (3, "exhausted".into()),
+            (1, "uncertain".into()),
+            (2, "confirmed".into())
+        ]
+    );
 }
