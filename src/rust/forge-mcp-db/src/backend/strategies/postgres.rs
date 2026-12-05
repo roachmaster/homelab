@@ -85,7 +85,9 @@ impl NativeQueryClient {
             server_side,
         } = request;
         let tx = client
-            .transaction()
+            .build_transaction()
+            .read_only(true)
+            .start()
             .await
             .map_err(|error| ToolError(db_error_text(&error)))?;
         let result = async {
@@ -182,7 +184,25 @@ impl NativeQueryClient {
             }
         }
         .await;
-        let _ = tx.rollback().await;
-        result
+        finish_read(result, async {
+            tx.rollback()
+                .await
+                .map_err(|error| ToolError(db_error_text(&error)))
+        })
+        .await
     }
 }
+
+/// Return rows only after the server confirms rollback. When both operations
+/// fail, retain the statement diagnostic that caused the read to fail.
+async fn finish_read<T>(
+    result: Result<T, ToolError>,
+    rollback: impl std::future::Future<Output = Result<(), ToolError>>,
+) -> Result<T, ToolError> {
+    let cleanup = rollback.await;
+    result.and_then(|rows| cleanup.map(|()| rows))
+}
+
+#[cfg(test)]
+#[path = "tests/postgres.rs"]
+mod tests;

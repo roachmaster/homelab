@@ -133,6 +133,8 @@ impl Harness {
         let config = cluster.root.join("mcp-server.json");
         std::fs::write(&config, json!({
         "allowed_hosts":["mcp.fixture"],"token_file":store,
+        "dsn":format!("host={} dbname=forge_agent user=homelab_mcp",cluster.root.display()),
+        "statement_timeout_ms":1000,
         "task_control":{"dispatch_url":control_url, "credential_file":control_file,
             "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","operation":"cancel"},
             {"subject":format!("static:{id}"),"project_alias":"homelab","operation":"decide","agent_profile":"grok-primary"}]},
@@ -168,24 +170,17 @@ impl Harness {
             .join("../../../deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql");
         let (code, _out, error) = cluster.run_sql_script(&grant, "postgres").unwrap();
         assert_eq!(code, 0, "protected read-grant verification: {error}");
-        let app = McpApp::new(
+        let app = forge_mcp_db::boot::assemble_gateway(
             Arc::new(load_config(config.to_str().unwrap()).unwrap()),
-            Arc::new(BearerTokenAuth::new(&store)),
-            forge_mcp_db::boot::assemble_backend(
-                format!(
-                    "host={} dbname=forge_agent user=homelab_mcp",
-                    cluster.root.display()
-                ),
-                1000,
-                None,
-            )
-            .unwrap(),
-            Arc::new(FailureLimiter::new(5, 60, 60, 60)),
-        );
+            true,
+            None,
+            |message| panic!("protected MCP gateway warning: {message}"),
+        )
+        .unwrap();
         Self {
             _runner: runner,
             cluster,
-            app: Arc::new(app),
+            app,
             token,
             reader_token,
             snapshot,

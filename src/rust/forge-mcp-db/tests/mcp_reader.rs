@@ -37,6 +37,20 @@ fn mcp_reader_keeps_exact_values_across_pages_and_database_denies_writes() {
         ),
         5000,
     );
+    let identity = backend
+        .run(
+            "SELECT current_user::text, current_setting('transaction_read_only')",
+            &[],
+            1,
+            0,
+            true,
+        )
+        .unwrap();
+    let observed: Vec<_> = identity.rows[0]
+        .iter()
+        .map(|cell| json_value(cell, 256))
+        .collect();
+    assert_eq!(observed, vec![json!("homelab_mcp"), json!("on")]);
     let query="SELECT g, 61.70::numeric, interval '3 days', array[[1.25::numeric,2],[NULL,4]], '16:30:00-06'::timetz FROM generate_series(1,3) g ORDER BY g";
     let first = backend.run(query, &[], 2, 0, true).unwrap();
     let last = backend.run(query, &[], 2, 2, true).unwrap();

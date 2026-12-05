@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use forge_host::runner_http::{serve_with_credentials, Services};
 use forge_mcp_db::app::McpApp;
-use forge_mcp_db::auth::{generate_token, salted_token_hash, BearerTokenAuth, FailureLimiter};
+use forge_mcp_db::auth::{generate_token, salted_token_hash};
 use forge_mcp_db::config::load_config;
 use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
 use forge_postgres::runner_composition::create_work_service;
