@@ -1062,3 +1062,19 @@ obtain fresh candidate approval. Installing the protected verifier-to-publisher
 handoff, portable cross-agent feature work, the complete global bundle and
 independent role activation remain outstanding. Branch fixtures do not certify
 PostgreSQL locks, JetStream permissions or PVC activation on the cluster.
+
+At `906362e1` the normal workspace supervisor also launches one fenced Job on
+duplicate delivery and retains its UID across an ambiguous create response.
+Delivery generation overflow and inconsistent checkpoint replies roll back.
+The installed worker has branch scenarios for delayed NAK, in-progress renewal
+and replay after the broker deduplication horizon, with scripted wire and SQL.
+The protected PG16/broker suite supplies the independent durable-state check.
+
+Portal, K3s promotion and the trusted delivery observer now validate the same
+raw native main receipt before accepting success. The owning provider regression
+starts from the actual spool and build observation, then distinguishes a missing
+failure field from the verifier's explicit successful result. The full
+forge-work-publication suite and 14 focused Forge Scene release/recovery cases
+passed. The last published full measurement was at `fda6431c`. Use the
+revision-stamped candidate directories in the evidence directory above for
+subsequent workspace suites and LLVM counts.
