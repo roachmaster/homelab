@@ -243,13 +243,19 @@ where
             ));
         }
     }
-    verify_claim()?;
     let mut helm_config = config.helm.clone();
     helm_config.require_dry_run_preflight = true;
     release_input.dry_run = false;
     release_input.atomic = true;
     release_input.wait = true;
-    let deployment = HelmUpgradeInstallTask::new(helm_config, helm).run(release_input)?;
+    let deployment =
+        HelmUpgradeInstallTask::new(helm_config, helm).run_guarded(release_input, || {
+            let head = read_head(k3s.execute(K3sRequest::RuntimeReleaseHead)?, RELEASE_REF)?;
+            if head.as_deref() != Some(&input.commit) {
+                return Err(invalid("release advanced during activation preflight"));
+            }
+            verify_claim()
+        })?;
     Ok(PromotionReport {
         commit: input.commit,
         claim,
@@ -309,6 +315,7 @@ fn already_activated(
                 && item["metadata"]["generation"]
                     .as_i64()
                     .is_some_and(|generation| item["status"]["observedGeneration"] == generation)
+                && item["status"]["availableReplicas"] == 1
                 && item["status"]["readyReplicas"] == 1
                 && item["status"]["updatedReplicas"] == 1
                 && item["status"]["replicas"] == 1

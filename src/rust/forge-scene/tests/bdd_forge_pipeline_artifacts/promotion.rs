@@ -225,8 +225,9 @@ fn release_promotion_enters_through_registered_bridge() {
             world.proc.push_exit(0, vec![], vec![]); // Helm dry-run
             world.proc.push_exit(0, vec![], vec![]); // Git push
             world.head(MAIN);
-            world.claim(CLAIM_UID);
             world.proc.push_exit(0, vec![], vec![]); // mandatory Helm preflight
+            world.head(MAIN);
+            world.claim(CLAIM_UID);
             world.proc.push_exit(0, b"deployed", vec![]);
             Ok(())
         })
@@ -254,7 +255,7 @@ fn release_promotion_enters_through_registered_bridge() {
                     "forge.thedevex.com/release-sha256":sha256_hex(BINARY),
                     "forge.thedevex.com/release-claim-uid":CLAIM_UID
                 }},"spec":{"initContainers":[{"name":"stage-main-release","volumeMounts":[{"name":"release","mountPath":"/source/forge-role","subPath":format!("releases/{MAIN}/bin/forge-pg-proxy"),"readOnly":true}]}],"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":CLAIM,"readOnly":true}}]}}},
-                "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"readyReplicas":1}
+                "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}
             }]}).to_string().into_bytes(), vec![]);
             Ok(())
         })
@@ -264,8 +265,9 @@ fn release_promotion_enters_through_registered_bridge() {
             world.proc.push_exit(0, vec![], vec![]);
             world.proc.push_exit(1, vec![], b"connection closed");
             world.head(MAIN);
-            world.claim(CLAIM_UID);
             world.proc.push_exit(0, vec![], vec![]);
+            world.head(MAIN);
+            world.claim(CLAIM_UID);
             world.proc.push_exit(0, b"deployed", vec![]);
             Ok(())
         })
@@ -273,6 +275,8 @@ fn release_promotion_enters_through_registered_bridge() {
             world.prepare(CLAIM_UID);
             world.proc.push_exit(0, vec![], vec![]);
             world.proc.push_exit(0, vec![], vec![]);
+            world.proc.push_exit(0, vec![], vec![]);
+            world.head(MAIN);
             world.proc.push_exit(0, vec![], vec![]);
             world.head(MAIN);
             world.claim(ACTION);
@@ -348,4 +352,24 @@ fn release_promotion_enters_through_registered_bridge() {
         });
     let feature = include_str!("../../features/forge_runtime_release_promotion.feature");
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 9);
+}
+
+/// A second release can land during the Helm preflight. An earlier push
+/// receipt cannot authorize replacing the now-current release.
+#[test]
+fn newer_release_during_final_helm_preflight_prevents_stale_activation() {
+    let mut world = World::default();
+    world.prepare(CLAIM_UID);
+    world.proc.push_exit(0, vec![], vec![]); // first publication
+    world.proc.push_exit(0, vec![], vec![]); // admission dry run
+    world.proc.push_exit(0, vec![], vec![]); // release push
+    world.head(MAIN);
+    world.proc.push_exit(0, vec![], vec![]); // Helm apply preflight
+    world.head(OLD); // now a different remote head
+    world.invoke().unwrap();
+    world
+        .rejected("release advanced during activation preflight")
+        .unwrap();
+    assert_eq!(world.push_count(), 1);
+    assert_eq!(world.activation_count(), 0);
 }

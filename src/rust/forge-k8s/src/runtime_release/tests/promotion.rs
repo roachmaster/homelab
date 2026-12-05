@@ -73,7 +73,7 @@ fn healthy_replay_requires_the_exact_read_only_binary_mount() {
             "forge.thedevex.com/release-sha256":input.sha256,"forge.thedevex.com/release-claim-uid":"claim-id"}},
             "spec":{"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":"binaries","readOnly":true}}],
             "initContainers":[{"name":"stage-main-release","volumeMounts":[mount]}]}}},
-        "status":{"observedGeneration":1,"readyReplicas":1,"updatedReplicas":1,"replicas":1}}]});
+        "status":{"observedGeneration":1,"availableReplicas":1,"readyReplicas":1,"updatedReplicas":1,"replicas":1}}]});
     let healthy = |observed: &serde_json::Value| {
         already_activated(observed, "ci", "cicd", "binaries", &input, "claim-id")
     };
@@ -90,6 +90,9 @@ fn healthy_replay_requires_the_exact_read_only_binary_mount() {
             [key] = value;
         assert!(!healthy(&changed), "{key}");
     }
+    let mut unavailable = deployment.clone();
+    unavailable["items"][0]["status"]["availableReplicas"] = json!(0);
+    assert!(!healthy(&unavailable));
     deployment["items"][0]["spec"]["template"]["spec"]["initContainers"] = json!([]);
     assert!(!healthy(&deployment));
 }
