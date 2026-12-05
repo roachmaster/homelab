@@ -27,6 +27,9 @@ use std::{
     },
 };
 
+#[path = "bdd_forge_pipeline_artifacts/planner.rs"]
+mod planner;
+
 const FEATURE: &str = include_str!("../features/forge_pipeline_artifact_admission.feature");
 const ARTIFACT: &str = "/fixture/output/target/release/forge-pg-proxy";
 const CI_ARTIFACT: &str = "/fixture/output/target/release/forge-ci-service";
@@ -88,6 +91,15 @@ impl IoClient for CompletedBuild {
 
     fn execute(&self, request: K3sRequest) -> Result<K3sResponse, K8sError> {
         let stdout = match request {
+            K3sRequest::KubectlGet {
+                resource,
+                namespace: Some(namespace),
+                ..
+            } if namespace == "cicd"
+                && (resource == "deployment/forge-ci" || resource == "configmap/forge-ci") =>
+            {
+                planner::registry_observation(&resource)
+            }
             K3sRequest::Hostname => b"mission-control".to_vec(),
             K3sRequest::RuntimeMainCommit => MAIN.as_bytes().to_vec(),
             K3sRequest::KubectlGet {
@@ -165,6 +177,11 @@ fn completed_job(role: RuntimeRole) -> Vec<u8> {
     if role == RuntimeRole::EventRelay {
         args.extend(["--features", "jetstream"]);
     }
+    let image = if role == RuntimeRole::Ci {
+        planner::image()
+    } else {
+        format!("localhost/forge-base@sha256:{}", "b".repeat(64))
+    };
     serde_json::to_vec(&json!({
         "metadata": {
             "uid": "build-fixture",
@@ -179,7 +196,7 @@ fn completed_job(role: RuntimeRole) -> Vec<u8> {
             "containers": [{
                 "command": ["/usr/local/cargo/bin/cargo"],
                 "args": args,
-                "image": format!("localhost/forge-base@sha256:{}", "b".repeat(64)),
+                "image": image,
                 "volumeMounts": [
                     {"name": "output", "mountPath": "/out"},
                     {"name": "source", "mountPath": "/source", "readOnly": true},
@@ -195,6 +212,7 @@ fn completed_job(role: RuntimeRole) -> Vec<u8> {
 struct World {
     build: CompletedBuild,
     validation_error: Option<String>,
+    main_action: Option<String>,
     report: Option<Value>,
 }
 
@@ -223,19 +241,24 @@ fn dispatch_stage(world: &mut World) -> Result<(), String> {
         .map_err(|error| format!("{error:?}"))?;
     let header =
         Header::new(route, "bdd-release-evidence").map_err(|error| format!("{error:?}"))?;
-    let payload = K8sPayload::RuntimeReleaseStage(runtime_release::Input {
-        role: world.build.fs.1,
-        artifact: PathBuf::from(match world.build.fs.1 {
-            RuntimeRole::PgProxy => ARTIFACT,
-            RuntimeRole::Ci => CI_ARTIFACT,
-            RuntimeRole::EventRelay => RELAY_ARTIFACT,
-            RuntimeRole::ProxyBootstrap => "/fixture/output/target/release/forge-proxy-bootstrap",
-            RuntimeRole::WorkspaceControl => {
-                "/fixture/output/target/release/forge-workspace-control"
-            }
-        }),
-        commit: MAIN.into(),
-        sha256: sha256_hex(BINARY),
+    let payload = K8sPayload::RuntimeReleaseStage(runtime_release::StageInput {
+        main_action: world.main_action.clone(),
+        artifact: runtime_release::Input {
+            role: world.build.fs.1,
+            artifact: PathBuf::from(match world.build.fs.1 {
+                RuntimeRole::PgProxy => ARTIFACT,
+                RuntimeRole::Ci => CI_ARTIFACT,
+                RuntimeRole::EventRelay => RELAY_ARTIFACT,
+                RuntimeRole::ProxyBootstrap => {
+                    "/fixture/output/target/release/forge-proxy-bootstrap"
+                }
+                RuntimeRole::WorkspaceControl => {
+                    "/fixture/output/target/release/forge-workspace-control"
+                }
+            }),
+            commit: MAIN.into(),
+            sha256: sha256_hex(BINARY),
+        },
     });
     match bridge.dispatch(Envelope::new(header, payload), &context) {
         Ok(response) => {
@@ -273,13 +296,34 @@ fn ci_role_stages_only_its_own_binary_with_matching_protected_evidence() {
     fs.seed_file(CI_ARTIFACT, BINARY);
     fs.seed_root_owned_file(CI_SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
     dispatch_stage(&mut world).unwrap();
-    assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
+    assert!(world
+        .validation_error
+        .as_ref()
+        .unwrap()
+        .contains("main action"));
     assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
 
     let mut receipt: Value = serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
     receipt["role"] = json!("ci");
     receipt["artifact"]["path"] = json!("bin/forge-ci-service");
     fs.seed_root_owned_file(CI_SMOKE_RECEIPT, serde_json::to_vec(&receipt).unwrap());
+    dispatch_stage(&mut world).unwrap();
+    assert!(world
+        .validation_error
+        .as_deref()
+        .unwrap()
+        .contains("CI staging requires a protected main action"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+    world.main_action = Some(planner::ACTION.into());
+    planner::seed(&fs, false);
+    dispatch_stage(&mut world).unwrap();
+    assert!(world
+        .validation_error
+        .as_deref()
+        .unwrap()
+        .contains("attestation is unavailable"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+    planner::seed(&fs, true);
     dispatch_stage(&mut world).unwrap();
     assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -385,6 +429,9 @@ fn stage_requires_and_uses_protected_runtime_smoke_evidence() {
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.scenarios, 4);
 }
+
+#[path = "bdd_forge_pipeline_artifacts/node_release.rs"]
+mod node_release;
 
 #[path = "bdd_forge_pipeline_artifacts/promotion.rs"]
 mod promotion;

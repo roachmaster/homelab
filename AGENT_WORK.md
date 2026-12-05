@@ -988,3 +988,19 @@ and original source refs survive transfer to the owner and a lost ref-copy
 reply. An interrupted rebase with no confirmed conflict, a second termination
 before the successor activates its marker, and a killed abort writer remain
 conservative holds. The release build order alone does not announce artifacts.
+
+The published `27749f06` branch checkpoint passed the 11 branch checks.
+Its ledger has 659 typed branch receipts, 223 scenarios without a matching
+branch receipt and two historical regressions. Drive evidence is file
+`1J8X__qKWzFYNhQF-LDb9DAmRpY7zZ--R`. The next frozen candidate
+`0b2c046e` covered 157,759 / 219,333 lines (71.926705%). It still needs
+28,675 additional hits at that denominator to clear the strict gate.
+
+CI node staging takes `--main-action`. Both promotion and staging verify
+one protected smoke/build receipt per action and complete rebuild identity.
+The receipt carries the captured request, tree, bundle, registry, original
+build Job and artifact, and the smoke Job, Pod, namespace and cleanup.
+A recreated build can obtain new evidence without overwriting an old receipt.
+The independent rebuild reports the actual SHA-256 of both sealed inputs
+and its binary. The source ref publisher and the complete global bundle
+with independent role subscribers still require further work.

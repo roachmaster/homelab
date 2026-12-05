@@ -175,7 +175,7 @@ pub enum K8sPayload {
     StopHostPostgresClients,
     MigrateHostPostgres,
     PostgresManagerCredentials,
-    RuntimeReleaseStage(crate::runtime_release::Input),
+    RuntimeReleaseStage(crate::runtime_release::StageInput),
     RuntimeReleasePromote(crate::runtime_release::promotion::Promotion),
     RuntimeReleaseVerifyCi(crate::runtime_release::ci_smoke::VerifyInput),
     CleanPostgresManagerDraft(String),

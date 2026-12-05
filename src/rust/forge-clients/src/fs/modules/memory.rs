@@ -120,7 +120,8 @@ impl IoClient for MemoryFsClient {
                 .cloned()
                 .map(FsResponse::Bytes)
                 .ok_or_else(|| FsError::NotFound(path.display().to_string())),
-            FsRequest::ReadRootOwnedFile { path, max_bytes } => st
+            FsRequest::ReadRootOwnedFile { path, max_bytes }
+            | FsRequest::ReadConfirmedProtectedReport { path, max_bytes } => st
                 .files
                 .get(&path)
                 .filter(|bytes| {

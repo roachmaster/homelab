@@ -1,7 +1,8 @@
 //! Admit a release against protected main evidence and activate its declared role.
 
 use super::{
-    ci_smoke, completed_build, require_smoke, validate_artifact, verify, Input, RuntimeRole,
+    ci_smoke, completed_build, require_smoke, revision, validate_artifact, verify, Input,
+    RuntimeRole,
 };
 use crate::config::{K3sConfig, K8sConfig};
 use crate::error::K8sError;
@@ -39,13 +40,6 @@ pub struct PromotionReport {
     pub helm_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-}
-
-fn revision(value: &str) -> bool {
-    value.len() == 40
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn read_head(response: K3sResponse, expected_ref: &str) -> Result<Option<String>, K8sError> {
@@ -135,7 +129,7 @@ where
         return Err(invalid("the protected kubeconfig is unavailable"));
     };
     let claim = format!("{release}-artifacts");
-    ci_smoke::require_main_verification(fs, &request.main_action, &input.commit)?;
+    let verified = ci_smoke::require_main_verification(fs, &request.main_action, &input.commit)?;
     let host = k3s.execute(K3sRequest::Hostname)?;
     if host.exit_code != 0 || host.stdout_str().trim() != "mission-control" {
         return Err(invalid("promotion requires Mission Control"));
@@ -147,7 +141,11 @@ where
         ));
     }
     let build = completed_build(k3s, &input)?;
-    require_smoke(fs, &input)?;
+    if input.role == RuntimeRole::Ci {
+        ci_smoke::require_planner_attestation(fs, k3s, &input, &build, &verified)?;
+    } else {
+        require_smoke(fs, &input)?;
+    }
     verify(fs, &input.artifact, &input.sha256)?;
     let claim_request = K3sRequest::KubectlGet {
         resource: format!("pvc/{claim}"),

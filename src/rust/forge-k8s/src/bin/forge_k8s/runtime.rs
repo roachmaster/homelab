@@ -58,8 +58,15 @@ pub(super) fn parse(cmd: &str, args: &[String]) -> Result<(&'static str, K8sPayl
             }),
         ));
     }
+    let main_action = flag_value(args, "--main-action").map(str::to_owned);
+    if role == RuntimeRole::Ci && main_action.is_none() {
+        return Err("CI staging requires --main-action".into());
+    }
     Ok((
         ROUTE_RUNTIME_RELEASE_STAGE,
-        K8sPayload::RuntimeReleaseStage(input),
+        K8sPayload::RuntimeReleaseStage(forge_k8s::runtime_release::StageInput {
+            artifact: input,
+            main_action,
+        }),
     ))
 }

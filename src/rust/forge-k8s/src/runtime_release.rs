@@ -91,6 +91,14 @@ pub struct Input {
     pub sha256: String,
 }
 
+/// Node staging admission for a declared service artifact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StageInput {
+    pub artifact: Input,
+    /// CI artifacts require their protected main verification action.
+    pub main_action: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -149,7 +157,7 @@ pub(crate) fn approved_smoke_digest(
 ) -> Result<String, K8sError> {
     let path = Path::new(SMOKE_RESULTS_ROOT).join(format!("{commit}.{role}-smoke.json"));
     let FsResponse::Bytes(raw) = fs
-        .execute(FsRequest::ReadRootOwnedFile {
+        .execute(FsRequest::ReadConfirmedProtectedReport {
             path,
             max_bytes: SMOKE_RECEIPT_LIMIT,
         })
@@ -173,10 +181,6 @@ pub(crate) fn approved_smoke_digest(
         ));
     }
     Ok(evidence.artifact.sha256)
-}
-
-fn smoke_receipt_path(input: &Input) -> PathBuf {
-    Path::new(SMOKE_RESULTS_ROOT).join(format!("{}.{}-smoke.json", input.commit, input.role.name()))
 }
 
 fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), K8sError> {
@@ -299,15 +303,18 @@ fn completed_build(
     })
 }
 
+fn revision(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn validate_artifact(input: &Input) -> Result<(), K8sError> {
     crate::validation::validate_no_parent_traversal("main runtime artifact", &input.artifact)?;
     if !input.artifact.is_absolute()
         || input.artifact.file_name().and_then(|s| s.to_str()) != Some(input.role.binary())
-        || input.commit.len() != 40
-        || !input
-            .commit
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !revision(&input.commit)
         || !crate::base_image::sha256_digest(&format!("sha256:{}", input.sha256))
     {
         return Err(invalid(
@@ -338,12 +345,23 @@ fn require_current_main(
 pub(crate) fn stage(
     fs: &dyn FsOps,
     client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
-    input: Input,
+    request: StageInput,
 ) -> Result<Report, K8sError> {
+    let input = request.artifact;
     validate_artifact(&input)?;
     require_current_main(client, &input.commit)?;
-    let build_uid = completed_build(client, &input)?.uid;
-    require_smoke(fs, &input)?;
+    let build = completed_build(client, &input)?;
+    if input.role == RuntimeRole::Ci {
+        let action = request
+            .main_action
+            .as_deref()
+            .ok_or_else(|| invalid("CI staging requires a protected main action"))?;
+        let main = ci_smoke::require_main_verification(fs, action, &input.commit)?;
+        ci_smoke::require_planner_attestation(fs, client, &input, &build, &main)?;
+    } else {
+        require_smoke(fs, &input)?;
+    }
+    let build_uid = build.uid;
     let root = Path::new(ROOT);
     let destination = match input.role {
         RuntimeRole::PgProxy => root.join(format!("forge-runtime-{}", input.commit)),

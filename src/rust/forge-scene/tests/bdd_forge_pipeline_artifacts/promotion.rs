@@ -45,6 +45,10 @@ struct World {
 
 impl World {
     fn receipt(&self, pass: bool) {
+        self.receipt_with_tree(pass, json!("c".repeat(40)));
+    }
+
+    fn receipt_with_tree(&self, pass: bool, tree: serde_json::Value) {
         let checks: Vec<_> = native_phases_for_scope("main").unwrap().into_iter().enumerate()
             .map(|(index, phase)| json!({"index":index,"argv":phase.argv,"returncode": u8::from(!pass && index == 0)}))
             .collect();
@@ -56,6 +60,8 @@ impl World {
                 "branch_scope": "main",
                 "candidate_commit": MAIN,
                 "expected_main": MAIN,
+                "candidate_tree": tree,
+                "request_sha256": "f".repeat(64),
                 "verification_profile": "forge-sdlc-jenkins-v4",
                 "gate_manifest_sha256": native_gate_contract("main").unwrap(),
                 "status": if pass {"passed"} else {"failed"},
@@ -103,6 +109,10 @@ impl World {
     }
 
     fn invoke(&mut self) -> Result<(), String> {
+        self.invoke_role(RuntimeRole::PgProxy, ARTIFACT)
+    }
+
+    fn invoke_role(&mut self, role: RuntimeRole, artifact: &str) -> Result<(), String> {
         self.fs
             .seed_root_owned_file("/fixture/k3s.yaml", b"fixture");
         let mut config = K8sConfig::default();
@@ -154,8 +164,8 @@ impl World {
         .unwrap();
         let input = Promotion {
             artifact: Input {
-                role: RuntimeRole::PgProxy,
-                artifact: ARTIFACT.into(),
+                role,
+                artifact: artifact.into(),
                 commit: MAIN.into(),
                 sha256: sha256_hex(BINARY),
             },
@@ -418,5 +428,55 @@ fn accepted_helm_apply_with_lost_readiness_or_a_replaced_record_emits_no_success
         })
         .unwrap();
         assert_eq!((w.push_count(), w.activation_count()), (1, 1));
+    }
+}
+
+#[test]
+fn promotion_rejects_incomplete_main_source_before_cluster_or_git_mutation() {
+    let mut world = World::default();
+    world.receipt_with_tree(true, serde_json::Value::Null);
+    world.invoke().unwrap();
+    world
+        .rejected("receipt does not prove full verification")
+        .unwrap();
+    assert!(world.proc.recorded_requests().is_empty());
+}
+
+/// Exercise both CI routes with identical protected evidence, including an older action
+/// on the same source. The next expected operation is the actual role-specific PVC read.
+#[test]
+fn planner_promotion_reaches_only_its_bound_claim_after_action_specific_admission() {
+    for current in [false, true] {
+        let mut w = World::default();
+        super::planner::seed(&w.fs, current);
+        w.fs.seed_file(super::CI_ARTIFACT, BINARY);
+        w.proc.push_exit(0, b"mission-control", vec![]);
+        w.proc
+            .push_exit(0, format!("{MAIN}\trefs/heads/main\n"), vec![]);
+        w.proc.push_exit(0, completed_job(RuntimeRole::Ci), vec![]);
+        for resource in ["configmap/forge-ci", "deployment/forge-ci"] {
+            w.proc
+                .push_exit(0, super::planner::registry_observation(resource), vec![]);
+        }
+        if current {
+            // A replaced role claim MUST still fence this otherwise verified artifact.
+            w.proc.push_exit(0,json!({"metadata":{"namespace":"cicd","name":"forge-ci-planner-artifacts","uid":ACTION},
+                                      "status":{"phase":"Bound"}}).to_string(),vec![]);
+        }
+        w.invoke_role(RuntimeRole::Ci, super::CI_ARTIFACT).unwrap();
+        let looked_up = w
+            .proc
+            .recorded_requests()
+            .iter()
+            .filter(|r| r.argv.iter().any(|a| a == "pvc/forge-ci-planner-artifacts"))
+            .count();
+        assert_eq!(looked_up, usize::from(current));
+        w.rejected(if current {
+            "release PVC identity"
+        } else {
+            "build attestation is unavailable"
+        })
+        .unwrap();
+        w.no_mutation().unwrap();
     }
 }

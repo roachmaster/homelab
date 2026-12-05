@@ -16,7 +16,7 @@ const SUBMISSIONS: &str = "/mnt/data/forge-homelab/external-delivery/submissions
 const APPROVED_RUNTIME: &str =
     include_str!("../../../../../../deploy/k8s/environments/mission-control/forge-ci.yaml");
 
-fn digest(value: &str) -> bool {
+pub(super) fn digest(value: &str) -> bool {
     crate::base_image::sha256_digest(&format!("sha256:{value}"))
 }
 
@@ -33,7 +33,7 @@ pub(super) fn require_approved_image(image: &str) -> Result<(), K8sError> {
 
 pub(super) struct Registry {
     archive: String,
-    sha256: String,
+    pub(super) sha256: String,
 }
 
 fn native_resource(
@@ -148,7 +148,8 @@ impl Bundle {
     }
 }
 
-pub(super) fn bundle(fs: &dyn FsOps, action: &str, verified: &Value) -> Result<Bundle, K8sError> {
+pub(super) fn bundle(fs: &dyn FsOps, verified: &Value) -> Result<Bundle, K8sError> {
+    let action = verified["action_id"].as_str().unwrap_or_default();
     if !super::canonical_action_id(action) {
         return Err(invalid(
             "expected the canonical main verification action ID",
@@ -171,6 +172,12 @@ pub(super) fn bundle(fs: &dyn FsOps, action: &str, verified: &Value) -> Result<B
     let request = read_json(&raw)?;
     if request["action_id"] != action
         || request["branch_scope"] != "main"
+        || !request["candidate_commit"]
+            .as_str()
+            .is_some_and(crate::runtime_release::revision)
+        || !request["candidate_tree"]
+            .as_str()
+            .is_some_and(crate::runtime_release::revision)
         || request["candidate_commit"] != verified["candidate_commit"]
         || request["candidate_tree"] != verified["candidate_tree"]
     {
@@ -193,6 +200,7 @@ pub(super) fn verify_rebuild(
     artifact: &Input,
     image: &str,
     bundle_sha256: &str,
+    registry_sha256: &str,
 ) -> Result<(), K8sError> {
     let name = format!("{release}-build");
     let target = format!("job/{name}");
@@ -229,10 +237,11 @@ pub(super) fn verify_rebuild(
         .ok_or_else(|| invalid("missing rebuild checksum stage"))?;
     if annotations["forge.thedevex.com/source-commit"] != artifact.commit
         || annotations["forge.thedevex.com/source-bundle-sha256"] != bundle_sha256
+        || annotations["forge.thedevex.com/cargo-registry-sha256"] != registry_sha256
         || annotations["forge.thedevex.com/artifact-sha256"] != artifact.sha256
         || spec["automountServiceAccountToken"] != false
         || init.len() != 9
-        || tests.len() != 1
+        || tests.len() != 2
         || !init
             .iter()
             .chain(tests)
@@ -244,7 +253,16 @@ pub(super) fn verify_rebuild(
             .and_then(Value::as_str)
             != Some(artifact.commit.as_str())
         || init[8]["name"] != "build"
-        || tests[0]["name"] != "verify-binary"
+        || tests[0]["name"] != "sealed-input-digests"
+        || tests[0]["command"]
+            != serde_json::json!([
+                "/usr/bin/sha256sum",
+                "/sealed/candidate.bundle",
+                "/sealed/cargo-registry.tar"
+            ])
+        || tests[1]["name"] != "verify-binary"
+        || tests[1]["command"]
+            != serde_json::json!(["/usr/bin/sha256sum", "/out/target/release/forge-ci-service"])
     {
         return Err(invalid(
             "isolated planner rebuild did not run the authorized workload",
@@ -276,7 +294,13 @@ pub(super) fn verify_rebuild(
     };
     if logs("verify-inputs")?.stdout_str().trim()
         != "/sealed/candidate.bundle: OK\n/sealed/cargo-registry.tar: OK"
-        || logs("verify-binary")?.stdout_str().trim() != "/out/target/release/forge-ci-service: OK"
+        || !observed_digests(
+            &logs("sealed-input-digests")?.stdout,
+            &logs("verify-binary")?.stdout,
+            bundle_sha256,
+            registry_sha256,
+            &artifact.sha256,
+        )
         || pod()? != (pod_name, pod_uid)
         || get(target, None)?["metadata"]["uid"] != uid
     {
@@ -285,4 +309,18 @@ pub(super) fn verify_rebuild(
         ));
     }
     Ok(())
+}
+
+/// Compare the digests of actual sealed bytes from the observed terminal containers.
+pub(super) fn observed_digests(
+    inputs: &[u8],
+    output: &[u8],
+    bundle: &str,
+    registry: &str,
+    artifact: &str,
+) -> bool {
+    inputs
+        == format!("{bundle}  /sealed/candidate.bundle\n{registry}  /sealed/cargo-registry.tar\n")
+            .as_bytes()
+        && output == format!("{artifact}  /out/target/release/forge-ci-service\n").as_bytes()
 }

@@ -40,10 +40,13 @@ impl IoClient for SystemFsClient {
                 Err(err) => Err(FsError::Io(format!("read {}: {err}", path.display()))),
             },
             FsRequest::ReadRootOwnedFile { path, max_bytes } => {
-                read_root_owned_file(&path, max_bytes, false).map(FsResponse::Bytes)
+                read_root_owned_file(&path, max_bytes, false, false).map(FsResponse::Bytes)
+            }
+            FsRequest::ReadConfirmedProtectedReport { path, max_bytes } => {
+                read_root_owned_file(&path, max_bytes, false, true).map(FsResponse::Bytes)
             }
             FsRequest::ReadRootOwnedExecutable { path, max_bytes } => {
-                read_root_owned_file(&path, max_bytes, true).map(FsResponse::Bytes)
+                read_root_owned_file(&path, max_bytes, true, false).map(FsResponse::Bytes)
             }
             FsRequest::ConfirmDirectoryPublication(path) => {
                 super::publish_directory::confirm(&path).map(|()| FsResponse::Unit)
@@ -282,6 +285,7 @@ fn read_root_owned_file(
     path: &Path,
     max_bytes: usize,
     executable: bool,
+    confirm: bool,
 ) -> Result<Vec<u8>, FsError> {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
@@ -323,6 +327,12 @@ fn read_root_owned_file(
         .take((max_bytes as u64).saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|err| FsError::Io(format!("protected read: {err}")))?;
+    if confirm {
+        file.sync_all()
+            .and_then(|()| fs::File::open(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?))
+            .and_then(|parent| parent.sync_all())
+            .map_err(|err| FsError::Io(format!("confirm protected report durability: {err}")))?;
+    }
     if bytes.len() > max_bytes
         || bytes.len() as u64 != before.len()
         || identity(&file.metadata().map_err(|_| unsafe_protected_file())?) != identity(&before)
@@ -442,6 +452,7 @@ fn read_root_owned_file(
     _path: &Path,
     _max_bytes: usize,
     _executable: bool,
+    _confirm: bool,
 ) -> Result<Vec<u8>, FsError> {
     Err(FsError::Io(
         "protected file reads require Unix metadata".into(),

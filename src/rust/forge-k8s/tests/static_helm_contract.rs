@@ -501,6 +501,22 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
     let job = built.iter().find(|doc| doc["kind"] == "Job").unwrap();
     let spec = &job["spec"]["template"]["spec"];
     assert_eq!(spec["automountServiceAccountToken"].as_bool(), Some(false));
+    assert_eq!(
+        job["metadata"]["annotations"]["forge.thedevex.com/cargo-registry-sha256"].as_str(),
+        Some("e".repeat(64).as_str())
+    );
+    assert_eq!(
+        spec["containers"][0]["command"][1],
+        "/sealed/candidate.bundle"
+    );
+    assert_eq!(
+        spec["containers"][0]["command"][2],
+        "/sealed/cargo-registry.tar"
+    );
+    assert_eq!(
+        spec["containers"][1]["command"][1],
+        "/out/target/release/forge-ci-service"
+    );
     assert_eq!(spec["initContainers"][2]["name"], "verify-inputs");
     assert_eq!(spec["initContainers"][4]["name"], "fetch-source");
     assert!(spec["volumes"]

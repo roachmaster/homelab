@@ -56,6 +56,11 @@ pub enum FsRequest {
         path: PathBuf,
         max_bytes: usize,
     },
+    /// Read protected report bytes after flushing their inode and parent directory.
+    ReadConfirmedProtectedReport {
+        path: PathBuf,
+        max_bytes: usize,
+    },
     /// Read a root:root 0755 executable and validate its metadata on the same descriptor.
     ReadRootOwnedExecutable {
         path: PathBuf,

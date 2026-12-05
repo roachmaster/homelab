@@ -1,6 +1,6 @@
 //! Verify bindings between the protected main action and the disposable smoke.
 
-use super::{check_plan, cleanup, ready_pod, require_attested_build, require_main_verification};
+use super::{check_plan, cleanup, ready_pod, require_main_verification, BuildAttestation};
 use crate::config::K3sConfig;
 use crate::error::K8sError;
 use crate::k3s::args::build_k3s_process_request;
@@ -35,23 +35,32 @@ fn main_rebuild_uses_only_the_bundle_digest_from_the_protected_captured_request(
     }))
     .unwrap();
     let verified = json!({
+        "action_id": ACTION,
         "candidate_commit": COMMIT,
         "candidate_tree": "c".repeat(40),
         "request_sha256": format!("{:x}", Sha256::digest(&raw))
     });
     memory.seed_file(&path, raw.clone());
-    assert!(super::provenance::bundle(&fs, ACTION, &verified).is_err());
+    assert!(super::provenance::bundle(&fs, &verified).is_err());
     memory.seed_root_owned_file(&path, raw.clone());
     assert_eq!(
-        super::provenance::bundle(&fs, ACTION, &verified)
-            .unwrap()
-            .sha256,
+        super::provenance::bundle(&fs, &verified).unwrap().sha256,
         "e".repeat(64)
     );
+    for tree in [Value::Null, json!("C".repeat(40)), json!("short")] {
+        let mut request: Value = serde_json::from_slice(&raw).unwrap();
+        request["candidate_tree"] = tree.clone();
+        let bytes = serde_json::to_vec(&request).unwrap();
+        let mut matched = verified.clone();
+        matched["candidate_tree"] = tree;
+        matched["request_sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+        memory.seed_root_owned_file(&path, bytes);
+        assert!(super::provenance::bundle(&fs, &matched).is_err());
+    }
     let mut changed = raw;
     changed.push(b'\n');
     memory.seed_root_owned_file(&path, changed);
-    assert!(super::provenance::bundle(&fs, ACTION, &verified).is_err());
+    assert!(super::provenance::bundle(&fs, &verified).is_err());
 }
 
 fn receipt() -> Value {
@@ -67,6 +76,8 @@ fn receipt() -> Value {
         "branch_scope": "main",
         "candidate_commit": COMMIT,
         "expected_main": COMMIT,
+        "candidate_tree": "c".repeat(40),
+        "request_sha256": "f".repeat(64),
         "verification_profile": "forge-sdlc-jenkins-v4",
         "gate_manifest_sha256": "forge-sdlc-jenkins-v4:main",
         "status": "passed",
@@ -92,6 +103,9 @@ fn only_an_exact_complete_root_owned_main_action_admits_the_smoke() {
         ("/branch_scope", json!("branch/example")),
         ("/checks/0/returncode", json!(1)),
         ("/checks", json!([])),
+        ("/candidate_tree", Value::Null),
+        ("/candidate_tree", json!("Z".repeat(40))),
+        ("/request_sha256", Value::Null),
         ("/status", json!("failed")),
         ("/cleanup_confirmed", json!(false)),
         ("/coverage/database", json!("not_run")),
@@ -120,23 +134,81 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
         uid: "job-id".into(),
         image: format!("localhost/forge-base@sha256:{}", "e".repeat(64)),
     };
-    let path = Path::new(SMOKE_RESULTS_ROOT).join(format!("{COMMIT}.ci-build.json"));
-    let mut receipt = json!({
-        "version": 1,
-        "source_ref": "refs/heads/main",
-        "source_commit": COMMIT,
-        "role": "ci",
-        "build_uid": build.uid,
-        "image": build.image,
-        "artifact_sha256": artifact.sha256
+    let main_path = Path::new(SMOKE_RESULTS_ROOT).join(format!("{ACTION}.json"));
+    let raw = receipt().to_string();
+    memory.seed_root_owned_file(main_path, raw.as_bytes());
+    let main = require_main_verification(&fs, ACTION, COMMIT).unwrap();
+    let attestation =
+        BuildAttestation::new(&artifact, &build, &main, &"e".repeat(64), &"a".repeat(64));
+    let expected = json!({
+        "version":2, "source_ref":"refs/heads/main", "source_commit":COMMIT,
+        "source_tree":"c".repeat(40), "action_id":ACTION, "request_sha256":"f".repeat(64),
+        "main_receipt_sha256":format!("{:x}", Sha256::digest(raw.as_bytes())),
+        "bundle_sha256":"e".repeat(64), "registry_sha256":"a".repeat(64),
+        "role":"ci", "build_uid":"job-id", "image": build.image, "artifact_sha256":"d".repeat(64)
     });
-    memory.seed_file(&path, receipt.to_string());
-    assert!(require_attested_build(&fs, &artifact, &build).is_err());
-    memory.seed_root_owned_file(&path, receipt.to_string());
-    require_attested_build(&fs, &artifact, &build).unwrap();
-    receipt["artifact_sha256"] = json!("f".repeat(64));
-    memory.seed_root_owned_file(&path, receipt.to_string());
-    assert!(require_attested_build(&fs, &artifact, &build).is_err());
+    let expected = json!({"identity":expected,"status":"passed","cleanup_confirmed":true,"smoke_job_uid":ACTION,
+        "smoke_pod_uid":"11111111-2222-4333-8444-777777777777","namespace":"forge-ci-smoke-aaaaaaaa-12345678-fixture"});
+    let legacy = Path::new(SMOKE_RESULTS_ROOT).join(format!("{COMMIT}.ci-build.json"));
+    memory.seed_root_owned_file(legacy, expected.to_string());
+    assert!(attestation.confirm(&fs).is_err());
+    memory.seed_file(&attestation.path, expected.to_string());
+    assert!(attestation.confirm(&fs).is_err());
+    memory.seed_root_owned_file(&attestation.path, expected.to_string());
+    attestation.confirm(&fs).unwrap();
+    for key in [
+        "action_id",
+        "source_tree",
+        "request_sha256",
+        "main_receipt_sha256",
+        "bundle_sha256",
+        "registry_sha256",
+        "image",
+        "build_uid",
+        "role",
+        "artifact_sha256",
+    ] {
+        let mut stale = expected.clone();
+        stale["identity"][key] = json!("other");
+        memory.seed_root_owned_file(&attestation.path, stale.to_string());
+        assert!(attestation.confirm(&fs).is_err(), "reused stale {key}");
+    }
+    for (field, value) in [
+        ("status", json!("failed")),
+        ("cleanup_confirmed", json!(false)),
+        ("smoke_job_uid", Value::Null),
+        ("smoke_pod_uid", json!("replacement")),
+        ("namespace", json!("wrong-namespace")),
+    ] {
+        let mut incomplete = expected.clone();
+        incomplete[field] = value;
+        memory.seed_root_owned_file(&attestation.path, incomplete.to_string());
+        assert!(
+            attestation.confirm(&fs).is_err(),
+            "accepted incomplete {field}"
+        );
+    }
+    memory.seed_root_owned_file(&attestation.path, expected.to_string());
+    let replacement_registry =
+        BuildAttestation::new(&artifact, &build, &main, &"e".repeat(64), &"b".repeat(64));
+    assert!(replacement_registry.confirm(&fs).is_err());
+    let different = "11111111-2222-4333-8444-666666666666";
+    let mut other_receipt = receipt();
+    other_receipt["action_id"] = json!(different);
+    memory.seed_root_owned_file(
+        Path::new(SMOKE_RESULTS_ROOT).join(format!("{different}.json")),
+        other_receipt.to_string(),
+    );
+    let other_main = require_main_verification(&fs, different, COMMIT).unwrap();
+    let other = BuildAttestation::new(
+        &artifact,
+        &build,
+        &other_main,
+        &"e".repeat(64),
+        &"a".repeat(64),
+    );
+    assert_ne!(attestation.path, other.path);
+    assert!(other.confirm(&fs).is_err());
 }
 
 #[test]
@@ -349,4 +421,39 @@ fn fixture_deletion_carries_its_uid_and_wait_owns_the_full_deadline() {
         TimeoutPolicy::Bounded(Duration::from_secs(190))
     );
     assert!(wait.argv.iter().any(|arg| arg == "--request-timeout=185s"));
+}
+
+#[test]
+fn rebuild_confirms_observed_digests_even_if_an_input_declaration_was_substituted() {
+    let capture = |b: &str, r: &str, a: &str| {
+        (
+            format!("{b}  /sealed/candidate.bundle\n{r}  /sealed/cargo-registry.tar\n"),
+            format!("{a}  /out/target/release/forge-ci-service\n"),
+        )
+    };
+    let (bundle, registry, artifact) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    for (b, r, a, expected) in [
+        (&bundle, &registry, &artifact, true),
+        (&registry, &bundle, &artifact, false),
+        (&bundle, &registry, &bundle, false),
+    ] {
+        let (i, o) = capture(b, r, a);
+        assert_eq!(
+            super::provenance::observed_digests(
+                i.as_bytes(),
+                o.as_bytes(),
+                &bundle,
+                &registry,
+                &artifact
+            ),
+            expected
+        );
+    }
+    assert!(!super::provenance::observed_digests(
+        b"/sealed/candidate.bundle: OK",
+        b"/out/target/release/forge-ci-service: OK",
+        &bundle,
+        &registry,
+        &artifact
+    ));
 }

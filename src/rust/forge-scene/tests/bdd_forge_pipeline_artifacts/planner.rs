@@ -1,0 +1,78 @@
+//! External protected evidence and cluster responses consumed by the node staging bridge.
+use super::{BINARY, MAIN};
+use forge_clients::fs::MemoryFsClient;
+use forge_jenkins::native_policy::{
+    native_coverage, native_gate_contract, native_phases_for_scope,
+};
+use forge_work::canonical::sha256_hex;
+use serde_json::json;
+
+pub(super) const ACTION: &str = "1a000000-0000-4000-8000-000000000001";
+
+pub(super) fn image() -> String {
+    include_str!("../../../../../deploy/k8s/environments/mission-control/forge-ci.yaml")
+        .lines()
+        .find_map(|line| line.strip_prefix("image: "))
+        .unwrap()
+        .to_owned()
+}
+
+pub(super) fn registry_observation(resource: &str) -> Vec<u8> {
+    let registry = "d".repeat(64);
+    let metadata = json!({"name":"forge-ci","namespace":"cicd","generation":2,
+        "annotations":{"meta.helm.sh/release-name":"forge-ci","meta.helm.sh/release-namespace":"cicd"}});
+    let object = match resource {
+        "configmap/forge-ci" => json!({"metadata":metadata,"data":{
+            "registry-checksum":format!("{registry}  /source/registry.tar"),
+            "native.json":json!({"cargo_registry": format!("/opt/forge-ci/cargo-registry-v4-{}", &registry[..16])}).to_string()
+        }}),
+        "deployment/forge-ci" => {
+            json!({"metadata":metadata,"status":{"observedGeneration":2,"availableReplicas":1},
+            "spec":{"template":{"spec":{"volumes":[{"name":"registry-archive","hostPath":{"path":"/mnt/data/homelab-build/cached/cargo-registry.tar","type":"File"}},{"name":"declaration","configMap":{"name":"forge-ci"}}],
+            "initContainers":[{"name":"verify-registry","command":["/usr/bin/sha256sum","--check","--strict","/declaration/registry-checksum"]}]}}}})
+        }
+        _ => panic!("unexpected cluster request {resource}"),
+    };
+    serde_json::to_vec(&object).unwrap()
+}
+
+pub(super) fn seed(fs: &MemoryFsClient, current: bool) {
+    let root = "/var/lib/forge-provisioning/delivery-ci-results";
+    let (tree, bundle, registry) = ("c".repeat(40), "e".repeat(64), "d".repeat(64));
+    let captured = json!({"action_id":ACTION,"branch_scope":"main","candidate_commit":MAIN,
+        "candidate_tree":tree,"bundle_sha256":bundle})
+    .to_string();
+    fs.seed_root_owned_file(
+        format!("{root}/{ACTION}.captured-request.json"),
+        captured.as_bytes(),
+    );
+    let request = sha256_hex(captured.as_bytes());
+    let checks: Vec<_> = native_phases_for_scope("main")
+        .unwrap()
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| json!({"index":i,"argv":p.argv,"returncode":0}))
+        .collect();
+    let receipt = json!({"version":4,"action_id":ACTION,"branch_scope":"main","candidate_commit":MAIN,"candidate_tree":tree,
+        "expected_main":MAIN,"verification_profile":"forge-sdlc-jenkins-v4","gate_manifest_sha256":native_gate_contract("main").unwrap(),
+        "status":"passed","failure":null,"cleanup_confirmed":true,"coverage":native_coverage("main").unwrap(),"checks":checks,"request_sha256":request}).to_string();
+    fs.seed_root_owned_file(format!("{root}/{ACTION}.json"), receipt.as_bytes());
+    let (source, binary, image) = (sha256_hex(receipt.as_bytes()), sha256_hex(BINARY), image());
+    let fingerprint = sha256_hex(
+        json!([source, bundle, registry, "build-fixture", image, binary])
+            .to_string()
+            .as_bytes(),
+    );
+    let attestation = json!({"version":2,"role":"ci","source_ref":"refs/heads/main","source_commit":MAIN,"source_tree":tree,
+        "action_id":ACTION,"main_receipt_sha256":source,"request_sha256":request,"bundle_sha256":bundle,"registry_sha256":registry,
+        "build_uid":"build-fixture","image":image,"artifact_sha256":binary});
+    let attestation = json!({"identity":attestation,"status":"passed","cleanup_confirmed":true,
+        "smoke_job_uid":"2a000000-0000-4000-8000-000000000001","smoke_pod_uid":"3a000000-0000-4000-8000-000000000001",
+        "namespace":"forge-ci-smoke-aaaaaaaa-12345678-fixture"});
+    let file = if current {
+        format!("{MAIN}.{ACTION}.{fingerprint}.ci-build-v2.json")
+    } else {
+        format!("{MAIN}.ci-build.json")
+    };
+    fs.seed_root_owned_file(format!("{root}/{file}"), attestation.to_string());
+}

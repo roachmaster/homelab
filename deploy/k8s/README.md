@@ -457,10 +457,11 @@ runner and workers have their own lifecycle.
 `environments/mission-control/forge-ci.yaml` selects `FORGE_ROLE=ci` in
 `cicd`. The shared runtime copies `forge-ci-service` from the reviewed main
 release and checks its checksum. The `forge-runtime-build` chart selects the
-CI build Job with `role: ci`. `forge-k8s runtime-release-stage --role ci`
-checks that Job, the binary, and the protected `<commit>.ci-smoke.json`
-receipt before returning release values. The receipt binds the `ci` role,
-`bin/forge-ci-service`, its digest and confirmed cleanup to that main commit.
+CI build Job with `role: ci`. `forge-k8s runtime-release-stage --role ci --main-action <uuid>`
+checks the current protected main receipt, source tree and captured bundle, the
+attested registry and build Job, the binary, and the action-specific v2 smoke
+receipt before returning release values. The receipt records the smoke Job,
+Pod and namespace, successful cleanup and the artifact digest.
 Populate `release` before using `forge-k8s helm-render` and
 `forge-k8s helm-apply` with chart `forge-runtime`, namespace `cicd` and
 release `forge-ci-planner`.

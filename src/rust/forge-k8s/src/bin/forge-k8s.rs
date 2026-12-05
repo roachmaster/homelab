@@ -62,7 +62,7 @@ fn usage() -> &'static str {
   forge-k8s validate-config <config.yaml>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
-  forge-k8s runtime-release-stage [--role pg-proxy|ci|event-relay] --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
+  forge-k8s runtime-release-stage [--role pg-proxy|ci|event-relay] [--main-action <uuid> (required for ci)] --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
   forge-k8s runtime-release-promote --role <role> --artifact <path> --commit <main-sha> --sha256 <digest> --main-action <id> --claim-uid <id> --values <yaml> --config <config.yaml>
   forge-k8s runtime-release-verify-ci --main-action <id> --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
   forge-k8s postgres-manager-clean-draft --claim-uid <uid> --config <config.yaml>

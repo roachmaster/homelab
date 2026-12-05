@@ -1,9 +1,8 @@
 //! Run and record the isolated CI planner smoke for a verified main artifact.
 
 use super::{
-    completed_build, require_current_main, require_smoke, smoke_receipt_path, validate_artifact,
-    verify, CompletedBuild, Input, RuntimeRole, SmokeArtifact, SmokeEvidence, SmokeStatus,
-    SMOKE_RECEIPT_LIMIT, SMOKE_RESULTS_ROOT,
+    completed_build, require_current_main, validate_artifact, verify, CompletedBuild, Input,
+    RuntimeRole, SMOKE_RECEIPT_LIMIT, SMOKE_RESULTS_ROOT,
 };
 use crate::config::K8sConfig;
 use crate::error::K8sError;
@@ -73,11 +72,18 @@ fn canonical_action_id(action: &str) -> bool {
         })
 }
 
+/// Validated receipt and digest of the exact protected bytes read for this action.
+pub(super) struct MainVerification {
+    receipt: Value,
+    action_id: String,
+    sha256: String,
+}
+
 pub(super) fn require_main_verification(
     fs: &dyn FsOps,
     action_id: &str,
     commit: &str,
-) -> Result<Value, K8sError> {
+) -> Result<MainVerification, K8sError> {
     if !canonical_action_id(action_id) {
         return Err(invalid(
             "expected the canonical main verification action ID",
@@ -102,6 +108,8 @@ pub(super) fn require_main_verification(
         || receipt["action_id"] != action_id
         || receipt["branch_scope"] != "main"
         || receipt["candidate_commit"] != commit
+        || !receipt["candidate_tree"].as_str().is_some_and(super::revision)
+        || !receipt["request_sha256"].as_str().is_some_and(provenance::digest)
         || receipt["expected_main"] != commit
         || receipt["verification_profile"] != "forge-sdlc-jenkins-v4"
         || receipt["gate_manifest_sha256"] != gate_contract
@@ -120,49 +128,115 @@ pub(super) fn require_main_verification(
             "receipt does not prove full verification of this main source",
         ));
     }
-    Ok(receipt)
-}
-
-fn build_attestation_path(input: &Input) -> PathBuf {
-    Path::new(SMOKE_RESULTS_ROOT).join(format!("{}.ci-build.json", input.commit))
-}
-
-fn build_attestation(input: &Input, build: &CompletedBuild) -> Value {
-    serde_json::json!({
-        "version": 1,
-        "source_ref": "refs/heads/main",
-        "source_commit": input.commit,
-        "build_uid": build.uid,
-        "role": "ci",
-        "image": build.image,
-        "artifact_sha256": input.sha256
+    Ok(MainVerification {
+        receipt,
+        action_id: action_id.to_owned(),
+        sha256: format!("{:x}", Sha256::digest(&raw)),
     })
 }
 
-fn require_attested_build(
+/// A commit may have multiple successful verification actions and rebuilds.
+struct BuildAttestation {
+    path: PathBuf,
+    expected: Value,
+    namespace_prefix: String,
+}
+
+impl BuildAttestation {
+    fn new(
+        input: &Input,
+        build: &CompletedBuild,
+        main: &MainVerification,
+        bundle_sha256: &str,
+        registry_sha256: &str,
+    ) -> Self {
+        let receipt = &main.receipt;
+        let action = &main.action_id;
+        let identity = serde_json::json!([
+            main.sha256,
+            bundle_sha256,
+            registry_sha256,
+            build.uid,
+            build.image,
+            input.sha256
+        ]);
+        let fingerprint = format!("{:x}", Sha256::digest(identity.to_string().as_bytes()));
+        Self {
+            namespace_prefix: format!(
+                "forge-ci-smoke-{}-",
+                input.commit.chars().take(8).collect::<String>()
+            ),
+            path: Path::new(SMOKE_RESULTS_ROOT).join(format!(
+                "{}.{action}.{fingerprint}.ci-build-v2.json",
+                input.commit
+            )),
+            expected: serde_json::json!({
+                "version": 2, "source_ref": "refs/heads/main", "source_commit": input.commit,
+                "source_tree": receipt["candidate_tree"], "action_id": action,
+                "main_receipt_sha256": main.sha256, "request_sha256": receipt["request_sha256"],
+                "bundle_sha256": bundle_sha256, "registry_sha256": registry_sha256,
+                "build_uid": build.uid, "role": input.role.name(), "image": build.image,
+                "artifact_sha256": input.sha256
+            }),
+        }
+    }
+
+    fn smoke_record(&self, job: &str, pod: &str, namespace: &str) -> Value {
+        serde_json::json!({"identity": self.expected, "status":"passed", "cleanup_confirmed":true,
+            "smoke_job_uid":job, "smoke_pod_uid":pod, "namespace":namespace})
+    }
+
+    fn confirm(&self, fs: &dyn FsOps) -> Result<(), K8sError> {
+        let FsResponse::Bytes(raw) = fs
+            .execute(FsRequest::ReadConfirmedProtectedReport {
+                path: self.path.clone(),
+                max_bytes: SMOKE_RECEIPT_LIMIT,
+            })
+            .map_err(|_| invalid("protected main planner build attestation is unavailable"))?
+        else {
+            return Err(invalid(
+                "protected main planner build attestation is unavailable",
+            ));
+        };
+        let record = read_json(&raw)?;
+        let valid_namespace = record["namespace"]
+            .as_str()
+            .and_then(|name| name.strip_prefix(&self.namespace_prefix))
+            .and_then(|name| name.strip_suffix("-fixture"))
+            .is_some_and(|suffix| {
+                suffix.len() == 8
+                    && suffix
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            });
+        if record["identity"] != self.expected
+            || record["status"] != "passed"
+            || record["cleanup_confirmed"] != true
+            || !record["smoke_job_uid"]
+                .as_str()
+                .is_some_and(canonical_action_id)
+            || !record["smoke_pod_uid"]
+                .as_str()
+                .is_some_and(canonical_action_id)
+            || !valid_namespace
+        {
+            return Err(invalid("planner build attestation differs from the protected verification or rebuild inputs"));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn require_planner_attestation(
     fs: &dyn FsOps,
+    k3s: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
     input: &Input,
     build: &CompletedBuild,
+    verified: &MainVerification,
 ) -> Result<(), K8sError> {
-    let path = build_attestation_path(input);
-    let FsResponse::Bytes(raw) = fs
-        .execute(FsRequest::ReadRootOwnedFile {
-            path,
-            max_bytes: SMOKE_RECEIPT_LIMIT,
-        })
-        .map_err(|_| invalid("protected main planner build attestation is unavailable"))?
-    else {
-        return Err(invalid(
-            "protected main planner build attestation is unavailable",
-        ));
-    };
-    let receipt = read_json(&raw)?;
-    if receipt != build_attestation(input, build) {
-        return Err(invalid(
-            "protected build attestation does not bind the planner digest to the main build Job",
-        ));
-    }
-    Ok(())
+    provenance::require_approved_image(&build.image)?;
+    let bundle = provenance::bundle(fs, &verified.receipt)?;
+    let registry = provenance::registry(k3s)?;
+    BuildAttestation::new(input, build, verified, &bundle.sha256, &registry.sha256).confirm(fs)
 }
 
 fn checked(response: K3sResponse, operation: &str) -> Result<K3sResponse, K8sError> {
@@ -508,17 +582,14 @@ where
     let verified = require_main_verification(fs, &request.action_id, &input.commit)?;
     let build = completed_build(k3s, input)?;
     provenance::require_approved_image(&build.image)?;
-    let attestation = build_attestation_path(input);
-    let needs_build = !fs.exists(attestation.clone())?;
-    let bundle = if needs_build {
-        Some((
-            provenance::bundle(fs, &request.action_id, &verified)?,
-            provenance::registry(k3s)?,
-        ))
-    } else {
-        require_attested_build(fs, input, &build)?;
-        None
-    };
+    let bundle = provenance::bundle(fs, &verified.receipt)?;
+    let registry = provenance::registry(k3s)?;
+    let attestation =
+        BuildAttestation::new(input, &build, &verified, &bundle.sha256, &registry.sha256);
+    let needs_build = !fs.exists(attestation.path.clone())?;
+    if !needs_build {
+        attestation.confirm(fs)?;
+    }
     verify(fs, &input.artifact, &input.sha256)?;
     let release = format!("forge-ci-smoke-{}", &input.commit[..8]);
     let namespace = allocate_namespace(fs, &release)?;
@@ -534,7 +605,7 @@ where
         .filter(|uid| canonical_action_id(uid) && resource["metadata"]["name"] == namespace)
         .ok_or_else(|| invalid("creation did not identify the planner smoke namespace"))?;
     let result = (|| {
-        if let Some((bundle, registry)) = bundle {
+        if needs_build {
             install(
                 fs,
                 &helm,
@@ -549,6 +620,7 @@ where
                 input,
                 &build.image,
                 &bundle.sha256,
+                &registry.sha256,
             )?;
         }
         install(
@@ -574,38 +646,27 @@ where
     let (smoke_job_uid, smoke_pod_uid) = result?;
     require_current_main(k3s, &input.commit)?;
     verify(fs, &input.artifact, &input.sha256)?;
+    if require_main_verification(fs, &request.action_id, &input.commit)?.sha256 != verified.sha256 {
+        return Err(invalid(
+            "protected main verification changed during planner smoke",
+        ));
+    }
     if needs_build {
-        fs.execute(FsRequest::PublishProtectedReport {
-            path: attestation,
-            bytes: serde_json::to_vec(&build_attestation(input, &build))
-                .map_err(|_| invalid("could not encode the protected build attestation"))?,
+        let published = fs.execute(FsRequest::PublishProtectedReport {
+            path: attestation.path.clone(),
+            bytes: serde_json::to_vec(&attestation.smoke_record(
+                &smoke_job_uid,
+                &smoke_pod_uid,
+                &namespace,
+            ))
+            .map_err(|_| invalid("could not encode the protected build attestation"))?,
             max_bytes: SMOKE_RECEIPT_LIMIT,
-        })?;
+        });
+        if let Err(error) = published {
+            attestation.confirm(fs).map_err(|_| error)?;
+        }
     }
-    require_attested_build(fs, input, &build)?;
-    let evidence = SmokeEvidence {
-        version: 1,
-        source_ref: "refs/heads/main".into(),
-        source_commit: input.commit.clone(),
-        role: input.role.name().into(),
-        artifact: SmokeArtifact {
-            path: format!("bin/{}", input.role.binary()),
-            sha256: input.sha256.clone(),
-        },
-        status: SmokeStatus::Passed,
-        cleanup_confirmed: true,
-    };
-    let bytes = serde_json::to_vec_pretty(&evidence)
-        .map_err(|_| invalid("could not encode the planner smoke receipt"))?;
-    let path = smoke_receipt_path(input);
-    if !fs.exists(path.clone())? {
-        fs.execute(FsRequest::PublishProtectedReport {
-            path,
-            bytes,
-            max_bytes: SMOKE_RECEIPT_LIMIT,
-        })?;
-    }
-    require_smoke(fs, input)?;
+    attestation.confirm(fs)?;
     Ok(VerifiedSmoke {
         source_commit: input.commit.clone(),
         artifact_sha256: input.sha256.clone(),

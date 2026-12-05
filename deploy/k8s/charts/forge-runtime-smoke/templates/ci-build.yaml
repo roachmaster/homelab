@@ -22,7 +22,6 @@ metadata:
   name: {{ $name }}
 data:
   input.sha256: {{ printf "%s  /sealed/candidate.bundle\n%s  /sealed/cargo-registry.tar\n" $bundleSha $registrySha | quote }}
-  binary.sha256: {{ printf "%s  /out/target/release/forge-ci-service\n" $sha | quote }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -42,6 +41,7 @@ metadata:
   annotations:
     forge.thedevex.com/source-commit: {{ $commit | quote }}
     forge.thedevex.com/source-bundle-sha256: {{ $bundleSha | quote }}
+    forge.thedevex.com/cargo-registry-sha256: {{ $registrySha | quote }}
     forge.thedevex.com/artifact-sha256: {{ $sha | quote }}
 spec:
   backoffLimit: 0
@@ -141,13 +141,19 @@ spec:
             - {name: output, mountPath: /out}
             - {name: tmp, mountPath: /tmp}
       containers:
+        - name: sealed-input-digests
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "/sealed/candidate.bundle", "/sealed/cargo-registry.tar"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: sealed, mountPath: /sealed, readOnly: true}
         - name: verify-binary
           image: {{ $image | quote }}
           imagePullPolicy: Never
-          command: ["/usr/bin/sha256sum", "--check", "--strict", "/declaration/binary.sha256"]
+          command: ["/usr/bin/sha256sum", "/out/target/release/forge-ci-service"]
           securityContext: *restricted
           volumeMounts:
-            - {name: declaration, mountPath: /declaration, readOnly: true}
             - {name: output, mountPath: /out, readOnly: true}
       volumes:
         - name: bundle

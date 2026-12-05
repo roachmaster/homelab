@@ -41,7 +41,7 @@ fn concurrent_publication_leaves_one_complete_protected_report() {
     assert_eq!(
         fixture
             .client
-            .execute(FsRequest::ReadRootOwnedFile {
+            .execute(FsRequest::ReadConfirmedProtectedReport {
                 path: path.clone(),
                 max_bytes: 8,
             })
@@ -204,6 +204,13 @@ fn memory_publish_protected_report_is_create_once() {
         mem.execute(FsRequest::ReadBytes(report.clone())).unwrap(),
         FsResponse::Bytes(b"original".to_vec())
     );
+
+    assert!(mem
+        .execute(FsRequest::ReadConfirmedProtectedReport {
+            path: report.clone(),
+            max_bytes: 64,
+        })
+        .is_err());
 
     let created = PathBuf::from("/protected/reports/created.txt");
     assert_eq!(
