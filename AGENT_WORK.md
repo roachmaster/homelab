@@ -968,3 +968,23 @@ PostgreSQL 16 and JetStream fixtures run only through the protected main suite.
 Disposable broker, browser and K3s receipts are separate from local evidence.
 The global runtime-bundle publisher, independent role activations and verified
 checkout publication still need an end-to-end production handoff.
+
+The independently reviewed feature checkpoint `9eac69db` is published on
+`origin/feature/codex`. Its eleven branch checks passed. The
+[portable evidence](https://drive.google.com/file/d/1qTEh8rIwgdlb4ab_YXfQs7BHIJA9eSgr/view)
+covers 657 typed branch receipts, 225 scenarios without a matched receipt and
+two historical regressions. At `27749f06` the next matched measurement was
+157,224 / 218,793 (71.859703%). Its protected PostgreSQL/broker cases require
+the two real disposable services.
+
+M78 (`83ad5c17`) lets the installed source observer queue a build after seeing
+the exact protected candidate on the release ref. The order retains the real
+main gate contract, receipt digest and verifier action, including a replacement
+action after a retry. Protected PostgreSQL execution is pending. Node staging
+(`8c15b9d6`) verifies root:root 0755 executables and confirms directory
+durability on replay. At `cc9cee4d` the workspace lease retains the older
+recovery target across a newer main event. A stopped writer's conflicting index
+and original source refs survive transfer to the owner and a lost ref-copy
+reply. An interrupted rebase with no confirmed conflict, a second termination
+before the successor activates its marker, and a killed abort writer remain
+conservative holds. The release build order alone does not announce artifacts.
