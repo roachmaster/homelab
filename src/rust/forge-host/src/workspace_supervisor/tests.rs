@@ -477,3 +477,6 @@ fn a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_o
     verify_scenarios(include_str!("../../../forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
       &["Prolonged unknown Pod state on an unreachable node triggers bounded operator escalation"]).unwrap();
 }
+
+#[path = "tests/conflicted_git.rs"]
+mod conflicted_git;
