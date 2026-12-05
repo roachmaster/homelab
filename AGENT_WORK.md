@@ -10,12 +10,23 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
-Published checkpoint `638c99e6` passed the eleven branch checks. Its matched
-coverage was 159,427 of 220,608 lines (72.267098%), with 675 typed branch
-receipts, 207 unmatched rows and two historical incidents. The scenario
-ledger, LLVM exports and AST breakdown are in Drive evidence
-`1FKAncVPb08o9flRs1-xgJnuJnNy4PPiK`. `a7678a0e` has its own frozen
-qualification. Each report identifies the exact source it measured.
+Published checkpoint `a7678a0e` passed the eleven branch checks. Its
+identical-source coverage retry measured 160,080 of 221,298 lines
+(72.336849%), 61,218 uncovered. Of 884 scenario rows, 678 have matching
+typed branch receipts, 204 lack one and two link to historical regressions.
+Drive file `1p8mxQ5ywNhHR4TSh9gg1EXJPOOJbdcjl` contains the ledger, the
+per-crate and per-file reports, AST ranges, both LLVM exports, and the first
+failed coverage run. The strict 85% gate is still open.
+
+The installed MCP and runner now share their selected database session factory
+through service construction, catalog, work DAO, workflow coordinator and repair
+(`385f690d`). Lost cancellation replays and stale or ungranted decisions passed
+through both loopback HTTP listeners. At `9ed9c43a` the fixture also records
+the real plan approval, task update, resumed event, notification and receipt;
+another authorized subject cannot recover it, and the original subject can.
+The focused host suite passed both tests. PostgreSQL boot had 18 passes, runner
+HTTP had 15, and the protected PostgreSQL unit target compiled. These counts
+describe branch execution with a scripted database session.
 
 In the checkout planner, `e9c84419` runs affected builds from the caller's
 checkout and follows compiler-embedded repository inputs. The disposable
