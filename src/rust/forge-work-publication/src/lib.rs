@@ -49,8 +49,14 @@ pub mod verification;
 pub mod verifier_parity;
 
 #[cfg(test)]
+mod offline_delivery_clients_tests;
+#[cfg(test)]
 mod offline_delivery_tests;
 #[cfg(test)]
 mod offline_jenkins_tests;
 #[cfg(test)]
+mod offline_native_jenkins_tests;
+#[cfg(test)]
 mod offline_proofs_tests;
+#[cfg(test)]
+mod offline_trusted_and_proofs_tests;
