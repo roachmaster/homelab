@@ -56,6 +56,8 @@ impl IoClient for ReleaseFs {
                 RuntimeRole::PgProxy => "bin/forge-pg-proxy",
                 RuntimeRole::Ci => "bin/forge-ci-service",
                 RuntimeRole::EventRelay => "bin/forge-event-relay",
+                RuntimeRole::ProxyBootstrap => "bin/forge-proxy-bootstrap",
+                RuntimeRole::WorkspaceControl => "bin/forge-workspace-control",
             };
             let paths = [binary_path, "release.json"];
             let mut files = Vec::new();
@@ -104,6 +106,12 @@ impl IoClient for CompletedBuild {
                     RuntimeRole::Ci => {
                         "job/forge-ci-main-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
+                    RuntimeRole::ProxyBootstrap => {
+                        "job/forge-boot-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                    RuntimeRole::WorkspaceControl => {
+                        "job/forge-control-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
                     RuntimeRole::EventRelay => {
                         "job/forge-relay-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
@@ -143,6 +151,8 @@ fn completed_job(role: RuntimeRole) -> Vec<u8> {
         RuntimeRole::PgProxy => ("forge-postgres", "forge-pg-proxy"),
         RuntimeRole::Ci => ("forge-ci-service", "forge-ci-service"),
         RuntimeRole::EventRelay => ("forge-postgres", "forge-event-relay"),
+        RuntimeRole::ProxyBootstrap => ("forge-k8s", "forge-proxy-bootstrap"),
+        RuntimeRole::WorkspaceControl => ("forge-host", "forge-workspace-control"),
     };
     let mut args = vec![
         "build",
@@ -223,6 +233,10 @@ fn dispatch_stage(world: &mut World) -> Result<(), String> {
             RuntimeRole::PgProxy => ARTIFACT,
             RuntimeRole::Ci => CI_ARTIFACT,
             RuntimeRole::EventRelay => RELAY_ARTIFACT,
+            RuntimeRole::ProxyBootstrap => "/fixture/output/target/release/forge-proxy-bootstrap",
+            RuntimeRole::WorkspaceControl => {
+                "/fixture/output/target/release/forge-workspace-control"
+            }
         }),
         commit: MAIN.into(),
         sha256: sha256_hex(BINARY),
@@ -279,29 +293,42 @@ fn ci_role_stages_only_its_own_binary_with_matching_protected_evidence() {
 }
 
 #[test]
-fn event_relay_requires_its_own_protected_smoke_receipt() {
-    let mut world = World::default();
-    world.build.fs.1 = RuntimeRole::EventRelay;
-    let fs = world.build.fs.0.clone();
-    let receipt_path =
-        format!("/var/lib/forge-provisioning/delivery-ci-results/{MAIN}.event-relay-smoke.json");
-    fs.seed_file(RELAY_ARTIFACT, BINARY);
-    dispatch_stage(&mut world).unwrap();
-    assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
-    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+fn event_workers_require_their_own_protected_smoke_receipt() {
+    for (role, name, binary) in [
+        (RuntimeRole::EventRelay, "event-relay", "forge-event-relay"),
+        (
+            RuntimeRole::ProxyBootstrap,
+            "proxy-bootstrap",
+            "forge-proxy-bootstrap",
+        ),
+        (
+            RuntimeRole::WorkspaceControl,
+            "workspace-control",
+            "forge-workspace-control",
+        ),
+    ] {
+        let mut world = World::default();
+        world.build.fs.1 = role;
+        let fs = world.build.fs.0.clone();
+        let receipt_path =
+            format!("/var/lib/forge-provisioning/delivery-ci-results/{MAIN}.{name}-smoke.json");
+        fs.seed_file(format!("/fixture/output/target/release/{binary}"), BINARY);
+        dispatch_stage(&mut world).unwrap();
+        assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
+        assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
 
-    let mut receipt: Value = serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
-    receipt["role"] = json!("event-relay");
-    receipt["artifact"]["path"] = json!("bin/forge-event-relay");
-    fs.seed_root_owned_file(receipt_path, serde_json::to_vec(&receipt).unwrap());
-    dispatch_stage(&mut world).unwrap();
-    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        world.report.unwrap()["binaryPath"],
-        format!(
-            "/opt/homelab-forge/releases/forge-runtime-event-relay-{MAIN}/bin/forge-event-relay"
-        )
-    );
+        let mut receipt: Value =
+            serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
+        receipt["role"] = json!(name);
+        receipt["artifact"]["path"] = json!(format!("bin/{binary}"));
+        fs.seed_root_owned_file(receipt_path, serde_json::to_vec(&receipt).unwrap());
+        dispatch_stage(&mut world).unwrap();
+        assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            world.report.unwrap()["binaryPath"],
+            format!("/opt/homelab-forge/releases/forge-runtime-{name}-{MAIN}/bin/{binary}")
+        );
+    }
 }
 
 #[test]
