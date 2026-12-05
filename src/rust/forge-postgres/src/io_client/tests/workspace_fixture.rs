@@ -39,6 +39,10 @@ impl WorkspaceDatabase {
     pub fn desire(&self, target: Target) {
         *self.desired.lock().unwrap() = Some(target);
     }
+    /// Inspect the committed row after a transaction, including releases and rejected writes.
+    pub fn committed_state(&self) -> Option<Value> {
+        self.saved.lock().unwrap().clone()
+    }
     pub fn orders(&self) -> BTreeMap<Uuid, Value> {
         self.orders.lock().unwrap().clone()
     }

@@ -98,3 +98,6 @@ fn broker_redelivery_reaches_the_installed_coordinator_and_settles_after_job_adm
     std::fs::remove_file(socket).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[path = "workspace_delivery_sagas.rs"]
+mod sagas;
