@@ -45,6 +45,7 @@ enum Race {
     MatchingCreatorLostReply,
     ConcurrentCreate,
     UnknownReadback,
+    MissingRepository,
 }
 
 #[derive(Default)]
@@ -79,6 +80,9 @@ impl CommandExecutor for LocalRemote {
                     json!({"ref":"refs/heads/main","object":{"type":"commit","sha":main}})
                 }
                 ("GET", "repos/roachmaster/homelab") => {
+                    if self.race == Race::MissingRepository {
+                        return Err(PublicationError::new("project identity unavailable"));
+                    }
                     assert_eq!(argv.len(), 5);
                     json!({"node_id":"fixture-node","full_name":REPO})
                 }
@@ -420,6 +424,26 @@ fn a_lost_response_after_our_own_success_is_reconciled_without_republishing() {
     w.turn().unwrap();
     w.turn().unwrap();
     assert_eq!(w.results, [Ok(true), Ok(true)]);
+    assert_eq!(w.writes().len(), 1);
+    assert_eq!(w.store.promoted_builds(), [w.main.clone()]);
+}
+
+#[test]
+fn loss_of_the_repository_identity_before_submission_preserves_the_write_budget() {
+    use forge_work_publication::delivery_stores::ReleaseRefOutcome;
+    let mut w = World::default();
+    w.setup(true, Race::MissingRepository, true).unwrap();
+    for _ in 0..4 {
+        w.turn().unwrap();
+    }
+    assert!(w.writes().is_empty());
+    assert!(w.store.promoted_builds().is_empty());
+    assert_eq!(
+        w.store.release_source_results(w.verification.unwrap()),
+        vec![(Some(ReleaseRefOutcome::PreflightUnavailable), None); 4]
+    );
+    w.remote.as_mut().unwrap().race = Race::None;
+    w.turn().unwrap();
     assert_eq!(w.writes().len(), 1);
     assert_eq!(w.store.promoted_builds(), [w.main.clone()]);
 }

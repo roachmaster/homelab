@@ -76,12 +76,22 @@ impl TrustedDeliveryPort {
         // Upstream atomically compares the old OID and enforces fast-forward, or
         // creates an absent branch. Neither request can rewrite release history.
         // Even a rejected or lost acknowledgment must be reconciled at the ref.
-        let _submission = crate::publication_clients::main_ref::advance_release(
+        let mut issued = false;
+        let submission = crate::publication_clients::main_ref::advance_release(
             &project.repository,
             a.previous,
             a.commit,
-            |method, path, payload| self.github_request(method, path, payload),
+            |method, path, payload| {
+                issued |= method == "POST";
+                self.github_request(method, path, payload)
+            },
         );
+        if submission.is_err() && !issued {
+            return (
+                ReleaseRefOutcome::PreflightUnavailable,
+                a.previous.map(str::to_owned),
+            );
+        }
         match self.release_head(a.project) {
             Ok(tip) => self.classify_release_readback(a, tip, &main),
             Err(_) => (ReleaseRefOutcome::RemoteUnavailable, None),
