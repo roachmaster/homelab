@@ -1,6 +1,7 @@
 //! Follow the registered CLI clients and Bridge into release and activation decisions.
 
-use super::{completed_job, smoke_receipt, ARTIFACT, BINARY, MAIN, SMOKE_RECEIPT};
+use super::fixtures::{completed_job, BINARY, MAIN};
+use super::{smoke_receipt, ARTIFACT, SMOKE_RECEIPT};
 use forge_clients::{
     boot::{FsCoreMode, ProcessCoreMode},
     fs::{FsService, MemoryFsClient},

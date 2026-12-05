@@ -1,7 +1,6 @@
 //! Admit through the installed release-stage route with the storage boundary observed.
-use super::{
-    dispatch_stage, smoke_receipt, World, ARTIFACT, BINARY, MAIN, RELEASE_DIR, SMOKE_RECEIPT,
-};
+use super::fixtures::{BINARY, MAIN};
+use super::{dispatch_stage, smoke_receipt, World, ARTIFACT, RELEASE_DIR, SMOKE_RECEIPT};
 use forge_clients::fs::{FsRequest, FsResponse};
 use forge_core::io_client::IoClient;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};

@@ -1,5 +1,5 @@
 //! External protected evidence and cluster responses consumed by the node staging bridge.
-use super::{BINARY, MAIN};
+use super::fixtures::{BINARY, MAIN};
 use forge_clients::fs::MemoryFsClient;
 use forge_jenkins::native_policy::{
     native_coverage, native_gate_contract, native_phases_for_scope,
