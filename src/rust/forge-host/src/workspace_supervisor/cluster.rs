@@ -44,7 +44,7 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> Clu
             code => Err(format!("workspace resource observation returned {code}")),
         }
     }
-    fn job(&self, i: &WriterIntent) -> Result<Value, String> {
+    pub(super) fn job(&self, i: &WriterIntent) -> Result<Value, String> {
         let mut job = self
             .template
             .get(&i.assignment.scope.agent)

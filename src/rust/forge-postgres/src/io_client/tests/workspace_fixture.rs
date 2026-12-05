@@ -19,12 +19,17 @@ const SQL_SAVE: &str = "UPDATE forge_agent.workspace_sync SET state=$4 WHERE own
 #[derive(Default)]
 pub struct WorkspaceDatabase {
     assignment: Option<Assignment>,
+    probes: Mutex<std::collections::VecDeque<String>>,
     saved: Mutex<Option<Value>>,
     desired: Mutex<Option<Target>>,
     orders: Mutex<BTreeMap<Uuid, Value>>,
     observations: Mutex<BTreeMap<Uuid, Value>>,
 }
 impl WorkspaceDatabase {
+    /// Script the time-dependent replies of the disposable PostgreSQL observation boundary.
+    pub fn probe_replies(&self, states: &[&str]) {
+        *self.probes.lock().unwrap() = states.iter().map(|s| s.to_string()).collect();
+    }
     pub fn assigned(assignment: Assignment) -> Self {
         Self {
             assignment: Some(assignment),

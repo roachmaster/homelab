@@ -170,6 +170,10 @@ pub enum K3sRequest {
         target: WorkloadLogTarget,
         tail_lines: u32,
     },
+    /// Confirm the installed admission policies using the supervisor's own identity and server dry runs.
+    WorkspaceAdmissionSmoke {
+        pod: String,
+    },
     AgentSmokeExec {
         agent: crate::agent_smoke::Agent,
         probe: crate::agent_smoke::Probe,

@@ -438,6 +438,7 @@ The separate K3s platform smoke uses a trusted test binary and disposable
 cluster credentials outside the candidate network namespace. Its required mode
 uses `FORGE_REQUIRE_K3S_SMOKE=1`, `FORGE_K8S_LIVE_SMOKE=1`,
 `FORGE_SMOKE_KUBECONFIG`, `FORGE_SMOKE_CONTEXT`, `FORGE_SMOKE_IMAGE_DIGEST`,
+the candidate supervisor's protected `FORGE_SMOKE_WORKSPACE_IMAGE_DIGEST`,
 and a route from the protected runner to the newly created hello service
 (`FORGE_HELLO_PROBE_HOST` and `FORGE_HELLO_PROBE_PORT`). The HTTP reply must
 identify the same release as the rendered chart. Candidate qualification still

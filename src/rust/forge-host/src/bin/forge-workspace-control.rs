@@ -17,6 +17,9 @@ use std::{
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args == ["--check-writer-admission"] {
+        return forge_host::workspace_supervisor::check_admission();
+    }
     if args == ["--supervise"] {
         return forge_host::workspace_supervisor::run();
     }

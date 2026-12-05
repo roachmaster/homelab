@@ -35,7 +35,7 @@ pub(super) fn compose<
     Ok(task)
 }
 
-pub fn run() -> Result<(), String> {
+fn installed_cluster() -> Result<Cluster<ClusterApi>, String> {
     if std::env::var("FORGE_ROLE").as_deref() != Ok("workspace-supervisor") {
         return Err("invalid workspace supervisor role".into());
     }
@@ -53,6 +53,15 @@ pub fn run() -> Result<(), String> {
         api: ClusterApi::installed()?,
         template: Arc::new(serde_json::from_slice(&bytes).map_err(|_| "invalid Job template")?),
     };
+    Ok(cluster)
+}
+/// A server-side dry run checks all four writer policies using the installed supervisor identity.
+pub fn check_admission() -> Result<(), String> {
+    super::admission::qualify(&installed_cluster()?)
+}
+pub fn run() -> Result<(), String> {
+    let cluster = installed_cluster()?;
+    super::admission::qualify(&cluster)?;
     let sessions = DatabaseSessionFactory::new(PgConfig {
         host: "/database-socket".into(),
         user: "forge_workspace_supervisor".into(),
@@ -69,8 +78,8 @@ pub fn run() -> Result<(), String> {
         let state = supervisor.run(());
         let description = match &state {
             Ok(r) => format!(
-                "granted={} waiting={} refused={} recorded={} refused_agents={:?}",
-                r.delivered, r.waiting, r.refused, r.recorded, r.refused_agents
+                "granted={} waiting={} refused={} recorded={} refused_agents={:?} new_stall_alerts={:?}",
+                r.delivered, r.waiting, r.refused, r.recorded, r.refused_agents,r.new_stall_alerts
             ),
             Err(_) => "workspace grant store unavailable".into(),
         };

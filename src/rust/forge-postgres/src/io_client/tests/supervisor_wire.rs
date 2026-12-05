@@ -35,6 +35,24 @@ impl StatementClient for SupervisorWire {
         let orders = self.0.orders.lock().unwrap();
         let mut observations = self.0.observations.lock().unwrap();
         match s.sql {
+            "SELECT forge_workspace_supervisor_api.probe($1,$2,$3,$4)" => {
+                let lease: Uuid = arg(&s, 0, Type::UUID);
+                let obs = &observations[&lease];
+                assert_eq!(obs["job_uid"], arg::<Uuid>(&s, 1, Type::UUID).to_string());
+                assert_eq!(obs["pod_uid"], arg::<Uuid>(&s, 2, Type::UUID).to_string());
+                let unknown: bool = arg(&s, 3, Type::BOOL);
+                let status = if unknown {
+                    self.0
+                        .probes
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .unwrap_or_else(|| "tracking".into())
+                } else {
+                    "observed".into()
+                };
+                Ok(one(FixtureColumn::new("probe", Type::TEXT, &status)))
+            }
             "SELECT forge_schema_api.admit($1,$2)" => {
                 Ok(one(FixtureColumn::new("admit", Type::TEXT, &"ready")))
             }

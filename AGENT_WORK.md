@@ -913,3 +913,11 @@ those Jobs and supervisor grants remains open. A prepared checkout stays leased
 until independent verification and publication. Protected qualification requires PG16,
 K3s admission with the installed controller identities, scoped HTTPS egress, the read-only
 Git reader Secret, and a candidate-matched shared image. No live activation is recorded.
+
+M75 tracks continuous loss of an exact bound writer in PostgreSQL. After five minutes the
+first observer records a single dead-letter diagnostic and emits its lease ID; reconnects
+continue to probe the same owner. A confirmed stop closes the diagnostic. The branch
+component exercises the installed consumer with scripted deadline replies. Concurrent
+database insert, actual elapsed-time comparison and recovery belong to the protected
+PG16 workspace suite. On startup the supervisor also performs server-side dry runs for
+all four canonical Jobs and their policy-denied counterparts before admitting work.

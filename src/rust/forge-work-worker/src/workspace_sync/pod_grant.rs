@@ -52,6 +52,12 @@ pub struct PendingWriter {
 }
 #[derive(Debug)]
 pub enum GrantStoreRequest {
+    Probe {
+        lease: Uuid,
+        job: Uuid,
+        pod: Uuid,
+        unknown: bool,
+    },
     Pending,
     Record {
         lease: Uuid,
@@ -69,6 +75,7 @@ pub enum GrantStoreResult {
     Pending(Vec<PendingWriter>),
     Bound(Option<Value>),
     Recorded(bool),
+    Probed { new_alert: bool },
 }
 pub enum GrantClusterRequest {
     ReadAttachment {
@@ -107,6 +114,7 @@ pub struct GrantTurn {
     pub delivered: usize,
     pub waiting: usize,
     pub recorded: usize,
+    pub new_stall_alerts: Vec<(String, Uuid)>,
     pub refused_agents: Vec<String>,
     pub refused: usize,
 }
@@ -186,6 +194,15 @@ where
                 _ => Err("missing workspace observation acknowledgment".into()),
             };
         }
+        if !matches!(
+            specimen["status"]["phase"].as_str(),
+            Some("Pending" | "Running")
+        ) || matches!(
+            specimen["status"]["reason"].as_str(),
+            Some("NodeLost" | "NodeShutdown" | "ContainerStatusUnknown")
+        ) {
+            return Ok(Admission::Waiting);
+        }
         let GrantStoreResult::Bound(result) = self.store.execute(GrantStoreRequest::Bind {
             lease: intent.lease,
             job,
@@ -243,7 +260,31 @@ where
         let mut report = GrantTurn::default();
         for order in orders {
             let agent = order.intent.assignment.scope.agent.clone();
-            match self.admit(order) {
+            let bound = order.job_uid.zip(order.pod_uid);
+            let lease = order.intent.lease;
+            let outcome = self.admit(order);
+            if let Some((job, pod)) = bound {
+                let unknown = matches!(&outcome, Ok(Admission::Waiting) | Err(_));
+                if !matches!(outcome, Ok(Admission::Recorded)) {
+                    match self.store.execute(GrantStoreRequest::Probe {
+                        lease,
+                        job,
+                        pod,
+                        unknown,
+                    }) {
+                        Ok(GrantStoreResult::Probed { new_alert }) => {
+                            if new_alert {
+                                report.new_stall_alerts.push((agent.clone(), lease));
+                            }
+                        }
+                        _ => {
+                            report.refused += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            match outcome {
                 Ok(Admission::Recorded) => report.recorded += 1,
                 Ok(Admission::Delivered) => report.delivered += 1,
                 Ok(Admission::Waiting) => report.waiting += 1,

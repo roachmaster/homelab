@@ -49,7 +49,7 @@ impl IoClient for Wire {
                 pod["apiVersion"]=json!("v1");pod["kind"]=json!("Pod");
                 pod["metadata"]["uid"]=json!(POD);pod["metadata"]["namespace"]=json!("cicd");
                 pod["metadata"]["ownerReferences"]=json!([{"apiVersion":"batch/v1","kind":"Job","controller":true,"uid":JOB,"name":job["metadata"]["name"]}]);
-                state.pod=Some(pod);state.job=Some(job);(409,json!({}))
+                pod["status"]=json!({"phase":"Pending"});state.pod=Some(pod);state.job=Some(job);(409,json!({}))
             },
             ApiRequest::Replace(p,mut map) if p==MAP=>{
                 assert_eq!(map["metadata"]["resourceVersion"],state.map["metadata"]["resourceVersion"]);state.writes+=1;
@@ -83,6 +83,8 @@ struct GrantEvidence {
     projected: Value,
     lease: String,
     settlement: Turn,
+    alerts: Vec<(String, String)>,
+    turns_while_unknown: Vec<Turn>,
 }
 fn installed_flow(prepared: bool, wide: bool) -> GrantEvidence {
     let assignment:Assignment=serde_json::from_value(json!({"scope":{"owner":"mission-control","project":"homelab","agent":"grok"},"namespace":"cicd","claim":"forge-grok-proxy-smoke-workspace","branch":"feature/grok"})).unwrap();
@@ -146,6 +148,25 @@ fn installed_flow(prepared: bool, wide: bool) -> GrantEvidence {
         state.pod.as_mut().unwrap()["metadata"]["uid"] = json!(OTHER);
     }
     assert_eq!(supervisor.run(()).unwrap().waiting, 1);
+    let mut alerts = vec![];
+    let mut turns_while_unknown = vec![];
+    api.0.lock().unwrap().pod.as_mut().unwrap()["metadata"]["uid"] = json!(POD);
+    api.0.lock().unwrap().pod.as_mut().unwrap()["status"] =
+        json!({"phase":"Unknown","reason":"NodeLost"});
+    db.probe_replies(&["tracking", "new_alert", "already_alerted"]);
+    for _ in 0..3 {
+        let probe = supervisor.run(()).unwrap();
+        assert_eq!(probe.delivered, 0);
+        assert_eq!(probe.recorded, 0);
+        assert_eq!(probe.waiting, 1);
+        alerts.extend(
+            probe
+                .new_stall_alerts
+                .into_iter()
+                .map(|(agent, lease)| (agent, lease.to_string())),
+        );
+        turns_while_unknown.push(rival.run(()).unwrap());
+    }
     let paths: Vec<String> = if wide {
         (0..600).map(|i| format!("src/item-{i:04}.rs")).collect()
     } else {
@@ -232,6 +253,8 @@ fn installed_flow(prepared: bool, wide: bool) -> GrantEvidence {
     assert_eq!((state.creates, state.writes), (1, 1));
     GrantEvidence {
         denied,
+        alerts,
+        turns_while_unknown,
         orders_before_rival,
         orders_after_rival,
         job_creations: state.creates,
@@ -313,4 +336,25 @@ fn installed_proxies_report_only_the_lease_that_reached_the_pod() {
         &["WS-04 Concurrent proxy attempts and late results"],
     )
     .unwrap();
+}
+
+#[test]
+fn a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_operator() {
+    use forge_scene::bdd::{ensure, verify_scenarios, Steps};
+    #[derive(Default)]
+    struct World {
+        receipt: Option<GrantEvidence>,
+    }
+    let steps=Steps::<World>::new()
+      .given("the K3s supervisor can enforce a maximum unknown-termination observation window",|_,_|Ok(()))
+      .when("a node partition leaves an expired writer Pod's status unknown past the observation deadline",|w,_|{w.receipt=Some(installed_flow(false,false));Ok(())})
+      .then("Forge keeps write authority fenced to prevent split-brain corruption",|w,_|{
+          let r=w.receipt.as_ref().unwrap();ensure(r.turns_while_unknown.len()==3 && r.turns_while_unknown.iter().all(|t|*t==Turn::Sync(SyncOutcome::Busy)) && r.job_creations==1,"unobserved Pod let another writer start")
+      })
+      .then("Forge emits a single stall alert and dead-letter diagnostic so the branch cannot starve silently",|w,_|{
+          let r=w.receipt.as_ref().unwrap();ensure(r.alerts==[("grok".to_owned(),r.lease.clone())],
+            "durable escalation acknowledgment did not produce exactly one lease-scoped alert")
+      });
+    verify_scenarios(include_str!("../../../forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
+      &["Prolonged unknown Pod state on an unreachable node triggers bounded operator escalation"]).unwrap();
 }

@@ -18,6 +18,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "fixtures/workspace_admission_smoke.rs"]
+mod workspace_admission;
+
 #[test]
 #[ignore = "explicit opt-in live k3s cluster smoke (set FORGE_K8S_LIVE_SMOKE=1)"]
 fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
@@ -74,6 +77,16 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         TcpHttpProbeClient::new(),
         fs_ops,
     );
+
+    if protected_main {
+        let digest = std::env::var("FORGE_SMOKE_WORKSPACE_IMAGE_DIGEST")
+            .expect("protected candidate's qualified workspace supervisor digest");
+        let transport = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+            ProcessConfig::default(),
+        )));
+        workspace_admission::qualify(&CliK3sClient::new(cfg.k3s.clone(), transport), &digest)
+            .expect("candidate supervisor must confirm all four writer policies");
+    }
 
     let host = if protected_main {
         std::env::var("FORGE_HELLO_PROBE_HOST")

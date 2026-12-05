@@ -178,6 +178,7 @@ fn database_serializes_writers_on_an_assigned_claim() {
         for principal in ["forge_agent","forge_coding_worker"]{
             assert!(cluster.connect(principal).await.unwrap().query_one(query,&[&lease,&job,&pod]).await.is_err());
         }
+        observe_stall(&cluster,lease,job,pod).await;
         let record="SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)";
         let mut evidence=serde_json::json!({"pod":{"metadata":{"uid":pod,"namespace":"cicd","ownerReferences":[{"apiVersion":"batch/v1","kind":"Job","uid":job,"controller":true}]},"status":{"phase":"Succeeded"}},"outcome":{"status":"published"}});
         assert!(!supervisor.query_one(record,&[&lease,&job,&pod,&evidence]).await.unwrap().get::<_,bool>(0));
@@ -190,6 +191,7 @@ fn database_serializes_writers_on_an_assigned_claim() {
             "exitCode":0,"finishedAt":"2026-12-05T07:00:00Z","message":evidence["outcome"].to_string()}}}]);
         for _ in 0..2{assert!(supervisor.query_one(record,&[&lease,&job,&pod,&evidence]).await.unwrap().get::<_,bool>(0));}
         assert!(supervisor.query("SELECT * FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",&[&lease]).await.unwrap().is_empty());
+        assert!(admin.query_one("SELECT recovered_at IS NOT NULL FROM forge_workspace_supervisor_api.workspace_stall_dead_letters WHERE lease=$1",&[&lease]).await.unwrap().get::<_,bool>(0));
         let recorded=admin.query_one("SELECT result FROM forge_agent.workspace_job_orders WHERE lease=$1",&[&lease]).await.unwrap();
         assert_eq!(recorded.get::<_,serde_json::Value>(0),evidence);
     });
@@ -198,6 +200,47 @@ fn database_serializes_writers_on_an_assigned_claim() {
         ..assignment.clone()
     });
     assert!(wrong.execute(acquire()).unwrap_err().contains("stored PVC"));
+}
+
+/// Exercise deadline crossing, concurrent watchers, and refusal of a replaced Pod against PG16.
+async fn observe_stall(cluster: &DisposablePostgresCluster, lease: Uuid, job: Uuid, pod: Uuid) {
+    let admin = cluster.connect("postgres").await.unwrap();
+    let first = cluster.connect("forge_workspace_supervisor").await.unwrap();
+    let second = cluster.connect("forge_workspace_supervisor").await.unwrap();
+    let query = "SELECT forge_workspace_supervisor_api.probe($1,$2,$3,$4)";
+    let probe = async |client: &tokio_postgres::Client, uid: Uuid, unknown: bool| -> String {
+        client
+            .query_one(query, &[&lease, &job, &uid, &unknown])
+            .await
+            .unwrap()
+            .get(0)
+    };
+    assert_eq!(probe(&first, Uuid::new_v4(), true).await, "fenced");
+    assert_eq!(probe(&first, pod, true).await, "tracking");
+    assert_eq!(probe(&first, pod, false).await, "observed");
+    assert_eq!(probe(&first, pod, true).await, "tracking");
+    admin.execute("UPDATE forge_workspace_supervisor_api.workspace_observation_gaps SET unknown_since=clock_timestamp()-interval '4 minutes' WHERE lease=$1",&[&lease]).await.unwrap();
+    assert_eq!(probe(&first, pod, true).await, "tracking");
+    admin.execute("UPDATE forge_workspace_supervisor_api.workspace_observation_gaps SET unknown_since=clock_timestamp()-interval '6 minutes' WHERE lease=$1",&[&lease]).await.unwrap();
+    let (one, two) =
+        futures_util::future::join(probe(&first, pod, true), probe(&second, pod, true)).await;
+    let mut replies = [one, two];
+    replies.sort();
+    assert_eq!(replies, ["already_alerted", "new_alert"]);
+    assert_eq!(probe(&first, pod, true).await, "already_alerted");
+    let stored=admin.query_one("SELECT owner_id,agent,job_uid,pod_uid,recovered_at IS NULL FROM forge_workspace_supervisor_api.workspace_stall_dead_letters WHERE lease=$1",&[&lease]).await.unwrap();
+    assert_eq!(stored.get::<_, String>(0), "mission-control");
+    assert_eq!(stored.get::<_, String>(1), "agy");
+    assert_eq!(stored.get::<_, Uuid>(2), job);
+    assert_eq!(stored.get::<_, Uuid>(3), pod);
+    assert!(stored.get::<_, bool>(4));
+    assert!(first
+        .query_one(
+            "SELECT 1 FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",
+            &[&lease]
+        )
+        .await
+        .is_ok());
 }
 
 fn exercise_workspace_relay(

@@ -234,6 +234,31 @@ pub fn build_k3s_process_request(
                 None,
             ))
         }
+        K3sRequest::WorkspaceAdmissionSmoke { pod } => {
+            validate_dns_label("supervisor pod", pod)?;
+            if !pod.starts_with("forge-workspace-supervisor-") {
+                return Err(K8sError::Validation(
+                    "expected a workspace supervisor Pod".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend(
+                [
+                    "exec",
+                    pod.as_str(),
+                    "--namespace",
+                    "cicd",
+                    "--container",
+                    "supervisor",
+                    "--",
+                    "/usr/lib/forge/forge-workspace-control",
+                    "--check-writer-admission",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
         K3sRequest::AgentSmokeExec { agent, probe } => {
             let mut argv = kubectl_base_argv(config)?;
             argv.extend([

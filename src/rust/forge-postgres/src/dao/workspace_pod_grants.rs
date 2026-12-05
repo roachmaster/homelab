@@ -10,6 +10,26 @@ impl PgWriterGrants {
     fn process(&self, request: GrantStoreRequest) -> Result<GrantStoreResult, AdapterError> {
         let mut db = self.0.create()?;
         match request {
+            GrantStoreRequest::Probe {
+                lease,
+                job,
+                pod,
+                unknown,
+            } => {
+                let reply = db.call_text(
+                    "SELECT forge_workspace_supervisor_api.probe($1,$2,$3,$4)",
+                    &[&lease, &job, &pod, &unknown],
+                )?;
+                match reply.as_deref() {
+                    Some("observed" | "tracking" | "already_alerted" | "fenced") => {
+                        Ok(GrantStoreResult::Probed { new_alert: false })
+                    }
+                    Some("new_alert") => Ok(GrantStoreResult::Probed { new_alert: true }),
+                    _ => Err(AdapterError::Protocol(
+                        "invalid workspace probe acknowledgment".into(),
+                    )),
+                }
+            }
             GrantStoreRequest::Pending => {
                 let rows = db.query_rows(
                     "SELECT * FROM forge_workspace_supervisor_api.pending()",
