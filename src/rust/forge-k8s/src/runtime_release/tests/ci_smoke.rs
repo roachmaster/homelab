@@ -141,9 +141,9 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
     let attestation =
         BuildAttestation::new(&artifact, &build, &main, &"e".repeat(64), &"a".repeat(64));
     let expected = json!({
-        "version":3, "source_ref":"refs/heads/main", "source_commit":COMMIT,
+        "version":4, "source_ref":"refs/heads/main", "source_commit":COMMIT,
         "source_tree":"c".repeat(40), "action_id":ACTION, "request_sha256":"f".repeat(64),
-        "main_receipt_sha256":format!("{:x}", Sha256::digest(raw.as_bytes())),
+        "chart_sha256":attestation.expected["chart_sha256"],"main_receipt_sha256":format!("{:x}", Sha256::digest(raw.as_bytes())),
         "bundle_sha256":"e".repeat(64), "registry_sha256":"a".repeat(64),
         "role":"ci", "build_uid":"job-id", "image": build.image, "artifact_sha256":"d".repeat(64)
     });
@@ -160,6 +160,7 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
         "action_id",
         "source_tree",
         "request_sha256",
+        "chart_sha256",
         "main_receipt_sha256",
         "bundle_sha256",
         "registry_sha256",
@@ -224,6 +225,17 @@ fn smoke_requires_one_succeeded_pod_owned_by_the_observed_job() {
         "spec":{"automountServiceAccountToken":false}
     }]});
     let template = pods["items"][0]["spec"].clone();
+    for (field, extra) in [
+        ("shareProcessNamespace", json!(true)),
+        ("ephemeralContainers", json!([{"name":"unissued"}])),
+    ] {
+        let mut altered = pods.clone();
+        altered["items"][0]["spec"][field] = extra;
+        assert!(
+            ready_pod(&altered, "job-uuid", &pods["items"][0]["spec"]).is_err(),
+            "{field}"
+        );
+    }
     assert_eq!(
         ready_pod(&pods, "job-uuid", &template).unwrap(),
         ("planner-123".into(), "pod-uuid".into())

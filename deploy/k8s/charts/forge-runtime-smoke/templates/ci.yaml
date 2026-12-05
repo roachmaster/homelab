@@ -88,6 +88,13 @@ spec:
           volumeMounts:
             - {name: declaration, mountPath: /declaration, readOnly: true}
             - {name: runtime, mountPath: /runtime, readOnly: true}
+        - name: observed-binary-digest
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "/runtime/forge-ci-service"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: runtime, mountPath: /runtime, readOnly: true}
         - name: planner
           image: {{ $image | quote }}
           imagePullPolicy: Never

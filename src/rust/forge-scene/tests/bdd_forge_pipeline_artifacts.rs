@@ -1,7 +1,7 @@
 //! Exercise the release staging bridge with a completed build and memory-only ports.
 
 use forge_clients::{
-    fs::{FsRequest, FsResponse, FsService},
+    fs::{FsError, FsRequest, FsResponse, FsService, MemoryFsClient},
     process::{boot::memory::MemoryProcessClient, ProcessService},
 };
 use forge_core::{
@@ -19,7 +19,7 @@ use forge_k8s::{
 use forge_scene::bdd::{ensure, verify, Steps};
 #[path = "bdd_forge_pipeline_artifacts/fixtures.rs"]
 mod fixtures;
-use fixtures::{completed_job, ReleaseFs, BINARY, MAIN};
+use fixtures::{completed_job, BINARY, MAIN};
 use forge_work::canonical::sha256_hex;
 use serde_json::{json, Value};
 use std::{
@@ -43,6 +43,41 @@ const CI_SMOKE_RECEIPT: &str =
     "/var/lib/forge-provisioning/delivery-ci-results/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ci-smoke.json";
 const RELEASE_DIR: &str =
     "/opt/homelab-forge/releases/forge-runtime-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// Installed staging owns a provisioned root and can lose the durability reply
+/// after a successful no-replace rename.
+#[derive(Clone)]
+struct ReleaseFs(
+    MemoryFsClient,
+    RuntimeRole,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+impl Default for ReleaseFs {
+    fn default() -> Self {
+        let fs = MemoryFsClient::new();
+        fs.seed_protected_dir("/opt/homelab-forge/releases");
+        Self(fs, RuntimeRole::default(), Default::default())
+    }
+}
+impl IoClient for ReleaseFs {
+    type Request = FsRequest;
+    type Response = FsResponse;
+    type Error = FsError;
+    fn execute(&self, request: FsRequest) -> Result<FsResponse, FsError> {
+        if self.2.load(Ordering::SeqCst) {
+            if matches!(request, FsRequest::PublishDirectory { .. }) {
+                self.0.execute(request)?;
+                return Err(FsError::Io(
+                    "simulated parent sync failure after rename".into(),
+                ));
+            }
+            if matches!(request, FsRequest::ConfirmDirectoryPublication(_)) {
+                return Err(FsError::Io("simulated confirmation sync failure".into()));
+            }
+        }
+        self.0.execute(request)
+    }
+}
 
 #[derive(Clone, Default)]
 struct CompletedBuild {

@@ -3,9 +3,9 @@
 mod fixtures;
 #[path = "bdd_forge_pipeline_artifacts/planner.rs"]
 mod planner;
-use fixtures::{completed_job, ReleaseFs, BINARY, MAIN};
+use fixtures::{completed_job, BINARY, MAIN};
 use forge_clients::{
-    fs::{FsRequest, FsResponse, FsService},
+    fs::{FsRequest, FsResponse, FsService, MemoryFsClient},
     process::{boot::Config, ProcessService, SystemProcessClient},
 };
 use forge_core::{
@@ -44,6 +44,7 @@ struct State {
     applied_names: Vec<String>,
     deleted: bool,
     corrupt: bool,
+    wrong_digest: bool,
 }
 
 #[derive(Clone, Default)]
@@ -179,6 +180,10 @@ impl IoClient for Cluster {
                 "sealed-input-digests"=>format!("{}  /sealed/candidate.bundle\n{}  /sealed/cargo-registry.tar\n","e".repeat(64),"d".repeat(64)).into_bytes(),
                 "verify-binary" if state.applied.as_ref().unwrap()["metadata"]["uid"]==REBUILD_JOB=>format!("{}  /out/target/release/forge-ci-service\n",sha256_hex(BINARY)).into_bytes(),
                 "verify-binary"=>b"/runtime/forge-ci-service: OK\n".to_vec(),
+                "observed-binary-digest" => {
+                    let digest=if state.wrong_digest { "b".repeat(64) } else {sha256_hex(BINARY)};
+                    format!("{digest}  /runtime/forge-ci-service\n").into_bytes()
+                }
                 "without-token"=>b"401\n".to_vec(),
                 "plan"=>json!({"destination":"ci.pipeline.plan","contract_version":1,"request_id":"runtime-smoke",
                     "payload":{"kind":"pipeline_planned","plan":plan_pipeline(PipelineScope::Main)}}).to_string().into_bytes(),
@@ -197,25 +202,26 @@ impl IoClient for Cluster {
 #[test]
 #[ignore = "requires the offline Helm executable to render the embedded workload"]
 fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
-    for corrupt in [false, true] {
-        let fs = ReleaseFs::default();
+    for (corrupt, wrong_digest) in [(false, false), (true, false), (false, true)] {
+        let fs = MemoryFsClient::new();
         for dir in
             std::path::Path::new("/var/lib/forge-provisioning/delivery-ci-results").ancestors()
         {
-            fs.0.seed_protected_dir(dir);
+            fs.seed_protected_dir(dir);
         }
         let artifact = PathBuf::from(OUTPUT).join("target/release/forge-ci-service");
         let mut config = K8sConfig::default();
         let cfg = PathBuf::from("/fixture/owned-kubeconfig");
-        fs.0.seed_root_owned_file(&cfg, b"scripted isolated API");
+        fs.seed_root_owned_file(&cfg, b"scripted isolated API");
         config.k3s.kubeconfig_path = Some(cfg.clone());
         config.helm.kubeconfig_path = Some(cfg);
         // Only the captured input and protected main receipt are valid initially.
         // No action-scoped proof for this build exists before dispatch.
-        planner::seed(&fs.0, false);
-        fs.0.seed_file(&artifact, BINARY);
+        planner::seed(&fs, false);
+        fs.seed_file(&artifact, BINARY);
         let cluster = Cluster::default();
         cluster.0.lock().unwrap().corrupt = corrupt;
+        cluster.0.lock().unwrap().wrong_digest = wrong_digest;
         let context = K8sBridgeContext {
             caller: K8sCallerContext {
                 allow_mutation: true,
@@ -253,19 +259,23 @@ fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
             state.deleted,
             "the exact fixture namespace must be cleaned before evidence"
         );
-        let writes: Vec<_> =
-            fs.0.recorded_requests()
-                .into_iter()
-                .filter_map(|r| match r {
-                    FsRequest::PublishProtectedReport { bytes, .. } => {
-                        Some(serde_json::from_slice::<Value>(&bytes).unwrap())
-                    }
-                    _ => None,
-                })
-                .collect();
+        let writes: Vec<_> = fs
+            .recorded_requests()
+            .into_iter()
+            .filter_map(|r| match r {
+                FsRequest::PublishProtectedReport { bytes, .. } => {
+                    Some(serde_json::from_slice::<Value>(&bytes).unwrap())
+                }
+                _ => None,
+            })
+            .collect();
         if corrupt {
             assert!(format!("{:?}", result.err()).contains("completed Job differs"));
             assert_eq!(state.applied_names, ["ci-build"]);
+            assert!(writes.is_empty());
+        } else if wrong_digest {
+            assert!(format!("{:?}", result.err()).contains("checksum or authorization"));
+            assert_eq!(state.applied_names, ["ci-build", "ci"]);
             assert!(writes.is_empty());
         } else {
             assert!(result.is_ok(), "{:?}", result.err());
@@ -287,7 +297,7 @@ fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
 /// Simulate writes made by the protected host identity in this test's own in-memory filesystem.
 #[derive(Clone)]
 struct ProtectedStage {
-    files: ReleaseFs,
+    files: MemoryFsClient,
 }
 impl IoClient for ProtectedStage {
     type Request = FsRequest;
@@ -296,7 +306,7 @@ impl IoClient for ProtectedStage {
     fn execute(&self, request: FsRequest) -> Result<FsResponse, Self::Error> {
         if let FsRequest::WriteBytes { path, bytes } = &request {
             assert!(path.starts_with("/var/lib/forge-provisioning/delivery-ci-results"));
-            self.files.0.seed_root_owned_file(path, bytes.as_slice());
+            self.files.seed_root_owned_file(path, bytes.as_slice());
         }
         self.files.execute(request)
     }

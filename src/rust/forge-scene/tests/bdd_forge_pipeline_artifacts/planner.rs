@@ -62,19 +62,54 @@ pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> S
         "status":"passed","failure":null,"cleanup_confirmed":true,"coverage":native_coverage("main").unwrap(),"checks":checks,"request_sha256":request}).to_string();
     fs.seed_root_owned_file(format!("{root}/{action}.json"), receipt.as_bytes());
     let (source, binary, image) = (sha256_hex(receipt.as_bytes()), sha256_hex(BINARY), image());
+    let mut policy = Vec::new();
+    for (name, bytes) in [
+        (
+            "Chart.yaml",
+            include_bytes!("../../../../../deploy/k8s/charts/forge-runtime-smoke/Chart.yaml")
+                .as_slice(),
+        ),
+        (
+            "templates/ci.yaml",
+            include_bytes!(
+                "../../../../../deploy/k8s/charts/forge-runtime-smoke/templates/ci.yaml"
+            )
+            .as_slice(),
+        ),
+        (
+            "templates/ci-build.yaml",
+            include_bytes!(
+                "../../../../../deploy/k8s/charts/forge-runtime-smoke/templates/ci-build.yaml"
+            )
+            .as_slice(),
+        ),
+    ] {
+        policy.extend(name.as_bytes());
+        policy.push(0);
+        policy.extend(sha256_hex(bytes).as_bytes());
+    }
+    let policy = sha256_hex(&policy);
     let fingerprint = sha256_hex(
-        json!([source, bundle, registry, "build-fixture", image, binary])
-            .to_string()
-            .as_bytes(),
+        json!([
+            policy,
+            source,
+            bundle,
+            registry,
+            "build-fixture",
+            image,
+            binary
+        ])
+        .to_string()
+        .as_bytes(),
     );
-    let attestation = json!({"version":3,"role":"ci","source_ref":"refs/heads/main","source_commit":MAIN,"source_tree":tree,
-        "action_id":action,"main_receipt_sha256":source,"request_sha256":request,"bundle_sha256":bundle,"registry_sha256":registry,
+    let attestation = json!({"version":4,"role":"ci","source_ref":"refs/heads/main","source_commit":MAIN,"source_tree":tree,
+        "action_id":action,"chart_sha256":policy,"main_receipt_sha256":source,"request_sha256":request,"bundle_sha256":bundle,"registry_sha256":registry,
         "build_uid":"build-fixture","image":image,"artifact_sha256":binary});
     let attestation = json!({"identity":attestation,"rebuild_job_uid":"4a000000-0000-4000-8000-000000000001","rebuild_pod_uid":"5a000000-0000-4000-8000-000000000001","namespace_uid":"6a000000-0000-4000-8000-000000000001","status":"passed","cleanup_confirmed":true,
         "smoke_job_uid":"2a000000-0000-4000-8000-000000000001","smoke_pod_uid":"3a000000-0000-4000-8000-000000000001",
         "namespace":"forge-ci-smoke-aaaaaaaa-12345678-fixture"});
     let file = if current {
-        format!("{MAIN}.{action}.{fingerprint}.ci-build-v3.json")
+        format!("{MAIN}.{action}.{fingerprint}.ci-build-v4.json")
     } else {
         format!("{MAIN}.ci-build.json")
     };

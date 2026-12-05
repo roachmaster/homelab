@@ -155,7 +155,15 @@ impl BuildAttestation {
     ) -> Self {
         let receipt = &main.receipt;
         let action = &main.action_id;
+        let mut policy = Sha256::new();
+        for (name, bytes) in CHART_FILES {
+            policy.update(name.as_bytes());
+            policy.update([0]);
+            policy.update(format!("{:x}", Sha256::digest(bytes)).as_bytes());
+        }
+        let policy = format!("{:x}", policy.finalize());
         let identity = serde_json::json!([
+            policy,
             main.sha256,
             bundle_sha256,
             registry_sha256,
@@ -170,14 +178,14 @@ impl BuildAttestation {
                 input.commit.chars().take(8).collect::<String>()
             ),
             path: Path::new(SMOKE_RESULTS_ROOT).join(format!(
-                "{}.{action}.{fingerprint}.ci-build-v3.json",
+                "{}.{action}.{fingerprint}.ci-build-v4.json",
                 input.commit
             )),
             fingerprint,
             expected: serde_json::json!({
-                "version": 3, "source_ref": "refs/heads/main", "source_commit": input.commit,
+                "version": 4, "source_ref": "refs/heads/main", "source_commit": input.commit,
                 "source_tree": receipt["candidate_tree"], "action_id": action,
-                "main_receipt_sha256": main.sha256, "request_sha256": receipt["request_sha256"],
+                "chart_sha256":policy, "main_receipt_sha256": main.sha256, "request_sha256": receipt["request_sha256"],
                 "bundle_sha256": bundle_sha256, "registry_sha256": registry_sha256,
                 "build_uid": build.uid, "role": input.role.name(), "image": build.image,
                 "artifact_sha256": input.sha256
@@ -316,6 +324,9 @@ fn ready_pod(pods: &Value, job_uid: &str, job_spec: &Value) -> Result<(String, S
         || spec["hostNetwork"] == true
         || spec["hostPID"] == true
         || spec["hostIPC"] == true
+        || spec["shareProcessNamespace"] == true
+        || !spec["ephemeralContainers"].is_null()
+            && spec["ephemeralContainers"] != serde_json::json!([])
     {
         return Err(invalid(
             "completed planner pod did not run the issued Job template",
@@ -396,11 +407,12 @@ fn observe(
     let expected = [
         "copy-binary",
         "verify-binary",
+        "observed-binary-digest",
         "planner",
         "without-token",
         "plan",
     ];
-    if init.len() != 4
+    if init.len() != 5
         || apps.len() != 1
         || !init
             .iter()
@@ -412,7 +424,7 @@ fn observe(
                     && container["securityContext"]["allowPrivilegeEscalation"] == false
                     && container["securityContext"]["readOnlyRootFilesystem"] == true
             })
-        || init[2]["command"]
+        || init[3]["command"]
             != serde_json::json!([
                 "/runtime/forge-ci-service",
                 "--config",
@@ -458,6 +470,8 @@ fn observe(
         )
     };
     if logs("verify-binary")?.stdout_str().trim() != "/runtime/forge-ci-service: OK"
+        || logs("observed-binary-digest")?.stdout
+            != format!("{}  /runtime/forge-ci-service\n", input.sha256).as_bytes()
         || logs("without-token")?.stdout_str().trim() != "401"
     {
         return Err(invalid(

@@ -1028,3 +1028,10 @@ and scripted cluster I/O; changing the admitted build arguments prevented a
 receipt and triggered cleanup. The main backend suite includes this test.
 The preceding published evidence ZIP for `c4ddf181` is Drive file
 `1OTD-Zp1tTjMChlqLAhmSj3VCgKswScKV` (660 typed branch scenario receipts).
+
+V4 binds the protected chart digest to both workload identities and checks
+the SHA-256 of the executable presented to the smoke container. The
+registered Forge command rejects an altered command or executable and
+cleans up the disposable namespace in both cases. The offline Helm test and
+all 11 artifact staging/promotion cases passed. Cluster admission and volume
+behavior still require the protected K3s suite.
