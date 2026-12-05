@@ -183,7 +183,7 @@ fn a_new_merge_cannot_discard_an_unfinished_rebase_before_repair_claim() {
 
 #[test]
 fn stopped_repairs_retry_once_then_require_the_original_checkpoint() {
-    use super::super::{RepairDisposition::*, RepairStop};
+    use super::super::{RepairDisposition, RepairStop};
     let mut state = ledger();
     state.desire(target(1, "a")).unwrap();
     let a = acquire(&mut state, id(1), id(2));
@@ -192,16 +192,16 @@ fn stopped_repairs_retry_once_then_require_the_original_checkpoint() {
     let failure = |s: &str| RepairStop::Failure(s.into());
     assert_eq!(
         state.stop_repair(id(2), &first, failure("wrong writer")),
-        Ok(Superseded)
+        Ok(RepairDisposition::Superseded)
     );
     assert!(state.stop_repair(id(1), &first, failure(" ")).is_err());
     assert_eq!(
         state.stop_repair(id(1), &first, failure("initial")),
-        Ok(RetryScheduled)
+        Ok(RepairDisposition::RetryScheduled)
     );
     assert_eq!(
         state.stop_repair(id(1), &first, failure("late")),
-        Ok(Superseded)
+        Ok(RepairDisposition::Superseded)
     );
     let retry = state.acquire_repair(id(1), id(4)).unwrap();
     assert_eq!(retry.repair.task_id, first.repair.task_id);
@@ -211,7 +211,7 @@ fn stopped_repairs_retry_once_then_require_the_original_checkpoint() {
         .is_err());
     assert_eq!(
         state.stop_repair(id(1), &retry, failure("second")),
-        Ok(AbortScheduled)
+        Ok(RepairDisposition::AbortScheduled)
     );
     let mut recovered: WorkspaceLedger =
         serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
@@ -227,7 +227,7 @@ fn stopped_repairs_retry_once_then_require_the_original_checkpoint() {
     );
     assert_eq!(
         recovered.stop_repair(id(1), &abort, RepairStop::Restored("f".repeat(40))),
-        Ok(TerminalFailure)
+        Ok(RepairDisposition::TerminalFailure)
     );
     assert!(
         matches!(&recovered.repair.as_ref().unwrap().stage, RepairStage::Failed{first_error,retry_error,restored}
