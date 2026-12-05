@@ -14,10 +14,22 @@ use std::{
     time::Instant,
 };
 
-pub(crate) fn commands(toolchain: &Path) -> Vec<Vec<String>> {
+enum BuildStep {
+    Role(String),
+    Portal,
+    Assets,
+}
+
+fn commands(toolchain: &Path) -> Vec<(BuildStep, Vec<String>)> {
     let cargo = toolchain.join("bin/cargo").to_string_lossy().into_owned();
-    let mut roles = vec![cargo.clone()];
-    roles.extend(build_arguments());
+    let mut commands: Vec<_> = build_arguments()
+        .into_iter()
+        .map(|(role, args)| {
+            let mut argv = vec![cargo.clone()];
+            argv.extend(args);
+            (BuildStep::Role(role), argv)
+        })
+        .collect();
     let mut portal = vec![cargo];
     portal.extend(
         [
@@ -35,11 +47,12 @@ pub(crate) fn commands(toolchain: &Path) -> Vec<Vec<String>> {
         .into_iter()
         .map(String::from),
     );
-    vec![
-        roles,
-        portal,
+    commands.push((BuildStep::Portal, portal));
+    commands.push((
+        BuildStep::Assets,
         vec!["/usr/bin/make".into(), "ui-check".into()],
-    ]
+    ));
+    commands
 }
 
 pub(crate) struct BuildOutput {
@@ -57,15 +70,12 @@ pub(crate) fn build(
 ) -> Result<BuildOutput, String> {
     let owner = nix::unistd::geteuid().as_raw();
     let mut portal_commands = Vec::new();
-    for (index, (stage, argv)) in [
-        "release_role_build",
-        "portal_artifact_0",
-        "portal_artifact_1",
-    ]
-    .into_iter()
-    .zip(commands(toolchain))
-    .enumerate()
-    {
+    for (index, (step, argv)) in commands(toolchain).into_iter().enumerate() {
+        let stage = match &step {
+            BuildStep::Role(role) => format!("release_build_{role}"),
+            BuildStep::Portal => "portal_artifact_0".into(),
+            BuildStep::Assets => "portal_artifact_1".into(),
+        };
         let before = Instant::now();
         let offset = log.metadata().map_err(|_| "log_unavailable")?.len();
         let code = run(index, argv.clone())?;
@@ -73,10 +83,10 @@ pub(crate) fn build(
         if code != 0 {
             return Err("artifact_build_failed".into());
         }
-        if index > 0 {
+        if !matches!(step, BuildStep::Role(_)) {
             portal_commands.push(json!({"argv":argv,"returncode":code}));
         }
-        if stage == "portal_artifact_1" {
+        if matches!(step, BuildStep::Assets) {
             let bytes = read_owned(log, owner, 64 * 1024 * 1024)?;
             let mut paths = bytes
                 .get(offset as usize..)

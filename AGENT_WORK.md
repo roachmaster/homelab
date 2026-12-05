@@ -2,6 +2,24 @@
 
 ## Consolidated Mission Control baseline
 
+### Review checkpoint, 2026-12-05
+
+The protected main host builds each service executable with its own package
+invocation. The installed CI smoke command checks the supplied executable
+against the sealed five-role inventory before creating a namespace or staging
+bytes. The six focused suites passed 173 cases, including the explicit
+real-Helm render with scripted cluster I/O. See `stop-point-role-matching.log`.
+The last full workspace coverage and scenario ledger are for `97c64f3b`.
+The intermediate `106920f7` run stopped during workspace tests after seven
+checks had passed. The grouped release build also stopped at the review
+checkpoint. Neither supplies a release receipt.
+
+Resume by qualifying this published tip through the branch gates and updating
+the path-and-title ledger. Next trace the automatic protected bundle publisher
+through durable release-ready delivery and independent service activation and
+rollback. The Git verification-to-push and cancellation fences and protected
+environment runs also remain open.
+
 The archive SHA-256 is `c0a5f698212ad45d14ac343af9030de3d5911c0e7270b84eadd49e8f465c17c3`.
 On main `0e306fc4` plus the five replayed Codex commits, commit `3c4c38fe`
 reconciled 159 features and 884 scenarios. Both previously published feature

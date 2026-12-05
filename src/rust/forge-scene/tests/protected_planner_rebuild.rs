@@ -43,6 +43,7 @@ struct State {
     applied: Option<Value>,
     applied_names: Vec<String>,
     deleted: bool,
+    namespaces_created: usize,
     corrupt: bool,
     wrong_digest: bool,
 }
@@ -158,7 +159,7 @@ impl IoClient for Cluster {
                     original.to_string().into_bytes()
                 }else{planner::registry_observation(&resource)}
             }
-            K3sRequest::CreateRuntimeSmokeNamespace{namespace}=>json!({"metadata":{"name":namespace,"uid":NAMESPACE_UID}}).to_string().into_bytes(),
+            K3sRequest::CreateRuntimeSmokeNamespace{namespace}=>{state.namespaces_created+=1; json!({"metadata":{"name":namespace,"uid":NAMESPACE_UID}}).to_string().into_bytes()},
             K3sRequest::DeleteRuntimeSmokeNamespace{uid,..}=>{assert_eq!(uid,NAMESPACE_UID);state.deleted=true;vec![]}
             K3sRequest::KubectlWait{condition,..}=>{assert!(condition=="condition=Complete" || (condition=="delete" && state.deleted));vec![]}
             K3sRequest::KubectlGet{resource,..} if resource.starts_with("namespace/")=>{
@@ -202,7 +203,12 @@ impl IoClient for Cluster {
 #[test]
 #[ignore = "requires the offline Helm executable to render the embedded workload"]
 fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
-    for (corrupt, wrong_digest) in [(false, false), (true, false), (false, true)] {
+    for (corrupt, wrong_digest, other_binary) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
         let fs = MemoryFsClient::new();
         for dir in
             std::path::Path::new("/var/lib/forge-provisioning/delivery-ci-results").ancestors()
@@ -218,7 +224,12 @@ fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
         // Only the captured input and protected main receipt are valid initially.
         // No action-scoped proof for this build exists before dispatch.
         planner::seed(&fs, false);
-        fs.seed_file(&artifact, BINARY);
+        let supplied: &[u8] = if other_binary {
+            b"different executable"
+        } else {
+            BINARY
+        };
+        fs.seed_file(&artifact, supplied);
         let cluster = Cluster::default();
         cluster.0.lock().unwrap().corrupt = corrupt;
         cluster.0.lock().unwrap().wrong_digest = wrong_digest;
@@ -243,7 +254,7 @@ fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
             artifact: Input {
                 artifact,
                 role: RuntimeRole::Ci,
-                sha256: sha256_hex(BINARY),
+                sha256: sha256_hex(supplied),
                 commit: MAIN.into(),
             },
             action_id: planner::ACTION.into(),
@@ -255,10 +266,6 @@ fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
         );
         let result = bridge.dispatch(envelope, &context);
         let state = cluster.0.lock().unwrap();
-        assert!(
-            state.deleted,
-            "the exact fixture namespace must be cleaned before evidence"
-        );
         let writes: Vec<_> = fs
             .recorded_requests()
             .into_iter()
@@ -269,6 +276,16 @@ fn installed_smoke_command_persists_both_jobs_and_rejects_an_altered_rebuild() {
                 _ => None,
             })
             .collect();
+        if other_binary {
+            assert!(format!("{:?}", result.err()).contains("differs from protected main"));
+            assert_eq!(state.namespaces_created, 0);
+            assert!(state.applied_names.is_empty() && writes.is_empty());
+            continue;
+        }
+        assert!(
+            state.deleted,
+            "the exact fixture namespace must be cleaned before evidence"
+        );
         if corrupt {
             assert!(format!("{:?}", result.err()).contains("completed Job differs"));
             assert_eq!(state.applied_names, ["ci-build"]);

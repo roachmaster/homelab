@@ -539,6 +539,26 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
         assert_eq!(found["binary"], format!("bin/{name}"));
         assert_eq!(found["file_count"], files);
     }
+    let main = json!({"action_id":id.action_id,"candidate_commit":id.source_commit,"candidate_tree":id.source_tree,
+        "artifact_export":portal,"release_build_inputs":receipt});
+    for role in forge_jenkins::release_inputs::roles() {
+        forge_jenkins::release_inputs::verify_role(
+            &main,
+            &raw,
+            &role.name,
+            &hash(role.binary.as_bytes()),
+        )
+        .unwrap();
+    }
+    let mut different = main.clone();
+    different["candidate_tree"] = json!("d".repeat(40));
+    assert!(forge_jenkins::release_inputs::verify_role(
+        &different,
+        &raw,
+        "ci",
+        &hash(b"forge-ci-service")
+    )
+    .is_err());
     assert_eq!(seal().unwrap().1, receipt);
     fs::write(pg, "other build").unwrap();
     assert!(seal().is_err());

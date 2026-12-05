@@ -327,3 +327,27 @@ pub(super) fn observed_digests(
             .as_bytes()
         && output == format!("{artifact}  /out/target/release/forge-ci-service\n").as_bytes()
 }
+
+/// The isolated rebuild and the staged executable must both reproduce the
+/// role bytes captured by the same protected verification action.
+pub(super) fn require_role_input(
+    fs: &dyn FsOps,
+    verified: &super::MainVerification,
+    input: &Input,
+) -> Result<(), K8sError> {
+    let FsResponse::Bytes(raw) = fs.execute(FsRequest::ReadRootOwnedFile {
+        path: Path::new(SMOKE_RESULTS_ROOT)
+            .join(format!("{}.release-inputs.json", verified.action_id)),
+        max_bytes: 128 * 1024,
+    })?
+    else {
+        return Err(invalid("protected release inventory is unavailable"));
+    };
+    forge_jenkins::release_inputs::verify_role(
+        &verified.receipt,
+        &raw,
+        input.role.name(),
+        &input.sha256,
+    )
+    .map_err(invalid)
+}

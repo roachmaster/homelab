@@ -243,6 +243,7 @@ pub(super) fn require_planner_attestation(
     build: &CompletedBuild,
     verified: &MainVerification,
 ) -> Result<String, K8sError> {
+    provenance::require_role_input(fs, verified, input)?;
     provenance::require_approved_image(&build.image)?;
     let bundle = provenance::bundle(fs, &verified.receipt)?;
     let registry = provenance::registry(k3s)?;
@@ -615,6 +616,7 @@ where
     };
     require_current_main(k3s, &input.commit)?;
     let verified = require_main_verification(fs, &request.action_id, &input.commit)?;
+    provenance::require_role_input(fs, &verified, input)?;
     let build = completed_build(k3s, input)?;
     provenance::require_approved_image(&build.image)?;
     let bundle = provenance::bundle(fs, &verified.receipt)?;

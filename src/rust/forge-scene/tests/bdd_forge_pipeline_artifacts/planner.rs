@@ -67,6 +67,26 @@ pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> S
         .as_object_mut()
         .unwrap()
         .extend(phases.as_object().unwrap().clone());
+    let mut roles = serde_json::Map::new();
+    for role in forge_jenkins::release_inputs::roles() {
+        roles.insert(
+            role.name.clone(),
+            json!({"binary":format!("bin/{}",role.binary),
+            "byte_count":BINARY.len(),"file_count":if role.name=="portal"{7}else{1},
+            "sha256":sha256_hex(BINARY),"files_sha256":"b".repeat(64)}),
+        );
+    }
+    let portal = "7".repeat(64);
+    let inventory=json!({"schema_version":1,"source_commit":MAIN,"source_tree":tree,"action_id":action,
+        "policy_sha256":forge_jenkins::native_policy::native_policy_sha256(),"cargo_lock_sha256":"c".repeat(64),
+        "toolchain_sha256":"d".repeat(64),"host_platform":"fixture","compiler_env":{},"build_config":{},
+        "portal_manifest_sha256":portal,"roles":roles}).to_string();
+    receipt["artifact_export"] = json!({"manifest_sha256":portal});
+    receipt["release_build_inputs"] = json!({"schema_version":1,"role_count":roles.len(),"manifest_sha256":sha256_hex(inventory.as_bytes()),"portal_manifest_sha256":portal});
+    fs.seed_root_owned_file(
+        format!("{root}/{action}.release-inputs.json"),
+        inventory.as_bytes(),
+    );
     let receipt = receipt.to_string();
     fs.seed_root_owned_file(format!("{root}/{action}.json"), receipt.as_bytes());
     let (source, binary, image) = (sha256_hex(receipt.as_bytes()), sha256_hex(BINARY), image());

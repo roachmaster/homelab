@@ -16,7 +16,7 @@ fn role_failure_stops_before_portal_and_only_the_ui_log_can_select_assets() {
             if index == 0 && mode == "role-fails" {
                 return Ok(1);
             }
-            if index == 2 {
+            if index == 5 {
                 let mut out = fs::OpenOptions::new().append(true).open(&log).unwrap();
                 writeln!(out, "ASSETS /target/ui-assets/candidate/assets").unwrap();
                 if mode == "ui-duplicates" {
@@ -25,22 +25,22 @@ fn role_failure_stops_before_portal_and_only_the_ui_log_can_select_assets() {
             }
             Ok(0)
         });
-        let argv = &observed[0];
-        assert_eq!(argv[0], "/opt/forge-ci/toolchain/bin/cargo");
-        let bins: Vec<_> = argv
-            .windows(2)
-            .filter(|w| w[0] == "--bin")
-            .map(|w| w[1].as_str())
-            .collect();
-        assert_eq!(
-            bins,
-            [
-                "forge-mcp-db",
-                "forge-agent",
-                "forge-ci-service",
-                "forge-pg-proxy"
-            ]
-        );
+        let expected = [
+            "forge-mcp-db",
+            "forge-agent",
+            "forge-ci-service",
+            "forge-pg-proxy",
+        ];
+        for (argv, binary) in observed.iter().zip(expected) {
+            assert_eq!(argv[0], "/opt/forge-ci/toolchain/bin/cargo");
+            assert_eq!(
+                argv.windows(2)
+                    .filter(|w| w[0] == "--bin")
+                    .map(|w| w[1].as_str())
+                    .collect::<Vec<_>>(),
+                [binary]
+            );
+        }
         if mode == "role-fails" {
             assert!(result.is_err());
             assert_eq!(observed.len(), 1);
@@ -52,7 +52,7 @@ fn role_failure_stops_before_portal_and_only_the_ui_log_can_select_assets() {
                 Path::new("/target/ui-assets/candidate/assets")
             );
             assert_eq!(built.portal_commands.len(), 2);
-            assert_eq!(built.portal_commands[0]["argv"], json!(observed[1]));
+            assert_eq!(built.portal_commands[0]["argv"], json!(observed[4]));
             assert_eq!(
                 built.portal_commands[1]["argv"],
                 json!(["/usr/bin/make", "ui-check"])
