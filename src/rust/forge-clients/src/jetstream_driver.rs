@@ -906,3 +906,7 @@ pub mod memory {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "jetstream_driver_offline_tests.rs"]
+mod offline_driver_tests;

@@ -17,3 +17,7 @@ pub mod provider;
 pub mod rpc;
 pub mod store;
 pub mod types;
+
+#[cfg(test)]
+#[path = "offline_usage_coverage_tests.rs"]
+mod offline_usage_coverage_tests;

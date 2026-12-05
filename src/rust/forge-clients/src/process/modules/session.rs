@@ -565,3 +565,7 @@ impl ProcessHandle for MemoryProcessHandle {
 #[cfg(test)]
 #[path = "session_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "offline_session_tests.rs"]
+mod offline_session_tests;
