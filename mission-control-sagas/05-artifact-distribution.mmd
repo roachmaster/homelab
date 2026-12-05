@@ -1,0 +1,13 @@
+flowchart LR
+    Build["Release build Job"] --> Global[("Global release PVC")]
+    Build --> Ready["Ready record after verification"]
+    Ready --> Relay["Forge outbox relay"]
+    Relay --> Stream["JetStream release stream"]
+    Stream --> A["Service A consumer"]
+    Stream --> B["Service B consumer"]
+    Global -->|"Read artifact"| A
+    Global -->|"Read artifact"| B
+    A --> AStore[("Service A local PVC")]
+    B --> BStore[("Service B local PVC")]
+    AStore --> Live["Verified copy activates after readiness"]
+    BStore --> Previous["Failed copy retains prior healthy version"]

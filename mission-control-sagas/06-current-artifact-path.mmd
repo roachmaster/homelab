@@ -1,0 +1,8 @@
+flowchart LR
+    Build["Forge runtime build Job"] --> Out[("Node build output")]
+    Receipts[("Protected build and smoke evidence")] --> Stage["forge-k8s runtime-release-stage"]
+    Out --> Stage
+    Stage --> Root[("Node release directory")]
+    Root -->|"Read-only hostPath"| Init["K3s init containers copy and verify"]
+    Init --> Vol[("Pod runtime emptyDir")]
+    Vol --> Role["Shared image launches FORGE_ROLE"]

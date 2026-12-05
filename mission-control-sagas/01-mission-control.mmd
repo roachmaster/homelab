@@ -1,0 +1,20 @@
+flowchart LR
+    Caller["Portal and MCP clients"] --> Tunnel["Existing Cloudflare tunnel"]
+    Tunnel --> Entry["Mission Control entry"]
+    subgraph K3s["Mission Control K3s"]
+        Entry --> MCP["MCP gateway"]
+        Entry --> Portal["Portal"]
+        MCP --> Runner["Forge work ingress"]
+        MCP -.->|"Read-only SQL & briefs"| PG[("PostgreSQL durable state")]
+        Portal --> Runner
+        Runner --> PG
+        PG --> Relay["Forge event relay"]
+        Relay --> NATS["NATS JetStream"]
+        NATS --> Proxy["Agent proxies (base image)"]
+        BinPVC[("Shared binaries PVC ('latest' symlink)")] -->|"Startup local copy"| Proxy
+        Proxy --> PVC[("Assigned workspace PVCs")]
+        Proxy <-->|"Fetch main & force-with-lease"| Git[("Git remote")]
+        Proxy --> CI["Forge CI verifier"]
+        CI --> Receipts[("Protected CI receipts")]
+        Portal -.->|"Read projections"| Receipts
+    end

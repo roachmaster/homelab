@@ -35,6 +35,7 @@ Feature: An external workflow travels its phases to a verified merge
     Then the workflow is completed
     And the root task is completed
     And the merge receipt names the candidate commit
+    And the ordered event stream records a terminal completed event under the workflow correlation id
 
   Scenario: Completed verification without confirmed cleanup refuses the merge
     Given the saga harness can assemble an in-memory Forge from boot memory doubles
