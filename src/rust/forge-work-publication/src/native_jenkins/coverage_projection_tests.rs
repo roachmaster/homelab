@@ -9,7 +9,7 @@ fn fixture(covered: u64) -> (Value, Value, StageEvidenceParams) {
     let tree = "b".repeat(40);
     let main = "c".repeat(40);
     let correlation = "10000000-0000-4000-8000-000000000002";
-    let request = json!({"action_id":ACTION,"workflow_id":"10000000-0000-4000-8000-000000000003","expected_main":main,
+    let request = json!({"action_id":ACTION,"gate_manifest_sha256":native_policy::native_gate_contract(SCOPE).unwrap(),"workflow_id":"10000000-0000-4000-8000-000000000003","expected_main":main,
         "candidate_commit":commit,"candidate_tree":tree,"verification_profile":native_policy::NATIVE_PROFILE,"branch_scope":SCOPE});
     let args = native_policy::native_phases_for_scope(SCOPE).unwrap();
     let mut raw = request.clone();

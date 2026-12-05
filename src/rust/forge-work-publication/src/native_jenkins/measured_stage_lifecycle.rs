@@ -46,6 +46,8 @@ fn protected_terminal_result_persists_exact_workspace_measurement_and_rejects_a_
         request["expected_main"] = json!("c".repeat(40));
         request["branch_scope"] = json!(scope);
         request["verification_profile"] = json!(profile);
+        request["gate_manifest_sha256"] =
+            json!(native_policy::native_gate_contract(scope).unwrap());
         f.owner.transport = Box::new(Script {
             expected: request.clone(),
             exchanges: f.exchanges.clone(),

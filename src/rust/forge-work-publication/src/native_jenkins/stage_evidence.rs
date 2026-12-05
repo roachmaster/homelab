@@ -170,6 +170,7 @@ fn coverage_stage(raw: &Value, request: &Value, params: &StageEvidenceParams) ->
         || raw["verification_profile"] != request["verification_profile"]
         || raw["workflow_id"] != request["workflow_id"]
         || raw["expected_main"] != request["expected_main"]
+        || raw["gate_manifest_sha256"] != request["gate_manifest_sha256"]
         || raw["gate_manifest_sha256"]
             != native_policy::native_gate_contract(&params.branch_scope).ok()?
         || raw["correlation_id"] != params.correlation_id
