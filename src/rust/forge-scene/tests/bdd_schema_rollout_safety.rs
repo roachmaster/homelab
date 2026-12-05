@@ -168,3 +168,6 @@ fn a_migration_cannot_cross_a_live_business_transaction() {
     });
     assert!(can_migrate(), "reader retained its lock after commit");
 }
+
+#[path = "schema_rollout/preflight.rs"]
+mod preflight;
