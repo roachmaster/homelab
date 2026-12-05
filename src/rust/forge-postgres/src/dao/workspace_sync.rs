@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use uuid::Uuid;
 
+const LATEST_TARGET: &str = "SELECT jsonb_build_object('sequence',sequence,'revision',revision) FROM forge_agent.workspace_main_target WHERE owner_id=$1 AND project_alias=$2";
 const LOCK: &str = "SELECT state FROM forge_agent.workspace_sync WHERE owner_id=$1 AND project_alias=$2 AND agent=$3 FOR UPDATE";
 const ENROLL: &str = "INSERT INTO forge_agent.workspace_sync (owner_id,project_alias,agent,namespace,claim,state) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner_id,project_alias,agent) DO NOTHING";
 const SAVE: &str = "UPDATE forge_agent.workspace_sync SET state=$4 WHERE owner_id=$1 AND project_alias=$2 AND agent=$3";
@@ -83,6 +84,12 @@ impl PgWorkspaceStore {
             if state.assignment() != &self.assignment {
                 return Err(protocol("workspace assignment differs from the stored PVC"));
             }
+            // Observe after taking the workspace row lock. A wakeup is only a
+            // hint: startup and reconnect discover the same durable target.
+            if let Some(value) = tx.call_json(LATEST_TARGET, &[&scope.owner, &scope.project])? {
+                let desired = serde_json::from_value(value).map_err(protocol)?;
+                state.desire(desired).map_err(protocol)?;
+            }
             let result = apply(&mut state)?;
             let next = serde_json::to_value(state).map_err(protocol)?;
             if next != saved
@@ -109,7 +116,7 @@ impl IoClient for PgWorkspaceStore {
     fn execute(&self, request: SyncStoreRequest) -> Result<SyncStoreResponse, String> {
         match request {
             SyncStoreRequest::Acquire(scope) if scope == self.assignment.scope => {
-                let result = self.update(false, |state| {
+                let result = self.update(true, |state| {
                     Ok(state.acquire_sync(self.holder, Uuid::new_v4()))
                 })?;
                 Ok(SyncStoreResponse::Acquired(result))
@@ -131,7 +138,7 @@ impl IoClient for PgWorkspaceStore {
 
 impl RepairStore for PgWorkspaceStore {
     fn acquire_repair(&self) -> Result<Option<RepairLease>, String> {
-        self.update(false, |state| {
+        self.update(true, |state| {
             Ok(state.acquire_repair(self.holder, Uuid::new_v4()))
         })
     }

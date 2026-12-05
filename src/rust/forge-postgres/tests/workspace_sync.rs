@@ -9,7 +9,7 @@ use forge_postgres::{
     PgConfig,
 };
 use forge_work_worker::workspace_sync::{
-    Acquire, Assignment, RepairStore, SyncScope, SyncStoreRequest, SyncStoreResponse, Target,
+    Acquire, Assignment, RepairStore, SyncScope, SyncStoreRequest, SyncStoreResponse,
 };
 use std::sync::Barrier;
 use uuid::Uuid;
@@ -66,12 +66,18 @@ fn database_serializes_writers_on_an_assigned_claim() {
         (lease_b, lease_a)
     };
     let revision = "a".repeat(40);
-    assert!(first
-        .desire(Target {
-            sequence: 1,
-            revision: revision.clone()
-        })
-        .unwrap());
+    // The production M28 insertion drives M63 in the same transaction.
+    // No caller directly assigns a desired revision to the proxy.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(cluster.admin_exec(&[
+        r#"INSERT INTO forge_agent.coding_tasks(owner_id,project_alias,id,idempotency_key,intent_digest,base_revision,mode,agent_profile,title,prompt,acceptance_criteria,pinned_recipe,recipe_digest,status,revision,review_required)
+          VALUES ('mission-control','homelab','ef9990ba-a143-4807-9fa3-c8c0302bc601','workspace-projection-test',repeat('a',64),repeat('b',40),'plan','muse-db-primary','Fixture','Fixture prompt','Fixture acceptance',
+          jsonb_build_object('version',2,'backend','muse','model','external-runner','resource_profile','forge-external-db-v1','mode','plan','generation_token_limit',NULL,'policy_digest',repeat('a',64)),repeat('a',64),'queued',1,false)"#,
+        "INSERT INTO forge_agent.post_merge_verifications(owner_id,project_alias,source_kind,workflow_id,source_action_id,root_task_id,merge_commit,merge_tree,merge_receipt) SELECT owner_id,project_alias,'native',gen_random_uuid(),gen_random_uuid(),id,repeat('a',40),repeat('b',40),'{}'::jsonb FROM forge_agent.coding_tasks WHERE idempotency_key='workspace-projection-test'",
+    ], false)).unwrap();
     let acquire = || SyncStoreRequest::Acquire(assignment.scope.clone());
     assert!(matches!(
         second.execute(acquire()).unwrap(),

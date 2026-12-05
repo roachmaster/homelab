@@ -19,12 +19,13 @@ use std::sync::{Arc, Mutex};
 use tokio_postgres::types::{FromSqlOwned, IsNull, Type};
 use uuid::Uuid;
 
+const SQL_LATEST: &str = "SELECT jsonb_build_object('sequence',sequence,'revision',revision) FROM forge_agent.workspace_main_target WHERE owner_id=$1 AND project_alias=$2";
 const SQL_LOCK: &str = "SELECT state FROM forge_agent.workspace_sync WHERE owner_id=$1 AND project_alias=$2 AND agent=$3 FOR UPDATE";
 const SQL_ENROLL: &str = "INSERT INTO forge_agent.workspace_sync (owner_id,project_alias,agent,namespace,claim,state) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner_id,project_alias,agent) DO NOTHING";
 const SQL_SAVE: &str = "UPDATE forge_agent.workspace_sync SET state=$4 WHERE owner_id=$1 AND project_alias=$2 AND agent=$3";
 
 #[derive(Default)]
-struct Database(Mutex<Option<Value>>);
+struct Database(Mutex<Option<Value>>, Mutex<Option<Target>>);
 
 impl TransactionClient for Database {
     fn execute(
@@ -36,6 +37,7 @@ impl TransactionClient for Database {
         let mut saved = self.0.lock().unwrap();
         let mut transaction = Row {
             saved: saved.clone(),
+            desired: self.1.lock().unwrap().clone(),
             locked: false,
         };
         body(&mut Tx::new(&mut transaction))?;
@@ -45,6 +47,7 @@ impl TransactionClient for Database {
 }
 
 struct Row {
+    desired: Option<Target>,
     saved: Option<Value>,
     locked: bool,
 }
@@ -71,6 +74,22 @@ impl StatementClient for Row {
             arg::<String>(&request, 1, Type::TEXT),
             assignment.scope.project
         );
+        if request.sql == SQL_LATEST {
+            assert_eq!(request.kind, StatementKind::OptionalRow);
+            assert!(
+                self.locked,
+                "desired revision must be read after acquiring the workspace lock"
+            );
+            assert_eq!(request.parameters.len(), 2);
+            let row = self.desired.as_ref().map(|target| {
+                DatabaseRow::fixture(vec![FixtureColumn::new(
+                    "jsonb_build_object",
+                    Type::JSONB,
+                    &serde_json::json!(target),
+                )])
+            });
+            return Ok(StatementResult::OptionalRow(row));
+        }
         assert_eq!(
             arg::<String>(&request, 2, Type::TEXT),
             assignment.scope.agent
@@ -203,7 +222,7 @@ impl World {
             store.acquire_feature(feature)?,
             "feature writer was not granted",
         )?;
-        store.desire(target(1, "a"))?;
+        *self.db.1.lock().unwrap() = Some(target(1, "a"));
         ensure(
             proxy.run(()).map_err(|e| e.to_string())? == Turn::Sync(SyncOutcome::Busy),
             "sync ignored the feature writer",
@@ -236,7 +255,7 @@ impl World {
         )?;
         self.contender = Some(contender.run(()).map_err(|e| e.to_string())?);
         if newer {
-            store.desire(target(2, "b"))?;
+            *self.db.1.lock().unwrap() = Some(target(2, "b"));
         }
         match proxy.run(()) {
             Ok(turn) => self.result = Some(turn),
