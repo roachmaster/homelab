@@ -772,6 +772,20 @@ fn combined_optional_metadata_and_missing_headers_fail_before_body_limits() {
 }
 
 #[test]
+fn expired_routing_headers_take_precedence_over_body_decoding_and_limits() {
+    let certs = Certificates::new();
+    for body in [String::from("not-json"), "x".repeat(5000)] {
+        let (addr, calls, server) = start_server(certs.server_config(limits()), true, false);
+        let mut fields = metadata();
+        fields.truncate(fields.find("Forge-Expires-Unix-Ms:").unwrap());
+        fields.push_str("Forge-Expires-Unix-Ms: 1\r\n");
+        let response = raw_request(&certs, addr, "POST", "/forge/v1/dispatch", &fields, &body);
+        assert!(response.contains("expired"), "{response}");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        server.join().unwrap().unwrap();
+    }
+}
+#[test]
 fn repeated_identical_calls_produce_identical_replies() {
     let certs = Certificates::new();
     let run_once = || {

@@ -410,6 +410,8 @@ where
         return Err(RemoteError::InvalidRequest);
     }
     let metadata = wire::decode_headers(request.headers())?;
+    let expiry = metadata.expires_unix_ms;
+    let body_budget = remaining(expiry, limits.connection_timeout)?;
     if let Some(size) = request.headers().get("content-length") {
         if size
             .to_str()
@@ -420,16 +422,22 @@ where
             return Err(RemoteError::Limit);
         }
     }
-    let bytes = bounded_body(request.into_body(), limits.max_request_bytes)
-        .await
-        .map_err(|e| {
-            if e == RemoteError::InvalidResponse {
-                RemoteError::InvalidRequest
-            } else {
-                e
-            }
-        })?;
-    let expiry = metadata.expires_unix_ms;
+    let bytes = tokio::time::timeout(
+        body_budget,
+        bounded_body(request.into_body(), limits.max_request_bytes),
+    )
+    .await
+    .map_err(|_| RemoteError::Deadline {
+        may_have_executed: false,
+    })?
+    .map_err(|e| {
+        if e == RemoteError::InvalidResponse {
+            RemoteError::InvalidRequest
+        } else {
+            e
+        }
+    })?;
+    remaining(expiry, limits.connection_timeout)?;
     let call = codec.decode(metadata, &bytes)?;
     remaining(expiry, limits.connection_timeout)?;
     if Instant::now() >= context.deadline() {
