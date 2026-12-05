@@ -59,6 +59,15 @@ fn validate_main_evidence(
     {
         return Err("Protected main evidence changed".into());
     }
+    if request["verification_profile"] == forge_jenkins::native_policy::NATIVE_PROFILE
+        && receipt["result"] == "SUCCESS"
+    {
+        forge_jenkins::native_policy::verify_main_release_receipt(
+            &full,
+            request["action_id"].as_str().unwrap_or_default(),
+            request["candidate_commit"].as_str().unwrap_or_default(),
+        )?;
+    }
     let log_sha = format!("{:x}", Sha256::digest(log));
     if full["log_sha256"].as_str() != Some(log_sha.as_str())
         || full["log_sha256"] != receipt["log_sha256"]
@@ -229,6 +238,11 @@ pub fn validate_request(job: &Value, request: &Value) -> Result<(), String> {
         }
     }
     let gate = request["gate_manifest_sha256"].as_str().unwrap_or_default();
+    if profile == forge_jenkins::native_policy::NATIVE_PROFILE
+        && gate != forge_jenkins::native_policy::native_gate_contract("main")?
+    {
+        return Err("Post-merge verification requires the native main gate".into());
+    }
     if !is_hex64(gate) && !is_gate_contract(gate) {
         return Err("Invalid post-merge gate digest".to_string());
     }
@@ -273,6 +287,13 @@ pub fn passed_receipt(request: &Value, receipt: &Value) -> bool {
         if receipt.get(key) != Some(value) {
             return false;
         }
+    }
+    if profile == forge_jenkins::native_policy::NATIVE_PROFILE
+        && (forge_jenkins::native_policy::verify_passing_main_phases(receipt).is_err()
+            || !forge_jenkins::native_policy::native_gate_contract("main")
+                .is_ok_and(|contract| receipt["gate_manifest_sha256"] == contract))
+    {
+        return false;
     }
     let result_version = plan.result_version();
     if receipt["version"].as_i64() != Some(result_version)

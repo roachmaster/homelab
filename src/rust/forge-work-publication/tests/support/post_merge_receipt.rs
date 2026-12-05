@@ -53,6 +53,14 @@ pub fn passed(request: &Value) -> Value {
         .enumerate()
         .map(|(index, argv)| json!({"index":index,"argv":argv,"returncode":0}))
         .collect::<Vec<_>>());
+    receipt["failure"] = Value::Null;
+    let witness =
+        forge_jenkins::native_policy::native_stage_evidence("main", &receipt["checks"], None)
+            .unwrap();
+    receipt
+        .as_object_mut()
+        .unwrap()
+        .extend(witness.as_object().unwrap().clone());
     for key in ["check_receipt_sha256", "log_sha256", "bundle_sha256"] {
         receipt[key] = json!("c".repeat(64));
     }

@@ -66,3 +66,49 @@ fn stale_main_evidence_retries_the_active_event() {
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.scenarios, 1);
 }
+
+#[test]
+fn missing_witness_on_an_apparently_passing_main_run_recovers_the_same_event() {
+    let mut runtime =
+        PostMergeWorld::new(vec![Reply::MissingPhases, Reply::Cancelled, Reply::Passed]);
+    runtime.state.lock().unwrap().job["retry_unusable_evidence"] = serde_json::json!(true);
+    runtime.turn().unwrap();
+    {
+        let s = runtime.state.lock().unwrap();
+        assert!(s.active);
+        assert_eq!(s.finishes.len(), 1);
+        assert_eq!(s.finishes[0].0, "pending");
+        assert_eq!(s.finishes[0].1["retry_after_cleanup"], true);
+        assert!(s.finishes[0].1["failure_summary"]
+            .as_str()
+            .unwrap()
+            .contains("complete protected receipt"));
+    }
+    runtime.turn().unwrap();
+    runtime.turn().unwrap();
+    let s = runtime.state.lock().unwrap();
+    assert!(!s.active);
+    assert_eq!(
+        s.finishes
+            .iter()
+            .map(|(status, _)| status.as_str())
+            .collect::<Vec<_>>(),
+        ["pending", "passed"]
+    );
+    let verifies: Vec<_> = s
+        .effects
+        .iter()
+        .filter(|(effect, _)| effect == "verify")
+        .map(|(_, request)| request)
+        .collect();
+    assert_eq!(verifies.len(), 2);
+    assert_ne!(verifies[0]["action_id"], verifies[1]["action_id"]);
+    for key in [
+        "correlation_id",
+        "workflow_id",
+        "candidate_commit",
+        "candidate_tree",
+    ] {
+        assert_eq!(verifies[0][key], verifies[1][key]);
+    }
+}

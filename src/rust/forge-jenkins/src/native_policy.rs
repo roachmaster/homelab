@@ -231,11 +231,20 @@ pub fn verify_main_release_receipt(
             .as_str()
             .is_some_and(|s| hex(s, 64))
         || receipt["status"] != "passed"
-        || receipt.get("failure") != Some(&Value::Null)
         || receipt["cleanup_confirmed"] != true
         || receipt["coverage"] != native_coverage("main")?
     {
         return Err("receipt does not prove full verification of this main source".into());
+    }
+    verify_passing_main_phases(receipt)
+}
+
+/// The protected result and the post-merge provider's projected receipt carry
+/// the same ordered phase witnesses. A successful process exit alone cannot
+/// release a main verification reservation.
+pub fn verify_passing_main_phases(receipt: &Value) -> Result<(), String> {
+    if receipt.get("failure") != Some(&Value::Null) {
+        return Err("native main receipt lacks a successful completion".into());
     }
     let phases = native_stage_evidence("main", &receipt["checks"], None)?;
     for key in ["phase_results", "passed_kinds", "failure_kind"] {

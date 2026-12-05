@@ -137,6 +137,7 @@ pub enum Reply {
     Pending,
     Passed,
     WrongTree,
+    MissingPhases,
     Cancelled,
     ForeignCancellation,
 }
@@ -181,6 +182,11 @@ impl Provider {
                 }),
             ),
             Reply::Passed => ("passed", passed(request)),
+            Reply::MissingPhases => {
+                let mut r = passed(request);
+                r.as_object_mut().unwrap().remove("phase_results");
+                ("passed", r)
+            }
             Reply::WrongTree => {
                 let mut r = passed(request);
                 r["candidate_tree"] = json!("d".repeat(40));
