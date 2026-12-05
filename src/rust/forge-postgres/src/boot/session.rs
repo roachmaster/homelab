@@ -3,7 +3,10 @@
 use crate::config::PgConfig;
 use crate::dao::DatabaseSession;
 use crate::error::AdapterError;
-use crate::io_client::{NativeTransactionClient, SessionProvider};
+use crate::io_client::{
+    NativeTransactionClient, SessionProvider, StatementClient, StatementProvider, TransactionBody,
+    TransactionClient, TransactionMode,
+};
 use forge_core::provider::Factory;
 use std::sync::Arc;
 
@@ -51,6 +54,23 @@ impl Factory<DatabaseSession> for DatabaseSessionFactory {
             self.config.clone(),
             self.provider.acquire()?,
         ))
+    }
+}
+
+/// Both DAO ports acquire the same selected, role-scoped session for the operation.
+impl StatementProvider for DatabaseSessionFactory {
+    fn acquire(&self) -> Result<Box<dyn StatementClient>, AdapterError> {
+        Ok(self.provider.acquire()?)
+    }
+}
+
+impl TransactionClient for DatabaseSessionFactory {
+    fn execute(
+        &self,
+        mode: TransactionMode,
+        body: &mut TransactionBody<'_>,
+    ) -> Result<(), AdapterError> {
+        self.provider.acquire()?.transaction(mode, body)
     }
 }
 

@@ -47,8 +47,9 @@ pub use registration::{
     WORK_EXTERNAL_BINDING, WORK_STORE_BINDING,
 };
 
-pub(crate) use workflow_transactions::{native_statements, native_transactions};
+pub(crate) use workflow_transactions::native_transactions;
 
+#[cfg(all(test, feature = "test-support"))]
 pub(crate) use work_store::pg_work_store;
 
 pub use session::{open_session, DatabaseSessionFactory};

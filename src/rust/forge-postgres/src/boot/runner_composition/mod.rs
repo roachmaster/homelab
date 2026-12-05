@@ -12,14 +12,14 @@
 //! - Private failed-main admission and lineage binding share the
 //!   normal submission transaction. External-profile enqueue must
 //!   remain separately qualified before enabling those submissions.
-//! - The workflow store is built twice (once for the API's
-//!   native-control provider behind a mutex, once for the
-//!   coordinator thread): the providers are stateless over the
-//!   durable state, the same instance-per-consumer pattern as
-//!   the publication composition.
+//! - The runner's catalog, control adapters, coordinator and repair store acquire
+//!   sessions from the database factory selected by the host at startup.
 
 mod entrypoints;
-pub use entrypoints::{create_usage_service, create_work_service, runner_pg_config, RunnerWork};
+pub use entrypoints::{
+    create_usage_service, create_work_service, create_work_service_with, runner_pg_config,
+    RunnerWork,
+};
 
 mod control;
 #[cfg(all(test, feature = "test-support"))]

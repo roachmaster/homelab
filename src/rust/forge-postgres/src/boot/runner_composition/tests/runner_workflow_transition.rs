@@ -268,7 +268,11 @@ fn managed_author_chain(option: Option<&str>) {
     assert!(
         matches!(store.review_decide(&public_review),Err(WorkError::Rejected{status:409,ref code}) if code=="not_reviewable")
     );
-    let flow = build_workflow_store(&config, &pg).unwrap();
+    let flow = build_workflow_store(
+        &config,
+        &crate::boot::DatabaseSessionFactory::new(pg.clone()),
+    )
+    .unwrap();
     let review_job = flow
         .claim("fused-coordinator")
         .expect("normal recovery/claim")
@@ -301,8 +305,16 @@ fn managed_author_chain(option: Option<&str>) {
     assert_eq!(decide["kind"], "decide");
     // A capability minted by a different actual transaction/factory must not
     // borrow its scope number, even when every durable identity is otherwise real.
-    let factory = pg_workflow_tx_factory(&config, &pg).unwrap();
-    let other_factory = pg_workflow_tx_factory(&config, &pg).unwrap();
+    let factory = pg_workflow_tx_factory(
+        &config,
+        &crate::boot::DatabaseSessionFactory::new(pg.clone()),
+    )
+    .unwrap();
+    let other_factory = pg_workflow_tx_factory(
+        &config,
+        &crate::boot::DatabaseSessionFactory::new(pg.clone()),
+    )
+    .unwrap();
     let saved = std::cell::RefCell::new(None);
     factory
         .run(false, &mut |tx| {

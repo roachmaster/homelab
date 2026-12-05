@@ -15,37 +15,41 @@ use forge_work::work_error::WorkError;
 use forge_work::workflow::{ExternalWorkflowHook, RunOnceHook};
 use forge_work::workflow_factory::WorkflowStoreFactory;
 
-use crate::boot::pg_work_store;
-use crate::config::PgConfig;
+use crate::boot::{work_store::pg_work_store_with_transactions, DatabaseSessionFactory};
 use crate::dao::RepairReceiptDao;
 use crate::external_adapter::PgExternalTxFactory;
 use crate::work_common::work_err;
 use crate::workflow_adapter::PgWorkflowTxFactory;
+use forge_core::provider::Factory;
 
 use super::control::{workflow_thread_main, ControlRequest};
 use super::entrypoints::coordinator_config;
 
 pub(super) fn pg_workflow_tx_factory(
     config: &WorkApiConfig,
-    pg: &PgConfig,
+    sessions: &DatabaseSessionFactory,
 ) -> Result<PgWorkflowTxFactory, WorkError> {
     PgWorkflowTxFactory::new(
-        crate::boot::native_transactions(pg.clone()),
+        Arc::new(sessions.clone()),
         config.owner.clone(),
         config.allowed_projects.clone(),
     )
-    .with_transitions(pg_work_store(config, pg)?)
+    .with_transitions(pg_work_store_with_transactions(
+        config,
+        sessions.config(),
+        Arc::new(sessions.clone()),
+    )?)
 }
 
 pub(super) fn build_workflow_store(
     config: &WorkApiConfig,
-    pg: &PgConfig,
+    sessions: &DatabaseSessionFactory,
 ) -> Result<Rc<forge_work::workflow::WorkflowStore>, WorkError> {
     let store_factory = WorkflowStoreFactory::with_author_handoff(
         coordinator_config(config),
         config.clone(),
         forge_work::work_config::native_policy_matches,
-        || pg_workflow_tx_factory(config, pg),
+        || pg_workflow_tx_factory(config, sessions),
     )?;
     Ok(store_factory.create())
 }
@@ -84,12 +88,12 @@ pub(super) struct RepairSubmit {
 }
 
 impl RepairSubmit {
-    pub(super) fn new(service: Arc<WorkApiService>, pg: &PgConfig) -> Self {
+    pub(super) fn new(service: Arc<WorkApiService>, sessions: &DatabaseSessionFactory) -> Self {
         Self {
             service,
             receipts: RepairReceiptDao::new(
-                crate::boot::native_statements(pg.clone()),
-                pg.owner.clone(),
+                Arc::new(sessions.clone()),
+                sessions.config().owner.clone(),
             ),
         }
     }
@@ -140,7 +144,7 @@ impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit 
 
 pub(super) fn build_delivery_repair(
     config: &WorkApiConfig,
-    pg: &PgConfig,
+    sessions: &DatabaseSessionFactory,
     service: &Arc<WorkApiService>,
 ) -> Result<forge_work_publication::delivery_repair::DeliveryRepairConsumer, WorkError> {
     let repair_config = forge_work_publication::delivery_repair::DeliveryRepairConfig {
@@ -166,15 +170,16 @@ pub(super) fn build_delivery_repair(
             .collect(),
         repair_policy: config.repair_policy.clone(),
     };
-    let store = crate::delivery_repair_adapter::PgDeliveryRepairStore::connect(pg.clone())
-        .map_err(work_err)?;
+    let store = crate::delivery_repair_adapter::PgDeliveryRepairStore::from_session(
+        sessions.create().map_err(work_err)?,
+    );
     forge_work_publication::delivery_repair::DeliveryRepairConsumer::new(
         repair_config,
         Box::new(RepairSnapshots {
             config: config.clone(),
         }),
         Box::new(store),
-        Box::new(RepairSubmit::new(Arc::clone(service), pg)),
+        Box::new(RepairSubmit::new(Arc::clone(service), sessions)),
         "delivery-repair",
     )
     .map_err(WorkError::store)
@@ -228,7 +233,7 @@ impl ExternalWorkflowHook for RepairPass {
 /// back into it).
 pub struct WorkflowThreadStart {
     pub(super) config: WorkApiConfig,
-    pub(super) pg: PgConfig,
+    pub(super) sessions: DatabaseSessionFactory,
     pub(super) receiver: std::sync::mpsc::Receiver<ControlRequest>,
 }
 

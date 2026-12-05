@@ -19,28 +19,14 @@ impl World {
         self.host = Some(Harness::new(lost));
     }
 
-    fn call(&self, name: &str, mut args: Value, granted: bool) -> Value {
+    fn call(&self, name: &str, args: Value, granted: bool) -> Value {
         let host = self.host.as_ref().unwrap();
         let token = if granted {
             &host.token
         } else {
             &host.reader_token
         };
-        args["view"] = json!("structured");
-        let msg = json!({"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":name,"arguments":args}});
-        let headers = [
-            ("Host", "mcp.fixture"),
-            ("Authorization", &format!("Bearer {token}")),
-            ("Content-Type", "application/json"),
-        ];
-        let reply = transact(
-            host.app.clone(),
-            &[request("POST", "/mcp", &headers, &msg.to_string())],
-        )
-        .remove(0);
-        assert_eq!(reply.status, 200);
-        assert_eq!(reply.body["id"], 27);
-        reply.body["result"].clone()
+        super::fixture::call(&host.app, token, name, args)
     }
 
     fn inspect(&self, sql: &str) -> Value {

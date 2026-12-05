@@ -26,9 +26,11 @@ pub struct PgDeliveryRepairStore {
 
 impl PgDeliveryRepairStore {
     pub fn connect(config: PgConfig) -> Result<PgDeliveryRepairStore, AdapterError> {
-        Ok(PgDeliveryRepairStore {
-            session: open_session(config)?,
-        })
+        Ok(Self::from_session(open_session(config)?))
+    }
+
+    pub(crate) fn from_session(session: DatabaseSession) -> Self {
+        Self { session }
     }
 }
 

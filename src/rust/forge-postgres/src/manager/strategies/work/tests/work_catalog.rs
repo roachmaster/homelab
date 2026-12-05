@@ -77,7 +77,9 @@ fn catalog_owner_scope_rejects_other_configuration_before_connecting() {
     let config = config();
     let pg = PgConfig::new("fixture");
     let catalog = PgWorkCatalog {
-        dao: CatalogDao::new(crate::boot::native_statements(pg.clone())),
+        dao: CatalogDao::new(std::sync::Arc::new(
+            crate::boot::DatabaseSessionFactory::new(pg.clone()),
+        )),
         transactions: WorkflowTransactions::new(crate::boot::native_transactions(pg)),
         owner: "other-owner".into(),
         has_external_profiles: false,

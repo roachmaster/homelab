@@ -148,21 +148,17 @@ pub(super) fn workflow_thread_main(
 ) -> Result<(), WorkError> {
     let WorkflowThreadStart {
         config,
-        pg,
+        sessions,
         receiver,
     } = start;
-    let external_store =
-        build_external_store(&config, crate::boot::native_transactions(pg.clone()))?;
-    let workflow_store = build_workflow_store(&config, &pg)?;
+    let external_store = build_external_store(&config, Arc::new(sessions.clone()))?;
+    let workflow_store = build_workflow_store(&config, &sessions)?;
     let correction = Rc::new(ReviewerCorrectionProvider::new(Rc::clone(&workflow_store)));
     let owner_control = OwnerControlProvider::new(workflow_store, Some(correction));
     let external_maintenance: Option<Box<dyn RunOnceHook>> =
         if config.profiles.iter().any(|p| p.is_external()) {
             Some(Box::new(ExternalMaintenance {
-                factory: PgExternalTxFactory::new(
-                    crate::boot::native_transactions(pg.clone()),
-                    config.owner.clone(),
-                ),
+                factory: PgExternalTxFactory::new(Arc::new(sessions.clone()), config.owner.clone()),
             }))
         } else {
             None
@@ -178,11 +174,11 @@ pub(super) fn workflow_thread_main(
             None
         } else {
             Some(Box::new(RepairPass {
-                consumer: Mutex::new(build_delivery_repair(&config, &pg, &service)?),
+                consumer: Mutex::new(build_delivery_repair(&config, &sessions, &service)?),
             }))
         };
     let coordinator = WorkflowCoordinatorFactory {
-        store: build_workflow_store(&config, &pg)?,
+        store: build_workflow_store(&config, &sessions)?,
         worker_id: "workflow-coordinator".to_string(),
         interval_seconds: 30,
         external_maintenance,

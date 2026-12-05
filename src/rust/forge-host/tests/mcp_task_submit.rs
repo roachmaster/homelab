@@ -132,3 +132,6 @@ use fixture::Harness;
 
 #[path = "support/mcp_readonly_control_sagas.rs"]
 mod readonly_control_sagas;
+
+#[path = "support/mcp_branch_controls.rs"]
+mod branch_controls;
