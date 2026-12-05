@@ -131,3 +131,84 @@ fn replacement_jobs_cannot_select_a_different_feature_branch() {
     )
     .unwrap();
 }
+
+#[test]
+fn stopped_writer_supplies_self_contained_commit_and_tree_to_an_empty_verifier_checkout() {
+    let mut world = Rebase::default();
+    world.git.seed().unwrap();
+    world.execute().unwrap();
+    let checkout = world.proof.as_ref().unwrap();
+    let receipt = checkout
+        .bundle
+        .as_ref()
+        .expect("writer captured the candidate");
+    let fixture = world.git.fixture.as_ref().unwrap();
+    let root = world.git.temp.as_deref().unwrap();
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let bytes = receipt.read(&fs, &fixture.repo).unwrap();
+    let input = root.join("verifier.bundle");
+    std::fs::write(&input, bytes).unwrap();
+    let verifier = root.join("verifier");
+    git(
+        fixture.git.as_ref(),
+        root,
+        &["init", "--bare", "--quiet", verifier.to_str().unwrap()],
+    );
+    git(
+        fixture.git.as_ref(),
+        &verifier,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--",
+            input.to_str().unwrap(),
+            "+refs/*:refs/forge-ci-import/*",
+        ],
+    );
+    let tip = "refs/forge-ci-import/heads/feature/codex";
+    assert_eq!(
+        git(fixture.git.as_ref(), &verifier, &["rev-parse", tip]),
+        checkout.candidate
+    );
+    assert_eq!(
+        git(
+            fixture.git.as_ref(),
+            &verifier,
+            &["rev-parse", &format!("{tip}^{{tree}}")]
+        ),
+        checkout.candidate_tree
+    );
+    git(
+        fixture.git.as_ref(),
+        &verifier,
+        &["merge-base", "--is-ancestor", &fixture.main, tip],
+    );
+    assert_eq!(
+        git(
+            fixture.git.as_ref(),
+            &verifier,
+            &["show", &format!("{tip}:feature")]
+        ),
+        "independent"
+    );
+    assert_eq!(
+        git(
+            fixture.git.as_ref(),
+            &fixture.remote,
+            &["rev-parse", "refs/heads/feature/codex"]
+        ),
+        world.remote_feature
+    );
+    let stored = fixture.repo.join(".git/forge-verification.bundle");
+    let mut changed = std::fs::read(&stored).unwrap();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&stored, changed).unwrap();
+    assert!(receipt
+        .read(&fs, &fixture.repo)
+        .unwrap_err()
+        .contains("differs"));
+    std::fs::remove_file(&stored).unwrap();
+    std::os::unix::fs::symlink(&input, &stored).unwrap();
+    assert!(receipt.read(&fs, &fixture.repo).is_err());
+}

@@ -168,3 +168,51 @@ fn only_the_workspace_reader_uses_the_protected_credential_home() {
         assert_eq!(set.get("GIT_TERMINAL_PROMPT").unwrap(), "0");
     }
 }
+
+#[test]
+fn workspace_bundle_admits_one_feature_ref_and_refuses_truncated_output() {
+    let io = MemoryProcessClient::new();
+    let git = GitClient::with_default_policy(io.clone());
+    for invalid in [
+        "main",
+        "feature/*",
+        "feature/a..b",
+        "feature/codex\nfeature/grok",
+        "",
+    ] {
+        assert!(git.workspace_bundle(Path::new("/repo"), invalid).is_err());
+    }
+    assert!(io.recorded_requests().is_empty());
+    io.push_truncated(
+        ExitStatus::Exited(0),
+        b"partial pack".to_vec(),
+        Vec::new(),
+        true,
+        false,
+    );
+    assert!(matches!(
+        git.workspace_bundle(Path::new("/repo"), "feature/codex"),
+        Err(GitError::Truncated { stream: "stdout" })
+    ));
+    let requests = io.recorded_requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].argv.ends_with(
+        &[
+            "bundle",
+            "create",
+            "--version=2",
+            "-",
+            "refs/heads/feature/codex"
+        ]
+        .map(String::from)
+    ));
+    assert_eq!(
+        requests[0].stdio,
+        StdioPolicy::Capture {
+            max_stdout: Some(MAX_WORKSPACE_BUNDLE_BYTES),
+            max_stderr: Some(DEFAULT_GIT_MAX_STDERR),
+            discard_stderr: false
+        }
+    );
+    assert_eq!(git.policy().max_stdout, Some(DEFAULT_GIT_MAX_STDOUT));
+}

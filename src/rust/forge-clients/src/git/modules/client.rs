@@ -18,6 +18,8 @@ use std::time::Duration;
 pub const DEFAULT_GIT_PROGRAM: &str = "/usr/bin/git";
 pub const DEFAULT_GIT_PATH: &str = "/usr/bin";
 pub const DEFAULT_GIT_MAX_STDOUT: usize = 16 * 1024 * 1024;
+/// The protected verifier admits at most 128 MiB of complete bundle input.
+pub const MAX_WORKSPACE_BUNDLE_BYTES: usize = 128 * 1024 * 1024;
 pub const DEFAULT_GIT_MAX_STDERR: usize = 1024 * 1024;
 pub const DEFAULT_GIT_TIMEOUT_SECS: u64 = 40;
 pub const DEFAULT_GIT_GRACE_SECS: u64 = 2;
@@ -226,7 +228,20 @@ where
         args: &[&str],
         timeout_override: Option<Duration>,
     ) -> Result<Vec<u8>, GitError> {
-        let request = self.build_request(repo, args, timeout_override);
+        self.checked_output(self.build_request(repo, args, timeout_override), args)
+    }
+
+    pub(super) fn workspace_bundle(&self, repo: &Path, branch: &str) -> Result<Vec<u8>, GitError> {
+        let reference = super::ops::feature_ref(branch)?;
+        let args = super::ops::bundle_args(&reference);
+        let mut request = self.build_request(repo, &args, None);
+        if let StdioPolicy::Capture { max_stdout, .. } = &mut request.stdio {
+            *max_stdout = Some(MAX_WORKSPACE_BUNDLE_BYTES);
+        }
+        self.checked_output(request, &args)
+    }
+
+    fn checked_output(&self, request: ProcessRequest, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let response = self.client.execute(request).map_err(|err| match err {
             ProcessError::CleanupUnconfirmed(_)
             | ProcessError::TimedOut {

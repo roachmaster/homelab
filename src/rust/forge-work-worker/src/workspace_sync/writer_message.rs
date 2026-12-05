@@ -65,6 +65,10 @@ impl WriterMessage {
             ) => {
                 checkout.attempt.scope == assignment.scope
                     && checkout.assigned_branch == assignment.branch
+                    && checkout
+                        .bundle
+                        .as_ref()
+                        .is_none_or(|input| input.validate())
                     && checkout.attempt.lease == checkpoint_lease
                     && checkout.attempt.main_revision == main
                     && main_revision == main

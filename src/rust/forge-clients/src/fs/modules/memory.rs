@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 struct MemoryFsState {
     files: BTreeMap<PathBuf, Vec<u8>>,
     protected_files: BTreeSet<PathBuf>,
+    private_transfers: BTreeSet<PathBuf>,
     root_executables: BTreeSet<PathBuf>,
     protected_dirs: BTreeSet<PathBuf>,
     dirs: BTreeSet<PathBuf>,
@@ -120,6 +121,36 @@ impl IoClient for MemoryFsClient {
                 .cloned()
                 .map(FsResponse::Bytes)
                 .ok_or_else(|| FsError::NotFound(path.display().to_string())),
+            FsRequest::ReadPrivateTransfer {
+                path,
+                expected_bytes,
+            } => st
+                .files
+                .get(&path)
+                .filter(|bytes| {
+                    expected_bytes > 0
+                        && bytes.len() == expected_bytes
+                        && st.private_transfers.contains(&path)
+                        && !path.ancestors().any(|p| st.symlinks.contains_key(p))
+                })
+                .cloned()
+                .map(FsResponse::Bytes)
+                .ok_or_else(|| FsError::Io("unsafe or incomplete private file".into())),
+            FsRequest::ReplacePrivateTransfer { path, bytes } => {
+                if !valid_protected_report_path(&path)
+                    || !path.parent().is_some_and(|p| {
+                        st.dirs.contains(p) && !p.ancestors().any(|a| st.symlinks.contains_key(a))
+                    })
+                {
+                    return Err(FsError::Io("unsafe private transfer directory".into()));
+                }
+                st.symlinks.remove(&path);
+                st.protected_files.remove(&path);
+                st.root_executables.remove(&path);
+                st.private_transfers.insert(path.clone());
+                st.files.insert(path, bytes);
+                Ok(FsResponse::Unit)
+            }
             FsRequest::ReadRootOwnedFile { path, max_bytes }
             | FsRequest::ReadConfirmedProtectedReport { path, max_bytes } => st
                 .files

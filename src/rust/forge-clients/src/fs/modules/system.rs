@@ -39,6 +39,13 @@ impl IoClient for SystemFsClient {
                 }
                 Err(err) => Err(FsError::Io(format!("read {}: {err}", path.display()))),
             },
+            FsRequest::ReadPrivateTransfer {
+                path,
+                expected_bytes,
+            } => super::private_transfer::read(&path, expected_bytes).map(FsResponse::Bytes),
+            FsRequest::ReplacePrivateTransfer { path, bytes } => {
+                super::private_transfer::replace(&path, &bytes).map(|()| FsResponse::Unit)
+            }
             FsRequest::ReadRootOwnedFile { path, max_bytes } => {
                 read_root_owned_file(&path, max_bytes, false, false).map(FsResponse::Bytes)
             }

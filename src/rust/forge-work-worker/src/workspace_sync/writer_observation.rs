@@ -59,6 +59,7 @@ pub(super) fn observation(
                 && pod["status"]["phase"] == "Succeeded"
                 && c.attempt.scope == intent.assignment.scope
                 && c.assigned_branch == intent.assignment.branch
+                && c.bundle.as_ref().is_none_or(|input| input.validate())
                 && c.attempt.lease == original
                 && c.attempt.main_revision == intent.main
                 && [

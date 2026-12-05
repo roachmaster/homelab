@@ -51,6 +51,16 @@ impl FsConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FsRequest {
     ReadBytes(PathBuf),
+    /// Open a private, singly linked file through no-follow directory descriptors.
+    ReadPrivateTransfer {
+        path: PathBuf,
+        expected_bytes: usize,
+    },
+    /// Atomically replace a private file after syncing staged bytes and the parent.
+    ReplacePrivateTransfer {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    },
     /// Read a bounded regular file beneath directories writable only by root.
     ReadRootOwnedFile {
         path: PathBuf,

@@ -21,6 +21,10 @@ pub struct CheckoutReceipt {
     pub checkpoint: String,
     pub candidate: String,
     pub candidate_tree: String,
+    /// Complete source bytes exported by the installed writer. Older saved
+    /// observations retain their original representation until re-prepared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<super::VerificationBundle>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckoutError {
@@ -461,6 +465,7 @@ impl<'a> WorkspaceCheckout<'a> {
             checkpoint,
             candidate: self.oid("HEAD")?,
             candidate_tree: self.oid("HEAD^{tree}")?,
+            bundle: None,
         })
     }
     fn rebase_branch(&self) -> Result<bool, CheckoutError> {
@@ -592,17 +597,7 @@ impl<'a> WorkspaceCheckout<'a> {
         }
         Ok(checkpoint)
     }
-    /// Publication is admitted by the protected receipt reader. It must return
-    /// success only for the exact branch, lease, commit and tree supplied here.
-    pub fn publish_verified(
-        &self,
-        receipt: &CheckoutReceipt,
-        gate: &impl forge_core::io_client::IoClient<
-            Request = CheckoutReceipt,
-            Response = (),
-            Error = String,
-        >,
-    ) -> Result<(), CheckoutError> {
+    fn validate_snapshot(&self, receipt: &CheckoutReceipt) -> Result<(), CheckoutError> {
         self.guard(&receipt.attempt)?;
         let namespace = format!("refs/forge/workspace/{}", receipt.attempt.lease);
         if receipt.assigned_branch != self.assignment.branch
@@ -621,6 +616,55 @@ impl<'a> WorkspaceCheckout<'a> {
             &receipt.attempt.main_revision,
             &receipt.candidate,
         ])?;
+        Ok(())
+    }
+
+    /// Export only the checked-out branch, including its ancestry. A single
+    /// writer holds the PVC fence through publication of the captured bytes.
+    pub(super) fn export_for_verification(
+        &self,
+        receipt: &mut CheckoutReceipt,
+    ) -> Result<(), CheckoutError> {
+        self.validate_snapshot(receipt)?;
+        let bytes = self
+            .git
+            .workspace_bundle(&self.workspace, &receipt.assigned_branch)
+            .map_err(|error| match error {
+                GitError::Truncated { .. } => {
+                    bad("workspace bundle exceeded the verification limit")
+                }
+                other => git_failure(other),
+            })?;
+        // The verifier starts with an empty repository. A prerequisite, extra
+        // reference or moved branch cannot satisfy this prepared source.
+        let header = format!(
+            "# v2 git bundle\n{} refs/heads/{}\n\nPACK",
+            receipt.candidate, receipt.assigned_branch
+        );
+        if !bytes.starts_with(header.as_bytes()) {
+            return Err(bad(
+                "workspace bundle does not advertise the prepared feature commit",
+            ));
+        }
+        receipt.bundle = Some(
+            super::verification_input::publish(self.fs, &self.workspace, bytes)
+                .map_err(|e| bad(&e))?,
+        );
+        Ok(())
+    }
+
+    /// Publication is admitted by the protected receipt reader. It must return
+    /// success only for the exact branch, lease, commit and tree supplied here.
+    pub fn publish_verified(
+        &self,
+        receipt: &CheckoutReceipt,
+        gate: &impl forge_core::io_client::IoClient<
+            Request = CheckoutReceipt,
+            Response = (),
+            Error = String,
+        >,
+    ) -> Result<(), CheckoutError> {
+        self.validate_snapshot(receipt)?;
         gate.execute(receipt.clone())
             .map_err(CheckoutError::Operational)?;
         let dest = format!("refs/heads/{}", self.assignment.branch);

@@ -169,7 +169,13 @@ impl Task for WorkspaceWriterTask<'_> {
                 .map(|checkpoint| WriterMessage::Aborted { checkpoint }),
             _ => unreachable!("writer action was validated before acquisition"),
         };
-        classify(result)
+        let mut message = classify(result)?;
+        if let WriterMessage::Prepared { checkout: receipt } = &mut message {
+            if let Err(error) = checkout.export_for_verification(receipt) {
+                return classify(Err(error));
+            }
+        }
+        Ok(message)
     }
 }
 
