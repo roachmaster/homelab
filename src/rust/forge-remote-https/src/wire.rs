@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 struct Request {
     payload: Payload,
+    // Informational input for older clients. Only VerifiedContext can carry
+    // an authorization subject across the TLS boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
 }
 
 pub(crate) type ProjectedHeader = crate::gateway::RequestMetadata;
@@ -225,6 +229,7 @@ impl From<Fault> for RemoteError {
 pub(crate) fn encode_call(_call: &NodeCall) -> Result<Vec<u8>, RemoteError> {
     serde_json::to_vec(&Request {
         payload: Payload::Info,
+        subject: None,
     })
     .map_err(|_| RemoteError::InvalidRequest)
 }
@@ -234,6 +239,13 @@ pub(crate) fn decode_call(
 ) -> Result<NodeCall, RemoteError> {
     let request: Request =
         serde_json::from_slice(bytes).map_err(|_| RemoteError::InvalidRequest)?;
+    if request
+        .subject
+        .as_ref()
+        .is_some_and(|s| s.len() > 256 || s.chars().any(char::is_control))
+    {
+        return Err(RemoteError::InvalidRequest);
+    }
     let payload = match request.payload {
         Payload::Info => NodeCommand::Info,
     };
