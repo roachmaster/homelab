@@ -31,7 +31,7 @@
 {{- $candidate := printf "coverage/%s" (default .Release.Name $resume) -}}
 {{- $repo := "/workspace/homelab" -}}
 {{- $cratePath := printf "%s/src/rust/%s" $repo $crate -}}
-{{- $cli := printf "/agent-bin/active/bin/%s" $agent -}}
+{{- $cli := printf "/job-cli/%s" $agent -}}
 {{- $home := "/run/agent-home" -}}
 {{- $branch := printf "feature/%s" $agent -}}
 {{- $credentials := ternary (list ".grok/auth.json") (list ".gemini/antigravity-cli/antigravity-oauth-token" ".config/antigravity/credential-user-scope") $grok -}}
@@ -176,6 +176,14 @@ spec:
             - {name: workspace, mountPath: /seed, subPath: homelab, readOnly: true}
             - {name: tmp, mountPath: /tmp}
         {{- end }}
+        - name: stage-job-cli
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-m", "0500", "-T", {{ printf "/agent-bin/active/bin/%s" $agent | quote }}, {{ $cli | quote }}]
+          securityContext: {{ $restricted | toJson }}
+          volumeMounts:
+            - {name: workspace, mountPath: /agent-bin, subPath: binaries, readOnly: true}
+            - {name: job-cli, mountPath: /job-cli}
         - name: verify-cli
           image: {{ $image | quote }}
           imagePullPolicy: Never
@@ -183,7 +191,7 @@ spec:
           securityContext: {{ $restricted | toJson }}
           volumeMounts:
             - {name: assignment, mountPath: /assignment, readOnly: true}
-            - {name: workspace, mountPath: /agent-bin, subPath: binaries, readOnly: true}
+            - {name: job-cli, mountPath: /job-cli, readOnly: true}
         {{- if not $login }}
         {{- range $index, $relative := $credentials }}
         - name: credential-{{ $index }}
@@ -225,7 +233,7 @@ spec:
             - {name: workspace, mountPath: {{ $cratePath }}, subPath: {{ printf "%s/src/rust/%s" $candidate $crate | quote }}}
             - {name: home, mountPath: {{ $home | quote }}}
             {{- end }}
-            - {name: workspace, mountPath: /agent-bin, subPath: binaries, readOnly: true}
+            - {name: job-cli, mountPath: /job-cli, readOnly: true}
             - {name: tmp, mountPath: /tmp}
             - {name: assignment, mountPath: /assignment, readOnly: true}
             {{- if $grok }}
@@ -233,6 +241,8 @@ spec:
             - {name: assignment, mountPath: /run/agent-home/.grok/managed_config.toml, subPath: managed.toml, readOnly: true}
             {{- end }}
       volumes:
+        - name: job-cli
+          emptyDir: {}
         - name: workspace
           persistentVolumeClaim: {claimName: {{ printf "forge-%s-proxy-smoke-workspace" $agent | quote }}}
         - name: assignment

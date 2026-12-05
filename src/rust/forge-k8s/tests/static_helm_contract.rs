@@ -522,3 +522,69 @@ fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
         })
         .is_err());
 }
+
+#[test]
+#[ignore = "requires helm binary installed on host"]
+fn coverage_job_checks_and_launches_the_same_private_copy() {
+    let root = repo_root();
+    let mut helm = K8sConfig::default().helm;
+    helm.chart_root = root.join("deploy/k8s/charts");
+    let proc = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let task = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, proc));
+    let result = task
+        .run(HelmTemplateInput {
+            release: "forge-grok-coverage-implement-01".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-agent-coverage".into(),
+            values_files: vec![
+                root.join("deploy/k8s/environments/mission-control/forge-grok-coverage.yaml"),
+                root.join("src/rust/forge-k8s/tests/fixtures/grok-coverage-job.yaml"),
+            ],
+            set_string_values: Default::default(),
+            set_values: Default::default(),
+        })
+        .unwrap();
+    let docs = parse_rendered_documents(&result.manifest_yaml).unwrap();
+    let config = docs.iter().find(|doc| doc["kind"] == "ConfigMap").unwrap();
+    let job = docs.iter().find(|doc| doc["kind"] == "Job").unwrap();
+    let spec = &job["spec"]["template"]["spec"];
+    let init = spec["initContainers"].as_sequence().unwrap();
+    let stage = init
+        .iter()
+        .position(|c| c["name"] == "stage-job-cli")
+        .unwrap();
+    let check = init.iter().position(|c| c["name"] == "verify-cli").unwrap();
+    assert!(stage < check);
+    let source = init[stage]["command"].as_sequence().unwrap();
+    assert_eq!(source[source.len() - 2], "/agent-bin/active/bin/grok");
+    assert_eq!(source.last().unwrap().as_str(), Some("/job-cli/grok"));
+    assert!(config["data"]["cli.sha256"]
+        .as_str()
+        .unwrap()
+        .ends_with("  /job-cli/grok\n"));
+    assert_eq!(init[check]["command"][3], "/assignment/cli.sha256");
+    let main = &spec["containers"][0];
+    assert_eq!(main["command"][0], "/job-cli/grok");
+    for c in init.iter().skip(stage + 1).chain(std::iter::once(main)) {
+        for m in c["volumeMounts"].as_sequence().unwrap() {
+            if m["name"] == "job-cli" {
+                assert_eq!(m["readOnly"], true);
+                assert_eq!(m["mountPath"], "/job-cli");
+            }
+        }
+    }
+    for c in [&init[check], main] {
+        assert!(c["volumeMounts"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .any(|m| m["name"] == "job-cli"));
+    }
+    assert!(spec["volumes"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .any(|v| v["name"] == "job-cli" && v["emptyDir"].is_mapping()));
+}
