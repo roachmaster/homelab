@@ -607,3 +607,12 @@ prefix. The chart retains existing Secrets across upgrades. The release
 roles in the stream declaration correspond to the broker chart's
 `files/release-roles.json`. Configure each service with its own role
 identity when enabling its subscriber.
+
+The broker's Secret in `cicd` supplies the password for each role.
+The chart projects only that role's credential into its runtime namespace.
+Portal, MCP and the source agent use `mission-control`, pg-proxy uses
+`database`, and CI uses `cicd`. A release subscriber Pod uses
+`app.kubernetes.io/name=forge-release-<role>` and
+`forge.thedevex.com/release-consumer=<role>`. Its dedicated network policy
+permits the broker on TCP 4222 and cluster DNS. Projected credentials do
+not confer an activation or publication grant.

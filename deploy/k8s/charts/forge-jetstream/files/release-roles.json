@@ -1,1 +1,7 @@
-["portal", "mcp", "source-agent", "ci", "pg-proxy"]
+[
+  {"name":"portal","namespace":"mission-control"},
+  {"name":"mcp","namespace":"mission-control"},
+  {"name":"source-agent","namespace":"mission-control"},
+  {"name":"ci","namespace":"cicd"},
+  {"name":"pg-proxy","namespace":"database"}
+]

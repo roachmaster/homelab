@@ -1,25 +1,17 @@
 //! Isolated JetStream listener, generated credentials and owned on-disk store for protected suites.
 use forge_clients::jetstream::Credentials;
 use forge_clients::process::{
-    Config as ProcessConfig, EnvPolicy, ProcessHandle, ProcessService, ProcessSessionConfig,
-    ProcessSessionOps, StreamSpawnRequest, SystemProcessClient, SystemProcessSession,
+    EnvPolicy, ProcessHandle, ProcessSessionConfig, ProcessSessionOps, StreamSpawnRequest,
+    SystemProcessSession,
 };
-use forge_core::task::Task;
-use forge_k8s::{
-    config::K8sConfig,
-    helm::{
-        parse::parse_rendered_documents,
-        tasks::{HelmTemplateInput, HelmTemplateTask},
-    },
-    port::CliHelmClient,
-};
+#[path = "jetstream_chart.rs"]
+mod chart;
 use std::{
     collections::BTreeMap,
     fs,
     net::SocketAddr,
     os::unix::fs::DirBuilderExt,
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -43,29 +35,7 @@ impl Drop for Broker {
 }
 impl Broker {
     pub fn start() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .canonicalize()
-            .unwrap();
-        let mut helm = K8sConfig::default().helm;
-        helm.chart_root = root.join("deploy/k8s/charts");
-        helm.kubeconfig_path = None;
-        let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
-            ProcessConfig::default(),
-        )));
-        let result = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process))
-            .run(HelmTemplateInput {
-                release: "forge-jetstream".into(),
-                namespace: "cicd".into(),
-                chart_dir: "forge-jetstream".into(),
-                values_files: vec![
-                    root.join("deploy/k8s/environments/mission-control/forge-jetstream.yaml")
-                ],
-                set_values: Default::default(),
-                set_string_values: Default::default(),
-            })
-            .unwrap();
-        let docs = parse_rendered_documents(&result.manifest_yaml).unwrap();
+        let docs = chart::documents();
         let template = docs.iter().find(|d| d["kind"] == "ConfigMap").unwrap()["data"]
             ["nats-server.conf"]
             .as_str()

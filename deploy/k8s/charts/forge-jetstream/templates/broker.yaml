@@ -133,6 +133,12 @@ spec:
         - podSelector:
             matchLabels:
               forge.thedevex.com/jetstream-client: "true"
+        {{- range $target := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $target.namespace | quote }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ printf "forge-release-%s" $target.name | quote }}, forge.thedevex.com/release-consumer: {{ $target.name | quote }}}
+        {{- end }}
         {{- range .Values.nodeClientCidrs }}
         - ipBlock: {cidr: {{ . | quote }}}
         {{- end }}

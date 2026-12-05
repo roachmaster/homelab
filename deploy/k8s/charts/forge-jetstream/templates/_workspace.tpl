@@ -11,7 +11,8 @@
 {{- end }}
 {{- end }}
 {{- define "forge-jetstream.release-users" -}}
-{{- range $role := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+{{- range $target := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+{{- $role := $target.name }}
 {
   user: "release-{{ $role }}"
   password: $FORGE_JS_RELEASE_{{ $role | replace "-" "_" | upper }}_PASSWORD
@@ -28,7 +29,7 @@
 {{- $roles = append $roles (printf "workspace-%s" $agent) -}}
 {{- end -}}
 {{- range $role := (.Files.Get "files/release-roles.json" | fromJsonArray) -}}
-{{- $roles = append $roles (printf "release-%s" $role) -}}
+{{- $roles = append $roles (printf "release-%s" $role.name) -}}
 {{- end -}}
 {{- $roles | toJson -}}
 {{- end }}

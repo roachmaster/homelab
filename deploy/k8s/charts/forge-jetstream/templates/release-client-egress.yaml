@@ -1,0 +1,21 @@
+{{- range $target := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: forge-release-{{ $target.name }}-broker
+  namespace: {{ $target.namespace }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ printf "forge-release-%s" $target.name | quote }}, forge.thedevex.com/release-consumer: {{ $target.name | quote }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cicd}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: forge-jetstream}}
+      ports: [{protocol: TCP, port: 4222}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+{{- end }}
