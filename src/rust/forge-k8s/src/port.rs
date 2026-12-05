@@ -292,6 +292,13 @@ pub enum HelmRequest {
         timeout_secs: u64,
         create_namespace: bool,
     },
+    /// Render the embedded chart under the same protected-root policy as its apply.
+    RuntimeSmokeTemplate {
+        release: String,
+        chart_dir: PathBuf,
+        namespace: String,
+        values: BTreeMap<String, String>,
+    },
     RuntimeSmokeUpgrade {
         release: String,
         chart_dir: PathBuf,

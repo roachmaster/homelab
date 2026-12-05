@@ -22,7 +22,9 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod issued_job;
 mod provenance;
+use issued_job::IssuedJob;
 
 const CHART_FILES: [(&str, &[u8]); 3] = [
     (
@@ -137,6 +139,7 @@ pub(super) fn require_main_verification(
 
 /// A commit may have multiple successful verification actions and rebuilds.
 struct BuildAttestation {
+    fingerprint: String,
     path: PathBuf,
     expected: Value,
     namespace_prefix: String,
@@ -167,11 +170,12 @@ impl BuildAttestation {
                 input.commit.chars().take(8).collect::<String>()
             ),
             path: Path::new(SMOKE_RESULTS_ROOT).join(format!(
-                "{}.{action}.{fingerprint}.ci-build-v2.json",
+                "{}.{action}.{fingerprint}.ci-build-v3.json",
                 input.commit
             )),
+            fingerprint,
             expected: serde_json::json!({
-                "version": 2, "source_ref": "refs/heads/main", "source_commit": input.commit,
+                "version": 3, "source_ref": "refs/heads/main", "source_commit": input.commit,
                 "source_tree": receipt["candidate_tree"], "action_id": action,
                 "main_receipt_sha256": main.sha256, "request_sha256": receipt["request_sha256"],
                 "bundle_sha256": bundle_sha256, "registry_sha256": registry_sha256,
@@ -181,8 +185,16 @@ impl BuildAttestation {
         }
     }
 
-    fn smoke_record(&self, job: &str, pod: &str, namespace: &str) -> Value {
+    fn smoke_record(
+        &self,
+        rebuild: &(String, String),
+        job: &str,
+        pod: &str,
+        namespace: &str,
+        namespace_uid: &str,
+    ) -> Value {
         serde_json::json!({"identity": self.expected, "status":"passed", "cleanup_confirmed":true,
+            "rebuild_job_uid":rebuild.0,"rebuild_pod_uid":rebuild.1,"namespace_uid":namespace_uid,
             "smoke_job_uid":job, "smoke_pod_uid":pod, "namespace":namespace})
     }
 
@@ -198,7 +210,10 @@ impl BuildAttestation {
                 "protected main planner build attestation is unavailable",
             ));
         };
-        let record = read_json(&raw)?;
+        self.validate_record(&read_json(&raw)?)
+    }
+
+    fn validate_record(&self, record: &Value) -> Result<(), K8sError> {
         let valid_namespace = record["namespace"]
             .as_str()
             .and_then(|name| name.strip_prefix(&self.namespace_prefix))
@@ -212,12 +227,27 @@ impl BuildAttestation {
         if record["identity"] != self.expected
             || record["status"] != "passed"
             || record["cleanup_confirmed"] != true
-            || !record["smoke_job_uid"]
-                .as_str()
-                .is_some_and(canonical_action_id)
-            || !record["smoke_pod_uid"]
-                .as_str()
-                .is_some_and(canonical_action_id)
+            || ![
+                "smoke_job_uid",
+                "smoke_pod_uid",
+                "rebuild_job_uid",
+                "rebuild_pod_uid",
+                "namespace_uid",
+            ]
+            .iter()
+            .all(|key| record[key].as_str().is_some_and(canonical_action_id))
+            || [
+                "smoke_job_uid",
+                "smoke_pod_uid",
+                "rebuild_job_uid",
+                "rebuild_pod_uid",
+                "namespace_uid",
+            ]
+            .iter()
+            .filter_map(|key| record[key].as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+                != 5
             || !valid_namespace
         {
             return Err(invalid("planner build attestation differs from the protected verification or rebuild inputs"));
@@ -232,11 +262,13 @@ pub(super) fn require_planner_attestation(
     input: &Input,
     build: &CompletedBuild,
     verified: &MainVerification,
-) -> Result<(), K8sError> {
+) -> Result<String, K8sError> {
     provenance::require_approved_image(&build.image)?;
     let bundle = provenance::bundle(fs, &verified.receipt)?;
     let registry = provenance::registry(k3s)?;
-    BuildAttestation::new(input, build, verified, &bundle.sha256, &registry.sha256).confirm(fs)
+    let proof = BuildAttestation::new(input, build, verified, &bundle.sha256, &registry.sha256);
+    proof.confirm(fs)?;
+    Ok(proof.fingerprint)
 }
 
 fn checked(response: K3sResponse, operation: &str) -> Result<K3sResponse, K8sError> {
@@ -322,6 +354,7 @@ fn observe(
     release: &str,
     input: &Input,
     image: &str,
+    issued: &IssuedJob,
 ) -> Result<(String, String), K8sError> {
     let target = format!("job/{release}");
     checked(
@@ -344,6 +377,7 @@ fn observe(
         read_json(&checked(response, "inspect planner smoke resources")?.stdout)
     };
     let job = get(target.clone(), None)?;
+    issued.confirm(&job, namespace)?;
     let metadata = &job["metadata"];
     let annotations = &metadata["annotations"];
     if annotations["forge.thedevex.com/source-commit"] != input.commit
@@ -483,7 +517,7 @@ fn install(
     namespace: &str,
     release: &str,
     values: BTreeMap<String, String>,
-) -> Result<(), K8sError> {
+) -> Result<IssuedJob, K8sError> {
     let FsResponse::Path(staged) = fs.execute(FsRequest::CreateTempDir {
         parent: Some(SMOKE_RESULTS_ROOT.into()),
         prefix: "forge-ci-smoke-chart".into(),
@@ -491,7 +525,7 @@ fn install(
     else {
         return Err(invalid("could not stage the approved planner chart"));
     };
-    let deploy = || -> Result<(), K8sError> {
+    let deploy = || -> Result<IssuedJob, K8sError> {
         for (name, bytes) in CHART_FILES {
             let path = staged.join(name);
             fs.write_bytes(path.clone(), bytes.to_vec())?;
@@ -503,6 +537,21 @@ fn install(
                 return Err(invalid("could not confirm the protected planner chart"));
             }
         }
+        let rendered = helm.execute(HelmRequest::RuntimeSmokeTemplate {
+            release: release.into(),
+            chart_dir: staged.clone(),
+            namespace: namespace.into(),
+            values: values.clone(),
+        })?;
+        if rendered.exit_code != 0 {
+            return Err(invalid("could not render the approved planner chart"));
+        }
+        let name = if values.get("role").is_some_and(|v| v == "ci-build") {
+            format!("{release}-build")
+        } else {
+            release.to_owned()
+        };
+        let issued = IssuedJob::from_manifest(&rendered.stdout, &name)?;
         for dry_run in [true, false] {
             let response = helm.execute(HelmRequest::RuntimeSmokeUpgrade {
                 release: release.into(),
@@ -519,7 +568,7 @@ fn install(
                 });
             }
         }
-        Ok(())
+        Ok(issued)
     };
     let result = deploy();
     fs.execute(FsRequest::RemoveDirAll(staged))?;
@@ -605,15 +654,15 @@ where
         .filter(|uid| canonical_action_id(uid) && resource["metadata"]["name"] == namespace)
         .ok_or_else(|| invalid("creation did not identify the planner smoke namespace"))?;
     let result = (|| {
-        if needs_build {
-            install(
+        let rebuild = if needs_build {
+            let issued = install(
                 fs,
                 &helm,
                 &namespace,
                 &release,
                 bundle.values(input, &build.image, &registry),
             )?;
-            provenance::verify_rebuild(
+            Some(provenance::verify_rebuild(
                 k3s,
                 &namespace,
                 &release,
@@ -621,9 +670,12 @@ where
                 &build.image,
                 &bundle.sha256,
                 &registry.sha256,
-            )?;
-        }
-        install(
+                &issued,
+            )?)
+        } else {
+            None
+        };
+        let smoke = install(
             fs,
             &helm,
             &namespace,
@@ -640,10 +692,11 @@ where
             ]
             .into(),
         )?;
-        observe(k3s, &namespace, &release, input, &build.image)
+        let (job, pod) = observe(k3s, &namespace, &release, input, &build.image, &smoke)?;
+        Ok::<_, K8sError>((rebuild, job, pod))
     })();
     cleanup(k3s, &namespace, uid)?;
-    let (smoke_job_uid, smoke_pod_uid) = result?;
+    let (rebuild, smoke_job_uid, smoke_pod_uid) = result?;
     require_current_main(k3s, &input.commit)?;
     verify(fs, &input.artifact, &input.sha256)?;
     if require_main_verification(fs, &request.action_id, &input.commit)?.sha256 != verified.sha256 {
@@ -651,15 +704,14 @@ where
             "protected main verification changed during planner smoke",
         ));
     }
-    if needs_build {
+    if let Some(rebuild) = rebuild {
+        let record =
+            attestation.smoke_record(&rebuild, &smoke_job_uid, &smoke_pod_uid, &namespace, uid);
+        attestation.validate_record(&record)?;
         let published = fs.execute(FsRequest::PublishProtectedReport {
             path: attestation.path.clone(),
-            bytes: serde_json::to_vec(&attestation.smoke_record(
-                &smoke_job_uid,
-                &smoke_pod_uid,
-                &namespace,
-            ))
-            .map_err(|_| invalid("could not encode the protected build attestation"))?,
+            bytes: serde_json::to_vec(&record)
+                .map_err(|_| invalid("could not encode the protected build attestation"))?,
             max_bytes: SMOKE_RECEIPT_LIMIT,
         });
         if let Err(error) = published {

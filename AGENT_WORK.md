@@ -1018,3 +1018,13 @@ observer factory. The 223 publication and 127 PostgreSQL library tests
 passed. The protected main admission target compiled; PostgreSQL 16 lock
 and replay assertions await its trusted run. The global role bundle and
 independent subscribers remain open.
+
+The V3 CI staging proof includes the disposable rebuild Job and Pod, smoke
+Job and Pod, and namespace UID. Both workloads must match the protected
+chart rendered before admission. The immutable CI node path includes the
+verified build fingerprint, allowing two approved builds of one source to
+coexist. The registered verification command passed with real offline Helm
+and scripted cluster I/O; changing the admitted build arguments prevented a
+receipt and triggered cleanup. The main backend suite includes this test.
+The preceding published evidence ZIP for `c4ddf181` is Drive file
+`1OTD-Zp1tTjMChlqLAhmSj3VCgKswScKV` (660 typed branch scenario receipts).

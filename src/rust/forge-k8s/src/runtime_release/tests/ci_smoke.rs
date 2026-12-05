@@ -141,13 +141,13 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
     let attestation =
         BuildAttestation::new(&artifact, &build, &main, &"e".repeat(64), &"a".repeat(64));
     let expected = json!({
-        "version":2, "source_ref":"refs/heads/main", "source_commit":COMMIT,
+        "version":3, "source_ref":"refs/heads/main", "source_commit":COMMIT,
         "source_tree":"c".repeat(40), "action_id":ACTION, "request_sha256":"f".repeat(64),
         "main_receipt_sha256":format!("{:x}", Sha256::digest(raw.as_bytes())),
         "bundle_sha256":"e".repeat(64), "registry_sha256":"a".repeat(64),
         "role":"ci", "build_uid":"job-id", "image": build.image, "artifact_sha256":"d".repeat(64)
     });
-    let expected = json!({"identity":expected,"status":"passed","cleanup_confirmed":true,"smoke_job_uid":ACTION,
+    let expected = json!({"identity":expected,"rebuild_job_uid":"4a000000-0000-4000-8000-000000000001","rebuild_pod_uid":"5a000000-0000-4000-8000-000000000001","namespace_uid":"6a000000-0000-4000-8000-000000000001","status":"passed","cleanup_confirmed":true,"smoke_job_uid":ACTION,
         "smoke_pod_uid":"11111111-2222-4333-8444-777777777777","namespace":"forge-ci-smoke-aaaaaaaa-12345678-fixture"});
     let legacy = Path::new(SMOKE_RESULTS_ROOT).join(format!("{COMMIT}.ci-build.json"));
     memory.seed_root_owned_file(legacy, expected.to_string());
@@ -176,6 +176,9 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
     for (field, value) in [
         ("status", json!("failed")),
         ("cleanup_confirmed", json!(false)),
+        ("rebuild_job_uid", Value::Null),
+        ("rebuild_pod_uid", json!(ACTION)),
+        ("namespace_uid", Value::Null),
         ("smoke_job_uid", Value::Null),
         ("smoke_pod_uid", json!("replacement")),
         ("namespace", json!("wrong-namespace")),

@@ -1,7 +1,7 @@
 //! Exercise the release staging bridge with a completed build and memory-only ports.
 
 use forge_clients::{
-    fs::{FsError, FsRequest, FsResponse, FsService, MemoryFsClient},
+    fs::{FsRequest, FsResponse, FsService},
     process::{boot::memory::MemoryProcessClient, ProcessService},
 };
 use forge_core::{
@@ -17,6 +17,9 @@ use forge_k8s::{
     MemoryHttpProbeClient,
 };
 use forge_scene::bdd::{ensure, verify, Steps};
+#[path = "bdd_forge_pipeline_artifacts/fixtures.rs"]
+mod fixtures;
+use fixtures::{completed_job, ReleaseFs, BINARY, MAIN};
 use forge_work::canonical::sha256_hex;
 use serde_json::{json, Value};
 use std::{
@@ -34,49 +37,12 @@ const FEATURE: &str = include_str!("../features/forge_pipeline_artifact_admissio
 const ARTIFACT: &str = "/fixture/output/target/release/forge-pg-proxy";
 const CI_ARTIFACT: &str = "/fixture/output/target/release/forge-ci-service";
 const RELAY_ARTIFACT: &str = "/fixture/output/target/release/forge-event-relay";
-const BINARY: &[u8] = b"\x7fELF fixture";
-const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SMOKE_RECEIPT: &str =
     "/var/lib/forge-provisioning/delivery-ci-results/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pg-proxy-smoke.json";
 const CI_SMOKE_RECEIPT: &str =
     "/var/lib/forge-provisioning/delivery-ci-results/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ci-smoke.json";
 const RELEASE_DIR: &str =
     "/opt/homelab-forge/releases/forge-runtime-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-/// Installed staging owns a provisioned root and can lose the durability reply
-/// after a successful no-replace rename.
-#[derive(Clone)]
-struct ReleaseFs(
-    MemoryFsClient,
-    RuntimeRole,
-    Arc<std::sync::atomic::AtomicBool>,
-);
-impl Default for ReleaseFs {
-    fn default() -> Self {
-        let fs = MemoryFsClient::new();
-        fs.seed_protected_dir("/opt/homelab-forge/releases");
-        Self(fs, RuntimeRole::default(), Default::default())
-    }
-}
-impl IoClient for ReleaseFs {
-    type Request = FsRequest;
-    type Response = FsResponse;
-    type Error = FsError;
-    fn execute(&self, request: FsRequest) -> Result<FsResponse, FsError> {
-        if self.2.load(Ordering::SeqCst) {
-            if matches!(request, FsRequest::PublishDirectory { .. }) {
-                self.0.execute(request)?;
-                return Err(FsError::Io(
-                    "simulated parent sync failure after rename".into(),
-                ));
-            }
-            if matches!(request, FsRequest::ConfirmDirectoryPublication(_)) {
-                return Err(FsError::Io("simulated confirmation sync failure".into()));
-            }
-        }
-        self.0.execute(request)
-    }
-}
 
 #[derive(Clone, Default)]
 struct CompletedBuild {
@@ -152,60 +118,6 @@ impl IoClient for CompletedBuild {
             stderr: String::new(),
         })
     }
-}
-
-fn completed_job(role: RuntimeRole) -> Vec<u8> {
-    let (package, binary) = match role {
-        RuntimeRole::PgProxy => ("forge-postgres", "forge-pg-proxy"),
-        RuntimeRole::Ci => ("forge-ci-service", "forge-ci-service"),
-        RuntimeRole::EventRelay => ("forge-postgres", "forge-event-relay"),
-        RuntimeRole::ProxyBootstrap => ("forge-k8s", "forge-proxy-bootstrap"),
-        RuntimeRole::WorkspaceControl => ("forge-host", "forge-workspace-control"),
-    };
-    let mut args = vec![
-        "build",
-        "--manifest-path",
-        "/source/src/rust/Cargo.toml",
-        "--locked",
-        "--offline",
-        "--release",
-        "-p",
-        package,
-        "--bin",
-        binary,
-    ];
-    if role == RuntimeRole::EventRelay {
-        args.extend(["--features", "jetstream"]);
-    }
-    let image = if role == RuntimeRole::Ci {
-        planner::image()
-    } else {
-        format!("localhost/forge-base@sha256:{}", "b".repeat(64))
-    };
-    serde_json::to_vec(&json!({
-        "metadata": {
-            "uid": "build-fixture",
-            "annotations": {"forge.thedevex.com/source-commit": MAIN},
-        },
-        "status": {"conditions": [{"type": "Complete", "status": "True"}]},
-        "spec": {"template": {"spec": {
-            "volumes": [
-                {"name": "output", "hostPath": {"path": "/fixture/output"}},
-                {"name": "source", "hostPath": {"type": "Directory"}},
-            ],
-            "containers": [{
-                "command": ["/usr/local/cargo/bin/cargo"],
-                "args": args,
-                "image": image,
-                "volumeMounts": [
-                    {"name": "output", "mountPath": "/out"},
-                    {"name": "source", "mountPath": "/source", "readOnly": true},
-                ],
-                "env": [{"name": "CARGO_TARGET_DIR", "value": "/out/target"}],
-            }],
-        }}},
-    }))
-    .unwrap()
 }
 
 #[derive(Default)]
@@ -323,13 +235,30 @@ fn ci_role_stages_only_its_own_binary_with_matching_protected_evidence() {
         .unwrap()
         .contains("attestation is unavailable"));
     assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
-    planner::seed(&fs, true);
+    let proof = planner::seed(&fs, true);
     dispatch_stage(&mut world).unwrap();
     assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
     assert_eq!(
-        world.report.unwrap()["binaryPath"],
-        format!("/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}/bin/forge-ci-service")
+        world.report.as_ref().unwrap()["binaryPath"],
+        format!("/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}-{proof}/bin/forge-ci-service")
     );
+    let first = world.report.clone().unwrap();
+    let next = "1a000000-0000-4000-8000-000000000002";
+    let refreshed = planner::seed_action(&fs, true, next);
+    world.main_action = Some(next.into());
+    dispatch_stage(&mut world).unwrap();
+    assert_ne!(refreshed, proof);
+    assert_eq!(
+        world.report.as_ref().unwrap()["binaryPath"],
+        format!(
+            "/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}-{refreshed}/bin/forge-ci-service"
+        )
+    );
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 2);
+    world.main_action = Some(planner::ACTION.into());
+    dispatch_stage(&mut world).unwrap();
+    assert_eq!(world.report, Some(first));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 2);
 }
 
 #[test]

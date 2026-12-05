@@ -351,23 +351,28 @@ pub(crate) fn stage(
     validate_artifact(&input)?;
     require_current_main(client, &input.commit)?;
     let build = completed_build(client, &input)?;
-    if input.role == RuntimeRole::Ci {
+    let root = Path::new(ROOT);
+    let destination = if input.role == RuntimeRole::Ci {
         let action = request
             .main_action
             .as_deref()
             .ok_or_else(|| invalid("CI staging requires a protected main action"))?;
         let main = ci_smoke::require_main_verification(fs, action, &input.commit)?;
-        ci_smoke::require_planner_attestation(fs, client, &input, &build, &main)?;
+        let identity = ci_smoke::require_planner_attestation(fs, client, &input, &build, &main)?;
+        root.join(format!("forge-runtime-ci-{}-{identity}", input.commit))
     } else {
         require_smoke(fs, &input)?;
-    }
-    let build_uid = build.uid;
-    let root = Path::new(ROOT);
-    let destination = match input.role {
-        RuntimeRole::PgProxy => root.join(format!("forge-runtime-{}", input.commit)),
-        RuntimeRole::Ci => root.join(format!("forge-runtime-ci-{}", input.commit)),
-        role => root.join(format!("forge-runtime-{}-{}", role.name(), input.commit)),
+        if input.role == RuntimeRole::PgProxy {
+            root.join(format!("forge-runtime-{}", input.commit))
+        } else {
+            root.join(format!(
+                "forge-runtime-{}-{}",
+                input.role.name(),
+                input.commit
+            ))
+        }
     };
+    let build_uid = build.uid;
     let binary_path = Path::new("bin").join(input.role.binary());
     let report = Report {
         source_ref: "refs/heads/main".into(),

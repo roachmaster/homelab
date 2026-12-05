@@ -1,5 +1,6 @@
 //! Bind planner artifacts to a protected main bundle rebuilt in the smoke namespace.
 
+use super::issued_job::IssuedJob;
 use super::{checked, ready_pod};
 use crate::error::K8sError;
 use crate::mcp_release::{invalid, read_json};
@@ -201,7 +202,8 @@ pub(super) fn verify_rebuild(
     image: &str,
     bundle_sha256: &str,
     registry_sha256: &str,
-) -> Result<(), K8sError> {
+    issued: &IssuedJob,
+) -> Result<(String, String), K8sError> {
     let name = format!("{release}-build");
     let target = format!("job/{name}");
     checked(
@@ -227,6 +229,7 @@ pub(super) fn verify_rebuild(
         read_json(&response.stdout)
     };
     let job = get(target.clone(), None)?;
+    issued.confirm(&job, namespace)?;
     let annotations = &job["metadata"]["annotations"];
     let spec = &job["spec"]["template"]["spec"];
     let init = spec["initContainers"]
@@ -301,14 +304,14 @@ pub(super) fn verify_rebuild(
             registry_sha256,
             &artifact.sha256,
         )
-        || pod()? != (pod_name, pod_uid)
+        || pod()? != (pod_name, pod_uid.clone())
         || get(target, None)?["metadata"]["uid"] != uid
     {
         return Err(invalid(
             "isolated main rebuild did not reproduce the planner artifact digest",
         ));
     }
-    Ok(())
+    Ok((uid.into(), pod_uid))
 }
 
 /// Compare the digests of actual sealed bytes from the observed terminal containers.

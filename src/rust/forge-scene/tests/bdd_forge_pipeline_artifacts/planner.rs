@@ -36,14 +36,18 @@ pub(super) fn registry_observation(resource: &str) -> Vec<u8> {
     serde_json::to_vec(&object).unwrap()
 }
 
-pub(super) fn seed(fs: &MemoryFsClient, current: bool) {
+pub(super) fn seed(fs: &MemoryFsClient, current: bool) -> String {
+    seed_action(fs, current, ACTION)
+}
+
+pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> String {
     let root = "/var/lib/forge-provisioning/delivery-ci-results";
     let (tree, bundle, registry) = ("c".repeat(40), "e".repeat(64), "d".repeat(64));
-    let captured = json!({"action_id":ACTION,"branch_scope":"main","candidate_commit":MAIN,
+    let captured = json!({"action_id":action,"branch_scope":"main","candidate_commit":MAIN,
         "candidate_tree":tree,"bundle_sha256":bundle})
     .to_string();
     fs.seed_root_owned_file(
-        format!("{root}/{ACTION}.captured-request.json"),
+        format!("{root}/{action}.captured-request.json"),
         captured.as_bytes(),
     );
     let request = sha256_hex(captured.as_bytes());
@@ -53,26 +57,27 @@ pub(super) fn seed(fs: &MemoryFsClient, current: bool) {
         .enumerate()
         .map(|(i, p)| json!({"index":i,"argv":p.argv,"returncode":0}))
         .collect();
-    let receipt = json!({"version":4,"action_id":ACTION,"branch_scope":"main","candidate_commit":MAIN,"candidate_tree":tree,
+    let receipt = json!({"version":4,"action_id":action,"branch_scope":"main","candidate_commit":MAIN,"candidate_tree":tree,
         "expected_main":MAIN,"verification_profile":"forge-sdlc-jenkins-v4","gate_manifest_sha256":native_gate_contract("main").unwrap(),
         "status":"passed","failure":null,"cleanup_confirmed":true,"coverage":native_coverage("main").unwrap(),"checks":checks,"request_sha256":request}).to_string();
-    fs.seed_root_owned_file(format!("{root}/{ACTION}.json"), receipt.as_bytes());
+    fs.seed_root_owned_file(format!("{root}/{action}.json"), receipt.as_bytes());
     let (source, binary, image) = (sha256_hex(receipt.as_bytes()), sha256_hex(BINARY), image());
     let fingerprint = sha256_hex(
         json!([source, bundle, registry, "build-fixture", image, binary])
             .to_string()
             .as_bytes(),
     );
-    let attestation = json!({"version":2,"role":"ci","source_ref":"refs/heads/main","source_commit":MAIN,"source_tree":tree,
-        "action_id":ACTION,"main_receipt_sha256":source,"request_sha256":request,"bundle_sha256":bundle,"registry_sha256":registry,
+    let attestation = json!({"version":3,"role":"ci","source_ref":"refs/heads/main","source_commit":MAIN,"source_tree":tree,
+        "action_id":action,"main_receipt_sha256":source,"request_sha256":request,"bundle_sha256":bundle,"registry_sha256":registry,
         "build_uid":"build-fixture","image":image,"artifact_sha256":binary});
-    let attestation = json!({"identity":attestation,"status":"passed","cleanup_confirmed":true,
+    let attestation = json!({"identity":attestation,"rebuild_job_uid":"4a000000-0000-4000-8000-000000000001","rebuild_pod_uid":"5a000000-0000-4000-8000-000000000001","namespace_uid":"6a000000-0000-4000-8000-000000000001","status":"passed","cleanup_confirmed":true,
         "smoke_job_uid":"2a000000-0000-4000-8000-000000000001","smoke_pod_uid":"3a000000-0000-4000-8000-000000000001",
         "namespace":"forge-ci-smoke-aaaaaaaa-12345678-fixture"});
     let file = if current {
-        format!("{MAIN}.{ACTION}.{fingerprint}.ci-build-v2.json")
+        format!("{MAIN}.{action}.{fingerprint}.ci-build-v3.json")
     } else {
         format!("{MAIN}.ci-build.json")
     };
     fs.seed_root_owned_file(format!("{root}/{file}"), attestation.to_string());
+    fingerprint
 }

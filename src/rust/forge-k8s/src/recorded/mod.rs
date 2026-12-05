@@ -417,6 +417,7 @@ impl IoClient for RecordedHelmClient {
             | HelmRequest::Pull { .. }
             | HelmRequest::ShowValues { .. }
             | HelmRequest::Install { .. }
+            | HelmRequest::RuntimeSmokeTemplate { .. }
             | HelmRequest::RuntimeSmokeUpgrade { .. } => Err(K8sError::Validation(
                 "chart preparation is outside the recorded smoke fixture".into(),
             )),

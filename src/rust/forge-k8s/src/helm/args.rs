@@ -260,7 +260,13 @@ pub fn build_helm_process_request(
             chart_dir,
             namespace,
             values,
-            dry_run,
+            ..
+        }
+        | HelmRequest::RuntimeSmokeTemplate {
+            release,
+            chart_dir,
+            namespace,
+            values,
         } => {
             let root = std::path::Path::new(crate::runtime_release::SMOKE_RESULTS_ROOT);
             if chart_dir.parent() != Some(root)
@@ -278,13 +284,12 @@ pub fn build_helm_process_request(
             }
             let mut staged = config.clone();
             staged.chart_root = root.into();
-            let mut request = build_helm_process_request(
-                &staged,
-                &HelmRequest::UpgradeInstall {
+            let action = if let HelmRequest::RuntimeSmokeUpgrade { dry_run, .. } = req {
+                HelmRequest::UpgradeInstall {
                     release: release.clone(),
                     chart_dir: chart_dir.clone(),
                     namespace: namespace.clone(),
-                    values_files: Vec::new(),
+                    values_files: vec![],
                     set_values: Default::default(),
                     set_string_values: values.clone(),
                     dry_run: *dry_run,
@@ -292,8 +297,18 @@ pub fn build_helm_process_request(
                     wait: false,
                     timeout_secs: 180,
                     create_namespace: false,
-                },
-            )?;
+                }
+            } else {
+                HelmRequest::Template {
+                    release: release.clone(),
+                    chart_dir: chart_dir.clone(),
+                    namespace: namespace.clone(),
+                    values_files: vec![],
+                    set_values: Default::default(),
+                    set_string_values: values.clone(),
+                }
+            };
+            let mut request = build_helm_process_request(&staged, &action)?;
             request.env = EnvPolicy::Cleared {
                 retain: vec![],
                 set: [("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into())].into(),
