@@ -17,6 +17,7 @@ fields:
           database: { schema: text, required: true }
           role: { schema: text, required: true }
           skip_if_migration: { schema: int, required: true }
+          preflight_script: { schema: text, required: true }
           scripts:
             schema: { type: list, item: text }
             required: true

@@ -1,6 +1,9 @@
 \set ON_ERROR_STOP on
 
 BEGIN ISOLATION LEVEL READ COMMITTED;
+\if :{?forge_schema_preflight}
+SET LOCAL lock_timeout = '5s';
+\endif
 
 -- Keep this lock key stable across migration versions.
 SELECT pg_catalog.pg_advisory_xact_lock(20261111, 1);
@@ -506,4 +509,8 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=67) A
 \ir migrations/0067_workspace_wakeup_publication.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(67,'workspace_wakeup_publication');
 \endif
+\if :{?forge_schema_preflight}
+ROLLBACK;
+\else
 COMMIT;
+\endif

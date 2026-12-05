@@ -176,6 +176,14 @@ pub struct DisposablePostgresCluster {
 
 impl DisposablePostgresCluster {
     pub fn start() -> Result<DisposablePostgresCluster, String> {
+        let cluster = Self::start_provisioned()?;
+        cluster.apply_and_verify()?;
+        cluster.apply_and_verify()?;
+        Ok(cluster)
+    }
+
+    /// Start a fresh disposable database before applying any versioned migrations.
+    pub fn start_provisioned() -> Result<DisposablePostgresCluster, String> {
         let root = outside_repo_tempdir()?;
         let data = root.join("data");
         let mut cluster = DisposablePostgresCluster {
@@ -222,8 +230,6 @@ impl DisposablePostgresCluster {
                     .into_owned(),
             ]);
             run("psql", &args, 40)?;
-            cluster.apply_and_verify()?;
-            cluster.apply_and_verify()?;
             Ok(())
         })();
         if let Err(error) = result {
@@ -243,6 +249,22 @@ impl DisposablePostgresCluster {
             "-v".to_string(),
             "ON_ERROR_STOP=1".to_string(),
         ]
+    }
+
+    /// Execute all pending DDL using the normal migration root, rolling back at the end.
+    pub fn preflight_migrations(&self) -> Result<(), String> {
+        let mut args = self.psql_args("postgres");
+        args.extend([
+            "-d".into(),
+            "forge_agent".into(),
+            "-v".into(),
+            "forge_schema_preflight=on".into(),
+            "-c".into(),
+            "SET ROLE forge_agent_owner".into(),
+            "-f".into(),
+            sql_dir().join("apply.sql").to_string_lossy().into_owned(),
+        ]);
+        run("psql", &args, 40).map(|_| ())
     }
 
     pub fn apply_and_verify(&self) -> Result<(), String> {

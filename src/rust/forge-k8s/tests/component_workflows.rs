@@ -770,3 +770,52 @@ fn tcp_http_probe_client_reads_real_loopback_http_response() {
     assert_eq!(resp.body, "{\"status\":\"ok\"}");
     handle.join().unwrap();
 }
+
+#[test]
+fn failed_migration_preflight_withholds_apply_grants_and_service_changes() {
+    let (process, requests, k3s, _) = make_spy_clients(&K8sConfig::default());
+    let task = SchemaTask::new(
+        k3s,
+        Arc::new(FsService::from_io(SystemFsClient::new(FsConfig::default()))),
+    );
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../deploy/mission-control/sql");
+    let preview = task
+        .run((root.clone(), SchemaAction::Render("preflight".into())))
+        .unwrap();
+    let migrate = task
+        .run((root.clone(), SchemaAction::Render("migrate".into())))
+        .unwrap()
+        .sql
+        .unwrap();
+    let preview = preview.sql.unwrap();
+    let marker = "\\set forge_schema_preflight on\n";
+    let (_, migration) = preview.split_once(marker).unwrap();
+    assert!(
+        migrate.contains(migration),
+        "preflight and apply must execute the same migration bytes"
+    );
+    assert!(
+        migration.contains("SET LOCAL lock_timeout")
+            && migration.contains("ROLLBACK;\n\\else\nCOMMIT;")
+    );
+    assert!(requests.entries().is_empty());
+    process.push_exit(0, b"existing database", b"");
+    process.push_exit(3, b"", b"lock timeout");
+    let result = task.run((
+        root,
+        SchemaAction::Apply {
+            pod: "postgres-0".into(),
+        },
+    ));
+    assert!(
+        matches!(result,Err(K8sError::CommandFailed{ref command,..}) if command=="schema phase preflight"),
+        "{result:?}"
+    );
+    let calls = requests.entries();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[1].request.stdin,
+        StdinPolicy::Bytes(preview.into_bytes())
+    );
+}
