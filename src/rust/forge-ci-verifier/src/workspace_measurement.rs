@@ -194,7 +194,11 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             std::os::unix::fs::PermissionsExt::from_mode(0o711),
         )
         .map_err(|_| "coverage_root_permissions_failed")?;
-        let target = scratch.join("target");
+        let cargo_target = scratch.join("target");
+        // The official branch profile keeps Cargo-spawned fixtures (including
+        // trybuild) outside the directory used for the instrumented test objects.
+        let target = scratch.join("llvm-cov-target");
+        fresh(&cargo_target, job.uid, job.gid)?;
         fresh(&target, job.uid, job.gid)?;
         let layout = job.layout;
         let mut expected_objects = None;
@@ -218,7 +222,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     ("HOME", &home),
                     ("CARGO_HOME", &cargo_home),
                     ("CARGO", &cargo),
-                    ("CARGO_TARGET_DIR", &target),
+                    ("CARGO_TARGET_DIR", &cargo_target),
                     ("CARGO_LLVM_COV_TARGET_DIR", &target),
                     ("LLVM_COV", &cov),
                     ("LLVM_PROFDATA", &profdata),

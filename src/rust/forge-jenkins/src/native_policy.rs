@@ -236,7 +236,7 @@ pub fn native_policy_descriptor() -> Value {
         "branch_workspace_measurement":{
             "collector":"cargo-llvm-cov","collector_version":"0.9.2","workspace":"src/rust/Cargo.toml",
             "test":crate::workspace_coverage::BUILD_AND_TEST,
-            "prebuild_runner":crate::workspace_coverage::PREBUILD_RUNNER,"precompiled_object_inventory":1,
+            "prebuild_runner":crate::workspace_coverage::PREBUILD_RUNNER,"precompiled_object_inventory":1,"separate_auxiliary_target":true,
             "fresh_raw_profile":crate::workspace_coverage::RAW_PROFILE,
             "report":crate::workspace_coverage::REPORT,"disable_disposable_postgres":true,
             "exclusive_line_percent":crate::pipeline_policy::branch_line_threshold().exclusive_percent()
