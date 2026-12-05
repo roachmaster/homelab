@@ -55,6 +55,11 @@ impl Response {
     fn rejected(e: Rejection) -> Self {
         Self::error(e.status(), e.label())
     }
+    fn post_required() -> Self {
+        let mut response = Self::error(405, "method_not_allowed");
+        response.allow = Some("POST");
+        response
+    }
     fn return_to_portal(head: bool) -> Self {
         Self {
             status: 302,
@@ -102,12 +107,17 @@ fn read_chunk(
         }
     }
 }
-fn read_request(
+struct Incoming {
+    request: Request,
+    length: usize,
+}
+
+/// Read at most one bounded header block and retain any body bytes already received.
+fn read_head(
     s: &mut TcpStream,
-    host: &Host,
     deadline: Instant,
     stop: &AtomicBool,
-) -> Result<Request, Rejection> {
+) -> Result<Incoming, Rejection> {
     let mut raw = Vec::new();
     let mut chunk = [0u8; 2048];
     let (end, method, path, headers) = loop {
@@ -168,33 +178,45 @@ fn read_request(
             v.parse::<usize>().map_err(|_| Rejection::Limit)?
         }
     };
-    let mut request = Request {
-        method,
-        path,
-        headers,
-        body: Vec::new(),
-    };
-    let max_body = if request.path == workspace::PATH && request.method == "POST" {
-        authorize_workspace(host, &request)?;
-        workspace::MAX_BYTES
-    } else {
-        host.config.limits.request_bytes
-    };
+    let body = raw.split_off(end);
+    if body.len() > length {
+        return Err(Rejection::Invalid);
+    }
+    Ok(Incoming {
+        request: Request {
+            method,
+            path,
+            headers,
+            body,
+        },
+        length,
+    })
+}
+
+/// The application owner authorizes large workspace bodies before reading them.
+fn complete_request(
+    s: &mut TcpStream,
+    incoming: Incoming,
+    max_body: usize,
+    deadline: Instant,
+    stop: &AtomicBool,
+) -> Result<Request, Rejection> {
+    let Incoming {
+        mut request,
+        length,
+    } = incoming;
+    let mut chunk = [0; 2048];
     if length > max_body {
         return Err(Rejection::Limit);
     }
-    if raw.len() - end > length {
-        return Err(Rejection::Invalid);
-    }
-    while raw.len() - end < length {
-        let cap = (length - (raw.len() - end)).min(chunk.len());
+    while request.body.len() < length {
+        let cap = (length - request.body.len()).min(chunk.len());
         let n = read_chunk(s, &mut chunk[..cap], deadline, stop)?;
         if n == 0 {
             return Err(Rejection::Invalid);
         }
-        raw.extend_from_slice(&chunk[..n]);
+        request.body.extend_from_slice(&chunk[..n]);
     }
-    request.body = raw.split_off(end);
     Ok(request)
 }
 fn required<'a>(r: &'a Request, key: &str) -> Result<&'a str, Rejection> {
@@ -395,20 +417,20 @@ fn route(host: &Host, r: Request, stop: &AtomicBool, deadline: Instant) -> Respo
     }
     if r.path == "/forge/v1/dispatch" {
         if r.method != "POST" {
-            let mut p = Response::error(405, "method_not_allowed");
-            p.allow = Some("POST");
-            return p;
+            return Response::post_required();
         }
         return command(host, &r, stop, deadline).unwrap_or_else(Response::rejected);
     }
     if r.path == workspace::PATH {
         if r.method != "POST" {
-            let mut response = Response::error(405, "method_not_allowed");
-            response.allow = Some("POST");
-            return response;
+            return Response::post_required();
         }
         return workspace_command(host, &r, stop, deadline).unwrap_or_else(Response::rejected);
     }
+    asset_response(host.assets(), r)
+}
+
+fn asset_response(assets: &crate::assets::Assets, r: Request) -> Response {
     if !r.body.is_empty() {
         return Response::error(400, "unexpected_body");
     }
@@ -422,12 +444,11 @@ fn route(host: &Host, r: Request, stop: &AtomicBool, deadline: Instant) -> Respo
         response.location = Some("/#agents");
         return response;
     }
-    let asset = host
-        .assets()
+    let asset = assets
         .get(&r.path)
         .map(|(mime, body)| (mime, body.to_vec()))
         .or_else(|| {
-            host.assets()
+            assets
                 .archived_level(&r.path)
                 .map(|body| ("application/json", body))
         });
@@ -524,12 +545,39 @@ pub(crate) fn serve_next(host: &Host, stop: &AtomicBool) -> Result<ServeOutcome,
     }
     stream.set_nonblocking(false)?;
     let deadline = Instant::now() + host.config.limits.request_timeout;
-    let response = match read_request(&mut stream, host, deadline, stop) {
-        Ok(r) => route(host, r, stop, deadline),
+    let response = match read_head(&mut stream, deadline, stop) {
+        Ok(incoming) => serve_incoming(host, &mut stream, incoming, deadline, stop),
         Err(e) => Response::rejected(e),
     };
-    // A disconnected browser/aborted fetch is local cancellation, not a guarantee
-    // that synchronous remote inspection stopped. Drop this connection and continue.
+    // A disconnected browser abandons its wait. A remote operation can still finish.
     let _ = write_response(&mut stream, response, deadline);
     Ok(ServeOutcome::Served)
 }
+
+fn serve_incoming(
+    host: &Host,
+    stream: &mut TcpStream,
+    incoming: Incoming,
+    deadline: Instant,
+    stop: &AtomicBool,
+) -> Response {
+    let request = &incoming.request;
+    let max = if request.path == workspace::PATH && request.method == "POST" {
+        if let Err(error) = authorize_workspace(host, request) {
+            return Response::rejected(error);
+        }
+        workspace::MAX_BYTES
+    } else {
+        host.config.limits.request_bytes
+    };
+    if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
+        return Response::rejected(Rejection::Unavailable);
+    }
+    match complete_request(stream, incoming, max, deadline, stop) {
+        Ok(request) => route(host, request, stop, deadline),
+        Err(error) => Response::rejected(error),
+    }
+}
+
+mod pool;
+pub(crate) use pool::serve;

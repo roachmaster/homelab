@@ -822,6 +822,12 @@ impl Host {
             .pairing_code()
             .map(str::to_owned)
     }
+    /// Serve all connections until shutdown. Static readers share immutable assets
+    /// while the application owner serializes authenticated session transitions.
+    pub fn serve(&self, stop: &AtomicBool) -> Result<(), HostError> {
+        http::serve(self, stop)
+    }
+
     pub fn serve_next(&self, stop: &AtomicBool) -> Result<http::ServeOutcome, HostError> {
         http::serve_next(self, stop)
     }

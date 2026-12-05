@@ -423,6 +423,7 @@ impl UiModel {
                     None,
                 ),
                 button("cancel", !can_cancel, None),
+                button("refresh-inspection", self.pending.is_none(), None),
                 button(
                     "search-more",
                     !search_more,
@@ -584,6 +585,7 @@ impl UiModel {
                 visible("problems-summary", problems_have_rows),
                 visible("inspection-actions", can_cancel || can_reload),
                 visible("cancel", can_cancel),
+                visible("refresh-inspection", self.pending.is_some()),
                 visible("reload-session", can_reload),
                 visible("search-panel", searching),
                 visible("files-panel", !searching),

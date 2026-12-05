@@ -4134,8 +4134,12 @@ async function controlledLifecycleJourney() {
   report.start('injected.requests.revisions');
 
   await selectProject(page, 'slow');
+  const firstInspectionCount = traffic.count('inspect');
   await page.locator('#inspect').click();
   await check(page.locator('#status')).toContainText('Inspecting');
+  await check.poll(() => traffic.count('inspect')).toBe(firstInspectionCount + 1);
+  await page.getByRole('button', { name: 'Refresh again', exact: true }).click();
+  await check.poll(() => traffic.count('inspect')).toBe(firstInspectionCount + 2);
   await selectProject(page, 'workspace');
   await selectProject(page, 'slow');
   await selectProject(page, 'workspace');

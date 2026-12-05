@@ -278,6 +278,7 @@ pub fn ide_document() -> Document {
                 ]),
                 component!(region "inspection-actions"; [
                     component!(toolbar [
+                        component!(button "refresh-inspection", "Refresh again", "refresh_inspection"),
                         component!(button "cancel", "Cancel local wait", "cancel"),
                         component!(reload "reload-session", "Reload to check session"),
                     ]),

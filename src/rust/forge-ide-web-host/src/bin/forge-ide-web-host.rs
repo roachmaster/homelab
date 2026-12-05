@@ -1,6 +1,6 @@
 use forge_core::bootstrap::Registry;
 use forge_core::provider::Factory;
-use forge_ide_web_host::{load_config, register_host, ServeOutcome};
+use forge_ide_web_host::{load_config, register_host};
 use std::{
     io::Write,
     path::Path,
@@ -8,7 +8,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::Duration,
 };
 
 /// Publish a complete secret without following or replacing an existing file.
@@ -88,13 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     std::io::stdout().flush()?;
-    loop {
-        match host.serve_next(&stop)? {
-            ServeOutcome::Stopped => break,
-            ServeOutcome::Idle => std::thread::sleep(Duration::from_millis(10)),
-            ServeOutcome::Served => {}
-        }
-    }
+    host.serve(&stop)?;
     Ok(())
 }
 
