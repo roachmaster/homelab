@@ -298,6 +298,26 @@ fn a_release_service_can_only_pull_and_settle_its_own_durable() {
         let delivery = pull(role).unwrap().expect("independent role delivery");
         assert_eq!(delivery.payload(), announcement.payload);
         assert_eq!(delivery.delivery_count().unwrap(), 1);
+        let different_session = JetStreamSession::connect(
+            &endpoint,
+            broker.credentials(&format!("release-{other}")),
+            &format!("_INBOX.FORGE.RELEASE.{}", other.to_ascii_uppercase()),
+        )
+        .unwrap();
+        let unowned = AcknowledgeClient {
+            session: &different_session,
+            delivery: &delivery,
+        };
+        for denied in [
+            unowned.progress(),
+            unowned.retry_after(Duration::from_secs(1)),
+            unowned.execute(()),
+        ] {
+            assert!(denied
+                .unwrap_err()
+                .to_string()
+                .contains("different session"));
+        }
         let ack = AcknowledgeClient {
             session: &consumer,
             delivery: &delivery,

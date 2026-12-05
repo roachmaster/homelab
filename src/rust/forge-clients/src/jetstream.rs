@@ -8,7 +8,7 @@ use async_nats::jetstream::{
 };
 use forge_core::io_client::IoClient;
 use futures_util::StreamExt;
-use std::{fmt, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 use tokio::runtime::{Builder, Runtime};
 
 pub const TASK_STREAM: &str = "FORGE_TASKS";
@@ -74,27 +74,31 @@ pub struct PullRequest {
 }
 
 /// A delivery remains unacknowledged unless its consumer explicitly executes the ack port.
-pub struct Delivery(Message, Duration);
+pub struct Delivery {
+    message: Message,
+    ack_wait: Duration,
+    session_identity: Arc<()>,
+}
 
 impl Delivery {
     /// Actual consumer policy from the broker, including existing durable consumers.
     pub fn ack_wait(&self) -> Duration {
-        self.1
+        self.ack_wait
     }
 
     pub fn delivery_count(&self) -> Result<i64, JetStreamError> {
-        self.0
+        self.message
             .info()
             .map(|info| info.delivered)
             .map_err(|_| failed("delivery metadata"))
     }
 
     pub fn payload(&self) -> &[u8] {
-        &self.0.payload
+        &self.message.payload
     }
 
     pub fn subject(&self) -> &str {
-        self.0.subject.as_ref()
+        self.message.subject.as_ref()
     }
 }
 
@@ -134,7 +138,11 @@ impl IoClient for PullClient<'_> {
                 .await
                 .map_err(|_| failed("pull"))?;
             match tokio::time::timeout(request.wait + Duration::from_secs(1), batch.next()).await {
-                Ok(Some(Ok(message))) => Ok(Some(Delivery(message, ack_wait))),
+                Ok(Some(Ok(message))) => Ok(Some(Delivery {
+                    message,
+                    ack_wait,
+                    session_identity: self.0.identity.clone(),
+                })),
                 Ok(None) => Ok(None),
                 _ => Err(failed("delivery")),
             }
@@ -158,8 +166,9 @@ impl AcknowledgeClient<'_> {
         self.advise(AckKind::Nak(Some(delay)))
     }
     fn advise(&self, kind: AckKind) -> Result<(), JetStreamError> {
+        self.session.ensure_delivery_owner(self.delivery)?;
         self.session.runtime.block_on(async {
-            tokio::time::timeout(TIMEOUT, self.delivery.0.ack_with(kind))
+            tokio::time::timeout(TIMEOUT, self.delivery.message.ack_with(kind))
                 .await
                 .map_err(|_| failed("delivery advisory timeout"))?
                 .map_err(|_| failed("delivery advisory"))
@@ -173,8 +182,9 @@ impl IoClient for AcknowledgeClient<'_> {
     type Error = JetStreamError;
 
     fn execute(&self, (): ()) -> Result<(), JetStreamError> {
+        self.session.ensure_delivery_owner(self.delivery)?;
         self.session.runtime.block_on(async {
-            tokio::time::timeout(TIMEOUT, self.delivery.0.double_ack())
+            tokio::time::timeout(TIMEOUT, self.delivery.message.double_ack())
                 .await
                 .map_err(|_| failed("acknowledgment timeout"))?
                 .map_err(|_| failed("delivery acknowledgment"))
@@ -198,6 +208,7 @@ fn failed(operation: &str) -> JetStreamError {
 }
 
 pub struct JetStreamSession {
+    identity: Arc<()>,
     runtime: Runtime,
     context: Context,
 }
@@ -232,7 +243,20 @@ impl JetStreamSession {
             context.set_timeout(TIMEOUT);
             context
         });
-        Ok(Self { runtime, context })
+        Ok(Self {
+            identity: Arc::new(()),
+            runtime,
+            context,
+        })
+    }
+
+    // A NATS message retains the authenticated connection used to pull it.
+    fn ensure_delivery_owner(&self, delivery: &Delivery) -> Result<(), JetStreamError> {
+        if Arc::ptr_eq(&self.identity, &delivery.session_identity) {
+            Ok(())
+        } else {
+            Err(failed("delivery belongs to a different session"))
+        }
     }
 
     /// Look up only a dispatch from this advisory's original stream generation.
@@ -243,7 +267,11 @@ impl JetStreamSession {
         pool: &str,
         sequence: u64,
     ) -> Result<Option<String>, JetStreamError> {
-        let metadata = advisory.0.info().map_err(|_| failed("advisory metadata"))?;
+        self.ensure_delivery_owner(advisory)?;
+        let metadata = advisory
+            .message
+            .info()
+            .map_err(|_| failed("advisory metadata"))?;
         if metadata.stream != ADVISORY_STREAM
             || metadata.consumer != ADVISORY_CONSUMER
             || sequence == 0
