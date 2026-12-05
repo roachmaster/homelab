@@ -1,13 +1,16 @@
 //! Host-selected JetStream task delivery with PostgreSQL claim authority.
 
-use crate::boot::open_session;
+use crate::boot::DatabaseSessionFactory;
+use crate::AdapterError;
 use crate::{worker::PgTaskClaim, worker_composition::pg_config_for, WorkerApi};
 use forge_clients::jetstream::{
     AcknowledgeClient, Credentials, JetStreamSession, PullClient, PullRequest, TASK_STREAM,
 };
-use forge_core::io_client::IoClient;
+use forge_core::{io_client::IoClient, provider::Factory};
 use forge_work::event_delivery::{
-    consumer::{AcknowledgeTask, TaskDeliveryConsumer, TaskDeliveryOutcome},
+    consumer::{
+        AcknowledgeTask, ClaimDisposition, ClaimTask, TaskDeliveryConsumer, TaskDeliveryOutcome,
+    },
     delivery_advice::{Advice, WatchedClaim},
     DeliveryError, DeliveryEvent, DeliveryKind,
 };
@@ -19,7 +22,8 @@ use uuid::Uuid;
 
 pub struct WorkerDelivery {
     broker: JetStreamSession,
-    store: WorkerApi,
+    sessions: DatabaseSessionFactory,
+    connection: std::cell::RefCell<Option<WorkerApi>>,
     next_profile: usize,
 }
 
@@ -49,14 +53,48 @@ impl WorkerDelivery {
             "_INBOX.FORGE.WORKER",
         )
         .map_err(protocol)?;
-        let store = open_session(pg_config_for(config, false))
-            .map(WorkerApi::new)
-            .map_err(crate::worker_adapter::map_err)?;
-        Ok(Self {
+        let sessions = DatabaseSessionFactory::new(pg_config_for(config, false));
+        Ok(Self::with_sessions(broker, sessions))
+    }
+
+    /// Socket loss invalidates the old connection. Acquire a fresh, schema-admitted
+    /// session within a delivery's renewal window and reuse it until a claim fails.
+    pub fn with_sessions(broker: JetStreamSession, sessions: DatabaseSessionFactory) -> Self {
+        Self {
             broker,
-            store,
+            sessions,
+            connection: Default::default(),
             next_profile: 0,
-        })
+        }
+    }
+}
+
+struct DeliveryClaim<'a> {
+    sessions: &'a DatabaseSessionFactory,
+    connection: &'a std::cell::RefCell<Option<WorkerApi>>,
+    worker: &'a str,
+    incarnation: Uuid,
+    profiles: &'a [String],
+}
+impl IoClient for DeliveryClaim<'_> {
+    type Request = ClaimTask;
+    type Response = ClaimDisposition<Lease>;
+    type Error = DeliveryError;
+    fn execute(&self, request: ClaimTask) -> Result<Self::Response, DeliveryError> {
+        let mut slot = self.connection.borrow_mut();
+        let mut worker = match slot.take() {
+            Some(healthy) => healthy,
+            None => WorkerApi::new(self.sessions.create().map_err(|e| match e {
+                AdapterError::Unavailable(reason) => DeliveryError::Unavailable(reason),
+                other => DeliveryError::Store(other.to_string()),
+            })?),
+        };
+        let result = PgTaskClaim::new(&mut worker, self.worker, self.incarnation, self.profiles)
+            .execute(request);
+        if result.is_ok() {
+            *slot = Some(worker);
+        }
+        result
     }
 }
 
@@ -101,13 +139,15 @@ impl IoClient for BoundAdvice<'_> {
     }
 }
 
-impl WorkDeliveryPort for WorkerDelivery {
-    fn claim(
+impl WorkerDelivery {
+    /// Consume at most one broker delivery and retain its acknowledgment outcome.
+    /// Empty and resolved pulls are distinct for broker and database reconciliation.
+    pub fn consume_next(
         &mut self,
         worker_id: &str,
         incarnation: &str,
         profiles: &[String],
-    ) -> Result<Option<Lease>, WorkerError> {
+    ) -> Result<Option<TaskDeliveryOutcome<Lease>>, WorkerError> {
         if profiles.is_empty() {
             return Ok(None);
         }
@@ -151,7 +191,13 @@ impl WorkDeliveryPort for WorkerDelivery {
             },
         };
         let watch = WatchedClaim::new(
-            PgTaskClaim::new(&mut self.store, worker_id, incarnation, profiles),
+            DeliveryClaim {
+                sessions: &self.sessions,
+                connection: &self.connection,
+                worker: worker_id,
+                incarnation,
+                profiles,
+            },
             BoundAdvice(AcknowledgeClient {
                 session: &self.broker,
                 delivery: &delivery,
@@ -163,6 +209,19 @@ impl WorkDeliveryPort for WorkerDelivery {
         let disposition = TaskDeliveryConsumer::new(watch, ack)
             .consume(event)
             .map_err(protocol)?;
+        Ok(Some(disposition))
+    }
+}
+impl WorkDeliveryPort for WorkerDelivery {
+    fn claim(
+        &mut self,
+        worker_id: &str,
+        incarnation: &str,
+        profiles: &[String],
+    ) -> Result<Option<Lease>, WorkerError> {
+        let Some(disposition) = self.consume_next(worker_id, incarnation, profiles)? else {
+            return Ok(None);
+        };
         match disposition {
             TaskDeliveryOutcome::Acquired {
                 lease,
@@ -181,3 +240,7 @@ impl WorkDeliveryPort for WorkerDelivery {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/jetstream_session_recovery.rs"]
+mod tests;

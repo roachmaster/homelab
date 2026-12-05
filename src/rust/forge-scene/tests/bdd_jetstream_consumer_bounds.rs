@@ -105,6 +105,9 @@ impl World {
         PgSession::connect(self.config("postgres")).unwrap()
     }
     fn seed(&mut self, root: &Path) {
+        self.seed_events(root, true)
+    }
+    fn seed_events(&mut self, root: &Path, include_followup: bool) {
         self.root = root.to_owned();
         self.owner = format!("fixture-{}", Uuid::new_v4());
         let mut db = self.admin();
@@ -122,7 +125,7 @@ impl World {
                 title,prompt,acceptance_criteria,pinned_recipe,recipe_digest,status,revision,review_required)
                 VALUES($1,'homelab',$2,'fixture',repeat('a',64),repeat('b',40),'plan',$3,'fixture','fixture','fixture',$4,repeat('a',64),'queued',1,false)",
                 &[&self.owner,&self.task,&POOL,&recipe])?;
-            for (seq,kind,event) in [(1_i64,"queued",self.event),(2,"resumed",self.kept)]{
+            for (seq,kind,event) in [(1_i64,"queued",self.event),(2,"resumed",self.kept)].into_iter().take(if include_followup {2} else {1}) {
                 tx.execute_count("INSERT INTO forge_agent.coding_events(owner_id,project_alias,task_id,sequence,event_kind,payload,event_id)
                     VALUES($1,'homelab',$2,$3,$4,'{}',$5)",&[&self.owner,&self.task,&seq,&kind,&event])?;
             }
@@ -289,3 +292,10 @@ fn task_redelivery_bounds_and_durable_inspection() {
         .then("old confirmed outbox rows are pruned in bounded batches while unconfirmed rows and coding_events history remain intact",|w,_|ensure(w.pruned==1 && w.audit()==w.history && w.admin().call_bool("SELECT EXISTS(SELECT FROM forge_agent.retired_dispatch WHERE event_id=$1 AND stream_sequence=41) AND NOT EXISTS(SELECT FROM forge_agent.jetstream_outbox WHERE event_id=$1) AND EXISTS(SELECT FROM forge_agent.jetstream_outbox WHERE event_id=$2 AND published_at IS NULL)",&[&w.event,&w.kept]).unwrap(),"wrong retention selection or lost audit history"));
     assert_eq!(verify(FEATURE, &steps).unwrap().scenarios, 5);
 }
+
+#[cfg(feature = "protected-jetstream-postgres")]
+#[path = "jetstream_bounds/installed_worker.rs"]
+mod installed_worker;
+#[cfg(feature = "protected-jetstream-postgres")]
+#[path = "../../tests/support/jetstream_server.rs"]
+mod jetstream_server;

@@ -942,3 +942,29 @@ is integer-strictly above 85 percent. A measured branch below the gate remains i
 The verifier, publication, Jenkins-contract and K3s image unit tests exercise the new
 path. Executing the privileged verifier inside the candidate CI image belongs to protected
 qualification. The measured predecessor 9fb6eafd covered 156459 of 217859 lines.
+
+## Mission Control baseline checkpoint (December 5)
+
+The final archive SHA-256 is c0a5f698212ad45d14ac343af9030de3d5911c0e7270b84eadd49e8f465c17c3.
+The reconciled tree has 159 feature files and 884 scenarios. At b4e0d7f9 the branch
+suite produced 655 matched typed scenario receipts. Another 227 had no matched branch
+receipt and two historical incidents have owning regressions. The full evidence
+archive is in [Mission Control architecture](https://drive.google.com/file/d/1JiYktgaX0o2lFB7EDrypKz82wCYZ5auK/view).
+The source-matched LLVM report for 9eac69db measured 157009 of 218552 lines,
+up from 152027 of 212619 at 054a3ffb. The strict 85 percent gate remains open.
+
+At 17eadbe4 the controller records an exact stopped writer OOM and the immediate
+successor can clear its proven orphan index lock. The local Git suite passed three
+times. Dirty edits survive in the checkpoint and rebased tree. The protected PG16
+test compiled with test-support. An abort writer killed by OOM, an active rebase
+interrupted midway through sync and a second failure before the successor marker
+is installed still need recovery evidence. Preserve the old lease evidence and
+workspace when these cases cannot be reconciled.
+
+JetStream task redelivery reopens a failed database session within the
+acknowledgment window and reuses a healthy session. The branch tests exercise
+delayed NAK, retry, schema admission, commit and ACK ordering. The paired
+PostgreSQL 16 and JetStream fixtures run only through the protected main suite.
+Disposable broker, browser and K3s receipts are separate from local evidence.
+The global runtime-bundle publisher, independent role activations and verified
+checkout publication still need an end-to-end production handoff.

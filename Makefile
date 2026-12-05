@@ -182,6 +182,9 @@ backend-suites:
 		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_schema_rollout_safety -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
 		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --features protected-jetstream-postgres --test bdd_jetstream_consumer_bounds -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cat "$$log"; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
 		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --test protected_jetstream -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
 		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
