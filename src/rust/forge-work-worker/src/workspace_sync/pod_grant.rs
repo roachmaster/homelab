@@ -101,6 +101,8 @@ pub enum GrantClusterRequest {
 pub enum GrantClusterResult {
     Attachment(String),
     Job(Uuid),
+    /// A bound Job is deleting or gone. Only the previously bound Pod may supply stop proof.
+    ObserveOnly(Uuid),
     Pods(Vec<(Uuid, Value)>),
     Delivered,
 }
@@ -134,13 +136,17 @@ where
         if order.generation < 1 {
             return Err("invalid durable order generation".into());
         }
-        let GrantClusterResult::Job(job) =
-            self.cluster.execute(GrantClusterRequest::EnsureJob {
-                intent: intent.clone(),
-                bound: order.job_uid,
-            })?
-        else {
-            return Err("missing Job identity".into());
+        let (job, observe_only) = match self.cluster.execute(GrantClusterRequest::EnsureJob {
+            intent: intent.clone(),
+            bound: order.job_uid,
+        })? {
+            GrantClusterResult::Job(job) => (job, false),
+            GrantClusterResult::ObserveOnly(job)
+                if order.job_uid == Some(job) && order.pod_uid.is_some() =>
+            {
+                (job, true)
+            }
+            _ => return Err("missing bound Job and Pod identity".into()),
         };
         if job.is_nil() || order.job_uid.is_some_and(|bound| bound != job) {
             return Err("replacement Job is fenced".into());
@@ -194,13 +200,16 @@ where
                 _ => Err("missing workspace observation acknowledgment".into()),
             };
         }
-        if !matches!(
-            specimen["status"]["phase"].as_str(),
-            Some("Pending" | "Running")
-        ) || matches!(
-            specimen["status"]["reason"].as_str(),
-            Some("NodeLost" | "NodeShutdown" | "ContainerStatusUnknown")
-        ) {
+        if observe_only
+            || !matches!(
+                specimen["status"]["phase"].as_str(),
+                Some("Pending" | "Running")
+            )
+            || matches!(
+                specimen["status"]["reason"].as_str(),
+                Some("NodeLost" | "NodeShutdown" | "ContainerStatusUnknown")
+            )
+        {
             return Ok(Admission::Waiting);
         }
         let GrantStoreResult::Bound(result) = self.store.execute(GrantStoreRequest::Bind {

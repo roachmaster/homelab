@@ -139,9 +139,11 @@ enum WriterExit {
     Conflict,
     WideConflict,
     Oom,
+    ForegroundOom,
 }
 
 fn installed_flow(exit: WriterExit) -> GrantEvidence {
+    let oom = matches!(exit, WriterExit::Oom | WriterExit::ForegroundOom);
     let wide = exit == WriterExit::WideConflict;
     let prepared = matches!(exit, WriterExit::Prepared | WriterExit::LegacyPrepared);
     let assignment = grok_assignment();
@@ -224,6 +226,31 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
         );
         turns_while_unknown.push(rival.run(()).unwrap());
     }
+    if exit == WriterExit::ForegroundOom {
+        {
+            let mut state = api.0.lock().unwrap();
+            state.job.as_mut().unwrap()["metadata"]["deletionTimestamp"] =
+                json!("2026-12-05T07:01:00Z");
+            let pod = state.pod.as_mut().unwrap();
+            pod["status"] = json!({"phase":"Running","containerStatuses":[{"name":"writer","state":{"running":{}}}]});
+        }
+        let waiting = supervisor.run(()).unwrap();
+        assert_eq!(
+            (waiting.waiting, waiting.recorded, waiting.delivered),
+            (1, 0, 0)
+        );
+        assert_eq!(rival.run(()).unwrap(), Turn::Sync(SyncOutcome::Busy));
+        // Kubernetes can remove the Job before the terminal Pod is observed.
+        api.0.lock().unwrap().job = None;
+        let waiting = supervisor.run(()).unwrap();
+        assert_eq!(
+            (waiting.waiting, waiting.recorded, waiting.delivered),
+            (1, 0, 0)
+        );
+        assert_eq!(rival.run(()).unwrap(), Turn::Sync(SyncOutcome::Busy));
+        api.0.lock().unwrap().pod.as_mut().unwrap()["metadata"]["deletionTimestamp"] =
+            json!("2026-12-05T07:01:01Z");
+    }
     let paths: Vec<String> = if wide {
         (0..600).map(|i| format!("src/item-{i:04}.rs")).collect()
     } else {
@@ -253,7 +280,7 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
         let p = state.pod.as_mut().unwrap();
         p["metadata"]["uid"] = json!(POD);
         p["status"] = json!({"phase":"Succeeded","containerStatuses":[done("writer",Some(&receipt))],"initContainerStatuses":[{"name":"verify-writer","state":{"running":{}}}]});
-        if exit == WriterExit::Oom {
+        if oom {
             p["status"]["phase"] = json!("Failed");
             let mut terminated = done("writer", None);
             terminated["state"]["terminated"]["reason"] = json!("OOMKilled");
@@ -300,7 +327,7 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
         assert!(input.is_none());
     }
     let settlement = proxy.run(()).unwrap();
-    if exit == WriterExit::Oom {
+    if oom {
         assert_eq!(
             settlement,
             Turn::Sync(SyncOutcome::Settled(Settlement::RetryScheduled))
@@ -357,6 +384,11 @@ fn an_oom_with_a_live_init_container_holds_the_writer_then_schedules_one_operati
 }
 
 #[test]
+fn deleting_or_absent_job_keeps_its_writer_until_the_original_terminal_pod_can_be_observed() {
+    installed_flow(WriterExit::ForegroundOom);
+}
+
+#[test]
 fn a_finished_checkout_keeps_the_lease_until_independent_verification() {
     installed_flow(WriterExit::Prepared);
     installed_flow(WriterExit::LegacyPrepared);
@@ -373,12 +405,9 @@ fn a_stale_controller_cannot_recreate_a_bound_job_or_replace_a_newer_projection(
     };
     let intent:WriterIntent=serde_json::from_value(json!({"assignment":{"scope":{"owner":"mission-control","project":"homelab","agent":"grok"},"namespace":"cicd","claim":"forge-grok-proxy-smoke-workspace","branch":"feature/grok"},
         "kind":"Sync","lease":OTHER,"main":"a".repeat(40),"repair":null})).unwrap();
-    assert!(cluster
-        .execute(GrantClusterRequest::EnsureJob {
-            intent: intent.clone(),
-            bound: Some(JOB.parse().unwrap())
-        })
-        .is_err());
+    assert!(matches!(cluster.execute(GrantClusterRequest::EnsureJob {
+        intent:intent.clone(),bound:Some(JOB.parse().unwrap())
+    }),Ok(forge_work_worker::workspace_sync::GrantClusterResult::ObserveOnly(uid)) if uid.to_string()==JOB));
     api.0.lock().unwrap().map = json!({"kind":"ConfigMap","metadata":{"namespace":"cicd","name":"forge-grok-writer-grant","resourceVersion":"20"},
         "data":{"order.json":json!({"generation":45}).to_string()}});
     assert!(cluster

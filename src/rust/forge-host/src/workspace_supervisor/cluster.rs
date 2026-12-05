@@ -21,11 +21,12 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> Clu
         name: &str,
         spec: &Value,
         create: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<Option<Value>, String> {
         let path = format!("{collection}/{name}");
         let found = self.api.execute(ApiRequest::Get(path.clone()))?;
         match found.status {
-            200 => Ok(found.body),
+            200 => Ok(Some(found.body)),
+            404 if !create => Ok(None),
             404 if create => match self
                 .api
                 .execute(ApiRequest::Create(collection.into(), spec.clone()))?
@@ -34,7 +35,7 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> Clu
                 201 | 409 => {
                     let read = self.api.execute(ApiRequest::Get(path))?;
                     if read.status == 200 {
-                        Ok(read.body)
+                        Ok(Some(read.body))
                     } else {
                         Err("created object cannot be observed".into())
                     }
@@ -166,20 +167,31 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> IoC
             }
             GrantClusterRequest::EnsureJob { intent, bound } => {
                 let expected = self.job(&intent)?;
-                let actual =
-                    self.create_once(JOBS, &intent.job_name(), &expected, bound.is_none())?;
-                if !declared(&actual, &expected)
-                    || !actual["metadata"]["deletionTimestamp"].is_null()
-                {
+                let Some(actual) =
+                    self.create_once(JOBS, &intent.job_name(), &expected, bound.is_none())?
+                else {
+                    return bound
+                        .map(GrantClusterResult::ObserveOnly)
+                        .ok_or("missing bound Job identity".into());
+                };
+                if !declared(&actual, &expected) {
                     return Err("existing Job differs from its declared lease".into());
                 }
-                Ok(GrantClusterResult::Job(
-                    actual["metadata"]["uid"]
-                        .as_str()
-                        .ok_or("missing Job UID")?
-                        .parse()
-                        .map_err(|_| "invalid Job UID")?,
-                ))
+                let uid = actual["metadata"]["uid"]
+                    .as_str()
+                    .ok_or("missing Job UID")?
+                    .parse()
+                    .map_err(|_| "invalid Job UID")?;
+                if bound.is_some_and(|b| b != uid) {
+                    return Err("replacement Job is fenced".into());
+                }
+                if actual["metadata"]["deletionTimestamp"].is_null() {
+                    Ok(GrantClusterResult::Job(uid))
+                } else if bound == Some(uid) {
+                    Ok(GrantClusterResult::ObserveOnly(uid))
+                } else {
+                    Err("deleting Job cannot receive an initial writer grant".into())
+                }
             }
             GrantClusterRequest::ObservePods { intent, job } => {
                 let name = intent.job_name();
