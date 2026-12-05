@@ -58,6 +58,7 @@ pub fn app_with_submit(
         presence: PresenceConfig::default(),
         postgres_admin: None,
         task_submit,
+        task_control: None,
     };
     McpApp::new(
         Arc::new(config),

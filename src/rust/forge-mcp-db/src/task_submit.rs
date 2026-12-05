@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::auth::Principal;
 
 mod transport;
-use transport::RunnerSubmitClient;
+pub(crate) use transport::RunnerSubmitClient;
 pub use transport::{SubmitClient, SubmitRequest, SubmitResponse, SubmitTransportError};
 
 const MAX_DISPATCH_BYTES: usize = 32 * 1024;
@@ -31,7 +31,7 @@ struct Grant {
     agent_profile: String,
 }
 
-fn identifier(value: &str) -> bool {
+pub(crate) fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value
@@ -39,23 +39,27 @@ fn identifier(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
+/// Validate the internal dispatch transport before any credential is opened.
+pub(crate) fn valid_endpoint(url: &str, credential: &std::path::Path, legacy: bool) -> bool {
+    let Ok(uri) = url.parse::<ureq::http::Uri>() else {
+        return false;
+    };
+    let Some(host) = uri.host() else { return false };
+    (uri.scheme_str() == Some("https")
+        || uri.scheme_str() == Some("http") && matches!(host, "127.0.0.1" | "[::1]"))
+        && (uri.path() == "/forge/v1/dispatch" || legacy && uri.path() == "/v1/dispatch")
+        && uri.query().is_none()
+        && !uri.authority().is_some_and(|a| a.as_str().contains('@'))
+        && !url.contains('#')
+        && credential.is_absolute()
+}
+
 impl Config {
     /// Validate the gateway configuration before selecting a submission client.
     pub fn load(value: &Value) -> Result<Self, &'static str> {
         let config: Self = serde_json::from_value(value.clone())
             .map_err(|_| "invalid task_submit configuration")?;
-        let uri = config
-            .dispatch_url
-            .parse::<ureq::http::Uri>()
-            .map_err(|_| "invalid task_submit dispatch URL")?;
-        let host = uri.host().ok_or("missing task_submit dispatch host")?;
-        let loopback = matches!(host, "127.0.0.1" | "[::1]");
-        if !(uri.scheme_str() == Some("https") || uri.scheme_str() == Some("http") && loopback)
-            || uri.path() != "/v1/dispatch"
-            || uri.query().is_some()
-            || uri.authority().is_some_and(|a| a.as_str().contains('@'))
-            || config.dispatch_url.contains('#')
-            || !config.credential_file.is_absolute()
+        if !valid_endpoint(&config.dispatch_url, &config.credential_file, true)
             || config.grants.is_empty()
         {
             return Err("task_submit requires a private runner dispatch URL, absolute credential file and grants");
@@ -110,7 +114,10 @@ pub(crate) struct Submitter {
 
 impl Submitter {
     pub(crate) fn new(config: Config) -> Self {
-        let client = Arc::new(RunnerSubmitClient::new(&config));
+        let client = Arc::new(RunnerSubmitClient::new(
+            &config.dispatch_url,
+            &config.credential_file,
+        ));
         Self { config, client }
     }
 
@@ -164,6 +171,7 @@ impl Submitter {
         let response = self
             .client
             .execute(SubmitRequest {
+                destination: forge_mcp::WORK_SUBMIT_DESTINATION,
                 request_id: request_id.clone(),
                 body: body.into_bytes(),
             })

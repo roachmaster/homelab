@@ -30,6 +30,7 @@ use forge_work::WorkError;
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SLOTS: usize = 24;
 const DISPATCH_PATH: &str = "/v1/dispatch";
+const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 
 pub struct Services {
     pub workspace: forge_postgres::PgConfig,
@@ -351,6 +352,7 @@ fn dispatch(
     raw_body: &[u8],
     body_headers_ok: bool,
     task_submit_only: bool,
+    control_only: bool,
 ) -> (u16, Value) {
     let api = select_api(headers);
     let correlation = request_id(headers);
@@ -411,6 +413,12 @@ fn dispatch(
                     )
                 }
             };
+            if control_only
+                && !matches!(&command, work_api::WorkCommand::Cancel(_))
+                && !matches!(&command,work_api::WorkCommand::PlanDecide(plan) if !plan.auto_repair && matches!(plan.decision.as_str(),"resume"|"revise"))
+            {
+                return failed(api, Some(correlation), 403, "denied");
+            }
             if task_submit_only && !plan_submission(&command) {
                 return failed(api, Some(correlation), 403, "denied");
             }
@@ -463,7 +471,7 @@ fn dispatch(
 
 fn task_submit_route(method: &str, path: &str, headers: &Headers) -> bool {
     method == "POST"
-        && path == DISPATCH_PATH
+        && matches!(path, DISPATCH_PATH | CANONICAL_DISPATCH)
         && dispatch_destination(headers).as_deref() == Ok("ide.work.submit")
 }
 
@@ -472,6 +480,7 @@ fn handle_connection(
     services: &Services,
     token: &str,
     task_submit_token: Option<&str>,
+    control_token: Option<&str>,
     ready: &AtomicBool,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
@@ -481,7 +490,7 @@ fn handle_connection(
     };
     // Auth first, for every path (runner.py's handle_request).
     let authorization = header_values(&request.headers, "Authorization");
-    let dispatch_path = request.path == DISPATCH_PATH;
+    let dispatch_path = matches!(request.path.as_str(), DISPATCH_PATH | CANONICAL_DISPATCH);
     let authorized = if dispatch_path {
         authorization.len() == 1 && constant_time_eq(authorization[0], &format!("Bearer {token}"))
     } else {
@@ -497,7 +506,22 @@ fn handle_connection(
         respond(&mut stream, 403, &json!({"error": "denied"}));
         return;
     }
-    if !authorized && !task_submit_only {
+    let control_only = !authorized
+        && authorization.len() == 1
+        && control_token
+            .is_some_and(|token| constant_time_eq(authorization[0], &format!("Bearer {token}")));
+    if control_only
+        && !(request.method == "POST"
+            && request.path == CANONICAL_DISPATCH
+            && matches!(
+                dispatch_destination(&request.headers).as_deref(),
+                Ok("ide.work.cancel" | "ide.work.plan.decide")
+            ))
+    {
+        respond(&mut stream, 403, &json!({"error":"denied"}));
+        return;
+    }
+    if !authorized && !task_submit_only && !control_only {
         respond(&mut stream, 401, &json!({"error": "unauthorized"}));
         return;
     }
@@ -545,6 +569,7 @@ fn handle_connection(
             &request.body,
             request.body_headers_ok,
             task_submit_only,
+            control_only,
         );
         if serde_json::to_string(&body)
             .map(|text| text.len())
@@ -596,6 +621,27 @@ pub fn serve_with_task_submission(
     ready: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
+    serve_with_credentials(
+        listener,
+        services,
+        token,
+        task_submit_token,
+        None,
+        ready,
+        stop,
+    )
+}
+
+/// Serve scoped worker credentials with independent submission and control authority.
+pub fn serve_with_credentials(
+    listener: TcpListener,
+    services: Arc<Services>,
+    token: Arc<String>,
+    task_submit_token: Option<Arc<String>>,
+    control_token: Option<Arc<String>>,
+    ready: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) {
     let _ = listener.set_nonblocking(true);
     let slots = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
@@ -611,12 +657,14 @@ pub fn serve_with_task_submission(
                 let token = Arc::clone(&token);
                 let ready = Arc::clone(&ready);
                 let task_submit_token = task_submit_token.clone();
+                let control_token = control_token.clone();
                 std::thread::spawn(move || {
                     handle_connection(
                         stream,
                         &services,
                         &token,
                         task_submit_token.as_deref().map(String::as_str),
+                        control_token.as_deref().map(String::as_str),
                         &ready,
                     );
                     slots.fetch_sub(1, Ordering::SeqCst);
@@ -678,10 +726,29 @@ pub fn load_task_submit_token(
     env: &std::collections::HashMap<String, String>,
     runner_token: &str,
 ) -> Result<Option<String>, String> {
+    load_scoped_token(env, "task-submit.token", &[runner_token])
+}
+
+/// Keep control credentials independent of the operator and submission-only roles.
+pub fn load_task_control_token(
+    env: &std::collections::HashMap<String, String>,
+    runner: &str,
+    submit: Option<&str>,
+) -> Result<Option<String>, String> {
+    let mut reserved = vec![runner];
+    reserved.extend(submit);
+    load_scoped_token(env, "task-control.token", &reserved)
+}
+
+fn load_scoped_token(
+    env: &std::collections::HashMap<String, String>,
+    file: &str,
+    reserved: &[&str],
+) -> Result<Option<String>, String> {
     let directory = env
         .get("CREDENTIALS_DIRECTORY")
         .ok_or("CREDENTIALS_DIRECTORY is not set")?;
-    let path = std::path::Path::new(directory).join("task-submit.token");
+    let path = std::path::Path::new(directory).join(file);
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -690,7 +757,7 @@ pub fn load_task_submit_token(
     let token = raw.trim();
     if !(32..=128).contains(&token.len())
         || !token.bytes().all(|b| b.is_ascii_hexdigit())
-        || constant_time_eq(token, runner_token)
+        || reserved.iter().any(|other| constant_time_eq(token, other))
     {
         return Err("Invalid independent task submission credential".into());
     }

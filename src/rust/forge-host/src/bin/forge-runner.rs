@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use forge_host::runner_http::{
-    configured_listener, load_task_submit_token, load_token, load_work_config,
-    serve_with_task_submission, Services,
+    configured_listener, load_task_control_token, load_task_submit_token, load_token,
+    load_work_config, serve_with_credentials, Services,
 };
 use forge_postgres::runner_composition::{
     create_usage_service, create_work_service, runner_pg_config,
@@ -34,6 +34,14 @@ fn main() {
         Ok(token) => token.map(Arc::new),
         Err(error) => fail(&error),
     };
+
+    let control_token = load_task_control_token(
+        &environ,
+        &token,
+        task_submit_token.as_deref().map(String::as_str),
+    )
+    .unwrap_or_else(|error| fail(&error))
+    .map(Arc::new);
 
     // Work service (its own config load) + workflow thread start.
     let mut work_service = None;
@@ -211,11 +219,12 @@ fn main() {
         jenkins: jenkins_service,
         usage: usage_service,
     });
-    serve_with_task_submission(
+    serve_with_credentials(
         listener,
         services,
         Arc::new(token),
         task_submit_token,
+        control_token,
         ready,
         Arc::clone(&stop),
     );

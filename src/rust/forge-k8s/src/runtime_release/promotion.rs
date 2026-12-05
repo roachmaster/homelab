@@ -276,16 +276,23 @@ fn already_activated(
             let expected_path = format!("releases/{}/bin/{}", input.commit, input.role.binary());
             let mounts_artifact = item["spec"]["template"]["spec"]["initContainers"]
                 .as_array()
-                .and_then(|inits| inits.iter().find(|init| init["name"] == "stage-main-release"))
+                .and_then(|inits| {
+                    inits
+                        .iter()
+                        .find(|init| init["name"] == "stage-main-release")
+                })
                 .and_then(|init| init["volumeMounts"].as_array())
-                .is_some_and(|mounts| mounts.iter().any(|mount| {
-                    mount["name"] == "release"
-                        && mount["mountPath"] == "/source/forge-role"
-                        && mount["subPath"] == expected_path
-                        && mount["subPathExpr"].is_null()
-                        && mount["readOnly"] == true
-                }));
-            mounts_claim && mounts_artifact
+                .is_some_and(|mounts| {
+                    mounts.iter().any(|mount| {
+                        mount["name"] == "release"
+                            && mount["mountPath"] == "/source/forge-role"
+                            && mount["subPath"] == expected_path
+                            && mount["subPathExpr"].is_null()
+                            && mount["readOnly"] == true
+                    })
+                });
+            mounts_claim
+                && mounts_artifact
                 && item["metadata"]["name"] == release
                 && item["metadata"]["namespace"] == namespace
                 && item["metadata"]["annotations"]["meta.helm.sh/release-namespace"] == namespace

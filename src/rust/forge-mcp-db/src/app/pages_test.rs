@@ -43,6 +43,7 @@ fn page_app() -> McpApp {
             presence: PresenceConfig::default(),
             postgres_admin: None,
             task_submit: None,
+            task_control: None,
         }),
         Arc::new(NoAuth),
         Backend::new("invalid-unselected-dsn".into(), 100),

@@ -59,8 +59,10 @@ fn release_push_can_only_advance_the_configured_ref_without_force() {
 fn healthy_replay_requires_the_exact_read_only_binary_mount() {
     use serde_json::json;
     let input = Input {
-        role: crate::runtime_release::RuntimeRole::Ci, artifact: "/artifact".into(),
-        commit: MAIN.into(), sha256: "a".repeat(64)
+        role: crate::runtime_release::RuntimeRole::Ci,
+        artifact: "/artifact".into(),
+        commit: MAIN.into(),
+        sha256: "a".repeat(64),
     };
     let mount = json!({"name":"release","mountPath":"/source/forge-role",
         "subPath":format!("releases/{MAIN}/bin/forge-ci-service"),"readOnly":true});
@@ -72,14 +74,22 @@ fn healthy_replay_requires_the_exact_read_only_binary_mount() {
             "spec":{"volumes":[{"name":"release","persistentVolumeClaim":{"claimName":"binaries","readOnly":true}}],
             "initContainers":[{"name":"stage-main-release","volumeMounts":[mount]}]}}},
         "status":{"observedGeneration":1,"readyReplicas":1,"updatedReplicas":1,"replicas":1}}]});
-    let healthy = |observed: &serde_json::Value| already_activated(observed,"ci","cicd","binaries",&input,"claim-id");
+    let healthy = |observed: &serde_json::Value| {
+        already_activated(observed, "ci", "cicd", "binaries", &input, "claim-id")
+    };
     assert!(healthy(&deployment));
-    for (key, value) in [("subPath",json!("releases/old/bin/forge-ci-service")),
-        ("name",json!("other")),("readOnly",json!(false)),("mountPath",json!("/unused")),("subPathExpr",json!("$(REV)"))] {
-        let mut changed=deployment.clone();
-        changed["items"][0]["spec"]["template"]["spec"]["initContainers"][0]["volumeMounts"][0][key]=value;
+    for (key, value) in [
+        ("subPath", json!("releases/old/bin/forge-ci-service")),
+        ("name", json!("other")),
+        ("readOnly", json!(false)),
+        ("mountPath", json!("/unused")),
+        ("subPathExpr", json!("$(REV)")),
+    ] {
+        let mut changed = deployment.clone();
+        changed["items"][0]["spec"]["template"]["spec"]["initContainers"][0]["volumeMounts"][0]
+            [key] = value;
         assert!(!healthy(&changed), "{key}");
     }
-    deployment["items"][0]["spec"]["template"]["spec"]["initContainers"]=json!([]);
+    deployment["items"][0]["spec"]["template"]["spec"]["initContainers"] = json!([]);
     assert!(!healthy(&deployment));
 }

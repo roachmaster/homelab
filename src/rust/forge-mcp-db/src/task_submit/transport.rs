@@ -1,11 +1,12 @@
 //! Runner submission transport and its injectable credential-free boundary.
 
-use super::{Config, MAX_DISPATCH_BYTES};
+use super::MAX_DISPATCH_BYTES;
 use forge_core::io_client::IoClient;
-use forge_mcp::WORK_SUBMIT_DESTINATION;
+
 use std::{path::PathBuf, time::Duration};
 
 pub struct SubmitRequest {
+    pub destination: &'static str,
     pub request_id: String,
     pub body: Vec<u8>,
 }
@@ -25,14 +26,14 @@ pub type SubmitClient = dyn IoClient<Request = SubmitRequest, Response = SubmitR
     + Send
     + Sync;
 
-pub(super) struct RunnerSubmitClient {
+pub(crate) struct RunnerSubmitClient {
     dispatch_url: String,
     credential_file: PathBuf,
     client: ureq::Agent,
 }
 
 impl RunnerSubmitClient {
-    pub(super) fn new(config: &Config) -> Self {
+    pub(crate) fn new(url: &str, credential: &std::path::Path) -> Self {
         let client = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
@@ -41,8 +42,8 @@ impl RunnerSubmitClient {
             .build()
             .into();
         Self {
-            dispatch_url: config.dispatch_url.clone(),
-            credential_file: config.credential_file.clone(),
+            dispatch_url: url.to_owned(),
+            credential_file: credential.to_path_buf(),
             client,
         }
     }
@@ -71,11 +72,11 @@ impl IoClient for RunnerSubmitClient {
             .header("Forge-Envelope-Version", "1")
             .header("Forge-Contract-Version", "1")
             .header("Forge-Request-Id", &request.request_id)
-            .header("Forge-Destination", WORK_SUBMIT_DESTINATION)
+            .header("Forge-Destination", request.destination)
             .send(request.body.as_slice())
             .map_err(|_| SubmitTransportError::Unavailable)?;
         let status = response.status().as_u16();
-        let body = if status == 202 {
+        let body = if matches!(status, 200 | 202) {
             response
                 .body_mut()
                 .with_config()

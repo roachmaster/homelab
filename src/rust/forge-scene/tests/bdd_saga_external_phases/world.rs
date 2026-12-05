@@ -96,7 +96,9 @@ fn external_store(db: &SharedDb, retries: bool) -> ExternalWorkflowStore {
         retries,
         None,
         None,
-        Some(Arc::new(forge_work_publication::external_verification::CiGateVerification)),
+        Some(Arc::new(
+            forge_work_publication::external_verification::CiGateVerification,
+        )),
     )
 }
 
@@ -398,8 +400,15 @@ impl World {
 
     pub(super) fn full_saga(&mut self) -> Result<(), String> {
         self.run_to_verify_queued()?;
-        let action_id = self.db().lock().unwrap().actions.values()
-            .find(|row| row["kind"] == "verify").unwrap()["action_id"].clone();
+        let action_id = self
+            .db()
+            .lock()
+            .unwrap()
+            .actions
+            .values()
+            .find(|row| row["kind"] == "verify")
+            .unwrap()["action_id"]
+            .clone();
         self.complete_action(
             "verify",
             json!({"receipt": {
@@ -459,9 +468,13 @@ impl World {
     pub(super) fn projection(&self) -> Result<Value, String> {
         let db = self.db();
         let store = external_store(&db, self.retries);
-        ExternalSagaTxFactory { db }.run(true, &mut |tx| {
-            store.project(tx, PROJECT, self.root_task.unwrap()).map(|row| row.unwrap())
-        }).map_err(|err| err.to_string())
+        ExternalSagaTxFactory { db }
+            .run(true, &mut |tx| {
+                store
+                    .project(tx, PROJECT, self.root_task.unwrap())
+                    .map(|row| row.unwrap())
+            })
+            .map_err(|err| err.to_string())
     }
 
     /// Read the ordered durable events after the coordinator has replayed a tick.

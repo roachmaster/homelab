@@ -81,6 +81,7 @@ impl WorkSubmit {
 /// `work_plan_decide` DTO field for field (decision itself is
 /// derived: approve -> "resume", otherwise "revise").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Decide {
     pub project_alias: String,
     pub task_id: String,
@@ -90,6 +91,16 @@ pub struct Decide {
     pub agent_profile: String,
     pub approve: bool,
     pub idempotency_key: String,
+}
+
+impl Decide {
+    /// Project the validated plan identity into the runner's typed decision contract.
+    pub fn dispatch_body(&self, request_id: &str) -> Value {
+        json!({"kind":"work_plan_decide","request_id":request_id,"project_alias":self.project_alias,
+            "task_id":self.task_id,"expected_revision":self.expected_revision,"plan_attempt_id":self.plan_attempt_id,
+            "plan_sha256":self.plan_sha256,"decision":if self.approve {"resume"} else {"revise"},
+            "agent_profile":self.agent_profile,"idempotency_key":self.idempotency_key})
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

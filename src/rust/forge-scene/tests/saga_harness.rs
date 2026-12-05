@@ -4313,9 +4313,14 @@ impl ExternalTx for ExternalSagaTx {
     }
     fn reviewing_reviewer_task(&mut self, workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
         let db = self.db.lock().unwrap();
-        Ok(db.reviews.values().filter(|row| row["workflow_id"] == workflow_id.to_string() && row["status"] == "reviewing")
-           .max_by_key(|row| text(row, "created_at")).and_then(|row| text(row, "reviewer_task_id").parse().ok()))
-
+        Ok(db
+            .reviews
+            .values()
+            .filter(|row| {
+                row["workflow_id"] == workflow_id.to_string() && row["status"] == "reviewing"
+            })
+            .max_by_key(|row| text(row, "created_at"))
+            .and_then(|row| text(row, "reviewer_task_id").parse().ok()))
     }
     fn action_by_key(
         &mut self,

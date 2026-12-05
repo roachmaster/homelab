@@ -203,56 +203,42 @@ impl World {
 }
 
 #[test]
-fn authenticated_mcp_bridge_correlates_one_typed_write_and_denies_ungranted_writes() {
-    let steps = Steps::<World>::new()
-        .given("Forge MCP can translate an authenticated REST request into a typed command", |w, _| {
-            w.prepare(true);
-            Ok(())
-        })
-        .given("the caller can perform the operation under the role assigned by Forge", |w, _| {
-            ensure(w.app.is_some(), "configured writer was not constructed")
-        })
-        .given("Forge Bridge can evaluate the verified principal against the requested operation", |w, _| {
-            w.prepare(false);
-            Ok(())
-        })
-        .when("the caller sends POST, PATCH, or DELETE for an admitted resource", |w, _| {
-            w.writes();
-            Ok(())
-        })
-        .when("an authenticated caller requests a write beyond its granted role", |w, _| {
-            w.send("DELETE", "delete", json!({"resource":"agent_labels","id":ID}));
-            Ok(())
-        })
-        .then("Forge records one Bridge dispatch carrying the corresponding create, update, or delete payload", |w, _| {
-            ensure(
-                *w.sql.observed.lock().unwrap() == ["create", "update", "delete"]
-                    && w.sql.expected.lock().unwrap().is_empty(),
-                "an HTTP write did not reach exactly one matching owner-scoped database request",
-            )
-        })
-        .then("the client receives the correlated outcome for its request", |w, _| {
-            ensure(
-                w.replies.iter().map(|r| r.status).eq([201, 200, 200])
-                    && w.replies[0].body["row"]["id"] == ID
-                    && w.replies[1].body["row"]["revision"] == 2
-                    && w.replies[2].body["deleted"] == true
-                    && w.replies.iter().zip(["create", "update", "delete"]).all(|(r, op)|
-                        r.headers.lines().any(|line| line == format!("Forge-Request-Id: request-{op}"))
-                            && r.headers.lines().any(|line| line == "Forge-Correlation-Id: saga-parent")),
-                "the REST responses lost the operation result or its validated identity",
-            )
-        })
-        .then("the client receives a forbidden result before any database command begins", |w, _| {
-            ensure(
-                w.replies.len() == 1 && w.replies[0].status == 403
-                    && w.sql.observed.lock().unwrap().is_empty(),
-                "a forbidden request reached PostgreSQL or returned the wrong status",
-            )
-        });
-    let feature = include_str!("../features/forge_edge_mcp_bridge.feature");
-    assert_eq!(verify(feature, &steps).unwrap().scenarios, 2);
+fn authenticated_crud_preserves_create_update_delete_and_correlated_refusal() {
+    let mut w = World::default();
+    w.prepare(true);
+    w.writes();
+    assert_eq!(
+        *w.sql.observed.lock().unwrap(),
+        ["create", "update", "delete"]
+    );
+    assert!(w.sql.expected.lock().unwrap().is_empty());
+    assert!(w.replies.iter().map(|r| r.status).eq([201, 200, 200]));
+    assert_eq!(w.replies[0].body["row"]["id"], ID);
+    assert_eq!(w.replies[1].body["row"]["revision"], 2);
+    assert_eq!(w.replies[2].body["deleted"], true);
+    for (r, op) in w.replies.iter().zip(["create", "update", "delete"]) {
+        assert!(r
+            .headers
+            .lines()
+            .any(|line| line == format!("Forge-Request-Id: request-{op}")));
+        assert!(r
+            .headers
+            .lines()
+            .any(|line| line == "Forge-Correlation-Id: saga-parent"));
+    }
+    let mut denied = World::default();
+    denied.prepare(false);
+    denied.send(
+        "DELETE",
+        "delete",
+        json!({"resource":"agent_labels","id":ID}),
+    );
+    assert_eq!(denied.replies[0].status, 403);
+    assert!(denied.sql.observed.lock().unwrap().is_empty());
 }
+
+#[path = "bdd_forge_mcp_bridge_edge/controls.rs"]
+mod controls;
 
 #[test]
 fn bridge_selects_one_scoped_manager_operation_and_rejects_unknown_routes() {

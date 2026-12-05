@@ -130,7 +130,7 @@ impl Config {
     }
 }
 
-pub(super) fn valid_grant_subject(subject: &str) -> bool {
+pub(crate) fn valid_grant_subject(subject: &str) -> bool {
     subject
         .strip_prefix("static:")
         .is_some_and(crate::auth::is_token_id)
