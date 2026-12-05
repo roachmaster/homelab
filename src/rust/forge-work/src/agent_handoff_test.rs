@@ -128,3 +128,60 @@ fn authority_binding() {
     moved["revision"] = json!(4);
     assert!(authority.validate(&moved, "author_handoff").is_err());
 }
+
+#[test]
+fn handoff_compares_absolute_receipt_instants_and_requires_a_named_stopped_writer() {
+    let attempt = json!({"phase":"stopped","unit_name":"fixture.service","reservation_active":false,
+        "started_at":"2026-11-27T09:00:00+02:00","finished_at":"2026-11-27T09:00:05+02:00",
+        "published_at":"2026-11-27T07:00:06Z", "lease_expires_at":null});
+    let receipt = json!({"created_at":"2026-11-27T07:00:06Z","stop_proof":{
+        "checked_at":"2026-11-27T07:00:05Z","unit_name":"fixture.service","source":"systemd","scope_stopped":true}});
+    let now = parse_ts("2026-11-27T07:00:07Z");
+    assert!(stop_receipt_matches(&attempt, &receipt, now));
+    assert!(!stop_receipt_matches(&attempt, &receipt, None));
+    for (path, value) in [
+        ("/created_at", json!("2026-11-27T10:00:00+03:00")),
+        ("/created_at", Value::Null),
+        ("/stop_proof/checked_at", json!("2026-11-27T07:00:08Z")),
+        ("/stop_proof/unit_name", json!("other.service")),
+        ("/stop_proof/source", json!("other")),
+        ("/stop_proof/scope_stopped", json!(false)),
+    ] {
+        let mut changed = receipt.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        assert!(!stop_receipt_matches(&attempt, &changed, now), "{path}");
+    }
+    for (field, value) in [
+        ("phase", json!("running")),
+        ("reservation_active", Value::Null),
+        ("lease_expires_at", json!("2026-11-27T08:00:00Z")),
+        ("unit_name", Value::Null),
+    ] {
+        let mut changed = attempt.clone();
+        changed[field] = value;
+        assert!(!stop_receipt_matches(&changed, &receipt, now), "{field}");
+    }
+}
+
+#[test]
+fn malformed_attempt_id_cannot_authorize_an_unstarted_task() {
+    assert!(attempt_matches(&json!({"latest_attempt_id":null}), None));
+    assert!(!attempt_matches(&json!({}), None));
+    assert!(!attempt_matches(
+        &json!({"latest_attempt_id":"invalid"}),
+        None
+    ));
+    let id = Uuid::new_v4();
+    assert!(!attempt_matches(
+        &json!({"latest_attempt_id":id.to_string()}),
+        None
+    ));
+    assert!(!attempt_matches(
+        &json!({"latest_attempt_id":null}),
+        Some(id)
+    ));
+    assert!(attempt_matches(
+        &json!({"latest_attempt_id":id.to_string()}),
+        Some(id)
+    ));
+}

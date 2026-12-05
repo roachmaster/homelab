@@ -9,7 +9,6 @@ use uuid::Uuid;
 
 use forge_work::external_workflow::ExternalWorkflowStore;
 use forge_work::flow_config::ExternalWorkflowPolicy;
-use forge_work::model_route::ExecutionPolicyProvider;
 use forge_work::work_api::WorkApiService;
 use forge_work::work_config::WorkApiConfig;
 use forge_work::work_error::WorkError;
@@ -42,27 +41,12 @@ pub(super) fn build_workflow_store(
     config: &WorkApiConfig,
     pg: &PgConfig,
 ) -> Result<Rc<forge_work::workflow::WorkflowStore>, WorkError> {
-    let handoff = forge_work::agent_handoff::AgentHandoffProvider::new(
-        Box::new(pg_workflow_tx_factory(config, pg)?),
-        Box::new(config.clone()),
-        Box::new(forge_work::work_config::native_policy_matches),
-        config.owner.clone(),
-    );
-    let execution_policy = ExecutionPolicyProvider::new(
-        Box::new(config.clone()),
-        Box::new(pg_workflow_tx_factory(config, pg)?),
-        Box::new(forge_work::work_config::native_policy_matches),
-        config.owner.clone(),
-        Box::new(handoff),
-    );
-    let store_factory = WorkflowStoreFactory {
-        config: coordinator_config(config),
-        catalog: Box::new(config.clone()),
-        tx_factory: Box::new(pg_workflow_tx_factory(config, pg)?),
-        native_policy_matches: Box::new(forge_work::work_config::native_policy_matches),
-        retry_events_enabled: true,
-        execution_policy: Some(Box::new(execution_policy)),
-    };
+    let store_factory = WorkflowStoreFactory::with_author_handoff(
+        coordinator_config(config),
+        config.clone(),
+        forge_work::work_config::native_policy_matches,
+        || pg_workflow_tx_factory(config, pg),
+    )?;
     Ok(store_factory.create())
 }
 

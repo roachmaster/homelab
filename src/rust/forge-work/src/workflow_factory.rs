@@ -13,9 +13,12 @@
 
 use std::rc::Rc;
 
+use crate::agent_handoff::AgentHandoffProvider;
 use crate::context_recovery::{FeedbackRecoveryProvider, PeerFeedbackRecoveryProvider};
+use crate::model_route::ExecutionPolicyProvider;
 use crate::reviewer_correction::ReviewerCorrectionProvider;
 use crate::superseding_review::SupersedingReviewProvider;
+use crate::work_error::WorkError;
 use crate::workflow::{
     CoordinatorConfig, ExecutionPolicyHook, ExternalWorkflowHook, RunOnceHook, WorkflowCoordinator,
     WorkflowStore,
@@ -42,6 +45,41 @@ pub struct WorkflowStoreFactory {
 }
 
 impl WorkflowStoreFactory {
+    /// Build the installed native coordinator, including its durable author-handoff
+    /// policy. Each consumer owns its transaction adapter over the same store.
+    pub fn with_author_handoff<C, T>(
+        config: CoordinatorConfig,
+        catalog: C,
+        native: fn(Option<&str>, Option<&str>, Option<&str>) -> bool,
+        mut transactions: impl FnMut() -> Result<T, WorkError>,
+    ) -> Result<Self, WorkError>
+    where
+        C: WorkflowCatalog + Clone + 'static,
+        T: WorkflowTxFactory + 'static,
+    {
+        let handoff = AgentHandoffProvider::new(
+            Box::new(transactions()?),
+            Box::new(catalog.clone()),
+            Box::new(native),
+            config.owner.clone(),
+        );
+        let policy = ExecutionPolicyProvider::new(
+            Box::new(catalog.clone()),
+            Box::new(transactions()?),
+            Box::new(native),
+            config.owner.clone(),
+            Box::new(handoff),
+        );
+        Ok(Self {
+            config,
+            catalog: Box::new(catalog),
+            tx_factory: Box::new(transactions()?),
+            native_policy_matches: Box::new(native),
+            retry_events_enabled: true,
+            execution_policy: Some(Box::new(policy)),
+        })
+    }
+
     pub fn create(self) -> Rc<WorkflowStore> {
         let store = Rc::new(WorkflowStore::new(
             self.config,

@@ -74,7 +74,7 @@ pub trait WorkflowCatalog {
     }
 }
 
-fn intact(snapshot: &Value) -> bool {
+pub(crate) fn intact(snapshot: &Value) -> bool {
     let Some(object) = snapshot.as_object() else {
         return false;
     };
