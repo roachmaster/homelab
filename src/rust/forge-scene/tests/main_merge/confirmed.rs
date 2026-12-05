@@ -1,5 +1,8 @@
 //! The installed coordinator consumes the admitted action and commits its terminal event,
 //! main verification request and workspace wakeup in the same scoped transaction.
+#[path = "retry.rs"]
+mod retry;
+
 use super::fixture::Fixture;
 use forge_postgres::{runner_composition::create_work_service, PgConfig};
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
@@ -85,7 +88,7 @@ fn projections(f: &Fixture, db: &Client) -> Value {
               WHERE d.workflow_id=w.workflow_id),
         'wakeups',(SELECT coalesce(jsonb_agg(to_jsonb(b)),'[]') FROM forge_agent.workspace_merge_wakeups b))
        FROM forge_external_workflow.workflows w JOIN forge_agent.coding_tasks t
-         ON (t.owner_id,t.project_alias,t.id)=(w.owner_id,w.project_alias,w.root_task_id)";
+         ON (t.owner_id,t.project_alias,t.id)=(w.owner_id,w.project_alias,w.root_task_id) WHERE t.title='approved-publication'";
     f.rt.block_on(db.query_one(STATE, &[])).unwrap().get(0)
 }
 

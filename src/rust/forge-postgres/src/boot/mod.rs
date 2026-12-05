@@ -12,6 +12,7 @@ mod connection;
 mod crud;
 mod gpu;
 mod inference_runs;
+pub mod main_verification;
 mod notifications;
 mod postfix_ledger;
 mod proxy_transport;

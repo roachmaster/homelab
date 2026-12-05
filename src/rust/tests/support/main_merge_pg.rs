@@ -12,7 +12,7 @@ VALUES('forge_coding_reconciler','fixture','homelab',true);
 INSERT INTO forge_external_agent.scope_grants(external_role,owner_id,project_alias,profile_alias,enabled)
 VALUES('forge_agent','fixture','homelab','muse-db-primary',true);
 "#;
-const TASKS: &str = r#"
+pub(crate) const TASKS: &str = r#"
 INSERT INTO forge_agent.coding_tasks(owner_id,project_alias,id,idempotency_key,intent_digest,base_revision,
  mode,agent_profile,title,prompt,acceptance_criteria,pinned_recipe,recipe_digest,status,revision,review_required)
 SELECT 'fixture','homelab',gen_random_uuid(),name,repeat('a',64),repeat('b',40),'plan','muse-db-primary',
