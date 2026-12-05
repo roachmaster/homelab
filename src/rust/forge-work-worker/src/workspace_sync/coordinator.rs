@@ -35,6 +35,9 @@ where
             .execute(SyncStoreRequest::Acquire(scope.clone()))
             .map_err(SyncError::Store)?
         {
+            SyncStoreResponse::Acquired(Acquire::AwaitingConfirmedMain) => {
+                return Ok(SyncOutcome::AwaitingConfirmedMain)
+            }
             SyncStoreResponse::Acquired(Acquire::UpToDate) => return Ok(SyncOutcome::UpToDate),
             SyncStoreResponse::Acquired(Acquire::Busy) => return Ok(SyncOutcome::Busy),
             SyncStoreResponse::Acquired(Acquire::RetryExhausted) => {
@@ -69,6 +72,14 @@ where
             Err(JobError::Conflict(_)) => {
                 return Err(SyncError::Contract("invalid merge conflict evidence"));
             }
+            Err(JobError::MainChanged(observed))
+                if revision(&observed) && observed != attempt.main_revision =>
+            {
+                SyncResult::MainChanged { observed }
+            }
+            Err(JobError::MainChanged(_)) => {
+                return Err(SyncError::Contract("invalid observed main ref"))
+            }
             Err(JobError::Retryable(reason)) => SyncResult::Retry { reason },
             Err(JobError::Uncertain(reason)) => return Err(SyncError::JobUncertain(reason)),
         };
@@ -81,6 +92,10 @@ where
             .map_err(SyncError::Store)?;
         match (result, response) {
             (_, SyncStoreResponse::Settled(settlement @ Settlement::Superseded))
+            | (
+                SyncResult::MainChanged { .. },
+                SyncStoreResponse::Settled(settlement @ Settlement::AwaitingConfirmedMain),
+            )
             | (SyncResult::Synced, SyncStoreResponse::Settled(settlement @ Settlement::Complete))
             | (
                 SyncResult::Retry { .. },

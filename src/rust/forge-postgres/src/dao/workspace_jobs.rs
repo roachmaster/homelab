@@ -4,8 +4,8 @@ use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work_worker::workspace_sync::WorkspaceJobResult;
 use forge_work_worker::workspace_sync::{
-    pod_stopped, Assignment, JobError, JobOutcome, RepairLease, RepairObservation, RepairStop,
-    SyncAttempt,
+    Assignment, JobError, JobOutcome, RepairLease, RepairObservation, RepairStop, SyncAttempt,
+    WriterMessage,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -75,14 +75,16 @@ impl WorkspaceOrders {
                     .and_then(|v| v.parse::<Uuid>().ok())
                     .ok_or_else(|| bad("missing bound Kubernetes UID"))
             };
-            if !pod_stopped(
+            let outcome = serde_json::from_value(result["outcome"].clone())
+                .map_err(|_| bad("invalid workspace Job result"))?;
+            let message = WriterMessage::from_pod(
                 &result["pod"],
                 &self.assignment.namespace,
                 uid("job_uid")?,
                 uid("pod_uid")?,
-            ) {
-                return Err(bad("workspace Job stop proof unconfirmed"));
-            }
+                &outcome,
+            )
+            .map_err(bad)?;
             if matches!(
                 result["outcome"]["status"].as_str(),
                 Some("published" | "aborted")
@@ -90,9 +92,20 @@ impl WorkspaceOrders {
             {
                 return Err(bad("failed Pod cannot certify a successful result"));
             }
-            serde_json::from_value(result["outcome"].clone())
-                .map(Some)
-                .map_err(|_| bad("invalid workspace Job result"))
+            let checkpoint_lease = if kind == "Repair" {
+                repair["task_id"]
+                    .as_str()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| bad("missing repair checkpoint identity"))?
+            } else {
+                lease
+            };
+            if !message.agrees_with(&outcome, &self.assignment, checkpoint_lease, main) {
+                return Err(bad(
+                    "workspace outcome differs from the bound writer's termination receipt",
+                ));
+            }
+            Ok(Some(outcome))
         })
         .map_err(|e| e.to_string())
     }
@@ -121,6 +134,9 @@ impl IoClient for SyncOrders {
             .map_err(JobError::Uncertain)?
         {
             None => Ok(JobOutcome::Pending),
+            Some(WorkspaceJobResult::RemoteChanged { observed }) => {
+                Err(JobError::MainChanged(observed))
+            }
             Some(WorkspaceJobResult::Published {
                 main_revision,
                 feature_revision,

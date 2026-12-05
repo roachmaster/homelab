@@ -138,6 +138,8 @@ pub struct WorkspaceLedger {
     assignment: Assignment,
     desired: Option<Target>,
     synced: Option<Target>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    awaiting_confirmation: Option<Target>,
     writer: Option<Writer>,
     repair: Option<Repair>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,6 +155,7 @@ impl WorkspaceLedger {
             assignment,
             desired: None,
             synced: None,
+            awaiting_confirmation: None,
             writer: None,
             repair: None,
             repair_target: None,
@@ -187,6 +190,7 @@ impl WorkspaceLedger {
                     .filter(|old| old.revision == repair.conflict.main_revision);
             }
         }
+        self.awaiting_confirmation = None;
         self.desired = Some(target);
         self.failures = 0;
         Ok(true)
@@ -241,6 +245,9 @@ impl WorkspaceLedger {
             return Acquire::RetryExhausted;
         }
         match &self.desired {
+            Some(target) if self.awaiting_confirmation.as_ref() == Some(target) => {
+                Acquire::AwaitingConfirmedMain
+            }
             Some(target) if self.synced.as_ref() != Some(target) => {
                 let attempt = self.attempt(lease, target);
                 self.writer = Some(Writer::Sync {
@@ -300,6 +307,13 @@ impl WorkspaceLedger {
             Settlement::Superseded
         } else {
             match &result {
+                SyncResult::MainChanged { observed } => {
+                    if !revision(observed) || observed == &target.revision {
+                        return Err("invalid observed main ref");
+                    }
+                    self.awaiting_confirmation = Some(target.clone());
+                    Settlement::AwaitingConfirmedMain
+                }
                 SyncResult::Synced => {
                     self.synced = Some(target.clone());
                     Settlement::Complete

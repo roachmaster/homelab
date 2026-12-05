@@ -23,8 +23,10 @@ fn installed_proxy_keeps_the_same_job_fenced_until_its_bound_pod_stops() {
     let mut observed = json!({"job_uid":job,"pod_uid":pod,"result":{"pod":{
         "apiVersion":"v1","kind":"Pod","metadata":{"uid":Uuid::new_v4(),"namespace":"cicd","ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
         "spec":{"containers":[{"name":"writer"}]},"status":{"phase":"Failed","containerStatuses":[{
-        "name":"writer","state":{"terminated":{"exitCode":1,"finishedAt":"2026-12-04T19:23:01Z"}}}]}
+        "name":"writer","state":{"terminated":{"exitCode":0,"finishedAt":"2026-12-04T19:23:01Z"}}}]}
         },"outcome":{"status":"conflict","conflict":{"feature_revision":"f".repeat(40),"main_revision":"a".repeat(40),"paths":["src/lib.rs"]}}}});
+    observed["result"]["pod"]["status"]["containerStatuses"][0]["state"]["terminated"]["message"] =
+        json!(observed["result"]["outcome"].to_string());
     db.observe(*lease, observed.clone());
     assert!(matches!(proxy.run(()), Err(SyncError::JobUncertain(_))));
     observed["result"]["pod"]["metadata"]["uid"] = json!(pod);
@@ -80,10 +82,11 @@ fn restart_recovers_the_single_retry_and_abort_job_requires_a_clean_checkpoint_r
     let stopped = |outcome: serde_json::Value| {
         let job = Uuid::new_v4();
         let pod = Uuid::new_v4();
+        let message = outcome.to_string();
         json!({"job_uid":job,"pod_uid":pod,"result":{"outcome":outcome,"pod":{
             "apiVersion":"v1","kind":"Pod","metadata":{"uid":pod,"namespace":"cicd","ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
             "spec":{"containers":[{"name":"writer"}]},"status":{"phase":"Succeeded","containerStatuses":[{
-                "name":"writer","state":{"terminated":{"exitCode":0,"finishedAt":"2026-12-04T19:23:01Z"}}}]}
+                "name":"writer","state":{"terminated":{"exitCode":0,"message":message,"finishedAt":"2026-12-04T19:23:01Z"}}}]}
         }}})
     };
     db.observe(original, stopped(json!({"status":"conflict","conflict":{

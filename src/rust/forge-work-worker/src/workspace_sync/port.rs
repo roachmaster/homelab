@@ -22,6 +22,7 @@ pub struct SyncAttempt {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Acquire {
+    AwaitingConfirmedMain,
     UpToDate,
     Busy,
     RetryExhausted,
@@ -45,6 +46,8 @@ pub enum JobOutcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobError {
+    /// Git observed a newer main before it changed the workspace.
+    MainChanged(String),
     /// The merge preview reported conflicts and the Job can no longer write.
     Conflict(Conflict),
     /// The operation failed and the Job is confirmed unable to write.
@@ -55,6 +58,7 @@ pub enum JobError {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SyncResult {
+    MainChanged { observed: String },
     Synced,
     Conflict(Conflict),
     Retry { reason: String },
@@ -74,6 +78,7 @@ pub enum SyncStoreRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Settlement {
+    AwaitingConfirmedMain,
     Complete,
     RepairQueued {
         task_id: Uuid,
@@ -92,6 +97,7 @@ pub enum SyncStoreResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncOutcome {
+    AwaitingConfirmedMain,
     UpToDate,
     Busy,
     Pending,
@@ -124,6 +130,9 @@ impl std::error::Error for SyncError {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkspaceJobResult {
+    RemoteChanged {
+        observed: String,
+    },
     Aborted {
         checkpoint: String,
     },

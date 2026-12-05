@@ -207,3 +207,6 @@ fn registered_workspace_proxy_exercises_durable_repair_handoff() {
 
 #[path = "workspace_handoff/installed.rs"]
 mod installed;
+
+#[path = "workspace_handoff/pod_observations.rs"]
+mod pod_observations;

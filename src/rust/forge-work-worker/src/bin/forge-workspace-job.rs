@@ -8,17 +8,12 @@ use forge_clients::{
     register, FacadeConfig,
 };
 use forge_core::{bootstrap::Registry, provider::Factory};
+use forge_work_worker::workspace_sync::{write_termination, WriterMessage};
 use forge_work_worker::workspace_sync::{
     Assignment, CheckoutError, Repair, SyncAttempt, WorkspaceCheckout,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
-use std::{
-    env,
-    fs::File,
-    io::{Read, Write},
-    process::ExitCode,
-};
+use std::{env, fs::File, io::Read, process::ExitCode};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -30,7 +25,7 @@ struct Order {
     lease: Uuid,
     repair: Option<Repair>,
 }
-fn run() -> Result<Value, String> {
+fn run() -> Result<WriterMessage, String> {
     let mut bytes = vec![];
     File::open("/run/forge-job/order.json")
         .map_err(|_| "missing workspace order")?
@@ -93,7 +88,7 @@ fn run() -> Result<Value, String> {
     let result = match (order.kind.as_str(), operation.as_str(), order.repair) {
         ("Sync", "prepare", None) => checkout
             .prepare(attempt)
-            .map(|checkout| json!({"status":"prepared","checkout":checkout})),
+            .map(|checkout| WriterMessage::Prepared { checkout }),
         ("Repair", "continue" | "abort", Some(repair))
             if repair.stage.job_action() == Some(operation.as_str())
                 && repair.conflict.main_revision == attempt.main_revision
@@ -103,26 +98,24 @@ fn run() -> Result<Value, String> {
             if operation == "continue" {
                 checkout
                     .resume(attempt)
-                    .map(|checkout| json!({"status":"prepared","checkout":checkout}))
+                    .map(|checkout| WriterMessage::Prepared { checkout })
             } else {
                 checkout
                     .abort_repair(&attempt)
-                    .map(|checkpoint| json!({"status":"aborted","checkpoint":checkpoint}))
+                    .map(|checkpoint| WriterMessage::Aborted { checkpoint })
             }
         }
         _ => return Err("workspace Job operation differs from its order".into()),
     };
     match result {
         Ok(value) => Ok(value),
-        Err(CheckoutError::Conflict(conflict)) => {
-            Ok(json!({"status":"conflict","conflict":conflict}))
-        }
+        Err(CheckoutError::Conflict(conflict)) => Ok(WriterMessage::Conflict { conflict }),
         Err(CheckoutError::RemoteChanged { observed }) => {
-            Ok(json!({"status":"remote_changed","observed":observed}))
+            Ok(WriterMessage::RemoteChanged { observed })
         }
-        Err(CheckoutError::Operational(_)) => {
-            Ok(json!({"status":"retry","reason":"workspace Git operation failed"}))
-        }
+        Err(CheckoutError::Operational(_)) => Ok(WriterMessage::Retry {
+            reason: "workspace Git operation failed".into(),
+        }),
         Err(CheckoutError::Uncertain(_)) => {
             Err("workspace process cleanup or observation is uncertain".into())
         }
@@ -130,15 +123,12 @@ fn run() -> Result<Value, String> {
 }
 fn main() -> ExitCode {
     let result = run().and_then(|outcome| {
-        let bytes = serde_json::to_vec(&outcome).map_err(|_| "invalid workspace outcome")?;
-        if bytes.len() > 4096 {
-            return Err("workspace outcome exceeds termination message capacity".into());
-        }
-        File::options()
+        let mut termination = File::options()
             .write(true)
             .open("/dev/termination-log")
-            .and_then(|mut f| f.write_all(&bytes))
-            .map_err(|_| "cannot persist workspace outcome".into())
+            .map_err(|_| "cannot open workspace termination log".to_owned())?;
+        write_termination(&outcome, &mut std::io::stdout().lock(), &mut termination)
+            .map_err(str::to_owned)
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

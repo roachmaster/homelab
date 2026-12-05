@@ -6,8 +6,12 @@ mod ledger;
 mod port;
 mod runtime;
 mod termination;
+mod writer_message;
+mod writer_receipt;
 
 pub use termination::pod_stopped;
+pub use writer_message::WriterMessage;
+pub use writer_receipt::write_termination;
 
 pub use coordinator::WorkspaceSync;
 pub use git_checkout::{CheckoutError, CheckoutReceipt, WorkspaceCheckout};
