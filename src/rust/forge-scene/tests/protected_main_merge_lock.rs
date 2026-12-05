@@ -1,4 +1,6 @@
 //! Protected PG16 evidence for cross-publication fencing in both delivery generations.
+#[path = "main_merge/confirmed.rs"]
+mod confirmed;
 #[path = "../../tests/support/main_merge_pg.rs"]
 mod fixture;
 

@@ -25,6 +25,8 @@ INSERT INTO forge_external_workflow.workflows(owner_id,project_alias,root_task_i
  reviewer_profile,policy_digest,snapshot,phase)
 SELECT owner_id,project_alias,id,id,agent_profile,'codex-reviewer',repeat('a',64),'{}','merging'
  FROM forge_agent.coding_tasks WHERE owner_id='fixture';
+"#;
+const ACTIONS: &str = r#"
 INSERT INTO forge_external_workflow.actions(workflow_id,owner_id,project_alias,workflow_revision,kind,source_key,intent)
 SELECT w.workflow_id,w.owner_id,w.project_alias,w.revision,'merge',t.title,jsonb_build_object('fixture',t.title,
  'candidate_commit',repeat('c',40),'candidate_tree',repeat('d',40),'integration_base',repeat('b',40),
@@ -40,6 +42,10 @@ pub(crate) struct Fixture {
 }
 impl Fixture {
     pub(crate) fn start(publications: &[&str]) -> Option<Self> {
+        Self::with_workflows(publications, ACTIONS)
+    }
+    /// Seed the reviewed inputs and let the caller choose the initial delivery state.
+    pub(crate) fn with_workflows(publications: &[&str], initial: &str) -> Option<Self> {
         if !pg16_available() {
             return None;
         }
@@ -54,6 +60,7 @@ impl Fixture {
             connection.batch_execute(GRANTS).await.unwrap();
             connection.execute(TASKS, &[&publications]).await.unwrap();
             connection.batch_execute(WORKFLOWS).await.unwrap();
+            connection.batch_execute(initial).await.unwrap();
         });
         let pg = PgConfig {
             host: cluster.root.display().to_string(),

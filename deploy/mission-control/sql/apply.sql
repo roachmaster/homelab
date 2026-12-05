@@ -587,6 +587,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=80) A
 \ir migrations/0080_workspace_verification_inputs.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(80,'workspace_verification_inputs');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=81) AS apply_0081
+\gset
+\if :apply_0081
+\ir migrations/0081_post_merge_root_trace.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(81,'post_merge_root_trace');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else
