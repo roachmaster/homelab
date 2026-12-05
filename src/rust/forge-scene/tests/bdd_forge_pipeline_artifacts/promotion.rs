@@ -53,25 +53,37 @@ impl World {
         let checks: Vec<_> = native_phases_for_scope("main").unwrap().into_iter().enumerate()
             .map(|(index, phase)| json!({"index":index,"argv":phase.argv,"returncode": u8::from(!pass && index == 0)}))
             .collect();
+        let mut receipt = json!({
+            "version": 4,
+            "action_id": ACTION,
+            "branch_scope": "main",
+            "candidate_commit": MAIN,
+            "expected_main": MAIN,
+            "candidate_tree": tree,
+            "request_sha256": "f".repeat(64),
+            "verification_profile": "forge-sdlc-jenkins-v4",
+            "gate_manifest_sha256": native_gate_contract("main").unwrap(),
+            "status": if pass {"passed"} else {"failed"},
+            "failure": if pass {None} else {Some("checks_failed")},
+            "cleanup_confirmed": true,
+            "coverage": native_coverage("main").unwrap(),
+            "checks": checks,
+        });
+        if pass {
+            let phases = forge_jenkins::native_policy::native_stage_evidence(
+                "main",
+                &receipt["checks"],
+                None,
+            )
+            .unwrap();
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .extend(phases.as_object().unwrap().clone());
+        }
         self.fs.seed_root_owned_file(
             format!("/var/lib/forge-provisioning/delivery-ci-results/{ACTION}.json"),
-            serde_json::to_vec(&json!({
-                "version": 4,
-                "action_id": ACTION,
-                "branch_scope": "main",
-                "candidate_commit": MAIN,
-                "expected_main": MAIN,
-                "candidate_tree": tree,
-                "request_sha256": "f".repeat(64),
-                "verification_profile": "forge-sdlc-jenkins-v4",
-                "gate_manifest_sha256": native_gate_contract("main").unwrap(),
-                "status": if pass {"passed"} else {"failed"},
-                "failure": if pass {None} else {Some("checks_failed")},
-                "cleanup_confirmed": true,
-                "coverage": native_coverage("main").unwrap(),
-                "checks": checks,
-            }))
-            .unwrap(),
+            serde_json::to_vec(&receipt).unwrap(),
         );
     }
 

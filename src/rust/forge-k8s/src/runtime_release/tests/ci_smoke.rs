@@ -70,7 +70,7 @@ fn receipt() -> Value {
         .enumerate()
         .map(|(index, phase)| json!({"index": index, "argv": phase.argv, "returncode": 0}))
         .collect();
-    json!({
+    let mut receipt = json!({
         "version": 4,
         "action_id": ACTION,
         "branch_scope": "main",
@@ -85,7 +85,15 @@ fn receipt() -> Value {
         "cleanup_confirmed": true,
         "coverage": native_coverage("main").unwrap(),
         "checks": checks,
-    })
+    });
+    let phases =
+        forge_jenkins::native_policy::native_stage_evidence("main", &receipt["checks"], None)
+            .unwrap();
+    receipt
+        .as_object_mut()
+        .unwrap()
+        .extend(phases.as_object().unwrap().clone());
+    receipt
 }
 
 #[test]
@@ -103,6 +111,14 @@ fn only_an_exact_complete_root_owned_main_action_admits_the_smoke() {
         ("/branch_scope", json!("branch/example")),
         ("/checks/0/returncode", json!(1)),
         ("/checks", json!([])),
+        (
+            "/gate_manifest_sha256",
+            json!("forge-sdlc-jenkins-v4:branch/example"),
+        ),
+        ("/failure", json!("cancelled_or_timed_out")),
+        ("/failure_kind", json!("infrastructure")),
+        ("/phase_results/0/returncode", json!(1)),
+        ("/passed_kinds", json!([])),
         ("/candidate_tree", Value::Null),
         ("/candidate_tree", json!("Z".repeat(40))),
         ("/request_sha256", Value::Null),

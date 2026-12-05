@@ -10,9 +10,8 @@ use std::time::{Instant, SystemTime};
 use serde_json::{json, Map, Value};
 
 use crate::config::{
-    artifact_commands_for_profile, canonical, decode, is_gate_ref, is_sha40, is_sha64, main_checks,
-    read_root, safe_relative, sha, v3_main_checks, v3_main_phases, write_root, ActorConfig, CORE,
-    IDENTITY, POLICY, UNIT,
+    artifact_commands_for_profile, canonical, decode, is_gate_ref, is_sha40, is_sha64, read_root,
+    safe_relative, sha, write_root, ActorConfig, CORE, IDENTITY, POLICY, UNIT,
 };
 use crate::system::{portal_probe_factory, SystemPort};
 
@@ -194,115 +193,7 @@ impl PortalReleaseActor {
             return Err("CI result digest mismatch".to_string());
         }
         let profile = get_str(&result, "verification_profile").unwrap_or("");
-        if !matches!(
-            profile,
-            "forge-sdlc-jenkins-v2" | "forge-sdlc-jenkins-v3" | "forge-sdlc-jenkins-v4"
-        ) {
-            return Err("Unsupported full main proof".to_string());
-        }
-        let version: i64 = if profile == "forge-sdlc-jenkins-v4" {
-            4
-        } else if profile == "forge-sdlc-jenkins-v3" {
-            3
-        } else {
-            2
-        };
-        let commands = if version == 4 {
-            forge_jenkins::native_policy::native_phases_for_scope("main")?
-                .into_iter()
-                .map(|p| p.argv)
-                .collect()
-        } else if version == 3 {
-            v3_main_checks()
-        } else {
-            main_checks()
-        };
-        if version >= 3 {
-            let phases = if version == 4 {
-                forge_jenkins::native_policy::native_phases_for_scope("main")?.into_iter().enumerate().map(|(index,p)|json!({"index":index,"phase_id":p.phase_id,"kind":p.kind,"argv":p.argv,"returncode":0})).collect()
-            } else {
-                v3_main_phases()
-            };
-            let kinds: BTreeSet<String> = phases
-                .iter()
-                .filter_map(|row| row.get("kind").and_then(Value::as_str).map(str::to_string))
-                .collect();
-            let expected_kinds: Vec<Value> = kinds
-                .iter()
-                .map(|kind| Value::String(kind.clone()))
-                .collect();
-            if result.get("phase_results") != Some(&Value::Array(phases))
-                || result.get("failure_kind") != Some(&Value::Null)
-                || result.get("passed_kinds") != Some(&Value::Array(expected_kinds))
-            {
-                return Err("Release requires every exact protected v3 phase".to_string());
-            }
-        }
-        let expected: [(&str, Value); 8] = [
-            ("action_id", Value::String(ci_action.to_string())),
-            (
-                "candidate_commit",
-                Value::String(get_str(job, "commit_sha").unwrap_or("").to_string()),
-            ),
-            (
-                "candidate_tree",
-                Value::String(get_str(job, "tree_sha").unwrap_or("").to_string()),
-            ),
-            (
-                "expected_main",
-                Value::String(get_str(job, "commit_sha").unwrap_or("").to_string()),
-            ),
-            (
-                "gate_manifest_sha256",
-                Value::String(
-                    get_str(job, "gate_manifest_sha256")
-                        .unwrap_or("")
-                        .to_string(),
-                ),
-            ),
-            ("branch_scope", Value::String("main".to_string())),
-            ("verification_profile", Value::String(profile.to_string())),
-            ("status", Value::String("passed".to_string())),
-        ];
-        let checks_expected: Vec<Value> = commands
-            .iter()
-            .enumerate()
-            .map(|(index, argv)| {
-                json!({
-                    "index": index,
-                    "argv": argv,
-                    "returncode": 0,
-                })
-            })
-            .collect();
-        let checks_ok = result
-            .get("checks")
-            .and_then(Value::as_array)
-            .map(|rows| {
-                rows.iter().all(|row| {
-                    row.get("index").map(Value::is_i64).unwrap_or(false)
-                        && row.get("returncode").map(Value::is_i64).unwrap_or(false)
-                })
-            })
-            .unwrap_or(false);
-        if expected
-            .iter()
-            .any(|(key, value)| result.get(*key) != Some(value))
-            || result.get("version") != Some(&json!(version))
-            || !result.get("version").map(Value::is_i64).unwrap_or(false)
-            || result.get("cleanup_confirmed") != Some(&Value::Bool(true))
-            || result.get("checks") != Some(&Value::Array(checks_expected))
-            || !checks_ok
-            || result.get("coverage")
-                != Some(&json!({
-                    "scope": "main",
-                    "browser": "required",
-                    "database": "required_zero_skips",
-                    "backend_suites": if version==4 {"rust"} else {"all_four"},
-                }))
-        {
-            return Err("Release requires exact full main verification and cleanup".to_string());
-        }
+        super::main_proof::verify(&result, job, ci_action, profile)?;
         let export = result
             .get("artifact_export")
             .ok_or_else(|| "Main verification has no trusted deployment artifacts".to_string())?;

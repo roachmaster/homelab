@@ -12,9 +12,7 @@ use crate::port::{
 };
 use forge_clients::fs::{FsOps, FsRequest, FsResponse};
 use forge_core::io_client::IoClient;
-use forge_jenkins::native_policy::{
-    native_coverage, native_gate_contract, native_phases_for_scope,
-};
+use forge_jenkins::native_policy::verify_main_release_receipt;
 use forge_jenkins::pipeline_policy::{plan_pipeline, PipelineScope};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,33 +101,7 @@ pub(super) fn require_main_verification(
         ));
     };
     let receipt = read_json(&raw)?;
-    let phases = native_phases_for_scope("main").map_err(|error| invalid(&error))?;
-    let gate_contract = native_gate_contract("main").map_err(|error| invalid(&error))?;
-    let coverage = native_coverage("main").map_err(|error| invalid(&error))?;
-    if receipt["version"] != 4
-        || receipt["action_id"] != action_id
-        || receipt["branch_scope"] != "main"
-        || receipt["candidate_commit"] != commit
-        || !receipt["candidate_tree"].as_str().is_some_and(super::revision)
-        || !receipt["request_sha256"].as_str().is_some_and(provenance::digest)
-        || receipt["expected_main"] != commit
-        || receipt["verification_profile"] != "forge-sdlc-jenkins-v4"
-        || receipt["gate_manifest_sha256"] != gate_contract
-        || receipt["status"] != "passed"
-        || receipt.get("failure") != Some(&Value::Null)
-        || receipt["cleanup_confirmed"] != true
-        || receipt["coverage"] != coverage
-        || !receipt["checks"].as_array().is_some_and(|checks| {
-            checks.len() == phases.len()
-                && checks.iter().zip(phases).enumerate().all(|(index, (check, phase))| {
-                    *check == serde_json::json!({"index": index, "argv": phase.argv, "returncode": 0})
-                })
-        })
-    {
-        return Err(invalid(
-            "receipt does not prove full verification of this main source",
-        ));
-    }
+    verify_main_release_receipt(&receipt, action_id, commit).map_err(|reason| invalid(&reason))?;
     Ok(MainVerification {
         receipt,
         action_id: action_id.to_owned(),

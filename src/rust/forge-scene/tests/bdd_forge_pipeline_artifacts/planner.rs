@@ -57,9 +57,17 @@ pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> S
         .enumerate()
         .map(|(i, p)| json!({"index":i,"argv":p.argv,"returncode":0}))
         .collect();
-    let receipt = json!({"version":4,"action_id":action,"branch_scope":"main","candidate_commit":MAIN,"candidate_tree":tree,
+    let mut receipt = json!({"version":4,"action_id":action,"branch_scope":"main","candidate_commit":MAIN,"candidate_tree":tree,
         "expected_main":MAIN,"verification_profile":"forge-sdlc-jenkins-v4","gate_manifest_sha256":native_gate_contract("main").unwrap(),
-        "status":"passed","failure":null,"cleanup_confirmed":true,"coverage":native_coverage("main").unwrap(),"checks":checks,"request_sha256":request}).to_string();
+        "status":"passed","failure":null,"cleanup_confirmed":true,"coverage":native_coverage("main").unwrap(),"checks":checks,"request_sha256":request});
+    let phases =
+        forge_jenkins::native_policy::native_stage_evidence("main", &receipt["checks"], None)
+            .unwrap();
+    receipt
+        .as_object_mut()
+        .unwrap()
+        .extend(phases.as_object().unwrap().clone());
+    let receipt = receipt.to_string();
     fs.seed_root_owned_file(format!("{root}/{action}.json"), receipt.as_bytes());
     let (source, binary, image) = (sha256_hex(receipt.as_bytes()), sha256_hex(BINARY), image());
     let mut policy = Vec::new();

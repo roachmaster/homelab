@@ -204,6 +204,48 @@ pub fn native_gate_contract(scope: &str) -> Result<String, String> {
     scope_kind(scope)?;
     Ok(format!("{NATIVE_PROFILE}:{scope}"))
 }
+/// Admit a protected main result for release consumers using the verifier's
+/// own ordered checks and derived phase evidence. Callers establish file
+/// custody and bind the returned evidence to their artifact or release order.
+pub fn verify_main_release_receipt(
+    receipt: &Value,
+    action: &str,
+    commit: &str,
+) -> Result<(), String> {
+    let hex = |text: &str, length| {
+        text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if !hex(commit, 40)
+        || action.is_empty()
+        || receipt["version"] != 4
+        || receipt["verification_profile"] != NATIVE_PROFILE
+        || receipt["gate_manifest_sha256"] != native_gate_contract("main")?
+        || receipt["action_id"] != action
+        || receipt["branch_scope"] != "main"
+        || receipt["candidate_commit"] != commit
+        || receipt["expected_main"] != commit
+        || !receipt["candidate_tree"]
+            .as_str()
+            .is_some_and(|s| hex(s, 40))
+        || !receipt["request_sha256"]
+            .as_str()
+            .is_some_and(|s| hex(s, 64))
+        || receipt["status"] != "passed"
+        || receipt.get("failure") != Some(&Value::Null)
+        || receipt["cleanup_confirmed"] != true
+        || receipt["coverage"] != native_coverage("main")?
+    {
+        return Err("receipt does not prove full verification of this main source".into());
+    }
+    let phases = native_stage_evidence("main", &receipt["checks"], None)?;
+    for key in ["phase_results", "passed_kinds", "failure_kind"] {
+        if receipt.get(key) != phases.get(key) {
+            return Err(format!("protected main receipt has inconsistent {key}"));
+        }
+    }
+    Ok(())
+}
+
 /// Every admitted non-main source must produce a candidate-bound line measurement.
 pub fn requires_workspace_line_coverage(scope: &str) -> Result<bool, String> {
     Ok(scope_kind(scope)? == "branch")
