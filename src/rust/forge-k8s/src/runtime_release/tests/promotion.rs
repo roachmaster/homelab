@@ -101,6 +101,15 @@ fn healthy_replay_requires_the_exact_read_only_binary_mount() {
         ("/initContainers/0/env/0/value", json!("other-role")),
         ("/initContainers/1/command", json!(["true"])),
         ("/initContainers/1/volumeMounts/0/readOnly", json!(false)),
+        ("/containers/0/readinessProbe", json!(null)),
+        (
+            "/containers/0/readinessProbe",
+            json!({"tcpSocket":{"port":8792}}),
+        ),
+        (
+            "/containers/0/readinessProbe/exec/command",
+            json!(["/usr/bin/true"]),
+        ),
         ("/containers/0/command", json!(["/other"])),
         (
             "/containers/0/securityContext/readOnlyRootFilesystem",

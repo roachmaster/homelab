@@ -1,7 +1,26 @@
 //! Bind a healthy Deployment observation to the artifact the running role actually selects.
 use super::Input;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{path::Path, sync::LazyLock};
+
+/// Compare the observed kubelet exec action to the same versioned probe selected by Helm.
+fn declared_health_probe(probe: &Value, role: &str) -> bool {
+    static COMMANDS: LazyLock<Option<Value>> = LazyLock::new(|| {
+        serde_yaml_ng::from_str(include_str!(
+            "../../../../../deploy/k8s/charts/forge-runtime/files/role-readiness.yaml"
+        ))
+        .ok()
+    });
+    let expected = COMMANDS
+        .as_ref()
+        .and_then(|roles| roles.get(role))
+        .and_then(Value::as_array);
+    expected
+        .is_some_and(|argv| !argv.is_empty() && probe["exec"]["command"].as_array() == Some(argv))
+        && ["httpGet", "tcpSocket", "grpc"]
+            .iter()
+            .all(|key| probe.get(*key).is_none())
+}
 
 fn named<'a>(list: &'a Value, name: &str) -> Option<&'a Value> {
     let mut matches = list.as_array()?.iter().filter(|item| item["name"] == name);
@@ -105,5 +124,6 @@ pub(super) fn consumes_verified_copy(
         && same_image(role, image)
         && role_env(role, input.role.name())
         && role["command"] == json!(["/opt/forge/runtime/$(FORGE_ROLE)"])
+        && declared_health_probe(&role["readinessProbe"], input.role.name())
         && mount(role, &readonly)
 }

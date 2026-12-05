@@ -212,6 +212,10 @@ impl World {
     }
 
     fn workload(&self, ready: u64) {
+        self.workload_readback(ready, false);
+    }
+
+    fn workload_readback(&self, ready: u64, replace_probe: bool) {
         let mut readback = json!({"items":[{
             "metadata":{"name":"forge-pg-proxy","namespace":"database","generation":2,"annotations":{"meta.helm.sh/release-name":"forge-pg-proxy","meta.helm.sh/release-namespace":"database"}},
             "spec":{"template":{"metadata":{"annotations":{
@@ -222,6 +226,10 @@ impl World {
             "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}
         }]});
         readback["items"][0]["status"]["readyReplicas"] = ready.into();
+        if replace_probe {
+            readback["items"][0]["spec"]["template"]["spec"]["containers"][0]["readinessProbe"] =
+                json!({"exec":{"command":["/usr/bin/true"]}});
+        }
         self.proc
             .push_exit(0, readback.to_string().into_bytes(), vec![]);
     }
@@ -427,7 +435,7 @@ fn newer_release_during_final_helm_preflight_prevents_stale_activation() {
 
 #[test]
 fn accepted_helm_apply_with_lost_readiness_or_a_replaced_record_emits_no_success_receipt() {
-    for ready in [0, 1] {
+    for (ready, replace_probe) in [(0, false), (1, true), (1, false)] {
         let mut w = World::default();
         w.prepare(CLAIM_UID);
         w.proc.push_exit(0, vec![], vec![]); // release ref absent
@@ -438,12 +446,12 @@ fn accepted_helm_apply_with_lost_readiness_or_a_replaced_record_emits_no_success
         w.head(MAIN);
         w.claim(CLAIM_UID);
         w.proc.push_exit(0, b"deployed", vec![]);
-        w.workload(ready);
-        if ready == 1 {
+        w.workload_readback(ready, replace_probe);
+        if ready == 1 && !replace_probe {
             w.confirm_status(OLD);
         }
         w.invoke().unwrap();
-        w.rejected(if ready == 0 {
+        w.rejected(if ready == 0 || replace_probe {
             "deployment readiness"
         } else {
             "Helm activation identity"

@@ -206,47 +206,8 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           readinessProbe:
-            {{- if $relay }}
             exec:
-              command: ["/usr/bin/test", "-f", "/run/forge-relay-state/ready"]
-            {{- else if $agent }}
-            # Check the IPv4 loopback listener without opening an unauthenticated TLS connection.
-            exec:
-              command: ["/usr/bin/grep", "-Eq", "0100007F:24E3 [0-9A-F:]+ 0A ", "/proc/net/tcp"]
-            {{- else }}
-            exec:
-              {{- if $portal }}
-              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: portal.thedevex.com", "http://127.0.0.1:8788/agents"]
-              {{- else if $mcp }}
-              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: mcp.thedevex.com", "http://127.0.0.1:8791/.well-known/oauth-authorization-server"]
-              {{- else if $ci }}
-              command:
-                - /usr/bin/curl
-                - --fail
-                - --silent
-                - --output
-                - /dev/null
-                - --max-time
-                - "3"
-                - --header
-                - "@/opt/forge/private/operator.header"
-                - --header
-                - "Content-Type: application/json"
-                - --header
-                - "Forge-Envelope-Version: 1"
-                - --header
-                - "Forge-Contract-Version: 1"
-                - --header
-                - "Forge-Destination: ci.pipeline.plan"
-                - --header
-                - "Forge-Request-Id: k3s-readiness"
-                - --data
-                - '{"scope":"main"}'
-                - http://127.0.0.1:8792/forge/v1/dispatch
-              {{- else }}
-              command: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:18087/health"]
-              {{- end }}
-            {{- end }}
+              command: {{ required "missing readiness command for the Forge role" (get (.Files.Get "files/role-readiness.yaml" | fromYaml) .Values.role) | toJson }}
             periodSeconds: 5
           {{- if or $ci $endpoint $relay }}
           resources:
