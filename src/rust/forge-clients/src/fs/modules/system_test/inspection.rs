@@ -440,7 +440,7 @@ fn private_transfer_replacement_keeps_previous_bytes_on_contention_and_refuses_a
         read(path.clone()).unwrap(),
         FsResponse::Bytes(b"old".to_vec())
     );
-    drop(lock);
+    lock.unlock().unwrap();
     write(b"new").unwrap();
     assert_eq!(
         read(path.clone()).unwrap(),
