@@ -64,6 +64,30 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         Err("build_not_quiescent".into())
     }
 
+    /// Capture failure diagnostics from this phase only. Reading ancillary output
+    /// must never change the process outcome or make a failed stage eligible.
+    pub(super) fn build_phase(
+        &self,
+        command: BuildCommand<'_>,
+        kind: &str,
+        log_path: &Path,
+    ) -> Result<super::phases::PhaseExit, String> {
+        let offset = if kind == "tests" {
+            command.log.metadata().ok().map(|m| m.len())
+        } else {
+            None
+        };
+        let result = self.build_output(command)?;
+        let mut exit = super::phases::PhaseExit::from(result.code);
+        if result.code != 0 && !result.interrupted {
+            if let Some(start) = offset.and_then(|n| usize::try_from(n).ok()) {
+                if let Ok(log) = read_owned(log_path, 0, 64 * 1024 * 1024) {
+                    exit.log = Some((log, start));
+                }
+            }
+        }
+        Ok(exit)
+    }
     pub(super) fn build_command(&self, command: BuildCommand<'_>) -> Result<i32, String> {
         self.build_output(command).map(|r| r.code)
     }

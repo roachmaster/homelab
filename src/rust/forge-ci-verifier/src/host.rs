@@ -357,19 +357,23 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     writeln!(log, "FORGE_FIXED_CHECK_START {index}")
                         .map_err(|_| "log_write_failed")?;
                     log.flush().map_err(|_| "log_write_failed")?;
-                    let code = match self.build_command(BuildCommand {
-                        argv: phase.argv.clone(),
-                        layout,
-                        uid: account.uid.as_raw(),
-                        gid: account.gid.as_raw(),
-                        active: &active,
-                        index,
-                        deadline,
-                        cancellation: cancellation.clone(),
-                        cancelled: &cancelled,
-                        log: &log,
-                    }) {
-                        Ok(code) => code,
+                    let exit = match self.build_phase(
+                        BuildCommand {
+                            argv: phase.argv.clone(),
+                            layout,
+                            uid: account.uid.as_raw(),
+                            gid: account.gid.as_raw(),
+                            active: &active,
+                            index,
+                            deadline,
+                            cancellation: cancellation.clone(),
+                            cancelled: &cancelled,
+                            log: &log,
+                        },
+                        &phase.kind,
+                        &log_path,
+                    ) {
+                        Ok(exit) => exit,
                         Err(reason) => {
                             let closed = match reason.as_str() {
                                 "session_isolation_failed"
@@ -402,6 +406,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                             });
                         }
                     };
+                    let code = exit.code;
                     progress(
                         &mut channel,
                         &json!({"action_id":action,"gate_manifest_sha256":request.gate_manifest_sha256,"index":index,"kind":"stage_completed","rc":code,"elapsed_ms":before.elapsed().as_millis(),"monotonic_ms":monotonic_ms()?}),
@@ -414,7 +419,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                                 .map_err(|_| "log_write_failed")?;
                         }
                     }
-                    Ok(code)
+                    Ok(exit)
                 },
             )?;
             if failure.is_none()
