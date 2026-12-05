@@ -76,6 +76,7 @@ allowed_edges:
   - { source: forge-scene, target: forge-repo-tools, kind: dev }
   - { source: forge-scene, target: forge-clients, kind: dev }
   - { source: forge-agent, target: forge-scene, kind: dev }
+  - { source: forge-agent, target: forge-ide-web-host, kind: dev }
   - { source: forge-agent, target: forge-core, kind: normal }
   - { source: forge-agent, target: forge-macros, kind: normal }
   - { source: forge-agent, target: forge-clients, kind: normal }

@@ -622,6 +622,7 @@ dependencies = [
  "forge-clients",
  "forge-core",
  "forge-ide",
+ "forge-ide-web-host",
  "forge-macros",
  "forge-remote",
  "forge-remote-https",

@@ -1,32 +1,15 @@
 //! Drive the installed command and its registered mTLS gateway. Observe file
 //! opens in the fixture to distinguish ingress refusals from downstream reads.
+use super::open_observer::{opens, watch};
 use super::support::{Fixture, Server};
 use forge_scene::bdd::{ensure, verify, Steps};
-use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+use nix::sys::inotify::Inotify;
 use serde_json::{json, Value};
-use std::{
-    io::{Read, Write},
-    path::Path,
-};
+use std::io::{Read, Write};
 
 const DISPATCH: &str = "/forge/v1/dispatch";
 const INSPECT: &str = r#"{"payload":{"kind":"project","alias":"workspace"}}"#;
 
-fn watch(path: &Path) -> Inotify {
-    let fd = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).unwrap();
-    fd.add_watch(path, AddWatchFlags::IN_OPEN).unwrap();
-    fd
-}
-fn opens(fd: &Inotify) -> usize {
-    match fd.read_events() {
-        Ok(events) => events
-            .iter()
-            .filter(|e| e.mask.contains(AddWatchFlags::IN_OPEN))
-            .count(),
-        Err(nix::errno::Errno::EAGAIN) => 0,
-        Err(e) => panic!("file observation failed: {e}"),
-    }
-}
 fn fields(destination: &str, expires: u64) -> String {
     format!("Forge-Envelope-Version: 1\r\nForge-Destination: {destination}\r\nForge-Contract-Version: 1\r\nForge-Target-Node: test-node\r\nForge-Target-Incarnation: test-host\r\nForge-Request-Id: request-17\r\nForge-Correlation-Id: campaign-9\r\nForge-Expires-Unix-Ms: {expires}\r\n")
 }
