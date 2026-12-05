@@ -18,13 +18,10 @@ impl WorkspaceCheckout<'_> {
         self.identity(attempt)?;
         let dir = self.workspace.join(".git/rebase-merge");
         self.plain(&dir)?;
-        if !self.fs.is_dir(dir).map_err(fs_error)? {
+        if !self.fs.is_dir(dir).map_err(fs_error)? && !self.merge_pending()? {
             return Ok(None);
         }
         self.trusted_metadata()?;
-        if !self.rebase_branch()? {
-            return Err(bad("interrupted rebase changed"));
-        }
         let old = format!("refs/forge/workspace/{old_lease}");
         let checkpoint = self.oid(&format!("{old}/checkpoint"))?;
         let main = self.oid(&format!("{old}/main"))?;
@@ -42,11 +39,24 @@ impl WorkspaceCheckout<'_> {
             ("main", main.clone()),
             ("feature", feature.clone()),
         ];
-        if ready.is_empty() {
-            self.check_rebase_input(&checkpoint, &feature)?;
-        } else {
-            self.check_rebase_input(&ready, &main)?;
+        self.validate_repair_state(&old, &main, &checkpoint)?;
+        if !ready.is_empty() {
             refs.push(("remote-ready", ready));
+        }
+        for field in [
+            "feature-tree",
+            "main-tree",
+            "feature-merge-input",
+            "main-merge-input",
+        ] {
+            let object = self.text(&[
+                "for-each-ref",
+                "--format=%(objectname)",
+                &format!("{old}/{field}"),
+            ])?;
+            if !object.is_empty() {
+                refs.push((field, object));
+            }
         }
         let paths = self.conflict_paths()?;
         if paths.is_empty() {

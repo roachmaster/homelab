@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 mod interrupted;
+mod projection;
 
 /// The Job controller persists this evidence before it requests verification.
 /// It contains both fetched objects and the last clean recoverable checkout.
@@ -77,7 +78,7 @@ impl<'a> WorkspaceCheckout<'a> {
             assignment,
         })
     }
-    fn git(&self, args: &[&str]) -> Result<Vec<u8>, CheckoutError> {
+    fn raw_git(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let mut cmd = vec![
             "--no-replace-objects",
             "-c",
@@ -100,9 +101,10 @@ impl<'a> WorkspaceCheckout<'a> {
             "push.followTags=false",
         ];
         cmd.extend_from_slice(args);
-        self.git
-            .run_bytes(&self.workspace, &cmd)
-            .map_err(git_failure)
+        self.git.run_bytes(&self.workspace, &cmd)
+    }
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>, CheckoutError> {
+        self.raw_git(args).map_err(git_failure)
     }
     fn text(&self, args: &[&str]) -> Result<String, CheckoutError> {
         Ok(String::from_utf8(self.git(args)?)
@@ -218,19 +220,7 @@ impl<'a> WorkspaceCheckout<'a> {
                         "repair grant differs from the saved workspace checkpoint",
                     ));
                 }
-                if self.rebase_branch()? {
-                    let remote = self.oid(&format!("{ns}/feature"))?;
-                    let ready = self.text(&[
-                        "for-each-ref",
-                        "--format=%(objectname)",
-                        &format!("{ns}/remote-ready"),
-                    ])?;
-                    if ready.is_empty() {
-                        self.check_rebase_input(&checkpoint, &remote)?;
-                    } else {
-                        self.check_rebase_input(&ready, &main)?;
-                    }
-                }
+                self.validate_repair_state(&ns, &main, &checkpoint)?;
                 Ok(())
             }
         }
@@ -351,13 +341,6 @@ impl<'a> WorkspaceCheckout<'a> {
             self.oid("refs/forge/observed-feature")?,
         ))
     }
-    fn rebase(&self, onto: &str, main: &str, checkpoint: &str) -> Result<(), CheckoutError> {
-        self.apply_rebase(
-            &["rebase", "--rebase-merges", "--no-autostash", onto],
-            main,
-            checkpoint,
-        )
-    }
     fn conflict_paths(&self) -> Result<Vec<String>, CheckoutError> {
         self.git(&["diff", "--name-only", "--diff-filter=U", "-z"])?
             .split(|b| *b == 0)
@@ -409,7 +392,7 @@ impl<'a> WorkspaceCheckout<'a> {
             return Err(bad("existing lease checkpoint requires resumption"));
         }
         // Never stage an unmerged index into a new checkpoint.
-        if !self.git(&["ls-files", "--unmerged", "-z"])?.is_empty() {
+        if self.merge_pending()? || !self.git(&["ls-files", "--unmerged", "-z"])?.is_empty() {
             return Err(bad("existing merge requires recovery"));
         }
         if !self
@@ -437,13 +420,20 @@ impl<'a> WorkspaceCheckout<'a> {
             &format!("{main}:{namespace}/main"),
             &format!("{remote}:{namespace}/feature"),
         ])?;
-        self.rebase(&remote, &main, &checkpoint)?;
+        self.rebase_stage(&namespace, false, &checkpoint, &remote, &main, &checkpoint)?;
         self.git(&[
             "update-ref",
             &format!("{namespace}/remote-ready"),
             &self.oid("HEAD")?,
         ])?;
-        self.rebase(&main, &main, &checkpoint)?;
+        self.rebase_stage(
+            &namespace,
+            true,
+            &self.oid("HEAD")?,
+            &main,
+            &main,
+            &checkpoint,
+        )?;
         self.receipt(a, main, remote, checkpoint)
     }
     fn receipt(
@@ -522,14 +512,15 @@ impl<'a> WorkspaceCheckout<'a> {
             self.apply_rebase(&["rebase", "--continue"], &main, &checkpoint)?;
         }
         if !remote_ready {
-            self.rebase(&remote, &main, &checkpoint)?;
+            self.rebase_stage(&ns, false, &checkpoint, &remote, &main, &checkpoint)?;
             self.git(&[
                 "update-ref",
                 &format!("{ns}/remote-ready"),
                 &self.oid("HEAD")?,
             ])?;
         }
-        self.rebase(&main, &main, &checkpoint)?;
+        let input = self.oid(&format!("{ns}/remote-ready"))?;
+        self.rebase_stage(&ns, true, &input, &main, &main, &checkpoint)?;
         self.receipt(attempt, main, remote, checkpoint)
     }
     fn check_rebase_input(&self, original: &str, upstream: &str) -> Result<(), CheckoutError> {
@@ -579,6 +570,9 @@ impl<'a> WorkspaceCheckout<'a> {
             };
             self.check_rebase_input(original, onto)?;
             self.git(&["rebase", "--abort"])?;
+        } else if self.merge_pending()? {
+            self.validate_repair_state(&ns, &main, &checkpoint)?;
+            self.git(&["merge", "--abort"])?;
         }
         self.branch()?;
         if !self.git(&["status", "--porcelain=v1", "-z"])?.is_empty() {

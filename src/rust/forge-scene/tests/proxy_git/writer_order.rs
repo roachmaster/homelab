@@ -212,3 +212,58 @@ fn stopped_writer_supplies_self_contained_commit_and_tree_to_an_empty_verifier_c
     std::os::unix::fs::symlink(&input, &stored).unwrap();
     assert!(receipt.read(&fs, &fixture.repo).is_err());
 }
+
+#[test]
+fn installed_writer_retains_edits_recorded_only_in_a_feature_merge() {
+    let mut world = Rebase::default();
+    world.git.seed().unwrap();
+    let f = world.git.fixture.as_ref().unwrap();
+    let g = f.git.as_ref();
+    git(g, &f.repo, &["switch", "-c", "topic"]);
+    super::save(g, &f.repo, "topic-only", "topic change");
+    git(g, &f.repo, &["switch", "feature/codex"]);
+    super::save(g, &f.repo, "first-parent", "feature change");
+    git(g, &f.repo, &["merge", "--no-ff", "--no-commit", "topic"]);
+    std::fs::write(f.repo.join("merge-only"), "integration edit").unwrap();
+    git(g, &f.repo, &["add", "--", "merge-only"]);
+    git(
+        g,
+        &f.repo,
+        &["commit", "-qm", "integrate topic with an amendment"],
+    );
+    std::fs::write(f.repo.join("dirty"), "pending change").unwrap();
+
+    world.execute().unwrap();
+    let f = world.git.fixture.as_ref().unwrap();
+    let proof = world.proof.as_ref().unwrap();
+    for (path, expected) in [
+        ("merge-only", "integration edit"),
+        ("topic-only", "topic change"),
+        ("first-parent", "feature change"),
+        ("main-only", "new-main"),
+        ("dirty", "pending change"),
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(f.repo.join(path)).ok().as_deref(),
+            Some(expected),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        git(f.git.as_ref(), &f.repo, &["rev-parse", "HEAD^{tree}"]),
+        proof.candidate_tree
+    );
+    git(
+        f.git.as_ref(),
+        &f.repo,
+        &["merge-base", "--is-ancestor", &f.main, &proof.candidate],
+    );
+    assert_eq!(
+        git(
+            f.git.as_ref(),
+            &f.remote,
+            &["rev-parse", "refs/heads/feature/codex"]
+        ),
+        proof.fetched_feature
+    );
+}

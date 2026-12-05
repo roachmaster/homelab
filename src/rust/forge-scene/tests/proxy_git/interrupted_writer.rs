@@ -337,3 +337,103 @@ fn a_confirmed_dead_sync_transfers_the_existing_conflict_and_original_refs_to_th
         f.main
     );
 }
+
+#[test]
+fn a_conflicting_merge_amendment_is_owner_repairable_and_abort_restores_its_graph() {
+    for abort in [false, true] {
+        let mut world = World::default();
+        world.seed().unwrap();
+        let f = world.fixture.as_ref().unwrap();
+        let dir = world.temp.as_deref().unwrap();
+        let g = f.git.as_ref();
+        git(g, &f.repo, &["switch", "-c", "topic"]);
+        super::save(g, &f.repo, "topic-only", "side history");
+        git(g, &f.repo, &["switch", "feature/codex"]);
+        super::save(g, &f.repo, "first-parent", "first parent history");
+        git(g, &f.repo, &["merge", "--no-ff", "--no-commit", "topic"]);
+        fs::write(f.repo.join("main-only"), "recorded only at integration").unwrap();
+        git(g, &f.repo, &["add", "--", "main-only"]);
+        git(
+            g,
+            &f.repo,
+            &["commit", "-qm", "integrate with independent change"],
+        );
+        let checkpoint = git(g, &f.repo, &["rev-parse", "HEAD"]);
+        let branch = git(g, &f.remote, &["rev-parse", "refs/heads/feature/codex"]);
+        let identity = |generation| json!({"lease":Uuid::new_v4(),"job_uid":Uuid::new_v4(),"pod_uid":Uuid::new_v4(),"generation":generation});
+        let order = |id: &Value, kind| {
+            let mut order = id.clone();
+            order["kind"] = json!(kind);
+            order["assignment"] = json!(f.assignment);
+            order["main"] = json!(f.main);
+            order
+        };
+        let first = identity(1);
+        let result = run(f, dir, g, &order(&first, "Sync")).unwrap();
+        let WriterMessage::Conflict { conflict } = result else {
+            panic!("a real source conflict must reach the branch owner: {result:?}")
+        };
+        assert_eq!(conflict.feature_revision, checkpoint);
+        assert_eq!(conflict.main_revision, f.main);
+        assert_eq!(conflict.paths, ["main-only"]);
+        assert_eq!(git(g, &f.repo, &["rev-parse", "MERGE_HEAD"]), f.main);
+        let next = identity(2);
+        let mut adopt = order(&next, "Sync");
+        adopt["stopped_predecessor"] = first;
+        let merge_head = f.repo.join(".git/MERGE_HEAD");
+        let pinned = fs::read(&merge_head).unwrap();
+        fs::write(&merge_head, format!("{}\n{}\n", f.main, checkpoint)).unwrap();
+        assert!(!matches!(
+            run(f, dir, g, &adopt),
+            Ok(WriterMessage::Conflict { .. })
+        ));
+        assert_eq!(git(g, &f.repo, &["rev-parse", "HEAD"]), checkpoint);
+        fs::write(&merge_head, pinned).unwrap();
+        let adopted = run(f, dir, g, &adopt).unwrap();
+        assert!(matches!(adopted,WriterMessage::Conflict{conflict: saved} if saved==conflict));
+        let mut repair = order(&identity(3), "Repair");
+        repair["repair"] = json!({"task_id":next["lease"],"conflict":conflict});
+        if abort {
+            repair["repair"]["stage"] = json!({"aborting":{"first_error":"owner could not resolve","retry_error":"owner cancelled"}});
+            assert!(
+                matches!(run_action(f,dir,g,&repair,"abort").unwrap(),WriterMessage::Aborted{checkpoint: saved} if saved==checkpoint)
+            );
+            assert_eq!(git(g, &f.repo, &["rev-parse", "HEAD"]), checkpoint);
+            assert_eq!(
+                fs::read_to_string(f.repo.join("main-only")).unwrap(),
+                "recorded only at integration"
+            );
+        } else {
+            fs::write(f.repo.join("main-only"), "owner integrated both edits").unwrap();
+            git(g, &f.repo, &["add", "--", "main-only"]);
+            let resolved = git(g, &f.repo, &["write-tree"]);
+            let result = run_action(f, dir, g, &repair, "continue").unwrap();
+            let WriterMessage::Prepared { checkout } = result else {
+                panic!("repair did not reach verification: {result:?}")
+            };
+            assert_eq!(checkout.candidate_tree, resolved);
+            assert_eq!(checkout.checkpoint, checkpoint);
+            assert!(checkout.bundle.is_some());
+            assert_eq!(
+                fs::read_to_string(f.repo.join("main-only")).unwrap(),
+                "owner integrated both edits"
+            );
+            assert_eq!(
+                fs::read_to_string(f.repo.join("topic-only")).unwrap(),
+                "side history"
+            );
+            git(
+                g,
+                &f.repo,
+                &["merge-base", "--is-ancestor", &f.main, &checkout.candidate],
+            );
+        }
+        assert_eq!(git(g, &f.repo, &["status", "--porcelain"]), "");
+        assert!(!f.repo.join(".git/MERGE_HEAD").exists());
+        assert_eq!(
+            git(g, &f.remote, &["rev-parse", "refs/heads/feature/codex"]),
+            branch
+        );
+        assert_eq!(git(g, &f.remote, &["rev-parse", "refs/heads/main"]), f.main);
+    }
+}
