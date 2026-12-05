@@ -422,3 +422,19 @@ pretending to be a GitHub browser job.
 - The `forge-kernel` rename is done: the crate is now `forge-system`
   (crate-dependency-tree.md section 10). The `forge-llama` and
   demo-crate decisions are done too: both removed from the workspace.
+
+### Protected broker and K3s smoke fixtures
+
+The main backend suite renders the broker chart through Forge, starts a disposable
+loopback `/usr/local/bin/nats-server` in a private directory, and checks that
+two independently authorized workspace consumers can settle the same wakeup.
+The protected runner supplies the qualified broker binary and Helm. The fixture
+generates credentials, chooses a fresh port and reaps its own server.
+
+The same suite requires `FORGE_K8S_LIVE_SMOKE=1`, `FORGE_SMOKE_KUBECONFIG`,
+`FORGE_SMOKE_CONTEXT`, a qualified non-placeholder `FORGE_SMOKE_IMAGE_DIGEST`,
+and a route from the protected runner to the newly created hello service
+(`FORGE_HELLO_PROBE_HOST` and `FORGE_HELLO_PROBE_PORT`). Provision these
+inputs on the designated disposable smoke cluster. The chart and HTTP reply
+must identify the same release, and the suite verifies namespace cleanup.
+Branch builds exercise the coordinator with recorded cluster I/O.

@@ -53,6 +53,8 @@ pub struct HelmContractReport {
     pub deployment_name: String,
     pub service_name: String,
     pub contract_configmap_name: String,
+    #[serde(default)]
+    pub release_id: Option<String>,
     pub image: String,
     pub has_network_policy: bool,
 }
@@ -61,12 +63,13 @@ fn verify_rendered_contract(
     docs: &[YamlValue],
     require_pinned_digest: bool,
     require_network_policy: bool,
-) -> Result<(String, String, String, String, bool), Vec<String>> {
+) -> Result<(String, String, String, Option<String>, String, bool), Vec<String>> {
     let mut violations = Vec::new();
     let mut deployment_name = None;
     let mut service_name = None;
     let mut service_account_sa = false;
     let mut contract_cm_name = None;
+    let mut release_id = None;
     let mut has_network_policy = false;
     let mut observed_image = String::new();
 
@@ -121,6 +124,12 @@ fn verify_rendered_contract(
                             "Contract ConfigMap `{name}` missing `data[\"contract.yaml\"]`"
                         ));
                     } else if let Ok(parsed) = serde_yaml_ng::from_str::<YamlValue>(raw_yaml) {
+                        release_id = parsed
+                            .get("release")
+                            .and_then(|r| r.get("release_id"))
+                            .and_then(YamlValue::as_str)
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned);
                         let live = parsed
                             .get("health")
                             .and_then(|h| h.get("liveness_path"))
@@ -314,6 +323,7 @@ fn verify_rendered_contract(
         deployment_name.unwrap_or_default(),
         service_name.unwrap_or_default(),
         contract_cm_name.unwrap_or_default(),
+        release_id,
         observed_image,
         has_network_policy,
     ))
@@ -327,18 +337,24 @@ pub fn validate_rendered_manifest(
 ) -> Result<HelmContractReport, K8sError> {
     let docs = parse_rendered_documents(manifest_yaml)?;
     match verify_rendered_contract(&docs, require_pinned_digest, require_network_policy) {
-        Ok((deployment_name, service_name, contract_configmap_name, image, has_network_policy)) => {
-            Ok(HelmContractReport {
-                release: String::new(),
-                namespace: String::new(),
-                document_count: docs.len(),
-                deployment_name,
-                service_name,
-                contract_configmap_name,
-                image,
-                has_network_policy,
-            })
-        }
+        Ok((
+            deployment_name,
+            service_name,
+            contract_configmap_name,
+            release_id,
+            image,
+            has_network_policy,
+        )) => Ok(HelmContractReport {
+            release: String::new(),
+            namespace: String::new(),
+            document_count: docs.len(),
+            deployment_name,
+            service_name,
+            contract_configmap_name,
+            release_id,
+            image,
+            has_network_policy,
+        }),
         Err(violations) => Err(K8sError::ContractViolation(violations)),
     }
 }

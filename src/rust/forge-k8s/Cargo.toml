@@ -26,7 +26,7 @@ serde_yaml_ng = "=0.10.0"
 sha2 = "0.10"
 
 [dev-dependencies]
-forge-clients = { path = "../forge-clients", features = ["process", "fs", "test-doubles"] }
+forge-clients = { path = "../forge-clients", features = ["process-streaming", "fs", "test-doubles"] }
 
 [lints]
 workspace = true
