@@ -1,6 +1,7 @@
 //! Transport-independent contract for publishing committed Forge events.
 
 pub mod consumer;
+pub mod delivery_advice;
 mod retry;
 
 pub use retry::RelayRetry;
@@ -198,6 +199,7 @@ pub enum OutboxResponse {
 pub enum DeliveryError {
     InvalidEvent(&'static str),
     Contract(&'static str),
+    Unavailable(String),
     Store(String),
     Publisher(String),
 }
@@ -207,6 +209,7 @@ impl fmt::Display for DeliveryError {
         match self {
             Self::InvalidEvent(reason) => write!(f, "invalid delivery event: {reason}"),
             Self::Contract(reason) => write!(f, "delivery port contract: {reason}"),
+            Self::Unavailable(reason) => write!(f, "delivery store unavailable: {reason}"),
             Self::Store(reason) => write!(f, "delivery store: {reason}"),
             Self::Publisher(reason) => write!(f, "delivery publisher: {reason}"),
         }

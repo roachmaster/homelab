@@ -8,6 +8,7 @@ use forge_clients::jetstream::{
 use forge_core::io_client::IoClient;
 use forge_work::event_delivery::{
     consumer::{AcknowledgeTask, TaskDeliveryConsumer, TaskDeliveryOutcome},
+    delivery_advice::{Advice, WatchedClaim},
     DeliveryError, DeliveryEvent, DeliveryKind,
 };
 use forge_work_worker::{
@@ -85,6 +86,21 @@ impl IoClient for BoundAck<'_> {
     }
 }
 
+struct BoundAdvice<'a>(AcknowledgeClient<'a>);
+
+impl IoClient for BoundAdvice<'_> {
+    type Request = Advice;
+    type Response = ();
+    type Error = DeliveryError;
+    fn execute(&self, request: Advice) -> Result<(), DeliveryError> {
+        match request {
+            Advice::InProgress => self.0.progress(),
+            Advice::RetryAfter(delay) => self.0.retry_after(delay),
+        }
+        .map_err(|error| DeliveryError::Publisher(error.to_string()))
+    }
+}
+
 impl WorkDeliveryPort for WorkerDelivery {
     fn claim(
         &mut self,
@@ -134,12 +150,19 @@ impl WorkDeliveryPort for WorkerDelivery {
                 delivery: &delivery,
             },
         };
-        let disposition = TaskDeliveryConsumer::new(
+        let watch = WatchedClaim::new(
             PgTaskClaim::new(&mut self.store, worker_id, incarnation, profiles),
-            ack,
+            BoundAdvice(AcknowledgeClient {
+                session: &self.broker,
+                delivery: &delivery,
+            }),
+            delivery.ack_wait(),
+            delivery.delivery_count().map_err(protocol)?,
         )
-        .consume(event)
         .map_err(protocol)?;
+        let disposition = TaskDeliveryConsumer::new(watch, ack)
+            .consume(event)
+            .map_err(protocol)?;
         match disposition {
             TaskDeliveryOutcome::Acquired {
                 lease,

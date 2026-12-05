@@ -4,7 +4,7 @@ use async_nats::jetstream::{
     consumer::{pull, AckPolicy, DeliverPolicy},
     message::PublishMessage,
     stream::{self, DiscardPolicy, RetentionPolicy, StorageType},
-    Context, Message,
+    AckKind, Context, Message,
 };
 use forge_core::io_client::IoClient;
 use futures_util::StreamExt;
@@ -65,9 +65,21 @@ pub struct PullRequest {
 }
 
 /// A delivery remains unacknowledged unless its consumer explicitly executes the ack port.
-pub struct Delivery(Message);
+pub struct Delivery(Message, Duration);
 
 impl Delivery {
+    /// Actual consumer policy from the broker, including existing durable consumers.
+    pub fn ack_wait(&self) -> Duration {
+        self.1
+    }
+
+    pub fn delivery_count(&self) -> Result<i64, JetStreamError> {
+        self.0
+            .info()
+            .map(|info| info.delivered)
+            .map_err(|_| failed("delivery metadata"))
+    }
+
     pub fn payload(&self) -> &[u8] {
         &self.0.payload
     }
@@ -102,6 +114,7 @@ impl IoClient for PullClient<'_> {
                 .get_consumer::<pull::Config>(&request.consumer)
                 .await
                 .map_err(|_| failed("consumer lookup"))?;
+            let ack_wait = consumer.cached_info().config.ack_wait;
             let mut batch = consumer
                 .batch()
                 .max_messages(1)
@@ -110,7 +123,7 @@ impl IoClient for PullClient<'_> {
                 .await
                 .map_err(|_| failed("pull"))?;
             match tokio::time::timeout(request.wait + Duration::from_secs(1), batch.next()).await {
-                Ok(Some(Ok(message))) => Ok(Some(Delivery(message))),
+                Ok(Some(Ok(message))) => Ok(Some(Delivery(message, ack_wait))),
                 Ok(None) => Ok(None),
                 _ => Err(failed("delivery")),
             }
@@ -121,6 +134,26 @@ impl IoClient for PullClient<'_> {
 pub struct AcknowledgeClient<'a> {
     pub session: &'a JetStreamSession,
     pub delivery: &'a Delivery,
+}
+
+impl AcknowledgeClient<'_> {
+    pub fn progress(&self) -> Result<(), JetStreamError> {
+        self.advise(AckKind::Progress)
+    }
+    pub fn retry_after(&self, delay: Duration) -> Result<(), JetStreamError> {
+        if delay.is_zero() || delay > Duration::from_secs(30) {
+            return Err(failed("invalid redelivery delay"));
+        }
+        self.advise(AckKind::Nak(Some(delay)))
+    }
+    fn advise(&self, kind: AckKind) -> Result<(), JetStreamError> {
+        self.session.runtime.block_on(async {
+            tokio::time::timeout(TIMEOUT, self.delivery.0.ack_with(kind))
+                .await
+                .map_err(|_| failed("delivery advisory timeout"))?
+                .map_err(|_| failed("delivery advisory"))
+        })
+    }
 }
 
 impl IoClient for AcknowledgeClient<'_> {
