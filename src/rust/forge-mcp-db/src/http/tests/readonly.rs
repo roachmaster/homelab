@@ -1,67 +1,11 @@
 //! Exercise the HTTP read tools and observe the registered query I/O boundary.
 use super::{application, authenticated};
 use crate::app::{McpApp, MCP_PATH};
-use crate::backend::{Cell, Param, QueryOutcome, SqlQueryRequest, ToolError};
 use crate::boot::assemble_backend_with;
+use crate::http::test_support::read_queries::Queries;
 use crate::http::test_support::wire::{request, transact};
-use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
-
-#[derive(Default)]
-struct Queries(Mutex<Vec<SqlQueryRequest>>);
-
-impl IoClient for Queries {
-    type Request = SqlQueryRequest;
-    type Response = QueryOutcome;
-    type Error = ToolError;
-    fn execute(&self, q: SqlQueryRequest) -> Result<QueryOutcome, ToolError> {
-        let out = if q.sql.starts_with("SELECT id FROM fixture") {
-            assert!(q.server_side && q.params.is_empty() && q.limit == 1);
-            assert!(matches!(q.offset, 0 | 1));
-            QueryOutcome {
-                columns: vec!["id".into()],
-                rows: vec![vec![Cell::Int(1 + q.offset)]],
-                has_more: q.offset == 0,
-            }
-        } else if q.sql.contains("FROM information_schema.tables AS t") {
-            assert!(q
-                .sql
-                .contains("pg_catalog.has_schema_privilege(n.oid, 'USAGE')"));
-            assert!(q
-                .sql
-                .contains("pg_catalog.has_any_column_privilege(c.oid, 'SELECT')"));
-            assert!(q.sql.contains("ORDER BY table_schema, table_name"));
-            assert!(
-                matches!(q.params.as_slice(),[Param::Text(Some(s)), Param::Int(2), Param::Int(0)] if s=="hidden")
-            );
-            QueryOutcome {
-                columns: vec!["table_schema".into(), "table_name".into()],
-                rows: vec![],
-                has_more: false,
-            }
-        } else if q.sql.contains("FROM information_schema.columns AS cols") {
-            assert!(q
-                .sql
-                .contains("pg_catalog.has_schema_privilege(n.oid, 'USAGE')"));
-            assert!(q.sql.contains(
-                "pg_catalog.has_column_privilege(c.oid, cols.ordinal_position::smallint, 'SELECT')"
-            ));
-            assert!(
-                matches!(q.params.as_slice(),[Param::Text(Some(s)), Param::Text(Some(t))] if s=="hidden" && t=="notes")
-            );
-            QueryOutcome {
-                columns: vec![],
-                rows: vec![],
-                has_more: false,
-            }
-        } else {
-            panic!("unexpected query at read-only boundary");
-        };
-        self.0.lock().unwrap().push(q);
-        Ok(out)
-    }
-}
+use std::sync::Arc;
 
 fn reader() -> (Arc<McpApp>, Arc<Queries>) {
     let (mut app, _) = application(false, 10);
@@ -105,7 +49,7 @@ fn query_guard_and_stale_cursors_do_not_reach_the_selected_database_client() {
             true
         );
     }
-    assert!(queries.0.lock().unwrap().is_empty());
+    assert!(queries.count() == 0);
     let sql = "SELECT id FROM fixture ORDER BY id";
     let first = rpc(&app, "query", json!({"sql":sql,"page_size":1}));
     let cursor = first["structuredContent"]["next_cursor"].as_str().unwrap();
@@ -125,7 +69,7 @@ fn query_guard_and_stale_cursors_do_not_reach_the_selected_database_client() {
             .unwrap()
             .contains("cursor does not match"));
     }
-    assert_eq!(queries.0.lock().unwrap().len(), 1);
+    assert_eq!(queries.count(), 1);
     let second = rpc(
         &app,
         "query",
@@ -133,7 +77,7 @@ fn query_guard_and_stale_cursors_do_not_reach_the_selected_database_client() {
     );
     assert_eq!(second["structuredContent"]["rows"], json!([[2]]));
     assert!(second["structuredContent"].get("next_cursor").is_none());
-    assert_eq!(queries.0.lock().unwrap().len(), 2);
+    assert_eq!(queries.count(), 2);
 }
 
 #[test]
@@ -156,5 +100,5 @@ fn metadata_binds_the_read_grants_and_omits_unreadable_catalog_rows() {
         .as_str()
         .unwrap()
         .contains("no readable table"));
-    assert_eq!(queries.0.lock().unwrap().len(), 2);
+    assert_eq!(queries.count(), 2);
 }
