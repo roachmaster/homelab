@@ -71,6 +71,31 @@ fn consumer_freeze_is_effect_free_and_duplicate_binding_rejects() {
         .is_err());
 }
 #[test]
+fn a_synchronized_named_branch_at_main_keeps_its_branch_gates_and_cache_scope() {
+    let source = request();
+    let mut spool = source.clone();
+    spool.candidate_commit = spool.expected_main.clone();
+    let branch = spool.branch_scope.clone();
+    spool.validate(&spool.action_id, &config()).unwrap();
+    let policy = &forge_jenkins::native_policy::native_phases_for_scope(&branch).unwrap();
+    assert!(policy.iter().any(|p| p.phase_id == "backend-memory"));
+    assert!(!policy.iter().any(|p| p.phase_id == "browser-journeys"));
+    assert!(forge_jenkins::native_policy::requires_workspace_line_coverage(&branch).unwrap());
+
+    spool.branch_scope = "main".into();
+    assert_eq!(
+        spool.validate(&spool.action_id, &config()).unwrap_err(),
+        "native_gate_contract_mismatch"
+    );
+    spool.gate_manifest_sha256 =
+        forge_jenkins::native_policy::native_gate_contract("main").unwrap();
+    spool.candidate_commit = source.candidate_commit;
+    assert_eq!(
+        spool.validate(&spool.action_id, &config()).unwrap_err(),
+        "invalid_main_scope"
+    );
+}
+#[test]
 fn admission_rejects_scope_identity_cache_and_unpinned_helpers() {
     let c = config();
     let r = request();
@@ -84,7 +109,13 @@ fn admission_rejects_scope_identity_cache_and_unpinned_helpers() {
     assert!(bad.validate(&r.action_id, &c).is_err());
     bad = r.clone();
     bad.candidate_commit = bad.expected_main.clone();
-    assert!(bad.validate(&r.action_id, &c).is_err());
+    bad.branch_scope = "detached".into();
+    bad.gate_manifest_sha256 =
+        forge_jenkins::native_policy::native_gate_contract("detached").unwrap();
+    assert_eq!(
+        bad.validate(&r.action_id, &c).unwrap_err(),
+        "invalid_branch_scope"
+    );
     let mut bad = c.clone();
     bad.cargo_cache = Some(json!({"enabled":true}));
     assert!(bad.validate().is_ok());

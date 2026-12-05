@@ -210,7 +210,9 @@ impl ActionRequest {
         if self.branch_scope == "main" && !config.portal_artifact_export {
             return Err("portal_artifact_export_required_on_main".into());
         }
-        if self.branch_scope != "main" && self.candidate_commit == self.expected_main {
+        // An explicitly scoped feature branch can converge exactly on main.
+        // Its frozen branch contract still requires an independent branch run.
+        if self.branch_scope == "detached" && self.candidate_commit == self.expected_main {
             return Err("invalid_branch_scope".into());
         }
         Ok(())
