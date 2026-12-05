@@ -26,6 +26,8 @@ pub enum RepairObservation {
 /// Terminal observations from a bound and stopped repair Pod.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RepairStop {
+    /// Supervisor proved the bound abort writer was killed before reporting restoration.
+    AbortOom,
     Failure(String),
     Restored(String),
 }
@@ -35,6 +37,8 @@ pub enum RepairDisposition {
     RetryScheduled,
     AbortScheduled,
     TerminalFailure,
+    /// The original repair remains fenced; no writer proved checkout restoration.
+    RestorationExhausted,
     Superseded,
 }
 

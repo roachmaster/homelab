@@ -152,6 +152,13 @@ pub struct WorkspaceLedger {
     recovery_target: Option<Target>,
     last_sync: Option<SyncReceipt>,
     failures: u8,
+    /// Consecutive supervisor-confirmed OOMs while restoring the original checkpoint.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    abort_ooms: u8,
+}
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 
 impl WorkspaceLedger {
@@ -168,6 +175,7 @@ impl WorkspaceLedger {
             recovery_target: None,
             last_sync: None,
             failures: 0,
+            abort_ooms: 0,
         })
     }
 
@@ -240,11 +248,9 @@ impl WorkspaceLedger {
                 return Acquire::Granted(self.attempt(*lease, target));
             }
         }
-        if self
-            .repair
-            .as_ref()
-            .is_some_and(|r| matches!(r.stage, RepairStage::Failed { .. }))
-        {
+        if self.repair.as_ref().is_some_and(|r| {
+            matches!(r.stage, RepairStage::Failed { .. }) || self.abort_ooms >= MAX_FAILURES
+        }) {
             return Acquire::RetryExhausted;
         }
         if self.writer.is_some() || self.repair.is_some() {
@@ -388,7 +394,7 @@ impl WorkspaceLedger {
         let repair = self.repair.as_ref()?;
         repair.stage.job_action()?;
         let target = self.repair_target.as_ref().or(self.desired.as_ref())?;
-        if holder.is_nil() || lease.is_nil() {
+        if holder.is_nil() || lease.is_nil() || self.abort_ooms >= MAX_FAILURES {
             return None;
         }
         let lease = match &self.writer {
@@ -443,6 +449,15 @@ impl WorkspaceLedger {
         use super::{RepairDisposition, RepairStop};
         if self.held_repair(holder, repair).is_none() {
             return Ok(RepairDisposition::Superseded);
+        }
+        if stop == RepairStop::AbortOom && repair.repair.stage.job_action() == Some("abort") {
+            self.abort_ooms = self.abort_ooms.saturating_add(1);
+            self.writer = None;
+            return Ok(if self.abort_ooms >= MAX_FAILURES {
+                RepairDisposition::RestorationExhausted
+            } else {
+                RepairDisposition::AbortScheduled
+            });
         }
         let next = match (&repair.repair.stage, stop) {
             (stage, RepairStop::Failure(reason))

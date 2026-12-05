@@ -17,6 +17,7 @@ use std::{
     fs,
     os::unix::net::UnixListener,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 struct Repositories {
@@ -83,6 +84,7 @@ impl Repositories {
 
 #[derive(Clone)]
 struct Node {
+    interrupt_abort: Arc<AtomicBool>,
     wire: Wire,
     repos: Arc<Repositories>,
 }
@@ -125,6 +127,18 @@ impl IoClient for Node {
                     .unwrap(),
             }
             .run(order)?;
+            // The pod dies after Git restored the checkpoint but before it can attest completion.
+            if matches!(
+                &outcome,
+                forge_work_worker::workspace_sync::WriterMessage::Aborted { .. }
+            ) && self.interrupt_abort.swap(false, Ordering::SeqCst)
+            {
+                let mut killed = done("writer", None);
+                killed["state"]["terminated"]["exitCode"] = json!(137);
+                killed["state"]["terminated"]["reason"] = json!("OOMKilled");
+                objects.pod.as_mut().unwrap()["status"] = json!({"phase":"Failed","containerStatuses":[killed],"initContainerStatuses":[done("verify-writer",None)]});
+                return Ok(reply);
+            }
             let (mut attachment, mut termination) = (Vec::new(), Vec::new());
             write_termination(&outcome, &mut attachment, &mut termination)?;
             let record = serde_json::from_slice(&termination).map_err(|e| e.to_string())?;
@@ -135,6 +149,7 @@ impl IoClient for Node {
 }
 
 struct Environment {
+    interrupt_abort: Arc<AtomicBool>,
     repos: Arc<Repositories>,
     db: Arc<WorkspaceDatabase>,
     wire: Wire,
@@ -154,6 +169,7 @@ impl Environment {
         let socket = repos.root.join("turn.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         Self {
+            interrupt_abort: Default::default(),
             repos,
             db,
             wire,
@@ -187,6 +203,7 @@ impl Environment {
             sessions,
             Cluster {
                 api: Node {
+                    interrupt_abort: self.interrupt_abort.clone(),
                     repos: self.repos.clone(),
                     wire: self.wire.clone(),
                 },
@@ -391,4 +408,59 @@ fn the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_r
         .scenarios,
         3
     );
+}
+
+#[test]
+fn an_interrupted_abort_requires_a_new_fenced_writer_to_attest_the_same_clean_checkpoint() {
+    let mut w = World::default();
+    w.start().unwrap();
+    w.env
+        .as_ref()
+        .unwrap()
+        .interrupt_abort
+        .store(true, Ordering::SeqCst);
+    w.exhaust().unwrap();
+    let e = w.env.as_ref().unwrap();
+    let interrupted = w.after.clone();
+    assert_eq!(interrupted["abort_ooms"], 1);
+    assert!(interrupted["repair"]["stage"].get("aborting").is_some());
+    assert_eq!(
+        interrupted["repair"]["task_id"],
+        w.before["repair"]["task_id"]
+    );
+    assert!(w.ordinary_held(e).unwrap());
+    let before = e.db.orders();
+    let aborts: Vec<_> = before
+        .values()
+        .filter(|row| row["repair"]["stage"].get("aborting").is_some())
+        .collect();
+    assert_eq!(aborts.len(), 2);
+    assert_ne!(aborts[0]["lease"], aborts[1]["lease"]);
+    assert_eq!(aborts[0]["repair"], aborts[1]["repair"]);
+    let a = grok_assignment();
+    // A replacement coordinator recovers the outstanding abort, without launching another repair.
+    let proxy =
+        installed_workspace_proxy_with(a.clone(), a.coordinator_id().unwrap(), e.db.clone())
+            .unwrap();
+    let mut health = CoordinatorHealth::default();
+    e.poll_writer().unwrap();
+    for _ in 0..3 {
+        assert!(e.exchange(&mut health, &proxy, Request::Turn).unwrap());
+    }
+    let terminal = e.db.committed_state().unwrap();
+    assert!(terminal["writer"].is_null());
+    assert_eq!(
+        terminal["repair"]["stage"]["failed"]["restored"],
+        e.repos.feature
+    );
+    assert_eq!(
+        git(&e.repos.root.join("checkout"), &["status", "--porcelain"]),
+        ""
+    );
+    assert_eq!(
+        git(&e.repos.root.join("checkout"), &["rev-parse", "HEAD"]),
+        e.repos.feature
+    );
+    assert_eq!(e.db.orders(), before);
+    assert_eq!(e.wire.0.lock().unwrap().creates, 5);
 }

@@ -178,6 +178,13 @@ impl IoClient for RepairOrders {
         let main = &a.repair.conflict.main_revision;
         match self.0.observe("Repair", a.lease, main, json!(a.repair))? {
             None => Ok(RepairObservation::Pending),
+            Some(WorkspaceJobResult::OomKilled) if a.repair.stage.job_action() == Some("abort") => {
+                Ok(RepairObservation::Stopped {
+                    writer_lease: a.lease,
+                    task_id: a.repair.task_id,
+                    outcome: RepairStop::AbortOom,
+                })
+            }
             Some(WorkspaceJobResult::OomKilled)
                 if a.repair.stage.job_action() == Some("continue") =>
             {

@@ -278,3 +278,59 @@ fn an_oom_before_conflict_evidence_keeps_its_target_across_new_main_and_restart(
         "b".repeat(40)
     );
 }
+
+#[test]
+fn an_oom_during_restoration_retries_only_the_abort_and_never_claims_a_clean_checkout() {
+    use super::super::{RepairDisposition, RepairStop};
+    let mut ledger = ledger();
+    ledger.desire(target(1, "a")).unwrap();
+    let attempt = acquire(&mut ledger, id(1), id(2));
+    ledger
+        .settle_sync(id(1), attempt.clone(), conflict(&attempt))
+        .unwrap();
+    for (next, disposition) in [
+        (3, RepairDisposition::RetryScheduled),
+        (4, RepairDisposition::AbortScheduled),
+    ] {
+        let held = ledger.acquire_repair(id(1), id(next)).unwrap();
+        assert!(ledger
+            .stop_repair(id(1), &held, RepairStop::AbortOom)
+            .is_err());
+        assert_eq!(
+            ledger.stop_repair(id(1), &held, RepairStop::Failure("conflict".into())),
+            Ok(disposition)
+        );
+    }
+    for index in 0..MAX_FAILURES {
+        let held = ledger
+            .acquire_repair(id(1), id(10 + u128::from(index)))
+            .unwrap();
+        assert_eq!(held.repair.stage.job_action(), Some("abort"));
+        assert_eq!(
+            ledger.stop_repair(id(9), &held, RepairStop::AbortOom),
+            Ok(RepairDisposition::Superseded)
+        );
+        let outcome = ledger
+            .stop_repair(id(1), &held, RepairStop::AbortOom)
+            .unwrap();
+        let expected = if index + 1 == MAX_FAILURES {
+            RepairDisposition::RestorationExhausted
+        } else {
+            RepairDisposition::AbortScheduled
+        };
+        assert_eq!(outcome, expected);
+        assert_eq!(
+            ledger.stop_repair(id(1), &held, RepairStop::AbortOom),
+            Ok(RepairDisposition::Superseded)
+        );
+        ledger = serde_json::from_value(serde_json::to_value(&ledger).unwrap()).unwrap();
+    }
+    ledger.desire(target(2, "b")).unwrap();
+    assert!(ledger.acquire_repair(id(1), id(20)).is_none());
+    assert!(!ledger.acquire_feature(id(22)));
+    assert_eq!(ledger.acquire_sync(id(1), id(24)), Acquire::RetryExhausted);
+    assert!(matches!(
+        ledger.repair.as_ref().unwrap().stage,
+        RepairStage::Aborting { .. }
+    ));
+}
