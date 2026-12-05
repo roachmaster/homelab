@@ -170,6 +170,44 @@ pub(crate) fn atomic_bytes(path: &Path, raw: &[u8], owner: u32, group: u32) -> R
     sync_dir(path.parent().ok_or("receipt_parent_missing")?)
 }
 
+/// Publish under an exclusive final name. A concurrent or interrupted writer
+/// may have installed these exact bytes; a different inventory is a conflict.
+pub(crate) fn publish_immutable(
+    parent: &Path,
+    name: &str,
+    raw: &[u8],
+    reader: u32,
+) -> Result<(), String> {
+    use nix::{
+        errno::Errno,
+        fcntl::{renameat2, RenameFlags},
+    };
+    let owner = nix::unistd::geteuid().as_raw();
+    no_symlink_components(parent)?;
+    directory(parent, owner)?;
+    let dir = File::open(parent).map_err(|_| "release_directory_unavailable")?;
+    let pending = format!(".release-inputs-{}", uuid::Uuid::new_v4());
+    let temporary = parent.join(&pending);
+    write_new(&temporary, raw, owner, reader, 0o440)?;
+    let result = renameat2(
+        &dir,
+        pending.as_str(),
+        &dir,
+        name,
+        RenameFlags::RENAME_NOREPLACE,
+    );
+    if result.is_err() {
+        fs::remove_file(temporary).map_err(|_| "release_stage_cleanup_failed")?;
+    }
+    match result {
+        Ok(()) => (),
+        Err(Errno::EEXIST) if read_owned(&parent.join(name), owner, raw.len())? == raw => (),
+        Err(Errno::EEXIST) => return Err("release_input_replay_changed".into()),
+        Err(_) => return Err("release_input_publish_failed".into()),
+    }
+    sync_dir(parent)
+}
+
 #[cfg(test)]
 #[path = "filesystem_test.rs"]
 mod tests;

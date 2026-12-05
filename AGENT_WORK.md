@@ -10,6 +10,27 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
+At published checkpoint `97c64f3b`, eleven branch gates passed. Matched LLVM
+coverage was 161,641 of 222,128 lines (72.769304185%); 60,487 were uncovered.
+Of the 884 ledger rows, 691 have a typed branch receipt, 191 are unmatched and
+two link to historical regressions. The archive, including the ledger, per-file
+LLVM/AST mapping, and commands, is Drive file `1i7b-rqp0Y0dibEjMQCtMYdqXEEhEZcVe`.
+Open protected runs include disposable PostgreSQL 16, real broker deliveries,
+browser journeys and cluster smoke for the tested candidate.
+
+`106920f7` verifies signed Cloudflare identity in both installed origins with
+local transport tests and rendered policy mounts. `6f8a72e1` fixes a real Git
+rebase that had silently dropped a change committed during a feature merge.
+The writer pins the complete integrated tree. A genuine conflict reaches the
+owner, and a stopped writer's successor can continue or abort to the original
+checkpoint. See `merge-amendment-red.log` and `merge-amendment-final.log`.
+
+The protected native main host now builds all five declared service roles and
+captures an immutable candidate-bound inventory alongside the existing portal
+export. This evidence precedes independent rebuild, global PVC publication
+and role activation. See `release-inventory-rerun.log`. New service binaries and
+policy digests require the usual protected release before live qualification.
+
 At published checkpoint `22d76354`, all eleven recorded branch checks passed.
 LLVM covered 160,309 of 221,611 executable lines (72.3380157%). The ledger
 matched 682 typed branch scenarios, with 200 unmatched and two historical.

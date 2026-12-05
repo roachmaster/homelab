@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -242,6 +242,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let mut stages = Vec::new();
         let mut failure = None;
         let mut sealed = None;
+        let mut release_inputs = None;
         let mut workspace_lines = None;
         let mut source = None;
         let mut cache_key = None;
@@ -471,68 +472,27 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                 if !self.config.portal_artifact_export {
                     return Err("portal_artifact_export_required_on_main".into());
                 }
-                // The Rust UI compiler prints exactly one ASSETS path. It is a
-                // location hint only; sealing validates containment and content.
-                let commands = vec![
-                    vec![
-                        self.config
-                            .toolchain
-                            .join("bin/cargo")
-                            .to_string_lossy()
-                            .into_owned(),
-                        "build".into(),
-                        "--manifest-path".into(),
-                        "src/rust/Cargo.toml".into(),
-                        "--offline".into(),
-                        "--locked".into(),
-                        "--release".into(),
-                        "-p".into(),
-                        "forge-ide-web-host".into(),
-                        "--jobs".into(),
-                        "2".into(),
-                    ],
-                    vec!["/usr/bin/make".into(), "ui-check".into()],
-                ];
-                for (index, argv) in commands.into_iter().enumerate() {
-                    let before = Instant::now();
-                    let offset = fs::metadata(&log_path)
-                        .map_err(|_| "log_unavailable")?
-                        .len();
-                    let code = self.build_command(BuildCommand {
-                        argv: argv.clone(),
-                        layout,
-                        uid: account.uid.as_raw(),
-                        gid: account.gid.as_raw(),
-                        active: &active,
-                        index: 1000 + index,
-                        deadline,
-                        cancellation: cancellation.clone(),
-                        cancelled: &cancelled,
-                        log: &log,
-                    })?;
-                    stages.push(json!({"name":format!("portal_artifact_{index}"),"status":if code==0{"passed"}else{"failed"},"returncode":code,"elapsed_ms":before.elapsed().as_millis()}));
-                    if code != 0 {
-                        return Err("artifact_build_failed".into());
-                    }
-                    artifact_commands.push(json!({"argv":argv,"returncode":code}));
-                    if index == 1 {
-                        let bytes = read_owned(&log_path, 0, 64 * 1024 * 1024)?;
-                        let region = bytes
-                            .get(offset as usize..)
-                            .ok_or("artifact_log_span_invalid")?;
-                        let paths: Vec<_> = region
-                            .split(|b| *b == b'\n')
-                            .filter_map(|l| l.strip_prefix(b"ASSETS "))
-                            .collect();
-                        if paths.len() != 1 {
-                            return Err("artifact_assets_not_exact".into());
-                        }
-                        asset_path = Some(PathBuf::from(
-                            std::str::from_utf8(paths[0])
-                                .map_err(|_| "artifact_assets_non_utf8")?,
-                        ));
-                    }
-                }
+                let built = crate::release_inputs::build(
+                    &self.config.toolchain,
+                    &log_path,
+                    &mut stages,
+                    |index, argv| {
+                        self.build_command(BuildCommand {
+                            argv,
+                            layout,
+                            uid: account.uid.as_raw(),
+                            gid: account.gid.as_raw(),
+                            active: &active,
+                            index: 1000 + index,
+                            deadline,
+                            cancellation: cancellation.clone(),
+                            cancelled: &cancelled,
+                            log: &log,
+                        })
+                    },
+                )?;
+                asset_path = Some(built.assets);
+                artifact_commands = built.portal_commands;
             }
             check_clean(
                 &layout.source,
@@ -546,16 +506,33 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                 if cancelled.exists() {
                     cancellation.store(true, Ordering::SeqCst);
                 }
-                sealed = Some(crate::seal_portal_artifacts(crate::ArtifactSealRequest {
-                    identity: &request.artifact_identity(&raw),
-                    target: &layout.target,
-                    assets: &assets,
-                    commands: &artifact_commands,
-                    build_uid: account.uid.as_raw(),
-                    results: &self.config.results_root,
-                    reader_group: submitter.gid.as_raw(),
-                    cancelled: &cancellation,
-                })?);
+                let profile = match &cache_key {
+                    Some(key) => key.clone(),
+                    None => crate::cargo_profile::compatibility(
+                        &self.config,
+                        &request,
+                        layout,
+                        &self.process,
+                        deadline,
+                        cancellation.clone(),
+                    )?,
+                };
+                let (export, inputs) = crate::release_inputs::capture_release_artifacts(
+                    crate::ArtifactSealRequest {
+                        identity: &request.artifact_identity(&raw),
+                        target: &layout.target,
+                        assets: &assets,
+                        commands: &artifact_commands,
+                        build_uid: account.uid.as_raw(),
+                        results: &self.config.results_root,
+                        reader_group: submitter.gid.as_raw(),
+                        cancelled: &cancellation,
+                    },
+                    &layout.source,
+                    &profile,
+                )?;
+                release_inputs = Some(inputs);
+                sealed = Some(export);
             }
             if failure.is_none() {
                 if let (Some(lease), Some(key)) = (&cache_lease, &cache_key) {
@@ -650,6 +627,9 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             for (k, v) in object {
                 result[k] = v.clone();
             }
+        }
+        if let Some(inventory) = release_inputs {
+            result["release_build_inputs"] = inventory;
         }
         if let Some(export) = sealed {
             result["artifact_export"] =

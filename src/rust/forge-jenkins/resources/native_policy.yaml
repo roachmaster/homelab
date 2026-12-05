@@ -110,6 +110,7 @@ branch_tail_phases:
     logical_gate: in-memory-backend
 
 protected_paths:
+  - deploy/k8s/charts/forge-jetstream/files/release-roles.json
   - Makefile
   - src/rust/Cargo.toml
   - src/rust/Cargo.lock

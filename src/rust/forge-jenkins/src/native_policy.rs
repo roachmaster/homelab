@@ -292,6 +292,8 @@ pub fn native_policy_descriptor() -> Value {
         "protected_paths":NATIVE_PROTECTED_PATHS,"protected_prefixes":NATIVE_PROTECTED_PREFIXES,
         "protected_basenames":NATIVE_PROTECTED_BASENAMES,"protected_substrings":NATIVE_PROTECTED_SUBSTRINGS,
         "protected_name_prefixes":NATIVE_PROTECTED_NAME_PREFIXES,
+        "main_release_inputs":{"roles":crate::release_inputs::roles(),
+            "build":crate::release_inputs::build_arguments(),"inventory_version":1},
         "branch_workspace_measurement":{
             "collector":"cargo-llvm-cov","collector_version":"0.9.2","workspace":"src/rust/Cargo.toml",
             "test":crate::workspace_coverage::BUILD_AND_TEST,
