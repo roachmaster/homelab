@@ -9,6 +9,7 @@ use uuid::Uuid;
 pub fn pod_stopped(pod: &Value, namespace: &str, job_uid: Uuid, pod_uid: Uuid) -> bool {
     if job_uid.is_nil()
         || pod_uid.is_nil()
+        || job_uid == pod_uid
         || pod["apiVersion"] != "v1"
         || pod["kind"] != "Pod"
         || matches!(
@@ -70,7 +71,7 @@ pub fn pod_stopped(pod: &Value, namespace: &str, job_uid: Uuid, pod_uid: Uuid) -
                 && state.contains_key("terminated")
                 && !matches!(
                     exit["reason"].as_str(),
-                    Some("ContainerStatusUnknown" | "NodeLost")
+                    Some("ContainerStatusUnknown" | "NodeLost" | "NodeShutdown")
                 )
                 && exit["exitCode"]
                     .as_i64()
@@ -85,6 +86,21 @@ pub fn pod_stopped(pod: &Value, namespace: &str, job_uid: Uuid, pod_uid: Uuid) -
         });
         all && names.is_empty()
     })
+}
+
+/// An OOM event can prove loss of the writer, never the success of its Git operation.
+pub fn writer_oom_stopped(pod: &Value, namespace: &str, job: Uuid, uid: Uuid) -> bool {
+    pod_stopped(pod, namespace, job, uid)
+        && pod["status"]["phase"] == "Failed"
+        && pod["status"]["containerStatuses"]
+            .as_array()
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["name"] == "writer"
+                        && item["state"]["terminated"]["reason"] == "OOMKilled"
+                        && item["state"]["terminated"]["exitCode"].as_i64() == Some(137)
+                })
+            })
 }
 
 #[cfg(test)]

@@ -189,6 +189,7 @@ fn database_serializes_writers_on_an_assigned_claim() {
         evidence["pod"]["spec"]=serde_json::json!({"containers":[{"name":"writer"}]});
         evidence["pod"]["status"]["containerStatuses"]=serde_json::json!([{"name":"writer","state":{"terminated":{
             "exitCode":0,"finishedAt":"2026-12-05T07:00:00Z","message":evidence["outcome"].to_string()}}}]);
+        exercise_oom_stop(&cluster, lease, job, pod, &evidence).await;
         for _ in 0..2{assert!(supervisor.query_one(record,&[&lease,&job,&pod,&evidence]).await.unwrap().get::<_,bool>(0));}
         assert!(supervisor.query("SELECT * FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",&[&lease]).await.unwrap().is_empty());
         assert!(admin.query_one("SELECT recovered_at IS NOT NULL FROM forge_workspace_supervisor_api.workspace_stall_dead_letters WHERE lease=$1",&[&lease]).await.unwrap().get::<_,bool>(0));
@@ -200,6 +201,67 @@ fn database_serializes_writers_on_an_assigned_claim() {
         ..assignment.clone()
     });
     assert!(wrong.execute(acquire()).unwrap_err().contains("stored PVC"));
+}
+
+/// An actual supervisor transaction can persist a bound OOM once. Roll back the
+/// fixture transaction so ordinary writer settlement can independently reuse the lease.
+async fn exercise_oom_stop(
+    cluster: &DisposablePostgresCluster,
+    lease: Uuid,
+    job: Uuid,
+    pod: Uuid,
+    evidence: &serde_json::Value,
+) {
+    use serde_json::json;
+    let record = "SELECT forge_workspace_supervisor_api.record_oom($1,$2,$3,$4)";
+    let mut client = cluster.connect("forge_workspace_supervisor").await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let mut oom = evidence.clone();
+    oom["outcome"] = json!({"status":"oom_killed"});
+    oom["pod"]["status"]["phase"] = json!("Failed");
+    oom["pod"]["status"]["containerStatuses"][0]["state"]["terminated"] = json!({
+        "exitCode":137,"reason":"OOMKilled","finishedAt":"2026-12-05T07:01:00Z"
+    });
+    let attempt = async |obs: &serde_json::Value| -> bool {
+        tx.query_one(record, &[&lease, &job, &pod, obs])
+            .await
+            .unwrap()
+            .get(0)
+    };
+    for (field, val) in [
+        ("/pod/metadata/uid", json!(Uuid::new_v4())),
+        (
+            "/pod/status/containerStatuses/0/state/terminated/exitCode",
+            json!(0),
+        ),
+        (
+            "/pod/status/containerStatuses/0/state/terminated/reason",
+            json!("Error"),
+        ),
+        ("/pod/status/phase", json!("Unknown")),
+        (
+            "/pod/status/containerStatuses/0/state",
+            json!({"running":{}}),
+        ),
+    ] {
+        let mut rejected = oom.clone();
+        *rejected.pointer_mut(field).unwrap() = val;
+        assert!(!attempt(&rejected).await, "{field}");
+    }
+    assert!(attempt(&oom).await);
+    assert!(attempt(&oom).await);
+    let mut changed = oom.clone();
+    changed["pod"]["status"]["reason"] = json!("Evicted");
+    assert!(!attempt(&changed).await);
+    assert!(tx
+        .query(
+            "SELECT * FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",
+            &[&lease]
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    tx.rollback().await.unwrap();
 }
 
 /// Exercise deadline crossing, concurrent watchers, and refusal of a replaced Pod against PG16.

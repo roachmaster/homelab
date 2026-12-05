@@ -14,6 +14,9 @@ pub(super) fn observation(
     pod: &Value,
     read: impl FnOnce(usize) -> Result<String, String>,
 ) -> Result<Value, String> {
+    if super::writer_oom_stopped(pod, &intent.assignment.namespace, job, uid) {
+        return Ok(json!({"pod":pod,"outcome":super::WorkspaceJobResult::OomKilled}));
+    }
     if !pod_stopped(pod, &intent.assignment.namespace, job, uid) {
         return Err("bound writer stop is uncertain".into());
     }

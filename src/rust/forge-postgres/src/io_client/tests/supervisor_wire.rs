@@ -98,12 +98,17 @@ impl StatementClient for SupervisorWire {
                 });
                 Ok(one(FixtureColumn::new("bind_pod", Type::JSONB, &grant)))
             }
-            "SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)" => {
+            "SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)"
+            | "SELECT forge_workspace_supervisor_api.record_oom($1,$2,$3,$4)" => {
                 let lease: Uuid = arg(&s, 0, Type::UUID);
                 let row = observations.get_mut(&lease).unwrap();
                 assert_eq!(row["job_uid"], arg::<Uuid>(&s, 1, Type::UUID).to_string());
                 assert_eq!(row["pod_uid"], arg::<Uuid>(&s, 2, Type::UUID).to_string());
                 let evidence: Value = arg(&s, 3, Type::JSONB);
+                assert_eq!(
+                    s.sql.contains("record_oom"),
+                    evidence["outcome"]["status"] == "oom_killed"
+                );
                 assert!(row.get("stop").is_none());
                 row["stop"] = evidence.clone();
                 if evidence["outcome"]["status"] != "prepared" {

@@ -1,5 +1,5 @@
 //! No unobserved container or reused identity can release a writer lease.
-use super::pod_stopped;
+use super::{pod_stopped, writer_oom_stopped};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -54,5 +54,40 @@ fn terminal_pod_requires_exact_controller_and_each_declared_container_to_have_fi
         let mut changed = pod.clone();
         *changed.pointer_mut(ptr).unwrap() = value;
         assert!(!pod_stopped(&changed, "cicd", job, uid), "{ptr}");
+    }
+}
+
+#[test]
+fn only_current_oom_of_bound_writer_can_schedule_recovery() {
+    let job = Uuid::new_v4();
+    let pod = Uuid::new_v4();
+    let evidence = json!({"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"cicd","uid":pod,
+        "ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","uid":job,"controller":true}]},
+        "spec":{"containers":[{"name":"writer"},{"name":"helper"}]},
+        "status":{"phase":"Failed","containerStatuses":[
+            {"name":"writer","state":{"terminated":{"reason":"OOMKilled","exitCode":137,"finishedAt":"2026-12-05T07:00:00Z"}}},
+            {"name":"helper","state":{"terminated":{"reason":"Completed","exitCode":0,"finishedAt":"2026-12-05T07:00:01Z"}}}]}
+    });
+    assert!(writer_oom_stopped(&evidence, "cicd", job, pod));
+    assert!(!writer_oom_stopped(&evidence, "cicd", job, Uuid::new_v4()));
+    for (field, val) in [
+        ("/status/phase", json!("Succeeded")),
+        (
+            "/status/containerStatuses/0/state/terminated/reason",
+            json!("Error"),
+        ),
+        (
+            "/status/containerStatuses/0/state/terminated/exitCode",
+            json!(1),
+        ),
+        ("/status/containerStatuses/1/state", json!({"running":{}})),
+        (
+            "/status/containerStatuses/1/state/terminated/reason",
+            json!("NodeShutdown"),
+        ),
+    ] {
+        let mut different = evidence.clone();
+        *different.pointer_mut(field).unwrap() = val;
+        assert!(!writer_oom_stopped(&different, "cicd", job, pod), "{field}");
     }
 }

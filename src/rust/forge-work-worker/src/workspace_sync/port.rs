@@ -130,6 +130,8 @@ impl std::error::Error for SyncError {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkspaceJobResult {
+    /// The controller proved the bound writer was killed before it could attest its work.
+    OomKilled,
     RemoteChanged {
         observed: String,
     },

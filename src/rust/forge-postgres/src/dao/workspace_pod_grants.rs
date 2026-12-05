@@ -61,7 +61,11 @@ impl PgWriterGrants {
                 evidence,
             } => db
                 .call_bool(
-                    "SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)",
+                    if evidence["outcome"]["status"] == "oom_killed" {
+                        "SELECT forge_workspace_supervisor_api.record_oom($1,$2,$3,$4)"
+                    } else {
+                        "SELECT forge_workspace_supervisor_api.record_stop($1,$2,$3,$4)"
+                    },
                     &[&lease, &job, &pod, &evidence],
                 )
                 .map(GrantStoreResult::Recorded),

@@ -86,7 +86,17 @@ struct GrantEvidence {
     alerts: Vec<(String, String)>,
     turns_while_unknown: Vec<Turn>,
 }
-fn installed_flow(prepared: bool, wide: bool) -> GrantEvidence {
+#[derive(Clone, Copy, PartialEq)]
+enum WriterExit {
+    Prepared,
+    Conflict,
+    WideConflict,
+    Oom,
+}
+
+fn installed_flow(exit: WriterExit) -> GrantEvidence {
+    let wide = exit == WriterExit::WideConflict;
+    let prepared = exit == WriterExit::Prepared;
     let assignment:Assignment=serde_json::from_value(json!({"scope":{"owner":"mission-control","project":"homelab","agent":"grok"},"namespace":"cicd","claim":"forge-grok-proxy-smoke-workspace","branch":"feature/grok"})).unwrap();
     let main = "a".repeat(40);
     let db = Arc::new(WorkspaceDatabase::assigned(assignment.clone()));
@@ -193,6 +203,13 @@ fn installed_flow(prepared: bool, wide: bool) -> GrantEvidence {
         let p = state.pod.as_mut().unwrap();
         p["metadata"]["uid"] = json!(POD);
         p["status"] = json!({"phase":"Succeeded","containerStatuses":[done("writer",Some(&receipt))],"initContainerStatuses":[{"name":"verify-writer","state":{"running":{}}}]});
+        if exit == WriterExit::Oom {
+            p["status"]["phase"] = json!("Failed");
+            let mut terminated = done("writer", None);
+            terminated["state"]["terminated"]["reason"] = json!("OOMKilled");
+            terminated["state"]["terminated"]["exitCode"] = json!(137);
+            p["status"]["containerStatuses"] = json!([terminated]);
+        }
     }
     assert_eq!(supervisor.run(()).unwrap().refused, 1);
     assert_eq!(rival.run(()).unwrap(), Turn::Sync(SyncOutcome::Busy));
@@ -227,7 +244,18 @@ fn installed_flow(prepared: bool, wide: bool) -> GrantEvidence {
     assert_eq!(supervisor.run(()).unwrap().recorded, 1);
     assert_eq!(supervisor.run(()).unwrap().recorded, 0);
     let settlement = proxy.run(()).unwrap();
-    if prepared {
+    if exit == WriterExit::Oom {
+        assert_eq!(
+            settlement,
+            Turn::Sync(SyncOutcome::Settled(Settlement::RetryScheduled))
+        );
+        assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
+        let orders = db.orders();
+        assert_eq!(orders.len(), 2);
+        assert!(orders.iter().any(|(next, intent)| *next != lease
+            && intent["kind"] == "Sync"
+            && intent["assignment"] == json!(assignment)));
+    } else if prepared {
         assert_eq!(settlement, Turn::Sync(SyncOutcome::Pending));
         assert_eq!(rival.run(()).unwrap(), Turn::Sync(SyncOutcome::Busy));
     } else {
@@ -265,11 +293,16 @@ fn installed_flow(prepared: bool, wide: bool) -> GrantEvidence {
 }
 #[test]
 fn conflict_from_the_bound_container_reaches_one_branch_owner_repair() {
-    installed_flow(false, false);
+    installed_flow(WriterExit::Conflict);
 }
 #[test]
+fn an_oom_with_a_live_init_container_holds_the_writer_then_schedules_one_operational_retry() {
+    installed_flow(WriterExit::Oom);
+}
+
+#[test]
 fn a_finished_checkout_keeps_the_lease_until_independent_verification() {
-    installed_flow(true, false);
+    installed_flow(WriterExit::Prepared);
 }
 
 #[test]
@@ -306,7 +339,7 @@ fn a_stale_controller_cannot_recreate_a_bound_job_or_replace_a_newer_projection(
 
 #[test]
 fn oversized_conflict_reaches_the_same_owner_only_after_pod_and_digest_match() {
-    installed_flow(false, true);
+    installed_flow(WriterExit::WideConflict);
 }
 
 #[test]
@@ -322,7 +355,7 @@ fn installed_proxies_report_only_the_lease_that_reached_the_pod() {
             w.expected=Some(serde_json::from_value(json!({"scope":{"owner":"mission-control","project":"homelab","agent":"grok"},"namespace":"cicd","claim":"forge-grok-proxy-smoke-workspace","branch":"feature/grok"})).unwrap());
             Ok(())
         })
-        .when("another proxy already owns the write lease",|w,_|{w.receipt=Some(installed_flow(false,false));Ok(())})
+        .when("another proxy already owns the write lease",|w,_|{w.receipt=Some(installed_flow(WriterExit::Conflict));Ok(())})
         .then("the denied proxy starts no writable Pod and the current proxy reports using its own lease identity",|w,_|{
             let r=w.receipt.as_ref().unwrap();
             let owner=matches!(&r.settlement,Turn::Sync(SyncOutcome::Settled(Settlement::RepairQueued{task_id})) if task_id.to_string()==r.lease);
@@ -347,7 +380,7 @@ fn a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_o
     }
     let steps=Steps::<World>::new()
       .given("the K3s supervisor can enforce a maximum unknown-termination observation window",|_,_|Ok(()))
-      .when("a node partition leaves an expired writer Pod's status unknown past the observation deadline",|w,_|{w.receipt=Some(installed_flow(false,false));Ok(())})
+      .when("a node partition leaves an expired writer Pod's status unknown past the observation deadline",|w,_|{w.receipt=Some(installed_flow(WriterExit::Conflict));Ok(())})
       .then("Forge keeps write authority fenced to prevent split-brain corruption",|w,_|{
           let r=w.receipt.as_ref().unwrap();ensure(r.turns_while_unknown.len()==3 && r.turns_while_unknown.iter().all(|t|*t==Turn::Sync(SyncOutcome::Busy)) && r.job_creations==1,"unobserved Pod let another writer start")
       })

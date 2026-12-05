@@ -760,5 +760,6 @@ ORDER BY version;
 \ir verify-runtime-schema-admission.sql
 \ir verify-workspace-pod-grants.sql
 \ir verify-workspace-stall.sql
+\ir verify-workspace-oom.sql
 
 COMMIT;

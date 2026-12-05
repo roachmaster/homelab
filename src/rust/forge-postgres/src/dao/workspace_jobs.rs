@@ -77,6 +77,18 @@ impl WorkspaceOrders {
             };
             let outcome = serde_json::from_value(result["outcome"].clone())
                 .map_err(|_| bad("invalid workspace Job result"))?;
+            if outcome == WorkspaceJobResult::OomKilled {
+                return if forge_work_worker::workspace_sync::writer_oom_stopped(
+                    &result["pod"],
+                    &self.assignment.namespace,
+                    uid("job_uid")?,
+                    uid("pod_uid")?,
+                ) {
+                    Ok(Some(outcome))
+                } else {
+                    Err(bad("OOM result lacks exact terminal writer evidence"))
+                };
+            }
             let message = WriterMessage::from_pod(
                 &result["pod"],
                 &self.assignment.namespace,
@@ -134,6 +146,9 @@ impl IoClient for SyncOrders {
             .map_err(JobError::Uncertain)?
         {
             None => Ok(JobOutcome::Pending),
+            Some(WorkspaceJobResult::OomKilled) => Err(JobError::Retryable(
+                "bound workspace writer was OOMKilled".into(),
+            )),
             Some(WorkspaceJobResult::RemoteChanged { observed }) => {
                 Err(JobError::MainChanged(observed))
             }
@@ -165,6 +180,15 @@ impl IoClient for RepairOrders {
         let main = &a.repair.conflict.main_revision;
         match self.0.observe("Repair", a.lease, main, json!(a.repair))? {
             None => Ok(RepairObservation::Pending),
+            Some(WorkspaceJobResult::OomKilled)
+                if a.repair.stage.job_action() == Some("continue") =>
+            {
+                Ok(RepairObservation::Stopped {
+                    writer_lease: a.lease,
+                    task_id: a.repair.task_id,
+                    outcome: RepairStop::Failure("bound repair writer was OOMKilled".into()),
+                })
+            }
             Some(WorkspaceJobResult::Conflict { conflict })
                 if a.repair.stage.job_action() == Some("continue")
                     && conflict.main_revision == *main

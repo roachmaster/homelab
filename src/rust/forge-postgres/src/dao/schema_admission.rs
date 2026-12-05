@@ -3,7 +3,7 @@ use crate::error::AdapterError;
 use crate::io_client::StatementClient;
 use crate::tx::Tx;
 
-pub(crate) const REQUIRED_MIGRATION: i32 = 75;
+pub(crate) const REQUIRED_MIGRATION: i32 = 76;
 pub(crate) const BINARY_ABI: i32 = 1;
 pub(crate) const ADMIT: &str = "SELECT forge_schema_api.admit($1,$2)";
 

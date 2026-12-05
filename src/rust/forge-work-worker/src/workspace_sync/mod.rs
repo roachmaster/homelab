@@ -13,7 +13,7 @@ mod writer_observation;
 mod writer_receipt;
 mod writer_task;
 
-pub use termination::pod_stopped;
+pub use termination::{pod_stopped, writer_oom_stopped};
 pub use writer_message::WriterMessage;
 pub use writer_receipt::write_termination;
 pub use writer_task::{WorkspaceJobOrder, WorkspaceWriterTask, MAX_PROJECTED_BYTES};
