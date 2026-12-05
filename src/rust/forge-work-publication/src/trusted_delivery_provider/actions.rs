@@ -518,6 +518,9 @@ impl TrustedDeliveryPort {
         if verification["result"].as_str() != Some("SUCCESS")
             || verification["candidate_commit"].as_str() != Some(candidate.as_str())
             || verification["candidate_tree"].as_str() != Some(tree.as_str())
+            || request["gate_manifest_sha256"]
+                .as_str()
+                .is_none_or(|v| v.trim().is_empty())
             || verification["gate_manifest_sha256"] != request["gate_manifest_sha256"]
             || verification["cleanup_confirmed"].as_bool() != Some(true)
         {
@@ -654,10 +657,16 @@ impl TrustedDeliveryPort {
             &candidate,
             |method, path, payload| {
                 require_lease()?;
-                self.github_request(method, path, payload)
+                self.github_request(method, path, payload).map_err(|error| {
+                    if method == "POST" {
+                        DeliveryError::Unavailable("Main update acknowledgment is uncertain".into())
+                    } else {
+                        error
+                    }
+                })
             },
         )?;
-        if self.source_head(&project)? != candidate {
+        if !matches!(self.source_head(&project), Ok(head) if head == candidate) {
             return Ok(json!({
                 "status": "pending",
                 "receipt": receipt,

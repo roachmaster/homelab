@@ -15,7 +15,8 @@ BEGIN
         SELECT * INTO STRICT f FROM pg_proc WHERE oid=p.signature::regprocedure;
         IF f.proowner<>'forge_agent_owner'::regrole OR f.prosecdef<>p.definer
            OR f.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
-           OR encode(sha256(convert_to(f.prosrc,'UTF8')),'hex')<>p.digest
+           OR encode(sha256(convert_to(f.prosrc,'UTF8')),'hex')<>CASE WHEN p.signature='forge_agent.main_merge_admissible(text,text,text,uuid,uuid,boolean)'
+                AND EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=70) THEN 'ad3bc07b2cf0f4a501fa76b5fef4d16d125d10922f6ec1559e90e314c3f74cfd' ELSE p.digest END
            OR has_function_privilege('forge_coding_reconciler',f.oid,'EXECUTE')<>p.definer
            OR EXISTS (SELECT FROM aclexplode(coalesce(f.proacl,acldefault('f',f.proowner))) a
                        WHERE a.grantee<>f.proowner AND
@@ -30,3 +31,4 @@ BEGIN
     END IF;
 END;
 $verify$;
+\ir verify-expired-merge-observation.sql

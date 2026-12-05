@@ -27,7 +27,9 @@ SELECT owner_id,project_alias,id,id,agent_profile,'codex-reviewer',repeat('a',64
  FROM forge_agent.coding_tasks WHERE owner_id='fixture';
 INSERT INTO forge_external_workflow.actions(workflow_id,owner_id,project_alias,workflow_revision,kind,source_key,intent)
 SELECT w.workflow_id,w.owner_id,w.project_alias,w.revision,'merge',t.title,jsonb_build_object('fixture',t.title,
- 'candidate_commit',repeat('c',40),'candidate_tree',repeat('d',40),'integration_base',repeat('b',40))
+ 'candidate_commit',repeat('c',40),'candidate_tree',repeat('d',40),'integration_base',repeat('b',40),
+ 'gate_manifest_sha256',repeat('e',64),'verification',jsonb_build_object('result','SUCCESS','cleanup_confirmed',true,
+    'candidate_commit',repeat('c',40),'candidate_tree',repeat('d',40),'gate_manifest_sha256',repeat('e',64)))
  FROM forge_external_workflow.workflows w JOIN forge_agent.coding_tasks t ON t.id=w.root_task_id;
 "#;
 
@@ -319,4 +321,191 @@ fn mixed_workers_and_main_holds_fence_reobservation_before_the_same_action_can_w
     let reobserve = current.claim("restart").unwrap().unwrap();
     assert_eq!(reobserve.action_id, resumed.action_id);
     assert_eq!(reobserve.request["observation_only"], true);
+}
+
+#[test]
+fn expired_write_is_observed_without_reopening_execution_and_settles_once_under_the_root() {
+    let Some(f) = Fixture::start() else { return };
+    f.qualify_initial_head();
+    f.seed(
+        "UPDATE forge_external_workflow.actions SET generation=9998 WHERE source_key='first';
+        UPDATE forge_external_workflow.workflows SET enabled=false
+        WHERE root_task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='second')",
+    );
+    // A claimed generation this high normally observes before attempting another write.
+    let mut worker = f.store.create();
+    let previous = worker.claim("original").unwrap().unwrap();
+    let ambiguous = json!({"status":"pending","receipt":{},"summary":"transport lost"});
+    worker.checkpoint(&previous, &ambiguous).unwrap();
+    f.seed("UPDATE forge_external_workflow.actions SET generation=10000 WHERE source_key='first';
+        UPDATE forge_external_workflow.workflows SET phase='escalated'
+            WHERE root_task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='first');
+        SET forge.coding_owner='fixture';
+        SELECT forge_coding_reconciler_api.agent_branch_acquire('homelab','muse-db-primary','feature/muse','branch/muse',
+            'external_workflow',workflow_id,root_task_id,active_task_id)
+        FROM forge_external_workflow.workflows WHERE phase='escalated'");
+    let reservations = || {
+        let client =
+            f.rt.block_on(f.cluster.connect("forge_coding_reconciler"))
+                .unwrap();
+        f.rt.block_on(client.batch_execute("SET forge.coding_owner='fixture'"))
+            .unwrap();
+        f.rt.block_on(client.query_one(
+            "SELECT forge_coding_reconciler_api.agent_branch_reconcilable_reservations(10)",
+            &[],
+        ))
+        .unwrap()
+        .get::<_, serde_json::Value>(0)
+    };
+    assert_eq!(reservations(), json!([]));
+    let ticket = worker.claim("observer").unwrap().unwrap();
+    assert_eq!(ticket.kind, "expired_merge_observation");
+    assert_eq!(ticket.request["observation_only"], true);
+    assert!(worker.claim("competitor").unwrap().is_none());
+    let pending = json!({"status":"pending","receipt":{},"summary":"upstream unavailable"});
+    worker.checkpoint(&ticket, &pending).unwrap();
+    assert!(worker.claim("other-writer").unwrap().is_none());
+    f.seed("UPDATE forge_agent.expired_merge_observations SET next_poll=clock_timestamp()");
+    let next = worker.claim("replacement").unwrap().unwrap();
+    assert_eq!(next.action_id, ticket.action_id);
+    assert_ne!(next.token, ticket.token);
+    assert!(worker.renew(&ticket).is_err());
+    let pass = json!({"status":"merged","summary":"verified in upstream history","receipt":{
+        "workflow_id":next.workflow_id,"candidate_commit":"c".repeat(40),"merge_commit":"c".repeat(40),
+        "candidate_tree":"d".repeat(40),"expected_main":"b".repeat(40)
+    }});
+    let mut wrong = pass.clone();
+    wrong["receipt"]["candidate_tree"] = json!("1".repeat(40));
+    assert!(worker.checkpoint(&next, &wrong).is_err());
+    assert_eq!(worker.checkpoint(&next, &pass).unwrap(), pass);
+    assert_eq!(worker.checkpoint(&next, &pass).unwrap(), pass);
+    assert!(worker.checkpoint(&next, &wrong).is_err());
+    assert!(worker.checkpoint(&previous, &ambiguous).is_err());
+    let terminal = reservations();
+    assert_eq!(terminal.as_array().unwrap().len(), 1);
+    assert_eq!(terminal[0]["active_scope_id"], next.workflow_id);
+    assert_eq!(terminal[0]["terminal_reason"], "failed_terminal");
+    assert_eq!(terminal[0]["reservation_epoch"], 1);
+    f.seed("UPDATE forge_external_workflow.delivery_grants SET enabled=false");
+    assert!(
+        worker.checkpoint(&next, &pass).is_err(),
+        "replay after grant revocation"
+    );
+    f.seed("UPDATE forge_external_workflow.delivery_grants SET enabled=true");
+    let client = f.rt.block_on(f.cluster.connect("postgres")).unwrap();
+    let id = uuid::Uuid::parse_str(&next.action_id).unwrap();
+    let rows=f.rt.block_on(client.query(
+        "SELECT a.status,a.generation,o.settled,v.correlation_id=t.correlation_id
+           FROM forge_external_workflow.actions a JOIN forge_agent.expired_merge_observations o USING(action_id)
+           JOIN forge_agent.post_merge_verifications v ON v.source_action_id=a.action_id
+           JOIN forge_agent.coding_tasks t ON t.id=v.root_task_id WHERE a.action_id=$1", &[&id])).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<_, String>(0), "completed");
+    assert_eq!(rows[0].get::<_, i32>(1), 10000);
+    assert!(rows[0].get::<_, bool>(2) && rows[0].get::<_, bool>(3));
+    assert!(worker
+        .claim("still-waiting-for-new-main")
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn deadline_observer_keeps_the_project_until_a_changed_main_is_independently_registered() {
+    let Some(f) = Fixture::start() else { return };
+    f.qualify_initial_head();
+    f.seed("UPDATE forge_external_workflow.actions SET generation=10000 WHERE source_key='first'");
+    let mut worker = f.store.create();
+    let observer = worker.claim("observer").unwrap().unwrap();
+    let mut proof = json!({"status":"pending","summary":"observed base","receipt":{
+        "workflow_id":observer.workflow_id,"candidate_commit":"c".repeat(40),"merge_commit":"c".repeat(40),
+        "candidate_tree":"d".repeat(40),"expected_main":"b".repeat(40),"observed_unchanged_main":"b".repeat(40),
+        "observation_generation":observer.generation+1}});
+    assert!(worker.checkpoint(&observer, &proof).is_err());
+    assert!(worker.claim("competitor").unwrap().is_none());
+    proof["receipt"]["observation_generation"] = json!(observer.generation);
+    assert_eq!(
+        worker.checkpoint(&observer, &proof).unwrap()["status"],
+        "pending"
+    );
+    assert!(worker.claim("competitor").unwrap().is_none());
+    f.seed("UPDATE forge_agent.expired_merge_observations SET next_poll=clock_timestamp()");
+    let second = worker.claim("recheck").unwrap().unwrap();
+    let mut changed = proof.clone();
+    changed["status"] = json!("main_changed");
+    changed["receipt"]
+        .as_object_mut()
+        .unwrap()
+        .remove("observed_unchanged_main");
+    changed["receipt"]["observed_main"] = json!("a".repeat(40));
+    assert_eq!(
+        worker.checkpoint(&second, &changed).unwrap()["status"],
+        "pending"
+    );
+    // The real protected source observer registers the current Git OID. Its
+    // verification still controls all later Main admission.
+    use forge_work_publication::delivery_stores::DeliveryStorePort;
+    let db = forge_postgres::delivery_workers_adapter::PgDeliveryWorkers::new(PgConfig {
+        host: f.cluster.root.display().to_string(),
+        user: "forge_coding_reconciler".into(),
+        ..PgConfig::new("fixture")
+    });
+    db.delivery_observe(
+        "homelab",
+        "fixture/homelab",
+        &"a".repeat(40),
+        &"e".repeat(40),
+        Some(&"b".repeat(40)),
+    )
+    .unwrap();
+    f.seed("UPDATE forge_agent.expired_merge_observations SET next_poll=clock_timestamp()");
+    let third = worker.claim("recheck").unwrap().unwrap();
+    assert_eq!(
+        worker.checkpoint(&third, &changed).unwrap()["status"],
+        "main_changed"
+    );
+    assert!(worker
+        .claim("new-head-still-needs-verification")
+        .unwrap()
+        .is_none());
+}
+
+/// Legacy workers can settle a merge before its parent records the post-merge verification.
+/// An observer reconstructs only the missing link, preserving the accepted checkpoint.
+#[test]
+fn completed_orphan_retains_the_original_receipt_when_main_verification_is_recovered() {
+    let Some(f) = Fixture::start() else { return };
+    f.qualify_initial_head();
+    f.seed(
+        "UPDATE forge_external_workflow.workflows SET enabled=false
+        WHERE root_task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='second')",
+    );
+    let mut worker = f.store.create();
+    let write = worker.claim("writer").unwrap().unwrap();
+    let original = json!({"status":"merged","summary":"original","receipt":{"workflow_id":write.workflow_id,
+        "candidate_commit":"c".repeat(40),"merge_commit":"c".repeat(40),"expected_main":"b".repeat(40),
+        "candidate_tree":"d".repeat(40)}});
+    worker.checkpoint(&write, &original).unwrap();
+    f.seed("UPDATE forge_external_workflow.workflows SET phase='cancelled' WHERE enabled");
+    let observer = worker.claim("observer").unwrap().unwrap();
+    assert_eq!(observer.kind, "expired_merge_observation");
+    let mut observed = original.clone();
+    observed["summary"] = json!("rediscovered in protected upstream");
+    assert_eq!(worker.checkpoint(&observer, &observed).unwrap(), original);
+    assert_eq!(worker.checkpoint(&write, &original).unwrap(), original);
+    assert!(worker.claim("again").unwrap().is_none());
+    let client = f.rt.block_on(f.cluster.connect("postgres")).unwrap();
+    let row =
+        f.rt.block_on(client.query_one(
+            "SELECT v.merge_receipt, v.correlation_id=t.correlation_id,
+        o.predecessor_result, a.result FROM forge_agent.post_merge_verifications v
+        JOIN forge_external_workflow.actions a ON a.action_id=v.source_action_id
+        JOIN forge_agent.expired_merge_observations o USING(action_id)
+        JOIN forge_agent.coding_tasks t ON t.id=v.root_task_id WHERE a.source_key='first'",
+            &[],
+        ))
+        .unwrap();
+    assert_eq!(row.get::<_, serde_json::Value>(0), original);
+    assert!(row.get::<_, bool>(1));
+    assert_eq!(row.get::<_, serde_json::Value>(2), original);
+    assert_eq!(row.get::<_, serde_json::Value>(3), original);
 }

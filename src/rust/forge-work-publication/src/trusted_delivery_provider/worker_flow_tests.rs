@@ -28,6 +28,7 @@ struct State {
     expire_after: Option<usize>,
     blocked_by_other: bool,
     valid_owner: bool,
+    release_error: bool,
     checkpoints: Vec<Value>,
     next_claim: Option<(i64, String)>,
     effects: Vec<BranchEffect>,
@@ -153,6 +154,15 @@ impl ExternalDeliveryStorePort for Store {
             remote_pr_absent: remote_open_pr_confirmed_none,
             commit: merge_commit.map(str::to_string),
         });
+        if release_reason == "merged" {
+            assert_eq!(
+                self.state.borrow().checkpoints.last().unwrap()["status"],
+                "merged"
+            );
+        }
+        if self.state.borrow().release_error {
+            return Err(DeliveryStoreError::Store("cleanup unavailable".into()));
+        }
         Ok(json!({"released": true}))
     }
 }
@@ -627,4 +637,61 @@ fn a_transport_failure_or_branch_wait_cannot_reaffirm_an_older_merge_observation
         assert!(receipt.get("observed_unchanged_main").is_none());
         fixture.assert_finished();
     }
+}
+
+#[test]
+fn expired_merge_observer_cannot_write_or_reserve_a_workspace_even_with_writable_input() {
+    for head in [BASE, CANDIDATE] {
+        let fixture = DeliveryFixture::new();
+        fixture.main(head);
+        let mut request = scoped_request(valid_merge());
+        request["observation_only"] = json!(false);
+        let (mut worker, state) = worker(
+            &fixture,
+            "expired_merge_observation",
+            request,
+            State::default(),
+        );
+        assert!(worker.run_once().unwrap());
+        let state = state.borrow();
+        assert!(state.effects.is_empty());
+        assert_eq!(state.checkpoints.len(), 1);
+        let result = &state.checkpoints[0];
+        assert_eq!(result["receipt"]["candidate_commit"], CANDIDATE);
+        if head == BASE {
+            assert_eq!(result["status"], "pending");
+            assert_eq!(result["receipt"]["observed_unchanged_main"], BASE);
+            assert_eq!(result["receipt"]["observation_generation"], 7);
+        } else {
+            assert_eq!(result["status"], "merged");
+        }
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn losing_cleanup_after_confirmed_main_keeps_the_durable_merge_receipt() {
+    let fixture = DeliveryFixture::new();
+    fixture.main(CANDIDATE);
+    let (mut worker, state) = worker(
+        &fixture,
+        "merge",
+        scoped_request(valid_merge()),
+        State {
+            release_error: true,
+            valid_owner: true,
+            ..Default::default()
+        },
+    );
+    assert!(worker
+        .run_once()
+        .unwrap_err()
+        .contains("branch reconciliation pending"));
+    assert_eq!(state.borrow().checkpoints.len(), 1);
+    assert_eq!(
+        state.borrow().checkpoints[0]["receipt"]["merge_commit"],
+        CANDIDATE
+    );
+    assert!(!worker.run_once().unwrap());
+    fixture.assert_finished();
 }

@@ -119,7 +119,7 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
     ) -> Result<Option<ExternalDeliveryLease>, DeliveryStoreError> {
         let value = self.call(
             "forge_coding_reconciler_api",
-            "external_delivery_claim_v2",
+            "external_delivery_claim_v3",
             &[&self.owner.as_str(), &worker_id],
             true,
         )?;
@@ -137,12 +137,12 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
         let action_id = parse_uuid(&lease.action_id)?;
         let token = parse_uuid(&lease.token)?;
         let generation = lease.generation as i32;
-        let value = self.call(
-            "forge_external_workflow_delivery_api",
-            "renew",
-            &[&action_id, &generation, &token],
-            true,
-        )?;
+        let (schema, rpc) = if lease.kind == "expired_merge_observation" {
+            ("forge_coding_reconciler_api", "external_observation_renew")
+        } else {
+            ("forge_external_workflow_delivery_api", "renew")
+        };
+        let value = self.call(schema, rpc, &[&action_id, &generation, &token], true)?;
         Ok(value.unwrap_or(Value::Null))
     }
 
@@ -154,9 +154,17 @@ impl ExternalDeliveryStorePort for PgExternalDeliveryStore {
         let action_id = parse_uuid(&lease.action_id)?;
         let token = parse_uuid(&lease.token)?;
         let generation = lease.generation as i32;
+        let (schema, rpc) = if lease.kind == "expired_merge_observation" {
+            (
+                "forge_coding_reconciler_api",
+                "external_observation_checkpoint",
+            )
+        } else {
+            ("forge_external_workflow_delivery_api", "checkpoint")
+        };
         let value = self.call(
-            "forge_external_workflow_delivery_api",
-            "checkpoint",
+            schema,
+            rpc,
             &[&action_id, &generation, &token, &result],
             true,
         )?;

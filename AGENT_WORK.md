@@ -36,6 +36,19 @@ retains historical needs_reconcile on confirmed mutable conflicts. The full
 coverage attempt at `10ebb643` exposed four regressions in that saga and
 produced no accepted percentage. Requalify the repaired candidate.
 
+The matched run at `21ada1e6` covered 155,068 / 215,994 lines (71.792735%).
+Its JSON, LCOV, Rust AST line map and gate logs are in `check-21ada1e6`.
+M70 introduces a separate read-only lease to reconcile expired external
+merges and recover an accepted merge missing its root-correlated protected
+verification. Original accepted receipts survive replay. A changed main
+requires independent observation before settlement. An unchanged upstream
+base after an ambiguous, expired write keeps the reservation until there is
+positive remote evidence. Autonomous negative settlement of a delayed write
+requires an upstream action fence. Historical unfenced writers with an
+unresolved submission remain held. The periodic branch reconciler checks
+the epoch and open PRs before releasing a settled terminal workflow.
+Protect real contention and cutover assertions with disposable PostgreSQL 16.
+
 The Pod now stages Forge and vendor executables as one verified local bundle.
 Its staged proxy sends only a wake byte to a fixed Unix socket. A separate
 trusted coordinator uses the existing K3s peer-authenticated PostgreSQL socket

@@ -810,7 +810,13 @@ fn merge_reobserves_advanced_main_before_deciding_replay_or_new_review() {
 
 #[test]
 fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_reviewed_ref() {
-    for outcome in ["remote_changed", "main_changed", "pending", "merged"] {
+    for outcome in [
+        "remote_changed",
+        "main_changed",
+        "pending",
+        "merged",
+        "invalid_readback",
+    ] {
         let mut fixture = DeliveryFixture::new();
         fixture.main(BASE);
         fixture.git(
@@ -852,9 +858,13 @@ fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_review
                 BASE
             });
         }
-        if matches!(outcome, "pending" | "merged") {
+        if matches!(outcome, "pending" | "merged" | "invalid_readback") {
             fixture.update_main();
-            fixture.main(if outcome == "merged" { CANDIDATE } else { BASE });
+            if outcome == "invalid_readback" {
+                fixture.api("GET", "git/ref/heads/main", None, json!({"ref":"wrong"}));
+            } else {
+                fixture.main(if outcome == "merged" { CANDIDATE } else { BASE });
+            }
         }
         let result = fixture.port.merge(&valid_merge(), &lease_ok);
         if outcome == "remote_changed" {
@@ -863,7 +873,14 @@ fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_review
                 "Remote candidate identity changed"
             );
         } else {
-            assert_eq!(result.unwrap()["status"], outcome);
+            assert_eq!(
+                result.unwrap()["status"],
+                if outcome == "invalid_readback" {
+                    "pending"
+                } else {
+                    outcome
+                }
+            );
         }
         fixture.assert_finished();
     }

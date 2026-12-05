@@ -84,7 +84,7 @@ pub(super) fn bind(steps: Steps<World>) -> Steps<World> {
                 world.delivery_sessions.expect_tx(
                     TransactionMode::Default,
                     delivery_statements(ExpectedStatement::optional_row(
-                        "SELECT to_jsonb(forge_coding_reconciler_api.external_delivery_claim_v2($1, $2))",
+                        "SELECT to_jsonb(forge_coding_reconciler_api.external_delivery_claim_v3($1, $2))",
                         vec![BoundParam::text(owner), BoundParam::text(worker)],
                         Some(jsonb_row("to_jsonb", &lease_doc)),
                     )),
@@ -100,7 +100,7 @@ pub(super) fn bind(steps: Steps<World>) -> Steps<World> {
                 world.delivery_sessions.expect_tx(
                     TransactionMode::Default,
                     delivery_statements(ExpectedStatement::optional_row(
-                        "SELECT to_jsonb(forge_coding_reconciler_api.external_delivery_claim_v2($1, $2))",
+                        "SELECT to_jsonb(forge_coding_reconciler_api.external_delivery_claim_v3($1, $2))",
                         vec![BoundParam::text(owner), BoundParam::text(worker)],
                         None,
                     )),

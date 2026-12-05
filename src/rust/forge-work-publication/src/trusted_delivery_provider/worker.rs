@@ -200,7 +200,7 @@ impl ExternalDeliveryWorker {
         request["action_id"] = json!(action.action_id);
         request["workflow_id"] = json!(action.workflow_id);
         request["project_alias"] = json!(action.project_alias);
-        if action.kind == "merge" {
+        if matches!(action.kind.as_str(), "merge" | "expired_merge_observation") {
             request["observation_generation"] = json!(action.generation);
             // A new generation cannot checkpoint its predecessor's observation as its own.
             if let Some(previous) = request["previous_receipt"].as_object_mut() {
@@ -383,6 +383,10 @@ impl ExternalDeliveryWorker {
                 }
                 Ok(result)
             }
+            "expired_merge_observation" => {
+                request["observation_only"] = json!(true);
+                self.delivery.merge(&request, &require)
+            }
             "merge" => {
                 if let Some(reservation) = &branch_reservation {
                     let epoch = reservation["reservation_epoch"]
@@ -404,29 +408,7 @@ impl ExternalDeliveryWorker {
                         );
                     }
                 }
-                let result = self.delivery.merge(&request, &require)?;
-                if let Some(reservation) = branch_reservation
-                    .as_ref()
-                    .filter(|_| result["status"].as_str() == Some("merged"))
-                {
-                    let epoch = reservation["reservation_epoch"]
-                        .as_i64()
-                        .unwrap_or_default();
-                    require()?;
-                    self.dao
-                        .borrow_mut()
-                        .agent_branch_release(
-                            &action.project_alias,
-                            agent_profile.as_deref().unwrap_or_default(),
-                            &action.workflow_id,
-                            epoch,
-                            "merged",
-                            true,
-                            result["receipt"]["merge_commit"].as_str(),
-                        )
-                        .map_err(|error| DeliveryError::value(error.to_string()))?;
-                }
-                Ok(result)
+                self.delivery.merge(&request, &require)
             }
             "cancel" => {
                 let result = self.delivery.cancel(&request, &require)?;
@@ -475,6 +457,10 @@ impl ExternalDeliveryWorker {
                 "receipt": request["previous_receipt"].clone(),
                 "summary": "Trusted delivery observation is temporarily unavailable; retaining the same bounded action.",
             }),
+            Err(DeliveryError::Value(_)) if request["observation_only"] == true => json!({
+                "status":"pending","receipt":request["previous_receipt"],
+                "summary":"The protected source observation is incomplete. The original merge remains reserved."
+            }),
             Err(DeliveryError::Value(_)) => json!({
                 "status": "failed",
                 "receipt": {},
@@ -487,6 +473,28 @@ impl ExternalDeliveryWorker {
             .borrow_mut()
             .checkpoint(&action, &result)
             .map_err(|error| error.to_string())?;
+        if action.kind == "merge" && result["status"] == "merged" {
+            if let Some(reservation) = branch_reservation.as_ref() {
+                // The receipt precedes cleanup. An epoch mismatch or transport error
+                // leaves cleanup to the existing periodic branch reconciler.
+                self.dao
+                    .borrow_mut()
+                    .agent_branch_release(
+                        &action.project_alias,
+                        agent_profile.as_deref().unwrap_or_default(),
+                        &action.workflow_id,
+                        reservation["reservation_epoch"]
+                            .as_i64()
+                            .unwrap_or_default(),
+                        "merged",
+                        true,
+                        result["receipt"]["merge_commit"].as_str(),
+                    )
+                    .map_err(|error| {
+                        format!("Confirmed merge recorded; branch reconciliation pending: {error}")
+                    })?;
+            }
+        }
         Ok(true)
     }
 }
