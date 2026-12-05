@@ -1,7 +1,9 @@
 flowchart TD
     Boot["Pod startup and periodic proxy wake"] --> Socket["Installed proxy wakes trusted coordinator"]
     Merge["Confirmed main merge"] --> Desired[("Desired revision and outbox")]
-    Desired -.->|"Pending workspace event relay and subscriber"| Socket
+    Desired -->|"Reserved event"| Relay["Forge relay waits for JetStream publish acknowledgment"]
+    Relay --> Sub["Per-agent durable subscriber"]
+    Sub -->|"ACK after successful coordinator turn"| Socket
     Socket --> Store["Reconcile desired revision and single-writer lease"]
     Store --> Order[("Lease-fenced Sync or Repair Job order")]
     Order -.->|"Pending trusted Kubernetes controller"| Checkout["Git Job checkpoints dirty edits and fetches main and assigned feature ref"]

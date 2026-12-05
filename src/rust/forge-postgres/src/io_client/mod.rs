@@ -59,3 +59,7 @@ pub mod error;
 #[cfg(any(test, feature = "pg-fixture"))]
 #[path = "tests/pg_fixture.rs"]
 pub mod pg_fixture;
+
+#[cfg(any(test, feature = "test-doubles"))]
+#[path = "tests/workspace_fixture.rs"]
+pub mod workspace_fixture;

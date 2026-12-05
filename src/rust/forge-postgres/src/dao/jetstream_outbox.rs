@@ -17,6 +17,7 @@ pub struct PgOutbox {
     factory: DatabaseSessionFactory,
     session: Mutex<Option<DatabaseSession>>,
     relay_session: Uuid,
+    workspace: bool,
 }
 
 impl PgOutbox {
@@ -29,7 +30,14 @@ impl PgOutbox {
             factory,
             session: Mutex::new(None),
             relay_session: Uuid::new_v4(),
+            workspace: false,
         }
+    }
+
+    /// Select the independent merge-event queue on this owner-scoped session.
+    pub fn workspace_wakeups(mut self) -> Self {
+        self.workspace = true;
+        self
     }
 
     fn with_session<T>(
@@ -59,6 +67,9 @@ impl IoClient for PgOutbox {
 
     fn execute(&self, request: OutboxRequest) -> Result<OutboxResponse, DeliveryError> {
         match request {
+            OutboxRequest::PruneConfirmed { .. } if self.workspace => {
+                Err(DeliveryError::Contract("workspace history is retained"))
+            }
             OutboxRequest::PruneConfirmed { limit } => {
                 if !(1..=MAX_BATCH).contains(&limit) {
                     return Err(DeliveryError::Store("invalid retention batch size".into()));
@@ -81,6 +92,19 @@ impl IoClient for PgOutbox {
                     return Err(DeliveryError::Store("invalid relay batch size".into()));
                 }
                 let limit = limit as i32;
+                if self.workspace {
+                    let rows = self.with_session(|db| {
+                        db.query_rows(
+                            "SELECT * FROM forge_event_relay_api.pending_workspace($1,$2)",
+                            &[&self.relay_session, &limit],
+                        )
+                    })?;
+                    let events = rows
+                        .iter()
+                        .map(decode_workspace)
+                        .collect::<Result<_, _>>()?;
+                    return Ok(OutboxResponse::Pending(events));
+                }
                 let rows = self.with_session(|db| {
                     db.query_rows(
                         "SELECT * FROM forge_event_relay_api.pending($1,$2)",
@@ -98,7 +122,11 @@ impl IoClient for PgOutbox {
                 })?;
                 let accepted = self.with_session(|db| {
                     db.call_bool(
-                        "SELECT forge_event_relay_api.confirm($1,$2,$3,$4)",
+                        if self.workspace {
+                            "SELECT forge_event_relay_api.confirm_workspace($1,$2,$3,$4)"
+                        } else {
+                            "SELECT forge_event_relay_api.confirm($1,$2,$3,$4)"
+                        },
                         &[&self.relay_session, &event_id, &receipt.stream, &sequence],
                     )
                 })?;
@@ -115,6 +143,19 @@ impl IoClient for PgOutbox {
 
 fn store_error(error: AdapterError) -> DeliveryError {
     DeliveryError::Store(error.to_string())
+}
+
+fn decode_workspace(row: &DatabaseRow) -> Result<DeliveryEvent, DeliveryError> {
+    let invalid = |_| DeliveryError::Store("invalid pending workspace wakeup".into());
+    let event = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id: row.try_get("event_id").map_err(invalid)?,
+        kind: DeliveryKind::WorkspaceWake {
+            project: row.try_get("project_alias").map_err(invalid)?,
+        },
+    };
+    event.validate()?;
+    Ok(event)
 }
 
 fn decode_pending(row: &DatabaseRow) -> Result<DeliveryEvent, DeliveryError> {

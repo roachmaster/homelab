@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 pub const DELIVERY_SCHEMA_VERSION: u16 = 1;
 pub const TASK_STREAM: &str = "FORGE_TASKS";
+pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
+pub const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
 pub const TASK_SUBJECT_PREFIX: &str = "forge.tasks.dispatch";
 pub const RELEASE_SUBJECT: &str = "forge.releases.ready";
@@ -34,6 +36,7 @@ pub struct DeliveryEvent {
 pub enum DeliveryKind {
     TaskDispatch { task_id: Uuid, profile: String },
     ReleaseReady { version: String, roles: Vec<String> },
+    WorkspaceWake { project: String },
 }
 
 impl DeliveryEvent {
@@ -47,6 +50,11 @@ impl DeliveryEvent {
             DeliveryKind::TaskDispatch { task_id, profile } => {
                 if task_id.is_nil() || !identifier(profile, 64) {
                     return Err(DeliveryError::InvalidEvent("invalid task or profile"));
+                }
+            }
+            DeliveryKind::WorkspaceWake { project } => {
+                if !identifier(project, 64) {
+                    return Err(DeliveryError::InvalidEvent("invalid workspace project"));
                 }
             }
             DeliveryKind::ReleaseReady { version, roles } => {
@@ -73,6 +81,7 @@ impl DeliveryEvent {
                 format!("{TASK_SUBJECT_PREFIX}.{profile}")
             }
             DeliveryKind::ReleaseReady { .. } => RELEASE_SUBJECT.into(),
+            DeliveryKind::WorkspaceWake { .. } => WORKSPACE_SUBJECT.into(),
         }
     }
 
@@ -80,6 +89,7 @@ impl DeliveryEvent {
         match self.kind {
             DeliveryKind::TaskDispatch { .. } => TASK_STREAM,
             DeliveryKind::ReleaseReady { .. } => RELEASE_STREAM,
+            DeliveryKind::WorkspaceWake { .. } => WORKSPACE_STREAM,
         }
     }
 
@@ -95,6 +105,9 @@ impl DeliveryEvent {
                 "task_id": task_id.to_string(),
                 "profile": profile,
             }),
+            DeliveryKind::WorkspaceWake { project } => {
+                json!({"schema_version":schema_version,"kind":"workspace_wake","event_id":id,"project":project})
+            }
             DeliveryKind::ReleaseReady { version, roles } => json!({
                 "schema_version": schema_version,
                 "event_id": id,
@@ -114,7 +127,12 @@ impl DeliveryEvent {
         }
         let text = std::str::from_utf8(payload).map_err(|_| invalid.clone())?;
         let event = crate::strict_json::parse_strict(text).map_err(|_| invalid.clone())?;
-        if event.as_object().map(serde_json::Map::len) != Some(5) {
+        let fields = if event["kind"] == "workspace_wake" {
+            4
+        } else {
+            5
+        };
+        if event.as_object().map(serde_json::Map::len) != Some(fields) {
             return Err(invalid);
         }
         let schema_version = event["schema_version"]
@@ -126,6 +144,9 @@ impl DeliveryEvent {
             Some("task_dispatch") => DeliveryKind::TaskDispatch {
                 task_id: parse_id(&event["task_id"]).ok_or_else(|| invalid.clone())?,
                 profile: event["profile"].as_str().ok_or(invalid)?.to_owned(),
+            },
+            Some("workspace_wake") => DeliveryKind::WorkspaceWake {
+                project: event["project"].as_str().ok_or(invalid)?.to_owned(),
             },
             Some("release_ready") => DeliveryKind::ReleaseReady {
                 version: event["version"]

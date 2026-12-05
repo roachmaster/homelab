@@ -46,5 +46,18 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Unexpected JetStream retention privileges';
     END IF;
+    IF EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=67) AND
+       (SELECT count(*) FROM pg_proc p WHERE p.oid IN (
+            'forge_event_relay_api.pending_workspace(uuid,integer)'::regprocedure,
+            'forge_event_relay_api.confirm_workspace(uuid,uuid,text,bigint)'::regprocedure)
+         AND p.proowner='forge_agent_owner'::regrole AND p.prosecdef
+         AND p.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
+         AND (SELECT array_agg(grantee ORDER BY grantee) FROM aclexplode(p.proacl)
+              WHERE privilege_type='EXECUTE') = (SELECT array_agg(id ORDER BY id)
+              FROM unnest(ARRAY['forge_agent_owner'::regrole::oid,'forge_event_relay'::regrole::oid]) admitted(id))
+         AND NOT EXISTS (SELECT FROM aclexplode(p.proacl) WHERE grantee<>'forge_agent_owner'::regrole AND is_grantable)) <> 2
+    THEN
+        RAISE EXCEPTION 'Unexpected workspace relay authority';
+    END IF;
 END;
 $verify$;

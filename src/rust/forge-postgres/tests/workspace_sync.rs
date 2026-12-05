@@ -118,6 +118,8 @@ fn database_serializes_writers_on_an_assigned_claim() {
         let count: i64 = client.query_one("SELECT count(*) FROM forge_agent.workspace_merge_wakeups WHERE owner_id='mission-control' AND project_alias='homelab' AND published_at IS NULL",&[]).await.unwrap().get(0);
         assert_eq!(count,4);
     });
+
+    exercise_workspace_relay(&cluster, &runtime, &config);
     assert_eq!(second.execute(acquire()).unwrap(), acquired);
     assert!(matches!(
         first.execute(acquire()).unwrap(),
@@ -166,4 +168,58 @@ fn database_serializes_writers_on_an_assigned_claim() {
         ..assignment.clone()
     });
     assert!(wrong.execute(acquire()).unwrap_err().contains("stored PVC"));
+}
+
+fn exercise_workspace_relay(
+    cluster: &DisposablePostgresCluster,
+    rt: &tokio::runtime::Runtime,
+    config: &PgConfig,
+) {
+    use forge_postgres::jetstream_outbox::PgOutbox;
+    use forge_work::event_delivery::{
+        OutboxRequest, OutboxResponse, PublishReceipt, WORKSPACE_STREAM,
+    };
+    let make_relay = || {
+        PgOutbox::new(PgConfig {
+            user: "forge_event_relay".into(),
+            ..config.clone()
+        })
+        .workspace_wakeups()
+    };
+    rt.block_on(cluster.admin_exec(&["INSERT INTO forge_agent.jetstream_relay_owners(owner_id) VALUES ('mission-control') ON CONFLICT DO NOTHING"],false)).unwrap();
+    let publisher = make_relay();
+    let competitor = make_relay();
+    let pending = OutboxRequest::Pending { limit: 16 };
+    let OutboxResponse::Pending(events) = publisher.execute(pending.clone()).unwrap() else {
+        panic!("expected merge hints")
+    };
+    assert_eq!(events.len(), 4);
+    assert_eq!(
+        competitor.execute(pending.clone()).unwrap(),
+        OutboxResponse::Pending(vec![])
+    );
+    let wake = &events[0];
+    let confirm = |stream: &str, sequence| OutboxRequest::Confirm {
+        event_id: wake.event_id,
+        receipt: PublishReceipt {
+            stream: stream.into(),
+            sequence,
+        },
+    };
+    assert!(competitor.execute(confirm(WORKSPACE_STREAM, 12)).is_err());
+    assert!(publisher.execute(confirm("FORGE_RELEASES", 12)).is_err());
+    assert_eq!(
+        publisher.execute(confirm(WORKSPACE_STREAM, 12)).unwrap(),
+        OutboxResponse::Confirmed
+    );
+    assert_eq!(
+        publisher.execute(confirm(WORKSPACE_STREAM, 12)).unwrap(),
+        OutboxResponse::Confirmed
+    );
+    assert!(publisher.execute(confirm(WORKSPACE_STREAM, 13)).is_err());
+    let OutboxResponse::Pending(rest) = publisher.execute(pending).unwrap() else {
+        panic!("expected remaining hints")
+    };
+    assert_eq!(rest.len(), 3);
+    assert!(rest.iter().all(|e| e.event_id != wake.event_id));
 }

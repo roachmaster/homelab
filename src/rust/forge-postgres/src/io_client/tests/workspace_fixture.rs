@@ -1,0 +1,177 @@
+//! Stateful SQL boundary for exercising registered workspace clients across components.
+//! Transactions commit only after the caller's complete transaction body succeeds.
+use crate::io_client::{
+    DatabaseRow, FixtureColumn, Statement, StatementClient, StatementKind, StatementResult,
+    TransactionBody, TransactionClient, TransactionMode,
+};
+use crate::{AdapterError, Tx};
+use forge_work_worker::workspace_sync::{Assignment, SyncScope, Target};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use tokio_postgres::types::{FromSqlOwned, IsNull, Type};
+use uuid::Uuid;
+const SQL_LATEST: &str = "SELECT jsonb_build_object('sequence',sequence,'revision',revision) FROM forge_agent.workspace_main_target WHERE owner_id=$1 AND project_alias=$2";
+const SQL_LOCK: &str = "SELECT state FROM forge_agent.workspace_sync WHERE owner_id=$1 AND project_alias=$2 AND agent=$3 FOR UPDATE";
+const SQL_ENROLL: &str = "INSERT INTO forge_agent.workspace_sync (owner_id,project_alias,agent,namespace,claim,state) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner_id,project_alias,agent) DO NOTHING";
+const SQL_SAVE: &str = "UPDATE forge_agent.workspace_sync SET state=$4 WHERE owner_id=$1 AND project_alias=$2 AND agent=$3";
+
+#[derive(Default)]
+pub struct WorkspaceDatabase {
+    saved: Mutex<Option<Value>>,
+    desired: Mutex<Option<Target>>,
+    orders: Mutex<BTreeMap<Uuid, Value>>,
+    observation: Mutex<Option<Value>>,
+}
+impl WorkspaceDatabase {
+    pub fn desire(&self, target: Target) {
+        *self.desired.lock().unwrap() = Some(target);
+    }
+    pub fn orders(&self) -> BTreeMap<Uuid, Value> {
+        self.orders.lock().unwrap().clone()
+    }
+    pub fn observe(&self, evidence: Option<Value>) {
+        *self.observation.lock().unwrap() = evidence;
+    }
+}
+impl TransactionClient for WorkspaceDatabase {
+    fn execute(
+        &self,
+        mode: TransactionMode,
+        body: &mut TransactionBody<'_>,
+    ) -> Result<(), AdapterError> {
+        assert_eq!(mode, TransactionMode::Default);
+        let mut saved = self.saved.lock().unwrap();
+        let mut transaction = Row {
+            saved: saved.clone(),
+            desired: self.desired.lock().unwrap().clone(),
+            locked: false,
+            orders: self.orders.lock().unwrap().clone(),
+            observation: self.observation.lock().unwrap().clone(),
+        };
+        body(&mut Tx::new(&mut transaction))?;
+        *saved = transaction.saved;
+        *self.orders.lock().unwrap() = transaction.orders;
+        Ok(())
+    }
+}
+
+struct Row {
+    desired: Option<Target>,
+    saved: Option<Value>,
+    locked: bool,
+    orders: std::collections::BTreeMap<Uuid, Value>,
+    observation: Option<Value>,
+}
+
+fn arg<T: FromSqlOwned>(request: &Statement<'_>, index: usize, kind: Type) -> T {
+    let mut raw = Default::default();
+    assert!(matches!(
+        request.parameters[index]
+            .to_sql_checked(&kind, &mut raw)
+            .unwrap(),
+        IsNull::No
+    ));
+    T::from_sql(&kind, &raw).unwrap()
+}
+
+impl StatementClient for Row {
+    fn execute(&mut self, request: Statement<'_>) -> Result<StatementResult, AdapterError> {
+        let assignment = assignment();
+        assert_eq!(
+            arg::<String>(&request, 0, Type::TEXT),
+            assignment.scope.owner
+        );
+        assert_eq!(
+            arg::<String>(&request, 1, Type::TEXT),
+            assignment.scope.project
+        );
+        if request.sql == SQL_LATEST {
+            assert_eq!(request.kind, StatementKind::OptionalRow);
+            assert!(
+                self.locked,
+                "desired revision must be read after acquiring the workspace lock"
+            );
+            assert_eq!(request.parameters.len(), 2);
+            let row = self.desired.as_ref().map(|target| {
+                DatabaseRow::fixture(vec![FixtureColumn::new(
+                    "jsonb_build_object",
+                    Type::JSONB,
+                    &serde_json::json!(target),
+                )])
+            });
+            return Ok(StatementResult::OptionalRow(row));
+        }
+        assert_eq!(
+            arg::<String>(&request, 2, Type::TEXT),
+            assignment.scope.agent
+        );
+        match (request.sql, request.kind) {
+            (
+                "SELECT forge_agent.admit_workspace_job($1,$2,$3,$4,$5,$6,$7)",
+                StatementKind::OptionalRow,
+            ) => {
+                let kind = arg::<String>(&request, 5, Type::TEXT);
+                let lease = arg::<Uuid>(&request, 4, Type::UUID);
+                let holder = arg::<Uuid>(&request, 3, Type::UUID);
+                let main = arg::<String>(&request, 6, Type::TEXT);
+                let state = self.saved.as_ref().unwrap();
+                let writer = &state["writer"][&kind];
+                assert_eq!(writer["holder"], holder.to_string());
+                assert_eq!(writer["lease"], lease.to_string());
+                assert_eq!(writer["target"]["revision"], main);
+                let intent = serde_json::json!({"kind":kind,"assignment":state["assignment"],"main":main,"lease":lease,
+                    "repair":if kind=="Repair" {state["repair"].clone()} else {Value::Null}});
+                assert_eq!(
+                    self.orders.entry(lease).or_insert_with(|| intent.clone()),
+                    &intent
+                );
+                let mut receipt = self.observation.clone().unwrap_or_else(
+                    || serde_json::json!({"job_uid":null,"pod_uid":null,"result":null}),
+                );
+                receipt["intent"] = intent;
+                Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
+                    vec![FixtureColumn::new(
+                        "admit_workspace_job",
+                        Type::JSONB,
+                        &receipt,
+                    )],
+                ))))
+            }
+            (SQL_ENROLL, StatementKind::Execute) => {
+                assert_eq!(arg::<String>(&request, 3, Type::TEXT), assignment.namespace);
+                assert_eq!(arg::<String>(&request, 4, Type::TEXT), assignment.claim);
+                let existed = self.saved.is_some();
+                self.saved
+                    .get_or_insert_with(|| arg(&request, 5, Type::JSONB));
+                Ok(StatementResult::Affected(u64::from(!existed)))
+            }
+            (SQL_LOCK, StatementKind::OptionalRow) => {
+                self.locked = true;
+                let row = self.saved.as_ref().map(|value| {
+                    DatabaseRow::fixture(vec![FixtureColumn::new("state", Type::JSONB, value)])
+                });
+                Ok(StatementResult::OptionalRow(row))
+            }
+            (SQL_SAVE, StatementKind::Execute) => {
+                assert!(self.locked && self.saved.is_some());
+                self.saved = Some(arg(&request, 3, Type::JSONB));
+                Ok(StatementResult::Affected(1))
+            }
+            _ => panic!("unexpected workspace SQL: {}", request.sql),
+        }
+    }
+}
+
+pub fn assignment() -> Assignment {
+    Assignment {
+        scope: SyncScope {
+            owner: "owner".into(),
+            project: "homelab".into(),
+            agent: "grok".into(),
+        },
+        namespace: "cicd".into(),
+        claim: "grok-workspace".into(),
+        branch: "feature/grok".into(),
+    }
+}

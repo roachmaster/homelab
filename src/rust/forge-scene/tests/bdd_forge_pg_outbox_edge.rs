@@ -29,6 +29,8 @@ enum Sql {
     Pending(Vec<Uuid>),
     Confirm(Uuid),
     Prune(i32, Option<i32>),
+    WorkspacePending(Uuid),
+    WorkspaceConfirm(Uuid),
 }
 
 #[derive(Default)]
@@ -103,6 +105,37 @@ impl StatementClient for Session {
         }
         match action {
             Sql::Prune(_, _) => unreachable!(),
+            Sql::WorkspacePending(id) => {
+                assert_eq!(request.kind, StatementKind::Rows);
+                assert_eq!(
+                    request.sql,
+                    "SELECT * FROM forge_event_relay_api.pending_workspace($1,$2)"
+                );
+                assert_eq!(request.parameters.len(), 2);
+                assert_eq!(argument::<i32>(&request, 1, Type::INT4), LIMIT as i32);
+                Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+                    FixtureColumn::new("event_id", Type::UUID, &id),
+                    FixtureColumn::new("project_alias", Type::TEXT, &"homelab"),
+                ])]))
+            }
+            Sql::WorkspaceConfirm(id) => {
+                assert_eq!(request.kind, StatementKind::OptionalRow);
+                assert_eq!(
+                    request.sql,
+                    "SELECT forge_event_relay_api.confirm_workspace($1,$2,$3,$4)"
+                );
+                assert_eq!(request.parameters.len(), 4);
+                assert_eq!(argument::<Uuid>(&request, 1, Type::UUID), id);
+                assert_eq!(
+                    argument::<String>(&request, 2, Type::TEXT),
+                    "FORGE_WORKSPACES"
+                );
+                assert_eq!(argument::<i64>(&request, 3, Type::INT8), 8);
+                script.confirmed.push((relay, id));
+                Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
+                    vec![FixtureColumn::new("confirm_workspace", Type::BOOL, &true)],
+                ))))
+            }
             Sql::Pending(ids) => {
                 assert_eq!(request.kind, StatementKind::Rows);
                 assert_eq!(
@@ -312,4 +345,74 @@ fn relay_retention_is_bounded_and_uses_only_the_owner_database_port() {
         );
     }
     world.confirmed(&[]).unwrap();
+}
+
+#[test]
+fn workspace_merge_acknowledgment_loss_replays_the_same_event_before_confirming_the_outbox() {
+    struct WorkspaceBroker(Db);
+    impl IoClient for WorkspaceBroker {
+        type Request = DeliveryEvent;
+        type Response = PublishReceipt;
+        type Error = DeliveryError;
+        fn execute(&self, event: DeliveryEvent) -> Result<PublishReceipt, DeliveryError> {
+            let (id, settled) = self
+                .0
+                 .0
+                .lock()
+                .unwrap()
+                .publications
+                .pop_front()
+                .expect("unexpected wake");
+            assert_eq!(event.event_id, id);
+            assert_eq!(event.stream(), "FORGE_WORKSPACES");
+            assert_eq!(event.subject(), "forge.workspaces.wake");
+            let payload = event.to_payload()?;
+            assert_eq!(DeliveryEvent::from_payload(&payload)?, event);
+            assert_eq!(
+                event.kind,
+                DeliveryKind::WorkspaceWake {
+                    project: "homelab".into()
+                }
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&payload)
+                    .unwrap()
+                    .as_object()
+                    .unwrap()
+                    .len(),
+                4
+            );
+            if !settled {
+                return Err(DeliveryError::Publisher("lost acknowledgment".into()));
+            }
+            Ok(PublishReceipt {
+                stream: event.stream().into(),
+                sequence: 8,
+            })
+        }
+    }
+    let world = World::default();
+    world.expect(
+        [
+            Sql::WorkspacePending(FIRST),
+            Sql::WorkspacePending(FIRST),
+            Sql::WorkspaceConfirm(FIRST),
+        ],
+        [(FIRST, false), (FIRST, true)],
+    );
+    let sessions = DatabaseSessionFactory::with_provider(
+        PgConfig::new("mission-control"),
+        Arc::new(world.db.clone()),
+    );
+    let relay = OutboxRelay::new(
+        PgOutbox::with_sessions(sessions).workspace_wakeups(),
+        WorkspaceBroker(world.db.clone()),
+    );
+    assert!(matches!(
+        relay.run_once(LIMIT),
+        Err(DeliveryError::Publisher(_))
+    ));
+    assert!(world.db.0.lock().unwrap().confirmed.is_empty());
+    assert_eq!(relay.run_once(LIMIT), Ok(1));
+    world.confirmed(&[FIRST]).unwrap();
 }

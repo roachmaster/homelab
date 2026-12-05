@@ -19,6 +19,12 @@ rebases and can resume or abort a multi-commit repair. The verified publication
 port uses an explicit fetched feature OID and re-fetches on contested publication.
 Branch tests use two actual writers and a disposable bare remote.
 
+M67 adds owner-fenced relay reservation and acknowledgment for confirmed-merge wakeups.
+A distinct durable subscription per agent invokes the installed coordinator.
+A local Unix socket component replays a lost broker reply and asserts that the
+registered database providers retain one Job order and its original writer lease.
+The protected PG16 fixture checks relay contention and idempotent confirmation.
+
 M63 and M64 record confirmed merges and project connected successors. The
 external merge coordinator closes retry scope and records correlated completion.
 The scoped MCP bridge passes plan feedback to the native runner and retrieves

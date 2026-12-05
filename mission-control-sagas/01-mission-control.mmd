@@ -14,6 +14,6 @@ flowchart LR
     Proxy --> PVC[("Agent PVC")]
     Proxy -->|"Unix socket wake"| Control["Workspace coordinator"]
     Control -->|"Lease and Job order"| PG
-    NATS -.->|"Pending workspace subscriber"| Proxy
+    NATS -->|"Per-agent durable wakeup"| Control
     Control -.->|"Pending trusted Job controller"| Git["Assigned branch publication"]
     Portal -.->|"Protected receipt projection"| Receipts[("CI receipts")]

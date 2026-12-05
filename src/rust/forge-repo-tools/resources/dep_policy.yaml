@@ -131,6 +131,7 @@ allowed_edges:
   - { source: forge-work-publication, target: forge-work, kind: normal }
   - { source: forge-work-publication, target: forge-work-worker, kind: normal }
   - { source: forge-work-publication, target: forge-jenkins, kind: normal }
+  - { source: forge-host, target: forge-clients, kind: normal }
   - { source: forge-host, target: forge-core, kind: normal }
   - { source: forge-host, target: forge-work, kind: normal }
   - { source: forge-host, target: forge-work-worker, kind: normal }

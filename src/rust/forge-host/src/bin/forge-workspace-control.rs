@@ -66,6 +66,10 @@ fn run() -> Result<(), String> {
     let listener = UnixListener::bind(path).map_err(|e| e.to_string())?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o660)).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let (subscription_stop, subscription_stopped) = mpsc::channel();
+    let subscription = std::thread::spawn(move || {
+        forge_host::workspace_subscription::listen(&agent, subscription_stopped)
+    });
     let (stop, stopped) = mpsc::sync_channel(1);
     ctrlc::set_handler(move || {
         let _ = stop.try_send(());
@@ -82,6 +86,11 @@ fn run() -> Result<(), String> {
         }
         if stopped.recv_timeout(Duration::from_millis(250)) != Err(mpsc::RecvTimeoutError::Timeout)
         {
+            drop(subscription_stop);
+            drop(listener);
+            subscription
+                .join()
+                .map_err(|_| "workspace subscriber panicked")?;
             return Ok(());
         }
     }

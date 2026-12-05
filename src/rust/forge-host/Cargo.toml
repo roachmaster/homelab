@@ -17,6 +17,7 @@ test-doubles = [
 ]
 
 [dependencies]
+forge-clients = { path = "../forge-clients", features = ["jetstream"] }
 forge-core = { workspace = true }
 forge-postgres = { workspace = true }
 forge-work = { workspace = true }

@@ -286,7 +286,7 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         };
         let report = task.run(input.clone()).unwrap();
         let docs = parse_rendered_documents(&report.manifest_yaml).unwrap();
-        assert_eq!(docs.len(), 3);
+        assert_eq!(docs.len(), 4);
         let doc = |kind: &str| docs.iter().find(|doc| doc["kind"] == kind).unwrap();
         let claim = doc("PersistentVolumeClaim");
         assert_eq!(
@@ -359,6 +359,41 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         let policy = &doc("NetworkPolicy")["spec"];
         assert!(policy["ingress"].as_sequence().unwrap().is_empty());
         assert!(policy["egress"].as_sequence().unwrap().is_empty());
+        let wake = docs
+            .iter()
+            .find(|d| {
+                d["kind"] == "NetworkPolicy"
+                    && d["metadata"]["name"] == format!("{release}-workspace-wake")
+            })
+            .unwrap();
+        let egress = wake["spec"]["egress"].as_sequence().unwrap();
+        assert_eq!(egress.len(), 2);
+        assert_eq!(
+            egress[0]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"],
+            "forge-jetstream"
+        );
+        assert_eq!(egress[0]["ports"][0]["port"].as_i64(), Some(4222));
+        assert_eq!(
+            egress[1]["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
+            "kube-system"
+        );
+        assert_eq!(
+            egress[1]["to"][0]["podSelector"]["matchLabels"]["k8s-app"],
+            "kube-dns"
+        );
+        assert!(egress[1]["ports"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .all(|p| p["port"].as_i64() == Some(53)));
+        assert!(volumes.iter().any(|v| v["name"] == "workspace-broker"
+            && v["secret"]["secretName"] == format!("forge-jetstream-workspace-{agent}")
+            && v["secret"]["optional"].as_bool() == Some(true)));
+        assert!(run["volumeMounts"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .all(|m| m["name"] != "workspace-broker"));
         let control = pod["containers"]
             .as_sequence()
             .unwrap()
@@ -622,4 +657,82 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
         .unwrap()
         .iter()
         .any(|v| v["name"] == "job-cli" && v["emptyDir"].is_mapping()));
+}
+
+#[test]
+#[ignore = "requires helm binary installed on host"]
+fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers() {
+    use sha2::{Digest, Sha256};
+    let root = repo_root();
+    let mut helm = K8sConfig::default().helm;
+    helm.chart_root = root.join("deploy/k8s/charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let task = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let output = task
+        .run(HelmTemplateInput {
+            release: "forge-jetstream".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-jetstream".into(),
+            values_files: vec![
+                root.join("deploy/k8s/environments/mission-control/forge-jetstream.yaml")
+            ],
+            set_string_values: Default::default(),
+            set_values: Default::default(),
+        })
+        .unwrap();
+    let docs = parse_rendered_documents(&output.manifest_yaml).unwrap();
+    let config = docs.iter().find(|d| d["kind"] == "ConfigMap").unwrap()["data"]
+        ["nats-server.conf"]
+        .as_str()
+        .unwrap();
+    let template = &docs.iter().find(|d| d["kind"] == "StatefulSet").unwrap()["spec"]["template"];
+    let digest = format!("{:x}", Sha256::digest(config.as_bytes()));
+    assert_eq!(
+        template["metadata"]["annotations"]["checksum/configuration"].as_str(),
+        Some(digest.as_str())
+    );
+    let env = template["spec"]["containers"][0]["env"]
+        .as_sequence()
+        .unwrap();
+    let agents: Vec<String> = serde_json::from_str(include_str!(
+        "../../../../deploy/k8s/charts/forge-jetstream/files/workspace-agents.json"
+    ))
+    .unwrap();
+    for agent in agents {
+        let principal = format!("workspace-{agent}");
+        let name = format!("forge-jetstream-{principal}");
+        assert!(docs
+            .iter()
+            .any(|d| d["kind"] == "Secret" && d["metadata"]["name"] == name));
+        assert!(env
+            .iter()
+            .any(|var| var["valueFrom"]["secretKeyRef"]["name"] == name));
+        let permissions = config
+            .split_once(&format!("user: \"{principal}\""))
+            .unwrap()
+            .1
+            .split_once('}')
+            .unwrap()
+            .0;
+        let publish = permissions
+            .lines()
+            .find(|line| line.contains("publish:"))
+            .unwrap()
+            .trim();
+        assert_eq!(publish, format!("publish: [\"$JS.API.STREAM.INFO.FORGE_WORKSPACES\", \"$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.{agent}\", \"$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.{agent}\", \"$JS.ACK.FORGE_WORKSPACES.{agent}.>\"]"));
+        let subscribe = permissions
+            .lines()
+            .find(|line| line.contains("subscribe:"))
+            .unwrap()
+            .trim();
+        assert_eq!(
+            subscribe,
+            format!(
+                "subscribe: [\"_INBOX.FORGE.WORKSPACE.{}.>\"]",
+                agent.to_uppercase()
+            )
+        );
+    }
 }

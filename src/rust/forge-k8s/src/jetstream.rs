@@ -28,6 +28,8 @@ struct Declaration {
     #[serde(default)]
     retire_empty_task_consumers: Vec<String>,
     release_consumers: Vec<String>,
+    #[serde(default)]
+    workspace_consumers: Vec<String>,
 }
 
 impl Declaration {
@@ -42,6 +44,9 @@ impl Declaration {
         }
         validate_consumers("task pool", &self.task_pools)?;
         validate_consumers("release consumer", &self.release_consumers)?;
+        if !self.workspace_consumers.is_empty() {
+            validate_consumers("workspace consumer", &self.workspace_consumers)?;
+        }
         if !self.retire_empty_task_consumers.is_empty() {
             validate_consumers("retiring task consumer", &self.retire_empty_task_consumers)?;
             if self
@@ -61,6 +66,7 @@ impl Declaration {
             task_pools: self.task_pools,
             retire_empty_task_consumers: self.retire_empty_task_consumers,
             release_consumers: self.release_consumers,
+            workspace_consumers: self.workspace_consumers,
         })
     }
 }
@@ -89,6 +95,7 @@ struct Admin {
 pub struct Report {
     pub task_consumers: usize,
     pub release_consumers: usize,
+    pub workspace_consumers: usize,
 }
 
 pub fn configure(
@@ -146,6 +153,7 @@ pub fn configure(
     Ok(Report {
         task_consumers: report.task_consumers,
         release_consumers: report.release_consumers,
+        workspace_consumers: report.workspace_consumers,
     })
 }
 

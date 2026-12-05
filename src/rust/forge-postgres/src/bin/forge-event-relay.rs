@@ -97,14 +97,31 @@ fn run() -> Result<(), String> {
     )
     .map_err(|error| error.to_string())?;
     session.check_streams().map_err(|error| error.to_string())?;
-    let relay = OutboxRelay::new(PgOutbox::new(pg), Publisher(&session));
+    let relay = OutboxRelay::new(PgOutbox::new(pg.clone()), Publisher(&session));
+    let workspaces = OutboxRelay::new(PgOutbox::new(pg).workspace_wakeups(), Publisher(&session));
     let mut retry = RelayRetry::default();
     let mut next_prune = Instant::now();
+    let mut workspace_retry = RelayRetry::default();
+    let mut next_workspace = Instant::now();
     while !stopped.load(Ordering::Relaxed) {
         let turn = session
             .check_connection()
             .map_err(|error| DeliveryError::Publisher(error.to_string()))
             .and_then(|()| relay.run_once(BATCH));
+        if Instant::now() >= next_workspace {
+            match workspaces.run_once(BATCH) {
+                Ok(_) => {
+                    workspace_retry.reset();
+                    next_workspace = Instant::now();
+                }
+                Err(error) => {
+                    if !workspace_retry.recovering() {
+                        eprintln!("forge-event-relay workspace wakeups: {error}");
+                    }
+                    next_workspace = Instant::now() + workspace_retry.failure_delay();
+                }
+            }
+        }
         if Instant::now() >= next_prune {
             if let Err(error) = relay.prune_confirmed(BATCH) {
                 eprintln!("forge-event-relay retention: {error}");

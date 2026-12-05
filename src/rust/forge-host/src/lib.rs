@@ -6,6 +6,7 @@
 pub mod boot;
 pub mod gpu_proxy;
 pub mod runner_http;
+pub mod workspace_subscription;
 pub mod workspace_wake;
 
 mod runner_inference;

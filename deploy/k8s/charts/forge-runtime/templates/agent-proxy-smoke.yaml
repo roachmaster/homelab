@@ -36,6 +36,23 @@ spec:
   ingress: []
   egress: []
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-workspace-wake
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ $name }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: forge-jetstream}}
+      ports: [{port: 4222, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,7 +64,7 @@ spec:
     matchLabels: {app.kubernetes.io/instance: {{ $name }}}
   template:
     metadata:
-      labels: {app.kubernetes.io/instance: {{ $name }}}
+      labels: {app.kubernetes.io/instance: {{ $name }}, forge.thedevex.com/jetstream-client: "true"}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -93,6 +110,7 @@ spec:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 250m, memory: 128Mi}
           volumeMounts:
+            - {name: workspace-broker, mountPath: /run/forge-workspace-nats, readOnly: true}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
             - {name: coordination, mountPath: /run/forge-coordinator}
         - name: smoke
@@ -119,6 +137,11 @@ spec:
           persistentVolumeClaim: {claimName: {{ $name }}-workspace}
         - name: distribution
           persistentVolumeClaim: {claimName: {{ $infra.distributionClaim | quote }}, readOnly: true}
+        - name: workspace-broker
+          secret:
+            secretName: forge-jetstream-workspace-{{ $agent }}
+            optional: true
+            defaultMode: 0440
         - name: database-socket
           hostPath: {path: /run/postgresql, type: Directory}
         - name: coordination

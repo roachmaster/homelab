@@ -500,4 +500,10 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=66) A
 \ir migrations/0066_confirmed_dispatch_retention.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(66,'confirmed_dispatch_retention');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=67) AS apply_0067
+\gset
+\if :apply_0067
+\ir migrations/0067_workspace_wakeup_publication.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(67,'workspace_wakeup_publication');
+\endif
 COMMIT;

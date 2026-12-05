@@ -377,8 +377,10 @@ The staged agent can request one reconciliation turn through a Pod-local Unix
 socket. The trusted coordinator runs from the digest-pinned image
 at `/usr/lib/forge/forge-workspace-control` and uses the same peer-authenticated
 K3s PostgreSQL socket as the other Mission Control services. The coordinator
-cannot mount the agent's checkout. The staged process has no database mount
-or egress. Pending orders retain their writer until a trusted Job controller
+has no checkout mount. Only this helper mounts the database socket and its
+per-agent JetStream credential. NetworkPolicy allows the Pod to reach the private
+NATS service on TCP 4222 and cluster DNS. The vendor process shares that network
+namespace and receives neither credential. Pending orders retain their writer until a trusted Job controller
 records both Kubernetes UIDs and the final Pod observation.
 
 ### Agent coverage jobs
@@ -537,7 +539,7 @@ inspection request using the portal client identity.
 The `forge-jetstream` chart declares the private broker in `cicd`. It
 uses one file-backed replica, a retained PVC, and separate credentials
 for stream administration, publication, task consumption, and release
-consumption. Forge looks up the broker's private Service and admin Secret
+consumption, plus a separate account and inbox for each workspace coordinator. Forge looks up the broker's private Service and admin Secret
 through its Kubernetes I/O client.
 
 ```sh
@@ -545,7 +547,7 @@ sudo forge-k8s helm-apply --release forge-jetstream --namespace cicd --chart for
 sudo forge-k8s jetstream-configure --file deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
-The second command verifies the task work-queue and release replay
+The second command verifies the task work-queue, release and declared workspace replay
 policies and creates the declared pull consumers. A repeat confirms
 matching resources. An incompatible existing configuration is reported
 before the affected stream or consumer is replaced.
@@ -559,6 +561,13 @@ receipt for `runtime-release-stage --role event-relay`, the reviewed
 PostgreSQL peer and migration configuration, and explicit enrollment of
 the task owner in the relay's PostgreSQL scope. The relay acknowledges
 publication in PostgreSQL after JetStream stores the message.
+
+M67 reserves confirmed-merge wakeups for the relay under its enrolled owner.
+The dedicated FORGE_WORKSPACES stream broadcasts the project and stable event ID.
+Each installed coordinator reads its own durable consumer and wakes the same
+socket handler used during startup. It acknowledges after its PostgreSQL turn.
+Polling still reconciles the durable desired revision when the broker is offline.
+The Job admission is a separate step from launching a writer Pod.
 
 A JetStream-enabled worker reads `FORGE_WORKER_JETSTREAM_URL` and its
 mounted worker credential directory from

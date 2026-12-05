@@ -72,6 +72,7 @@ impl IoClient for Broker {
         let report = ConfigureReport {
             task_consumers: request.topology.task_pools.len(),
             release_consumers: request.topology.release_consumers.len(),
+            workspace_consumers: request.topology.workspace_consumers.len(),
         };
         self.0.borrow_mut().push(request);
         Ok(report)
@@ -138,7 +139,9 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(requests[0].credentials.username == "admin", "expected the broker credential")?;
             ensure(requests[0].topology.task_max_bytes == 268435456, "expected the tracked task limit")?;
             let report = world.result.as_ref().and_then(|result| result.as_ref().ok());
-            ensure(report == Some(&Report { task_consumers: 7, release_consumers: 5 }), "expected only consumer counts")
+            let principals: Vec<String> = serde_json::from_str(include_str!("../../../../deploy/k8s/charts/forge-jetstream/files/workspace-agents.json")).unwrap();
+            ensure(requests[0].topology.workspace_consumers == principals, "every proxy requires its declared broker principal")?;
+            ensure(report == Some(&Report { task_consumers: 7, release_consumers: 5, workspace_consumers: 4 }), "expected only consumer counts")
         })
         .then("Forge rejects the endpoint and the credential and broker ports have no calls", |world, _| {
             ensure(matches!(world.result, Some(Err(K8sError::Validation(_)))), "expected invalid endpoint")?;

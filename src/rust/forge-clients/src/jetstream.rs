@@ -14,6 +14,8 @@ use tokio::runtime::{Builder, Runtime};
 pub const TASK_STREAM: &str = "FORGE_TASKS";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
 const TASK_ROOT: &str = "forge.tasks.dispatch";
+pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
+const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
 const RELEASE_SUBJECT: &str = "forge.releases.ready";
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -30,6 +32,7 @@ pub struct Topology {
     pub task_pools: Vec<String>,
     pub retire_empty_task_consumers: Vec<String>,
     pub release_consumers: Vec<String>,
+    pub workspace_consumers: Vec<String>,
 }
 
 pub struct ConfigureRequest {
@@ -42,6 +45,7 @@ pub struct ConfigureRequest {
 pub struct ConfigureReport {
     pub task_consumers: usize,
     pub release_consumers: usize,
+    pub workspace_consumers: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,8 +101,10 @@ impl IoClient for PullClient<'_> {
     type Error = JetStreamError;
 
     fn execute(&self, request: PullRequest) -> Result<Self::Response, Self::Error> {
-        if !matches!(request.stream, TASK_STREAM | RELEASE_STREAM)
-            || request.wait.is_zero()
+        if !matches!(
+            request.stream,
+            TASK_STREAM | RELEASE_STREAM | WORKSPACE_STREAM
+        ) || request.wait.is_zero()
             || request.wait > TIMEOUT
         {
             return Err(failed("invalid pull request"));
@@ -263,7 +269,18 @@ impl JetStreamSession {
                 ..stream_defaults()
             };
             let tasks = ensure_stream(&self.context, task_config).await?;
+            let workspaces = stream::Config {
+                name: WORKSPACE_STREAM.into(),
+                subjects: vec![WORKSPACE_SUBJECT.into()],
+                ..release_config.clone()
+            };
             let releases = ensure_stream(&self.context, release_config).await?;
+            if !topology.workspace_consumers.is_empty() {
+                let wakes = ensure_stream(&self.context, workspaces).await?;
+                for proxy in &topology.workspace_consumers {
+                    ensure_consumer(&wakes, proxy, WORKSPACE_SUBJECT).await?;
+                }
+            }
             for pool in &topology.task_pools {
                 ensure_consumer(&tasks, pool, &format!("{TASK_ROOT}.{pool}")).await?;
             }
@@ -274,6 +291,7 @@ impl JetStreamSession {
             Ok(ConfigureReport {
                 task_consumers: topology.task_pools.len(),
                 release_consumers: topology.release_consumers.len(),
+                workspace_consumers: topology.workspace_consumers.len(),
             })
         })
     }

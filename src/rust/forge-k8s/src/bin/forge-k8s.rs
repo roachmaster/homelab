@@ -703,8 +703,8 @@ fn run() -> Result<(), String> {
                 .map_err(|err| err.to_string())?;
             if let K8sResponse::JetStreamConfigured(report) = reply.payload {
                 println!(
-                    "JetStream configured with {} task consumers and {} release consumers.",
-                    report.task_consumers, report.release_consumers
+                    "JetStream configured with {} task, {} release and {} workspace consumers.",
+                    report.task_consumers, report.release_consumers, report.workspace_consumers
                 );
             }
         }

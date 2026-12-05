@@ -20,3 +20,8 @@ release_consumers:
   - source-agent
   - ci
   - pg-proxy
+workspace_consumers:
+  - codex
+  - agy
+  - grok
+  - muse
