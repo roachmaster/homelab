@@ -17,6 +17,17 @@ ledger, LLVM exports and AST breakdown are in Drive evidence
 `1FKAncVPb08o9flRs1-xgJnuJnNy4PPiK`. `a7678a0e` has its own frozen
 qualification. Each report identifies the exact source it measured.
 
+In the checkout planner, `e9c84419` runs affected builds from the caller's
+checkout and follows compiler-embedded repository inputs. The disposable
+five-crate CLI and registered-service tests verified new application bytes,
+unchanged upstream output, a root rebuild and no build for independent docs.
+The trusted main policy still needs to select that planner in its executable
+phase contract. The original coverage attempt for `a7678a0e` failed on the
+private-transfer directory lock. At `1351c911` writer exit unlocks explicitly
+while another descriptor is open. The deterministic lock and FS tests passed.
+`dcf375f7` and `c17dee8a` cover main evidence recovery and cleanup ownership.
+The PG16 replacement-attempt/held-queue scenario compiled for protected main.
+
 Migration 81 binds new post-merge verification records to the original task
 correlation. The protected coordinator/restart test compiles. The native
 verifier now reports bounded Cargo test failure names and validates a genuine
