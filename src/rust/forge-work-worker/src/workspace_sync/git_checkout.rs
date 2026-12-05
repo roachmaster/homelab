@@ -622,7 +622,7 @@ impl<'a> WorkspaceCheckout<'a> {
 
     /// Export only the checked-out branch, including its ancestry. A single
     /// writer holds the PVC fence through publication of the captured bytes.
-    pub(super) fn export_for_verification(
+    pub fn export_for_verification(
         &self,
         receipt: &mut CheckoutReceipt,
     ) -> Result<(), CheckoutError> {
