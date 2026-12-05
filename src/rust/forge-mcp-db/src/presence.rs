@@ -551,7 +551,8 @@ pub fn create_provider(config: &PresenceConfig) -> Result<Option<PresenceProvide
     create_with_clock(config, Box::new(crate::util::epoch_now))
 }
 
-pub(crate) fn create_with_clock(
+/// Construct the same local presence provider with a host-supplied clock.
+pub fn create_with_clock(
     config: &PresenceConfig,
     clock: Box<dyn Fn() -> f64 + Send + Sync>,
 ) -> Result<Option<PresenceProvider>, PresenceError> {
@@ -581,4 +582,8 @@ pub(crate) fn create_with_clock(
 
 #[cfg(test)]
 #[path = "presence_provider_test.rs"]
-pub(crate) mod provider_tests;
+mod provider_tests;
+
+#[cfg(any(test, feature = "test-doubles"))]
+#[path = "presence_budget_fixture.rs"]
+pub mod budget_fixture;

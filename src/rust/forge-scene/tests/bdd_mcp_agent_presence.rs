@@ -1,13 +1,40 @@
 //! Drive the authenticated gateway over loopback with actual private credentials
 //! and SQLite. Only the PostgreSQL and runner boundaries are replaced.
 #![cfg(target_os = "linux")]
-use super::*;
-use crate::auth::{generate_token, token_hash};
-use crate::backend::{QueryOutcome, SqlQueryRequest, ToolError};
-use crate::presence::{create_with_clock, provider_tests::inspect_budget};
-use crate::util::iso_from_epoch;
+use forge_mcp_db as mcp;
+use mcp::{
+    app::{McpApp, MCP_PATH},
+    auth::FailureLimiter,
+    backend::Backend,
+    config::load_config,
+    http::handle_connection,
+    oauth::DualAuth,
+    util::sha256_hex,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+};
+#[path = "../../forge-mcp-db/tests/support/http_wire.rs"]
+mod http_wire;
+use http_wire::{request, transact, Reply};
+#[path = "../../forge-mcp-db/tests/support/oauth_http.rs"]
+mod oauth_http;
+use oauth_http::*;
+const HOST: &str = "mcp.fixture";
+const ORIGIN: &str = "https://portal.fixture";
 use forge_core::io_client::IoClient;
 use forge_scene::bdd::{ensure, verify, Steps};
+use mcp::auth::{generate_token, token_hash};
+use mcp::backend::{QueryOutcome, SqlQueryRequest, ToolError};
+use mcp::presence::{budget_fixture::inspect_budget, create_with_clock};
+use mcp::util::iso_from_epoch;
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::sync::{atomic::AtomicI64, Barrier, Mutex};
 
@@ -30,9 +57,9 @@ impl IoClient for Query {
 #[derive(Default)]
 struct Runner(Mutex<BTreeMap<String, String>>);
 impl IoClient for Runner {
-    type Request = crate::SubmitRequest;
-    type Response = crate::SubmitResponse;
-    type Error = crate::SubmitTransportError;
+    type Request = mcp::SubmitRequest;
+    type Response = mcp::SubmitResponse;
+    type Error = mcp::SubmitTransportError;
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
         assert_eq!(request.destination, "ide.work.cancel");
         let body: Value = serde_json::from_slice(&request.body).unwrap();
@@ -48,7 +75,7 @@ impl IoClient for Runner {
                 body["idempotency_key"].as_str().unwrap().into()
             )
             .is_none());
-        Ok(crate::SubmitResponse {status:200,body:serde_json::to_vec(&json!({"protocol_version":1,"event":{
+        Ok(mcp::SubmitResponse {status:200,body:serde_json::to_vec(&json!({"protocol_version":1,"event":{
             "kind":"work_cancel_recorded","request_id":request.request_id,"project_alias":"homelab","task_id":task,
             "base_revision":1,"revision":2,"status":"cancelled"}})).unwrap()})
     }
@@ -70,7 +97,17 @@ struct World {
 
 impl Default for World {
     fn default() -> Self {
-        let mut fixture = OAuthFixture::new();
+        let mut fixture = OAuthFixture::new(|dir| {
+            let path = dir.join("minimal.json");
+            write_private(&path, json!({}));
+            let config = Arc::new(load_config(path.to_str().unwrap()).unwrap());
+            Arc::new(McpApp::new(
+                config,
+                Arc::new(mcp::auth::BearerTokenAuth::new(dir.join("tokens.json"))),
+                Backend::new("host=/unused".into(), 1),
+                Arc::new(FailureLimiter::new(1, 60, 90, 120)),
+            ))
+        });
         let (static_id, token) = generate_token();
         let scope = format!("static:{static_id}");
         let oauth = format!("oauth:{CLIENT}");
@@ -115,7 +152,7 @@ impl Default for World {
         let clock_reads = Arc::new(AtomicUsize::new(0));
         let reads = clock_reads.clone();
         let auth = Arc::new(DualAuth {
-            static_auth: Arc::new(crate::auth::BearerTokenAuth::with_clock(
+            static_auth: Arc::new(mcp::auth::BearerTokenAuth::with_clock(
                 token_path,
                 true,
                 Box::new(|| 1000),
@@ -125,7 +162,7 @@ impl Default for World {
         let mut app = McpApp::new(
             config.clone(),
             auth,
-            crate::boot::assemble_backend_with(sql.clone()).unwrap(),
+            mcp::boot::assemble_backend_with(sql.clone()).unwrap(),
             Arc::new(FailureLimiter::new(10, 60, 90, 120)),
         )
         .with_task_control_client(runner.clone());
@@ -183,7 +220,7 @@ impl World {
         headers.extend_from_slice(extra);
         transact(
             self.fixture.app.clone(),
-            &[request("GET", crate::app::PRESENCE_PATH, &headers, "")],
+            &[request("GET", mcp::app::PRESENCE_PATH, &headers, "")],
         )
         .remove(0)
     }
@@ -498,6 +535,6 @@ fn authenticated_presence_and_credentials_over_loopback() {
         .given("the MCP gateway can bind each verified token or OAuth grant to one canonical principal", credential_stores)
         .when("two callers invoke MCP tools concurrently under different principals", concurrent_calls)
         .then("each request executes strictly under its own subject scope and idempotency namespace", check_subject_binding);
-    let feature = include_str!("../../../features/agent_presence_and_auth.feature");
+    let feature = include_str!("../../forge-mcp-db/features/agent_presence_and_auth.feature");
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 6);
 }
