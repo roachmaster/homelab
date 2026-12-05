@@ -80,3 +80,5 @@ pub use workspace_sync::{
     create_workspace_proxy, installed_workspace_proxy, installed_workspace_proxy_with,
     register_workspace_store, register_workspace_store_with, WorkspaceStoreFactory,
 };
+
+mod schema_sessions;

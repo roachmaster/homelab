@@ -62,7 +62,13 @@ impl PgProxyDatabase {
         let (client, connection) = super::open(&self.pg_config(role))
             .await
             .map_err(|_| ProxyError::Database)?;
-        Ok((client, self.runtime.spawn(connection)))
+        let driver = self.runtime.spawn(connection);
+        if super::schema_check::check(&client, role).await.is_err() {
+            driver.abort();
+            let _ = driver.await;
+            return Err(ProxyError::Database);
+        }
+        Ok((client, driver))
     }
 }
 

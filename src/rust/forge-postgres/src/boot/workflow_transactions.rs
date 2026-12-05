@@ -5,9 +5,14 @@ use crate::io_client::{NativeTransactionClient, StatementProvider, TransactionCl
 use std::sync::Arc;
 
 pub(crate) fn native_transactions(config: PgConfig) -> Arc<dyn TransactionClient> {
-    Arc::new(NativeTransactionClient::new(config))
+    runtime_sessions(config)
 }
 
 pub(crate) fn native_statements(config: PgConfig) -> Arc<dyn StatementProvider> {
-    Arc::new(NativeTransactionClient::new(config))
+    runtime_sessions(config)
+}
+
+fn runtime_sessions(config: PgConfig) -> Arc<super::schema_sessions::RuntimeSessions> {
+    let raw = Arc::new(NativeTransactionClient::new(config.clone()));
+    Arc::new(super::schema_sessions::RuntimeSessions::new(&config, raw))
 }

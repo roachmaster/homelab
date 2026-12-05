@@ -10,6 +10,26 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
+The frozen `6e97a64c` workspace passed formatting, import/dependency/process/line
+guards, boot construction, compilation, the branch backend and workspace suites.
+Its matched LLVM report has 155,179 covered of 216,195 lines (61,016 missed).
+The 884-row ledger at that revision has 639 typed branch receipts, 243 rows
+awaiting matching typed execution, and two historical incident regressions.
+
+Subsequent checkout tests exercise the installed proxy bootstrap, immutable
+bundle selection and the four Helm releases. The workspace observer validates
+the stopped writer's actual termination message and preserves large conflict
+reports by digest. Bounded dispatch retention and periodic authoritative claims
+allow a worker to pick up durable work after a wakeup goes missing.
+M73 adds a role-scoped schema admission function. Managed factory acquisition,
+held reads, proxy traffic and DB listeners must observe a committed required
+migration and compatible ABI. Historic pre-admission binaries require a
+separate rollout drain before any incompatible change. The registered PG16
+main suite covers actual migration concurrency and additive/contract behavior.
+Its branch build is compilation evidence. K3s pod rollback still requires its
+protected readiness fixture. Neither finite broker delivery nor a release has
+been enabled on the cluster by this checkout.
+
 At `6f051f76` the same toolchain and LLVM profile measured 154,551 of
 215,499 executable lines. This was 71.717734%, with 60,948 uncovered. The
 strictly greater than 85% requirement was 28,624 lines away. The frozen

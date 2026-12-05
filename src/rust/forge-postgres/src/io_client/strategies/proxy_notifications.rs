@@ -40,7 +40,13 @@ pub(super) fn listen(
             }
         };
         let command = format!("LISTEN {channel}");
-        let setup = tokio::time::timeout(Duration::from_secs(5), client.batch_execute(&command));
+        let setup = tokio::time::timeout(Duration::from_secs(5), async {
+            super::schema_check::check(&client, "forge_pg_proxy").await?;
+            client
+                .batch_execute(&command)
+                .await
+                .map_err(crate::error::AdapterError::from)
+        });
         futures_util::pin_mut!(messages, setup);
         if let Either::Right((Ok(Ok(())), messages)) = select(messages, setup).await {
             ready(true);

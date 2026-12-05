@@ -757,5 +757,6 @@ ORDER BY version;
 \ir verify-pg-proxy-chat-date.sql
 \ir verify-jetstream-outbox.sql
 \ir verify-workspace-sync.sql
+\ir verify-runtime-schema-admission.sql
 
 COMMIT;

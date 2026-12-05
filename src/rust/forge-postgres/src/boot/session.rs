@@ -17,12 +17,20 @@ impl DatabaseSessionFactory {
     /// Stages the native strategy without contacting the database.
     pub fn new(config: PgConfig) -> Self {
         let provider = Arc::new(NativeTransactionClient::new(config.clone()));
-        Self::with_provider(config, provider)
+        Self::with_transport(config, provider)
     }
 
     pub(crate) fn gpu(config: PgConfig) -> Self {
         let provider = Arc::new(NativeTransactionClient::gpu(config.clone()));
-        Self::with_provider(config, provider)
+        Self::with_transport(config, provider)
+    }
+
+    /// Compose the normal runtime admission check over the selected transport.
+    pub fn with_transport(config: PgConfig, provider: Arc<dyn SessionProvider>) -> Self {
+        let selected = Arc::new(super::schema_sessions::RuntimeSessions::new(
+            &config, provider,
+        ));
+        Self::with_provider(config, selected)
     }
 
     /// Stages an explicit session provider with the same role configuration.

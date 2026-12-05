@@ -29,6 +29,9 @@ impl HeldReadClient for NativeHeldRead {
             NativeSession::connect(self.config.clone()).map_err(|error| error.to_string())?,
         );
         let (client, runtime) = guard.0.raw();
+        runtime
+            .block_on(super::schema_check::check(client, &self.config.user))
+            .map_err(|error| error.to_string())?;
         let row = runtime
             .block_on(async {
                 client.batch_execute("BEGIN").await?;
