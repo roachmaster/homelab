@@ -2,12 +2,13 @@
 //! and SQLite. Only the PostgreSQL and runner boundaries are replaced.
 #![cfg(target_os = "linux")]
 use forge_mcp_db as mcp;
+use mcp::http::test_support::oauth::*;
+use mcp::http::test_support::wire::{request, transact, Reply};
 use mcp::{
     app::{McpApp, MCP_PATH},
     auth::FailureLimiter,
     backend::Backend,
     config::load_config,
-    http::handle_connection,
     oauth::DualAuth,
     util::sha256_hex,
 };
@@ -21,13 +22,6 @@ use std::{
         Arc,
     },
 };
-#[path = "../../forge-mcp-db/tests/support/http_wire.rs"]
-mod http_wire;
-use http_wire::{request, transact, Reply};
-#[path = "../../forge-mcp-db/tests/support/oauth_http.rs"]
-mod oauth_http;
-use oauth_http::*;
-const HOST: &str = "mcp.fixture";
 const ORIGIN: &str = "https://portal.fixture";
 use forge_core::io_client::IoClient;
 use forge_scene::bdd::{ensure, verify, Steps};

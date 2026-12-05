@@ -722,5 +722,8 @@ impl Conn {
     }
 }
 
+#[cfg(any(test, feature = "test-doubles"))]
+pub mod test_support;
+
 #[cfg(test)]
 mod tests;

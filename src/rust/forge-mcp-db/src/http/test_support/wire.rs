@@ -1,18 +1,19 @@
 //! Shared loopback client for the real HTTP connection handler.
-use super::{handle_connection, McpApp};
+use crate::app::McpApp;
+use crate::http::handle_connection;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(super) struct Reply {
-    pub(super) status: u16,
-    pub(super) head: String,
-    pub(super) body: Value,
+pub struct Reply {
+    pub status: u16,
+    pub head: String,
+    pub body: Value,
 }
 
-pub(super) fn transact(app: Arc<McpApp>, requests: &[String]) -> Vec<Reply> {
+pub fn transact(app: Arc<McpApp>, requests: &[String]) -> Vec<Reply> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     client
@@ -70,7 +71,7 @@ pub(super) fn transact(app: Arc<McpApp>, requests: &[String]) -> Vec<Reply> {
     replies
 }
 
-pub(super) fn request(method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> String {
+pub fn request(method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> String {
     let mut raw = format!(
         "{method} {path} HTTP/1.1\r\nContent-Length: {}\r\n",
         body.len()

@@ -6,7 +6,7 @@ use crate::config::load_config;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const TOKEN: &str = "Bearer fixture-reader";
-const HOST: &str = "mcp.fixture";
+use crate::http::test_support::oauth::HOST;
 const ORIGIN: &str = "https://portal.fixture";
 
 #[derive(Default)]
@@ -58,9 +58,7 @@ fn application(writer: bool, failures: i64) -> (Arc<McpApp>, Arc<AuthFixture>) {
     )
 }
 
-#[path = "../../../tests/support/http_wire.rs"]
-mod http_wire;
-use http_wire::{request, transact, Reply};
+use crate::http::test_support::wire::{request, transact};
 
 fn authenticated() -> [(&'static str, &'static str); 3] {
     [

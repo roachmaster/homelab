@@ -1,8 +1,5 @@
 use super::*;
-use crate as mcp;
-#[path = "../../../tests/support/oauth_http.rs"]
-mod oauth_http;
-use oauth_http::*;
+use crate::http::test_support::oauth::*;
 
 #[test]
 fn consent_rejects_changed_binding_and_throttles_incorrect_operator_password() {

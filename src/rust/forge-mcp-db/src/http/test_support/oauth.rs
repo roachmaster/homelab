@@ -1,29 +1,31 @@
 //! Private OAuth credentials, consent and code exchange for HTTP component tests.
-use super::mcp as api;
-use super::{request, transact, FailureLimiter, McpApp, Reply, HOST};
-use api::config::OAuthConfig;
-use api::oauth::{s256, scrypt, urlencode_pairs, DualAuth, OAuthServer};
-use api::util::{sha256_hex, token_hex};
+use crate::app::McpApp;
+use crate::auth::{BearerTokenAuth, FailureLimiter};
+use crate::config::OAuthConfig;
+use crate::http::test_support::wire::{request, transact, Reply};
+use crate::oauth::{s256, scrypt, urlencode_pairs, DualAuth, OAuthServer};
+use crate::util::{sha256_hex, token_hex};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::{collections::BTreeMap, io::Write, sync::Arc};
 
-pub(super) const CLIENT: &str = "hmcpc_0123456789abcdef";
-pub(super) const SECRET: &str = "fixture-client";
-pub(super) const PASSWORD: &str = "fixture-operator";
-pub(super) const CALLBACK: &str = "https://portal.fixture/callback/mcp";
-pub(super) const VERIFIER: &str = "fixturePKCEcode-verifier-with-43-char-input-000001";
-pub(super) const FORM: &str = "application/x-www-form-urlencoded";
+pub const HOST: &str = "mcp.fixture";
+pub const CLIENT: &str = "hmcpc_0123456789abcdef";
+pub const SECRET: &str = "fixture-client";
+pub const PASSWORD: &str = "fixture-operator";
+pub const CALLBACK: &str = "https://portal.fixture/callback/mcp";
+pub const VERIFIER: &str = "fixturePKCEcode-verifier-with-43-char-input-000001";
+pub const FORM: &str = "application/x-www-form-urlencoded";
 
-pub(super) struct OAuthFixture {
-    pub(super) app: Arc<McpApp>,
-    pub(super) path: PathBuf,
+pub struct OAuthFixture {
+    pub app: Arc<McpApp>,
+    pub path: PathBuf,
 }
 
 impl OAuthFixture {
-    pub(super) fn new(empty_app: impl FnOnce(&Path) -> Arc<McpApp>) -> Self {
+    pub fn new(empty_app: impl FnOnce(&Path) -> Arc<McpApp>) -> Self {
         let path = std::env::temp_dir().join(format!("forge-http-oauth-{}", token_hex(16)));
         std::fs::DirBuilder::new()
             .mode(0o700)
@@ -67,7 +69,7 @@ impl OAuthFixture {
         let mut app = empty_app(&path);
         let app_mut = Arc::get_mut(&mut app).unwrap();
         app_mut.auth = Arc::new(DualAuth {
-            static_auth: Arc::new(api::auth::BearerTokenAuth::new(static_store)),
+            static_auth: Arc::new(BearerTokenAuth::new(static_store)),
             oauth: Some(oauth.clone()),
         });
         app_mut.oauth = Some(oauth);
@@ -75,19 +77,13 @@ impl OAuthFixture {
         Self { app, path }
     }
 
-    pub(super) fn send(
-        &self,
-        method: &str,
-        route: &str,
-        extra: &[(&str, &str)],
-        body: &str,
-    ) -> Reply {
+    pub fn send(&self, method: &str, route: &str, extra: &[(&str, &str)], body: &str) -> Reply {
         let mut headers = vec![("Host", HOST)];
         headers.extend_from_slice(extra);
         transact(self.app.clone(), &[request(method, route, &headers, body)]).remove(0)
     }
 
-    pub(super) fn form(
+    pub fn form(
         &self,
         route: &str,
         params: BTreeMap<String, String>,
@@ -107,7 +103,7 @@ impl Drop for OAuthFixture {
     }
 }
 
-pub(super) fn write_private(path: &Path, doc: Value) {
+pub fn write_private(path: &Path, doc: Value) {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -117,18 +113,18 @@ pub(super) fn write_private(path: &Path, doc: Value) {
     file.write_all(doc.to_string().as_bytes()).unwrap();
 }
 
-pub(super) fn encode(params: BTreeMap<String, String>) -> String {
+pub fn encode(params: BTreeMap<String, String>) -> String {
     urlencode_pairs(&params.into_iter().collect::<Vec<_>>())
 }
 
-pub(super) fn fields<const N: usize>(pairs: [(&str, &str); N]) -> BTreeMap<String, String> {
+pub fn fields<const N: usize>(pairs: [(&str, &str); N]) -> BTreeMap<String, String> {
     pairs
         .into_iter()
         .map(|(key, val)| (key.into(), val.into()))
         .collect()
 }
 
-pub(super) fn authorize() -> BTreeMap<String, String> {
+pub fn authorize() -> BTreeMap<String, String> {
     let challenge = s256(VERIFIER);
     fields([
         ("response_type", "code"),
@@ -141,7 +137,7 @@ pub(super) fn authorize() -> BTreeMap<String, String> {
     ])
 }
 
-pub(super) fn header<'a>(reply: &'a Reply, name: &str) -> &'a str {
+pub fn header<'a>(reply: &'a Reply, name: &str) -> &'a str {
     reply
         .head
         .lines()
@@ -152,10 +148,7 @@ pub(super) fn header<'a>(reply: &'a Reply, name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing {name} in {}", reply.head))
 }
 
-pub(super) fn consent(
-    fixture: &OAuthFixture,
-    params: BTreeMap<String, String>,
-) -> (String, String) {
+pub fn consent(fixture: &OAuthFixture, params: BTreeMap<String, String>) -> (String, String) {
     let reply = fixture.send(
         "GET",
         &format!("/oauth/authorize?{}", encode(params)),
@@ -178,7 +171,7 @@ pub(super) fn consent(
     (cookie.split_once(';').unwrap().0.into(), csrf.into())
 }
 
-pub(super) fn issue_code(fixture: &OAuthFixture) -> String {
+pub fn issue_code(fixture: &OAuthFixture) -> String {
     let mut params = authorize();
     let (cookie, csrf) = consent(fixture, params.clone());
     params.insert("csrf".into(), csrf);
