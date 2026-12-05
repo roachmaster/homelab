@@ -761,5 +761,6 @@ ORDER BY version;
 \ir verify-workspace-pod-grants.sql
 \ir verify-workspace-stall.sql
 \ir verify-workspace-oom.sql
+\ir verify-workspace-lock-successor.sql
 
 COMMIT;

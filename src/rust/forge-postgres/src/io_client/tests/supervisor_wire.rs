@@ -80,7 +80,7 @@ impl StatementClient for SupervisorWire {
                 }
                 Ok(StatementResult::Rows(rows))
             }
-            "SELECT forge_workspace_supervisor_api.bind_pod($1,$2,$3)" => {
+            "SELECT forge_workspace_supervisor_api.writer_grant($1,$2,$3)" => {
                 let lease: Uuid = arg(&s, 0, Type::UUID);
                 let job: Uuid = arg(&s, 1, Type::UUID);
                 let pod: Uuid = arg(&s, 2, Type::UUID);

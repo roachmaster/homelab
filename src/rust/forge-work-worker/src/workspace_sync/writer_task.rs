@@ -1,4 +1,5 @@
 //! Read the controller-projected assignment and execute Git only for its bound writer.
+use super::writer_fence::{WriterFence, WriterIdentity};
 use super::{Assignment, CheckoutError, Repair, SyncAttempt, WorkspaceCheckout, WriterMessage};
 use forge_clients::{fs::FsOps, git::GitOps};
 use forge_core::task::Task;
@@ -11,6 +12,7 @@ pub const MAX_PROJECTED_BYTES: usize = 960 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceJobOrder {
+    stopped_predecessor: Option<WriterIdentity>,
     generation: i64,
     job_uid: Uuid,
     pod_uid: Uuid,
@@ -22,6 +24,15 @@ pub struct WorkspaceJobOrder {
 }
 
 impl WorkspaceJobOrder {
+    fn identity(&self) -> WriterIdentity {
+        WriterIdentity {
+            generation: self.generation,
+            lease: self.lease,
+            job_uid: self.job_uid,
+            pod_uid: self.pod_uid,
+        }
+    }
+
     pub fn read(
         input: impl Read,
         role: &str,
@@ -53,6 +64,12 @@ impl WorkspaceJobOrder {
             || pod_uid.parse().ok() != Some(order.pod_uid)
             || order.job_uid.is_nil()
             || order.pod_uid.is_nil()
+            || order
+                .stopped_predecessor
+                .as_ref()
+                .is_some_and(|p| !p.precedes(&order.identity()))
+            || order.lease == order.job_uid
+            || order.lease == order.pod_uid
             || order.job_uid == order.pod_uid
             || assigned.namespace != "cicd"
             || assigned.scope.owner != "mission-control"
@@ -71,6 +88,7 @@ pub struct WorkspaceWriterTask<'a> {
     pub git: &'a dyn GitOps,
     pub fs: &'a dyn FsOps,
     pub checkout: &'a Path,
+    pub evidence: &'a Path,
     pub remote: &'a str,
     pub action: &'a str,
 }
@@ -88,46 +106,63 @@ impl Task for WorkspaceWriterTask<'_> {
             assigned.clone(),
         )
         .map_err(|_| "invalid checkout configuration")?;
-        let mut attempt = SyncAttempt {
-            scope: assigned.scope.clone(),
-            lease: order.lease,
-            main_revision: order.main,
+        let valid_action = match (order.kind.as_str(), self.action, order.repair.as_ref()) {
+            ("Sync", "prepare", None) => true,
+            ("Repair", "continue" | "abort", Some(r)) => {
+                r.stage.job_action() == Some(self.action)
+                    && r.conflict.main_revision == order.main
+                    && !r.task_id.is_nil()
+            }
+            _ => false,
         };
-        let operation = self.action;
-        let result = match (order.kind.as_str(), operation, order.repair) {
-            ("Sync", "prepare", None) => checkout
+        if !valid_action {
+            return Err("workspace Job operation differs from its order".into());
+        }
+        let fence = WriterFence::acquire(self.evidence)?;
+        let identity = order.identity();
+        fence.admit(assigned, &identity)?;
+        let attempt = SyncAttempt {
+            scope: assigned.scope.clone(),
+            lease: order.repair.as_ref().map_or(order.lease, |r| r.task_id),
+            main_revision: order.main.clone(),
+        };
+        if let Err(error) = checkout.inspect_for_writer(&attempt, order.repair.as_ref()) {
+            return classify(Err(error));
+        }
+        fence.begin(
+            self.checkout,
+            assigned,
+            &identity,
+            order.stopped_predecessor.as_ref(),
+        )?;
+        let result = match self.action {
+            "prepare" => checkout
                 .prepare(attempt)
                 .map(|checkout| WriterMessage::Prepared { checkout }),
-            ("Repair", "continue" | "abort", Some(repair))
-                if repair.stage.job_action() == Some(operation)
-                    && repair.conflict.main_revision == attempt.main_revision
-                    && !repair.task_id.is_nil() =>
-            {
-                attempt.lease = repair.task_id;
-                if operation == "continue" {
-                    checkout
-                        .resume(attempt)
-                        .map(|checkout| WriterMessage::Prepared { checkout })
-                } else {
-                    checkout
-                        .abort_repair(&attempt)
-                        .map(|checkpoint| WriterMessage::Aborted { checkpoint })
-                }
-            }
-            _ => return Err("workspace Job operation differs from its order".into()),
+            "continue" => checkout
+                .resume(attempt)
+                .map(|checkout| WriterMessage::Prepared { checkout }),
+            "abort" => checkout
+                .abort_repair(&attempt)
+                .map(|checkpoint| WriterMessage::Aborted { checkpoint }),
+            _ => unreachable!("writer action was validated before acquisition"),
         };
-        match result {
-            Ok(value) => Ok(value),
-            Err(CheckoutError::Conflict(conflict)) => Ok(WriterMessage::Conflict { conflict }),
-            Err(CheckoutError::RemoteChanged { observed }) => {
-                Ok(WriterMessage::RemoteChanged { observed })
-            }
-            Err(CheckoutError::Operational(_)) => Ok(WriterMessage::Retry {
-                reason: "workspace Git operation failed".into(),
-            }),
-            Err(CheckoutError::Uncertain(_)) => {
-                Err("workspace process cleanup or observation is uncertain".into())
-            }
+        classify(result)
+    }
+}
+
+fn classify(result: Result<WriterMessage, CheckoutError>) -> Result<WriterMessage, String> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(CheckoutError::Conflict(conflict)) => Ok(WriterMessage::Conflict { conflict }),
+        Err(CheckoutError::RemoteChanged { observed }) => {
+            Ok(WriterMessage::RemoteChanged { observed })
+        }
+        Err(CheckoutError::Operational(_)) => Ok(WriterMessage::Retry {
+            reason: "workspace Git operation failed".into(),
+        }),
+        Err(CheckoutError::Uncertain(_)) => {
+            Err("workspace process cleanup or observation is uncertain".into())
         }
     }
 }

@@ -74,6 +74,7 @@ fn run() -> Result<WriterMessage, String> {
     WorkspaceWriterTask {
         git: facade.git().map_err(|e| e.to_string())?,
         fs: facade.fs().map_err(|e| e.to_string())?,
+        evidence: Path::new("/run/forge-reports"),
         checkout: Path::new("/workspace/homelab"),
         remote: "https://github.com/roachmaster/homelab.git",
         action: &required("FORGE_JOB_ACTION")?,

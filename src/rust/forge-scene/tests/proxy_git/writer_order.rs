@@ -41,6 +41,7 @@ impl Rebase {
             git: f.git.as_ref(),
             fs: &fs,
             checkout: &f.repo,
+            evidence: self.git.temp.as_deref().unwrap(),
             remote: f.remote.to_str().unwrap(),
             action: "prepare",
         })
@@ -100,16 +101,16 @@ fn replacement_jobs_cannot_select_a_different_feature_branch() {
         .when("the agent starts another task or a replacement worker takes over",|w,_|{
             let f=w.git.fixture.as_ref().unwrap();
             let fs=FsService::from_io(SystemFsClient::new(FsConfig::default()));
-            for branch in ["feature/codex","feature/codex","feature/grok"]{
+            for (index,branch) in ["feature/codex","feature/codex","feature/grok"].into_iter().enumerate(){
                 let lease=Uuid::new_v4();
                 let mut assignment=f.assignment.clone();
                 assignment.branch=branch.into();
-                let bytes=serde_json::to_vec(&json!({"generation":1,"job_uid":JOB,"pod_uid":POD,"assignment":assignment,"kind":"Sync","main":f.main,"lease":lease})).unwrap();
+                let bytes=serde_json::to_vec(&json!({"generation":index+1,"job_uid":JOB,"pod_uid":POD,"assignment":assignment,"kind":"Sync","main":f.main,"lease":lease})).unwrap();
                 let result=WorkspaceJobOrder::read(&bytes[..],"workspace-job","codex",&lease.to_string(),JOB,POD);
                 if branch=="feature/grok" {
                     w.rejected=result.is_err();
                 } else {
-                    let outcome=(WorkspaceWriterTask{git:f.git.as_ref(),fs:&fs,checkout:&f.repo,remote:f.remote.to_str().unwrap(),action:"prepare"}).run(result?)?;
+                    let outcome=(WorkspaceWriterTask{git:f.git.as_ref(),fs:&fs,checkout:&f.repo,evidence:w.git.temp.as_deref().unwrap(),remote:f.remote.to_str().unwrap(),action:"prepare"}).run(result?)?;
                     let WriterMessage::Prepared{checkout}=outcome else{return Err(format!("unexpected {outcome:?}"))};
                     w.branches.push(checkout.assigned_branch);
                 }

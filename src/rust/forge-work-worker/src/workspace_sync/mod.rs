@@ -6,6 +6,7 @@ mod ledger;
 mod port;
 mod runtime;
 mod termination;
+mod writer_fence;
 mod writer_files;
 pub use writer_files::{persist_writer_attachment, read_writer_attachment};
 mod writer_message;

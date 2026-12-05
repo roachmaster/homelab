@@ -163,7 +163,7 @@ fn database_serializes_writers_on_an_assigned_claim() {
         assert_eq!(intent["assignment"], serde_json::json!(agy));
         assert_eq!(intent["main"], "d".repeat(40));
         let supervisor=cluster.connect("forge_workspace_supervisor").await.unwrap();
-        let query="SELECT forge_workspace_supervisor_api.bind_pod($1,$2,$3)";
+        let query="SELECT forge_workspace_supervisor_api.writer_grant($1,$2,$3)";
         let job=Uuid::new_v4();
         let pod=Uuid::new_v4();
         let pending=supervisor.query_one("SELECT intent FROM forge_workspace_supervisor_api.pending() WHERE lease=$1",&[&lease]).await.unwrap();
@@ -196,6 +196,95 @@ fn database_serializes_writers_on_an_assigned_claim() {
         let recorded=admin.query_one("SELECT result FROM forge_agent.workspace_job_orders WHERE lease=$1",&[&lease]).await.unwrap();
         assert_eq!(recorded.get::<_,serde_json::Value>(0),evidence);
     });
+    let recovery = Assignment {
+        scope: SyncScope {
+            agent: "grok".into(),
+            ..assignment.scope.clone()
+        },
+        namespace: "cicd".into(),
+        claim: "forge-grok-proxy-smoke-workspace".into(),
+        branch: "feature/grok".into(),
+    };
+    let recovery_proxy = forge_postgres::boot::installed_workspace_proxy(
+        config.clone(),
+        recovery.clone(),
+        Uuid::new_v4(),
+    )
+    .unwrap();
+    use forge_work_worker::workspace_sync::{Settlement, SyncOutcome, Turn};
+    assert_eq!(
+        recovery_proxy.run(()).unwrap(),
+        Turn::Sync(SyncOutcome::Pending)
+    );
+    let open_grant = async || {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let controller = cluster.connect("forge_workspace_supervisor").await.unwrap();
+        let lease:Uuid=admin.query_one("SELECT lease FROM forge_workspace_supervisor_api.pending() WHERE intent#>>'{assignment,scope,agent}'='grok'", &[]).await.unwrap().get(0);
+        let job = Uuid::new_v4();
+        let pod = Uuid::new_v4();
+        let grant: serde_json::Value = controller
+            .query_one(
+                "SELECT forge_workspace_supervisor_api.writer_grant($1,$2,$3)",
+                &[&lease, &job, &pod],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        (lease, job, pod, grant)
+    };
+    let record_oom = async |lease: Uuid, job: Uuid, pod: Uuid| {
+        use serde_json::json;
+        let controller = cluster.connect("forge_workspace_supervisor").await.unwrap();
+        let evidence = json!({"pod":{"apiVersion":"v1","kind":"Pod","metadata":{"namespace":"cicd","uid":pod,
+          "ownerReferences":[{"apiVersion":"batch/v1","kind":"Job","uid":job,"controller":true}]},
+          "spec":{"containers":[{"name":"writer"}]},"status":{"phase":"Failed","containerStatuses":[{"name":"writer","state":{"terminated":{
+          "reason":"OOMKilled","exitCode":137,"finishedAt":"2026-12-05T07:02:00Z"}}}]}}, "outcome":{"status":"oom_killed"}});
+        assert!(controller
+            .query_one(
+                "SELECT forge_workspace_supervisor_api.record_oom($1,$2,$3,$4)",
+                &[&lease, &job, &pod, &evidence]
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0));
+    };
+    let (lease, job, pod, original) = runtime.block_on(open_grant());
+    assert!(original.get("stopped_predecessor").is_none());
+    runtime.block_on(record_oom(lease, job, pod));
+    assert_eq!(
+        recovery_proxy.run(()).unwrap(),
+        Turn::Sync(SyncOutcome::Settled(Settlement::RetryScheduled))
+    );
+    assert_eq!(
+        recovery_proxy.run(()).unwrap(),
+        Turn::Sync(SyncOutcome::Pending)
+    );
+    let (next, other_job, other_pod, successor) = runtime.block_on(open_grant());
+    assert_ne!(next, lease);
+    assert_eq!(
+        successor["stopped_predecessor"],
+        serde_json::json!({"lease":lease,"job_uid":job,"pod_uid":pod,"generation":original["generation"]})
+    );
+    assert_eq!(successor["assignment"], serde_json::json!(recovery));
+    runtime.block_on(record_oom(next, other_job, other_pod));
+    assert_eq!(
+        recovery_proxy.run(()).unwrap(),
+        Turn::Sync(SyncOutcome::Settled(Settlement::RetryScheduled))
+    );
+    let feature = store(recovery.clone());
+    assert!(
+        !feature.acquire_feature(Uuid::new_v4()).unwrap(),
+        "ordinary writers wait for successful sync"
+    );
+    assert_eq!(
+        recovery_proxy.run(()).unwrap(),
+        Turn::Sync(SyncOutcome::Pending)
+    );
+    let third = runtime.block_on(open_grant()).3;
+    assert_eq!(
+        third["stopped_predecessor"],
+        serde_json::json!({"lease":next,"job_uid":other_job,"pod_uid":other_pod,"generation":successor["generation"]})
+    );
     let wrong = store(Assignment {
         claim: "different-workspace".into(),
         ..assignment.clone()

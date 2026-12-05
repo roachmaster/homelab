@@ -177,6 +177,49 @@ impl<'a> WorkspaceCheckout<'a> {
         }
         Ok(())
     }
+    /// Read-only branch and rebase identity validation before stale lock recovery.
+    /// An empty volume may be seeded under the exclusive writer before its first marker.
+    pub(super) fn inspect_for_writer(
+        &self,
+        attempt: &SyncAttempt,
+        repair: Option<&super::Repair>,
+    ) -> Result<(), CheckoutError> {
+        self.identity(attempt)?;
+        if repair.is_none() {
+            self.seed()?;
+        }
+        self.trusted_metadata()?;
+        match repair {
+            None => self.branch(),
+            Some(repair) => {
+                let ns = format!("refs/forge/workspace/{}", attempt.lease);
+                let checkpoint = self.oid(&format!("{ns}/checkpoint"))?;
+                let main = self.oid(&format!("{ns}/main"))?;
+                if checkpoint != repair.conflict.feature_revision
+                    || main != repair.conflict.main_revision
+                    || main != attempt.main_revision
+                {
+                    return Err(bad(
+                        "repair grant differs from the saved workspace checkpoint",
+                    ));
+                }
+                if self.rebase_branch()? {
+                    let remote = self.oid(&format!("{ns}/feature"))?;
+                    let ready = self.text(&[
+                        "for-each-ref",
+                        "--format=%(objectname)",
+                        &format!("{ns}/remote-ready"),
+                    ])?;
+                    if ready.is_empty() {
+                        self.check_rebase_input(&checkpoint, &remote)?;
+                    } else {
+                        self.check_rebase_input(&ready, &main)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
     fn branch(&self) -> Result<(), CheckoutError> {
         if self.text(&["symbolic-ref", "HEAD"])? != format!("refs/heads/{}", self.assignment.branch)
         {

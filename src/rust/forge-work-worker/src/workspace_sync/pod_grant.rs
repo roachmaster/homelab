@@ -218,6 +218,14 @@ where
         expected["job_uid"] = serde_json::json!(job);
         expected["pod_uid"] = serde_json::json!(pod);
         expected["generation"] = serde_json::json!(order.generation);
+        if let Some(prior) = grant.get("stopped_predecessor") {
+            // The restricted database function selects the predecessor. The typed
+            // frozen-order validator below checks its distinct IDs and generation.
+            if !prior.is_object() {
+                return Err("invalid stopped predecessor grant".into());
+            }
+            expected["stopped_predecessor"] = prior.clone();
+        }
         if grant != expected {
             return Err("grant changed the admitted workspace order".into());
         }

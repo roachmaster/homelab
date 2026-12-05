@@ -374,3 +374,6 @@ fn persistent_checkout_cannot_redirect_publication_through_local_git_configurati
 
 #[path = "proxy_git/writer_order.rs"]
 mod writer_order;
+
+#[path = "proxy_git/interrupted_writer.rs"]
+mod interrupted_writer;
