@@ -10,22 +10,27 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
-The branch now stages one version of the vendor and Forge proxy binaries
-per Pod, with a verified local fallback. Mission Control must publish the
-bootstrap and version directories before adopting the declarations. The
-existing proxy release remains isolated by its default-deny network policy.
-M63 projects new confirmed merge receipts into a durable owner/project target.
-The registered workspace store reads it while holding the workspace row lock,
-including when a replacement connects. The protected PG16 contention test
-now seeds an M28 insertion. The branch component runs with a statement double.
+The Pod now stages Forge and vendor executables as one verified local bundle.
+Its staged proxy sends only a wake byte to a fixed Unix socket. A separate
+trusted coordinator uses the existing K3s peer-authenticated PostgreSQL socket
+and never mounts the workspace. The normal registered actor submits one order
+per writer lease through M65. The Git Job entry point checkpoints dirty files,
+rebases and can resume or abort a multi-commit repair. The verified publication
+port uses an explicit fetched feature OID and re-fetches on contested publication.
+Branch tests use two actual writers and a disposable bare remote.
 
-The external merge coordinator closes open retry scope and records correlated
-completion. The MCP gateway routes independently granted cancel and decide
-operations through the runner. Release activation replay now checks the
-actual immutable binary mount and bound claim. Remaining implementation includes
-installed proxy Job execution and Git repair/publication, global release publisher
-and subscribers, and the protected main lock and candidate transaction. Consult
-the scenario ledger for per-scenario receipt scope before promoting any release.
+M63 and M64 record confirmed merges and project connected successors. The
+external merge coordinator closes retry scope and records correlated completion.
+The scoped MCP bridge passes plan feedback to the native runner and retrieves
+the replay receipt after reply loss. The HTTPS adapter enforces expiry before
+reading the body. Broker claims renew in-progress and delayed NAKs back off on
+database outages. Activation replay verifies the immutable binary mount.
+
+The order controller, verified publication receipt reader, repair retry/abort
+scheduling, all-writer lease integration and release publication/subscription
+still require implementation. Never treat an admitted order as a launched Job.
+The protected PG16 and K3s suites require their designated main pipeline.
+See the per-scenario and ingress evidence tables before making rollout claims.
 
 ## Production wiring verification
 
