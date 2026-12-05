@@ -3722,7 +3722,7 @@ impl RetryEvents for ExternalSagaTx {
                 && text(row, "project_alias") == scope.project_alias
                 && text(row, "scope_kind") == scope.scope_kind
                 && text(row, "scope_id") == scope.scope_id.to_string()
-                && matches!(text(row, "status"), "open" | "reserved")
+                && text(row, "status") == "open"
             {
                 row["status"] = json!("resolved");
                 count += 1;
