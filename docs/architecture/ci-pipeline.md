@@ -431,10 +431,14 @@ two independently authorized workspace consumers can settle the same wakeup.
 The protected runner supplies the qualified broker binary and Helm. The fixture
 generates credentials, chooses a fresh port and reaps its own server.
 
-The same suite requires `FORGE_K8S_LIVE_SMOKE=1`, `FORGE_SMOKE_KUBECONFIG`,
-`FORGE_SMOKE_CONTEXT`, a qualified non-placeholder `FORGE_SMOKE_IMAGE_DIGEST`,
+The native runner image copies Helm and nats-server from digest-pinned images.
+The broker runs in the candidate's isolated loopback network and uses a fresh store.
+
+The separate K3s platform smoke uses a trusted test binary and disposable
+cluster credentials outside the candidate network namespace. Its required mode
+uses `FORGE_REQUIRE_K3S_SMOKE=1`, `FORGE_K8S_LIVE_SMOKE=1`,
+`FORGE_SMOKE_KUBECONFIG`, `FORGE_SMOKE_CONTEXT`, `FORGE_SMOKE_IMAGE_DIGEST`,
 and a route from the protected runner to the newly created hello service
-(`FORGE_HELLO_PROBE_HOST` and `FORGE_HELLO_PROBE_PORT`). Provision these
-inputs on the designated disposable smoke cluster. The chart and HTTP reply
-must identify the same release, and the suite verifies namespace cleanup.
-Branch builds exercise the coordinator with recorded cluster I/O.
+(`FORGE_HELLO_PROBE_HOST` and `FORGE_HELLO_PROBE_PORT`). The HTTP reply must
+identify the same release as the rendered chart. Candidate qualification still
+needs a protected artifact-bound smoke receipt from a trusted producer.

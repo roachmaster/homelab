@@ -489,6 +489,15 @@ mod tests {
         let result = containerfile(&image.from, &image.name, &image.workdir, image.recipe).unwrap();
         assert!(result.contains("RUN [\"apt-get\", \"install\""));
         assert!(result.contains("\"sudo\""));
+        let broker: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
+            "../../../../deploy/k8s/environments/mission-control/forge-jetstream.yaml"
+        ))
+        .unwrap();
+        let (_, digest) = broker["image"].as_str().unwrap().split_once('@').unwrap();
+        assert!(result.contains(&format!(
+            "library/nats@{digest} /usr/local/bin/nats-server /usr/local/bin/nats-server"
+        )));
+        assert!(result.contains("/usr/bin/helm /usr/bin/helm"));
         let rust = image.from.replace("library/ubuntu", "library/rust");
         assert!(containerfile(&rust, &image.name, &image.workdir, image.recipe).is_err());
     }

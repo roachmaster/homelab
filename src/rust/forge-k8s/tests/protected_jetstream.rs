@@ -215,6 +215,17 @@ fn published_workspace_wakes_fan_out_and_ack_independently() {
             &format!("_INBOX.FORGE.WORKSPACE.{}", agent.to_uppercase()),
         )
         .unwrap();
+        let other = if agent == "grok" { "codex" } else { "grok" };
+        assert!(
+            PullClient(&s)
+                .execute(PullRequest {
+                    stream: WORKSPACE_STREAM,
+                    consumer: other.into(),
+                    wait: Duration::from_millis(250)
+                })
+                .is_err(),
+            "subscriber unexpectedly has access to a different agent's durable"
+        );
         let pull = || {
             PullClient(&s)
                 .execute(PullRequest {
