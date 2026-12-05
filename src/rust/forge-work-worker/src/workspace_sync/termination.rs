@@ -9,7 +9,12 @@ use uuid::Uuid;
 pub fn pod_stopped(pod: &Value, namespace: &str, job_uid: Uuid, pod_uid: Uuid) -> bool {
     if job_uid.is_nil()
         || pod_uid.is_nil()
+        || pod["apiVersion"] != "v1"
         || pod["kind"] != "Pod"
+        || matches!(
+            pod["status"]["reason"].as_str(),
+            Some("NodeLost" | "NodeShutdown" | "ContainerStatusUnknown")
+        )
         || pod["metadata"]["namespace"] != namespace
         || pod["metadata"]["uid"].as_str().and_then(|v| v.parse().ok()) != Some(pod_uid)
         || !matches!(
@@ -60,12 +65,22 @@ pub fn pod_stopped(pod: &Value, namespace: &str, job_uid: Uuid, pod_uid: Uuid) -
             let Some(state) = s["state"].as_object() else {
                 return false;
             };
+            let exit = &s["state"]["terminated"];
             state.len() == 1
                 && state.contains_key("terminated")
-                && state["terminated"]["exitCode"].as_i64().is_some()
-                && state["terminated"]["finishedAt"]
-                    .as_str()
-                    .is_some_and(|v| !v.is_empty())
+                && !matches!(
+                    exit["reason"].as_str(),
+                    Some("ContainerStatusUnknown" | "NodeLost")
+                )
+                && exit["exitCode"]
+                    .as_i64()
+                    .is_some_and(|v| (0..=255).contains(&v))
+                && exit["finishedAt"].as_str().is_some_and(|v| {
+                    v.ends_with('Z')
+                        && v.contains('T')
+                        && !v.starts_with("0001-")
+                        && forge_jenkins::events::parse_utc_timestamp(v).is_ok()
+                })
                 && s["name"].as_str().is_some_and(|n| names.remove(n))
         });
         all && names.is_empty()

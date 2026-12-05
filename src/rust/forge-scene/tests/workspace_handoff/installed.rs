@@ -21,7 +21,7 @@ fn installed_proxy_keeps_the_same_job_fenced_until_its_bound_pod_stops() {
     let job = Uuid::new_v4();
     let pod = Uuid::new_v4();
     let mut observed = json!({"job_uid":job,"pod_uid":pod,"result":{"pod":{
-        "kind":"Pod","metadata":{"uid":Uuid::new_v4(),"namespace":"cicd","ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
+        "apiVersion":"v1","kind":"Pod","metadata":{"uid":Uuid::new_v4(),"namespace":"cicd","ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
         "spec":{"containers":[{"name":"writer"}]},"status":{"phase":"Failed","containerStatuses":[{
         "name":"writer","state":{"terminated":{"exitCode":1,"finishedAt":"2026-12-04T19:23:01Z"}}}]}
         },"outcome":{"status":"conflict","conflict":{"feature_revision":"f".repeat(40),"main_revision":"a".repeat(40),"paths":["src/lib.rs"]}}}});
@@ -29,6 +29,17 @@ fn installed_proxy_keeps_the_same_job_fenced_until_its_bound_pod_stops() {
     assert!(matches!(proxy.run(()), Err(SyncError::JobUncertain(_))));
     observed["result"]["pod"]["metadata"]["uid"] = json!(pod);
     let stopped = observed.clone();
+    observed["result"]["pod"]["status"]["reason"] = json!("NodeLost");
+    db.observe(*lease, observed);
+    assert!(matches!(proxy.run(()), Err(SyncError::JobUncertain(_))));
+    assert_eq!(other.run(()).unwrap(), Turn::Sync(SyncOutcome::Busy));
+    let mut observed = stopped.clone();
+    observed["result"]["pod"]["status"]["containerStatuses"][0]["state"]["terminated"]["reason"] =
+        json!("ContainerStatusUnknown");
+    db.observe(*lease, observed);
+    assert!(matches!(proxy.run(()), Err(SyncError::JobUncertain(_))));
+    assert_eq!(db.orders(), orders);
+    let mut observed = stopped.clone();
     observed["result"]["pod"]["metadata"]["deletionTimestamp"] = json!("2026-12-04T19:23:00Z");
     observed["result"]["pod"]["status"]["containerStatuses"][0]["state"] = json!({"running":{}});
     db.observe(*lease, observed);
@@ -70,7 +81,7 @@ fn restart_recovers_the_single_retry_and_abort_job_requires_a_clean_checkpoint_r
         let job = Uuid::new_v4();
         let pod = Uuid::new_v4();
         json!({"job_uid":job,"pod_uid":pod,"result":{"outcome":outcome,"pod":{
-            "kind":"Pod","metadata":{"uid":pod,"namespace":"cicd","ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
+            "apiVersion":"v1","kind":"Pod","metadata":{"uid":pod,"namespace":"cicd","ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
             "spec":{"containers":[{"name":"writer"}]},"status":{"phase":"Succeeded","containerStatuses":[{
                 "name":"writer","state":{"terminated":{"exitCode":0,"finishedAt":"2026-12-04T19:23:01Z"}}}]}
         }}})
