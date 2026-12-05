@@ -61,6 +61,42 @@ pub struct Target {
 pub struct Repair {
     pub task_id: Uuid,
     pub conflict: Conflict,
+    #[serde(default, skip_serializing_if = "RepairStage::initial")]
+    pub stage: RepairStage,
+}
+
+/// Persisted with the original repair identity. Each stopped writer transitions
+/// the phase in the same transaction as relinquishing its own lease.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairStage {
+    #[default]
+    First,
+    Retry {
+        first_error: String,
+    },
+    Aborting {
+        first_error: String,
+        retry_error: String,
+    },
+    Failed {
+        first_error: String,
+        retry_error: String,
+        restored: String,
+    },
+}
+
+impl RepairStage {
+    fn initial(&self) -> bool {
+        self == &Self::First
+    }
+    pub fn job_action(&self) -> Option<&'static str> {
+        match self {
+            Self::First | Self::Retry { .. } => Some("continue"),
+            Self::Aborting { .. } => Some("abort"),
+            Self::Failed { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,7 +193,11 @@ impl WorkspaceLedger {
     }
 
     pub fn acquire_feature(&mut self, lease: Uuid) -> bool {
-        if lease.is_nil() || self.writer.is_some() || self.desired != self.synced {
+        if lease.is_nil()
+            || self.writer.is_some()
+            || self.repair.is_some()
+            || self.desired != self.synced
+        {
             return false;
         }
         self.writer = Some(Writer::Feature { lease });
@@ -186,6 +226,13 @@ impl WorkspaceLedger {
             if current == &holder {
                 return Acquire::Granted(self.attempt(*lease, target));
             }
+        }
+        if self
+            .repair
+            .as_ref()
+            .is_some_and(|r| matches!(r.stage, RepairStage::Failed { .. }))
+        {
+            return Acquire::RetryExhausted;
         }
         if self.writer.is_some() || self.repair.is_some() {
             return Acquire::Busy;
@@ -270,6 +317,7 @@ impl WorkspaceLedger {
                     self.repair = Some(Repair {
                         task_id: *lease,
                         conflict: conflict.clone(),
+                        stage: RepairStage::First,
                     });
                     Settlement::RepairQueued { task_id: *lease }
                 }
@@ -295,6 +343,7 @@ impl WorkspaceLedger {
 
     pub fn acquire_repair(&mut self, holder: Uuid, lease: Uuid) -> Option<RepairLease> {
         let repair = self.repair.as_ref()?;
+        repair.stage.job_action()?;
         let target = self.repair_target.as_ref().or(self.desired.as_ref())?;
         if holder.is_nil() || lease.is_nil() {
             return None;
@@ -322,23 +371,85 @@ impl WorkspaceLedger {
         })
     }
 
+    fn held_repair(&self, holder: Uuid, repair: &RepairLease) -> Option<&Target> {
+        match &self.writer {
+            Some(Writer::Repair {
+                holder: current,
+                lease,
+                target,
+            }) if *current == holder
+                && *lease == repair.lease
+                && repair.assignment == self.assignment
+                && self.repair.as_ref() == Some(&repair.repair)
+                && target.revision == repair.repair.conflict.main_revision =>
+            {
+                Some(target)
+            }
+            _ => None,
+        }
+    }
+
+    /// Consume a stopped Job result only for the exact outstanding lease. The
+    /// abort is a separate writer and cannot finish until it proves restoration.
+    pub fn stop_repair(
+        &mut self,
+        holder: Uuid,
+        repair: &RepairLease,
+        stop: super::RepairStop,
+    ) -> Result<super::RepairDisposition, &'static str> {
+        use super::{RepairDisposition, RepairStop};
+        if self.held_repair(holder, repair).is_none() {
+            return Ok(RepairDisposition::Superseded);
+        }
+        let next = match (&repair.repair.stage, stop) {
+            (stage, RepairStop::Failure(reason))
+                if !reason.trim().is_empty() && reason.len() <= 2048 =>
+            {
+                match stage {
+                    RepairStage::First => (
+                        RepairStage::Retry {
+                            first_error: reason,
+                        },
+                        RepairDisposition::RetryScheduled,
+                    ),
+                    RepairStage::Retry { first_error } => (
+                        RepairStage::Aborting {
+                            first_error: first_error.clone(),
+                            retry_error: reason,
+                        },
+                        RepairDisposition::AbortScheduled,
+                    ),
+                    _ => return Err("repair needs proof of checkpoint restoration"),
+                }
+            }
+            (
+                RepairStage::Aborting {
+                    first_error,
+                    retry_error,
+                },
+                RepairStop::Restored(checkpoint),
+            ) if checkpoint == repair.repair.conflict.feature_revision => (
+                RepairStage::Failed {
+                    first_error: first_error.clone(),
+                    retry_error: retry_error.clone(),
+                    restored: checkpoint,
+                },
+                RepairDisposition::TerminalFailure,
+            ),
+            _ => return Err("invalid stopped repair evidence"),
+        };
+        self.repair.as_mut().ok_or("repair disappeared")?.stage = next.0;
+        self.writer = None;
+        Ok(next.1)
+    }
+
     /// Finish only after the holder proves the repair writer stopped and the
     /// checkout includes the repaired revision.
     pub fn finish_repair(&mut self, holder: Uuid, repair: &RepairLease, main: &str) -> bool {
-        let Some(Writer::Repair {
-            lease,
-            holder: current,
-            target,
-        }) = &self.writer
-        else {
+        let Some(target) = self.held_repair(holder, repair) else {
             return false;
         };
-        if *current != holder
-            || *lease != repair.lease
-            || target.revision != main
-            || repair.assignment != self.assignment
-            || self.repair.as_ref() != Some(&repair.repair)
-        {
+        if target.revision != main || repair.repair.stage.job_action() != Some("continue") {
             return false;
         }
         let current_target = self.desired.as_ref() == Some(target);

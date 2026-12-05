@@ -32,8 +32,13 @@ the replay receipt after reply loss. The HTTPS adapter enforces expiry before
 reading the body. Broker claims renew in-progress and delayed NAKs back off on
 database outages. Activation replay verifies the immutable binary mount.
 
-The order controller, verified publication receipt reader, repair retry/abort
-scheduling, all-writer lease integration and release publication/subscription
+After one stopped repair failure the coordinator retries the same assignment once
+under a new lease. A second failure admits a separate abort Job. Only a stopped
+Pod with the original restored checkpoint can leave a terminal branch hold.
+Tests exercise durable restart, replay, stale leases and the retry limit.
+
+The order controller, verified publication receipt reader, active cancellation,
+all-writer lease integration and release publication/subscription
 still require implementation. Never treat an admitted order as a launched Job.
 The protected PG16 and K3s suites require their designated main pipeline.
 See the per-scenario and ingress evidence tables before making rollout claims.

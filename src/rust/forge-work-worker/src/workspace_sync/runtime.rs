@@ -10,6 +10,11 @@ use uuid::Uuid;
 #[derive(Debug, PartialEq, Eq)]
 pub enum RepairObservation {
     Pending,
+    Stopped {
+        writer_lease: Uuid,
+        task_id: Uuid,
+        outcome: RepairStop,
+    },
     /// The observed Job stopped and proved the recorded repair target.
     Verified {
         writer_lease: Uuid,
@@ -18,10 +23,26 @@ pub enum RepairObservation {
     },
 }
 
+/// Terminal observations from a bound and stopped repair Pod.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepairStop {
+    Failure(String),
+    Restored(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepairDisposition {
+    RetryScheduled,
+    AbortScheduled,
+    TerminalFailure,
+    Superseded,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Turn {
     Sync(SyncOutcome),
     RepairPending(RepairLease),
+    RepairStopped(RepairDisposition),
     RepairFinished { current: bool },
 }
 
@@ -29,6 +50,11 @@ pub enum Turn {
 /// resolve the existing Job by that identity before starting a new Job.
 pub trait RepairStore {
     fn acquire_repair(&self) -> Result<Option<RepairLease>, String>;
+    fn stop_repair(
+        &self,
+        lease: RepairLease,
+        outcome: RepairStop,
+    ) -> Result<RepairDisposition, String>;
     fn finish_repair(&self, lease: RepairLease, main: String) -> Result<bool, String>;
 }
 
@@ -81,7 +107,8 @@ where
                     main_revision,
                 } if writer_lease == lease.lease
                     && task_id == lease.repair.task_id
-                    && main_revision == lease.repair.conflict.main_revision =>
+                    && main_revision == lease.repair.conflict.main_revision
+                    && lease.repair.stage.job_action() == Some("continue") =>
                 {
                     let current = self
                         .store
@@ -89,9 +116,20 @@ where
                         .map_err(SyncError::Store)?;
                     Ok(Turn::RepairFinished { current })
                 }
-                RepairObservation::Verified { .. } => Err(SyncError::Contract(
-                    "repair proof differs from the recorded writer, task, or target",
-                )),
+                RepairObservation::Stopped {
+                    writer_lease,
+                    task_id,
+                    outcome,
+                } if writer_lease == lease.lease && task_id == lease.repair.task_id => self
+                    .store
+                    .stop_repair(lease, outcome)
+                    .map(Turn::RepairStopped)
+                    .map_err(SyncError::Store),
+                RepairObservation::Stopped { .. } | RepairObservation::Verified { .. } => {
+                    Err(SyncError::Contract(
+                        "repair proof differs from the recorded writer, task, or target",
+                    ))
+                }
             };
         }
         WorkspaceSync::new(StoreRef(&self.store), JobRef(&self.sync))

@@ -4,7 +4,8 @@ use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work_worker::workspace_sync::WorkspaceJobResult;
 use forge_work_worker::workspace_sync::{
-    pod_stopped, Assignment, JobError, JobOutcome, RepairLease, RepairObservation, SyncAttempt,
+    pod_stopped, Assignment, JobError, JobOutcome, RepairLease, RepairObservation, RepairStop,
+    SyncAttempt,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -82,10 +83,12 @@ impl WorkspaceOrders {
             ) {
                 return Err(bad("workspace Job stop proof unconfirmed"));
             }
-            if result["outcome"]["status"] == "published"
-                && result["pod"]["status"]["phase"] != "Succeeded"
+            if matches!(
+                result["outcome"]["status"].as_str(),
+                Some("published" | "aborted")
+            ) && result["pod"]["status"]["phase"] != "Succeeded"
             {
-                return Err(bad("failed Pod cannot certify a publication"));
+                return Err(bad("failed Pod cannot certify a successful result"));
             }
             serde_json::from_value(result["outcome"].clone())
                 .map(Some)
@@ -146,10 +149,34 @@ impl IoClient for RepairOrders {
         let main = &a.repair.conflict.main_revision;
         match self.0.observe("Repair", a.lease, main, json!(a.repair))? {
             None => Ok(RepairObservation::Pending),
+            Some(WorkspaceJobResult::Retry { reason })
+                if a.repair.stage.job_action() == Some("continue")
+                    && !reason.trim().is_empty()
+                    && reason.len() <= 2048 =>
+            {
+                Ok(RepairObservation::Stopped {
+                    writer_lease: a.lease,
+                    task_id: a.repair.task_id,
+                    outcome: RepairStop::Failure(reason),
+                })
+            }
+            Some(WorkspaceJobResult::Aborted { checkpoint })
+                if a.repair.stage.job_action() == Some("abort")
+                    && checkpoint == a.repair.conflict.feature_revision =>
+            {
+                Ok(RepairObservation::Stopped {
+                    writer_lease: a.lease,
+                    task_id: a.repair.task_id,
+                    outcome: RepairStop::Restored(checkpoint),
+                })
+            }
             Some(WorkspaceJobResult::Published {
                 main_revision,
                 feature_revision,
-            }) if main_revision == *main && revision(&feature_revision) => {
+            }) if main_revision == *main
+                && revision(&feature_revision)
+                && a.repair.stage.job_action() == Some("continue") =>
+            {
                 Ok(RepairObservation::Verified {
                     writer_lease: a.lease,
                     task_id: a.repair.task_id,

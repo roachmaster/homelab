@@ -4,8 +4,8 @@ use crate::io_client::{execute_transaction, TransactionClient, TransactionMode};
 use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work_worker::workspace_sync::{
-    Assignment, RepairLease, RepairStore, SyncStoreRequest, SyncStoreResponse, Target,
-    WorkspaceLedger,
+    Assignment, RepairDisposition, RepairLease, RepairStop, RepairStore, SyncStoreRequest,
+    SyncStoreResponse, Target, WorkspaceLedger,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -140,6 +140,18 @@ impl RepairStore for PgWorkspaceStore {
     fn acquire_repair(&self) -> Result<Option<RepairLease>, String> {
         self.update(true, |state| {
             Ok(state.acquire_repair(self.holder, Uuid::new_v4()))
+        })
+    }
+
+    fn stop_repair(
+        &self,
+        lease: RepairLease,
+        outcome: RepairStop,
+    ) -> Result<RepairDisposition, String> {
+        self.update(false, |state| {
+            state
+                .stop_repair(self.holder, &lease, outcome)
+                .map_err(protocol)
         })
     }
 

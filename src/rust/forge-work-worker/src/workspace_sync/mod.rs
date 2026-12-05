@@ -11,10 +11,10 @@ pub use termination::pod_stopped;
 
 pub use coordinator::WorkspaceSync;
 pub use git_checkout::{CheckoutError, CheckoutReceipt, WorkspaceCheckout};
-pub use ledger::{Assignment, Repair, RepairLease, Target, WorkspaceLedger};
+pub use ledger::{Assignment, Repair, RepairLease, RepairStage, Target, WorkspaceLedger};
 pub use port::{
     Acquire, Conflict, JobError, JobOutcome, Settlement, SyncAttempt, SyncError, SyncOutcome,
     SyncResult, SyncScope, SyncStoreRequest, SyncStoreResponse, WorkspaceJobResult,
 };
 
-pub use runtime::{Proxy, RepairObservation, RepairStore, Turn};
+pub use runtime::{Proxy, RepairDisposition, RepairObservation, RepairStop, RepairStore, Turn};

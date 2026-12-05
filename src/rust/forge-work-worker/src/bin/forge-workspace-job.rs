@@ -95,7 +95,8 @@ fn run() -> Result<Value, String> {
             .prepare(attempt)
             .map(|checkout| json!({"status":"prepared","checkout":checkout})),
         ("Repair", "continue" | "abort", Some(repair))
-            if repair.conflict.main_revision == attempt.main_revision
+            if repair.stage.job_action() == Some(operation.as_str())
+                && repair.conflict.main_revision == attempt.main_revision
                 && !repair.task_id.is_nil() =>
         {
             attempt.lease = repair.task_id;

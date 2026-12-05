@@ -180,3 +180,64 @@ fn a_new_merge_cannot_discard_an_unfinished_rebase_before_repair_claim() {
         );
     }
 }
+
+#[test]
+fn stopped_repairs_retry_once_then_require_the_original_checkpoint() {
+    use super::super::{RepairDisposition::*, RepairStop};
+    let mut state = ledger();
+    state.desire(target(1, "a")).unwrap();
+    let a = acquire(&mut state, id(1), id(2));
+    state.settle_sync(id(1), a.clone(), conflict(&a)).unwrap();
+    let first = state.acquire_repair(id(1), id(3)).unwrap();
+    let failure = |s: &str| RepairStop::Failure(s.into());
+    assert_eq!(
+        state.stop_repair(id(2), &first, failure("wrong writer")),
+        Ok(Superseded)
+    );
+    assert!(state.stop_repair(id(1), &first, failure(" ")).is_err());
+    assert_eq!(
+        state.stop_repair(id(1), &first, failure("initial")),
+        Ok(RetryScheduled)
+    );
+    assert_eq!(
+        state.stop_repair(id(1), &first, failure("late")),
+        Ok(Superseded)
+    );
+    let retry = state.acquire_repair(id(1), id(4)).unwrap();
+    assert_eq!(retry.repair.task_id, first.repair.task_id);
+    assert_eq!(retry.repair.stage.job_action(), Some("continue"));
+    assert!(state
+        .stop_repair(id(1), &retry, RepairStop::Restored("f".repeat(40)))
+        .is_err());
+    assert_eq!(
+        state.stop_repair(id(1), &retry, failure("second")),
+        Ok(AbortScheduled)
+    );
+    let mut recovered: WorkspaceLedger =
+        serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
+    let abort = recovered.acquire_repair(id(1), id(5)).unwrap();
+    assert_eq!(abort.repair.stage.job_action(), Some("abort"));
+    assert!(!recovered.finish_repair(id(1), &abort, &"a".repeat(40)));
+    assert!(recovered
+        .stop_repair(id(1), &abort, RepairStop::Restored("e".repeat(40)))
+        .is_err());
+    assert_eq!(
+        recovered.acquire_repair(id(1), id(6)).as_ref(),
+        Some(&abort)
+    );
+    assert_eq!(
+        recovered.stop_repair(id(1), &abort, RepairStop::Restored("f".repeat(40))),
+        Ok(TerminalFailure)
+    );
+    assert!(
+        matches!(&recovered.repair.as_ref().unwrap().stage, RepairStage::Failed{first_error,retry_error,restored}
+        if first_error=="initial" && retry_error=="second" && restored==&"f".repeat(40))
+    );
+    recovered.desire(target(2, "b")).unwrap();
+    assert_eq!(recovered.acquire_repair(id(1), id(7)), None);
+    assert_eq!(
+        recovered.acquire_sync(id(1), id(8)),
+        Acquire::RetryExhausted
+    );
+    assert!(!recovered.acquire_feature(id(9)));
+}

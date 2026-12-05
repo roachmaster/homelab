@@ -21,7 +21,7 @@ pub struct WorkspaceDatabase {
     saved: Mutex<Option<Value>>,
     desired: Mutex<Option<Target>>,
     orders: Mutex<BTreeMap<Uuid, Value>>,
-    observation: Mutex<Option<Value>>,
+    observations: Mutex<BTreeMap<Uuid, Value>>,
 }
 impl WorkspaceDatabase {
     pub fn desire(&self, target: Target) {
@@ -30,8 +30,12 @@ impl WorkspaceDatabase {
     pub fn orders(&self) -> BTreeMap<Uuid, Value> {
         self.orders.lock().unwrap().clone()
     }
-    pub fn observe(&self, evidence: Option<Value>) {
-        *self.observation.lock().unwrap() = evidence;
+    pub fn observe(&self, lease: Uuid, evidence: Value) {
+        assert!(
+            self.orders.lock().unwrap().contains_key(&lease),
+            "unknown workspace Job"
+        );
+        self.observations.lock().unwrap().insert(lease, evidence);
     }
 }
 impl TransactionClient for WorkspaceDatabase {
@@ -47,7 +51,7 @@ impl TransactionClient for WorkspaceDatabase {
             desired: self.desired.lock().unwrap().clone(),
             locked: false,
             orders: self.orders.lock().unwrap().clone(),
-            observation: self.observation.lock().unwrap().clone(),
+            observations: self.observations.lock().unwrap().clone(),
         };
         body(&mut Tx::new(&mut transaction))?;
         *saved = transaction.saved;
@@ -61,7 +65,7 @@ struct Row {
     saved: Option<Value>,
     locked: bool,
     orders: std::collections::BTreeMap<Uuid, Value>,
-    observation: Option<Value>,
+    observations: BTreeMap<Uuid, Value>,
 }
 
 fn arg<T: FromSqlOwned>(request: &Statement<'_>, index: usize, kind: Type) -> T {
@@ -126,7 +130,7 @@ impl StatementClient for Row {
                     self.orders.entry(lease).or_insert_with(|| intent.clone()),
                     &intent
                 );
-                let mut receipt = self.observation.clone().unwrap_or_else(
+                let mut receipt = self.observations.get(&lease).cloned().unwrap_or_else(
                     || serde_json::json!({"job_uid":null,"pod_uid":null,"result":null}),
                 );
                 receipt["intent"] = intent;

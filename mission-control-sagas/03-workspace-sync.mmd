@@ -9,7 +9,11 @@ flowchart TD
     Order -.->|"Pending trusted Kubernetes controller"| Checkout["Git Job checkpoints dirty edits and fetches main and assigned feature ref"]
     Checkout --> Rebase["Rebase feature onto fetched main"]
     Rebase -->|Conflict| Repair["Persist conflicting paths and both revisions"]
-    Repair -.->|"Pending production retry and cancellation scheduling"| Resume["Continue same repair or abort to checkpoint"]
+    Repair --> Resume["Continue same repair under a new writer lease"]
+    Resume -->|"First stopped failure"| Retry["Retry once under a distinct lease"]
+    Retry -->|"Second stopped failure"| Abort["Admit abort for the original checkpoint"]
+    Abort -->|"Bound Pod stopped and checkpoint restored"| Held["Record terminal failure and hold branch"]
+    Cancel["Operator cancellation"] -.->|"Pending controller stop and admission"| Abort
     Rebase -->|Clean| Verify["Candidate verification"]
     Resume --> Verify
     Verify -.->|"Pending protected receipt reader"| Push["Publish assigned branch with explicit force-with-lease"]
