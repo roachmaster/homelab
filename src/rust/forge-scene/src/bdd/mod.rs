@@ -15,10 +15,12 @@
 
 mod grammar;
 mod steps;
+mod verify;
 mod voice;
 
 pub use grammar::{parse, ParseError};
 pub use steps::{ensure, Report, StepError, Steps};
+pub use verify::{verify, verify_scenarios};
 pub use voice::{check_voice, VoiceError};
 
 /// A step as written, with its 1-based line number.
@@ -77,44 +79,3 @@ impl Feature {
 
 /// The JSON Schema for parsed features.
 pub const FEATURE_SCHEMA: &str = include_str!("../../schemas/feature.schema.json");
-
-/// Parse a feature, check its AST against the feature schema, check the voice
-/// rules, then run it against `steps`. Every failure is reported with its line.
-pub fn verify<W: Default>(source: &str, steps: &Steps<W>) -> Result<Report, String> {
-    let feature = parse(source).map_err(|e| e.to_string())?;
-    let schema: serde_json::Value =
-        serde_json::from_str(FEATURE_SCHEMA).map_err(|e| e.to_string())?;
-    crate::json_schema::validate(&schema, &feature.to_json())
-        .map_err(|e| format!("feature AST: {e}"))?;
-    let voice = check_voice(&feature);
-    if !voice.is_empty() {
-        return Err(voice
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"));
-    }
-    let report = steps.run(&feature).map_err(|errors| {
-        errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })?;
-    if std::env::var_os("FORGE_SCENE_BDD_EVIDENCE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        let thread = std::thread::current();
-        for scenario in &feature.scenarios {
-            eprintln!(
-                "FORGE_BDD {}",
-                serde_json::json!({
-                    "feature": feature.title,
-                    "scenario": scenario.title,
-                    "line": scenario.line,
-                    "test": thread.name(),
-                    "assertions": scenario.behaviors.iter().map(|b| &b.0.text).collect::<Vec<_>>(),
-                })
-            );
-        }
-    }
-    Ok(report)
-}

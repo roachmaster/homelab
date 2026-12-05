@@ -64,6 +64,14 @@ safely retired and eligible work independently republished. The protected
 broker and PostgreSQL suites exercise the finite ceiling and its recovery
 evidence. A guarded PostgreSQL test return supplies no branch receipt.
 
+The registered init-container composition is exercised with two retained
+Pod selections, real executable files, a moved Git branch, corrupt staging,
+and the degraded warning and refusal on fresh storage. Six distribution
+scenarios run in the normal branch target. One additional chart scenario
+requires local Helm. The full proxy verification scenario still requires a
+passing candidate on the assigned PVC. The tracked shared digest names the
+older base; the protected proxy-base build must supply its qualified digest.
+
 The Pod now stages Forge and vendor executables as one verified local bundle.
 Its staged proxy sends only a wake byte to a fixed Unix socket. A separate
 trusted coordinator uses the existing K3s peer-authenticated PostgreSQL socket

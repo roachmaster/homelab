@@ -1,17 +1,13 @@
 //! Run the proxy init boundary with real files. The OS permission case runs as
 //! an unprivileged user. Kubernetes mount enforcement is a protected smoke check.
-use forge_clients::{
-    fs::{FsConfig, FsService, SystemFsClient},
-    process::{boot::Config, ProcessService, SystemProcessClient, UnixCredentials},
-};
-use forge_k8s::agent_bundle::{stage_for_pod, Mounts};
+use forge_clients::process::{boot::Config, ProcessService, SystemProcessClient, UnixCredentials};
+use forge_k8s::agent_bundle::{bootstrap_pod, Mounts, SelectedBundle};
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::canonical::sha256_hex;
 use std::{
     fs,
     os::unix::fs::{symlink, MetadataExt, PermissionsExt},
     path::PathBuf,
-    sync::Arc,
 };
 use uuid::Uuid;
 
@@ -23,6 +19,13 @@ struct World {
     executed: Option<PathBuf>,
     refusals: Vec<bool>,
     digest: String,
+    selected: Option<SelectedBundle>,
+    warnings: Vec<u8>,
+    previous: Option<PathBuf>,
+    previous_selection: Option<PathBuf>,
+    before_branch: String,
+    after_branch: String,
+    fresh_refused: bool,
 }
 impl Default for World {
     fn default() -> Self {
@@ -35,6 +38,13 @@ impl Default for World {
             executed: None,
             refusals: vec![],
             digest: String::new(),
+            selected: None,
+            warnings: vec![],
+            previous: None,
+            previous_selection: None,
+            before_branch: String::new(),
+            after_branch: String::new(),
+            fresh_refused: false,
         }
     }
 }
@@ -48,34 +58,39 @@ impl Drop for World {
 }
 impl World {
     fn seed(&mut self) -> Result<(), String> {
-        let dir = self.global.join("stable/codex");
+        self.install("stable")?;
+        self.promote("stable")?;
+        fs::set_permissions(&self.global, fs::Permissions::from_mode(0o555)).map_err(err)
+    }
+    fn install(&mut self, version: &str) -> Result<(), String> {
+        let dir = self.global.join(version).join("codex");
         fs::create_dir_all(dir.join("bin")).map_err(err)?;
         fs::create_dir_all(&self.selection).map_err(err)?;
-        let file = b"#!/bin/sh\nprintf '%s\\n' \"$0\"\n";
-        self.digest = sha256_hex(file);
+        let file = format!("#!/bin/sh\n# fixture version {version}\nprintf '%s\\n' \"$0\"\n");
+        self.digest = sha256_hex(file.as_bytes());
         let mut entries = Vec::new();
         for name in ["forge-agent-proxy", "forge-workspace-job", "codex"] {
             let path = format!("bin/{name}");
-            fs::write(dir.join(&path), file).map_err(err)?;
+            fs::write(dir.join(&path), &file).map_err(err)?;
             fs::set_permissions(dir.join(&path), fs::Permissions::from_mode(0o555)).map_err(err)?;
             entries.push(serde_json::json!({"path":path,"sha256":self.digest}));
         }
         fs::write(
             dir.join("manifest.json"),
-            serde_json::json!({"version":"stable","agent":"codex","files":entries}).to_string(),
+            serde_json::json!({"version":version,"agent":"codex","files":entries}).to_string(),
         )
         .map_err(err)?;
-        symlink("stable", self.global.join("latest")).map_err(err)?;
-        fs::set_permissions(&self.global, fs::Permissions::from_mode(0o555)).map_err(err)?;
         Ok(())
     }
+    fn promote(&self, version: &str) -> Result<(), String> {
+        let next = self.global.join("next");
+        symlink(version, &next).map_err(err)?;
+        fs::rename(next, self.global.join("latest")).map_err(err)
+    }
     fn start(&mut self) -> Result<(), String> {
-        let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
-            Config::default(),
-        )));
-        let result = stage_for_pod(
-            Arc::new(FsService::from_io(SystemFsClient::new(FsConfig::default()))),
-            process.clone(),
+        let process = ProcessService::from_io(SystemProcessClient::new(Config::default()));
+        self.warnings.clear();
+        let result = bootstrap_pod(
             "codex",
             "feature/codex",
             Mounts {
@@ -83,12 +98,9 @@ impl World {
                 binaries: &self.binaries,
                 selection: &self.selection,
             },
-        )
-        .map_err(err)?;
-        ensure(
-            !result.degraded && result.version == "stable",
-            "unexpected startup version",
+            &mut self.warnings,
         )?;
+        self.selected = Some(result);
         let exe = self.selection.join("current/bin/forge-agent-proxy");
         let response = process
             .call(exe.to_str().unwrap())
@@ -133,7 +145,7 @@ fn proxy_starts_from_local_bundle_and_shared_files_refuse_writes() {
         .then("the proxy copies the verified binaries onto its own PVC and executes its local copy",|w,_|{
             let active=fs::canonicalize(w.binaries.join("active")).map_err(err)?;
             let exe=w.executed.as_ref().ok_or("no local process receipt")?;
-            ensure(*exe==active.join("bin/forge-agent-proxy")&&active.starts_with(&w.binaries)
+            ensure(w.selected.as_ref().is_some_and(|s| !s.degraded && s.version == "stable") && *exe==active.join("bin/forge-agent-proxy")&&active.starts_with(&w.binaries)
                 && ["forge-agent-proxy","forge-workspace-job","codex"].iter().all(|name|fs::read(active.join("bin").join(name)).is_ok_and(|bytes|sha256_hex(&bytes)==w.digest)),"wrong bytes or executable source")
         })
         .then("the write is refused before altering the shared binaries volume",|w,_|{
@@ -150,3 +162,6 @@ fn proxy_starts_from_local_bundle_and_shared_files_refuse_writes() {
         2
     );
 }
+
+#[path = "proxy_distribution/startup.rs"]
+mod distribution;
