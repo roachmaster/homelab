@@ -10,11 +10,24 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
-Published checkpoint `d85d619d` passed the 11 branch checks with 159,041 of
-220,326 measured lines (72.1844%). Its ledger has 672 typed branch receipts,
-210 unmatched rows and two historical incidents. Drive evidence ID
-`1LUo4inQVCr1CCm5cYLvnPFxsDWHBIU7l` includes the matched reports. Frozen
-`638c99e6` passed the 11 checks with 675 typed receipts and 207 unmatched.
+Published checkpoint `638c99e6` passed the eleven branch checks. Its matched
+coverage was 159,427 of 220,608 lines (72.267098%), with 675 typed branch
+receipts, 207 unmatched rows and two historical incidents. The scenario
+ledger, LLVM exports and AST breakdown are in Drive evidence
+`1FKAncVPb08o9flRs1-xgJnuJnNy4PPiK`. `a7678a0e` has its own frozen
+qualification. Each report identifies the exact source it measured.
+
+Migration 81 binds new post-merge verification records to the original task
+correlation. The protected coordinator/restart test compiles. The native
+verifier now reports bounded Cargo test failure names and validates a genuine
+LLVM export in its zero-skip unit suite. The installed workspace controller
+continues checking the bound Pod during foreground Job deletion (`54797baf`).
+The role-mount suite at `03fd170e` runs the actual rendered commands in Linux
+mount namespaces (`make node-runtime-mount-test`), including missing, truncated
+and altered artifacts. `02e4110b` checks the exact deployed checksum, stage,
+verifier, role and PVC before acknowledging activation. Its focused K3s unit
+and registered-bridge component tests passed. Real cluster admission and
+disposable PostgreSQL execution still belong to the protected main workflow.
 
 The workspace writer exports one complete source bundle under its write lease
 (`31ed9e28`). Migration 80 couples the exact stopped Pod and checkout to a
