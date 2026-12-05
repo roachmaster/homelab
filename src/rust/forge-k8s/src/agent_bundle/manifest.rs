@@ -51,7 +51,8 @@ impl Manifest {
                 return Err(invalid("invalid or duplicate bundle entry"));
             }
         }
-        if !names.contains("bin/forge-agent-proxy")
+        if !names.contains("bin/forge-workspace-job")
+            || !names.contains("bin/forge-agent-proxy")
             || !names.contains(format!("bin/{agent}").as_str())
             || names.iter().any(|name| {
                 Path::new(name)

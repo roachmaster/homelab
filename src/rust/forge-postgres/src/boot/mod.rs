@@ -77,6 +77,6 @@ pub(crate) mod worker_contexts;
 
 pub use crate::dao::workspace_sync::PgWorkspaceStore;
 pub use workspace_sync::{
-    create_workspace_proxy, register_workspace_store, register_workspace_store_with,
-    WorkspaceStoreFactory,
+    create_workspace_proxy, installed_workspace_proxy, installed_workspace_proxy_with,
+    register_workspace_store, register_workspace_store_with, WorkspaceStoreFactory,
 };

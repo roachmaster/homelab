@@ -2,7 +2,7 @@
 
 #![cfg(feature = "test-support")]
 
-use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory};
+use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory, task::Task};
 use forge_postgres::{
     boot::register_workspace_store,
     pg_fixture::{pg16_available, DisposablePostgresCluster},
@@ -123,6 +123,44 @@ fn database_serializes_writers_on_an_assigned_claim() {
         first.execute(acquire()).unwrap(),
         SyncStoreResponse::Acquired(Acquire::Busy)
     ));
+
+    let agy = Assignment {
+        scope: SyncScope {
+            agent: "agy".into(),
+            ..assignment.scope.clone()
+        },
+        namespace: "cicd".into(),
+        claim: "forge-agy-proxy-smoke-workspace".into(),
+        branch: "feature/agy".into(),
+    };
+    let holder = Uuid::new_v4();
+    let proxy =
+        forge_postgres::boot::installed_workspace_proxy(config.clone(), agy.clone(), holder)
+            .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            proxy.run(()).unwrap(),
+            forge_work_worker::workspace_sync::Turn::Sync(
+                forge_work_worker::workspace_sync::SyncOutcome::Pending
+            )
+        );
+    }
+    runtime.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let jobs = admin
+            .query(
+                "SELECT lease,intent FROM forge_agent.workspace_job_orders WHERE agent='agy'",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 1);
+        let lease: Uuid = jobs[0].get(0);
+        let intent: serde_json::Value = jobs[0].get(1);
+        assert_eq!(intent["lease"], lease.to_string());
+        assert_eq!(intent["assignment"], serde_json::json!(agy));
+        assert_eq!(intent["main"], "d".repeat(40));
+    });
     let wrong = store(Assignment {
         claim: "different-workspace".into(),
         ..assignment.clone()

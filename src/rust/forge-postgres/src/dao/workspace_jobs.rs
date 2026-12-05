@@ -1,0 +1,162 @@
+//! Submit a single durable Job intent and observe controller-owned evidence.
+use crate::io_client::{execute_transaction, TransactionClient, TransactionMode};
+use crate::AdapterError;
+use forge_core::io_client::IoClient;
+use forge_work_worker::workspace_sync::WorkspaceJobResult;
+use forge_work_worker::workspace_sync::{
+    pod_stopped, Assignment, JobError, JobOutcome, RepairLease, RepairObservation, SyncAttempt,
+};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use uuid::Uuid;
+
+const ADMIT: &str = "SELECT forge_agent.admit_workspace_job($1,$2,$3,$4,$5,$6,$7)";
+
+#[derive(Clone)]
+pub struct WorkspaceOrders {
+    transactions: Arc<dyn TransactionClient>,
+    assignment: Assignment,
+    holder: Uuid,
+}
+#[derive(Clone)]
+pub struct SyncOrders(pub(crate) WorkspaceOrders);
+#[derive(Clone)]
+pub struct RepairOrders(pub(crate) WorkspaceOrders);
+
+impl WorkspaceOrders {
+    pub(crate) fn new(
+        transactions: Arc<dyn TransactionClient>,
+        assignment: Assignment,
+        holder: Uuid,
+    ) -> Self {
+        Self {
+            transactions,
+            assignment,
+            holder,
+        }
+    }
+    fn observe(
+        &self,
+        kind: &str,
+        lease: Uuid,
+        main: &str,
+        repair: Value,
+    ) -> Result<Option<WorkspaceJobResult>, String> {
+        let scope = &self.assignment.scope;
+        let expected = json!({"assignment":self.assignment,"kind":kind,"main":main,"lease":lease,"repair":repair});
+        execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
+            let row = tx
+                .call_json(
+                    ADMIT,
+                    &[
+                        &scope.owner,
+                        &scope.project,
+                        &scope.agent,
+                        &self.holder,
+                        &lease,
+                        &kind,
+                        &main,
+                    ],
+                )?
+                .ok_or_else(|| bad("missing admission result"))?;
+            if row.get("intent") != Some(&expected) {
+                return Err(bad("workspace Job intent mismatch"));
+            }
+            let result = row
+                .get("result")
+                .ok_or_else(|| bad("missing controller observation"))?;
+            if result.is_null() {
+                return Ok(None);
+            }
+            let uid = |field: &str| {
+                row[field]
+                    .as_str()
+                    .and_then(|v| v.parse::<Uuid>().ok())
+                    .ok_or_else(|| bad("missing bound Kubernetes UID"))
+            };
+            if !pod_stopped(
+                &result["pod"],
+                &self.assignment.namespace,
+                uid("job_uid")?,
+                uid("pod_uid")?,
+            ) {
+                return Err(bad("workspace Job stop proof unconfirmed"));
+            }
+            if result["outcome"]["status"] == "published"
+                && result["pod"]["status"]["phase"] != "Succeeded"
+            {
+                return Err(bad("failed Pod cannot certify a publication"));
+            }
+            serde_json::from_value(result["outcome"].clone())
+                .map(Some)
+                .map_err(|_| bad("invalid workspace Job result"))
+        })
+        .map_err(|e| e.to_string())
+    }
+}
+
+fn bad(message: &str) -> AdapterError {
+    AdapterError::Protocol(message.into())
+}
+fn revision(s: &str) -> bool {
+    s.len() == 40
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+impl IoClient for SyncOrders {
+    type Request = SyncAttempt;
+    type Response = JobOutcome;
+    type Error = JobError;
+    fn execute(&self, a: SyncAttempt) -> Result<JobOutcome, JobError> {
+        if a.scope != self.0.assignment.scope || a.lease.is_nil() || !revision(&a.main_revision) {
+            return Err(JobError::Uncertain("invalid sync order identity".into()));
+        }
+        match self
+            .0
+            .observe("Sync", a.lease, &a.main_revision, Value::Null)
+            .map_err(JobError::Uncertain)?
+        {
+            None => Ok(JobOutcome::Pending),
+            Some(WorkspaceJobResult::Published {
+                main_revision,
+                feature_revision,
+            }) if main_revision == a.main_revision && revision(&feature_revision) => {
+                Ok(JobOutcome::Synced { main_revision })
+            }
+            Some(WorkspaceJobResult::Conflict { conflict }) => Err(JobError::Conflict(conflict)),
+            Some(WorkspaceJobResult::Retry { reason })
+                if !reason.is_empty() && reason.len() <= 2048 =>
+            {
+                Err(JobError::Retryable(reason))
+            }
+            _ => Err(JobError::Uncertain("unbound sync completion".into())),
+        }
+    }
+}
+
+impl IoClient for RepairOrders {
+    type Request = RepairLease;
+    type Response = RepairObservation;
+    type Error = String;
+    fn execute(&self, a: RepairLease) -> Result<RepairObservation, String> {
+        if a.assignment != self.0.assignment || a.lease.is_nil() || a.repair.task_id.is_nil() {
+            return Err("invalid repair order identity".into());
+        }
+        let main = &a.repair.conflict.main_revision;
+        match self.0.observe("Repair", a.lease, main, json!(a.repair))? {
+            None => Ok(RepairObservation::Pending),
+            Some(WorkspaceJobResult::Published {
+                main_revision,
+                feature_revision,
+            }) if main_revision == *main && revision(&feature_revision) => {
+                Ok(RepairObservation::Verified {
+                    writer_lease: a.lease,
+                    task_id: a.repair.task_id,
+                    main_revision,
+                })
+            }
+            _ => Err("workspace repair has no verified publication".into()),
+        }
+    }
+}

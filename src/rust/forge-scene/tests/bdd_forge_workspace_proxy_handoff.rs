@@ -25,7 +25,12 @@ const SQL_ENROLL: &str = "INSERT INTO forge_agent.workspace_sync (owner_id,proje
 const SQL_SAVE: &str = "UPDATE forge_agent.workspace_sync SET state=$4 WHERE owner_id=$1 AND project_alias=$2 AND agent=$3";
 
 #[derive(Default)]
-struct Database(Mutex<Option<Value>>, Mutex<Option<Target>>);
+struct Database(
+    Mutex<Option<Value>>,
+    Mutex<Option<Target>>,
+    Mutex<std::collections::BTreeMap<Uuid, Value>>,
+    Mutex<Option<Value>>,
+);
 
 impl TransactionClient for Database {
     fn execute(
@@ -39,9 +44,12 @@ impl TransactionClient for Database {
             saved: saved.clone(),
             desired: self.1.lock().unwrap().clone(),
             locked: false,
+            orders: self.2.lock().unwrap().clone(),
+            observation: self.3.lock().unwrap().clone(),
         };
         body(&mut Tx::new(&mut transaction))?;
         *saved = transaction.saved;
+        *self.2.lock().unwrap() = transaction.orders;
         Ok(())
     }
 }
@@ -50,6 +58,8 @@ struct Row {
     desired: Option<Target>,
     saved: Option<Value>,
     locked: bool,
+    orders: std::collections::BTreeMap<Uuid, Value>,
+    observation: Option<Value>,
 }
 
 fn arg<T: FromSqlOwned>(request: &Statement<'_>, index: usize, kind: Type) -> T {
@@ -95,6 +105,37 @@ impl StatementClient for Row {
             assignment.scope.agent
         );
         match (request.sql, request.kind) {
+            (
+                "SELECT forge_agent.admit_workspace_job($1,$2,$3,$4,$5,$6,$7)",
+                StatementKind::OptionalRow,
+            ) => {
+                let kind = arg::<String>(&request, 5, Type::TEXT);
+                let lease = arg::<Uuid>(&request, 4, Type::UUID);
+                let holder = arg::<Uuid>(&request, 3, Type::UUID);
+                let main = arg::<String>(&request, 6, Type::TEXT);
+                let state = self.saved.as_ref().unwrap();
+                let writer = &state["writer"][&kind];
+                assert_eq!(writer["holder"], holder.to_string());
+                assert_eq!(writer["lease"], lease.to_string());
+                assert_eq!(writer["target"]["revision"], main);
+                let intent = serde_json::json!({"kind":kind,"assignment":state["assignment"],"main":main,"lease":lease,
+                    "repair":if kind=="Repair" {state["repair"].clone()} else {Value::Null}});
+                assert_eq!(
+                    self.orders.entry(lease).or_insert_with(|| intent.clone()),
+                    &intent
+                );
+                let mut receipt = self.observation.clone().unwrap_or_else(
+                    || serde_json::json!({"job_uid":null,"pod_uid":null,"result":null}),
+                );
+                receipt["intent"] = intent;
+                Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
+                    vec![FixtureColumn::new(
+                        "admit_workspace_job",
+                        Type::JSONB,
+                        &receipt,
+                    )],
+                ))))
+            }
             (SQL_ENROLL, StatementKind::Execute) => {
                 assert_eq!(arg::<String>(&request, 3, Type::TEXT), assignment.namespace);
                 assert_eq!(arg::<String>(&request, 4, Type::TEXT), assignment.claim);
@@ -324,3 +365,6 @@ fn registered_workspace_proxy_exercises_durable_repair_handoff() {
     .unwrap();
     assert_eq!(report.scenarios, 3);
 }
+
+#[path = "workspace_handoff/installed.rs"]
+mod installed;

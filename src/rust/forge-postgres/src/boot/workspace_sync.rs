@@ -1,5 +1,6 @@
 //! Select the workspace ledger's owner-scoped transaction provider.
 
+use crate::dao::workspace_jobs::{RepairOrders, SyncOrders, WorkspaceOrders};
 use crate::dao::workspace_sync::PgWorkspaceStore;
 use crate::io_client::TransactionClient;
 use crate::PgConfig;
@@ -31,11 +32,16 @@ pub fn register_workspace_store(
     assignment: Assignment,
     holder: Uuid,
 ) -> Result<PreparedGroup<WorkspaceStoreFactory>, String> {
+    validate_workspace_config(&config, &assignment)?;
+    register_workspace_store_with(assignment, holder, super::native_transactions(config))
+}
+
+fn validate_workspace_config(config: &PgConfig, assignment: &Assignment) -> Result<(), String> {
     config.validate().map_err(|error| error.to_string())?;
     if config.owner != assignment.scope.owner || config.user != "forge_agent" {
-        return Err("workspace store requires its configured owner and forge_agent role".into());
+        return Err("workspace store requires its configured owner and trusted ledger role".into());
     }
-    register_workspace_store_with(assignment, holder, super::native_transactions(config))
+    Ok(())
 }
 
 pub fn register_workspace_store_with(
@@ -90,4 +96,45 @@ pub fn create_workspace_proxy<J: Clone, R: Clone>(
     let store = store.create().unwrap();
     let proxy = proxy.bind(store.clone()).create().unwrap();
     Ok((store, proxy))
+}
+
+/// The installed proxy and restart path use the same registry and Job admission
+/// client. Only the trusted Job controller can record stop and publication evidence.
+pub fn installed_workspace_proxy(
+    config: PgConfig,
+    assignment: Assignment,
+    holder: Uuid,
+) -> Result<
+    impl forge_core::task::Task<
+        Input = (),
+        Output = forge_work_worker::workspace_sync::Turn,
+        Error = forge_work_worker::workspace_sync::SyncError,
+    >,
+    String,
+> {
+    validate_workspace_config(&config, &assignment)?;
+    installed_workspace_proxy_with(assignment, holder, super::native_transactions(config))
+}
+
+pub fn installed_workspace_proxy_with(
+    assignment: Assignment,
+    holder: Uuid,
+    transactions: Arc<dyn TransactionClient>,
+) -> Result<
+    impl forge_core::task::Task<
+        Input = (),
+        Output = forge_work_worker::workspace_sync::Turn,
+        Error = forge_work_worker::workspace_sync::SyncError,
+    >,
+    String,
+> {
+    let store = register_workspace_store_with(assignment.clone(), holder, transactions.clone())?;
+    let orders = WorkspaceOrders::new(transactions, assignment.clone(), holder);
+    create_workspace_proxy(
+        store,
+        assignment,
+        SyncOrders(orders.clone()),
+        RepairOrders(orders),
+    )
+    .map(|(_, proxy)| proxy)
 }

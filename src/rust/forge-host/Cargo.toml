@@ -51,3 +51,7 @@ path = "src/bin/forge-publication-worker.rs"
 [[bin]]
 name = "forge-runner"
 path = "src/bin/forge-runner.rs"
+
+[[bin]]
+name = "forge-agent-proxy"
+path = "src/bin/forge-agent-proxy.rs"

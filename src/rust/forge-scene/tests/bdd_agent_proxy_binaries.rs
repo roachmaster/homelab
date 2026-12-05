@@ -54,7 +54,7 @@ impl World {
         let file = b"#!/bin/sh\nprintf '%s\\n' \"$0\"\n";
         self.digest = sha256_hex(file);
         let mut entries = Vec::new();
-        for name in ["forge-agent-proxy", "codex"] {
+        for name in ["forge-agent-proxy", "forge-workspace-job", "codex"] {
             let path = format!("bin/{name}");
             fs::write(dir.join(&path), file).map_err(err)?;
             fs::set_permissions(dir.join(&path), fs::Permissions::from_mode(0o555)).map_err(err)?;
@@ -134,7 +134,7 @@ fn proxy_starts_from_local_bundle_and_shared_files_refuse_writes() {
             let active=fs::canonicalize(w.binaries.join("active")).map_err(err)?;
             let exe=w.executed.as_ref().ok_or("no local process receipt")?;
             ensure(*exe==active.join("bin/forge-agent-proxy")&&active.starts_with(&w.binaries)
-                && ["forge-agent-proxy","codex"].iter().all(|name|fs::read(active.join("bin").join(name)).is_ok_and(|bytes|sha256_hex(&bytes)==w.digest)),"wrong bytes or executable source")
+                && ["forge-agent-proxy","forge-workspace-job","codex"].iter().all(|name|fs::read(active.join("bin").join(name)).is_ok_and(|bytes|sha256_hex(&bytes)==w.digest)),"wrong bytes or executable source")
         })
         .then("the write is refused before altering the shared binaries volume",|w,_|{
             ensure(w.refusals==[true;2] && fs::read_link(w.global.join("latest")).map_err(err)?==std::path::Path::new("stable")

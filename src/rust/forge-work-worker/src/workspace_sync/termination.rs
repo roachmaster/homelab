@@ -1,0 +1,77 @@
+//! Validate the final Pod observation before a controller can release a PVC writer.
+use serde_json::Value;
+use std::collections::BTreeSet;
+use uuid::Uuid;
+
+/// A deleted Job name, a terminal Job counter, or a previously terminated
+/// container cannot certify the current process. Compare the two recorded UIDs,
+/// ownership and the complete Pod specimen, including ephemeral containers.
+pub fn pod_stopped(pod: &Value, namespace: &str, job_uid: Uuid, pod_uid: Uuid) -> bool {
+    if job_uid.is_nil()
+        || pod_uid.is_nil()
+        || pod["kind"] != "Pod"
+        || pod["metadata"]["namespace"] != namespace
+        || pod["metadata"]["uid"].as_str().and_then(|v| v.parse().ok()) != Some(pod_uid)
+        || !matches!(
+            pod["status"]["phase"].as_str(),
+            Some("Failed" | "Succeeded")
+        )
+    {
+        return false;
+    }
+    let Some(owners) = pod["metadata"]["ownerReferences"].as_array() else {
+        return false;
+    };
+    let mut controllers = owners.iter().filter(|o| o["controller"] == true);
+    if !controllers.next().is_some_and(|owner| {
+        owner["kind"] == "Job"
+            && owner["apiVersion"] == "batch/v1"
+            && owner["uid"].as_str().and_then(|v| v.parse().ok()) == Some(job_uid)
+    }) || controllers.next().is_some()
+    {
+        return false;
+    }
+    [
+        ("containers", "containerStatuses"),
+        ("initContainers", "initContainerStatuses"),
+        ("ephemeralContainers", "ephemeralContainerStatuses"),
+    ]
+    .iter()
+    .all(|&(declared, observed)| {
+        let spec = &pod["spec"][declared];
+        let statuses = &pod["status"][observed];
+        let list = |v: &Value| v.is_null() || v.is_array();
+        if !list(spec) || !list(statuses) {
+            return false;
+        }
+        let names = spec
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| v["name"].as_str().filter(|s| !s.is_empty()))
+            .collect::<Option<BTreeSet<_>>>();
+        let Some(mut names) = names else { return false };
+        if (declared == "containers" && names.is_empty())
+            || names.len() != spec.as_array().map_or(0, Vec::len)
+        {
+            return false;
+        }
+        let all = statuses.as_array().into_iter().flatten().all(|s| {
+            let Some(state) = s["state"].as_object() else {
+                return false;
+            };
+            state.len() == 1
+                && state.contains_key("terminated")
+                && state["terminated"]["exitCode"].as_i64().is_some()
+                && state["terminated"]["finishedAt"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty())
+                && s["name"].as_str().is_some_and(|n| names.remove(n))
+        });
+        all && names.is_empty()
+    })
+}
+
+#[cfg(test)]
+#[path = "tests/termination.rs"]
+mod tests;

@@ -354,7 +354,7 @@ The chart supplies the shared digest-pinned base image and mounts
 `forge-global-binaries` read-only in the init container. The distribution claim
 must already contain the trusted `bootstrap/forge-proxy-bootstrap` executable
 and an atomically published `latest` symlink. Each version contains
-`<agent>/manifest.json` and a `bin/` tree including `forge-agent-proxy` and
+`<agent>/manifest.json` and a `bin/` tree including `forge-agent-proxy`, `forge-workspace-job`, and
 the vendor CLI named for the agent. The manifest records version, agent, and
 an array of relative file paths with lowercase SHA-256 digests.
 
@@ -366,6 +366,14 @@ A missing global target permits reuse of a completely reverified local bundle.
 A missing distribution claim prevents Kubernetes from mounting the Pod at all.
 Promote the bootstrap and complete role bundle through the protected release
 workflow before applying these candidate declarations.
+
+The staged agent can request one reconciliation turn through a Pod-local Unix
+socket. A trusted coordinator runs from the publisher's read-only
+`bootstrap/forge-workspace-control` file and uses the same peer-authenticated
+K3s PostgreSQL socket as the other Mission Control services. The coordinator
+cannot mount the agent's checkout. The staged process has no database mount
+or egress. Pending orders retain their writer until a trusted Job controller
+records both Kubernetes UIDs and the final Pod observation.
 
 ### Agent coverage jobs
 

@@ -129,7 +129,7 @@ impl AgentBundle {
                 }
             }
         }
-        for exe in ["forge-agent-proxy", &self.agent] {
+        for exe in ["forge-agent-proxy", "forge-workspace-job", &self.agent] {
             let path = root.join("bin").join(exe);
             if self.fs.execute(FsRequest::FindExecutable(
                 path.to_string_lossy().into_owned(),

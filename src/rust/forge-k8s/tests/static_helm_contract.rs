@@ -308,7 +308,12 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             init[0]["command"][0],
             "/distribution/bootstrap/forge-proxy-bootstrap"
         );
-        let run = &pod["containers"][0];
+        let run = pod["containers"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "smoke")
+            .unwrap();
         assert_eq!(
             run["command"][0],
             "/run/forge-version/current/bin/forge-agent-proxy"
@@ -331,7 +336,8 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             assert_eq!(assignment("FORGE_AGENT_BRANCH"), format!("feature/{agent}"));
         }
         let volumes = pod["volumes"].as_sequence().unwrap();
-        assert!(volumes.iter().all(|v| v.get("hostPath").is_none()));
+        assert!(volumes.iter().all(|v| v.get("hostPath").is_none()
+            || (v["name"] == "database-socket" && v["hostPath"]["path"] == "/run/postgresql")));
         assert!(volumes.iter().any(|v| v["name"] == "distribution"
             && v["persistentVolumeClaim"]["claimName"] == "forge-global-binaries"
             && v["persistentVolumeClaim"]["readOnly"].as_bool() == Some(true)));
@@ -342,10 +348,29 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             .all(|v| v["name"] != "distribution"
                 && (v["name"] == "tmp" || v["readOnly"].as_bool() == Some(true))));
         let policy = &doc("NetworkPolicy")["spec"];
-        assert!(
-            policy["ingress"].as_sequence().unwrap().is_empty()
-                && policy["egress"].as_sequence().unwrap().is_empty()
-        );
+        assert!(policy["ingress"].as_sequence().unwrap().is_empty());
+        assert!(policy["egress"].as_sequence().unwrap().is_empty());
+        let control = pod["containers"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "workspace-control")
+            .unwrap();
+        assert_eq!(control["securityContext"]["runAsUser"], 994);
+        assert_eq!(control["command"][0], "/trusted/forge-workspace-control");
+        let mounts = control["volumeMounts"].as_sequence().unwrap();
+        assert!(mounts.iter().all(|v| v["name"] != "workspace"));
+        assert!(mounts
+            .iter()
+            .any(|v| v["name"] == "database-socket" && v["readOnly"] == true));
+        assert!(mounts.iter().any(|v| v["name"] == "distribution"
+            && v["subPath"] == "bootstrap/forge-workspace-control"
+            && v["readOnly"] == true));
+        assert!(run["volumeMounts"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .all(|v| v["name"] != "database-socket"));
         for (key, value) in [
             ("branch", "main"),
             ("cliSource", "/tmp/foreign"),

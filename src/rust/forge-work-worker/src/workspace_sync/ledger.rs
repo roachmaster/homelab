@@ -17,6 +17,15 @@ pub struct Assignment {
 }
 
 impl Assignment {
+    /// Stable control identity across proxy Pod replacement. Only durable Jobs
+    /// can write to the checkout; this observer's UUID is never a writer lease.
+    pub fn coordinator_id(&self) -> Result<Uuid, &'static str> {
+        self.validate()?;
+        let name = serde_json::to_vec(&("forge.workspace.observer.v1", self))
+            .map_err(|_| "invalid assignment")?;
+        Ok(Uuid::new_v5(&Uuid::NAMESPACE_URL, &name))
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.scope.owner.trim().is_empty()
             || !label(&self.scope.project)

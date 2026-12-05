@@ -42,7 +42,7 @@ impl Fixture {
     fn install(&self, version: &str) {
         let path = self.global.join(version).join("codex");
         fs::create_dir_all(path.join("bin")).unwrap();
-        let files=["forge-agent-proxy","codex","codex-code-mode-host"].map(|name|{
+        let files=["forge-agent-proxy","forge-workspace-job","codex","codex-code-mode-host"].map(|name|{
             let body=format!("{name}-{version}");
             let p=path.join("bin").join(name);fs::write(&p,&body).unwrap();fs::set_permissions(&p,fs::Permissions::from_mode(0o555)).unwrap();
             json!({"path":format!("bin/{name}"),"sha256":format!("{:x}",Sha256::digest(body.as_bytes()))})

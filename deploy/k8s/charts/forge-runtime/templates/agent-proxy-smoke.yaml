@@ -75,6 +75,22 @@ spec:
             - {name: selection, mountPath: /run/forge-version}
             - {name: distribution, mountPath: /distribution, readOnly: true}
       containers:
+        - name: workspace-control
+          image: {{ $infra.image | quote }}
+          imagePullPolicy: Never
+          command: ["/trusted/forge-workspace-control"]
+          env:
+            - {name: FORGE_ROLE, value: workspace-control}
+            - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+            - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
+          securityContext: {{ merge (dict "runAsUser" 994 "runAsGroup" 1000) $security | toJson }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          volumeMounts:
+            - {name: distribution, mountPath: /trusted/forge-workspace-control, subPath: bootstrap/forge-workspace-control, readOnly: true}
+            - {name: database-socket, mountPath: /database-socket, readOnly: true}
+            - {name: coordination, mountPath: /run/forge-coordinator}
         - name: smoke
           image: {{ $infra.image | quote }}
           imagePullPolicy: Never
@@ -93,11 +109,16 @@ spec:
             - {name: workspace, mountPath: /workspace, readOnly: true}
             - {name: selection, mountPath: /run/forge-version, readOnly: true}
             - {name: tmp, mountPath: /tmp}
+            - {name: coordination, mountPath: /run/forge-coordinator, readOnly: true}
       volumes:
         - name: workspace
           persistentVolumeClaim: {claimName: {{ $name }}-workspace}
         - name: distribution
           persistentVolumeClaim: {claimName: {{ $infra.distributionClaim | quote }}, readOnly: true}
+        - name: database-socket
+          hostPath: {path: /run/postgresql, type: Directory}
+        - name: coordination
+          emptyDir: {sizeLimit: 1Mi}
         - name: selection
           emptyDir: {sizeLimit: 1Mi}
         - name: tmp
