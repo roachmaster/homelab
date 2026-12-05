@@ -22,6 +22,8 @@ pub enum RuntimeRole {
     PgProxy,
     Ci,
     EventRelay,
+    ProxyBootstrap,
+    WorkspaceControl,
 }
 
 impl RuntimeRole {
@@ -30,6 +32,8 @@ impl RuntimeRole {
             Self::PgProxy => "pg-proxy",
             Self::Ci => "ci",
             Self::EventRelay => "event-relay",
+            Self::ProxyBootstrap => "proxy-bootstrap",
+            Self::WorkspaceControl => "workspace-control",
         }
     }
 
@@ -38,6 +42,8 @@ impl RuntimeRole {
             Self::PgProxy => "forge-pg-proxy",
             Self::Ci => "forge-ci-service",
             Self::EventRelay => "forge-event-relay",
+            Self::ProxyBootstrap => "forge-proxy-bootstrap",
+            Self::WorkspaceControl => "forge-workspace-control",
         }
     }
 
@@ -46,6 +52,8 @@ impl RuntimeRole {
             Self::PgProxy => "forge-postgres",
             Self::Ci => "forge-ci-service",
             Self::EventRelay => "forge-postgres",
+            Self::ProxyBootstrap => "forge-k8s",
+            Self::WorkspaceControl => "forge-host",
         }
     }
 
@@ -54,6 +62,8 @@ impl RuntimeRole {
             Self::PgProxy => format!("job/forge-proxy-main-build-{commit}"),
             Self::Ci => format!("job/forge-ci-main-build-{commit}"),
             Self::EventRelay => format!("job/forge-relay-build-{commit}"),
+            Self::ProxyBootstrap => format!("job/forge-boot-build-{commit}"),
+            Self::WorkspaceControl => format!("job/forge-control-build-{commit}"),
         }
     }
 }
@@ -66,9 +76,9 @@ impl std::str::FromStr for RuntimeRole {
             "pg-proxy" => Ok(Self::PgProxy),
             "ci" => Ok(Self::Ci),
             "event-relay" => Ok(Self::EventRelay),
-            _ => Err(invalid(
-                "runtime release role must be pg-proxy, ci, or event-relay",
-            )),
+            "proxy-bootstrap" => Ok(Self::ProxyBootstrap),
+            "workspace-control" => Ok(Self::WorkspaceControl),
+            _ => Err(invalid("unsupported Forge runtime release role")),
         }
     }
 }
@@ -120,7 +130,24 @@ enum SmokeStatus {
 }
 
 fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
-    let path = smoke_receipt_path(input);
+    let digest = approved_smoke_digest(fs, &input.commit, input.role.name(), input.role.binary())?;
+    if digest != input.sha256 {
+        return Err(invalid(
+            "runtime smoke receipt does not prove this artifact and cleanup",
+        ));
+    }
+    Ok(())
+}
+
+/// Read a protected receipt for one role's ELF at the requested main revision.
+/// Role and binary names are supplied only by typed production callers.
+pub(crate) fn approved_smoke_digest(
+    fs: &dyn FsOps,
+    commit: &str,
+    role: &str,
+    binary: &str,
+) -> Result<String, K8sError> {
+    let path = Path::new(SMOKE_RESULTS_ROOT).join(format!("{commit}.{role}-smoke.json"));
     let FsResponse::Bytes(raw) = fs
         .execute(FsRequest::ReadRootOwnedFile {
             path,
@@ -134,10 +161,10 @@ fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
         serde_json::from_slice(&raw).map_err(|_| invalid("runtime smoke receipt is malformed"))?;
     if evidence.version != 1
         || evidence.source_ref != "refs/heads/main"
-        || evidence.source_commit != input.commit
-        || evidence.role != input.role.name()
-        || evidence.artifact.path != format!("bin/{}", input.role.binary())
-        || evidence.artifact.sha256 != input.sha256
+        || evidence.source_commit != commit
+        || evidence.role != role
+        || evidence.artifact.path != format!("bin/{binary}")
+        || !crate::base_image::sha256_digest(&format!("sha256:{}", evidence.artifact.sha256))
         || evidence.status != SmokeStatus::Passed
         || !evidence.cleanup_confirmed
     {
@@ -145,7 +172,7 @@ fn require_smoke(fs: &dyn FsOps, input: &Input) -> Result<(), K8sError> {
             "runtime smoke receipt does not prove this artifact and cleanup",
         ));
     }
-    Ok(())
+    Ok(evidence.artifact.sha256)
 }
 
 fn smoke_receipt_path(input: &Input) -> PathBuf {
@@ -321,7 +348,7 @@ pub(crate) fn stage(
     let destination = match input.role {
         RuntimeRole::PgProxy => root.join(format!("forge-runtime-{}", input.commit)),
         RuntimeRole::Ci => root.join(format!("forge-runtime-ci-{}", input.commit)),
-        RuntimeRole::EventRelay => root.join(format!("forge-runtime-event-relay-{}", input.commit)),
+        role => root.join(format!("forge-runtime-{}-{}", role.name(), input.commit)),
     };
     let binary_path = Path::new("bin").join(input.role.binary());
     let report = Report {

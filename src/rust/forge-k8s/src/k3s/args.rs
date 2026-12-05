@@ -498,6 +498,8 @@ pub fn build_k3s_process_request(
                         crate::runtime_release::RuntimeRole::PgProxy,
                         crate::runtime_release::RuntimeRole::Ci,
                         crate::runtime_release::RuntimeRole::EventRelay,
+                        crate::runtime_release::RuntimeRole::ProxyBootstrap,
+                        crate::runtime_release::RuntimeRole::WorkspaceControl,
                     ]
                     .iter()
                     .any(|role| {

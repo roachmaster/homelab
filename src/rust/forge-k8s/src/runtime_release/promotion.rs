@@ -72,12 +72,17 @@ fn canonical_uid(value: &str) -> bool {
         })
 }
 
-fn role_names(role: RuntimeRole) -> (&'static str, &'static str) {
-    match role {
+fn role_names(role: RuntimeRole) -> Result<(&'static str, &'static str), K8sError> {
+    Ok(match role {
         RuntimeRole::PgProxy => ("database", "forge-pg-proxy"),
         RuntimeRole::Ci => ("cicd", "forge-ci-planner"),
         RuntimeRole::EventRelay => ("cicd", "forge-event-relay"),
-    }
+        RuntimeRole::ProxyBootstrap | RuntimeRole::WorkspaceControl => {
+            return Err(invalid(
+                "bootstrap tools are activated by the shared image release",
+            ))
+        }
+    })
 }
 
 pub(crate) fn promote<K, H>(
@@ -93,7 +98,7 @@ where
 {
     let input = request.artifact;
     validate_artifact(&input)?;
-    let (namespace, release) = role_names(input.role);
+    let (namespace, release) = role_names(input.role)?;
     if !canonical_uid(&request.claim_uid)
         || !config
             .k3s

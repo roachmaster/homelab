@@ -1,11 +1,10 @@
 //! Trusted, per-assignment coordinator. Its only client command means "observe
 //! durable state"; all authorization, writer identities and targets come from the store.
-use forge_core::task::Task;
+use forge_host::workspace_wake::{CoordinatorHealth, Request, SOCKET};
 use forge_postgres::{boot::installed_workspace_proxy, PgConfig};
 use forge_work_worker::workspace_sync::{Assignment, SyncScope};
 use std::{
     env, fs,
-    io::{Read, Write},
     os::unix::{
         fs::{FileTypeExt, PermissionsExt},
         net::UnixListener,
@@ -17,6 +16,18 @@ use std::{
 };
 
 fn run() -> Result<(), String> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args == ["--ready"] {
+        return Request::Readiness
+            .send(SOCKET.as_ref())
+            .ok()
+            .filter(|ok| *ok)
+            .map(|_| ())
+            .ok_or_else(|| "coordinator has no recent successful turn".to_string());
+    }
+    if !args.is_empty() {
+        return Err("unsupported workspace coordinator operation".into());
+    }
     let agent = env::var("FORGE_AGENT").map_err(|_| "missing agent")?;
     if env::var("FORGE_ROLE").as_deref() != Ok("workspace-control")
         || !matches!(agent.as_str(), "grok" | "agy" | "codex" | "muse")
@@ -45,7 +56,7 @@ fn run() -> Result<(), String> {
         assignment,
         holder,
     )?;
-    let path = Path::new("/run/forge-coordinator/turn.sock");
+    let path = Path::new(SOCKET);
     if let Ok(meta) = fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
             return Err("unexpected control socket path".into());
@@ -60,24 +71,11 @@ fn run() -> Result<(), String> {
         let _ = stop.try_send(());
     })
     .map_err(|_| "cannot install shutdown handler")?;
+    let mut health = CoordinatorHealth::default();
     loop {
         match listener.accept() {
-            Ok((mut client, _)) => {
-                client
-                    .set_read_timeout(Some(Duration::from_secs(1)))
-                    .map_err(|e| e.to_string())?;
-                client
-                    .set_write_timeout(Some(Duration::from_secs(1)))
-                    .map_err(|e| e.to_string())?;
-                let mut req = [0];
-                let reply =
-                    if client.read_exact(&mut req).is_ok() && req == *b"T" && proxy.run(()).is_ok()
-                    {
-                        b"K"
-                    } else {
-                        b"D"
-                    };
-                let _ = client.write_all(reply);
+            Ok((client, _)) => {
+                let _ = health.handle(client, &proxy);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e.to_string()),

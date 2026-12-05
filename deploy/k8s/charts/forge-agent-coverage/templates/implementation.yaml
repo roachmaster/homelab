@@ -172,7 +172,7 @@ spec:
             - {name: GIT_CONFIG_GLOBAL, value: /dev/null}
           securityContext: {{ $restricted | toJson }}
           volumeMounts:
-            - {name: workspace, mountPath: /workspace}
+            - {name: workspace, mountPath: /workspace/coverage, subPath: coverage}
             - {name: workspace, mountPath: /seed, subPath: homelab, readOnly: true}
             - {name: tmp, mountPath: /tmp}
         {{- end }}

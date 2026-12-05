@@ -13,15 +13,15 @@ use uuid::Uuid;
 const ADMIT: &str = "SELECT forge_agent.admit_workspace_job($1,$2,$3,$4,$5,$6,$7)";
 
 #[derive(Clone)]
-pub struct WorkspaceOrders {
+pub(crate) struct WorkspaceOrders {
     transactions: Arc<dyn TransactionClient>,
     assignment: Assignment,
     holder: Uuid,
 }
 #[derive(Clone)]
-pub struct SyncOrders(pub(crate) WorkspaceOrders);
+pub(crate) struct SyncOrders(pub(crate) WorkspaceOrders);
 #[derive(Clone)]
-pub struct RepairOrders(pub(crate) WorkspaceOrders);
+pub(crate) struct RepairOrders(pub(crate) WorkspaceOrders);
 
 impl WorkspaceOrders {
     pub(crate) fn new(

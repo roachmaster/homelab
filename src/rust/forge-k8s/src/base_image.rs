@@ -50,6 +50,7 @@ struct Image {
 pub enum ImageRecipe {
     #[default]
     Base,
+    ProxyBase,
     NativeCi,
 }
 
@@ -102,6 +103,17 @@ pub(crate) fn containerfile(
     validate_image(base, image, workdir)?;
     let steps = match recipe {
         ImageRecipe::Base => "",
+        ImageRecipe::ProxyBase
+            if base.starts_with("docker.io/library/rust@")
+                && image.starts_with("localhost/forge-base:") =>
+        {
+            "COPY --chmod=0555 forge-proxy-bootstrap forge-workspace-control /usr/lib/forge/\n"
+        }
+        ImageRecipe::ProxyBase => {
+            return Err(invalid(
+                "proxy base requires the pinned Rust parent and shared Forge image name",
+            ))
+        }
         ImageRecipe::NativeCi
             if base.starts_with("docker.io/library/ubuntu@")
                 && image.starts_with("localhost/forge-native-ci:") =>
@@ -210,6 +222,9 @@ fn build_in(
 ) -> Result<Report, K8sError> {
     fs.execute(FsRequest::CreateDirAll(stage.join("context")))?;
     let rendered = containerfile(&image.from, &image.name, &image.workdir, image.recipe)?;
+    if image.recipe == ImageRecipe::ProxyBase {
+        proxy_tools::prepare(fs, k3s, &stage.join("context"))?;
+    }
     let staged_archive = stage.join("base.oci.tar");
     for (name, request) in [
         (
@@ -482,3 +497,6 @@ mod tests {
 #[cfg(test)]
 #[path = "base_image_lifecycle_test.rs"]
 mod lifecycle_tests;
+
+#[path = "base_image/proxy_tools.rs"]
+mod proxy_tools;

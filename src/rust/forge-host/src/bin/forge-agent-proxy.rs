@@ -1,13 +1,7 @@
 //! Poll only the fixed wake endpoint on the colocated trusted coordinator.
 //! The staged agent process cannot provide a revision, lease or Job result.
-use std::{
-    env,
-    io::{Read, Write},
-    os::unix::net::UnixStream,
-    process::ExitCode,
-    sync::mpsc,
-    time::Duration,
-};
+use forge_host::workspace_wake::{Request, SOCKET};
+use std::{env, process::ExitCode, sync::mpsc, time::Duration};
 fn run() -> Result<(), String> {
     let agent = env::var("FORGE_AGENT").map_err(|_| "missing agent")?;
     if env::var("FORGE_ROLE").as_deref() != Ok("agent-proxy")
@@ -23,16 +17,7 @@ fn run() -> Result<(), String> {
     .map_err(|_| "cannot install shutdown handler")?;
     let mut last = None;
     loop {
-        let wake = || -> std::io::Result<bool> {
-            let mut socket = UnixStream::connect("/run/forge-coordinator/turn.sock")?;
-            socket.set_read_timeout(Some(Duration::from_secs(45)))?;
-            socket.set_write_timeout(Some(Duration::from_secs(1)))?;
-            socket.write_all(b"T")?;
-            let mut reply = [0];
-            socket.read_exact(&mut reply)?;
-            Ok(reply == *b"K")
-        };
-        let available = wake().unwrap_or(false);
+        let available = Request::Turn.send(SOCKET.as_ref()).unwrap_or(false);
         if last != Some(available) {
             eprintln!(
                 "{}",

@@ -352,8 +352,14 @@ The four existing cicd releases retain their agent workspace claims. Each
 environment declaration supplies the identity and its persistent feature branch.
 The chart supplies the shared digest-pinned base image and mounts
 `forge-global-binaries` read-only in the init container. The distribution claim
-must already contain the trusted `bootstrap/forge-proxy-bootstrap` executable
-and an atomically published `latest` symlink. Each version contains
+exposes an atomically published `latest` symlink. Both trusted startup tools
+come from the shared OCI image. Forge builds that image using
+`environments/mission-control/forge-proxy-base.yaml`. It admits each binary
+only with its protected main smoke receipt and a matching, root-owned
+`forge-runtime-<role>-<commit>/bin/forge-<role>` release. The common
+`proxyInfrastructure.image` digest currently identifies the earlier base.
+Protected main must publish and select the qualified image before rollout.
+Each version contains
 `<agent>/manifest.json` and a `bin/` tree including `forge-agent-proxy`, `forge-workspace-job`, and
 the vendor CLI named for the agent. The manifest records version, agent, and
 an array of relative file paths with lowercase SHA-256 digests.
@@ -368,8 +374,8 @@ Promote the bootstrap and complete role bundle through the protected release
 workflow before applying these candidate declarations.
 
 The staged agent can request one reconciliation turn through a Pod-local Unix
-socket. A trusted coordinator runs from the publisher's read-only
-`bootstrap/forge-workspace-control` file and uses the same peer-authenticated
+socket. The trusted coordinator runs from the digest-pinned image
+at `/usr/lib/forge/forge-workspace-control` and uses the same peer-authenticated
 K3s PostgreSQL socket as the other Mission Control services. The coordinator
 cannot mount the agent's checkout. The staged process has no database mount
 or egress. Pending orders retain their writer until a trusted Job controller

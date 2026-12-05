@@ -306,8 +306,17 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         assert_eq!(init.len(), 1);
         assert_eq!(
             init[0]["command"][0],
-            "/distribution/bootstrap/forge-proxy-bootstrap"
+            "/usr/lib/forge/forge-proxy-bootstrap"
         );
+        let init_workspace: Vec<_> = init[0]["volumeMounts"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter(|mount| mount["name"] == "workspace")
+            .collect();
+        assert_eq!(init_workspace.len(), 1);
+        assert_eq!(init_workspace[0]["subPath"], "binaries");
+        assert_eq!(init_workspace[0]["mountPath"], "/workspace/binaries");
         let run = pod["containers"]
             .as_sequence()
             .unwrap()
@@ -357,15 +366,16 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             .find(|c| c["name"] == "workspace-control")
             .unwrap();
         assert_eq!(control["securityContext"]["runAsUser"], 994);
-        assert_eq!(control["command"][0], "/trusted/forge-workspace-control");
+        assert_eq!(
+            control["command"][0],
+            "/usr/lib/forge/forge-workspace-control"
+        );
         let mounts = control["volumeMounts"].as_sequence().unwrap();
         assert!(mounts.iter().all(|v| v["name"] != "workspace"));
         assert!(mounts
             .iter()
             .any(|v| v["name"] == "database-socket" && v["readOnly"] == true));
-        assert!(mounts.iter().any(|v| v["name"] == "distribution"
-            && v["subPath"] == "bootstrap/forge-workspace-control"
-            && v["readOnly"] == true));
+        assert!(mounts.iter().all(|v| v["name"] != "distribution"));
         assert!(run["volumeMounts"]
             .as_sequence()
             .unwrap()
