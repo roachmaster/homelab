@@ -625,6 +625,7 @@ dependencies = [
  "forge-macros",
  "forge-remote",
  "forge-remote-https",
+ "forge-scene",
  "nix 0.31.3",
  "rcgen",
  "rustls",

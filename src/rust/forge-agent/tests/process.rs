@@ -326,3 +326,7 @@ fn repeated_identical_node_info_calls_produce_identical_output() {
     assert!(first.contains("test-node"));
     server.wait_success();
 }
+
+#[cfg(target_os = "linux")]
+#[path = "support/front_door.rs"]
+mod front_door;
