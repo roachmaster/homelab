@@ -74,6 +74,7 @@ pub mod jetstream_relay;
 pub mod jetstream_worker;
 pub mod publication_composition;
 pub mod runner_composition;
+pub mod task_delivery;
 pub mod worker_composition;
 pub(crate) mod worker_contexts;
 

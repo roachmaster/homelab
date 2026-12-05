@@ -10,6 +10,7 @@ mod request;
 mod session;
 mod statements;
 mod strategies;
+pub mod task_notification;
 #[cfg(test)]
 mod tests;
 mod transactions;

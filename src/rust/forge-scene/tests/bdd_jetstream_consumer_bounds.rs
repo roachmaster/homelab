@@ -299,3 +299,6 @@ mod installed_worker;
 #[cfg(feature = "protected-jetstream-postgres")]
 #[path = "../../tests/support/jetstream_server.rs"]
 mod jetstream_server;
+
+#[path = "jetstream_bounds/branch_worker.rs"]
+mod branch_worker;
