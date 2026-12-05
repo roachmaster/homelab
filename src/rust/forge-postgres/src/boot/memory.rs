@@ -1,5 +1,15 @@
 //! In-memory test doubles for `forge-postgres::boot`.
 
+#[cfg(any(test, feature = "test-doubles"))]
+#[path = "memory_session.rs"]
+pub mod memory_session;
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub use memory_session::{
+    decode_param, test_pg_config, FixtureRow, MemorySessionClient, RecordedStatement,
+    ScriptedError, ScriptedReply, ScriptedSessionProvider,
+};
+
 use crate::boot::{
     BootError, ProofFsRequest, ProofFsResponse, CI_EVENT_STORE_BINDING, FS_BINDING, PROXY_BINDING,
     PUBLICATION_STORE_BINDING, RECONCILER_SESSION_BINDING, USAGE_STORE_BINDING,
@@ -57,11 +67,19 @@ impl IoClient for MemoryProofFs {
 #[derive(Clone, Default, Debug)]
 pub struct MemorySeed {
     pub fs: MemoryProofFs,
+    pub sessions: ScriptedSessionProvider,
 }
 
 #[derive(Clone, Debug)]
 pub struct MemoryFsFactory {
     fs: MemoryProofFs,
+    sessions: ScriptedSessionProvider,
+}
+
+impl MemoryFsFactory {
+    pub fn sessions(&self) -> &ScriptedSessionProvider {
+        &self.sessions
+    }
 }
 
 impl Factory<MemoryProofFs> for MemoryFsFactory {
@@ -89,7 +107,10 @@ pub fn register(seed: MemorySeed) -> Result<PreparedGroup<MemoryFsFactory>, Boot
             USAGE_STORE_BINDING,
         ],
         &[],
-        MemoryFsFactory { fs: seed.fs },
+        MemoryFsFactory {
+            fs: seed.fs,
+            sessions: seed.sessions,
+        },
     )
     .map_err(BootError::Registration)
 }

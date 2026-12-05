@@ -667,3 +667,7 @@ impl BranchProviderPort for PgBranchProvider {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/external_delivery_offline.rs"]
+mod offline_tests;

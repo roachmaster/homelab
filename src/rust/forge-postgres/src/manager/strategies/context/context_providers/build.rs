@@ -26,6 +26,7 @@ pub struct BuildContextProvider {
     api: WorkerApi,
     publication: PathBuf,
     results: PathBuf,
+    expected_root_uid: u32,
 }
 
 impl BuildContextProvider {
@@ -34,7 +35,14 @@ impl BuildContextProvider {
             api,
             publication: state_root.join("publication"),
             results: results_root.to_path_buf(),
+            expected_root_uid: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_expected_root_uid(mut self, uid: u32) -> Self {
+        self.expected_root_uid = uid;
+        self
     }
 
     pub fn acquire(
@@ -173,8 +181,12 @@ impl BuildContextProvider {
         {
             return Err(invalid("Jenkins observation is not this build"));
         }
-        let raw = read_regular(&self.results.join(format!("{action}.json")), 0, 65536)
-            .map_err(BuildFailure::Io)?;
+        let raw = read_regular(
+            &self.results.join(format!("{action}.json")),
+            self.expected_root_uid,
+            65536,
+        )
+        .map_err(BuildFailure::Io)?;
         if forge_work::canonical::sha256_hex(&raw)
             != receipt["check_receipt_sha256"].as_str().unwrap_or_default()
         {
@@ -197,8 +209,12 @@ impl BuildContextProvider {
         if result["expected_main"] != request["integration_base"] {
             return Err(invalid("Trusted build base mismatch"));
         }
-        let log = read_regular(&self.results.join(format!("{action}.log")), 0, MAX_LOG)
-            .map_err(BuildFailure::Io)?;
+        let log = read_regular(
+            &self.results.join(format!("{action}.log")),
+            self.expected_root_uid,
+            MAX_LOG,
+        )
+        .map_err(BuildFailure::Io)?;
         if forge_work::canonical::sha256_hex(&log)
             != result["log_sha256"].as_str().unwrap_or_default()
             || result["log_sha256"] != receipt["log_sha256"]

@@ -38,3 +38,11 @@ mod transition;
 #[cfg(test)]
 #[path = "tests/transactions.rs"]
 mod transaction_tests;
+
+#[cfg(test)]
+#[path = "tests/workflow_tx_core_offline.rs"]
+mod offline_core_tests;
+
+#[cfg(test)]
+#[path = "tests/workflow_tx_lineage_offline.rs"]
+mod offline_lineage_tests;

@@ -159,6 +159,13 @@ pub fn create_usage_service(
     config: &WorkApiConfig,
     pg: &PgConfig,
 ) -> Result<Option<forge_usage::api::UsageService>, String> {
+    create_usage_service_with(config, DatabaseSessionFactory::new(pg.clone()))
+}
+
+pub fn create_usage_service_with(
+    config: &WorkApiConfig,
+    sessions: DatabaseSessionFactory,
+) -> Result<Option<forge_usage::api::UsageService>, String> {
     let usage_config = forge_usage::store::UsageConfig {
         owner: config.owner.clone(),
         allowed_projects: config.allowed_projects.clone(),
@@ -177,11 +184,10 @@ pub fn create_usage_service(
             })
             .collect(),
     };
-    let pg_config = pg.clone();
     let factory = forge_usage::api::UsageServiceFactory::new(
         Some(usage_config),
         Some(Arc::new(move |config: &forge_usage::store::UsageConfig| {
-            let port = crate::usage_store_adapter::PgUsageStore::new(pg_config.clone());
+            let port = crate::usage_store_adapter::PgUsageStore::with_sessions(sessions.clone());
             Arc::new(
                 forge_usage::store::UsageStore::new(config.clone(), Arc::new(port), 900, 15)
                     .expect("usage store"),

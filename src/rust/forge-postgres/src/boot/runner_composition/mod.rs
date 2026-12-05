@@ -17,8 +17,8 @@
 
 mod entrypoints;
 pub use entrypoints::{
-    create_usage_service, create_work_service, create_work_service_with, runner_pg_config,
-    RunnerWork,
+    create_usage_service, create_usage_service_with, create_work_service, create_work_service_with,
+    runner_pg_config, RunnerWork,
 };
 
 mod control;

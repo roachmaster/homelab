@@ -17,3 +17,7 @@ mod tx;
 #[cfg(test)]
 #[path = "tests/bindings.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/external_tx_offline.rs"]
+mod offline_tests;

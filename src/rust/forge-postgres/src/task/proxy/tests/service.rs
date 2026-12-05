@@ -106,6 +106,74 @@ fn http_proxy_rejects_authentication_document_and_role_errors_before_sql() {
         let actual = call(&proxy, &hub, "/v1/operation", token, content_type, body);
         assert_eq!(actual, (status, json!({"error":code})));
     }
+
+    // /health returns 503 when DB is unavailable; invalid path/method/headers/notifications errors return 400/401
+    let (h_status, h_body) = send(
+        &proxy,
+        &hub,
+        b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert_eq!(h_status, 503);
+    assert_eq!(h_body["db"], "unavailable");
+
+    let (nf_status, nf_body) = call(
+        &proxy,
+        &hub,
+        "/other",
+        coordinator.as_str(),
+        "application/json",
+        operation,
+    );
+    assert_eq!(
+        (nf_status, nf_body),
+        (400, json!({"error": "invalid_argument"}))
+    );
+
+    let (n1_s, n1_b) = call(
+        &proxy,
+        &hub,
+        "/v1/notifications",
+        coordinator.as_str(),
+        "application/json",
+        r#"{"channel":"bad","extra":1}"#,
+    );
+    assert_eq!((n1_s, n1_b), (400, json!({"error": "invalid_argument"})));
+
+    let (n2_s, n2_b) = call(
+        &proxy,
+        &hub,
+        "/v1/notifications",
+        coordinator.as_str(),
+        "application/json",
+        r#"{"channel":"ok","timeout_seconds":"bad"}"#,
+    );
+    assert_eq!((n2_s, n2_b), (400, json!({"error": "invalid_argument"})));
+
+    let (m_s, m_b) = send(
+        &proxy,
+        &hub,
+        b"POST /v1/operation HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert_eq!((m_s, m_b), (400, json!({"error": "invalid_argument"})));
+
+    assert!(ProxyServer::start(Arc::new(proxy)).is_err());
+
+    // Cover ProxyError codes/HTTP statuses/Display and plan catalog metadata
+    for err in [
+        ProxyError::Config,
+        ProxyError::Unauthorized,
+        ProxyError::Forbidden,
+        ProxyError::Invalid,
+        ProxyError::Database,
+        ProxyError::TooLarge,
+        ProxyError::Busy,
+        ProxyError::Closed,
+    ] {
+        assert!(!err.code().is_empty());
+        assert!(err.status() >= 400);
+        assert_eq!(err.to_string(), err.code());
+    }
+    assert!(super::super::plan::catalog().is_object());
 }
 
 #[path = "query.rs"]

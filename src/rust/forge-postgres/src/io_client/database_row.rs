@@ -132,6 +132,14 @@ impl FixtureColumn {
             value,
         }
     }
+
+    pub fn null(name: impl Into<String>, pg_type: Type) -> Self {
+        Self {
+            name: name.into(),
+            pg_type,
+            value: None,
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-doubles"))]
