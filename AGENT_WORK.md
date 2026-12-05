@@ -10,6 +10,24 @@ branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
 The evidence directory on Mission Control is
 `/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
 
+Published checkpoint `d85d619d` passed the 11 branch checks with 159,041 of
+220,326 measured lines (72.1844%). Its ledger has 672 typed branch receipts,
+210 unmatched rows and two historical incidents. Drive evidence ID
+`1LUo4inQVCr1CCm5cYLvnPFxsDWHBIU7l` includes the matched reports. Frozen
+`638c99e6` passed the 11 checks with 675 typed receipts and 207 unmatched.
+
+The workspace writer exports one complete source bundle under its write lease
+(`31ed9e28`). Migration 80 couples the exact stopped Pod and checkout to a
+durable verification input, including replays by older supervisors. Inputs from
+older writers that lack a bundle need a fresh capture. Independent protected
+transfer, CI submission of that input and feature publication remain open.
+The disposable PostgreSQL 16 input tests compiled with test-support. Branch
+tests exercised the supervisor, local Git and the PostgreSQL statement boundary.
+Native submission now verifies the durable packet before replay (`4446de99`).
+The installed branch verifier records downstream phases as unrun after an import
+or compiler failure. Both verifier observation and merge require a complete
+native phase witness and candidate-matched coverage (`93c3f307`).
+
 The frozen `40e45637` passed all 11 branch checks. The matching LLVM report has
 156,320 covered of 217,688 lines (61,368 missed). The ledger matched 652 typed
 branch receipts, recorded 230 unmatched and two historical regressions. The
