@@ -3691,13 +3691,28 @@ impl RetryEvents for ExternalSagaTx {
     }
     fn resolve_verified(
         &mut self,
-        _scope: &RetryScope,
-        _kind: &str,
-        _key: &str,
-        _summary: &str,
-        _digest: Option<&str>,
+        scope: &RetryScope,
+        kind: &str,
+        _source_id: &str,
+        _digest: &str,
+        phase_id: Option<&str>,
     ) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: ExternalTx RetryEvents::resolve_verified not yet live")
+        let mut db = self.db.lock().unwrap();
+        let mut resolved = Value::Null;
+        for row in db.retry_events.values_mut() {
+            if text(row, "owner_id") == scope.owner_id
+                && text(row, "project_alias") == scope.project_alias
+                && text(row, "scope_kind") == scope.scope_kind
+                && text(row, "scope_id") == scope.scope_id.to_string()
+                && text(row, "kind") == kind
+                && phase_id.is_none_or(|phase| text(row, "phase_id") == phase)
+                && matches!(text(row, "status"), "open" | "exhausted")
+            {
+                row["status"] = json!("resolved");
+                resolved = row.clone();
+            }
+        }
+        Ok(resolved)
     }
     fn resolve_open_scope(&mut self, scope: &RetryScope) -> Result<i64, WorkError> {
         let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
@@ -3735,8 +3750,8 @@ impl RetryEvents for ExternalSagaTx {
     fn get(&mut self, _event_id: Uuid) -> Result<Value, WorkError> {
         unimplemented!("saga harness: ExternalTx RetryEvents::get not yet live")
     }
-    fn project(&mut self, _scope: &RetryScope) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx RetryEvents::project not yet live")
+    fn project(&mut self, scope: &RetryScope) -> Result<Option<Value>, WorkError> {
+        SagaTx::new(self.db.clone(), self._scope).project(scope)
     }
 }
 
@@ -4296,8 +4311,11 @@ impl ExternalTx for ExternalSagaTx {
             None => Ok(0),
         }
     }
-    fn reviewing_reviewer_task(&mut self, _workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::reviewing_reviewer_task not yet live")
+    fn reviewing_reviewer_task(&mut self, workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
+        let db = self.db.lock().unwrap();
+        Ok(db.reviews.values().filter(|row| row["workflow_id"] == workflow_id.to_string() && row["status"] == "reviewing")
+           .max_by_key(|row| text(row, "created_at")).and_then(|row| text(row, "reviewer_task_id").parse().ok()))
+
     }
     fn action_by_key(
         &mut self,
