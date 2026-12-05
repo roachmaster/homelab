@@ -1,7 +1,8 @@
 //! The broker message and SQL session are the external boundaries. The worker
 //! factory drives claim decoding, acknowledgment and execution of the same lease.
-use super::saga_worker_harness::SagaWorkerStore;
-use super::{lock_db, RunnerScript, SharedDb, World};
+use super::saga_worker_harness::saga_harness::{lock_db, SharedDb};
+use super::saga_worker_harness::{RunnerScript, SagaWorkerStore};
+use super::World;
 use forge_core::io_client::IoClient;
 use forge_postgres::{
     boot::{task_delivery::WorkerDelivery, DatabaseSessionFactory},
