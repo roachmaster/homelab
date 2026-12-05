@@ -24,15 +24,24 @@ pub const PRESENCE_PATH: &str = "/internal/agent-presence";
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
 const TABLES_FROM: &str = "
-FROM information_schema.tables
-WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+FROM information_schema.tables AS t
+JOIN pg_catalog.pg_namespace AS n ON n.nspname = t.table_schema
+JOIN pg_catalog.pg_class AS c ON c.relnamespace = n.oid AND c.relname = t.table_name
+WHERE pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+  AND pg_catalog.has_any_column_privilege(c.oid, 'SELECT')
+  AND table_schema NOT IN ('pg_catalog', 'information_schema')
   AND ($1::text IS NULL OR table_schema = $1::text)
 ORDER BY table_schema, table_name
 LIMIT $2 OFFSET $3
 ";
 const COLUMNS_FROM: &str = "
-FROM information_schema.columns
-WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position
+FROM information_schema.columns AS cols
+JOIN pg_catalog.pg_namespace AS n ON n.nspname = cols.table_schema
+JOIN pg_catalog.pg_class AS c ON c.relnamespace = n.oid AND c.relname = cols.table_name
+WHERE table_schema = $1 AND table_name = $2
+  AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+  AND pg_catalog.has_column_privilege(c.oid, cols.ordinal_position::smallint, 'SELECT')
+ORDER BY ordinal_position
 ";
 
 const PAGEABLE_FIRST: [&str; 4] = ["select", "with", "values", "table"];

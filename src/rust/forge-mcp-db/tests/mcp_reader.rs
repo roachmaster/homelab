@@ -137,6 +137,7 @@ fn exercise_agent_views(
         assert_ne!(result["isError"], true, "{result}");
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
     };
+    check_catalog_access(cluster, runtime, &call);
     let id = "ef9990ba-a143-4807-9fa3-c8c0302bc601";
     let brief = compact(call("get_task", json!({"id":id})));
     assert_eq!(brief.as_object().unwrap().len(), 4);
@@ -215,4 +216,52 @@ fn exercise_agent_views(
         json!({"sql":"select array_fill(repeat('x',1000),array[20])"}),
     );
     assert_eq!(large["isError"], true);
+}
+
+/// information_schema includes objects visible under privileges other than SELECT.
+/// Drive the normal metadata tools using the restricted reader role.
+fn check_catalog_access(
+    cluster: &DisposablePostgresCluster,
+    runtime: &tokio::runtime::Runtime,
+    call: &impl Fn(&str, Value) -> Value,
+) {
+    runtime.block_on(cluster.admin_exec(&[
+        "CREATE SCHEMA catalog_fixture",
+        "CREATE SCHEMA hidden_fixture",
+        "GRANT USAGE ON SCHEMA catalog_fixture TO homelab_mcp",
+        "CREATE TABLE hidden_fixture.visible_without_usage (private_value text)",
+        "GRANT SELECT ON hidden_fixture.visible_without_usage TO homelab_mcp",
+        "CREATE TABLE catalog_fixture.columns (retired integer, readable integer, write_only integer)",
+        "ALTER TABLE catalog_fixture.columns DROP COLUMN retired",
+        "GRANT SELECT(readable), UPDATE(write_only) ON catalog_fixture.columns TO homelab_mcp",
+        "CREATE TABLE catalog_fixture.write_only (value integer)",
+        "GRANT UPDATE ON catalog_fixture.write_only TO homelab_mcp",
+    ], false)).unwrap();
+    let list = |schema| call("list_tables", json!({"schema":schema,"view":"structured"}));
+    assert_eq!(
+        list("catalog_fixture")["structuredContent"]["rows"],
+        json!([["catalog_fixture", "columns"]])
+    );
+    assert_eq!(
+        list("hidden_fixture")["structuredContent"]["rows"],
+        json!([])
+    );
+    let describe = |schema, table| {
+        call(
+            "describe_table",
+            json!({"schema":schema,"table":table,"view":"structured"}),
+        )
+    };
+    assert_eq!(
+        describe("catalog_fixture", "columns")["structuredContent"]["rows"],
+        json!([["readable", "integer"]])
+    );
+    for (schema, table) in [
+        ("hidden_fixture", "visible_without_usage"),
+        ("catalog_fixture", "write_only"),
+    ] {
+        let denied = describe(schema, table);
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert!(denied.get("structuredContent").is_none());
+    }
 }

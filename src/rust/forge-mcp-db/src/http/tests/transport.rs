@@ -288,3 +288,6 @@ mod crud;
 
 #[path = "admin.rs"]
 mod admin;
+
+#[path = "readonly.rs"]
+mod readonly;
