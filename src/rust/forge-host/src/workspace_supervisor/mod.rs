@@ -6,4 +6,4 @@ mod service;
 pub use service::{check_admission, run};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

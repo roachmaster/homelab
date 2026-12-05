@@ -3,11 +3,12 @@
 //! acknowledgment transport are substituted.
 use super::hint;
 use crate::workspace_subscription::deliver;
+use crate::workspace_supervisor::tests::{grok_assignment, PendingJobs};
 use crate::workspace_wake::{CoordinatorHealth, Request};
 use forge_core::{bootstrap::Registry, provider::Factory};
 use forge_postgres::{
     boot::{installed_workspace_proxy_with, register_workspace_store_with},
-    io_client::workspace_fixture::{assignment, WorkspaceDatabase},
+    io_client::workspace_fixture::WorkspaceDatabase,
 };
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
 use forge_work::event_delivery::WORKSPACE_SUBJECT;
@@ -35,11 +36,22 @@ struct Decision {
     jobs: Vec<Value>,
 }
 
-#[derive(Default)]
 struct World {
     db: Arc<WorkspaceDatabase>,
     hint: Vec<u8>,
     replies: Vec<Decision>,
+    launches: Vec<(usize, Value, Value)>,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self {
+            db: Arc::new(WorkspaceDatabase::assigned(grok_assignment())),
+            hint: Vec::new(),
+            replies: Vec::new(),
+            launches: Vec::new(),
+        }
+    }
 }
 
 impl World {
@@ -51,7 +63,7 @@ impl World {
     }
 
     fn connect<T>(&self, call: impl FnOnce(&Path) -> T) -> T {
-        let assigned = assignment();
+        let assigned = grok_assignment();
         let holder = assigned.coordinator_id().unwrap();
         let proxy = installed_workspace_proxy_with(assigned, holder, self.db.clone()).unwrap();
         let dir = std::env::temp_dir().join(format!(
@@ -127,7 +139,7 @@ impl World {
     }
 
     fn feature_owns_claim(&self) -> Result<(), String> {
-        let assigned = assignment();
+        let assigned = grok_assignment();
         let factory = register_workspace_store_with(
             assigned.clone(),
             assigned.coordinator_id()?,
@@ -156,8 +168,12 @@ impl World {
     }
 
     fn replay(&mut self) -> Result<(), String> {
-        self.broker_turn()?;
-        self.broker_turn()
+        let cluster = PendingJobs::default();
+        for _ in 0..2 {
+            self.broker_turn()?;
+            self.launches.push(cluster.observe(self.db.clone()));
+        }
+        Ok(())
     }
 
     fn fresh_intents(&self) -> Result<(), String> {
@@ -167,11 +183,32 @@ impl World {
                     reply.delay.is_none()
                         && reply.state["desired"] == json!({"sequence":2,"revision":"b".repeat(40)})
                         && reply.jobs.len() == 1
-                        && reply.jobs[0]["assignment"] == json!(assignment())
+                        && reply.jobs[0]["assignment"] == json!(grok_assignment())
                         && reply.jobs[0]["main"] == "b".repeat(40)
                         && reply.jobs[0]["lease"] == reply.state["writer"]["Sync"]["lease"]
                 }),
             "delayed hint selected a superseded revision or settled before durable admission",
+        )?;
+        ensure(
+            self.launches.len() == 2 && self.launches[0] == self.launches[1],
+            "duplicate hint changed the actual Job or its projected grant",
+        )?;
+        let (creations, job, grant) = &self.launches[0];
+        let assigned = grok_assignment();
+        let volume = job["spec"]["template"]["spec"]["volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|volume| volume["name"] == "workspace")
+            .ok_or("Job has no workspace volume")?;
+        ensure(
+            *creations == 1
+                && grant["assignment"] == json!(assigned)
+                && grant["main"] == "b".repeat(40)
+                && grant["lease"] == self.replies[0].jobs[0]["lease"]
+                && grant["job_uid"] == job["metadata"]["uid"]
+                && volume["persistentVolumeClaim"]["claimName"] == assigned.claim,
+            "admitted lease, namespace, claim or main did not reach the single launched writer",
         )?;
         ensure(
             self.replies[0].jobs == self.replies[1].jobs,
@@ -187,7 +224,7 @@ impl World {
         let uid = "ef9990ba-a143-4807-9fa3-c8c0302bc602";
         let report = json!({"status":"retry","reason":"origin fetch unavailable"});
         self.db.observe(*lease,json!({"job_uid":job,"pod_uid":uid,"result":{"outcome":report,"pod":{
-            "apiVersion":"v1","kind":"Pod","metadata":{"uid":uid,"namespace":assignment().namespace,"ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
+            "apiVersion":"v1","kind":"Pod","metadata":{"uid":uid,"namespace":grok_assignment().namespace,"ownerReferences":[{"kind":"Job","apiVersion":"batch/v1","controller":true,"uid":job}]},
             "spec":{"containers":[{"name":"writer"}]},"status":{"phase":"Succeeded","containerStatuses":[{"name":"writer","state":{"terminated":{"message":report.to_string(),"exitCode":0,"finishedAt":"2026-12-04T20:00:00Z"}}}]}
         }}}));
         self.broker_turn()?;
@@ -252,7 +289,7 @@ fn check_initial_job(world: &mut World, _: &[String]) -> Result<(), String> {
     let receipt = &world.replies[0];
     ensure(
         receipt.jobs.len() == 1
-            && receipt.jobs[0]["assignment"] == json!(assignment())
+            && receipt.jobs[0]["assignment"] == json!(grok_assignment())
             && receipt.jobs[0]["main"] == "a".repeat(40)
             && receipt.jobs[0]["lease"] == receipt.state["writer"]["Sync"]["lease"],
         "poll failed to admit the assigned workspace",

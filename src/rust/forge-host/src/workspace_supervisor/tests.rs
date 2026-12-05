@@ -67,6 +67,52 @@ fn template() -> Value {
         "volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":"@claim"}}]
     }}}}})
 }
+pub(crate) fn grok_assignment() -> Assignment {
+    serde_json::from_value(json!({
+        "scope":{"owner":"mission-control","project":"homelab","agent":"grok"},
+        "namespace":"cicd","claim":"forge-grok-proxy-smoke-workspace","branch":"feature/grok"
+    }))
+    .unwrap()
+}
+
+/// Drive the installed supervisor using only pending database rows. It discovers
+/// the order itself and retains the simulated Kubernetes objects across polls.
+#[derive(Default)]
+pub(crate) struct PendingJobs {
+    api: Wire,
+}
+
+impl PendingJobs {
+    pub(crate) fn observe(&self, db: Arc<WorkspaceDatabase>) -> (usize, Value, Value) {
+        {
+            let mut state = self.api.0.lock().unwrap();
+            if state.map.is_null() {
+                state.map = json!({"kind":"ConfigMap","metadata":{
+                    "namespace":"cicd","name":"forge-grok-writer-grant","resourceVersion":"1"
+                }});
+            }
+        }
+        let sessions = DatabaseSessionFactory::with_transport(
+            PgConfig {
+                user: "forge_workspace_supervisor".into(),
+                ..PgConfig::new("mission-control")
+            },
+            Arc::new(SupervisorWire(db)),
+        );
+        let cluster = Cluster {
+            api: self.api.clone(),
+            template: Arc::new(template()),
+            reports: std::env::temp_dir().join("forge-unused-pending-job-attachments"),
+        };
+        let outcome = compose(sessions, cluster).unwrap().run(()).unwrap();
+        assert_eq!(outcome.delivered, 1);
+        let state = self.api.0.lock().unwrap();
+        let grant =
+            serde_json::from_str(state.map["data"]["order.json"].as_str().unwrap()).unwrap();
+        (state.creates, state.job.clone().unwrap(), grant)
+    }
+}
+
 fn done(container: &str, message: Option<&Value>) -> Value {
     let mut result = json!({"name":container,"state":{"terminated":{"exitCode":0,"finishedAt":"2026-12-05T07:00:00Z"}}});
     if let Some(m) = message {
@@ -97,7 +143,7 @@ enum WriterExit {
 fn installed_flow(exit: WriterExit) -> GrantEvidence {
     let wide = exit == WriterExit::WideConflict;
     let prepared = exit == WriterExit::Prepared;
-    let assignment:Assignment=serde_json::from_value(json!({"scope":{"owner":"mission-control","project":"homelab","agent":"grok"},"namespace":"cicd","claim":"forge-grok-proxy-smoke-workspace","branch":"feature/grok"})).unwrap();
+    let assignment = grok_assignment();
     let main = "a".repeat(40);
     let db = Arc::new(WorkspaceDatabase::assigned(assignment.clone()));
     db.desire(Target {
