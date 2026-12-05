@@ -246,8 +246,19 @@ Supply the existing tunnel IDs, Zero Trust team name and MCP Access application 
 [the tunnel identity example](examples/cloudflare-tunnel-identity.example.yaml)
 and a scoped Cloudflare management token in a private file. Before applying,
 Forge checks the declared Service, ready endpoints, and that an unauthenticated
-request from the connector node receives a Bearer challenge. Serialize changes
+request directly to the configured dispatch origin returns HTTP 403 with `ingress_identity_required`. Serialize changes
 to the tunnel configuration because Cloudflare publishes the full document.
+The gateway chart accepts `gateway.accessPolicy`. The runtime chart accepts
+`accessPolicy` for the MCP and Portal roles. Supply `team_name`, the application's
+64-hex `audience`, and `jwks.keys` from the tenant's public signing keys. The
+single-operator Portal additionally requires its operator's Access `sub` in
+`operator_subject`. Helm mounts the policy read-only and rotates the Pod when
+the inline policy changes. To use an externally managed ConfigMap, provide
+`policy.json` in `forge-mcp-access` or `forge-portal-access` in the role's
+namespace and roll the role after a key change. Stage current and next public
+keys before rotation. The binaries load the policy before opening their listeners.
+Use a release built with origin verification for the protected cutover.
+
 Forge requires the application audience on both the dispatch route and the MCP/OAuth fallback. It refuses a conflicting application policy and detects edits between reads before publication. Rollback retains connector-side Access verification on the fallback.
 
 ```sh

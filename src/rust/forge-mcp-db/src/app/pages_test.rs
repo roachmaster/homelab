@@ -22,6 +22,7 @@ impl Authenticator for NoAuth {
 fn page_app() -> McpApp {
     McpApp::new(
         Arc::new(Config {
+            access: None,
             listen_host: "127.0.0.1".into(),
             listen_port: 0,
             allowed_hosts: Default::default(),

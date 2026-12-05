@@ -18,6 +18,9 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}
 data:
+  {{- if and (or $mcp $portal) .Values.accessPolicy }}
+  policy.json: {{ .Values.accessPolicy | toJson | quote }}
+  {{- end }}
   checksum: {{ printf "%s  /opt/forge/runtime/%s" $artifact.sha256 .Values.role | quote }}
   {{- if $portal }}
   assets-checksum: {{ printf "%s  %s/manifest.json" .Values.portal.assetsManifestSha256 $assets | quote }}
@@ -200,6 +203,9 @@ spec:
             {{- else }}
             - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else if $endpoint }}{{ $endpointConfig | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
             {{- end }}
+            {{- if or $mcp $portal }}
+            - {name: FORGE_ACCESS_POLICY_FILE, value: /run/forge-access/policy.json}
+            {{- end }}
             - {name: FORGE_RELEASE_COMMIT, value: {{ $artifact.commit | quote }}}
           securityContext:
             allowPrivilegeEscalation: false
@@ -216,6 +222,9 @@ spec:
           {{- end }}
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
+            {{- if or $mcp $portal }}
+            - {name: access, mountPath: /run/forge-access, readOnly: true}
+            {{- end }}
             {{- if $portal }}
             - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
             - {name: replay-archive, mountPath: /opt/homelab-forge/replay-archive, readOnly: true}
@@ -277,6 +286,12 @@ spec:
           {{- end }}
         - name: runtime
           emptyDir: {}
+        {{- if or $mcp $portal }}
+        - name: access
+          configMap:
+            name: {{ ternary .Release.Name (printf "forge-%s-access" .Values.role) (not (empty .Values.accessPolicy)) | quote }}
+            items: [{key: policy.json, path: policy.json}]
+        {{- end }}
         - name: declaration
           configMap: {name: {{ .Release.Name | quote }}}
         {{- if $portal }}

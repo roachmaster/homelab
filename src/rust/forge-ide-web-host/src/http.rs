@@ -434,6 +434,17 @@ fn asset_response(assets: &crate::assets::Assets, r: Request) -> Response {
     if !r.body.is_empty() {
         return Response::error(400, "unexpected_body");
     }
+    if readiness_request(&r) {
+        return Response {
+            status: 200,
+            mime: "application/json",
+            body: br#"{"status":"ok"}"#.to_vec(),
+            cookie: None,
+            allow: None,
+            location: None,
+            head: false,
+        };
+    }
     if AGENTS_REDIRECT_PATHS.contains(&r.path.as_str()) {
         if !matches!(r.method.as_str(), "GET" | "HEAD") {
             let mut response = Response::error(405, "method_not_allowed");
@@ -546,12 +557,34 @@ pub(crate) fn serve_next(host: &Host, stop: &AtomicBool) -> Result<ServeOutcome,
     stream.set_nonblocking(false)?;
     let deadline = Instant::now() + host.config.limits.request_timeout;
     let response = match read_head(&mut stream, deadline, stop) {
+        Ok(incoming) if !browser_admitted(host.config.access.as_ref(), &incoming.request) => {
+            Response::error(403, "ingress_identity_required")
+        }
         Ok(incoming) => serve_incoming(host, &mut stream, incoming, deadline, stop),
         Err(e) => Response::rejected(e),
     };
     // A disconnected browser abandons its wait. A remote operation can still finish.
     let _ = write_response(&mut stream, response, deadline);
     Ok(ServeOutcome::Served)
+}
+
+fn browser_admitted(policy: Option<&forge_clients::access::AccessVerifier>, req: &Request) -> bool {
+    if readiness_request(req) {
+        return true;
+    }
+    policy.is_none_or(|policy| {
+        policy.admits_operator(
+            req.headers
+                .get(forge_clients::access::ASSERTION_HEADER)
+                .map(String::as_str)
+                .into_iter(),
+        )
+    })
+}
+
+/// Exact local role probe. It returns no asset, session or application data.
+fn readiness_request(request: &Request) -> bool {
+    request.method == "GET" && request.path == "/healthz"
 }
 
 fn serve_incoming(

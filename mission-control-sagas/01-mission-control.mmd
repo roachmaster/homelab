@@ -1,8 +1,8 @@
 flowchart LR
-    Caller["Portal and MCP clients"] --> Tunnel["Existing Cloudflare tunnel"]
+    Caller["Portal and MCP clients"] --> Access["Cloudflare Access application"] --> Tunnel["Existing Cloudflare tunnel"]
     Tunnel --> Entry["Mission Control ingress"]
-    Entry --> MCP["MCP gateway"]
-    Entry --> Portal["Portal"]
+    Entry -->|"Signed MCP application assertion"| MCP["MCP gateway"]
+    Entry -->|"Signed Portal assertion and operator subject"| Portal["Portal"]
     MCP -->|"Scoped submit, cancel, decide"| Runner["Forge work ingress"]
     MCP -->|"Read-only SQL tool"| PG[("PostgreSQL")]
     MCP -->|"Separately granted admin commands"| PG

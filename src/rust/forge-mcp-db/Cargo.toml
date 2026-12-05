@@ -10,6 +10,7 @@ test-doubles = ["forge-postgres/test-doubles"]
 test-support = ["forge-postgres/test-support"]
 
 [dependencies]
+forge-clients = { workspace = true, features = ["cloudflare-access"] }
 forge-core.workspace = true
 forge-mcp.workspace = true
 forge-postgres.workspace = true

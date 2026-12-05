@@ -8,6 +8,7 @@ description = "Unified IoClient facade crate for Forge providing feature-gated p
 
 [features]
 default = []
+cloudflare-access = ["dep:serde","dep:serde_json","dep:base64","dep:ring"]
 unix-signals = ["dep:nix"]
 process = ["unix-signals"]
 process-streaming = ["process"]
@@ -41,6 +42,10 @@ test-doubles = []
 workspace = true
 
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+base64 = { version = "0.22", optional = true }
+ring = { version = "0.17", optional = true }
 forge-core.workspace = true
 forge-macros.workspace = true
 async-nats = { version = "=0.53.0", default-features = false, features = ["jetstream", "ring", "server_2_10", "server_2_11", "server_2_12", "server_2_14"], optional = true }

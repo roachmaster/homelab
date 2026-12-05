@@ -384,20 +384,25 @@ fn probe_dispatch(origin: &str, hostname: &str) -> Result<(), K8sError> {
         .timeout_global(Some(Duration::from_secs(5)))
         .build()
         .into();
-    let checked = agent
+    let mut checked = agent
         .post(format!("{origin}{}", crate::load_balancer::DISPATCH))
         .header("Host", hostname)
         .header("Content-Type", "application/json")
         .send("{}")
         .map_err(|_| K8sError::NotReady("MCP dispatch is not reachable from this node".into()))?;
-    let bearer_challenge = checked
-        .headers()
-        .get("WWW-Authenticate")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("Bearer "));
-    if checked.status() != ureq::http::StatusCode::UNAUTHORIZED || !bearer_challenge {
+    let status = checked.status();
+    let body = checked
+        .body_mut()
+        .with_config()
+        .limit(1024)
+        .read_to_vec()
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok());
+    if status != ureq::http::StatusCode::FORBIDDEN
+        || body != Some(json!({"error":"ingress_identity_required"}))
+    {
         return Err(K8sError::NotReady(
-            "MCP dispatch did not require bearer authentication".into(),
+            "MCP origin did not require its Access application identity".into(),
         ));
     }
     Ok(())
@@ -589,13 +594,19 @@ mod tests {
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
 
-        for (response, success) in [
+        for (response, content, success) in [
             (
-                "401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"forge\"",
+                "403 Forbidden",
+                r#"{"error":"ingress_identity_required"}"#,
                 true,
             ),
-            ("401 Unauthorized", false),
-            ("200 OK", false),
+            ("403 Forbidden", r#"{"error":"invalid_grant"}"#, false),
+            (
+                "401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"forge\"",
+                "",
+                false,
+            ),
+            ("200 OK", "", false),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -621,7 +632,7 @@ mod tests {
                 assert_eq!(&body, b"{}");
                 write!(
                     socket,
-                    "HTTP/1.1 {response}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                    "HTTP/1.1 {response}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{content}",content.len()
                 )
                 .unwrap();
             });

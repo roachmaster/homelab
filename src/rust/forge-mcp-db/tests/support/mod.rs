@@ -52,6 +52,7 @@ pub fn app_with_submit(
         max_cell_chars: 4000,
         max_response_bytes: 65536,
         max_concurrent_queries: 2,
+        access: None,
         trust_cf_connecting_ip: false,
         rate_limit: RateLimit::default(),
         oauth: OAuthConfig::default(),

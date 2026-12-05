@@ -42,7 +42,11 @@ fn main() {
         eprintln!("--config is required");
         std::process::exit(2);
     };
-    let config = match load_config(&config_path) {
+    let config = match load_config(&config_path).and_then(|mut config| {
+        config.access = forge_clients::access::AccessVerifier::for_role()
+            .map_err(|e| forge_mcp_db::config::ConfigError(e.into()))?;
+        Ok(config)
+    }) {
         Ok(config) => Arc::new(config),
         Err(error) => {
             eprintln!("{error}");

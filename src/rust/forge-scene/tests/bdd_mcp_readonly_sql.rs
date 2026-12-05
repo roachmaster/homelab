@@ -40,6 +40,10 @@ impl Drop for World {
 
 impl World {
     fn start(&mut self) -> Result<(), String> {
+        self.start_with_policy(None)
+    }
+
+    fn start_with_policy(&mut self, access: Option<&Value>) -> Result<(), String> {
         let path = std::env::temp_dir().join(format!("forge-mcp-read-{}", Uuid::new_v4()));
         fs::DirBuilder::new()
             .mode(0o700)
@@ -62,7 +66,12 @@ impl World {
             &file,
             json!({"allowed_hosts":["mcp.fixture"],"token_file":tokens}),
         );
-        let config = load_config(file.to_str().unwrap()).map_err(|e| e.to_string())?;
+        let mut config = load_config(file.to_str().unwrap()).map_err(|e| e.to_string())?;
+        if let Some(policy) = access {
+            let policy_path = path.join("policy.json");
+            write_private(&policy_path, policy.clone());
+            config.access = Some(forge_clients::access::AccessVerifier::load(&policy_path)?);
+        }
         self.gateway = Some(assemble_gateway(
             Arc::new(config),
             true,
@@ -159,3 +168,6 @@ fn read_only_guards_pagination_and_catalogs_through_the_public_listener() {
     .unwrap();
     assert_eq!(report.scenarios, 3);
 }
+
+#[path = "mcp_readonly/connector.rs"]
+mod connector;

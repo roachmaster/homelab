@@ -78,6 +78,7 @@ impl Default for OAuthConfig {
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub access: Option<forge_clients::access::AccessVerifier>,
     pub listen_host: String,
     pub listen_port: u16,
     pub allowed_hosts: BTreeSet<String>,
@@ -375,6 +376,7 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
     }
 
     Ok(Config {
+        access: None,
         listen_host: host_clean.to_string(),
         listen_port,
         allowed_hosts,

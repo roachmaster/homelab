@@ -693,10 +693,14 @@ name = "forge-clients"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "base64 0.22.1",
  "forge-core",
  "forge-macros",
  "futures-util",
  "nix 0.31.3",
+ "ring",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -815,6 +819,7 @@ name = "forge-ide-web-host"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-clients",
  "forge-core",
  "forge-ide",
  "forge-ide-ui",
@@ -914,6 +919,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "forge-clients",
  "forge-core",
  "forge-macros",
  "forge-mcp",

@@ -2,11 +2,11 @@
 
 An MCP server that lets an agent run read-only queries against the Forge
 PostgreSQL database on Mission Control. It is published at
-`https://mcp.thedevex.com/mcp`. Cloudflare only routes traffic. The server
-authenticates MCP requests using static bearer tokens or OAuth.
+`https://mcp.thedevex.com/mcp`. The installed origin verifies the signed Cloudflare Access application assertion.
+It then authenticates the MCP caller using a scoped bearer token or OAuth.
 
 ```text
-MCP client ──HTTPS──▶ Cloudflare (DNS + Tunnel, no Access app)
+MCP client ──HTTPS──▶ Cloudflare Access + Tunnel
              ──tunnel──▶ cloudflared on Mission Control
              ──▶ 127.0.0.1:8791 homelab-mcp.service  (Host/Origin check, rate limit, bearer token)
              ──unix socket, peer auth──▶ PostgreSQL forge_agent as role homelab_mcp (SELECT only)
@@ -222,33 +222,18 @@ live database, so take a backup first (`sudo deploy/mission-control/backup-postg
    mkdir -p /tmp/mcp-bundle && cp deploy/mission-control/mcp-postgres/homelab-mcp.service /tmp/mcp-bundle/
    sudo /opt/homelab-forge/mcp/current/forge-services install homelab-mcp /tmp/mcp-bundle
    curl -s -H 'Host: 127.0.0.1:8791' http://127.0.0.1:8791/healthz          # {"status": "ok"}
-   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: 127.0.0.1:8791' -X POST http://127.0.0.1:8791/mcp   # 401
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: 127.0.0.1:8791' -X POST http://127.0.0.1:8791/mcp   # 403 when Access is enabled
    ```
 
-## Cloudflare routing (no Access app)
+## Cloudflare routing and application identity
 
-Do this only after the local checks pass, so the hostname never points at a
-missing or unauthenticated service.
+Forge reconciles the existing tunnel's dispatch route and its MCP/OAuth fallback with the same Access application audience. Supply the Zero Trust team, MCP application audience and the tenant's public signing JWKS in the origin policy. The machine unit reads `/etc/homelab-forge/mcp/access-policy.json`. The gateway Helm release mounts its public policy read-only.
 
-1. **Tunnel route.** In tunnel `mission_control` (`49be3d89-712b-4cb7-87c2-2a2cdfee5cb2`, remotely managed), add a public hostname above the `http_status:404` catch-all:
-   - `mcp.thedevex.com` → `http://127.0.0.1:8791`
-   - Keep the existing `portal.thedevex.com` → `http://localhost:8090` route unchanged.
-2. **DNS.** Add a proxied `CNAME` from `mcp` to `49be3d89-712b-4cb7-87c2-2a2cdfee5cb2.cfargotunnel.com`. The dashboard adds this automatically when the hostname is added to the tunnel.
-3. **No Access application** for `mcp.thedevex.com`. Authentication is the bearer token.
-4. **Optional:** add a WAF rate-limiting rule on `mcp.thedevex.com/mcp`. Also make sure Bot Fight Mode or a challenge doesn't block non-browser clients.
-
-Check it from outside:
-
-```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://mcp.thedevex.com/mcp          # 401
-curl -s https://mcp.thedevex.com/mcp -H "Authorization: Bearer $HOMELAB_MCP_TOKEN" \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-```
+A protected smoke check exercises both boundaries. A request directly to the configured dispatch origin without an Access assertion returns HTTP 403 with `ingress_identity_required`. A request admitted by Access still needs an MCP bearer or authorized OAuth grant. A client with both credentials can call its granted tools. The database role and tool grants continue to apply after authentication. See the [Forge tunnel and gateway declaration](../../k8s/README.md#k3s-postgresql-administration-and-the-existing-cloudflare-tunnel).
 
 ## Client configuration
 
-Keep the token in an environment variable such as `HOMELAB_MCP_TOKEN`, not in a committed file.
+The client must already have an Access application session or present the application’s approved service credentials to Cloudflare. Keep the MCP token in an environment variable such as `HOMELAB_MCP_TOKEN`, not in a committed file.
 
 Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`):
 

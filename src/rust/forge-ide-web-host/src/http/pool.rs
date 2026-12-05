@@ -27,6 +27,7 @@ struct Pending {
 }
 
 struct Reader<'a> {
+    access: Option<&'a forge_clients::access::AccessVerifier>,
     listener: &'a TcpListener,
     authority: &'a str,
     assets: &'a Assets,
@@ -58,6 +59,9 @@ impl Reader<'_> {
                         != Some(self.authority) =>
                 {
                     Response::error(400, "invalid_host")
+                }
+                Ok(head) if !super::browser_admitted(self.access, &head.request) => {
+                    Response::error(403, "ingress_identity_required")
                 }
                 Ok(head)
                     if matches!(
@@ -110,6 +114,7 @@ impl Reader<'_> {
 
 pub(crate) fn serve(host: &Host, stop: &AtomicBool) -> Result<(), HostError> {
     let reader = Reader {
+        access: host.config.access.as_ref(),
         listener: &host.listener,
         authority: &host.authority,
         assets: host.assets(),

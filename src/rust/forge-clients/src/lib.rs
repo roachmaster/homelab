@@ -1,5 +1,7 @@
 //! Unified `IoClient` facade crate for Forge with boot-time core selection.
 
+#[cfg(feature = "cloudflare-access")]
+pub mod access;
 #[cfg(feature = "apt")]
 pub mod apt;
 pub mod boot;

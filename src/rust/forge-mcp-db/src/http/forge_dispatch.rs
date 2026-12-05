@@ -37,6 +37,9 @@ impl Conn {
             self.send_json(404, Some(&json!({"error": "not_found"})), &[]);
             return;
         }
+        if !self.admit_origin() {
+            return;
+        }
         if ["Host", "Origin", "Authorization"]
             .iter()
             .any(|name| header_get_all(&self.headers, name).len() > 1)

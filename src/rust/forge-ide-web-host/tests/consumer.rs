@@ -101,6 +101,7 @@ fn config(f: &Files) -> HostConfig {
         chat: None,
         bind: "127.0.0.1:0".parse().unwrap(),
         public_origin: None,
+        access: None,
         session_auth: SessionAuth::Pairing,
         assets: f.0.clone(),
         alternate_cooked_assets: None,
@@ -129,6 +130,8 @@ fn config(f: &Files) -> HostConfig {
 }
 #[path = "consumer/concurrency.rs"]
 mod concurrency;
+#[path = "consumer/connector.rs"]
+mod connector;
 #[path = "consumer/ide_scenarios.rs"]
 mod ide_scenarios;
 #[cfg(unix)]

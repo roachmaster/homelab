@@ -7,3 +7,6 @@ proxyInfrastructure:
 workspaceSupervisor:
   apiCidrs: []
   gitCidrs: []
+
+# For MCP and portal, supply {team_name, audience, jwks} or mount forge-<role>-access.
+accessPolicy: {}

@@ -64,7 +64,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("expected: serve --config PATH [--pairing-file ABSOLUTE_PATH]".into());
     }
-    let config = load_config(Path::new(&args[2]))?;
+    let mut config = load_config(Path::new(&args[2]))?;
+    config.access = forge_clients::access::AccessVerifier::for_role()?;
     let group = register_host("ide.web.host", config)?;
     let ((), factory) = Registry::new()
         .register(group)

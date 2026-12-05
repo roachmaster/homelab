@@ -86,8 +86,10 @@ RestartSec=2
 Trusted-proxy mode does not need `--pairing-file` or an operator pairing command.
 The backend must remain loopback-only and the upstream proxy must enforce access
 on every route, including `/forge/v1/dispatch`. Do not substitute client-supplied
-identity headers for the proxy policy. The host trusts local processes; it does
-not independently validate Access JWTs.
+identity headers for the proxy policy. The installed origin loads its public trust
+document from `FORGE_ACCESS_POLICY_FILE`. It verifies a signed assertion for the
+configured team and audience and matches the person's subject to `operator_subject`
+before it serves assets or starts the shared single-operator session.
 
 For local deployments that retain default pairing mode, use a private systemd
 runtime directory and `--pairing-file` as described in the host README. Restarting
@@ -136,4 +138,4 @@ unaffected API, database and worker services. Trusted-proxy sessions reconnect o
 This recipe is operational guidance, not an automatic deployment target or
 multi-user production certification. The applications still serve synchronously,
 with bounded requests and volatile sessions. The local TLS proxy and host users
-remain trusted; the application does not validate Cloudflare Access JWTs itself.
+remain responsible for protecting the origin policy, credentials and release files.

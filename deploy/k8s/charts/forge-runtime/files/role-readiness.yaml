@@ -24,6 +24,6 @@ ci:
   - http://127.0.0.1:8792/forge/v1/dispatch
 event-relay: ["/usr/bin/test", "-f", "/run/forge-relay-state/ready"]
 source-agent: ["/usr/bin/grep", "-Eq", "0100007F:24E3 [0-9A-F:]+ 0A ", "/proc/net/tcp"]
-portal: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: portal.thedevex.com", "http://127.0.0.1:8788/agents"]
-mcp: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: mcp.thedevex.com", "http://127.0.0.1:8791/.well-known/oauth-authorization-server"]
+portal: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: portal.thedevex.com", "http://127.0.0.1:8788/healthz"]
+mcp: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "--header", "Host: mcp.thedevex.com", "http://127.0.0.1:8791/healthz"]
 pg-proxy: ["/usr/bin/curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:18087/health"]
