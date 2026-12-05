@@ -1,7 +1,7 @@
 //! Retained receipt fixtures exercise the real owner-scoped read adapter and
 //! ordinary wire dispatcher. These are owned history fixtures, not CI evidence.
 use super::*;
-use crate::boot::{native_statements, native_transactions, pg_work_store};
+use crate::boot::{native_transactions, pg_work_store, DatabaseSessionFactory};
 use crate::dao::{catalog::CatalogDao, WorkflowTransactions};
 use crate::manager::bridge_catalog;
 use crate::pg_fixture::DisposablePostgresCluster;
@@ -15,7 +15,7 @@ fn api(config: &WorkApiConfig, pg: &PgConfig) -> Arc<WorkApiService> {
             Arc::new(pg_work_store(config, pg).unwrap()),
             Arc::new(pg_work_store(config, pg).unwrap()),
             Arc::new(PgWorkCatalog {
-                dao: CatalogDao::new(native_statements(pg.clone())),
+                dao: CatalogDao::new(Arc::new(DatabaseSessionFactory::new(pg.clone()))),
                 transactions: WorkflowTransactions::new(native_transactions(pg.clone())),
                 owner: config.owner.clone(),
                 has_external_profiles: false,

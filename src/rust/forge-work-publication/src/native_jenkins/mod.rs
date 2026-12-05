@@ -397,6 +397,7 @@ mod prepare;
 mod publish;
 mod run_loop;
 mod spool;
+mod stage_evidence;
 
 pub use accounting::{
     binding_version, native_check_accounting, NativeCheckAccounting, NativeCiStorePort, IDENTITY,

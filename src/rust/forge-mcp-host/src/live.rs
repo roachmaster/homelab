@@ -152,18 +152,7 @@ impl MissionControlPort for LivePort {
                 // kind work_plan_decide, decision resume|revise, and
                 // the plan identity (attempt + digest) the decision
                 // binds to - a body missing any of these is a 400.
-                let body = json!({
-                    "kind": "work_plan_decide",
-                    "request_id": uuid::Uuid::new_v4().to_string(),
-                    "project_alias": decide.project_alias,
-                    "task_id": decide.task_id,
-                    "expected_revision": decide.expected_revision,
-                    "plan_attempt_id": decide.plan_attempt_id,
-                    "plan_sha256": decide.plan_sha256,
-                    "decision": if decide.approve { "resume" } else { "revise" },
-                    "agent_profile": decide.agent_profile,
-                    "idempotency_key": decide.idempotency_key,
-                });
+                let body = decide.dispatch_body(&uuid::Uuid::new_v4().to_string());
                 self.dispatch("ide.work.plan.decide", body).await?;
                 Ok(McResponse::Decided {
                     task_id: decide.task_id,

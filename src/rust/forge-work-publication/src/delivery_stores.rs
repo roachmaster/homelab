@@ -6,9 +6,16 @@
 //! worker thread and its lease heartbeat thread, and the Pg
 //! adapter opens a session per call.
 
+use crate::publication_clients::{ProviderError, PublicationError};
 use serde_json::Value;
 
-use crate::publication_clients::{ProviderError, PublicationError};
+/// Lease generations are positive, signed 32-bit counters in the delivery ledger.
+/// A wider or negative counter cannot authorize a different generation.
+pub fn lease_generation(value: i64) -> Option<i32> {
+    i32::try_from(value)
+        .ok()
+        .filter(|generation| *generation > 0)
+}
 
 /// The lease guard providers invoke before each effect
 /// (Python's require_lease closure).
@@ -37,6 +44,8 @@ pub trait MergeStorePort: Send + Sync {
     fn merge_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError>;
     fn merge_renew(&self, job: &Value) -> Result<bool, ProviderError>;
     fn merge_intent(&self, job: &Value, intent: &Value) -> Result<Value, ProviderError>;
+    /// Fence this lease after observing its exact unchanged Main base.
+    fn merge_observed_base(&self, job: &Value, observed: &str) -> Result<bool, ProviderError>;
     fn merge_finish(
         &self,
         job: &Value,
@@ -48,6 +57,57 @@ pub trait MergeStorePort: Send + Sync {
         job: &Value,
         outcome: &Value,
     ) -> Result<Value, NativeMergeFailureError>;
+}
+
+/// A protected observer has verified the exact release ref or its absence.
+pub struct ObservedReleaseCandidate<'a> {
+    pub project: &'a str,
+    pub repository: &'a str,
+    pub verification: uuid::Uuid,
+    pub commit: &'a str,
+    pub tree: &'a str,
+    pub release_baseline: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseRefTarget {
+    pub commit: String,
+    pub tree: String,
+}
+
+/// Identity held across source promotion, readback, and durable settlement.
+pub struct ReleaseRefAttempt<'a> {
+    pub project: &'a str,
+    pub repository: &'a str,
+    pub commit: &'a str,
+    pub tree: &'a str,
+    pub previous: Option<&'a str>,
+    pub token: uuid::Uuid,
+}
+
+/// Only an exact observed target permits creation of a release build order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReleaseRefOutcome {
+    PreflightUnavailable,
+    Included,
+    Accepted,
+    DifferentRef,
+    MainChanged,
+    RemoteUnavailable,
+}
+
+impl ReleaseRefOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PreflightUnavailable => "preflight_unavailable",
+            Self::Included => "included",
+            Self::Accepted => "accepted",
+            Self::DifferentRef => "different_ref",
+            Self::MainChanged => "main_changed",
+            Self::RemoteUnavailable => "remote_unavailable",
+        }
+    }
 }
 
 /// The delivery + release claim families (one store in
@@ -82,6 +142,38 @@ pub trait DeliveryStorePort: Send + Sync {
         tree_sha: &str,
         expected_previous_commit: Option<&str>,
     ) -> Result<Value, ProviderError>;
+    fn record_release_candidate(
+        &self,
+        observation: ObservedReleaseCandidate<'_>,
+    ) -> Result<bool, ProviderError>;
+    /// Schedule the matching admitted candidate for the exact remote release tip.
+    fn observe_promoted_build(
+        &self,
+        project: &str,
+        repository: &str,
+        promoted: &str,
+    ) -> Result<bool, ProviderError> {
+        self.observe_release_head(project, repository, promoted, true)
+    }
+    fn observe_release_head(
+        &self,
+        project: &str,
+        repository: &str,
+        promoted: &str,
+        on_main: bool,
+    ) -> Result<bool, ProviderError>;
+    fn next_release_ref(
+        &self,
+        project: &str,
+        repository: &str,
+    ) -> Result<Option<ReleaseRefTarget>, ProviderError>;
+    fn claim_release_ref(&self, attempt: &ReleaseRefAttempt<'_>) -> Result<bool, ProviderError>;
+    fn finish_release_ref(
+        &self,
+        attempt: &ReleaseRefAttempt<'_>,
+        observed: Option<&str>,
+        outcome: ReleaseRefOutcome,
+    ) -> Result<bool, ProviderError>;
     fn delivery_release_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError>;
     fn delivery_release_renew(&self, job: &Value) -> Result<bool, ProviderError>;
     fn delivery_release_start_allowed(&self, job: &Value) -> Result<bool, ProviderError>;

@@ -28,7 +28,9 @@ struct State {
     expire_after: Option<usize>,
     blocked_by_other: bool,
     valid_owner: bool,
+    release_error: bool,
     checkpoints: Vec<Value>,
+    next_claim: Option<(i64, String)>,
     effects: Vec<BranchEffect>,
 }
 
@@ -68,6 +70,14 @@ impl ExternalDeliveryStorePort for Store {
             .expire_after
             .is_none_or(|limit| state.renewals <= limit));
         state.checkpoints.push(result.clone());
+        if let Some((generation, token)) = state.next_claim.take() {
+            assert_eq!(result["status"], "pending");
+            self.lease.generation = generation;
+            self.lease.token = token;
+            self.lease.request["previous_receipt"] = result["receipt"].clone();
+            self.lease.request["observation_only"] = json!(false);
+            self.pending = true;
+        }
         Ok(json!({"recorded": true}))
     }
 
@@ -144,6 +154,15 @@ impl ExternalDeliveryStorePort for Store {
             remote_pr_absent: remote_open_pr_confirmed_none,
             commit: merge_commit.map(str::to_string),
         });
+        if release_reason == "merged" {
+            assert_eq!(
+                self.state.borrow().checkpoints.last().unwrap()["status"],
+                "merged"
+            );
+        }
+        if self.state.borrow().release_error {
+            return Err(DeliveryStoreError::Store("cleanup unavailable".into()));
+        }
         Ok(json!({"released": true}))
     }
 }
@@ -335,13 +354,20 @@ fn worker_releases_the_branch_only_when_main_contains_the_verified_candidate() {
         fixture.fetch_main(ADVANCED);
         fixture.git(
             Some(fixture.canonical()),
-            &["merge-base", "--is-ancestor", CANDIDATE, ADVANCED],
+            &[
+                "rev-list",
+                "--max-count=1",
+                "--count",
+                CANDIDATE,
+                "--not",
+                ADVANCED,
+            ],
             None,
-            if already_merged {
-                Ok(vec![])
+            Ok(if already_merged {
+                b"0\n".to_vec()
             } else {
-                Err(PublicationError::new("not_ancestor"))
-            },
+                b"1\n".to_vec()
+            }),
         );
         let (mut worker, state) = worker(
             &fixture,
@@ -448,4 +474,224 @@ fn lease_loss_after_terminal_observation_leaves_the_branch_reservation_untouched
         assert!(state.checkpoints.is_empty());
         fixture.assert_finished();
     }
+}
+
+#[test]
+fn inconclusive_ancestry_keeps_the_merge_pending_without_releasing_or_writing() {
+    for observation in [
+        Err(PublicationError::new("git_object_unavailable")),
+        Ok(b"invalid count\n".to_vec()),
+    ] {
+        let fixture = DeliveryFixture::new();
+        fixture.main(ADVANCED);
+        fixture.fetch_main(ADVANCED);
+        fixture.git(
+            Some(fixture.canonical()),
+            &[
+                "rev-list",
+                "--max-count=1",
+                "--count",
+                CANDIDATE,
+                "--not",
+                ADVANCED,
+            ],
+            None,
+            observation,
+        );
+        let (mut worker, state) = worker(
+            &fixture,
+            "merge",
+            scoped_request(valid_merge()),
+            State {
+                valid_owner: true,
+                ..State::default()
+            },
+        );
+        assert!(worker.run_once().unwrap());
+        let state = state.borrow();
+        assert_eq!(
+            state.effects,
+            [BranchEffect::Acquire, BranchEffect::CheckOwner]
+        );
+        assert_eq!(state.checkpoints.len(), 1);
+        assert_eq!(state.checkpoints[0]["status"], "pending");
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn reobserved_merge_keeps_its_action_and_publishes_same_candidate_on_a_fresh_write_lease() {
+    let fixture = DeliveryFixture::new();
+    fixture.main(BASE);
+    let mut request = scoped_request(valid_merge());
+    request["observation_only"] = json!(true);
+    let (mut worker, state) = worker(
+        &fixture,
+        "merge",
+        request,
+        State {
+            valid_owner: true,
+            next_claim: Some((8, "fresh-write-lease".into())),
+            ..State::default()
+        },
+    );
+    assert!(worker.run_once().unwrap());
+    fixture.assert_finished();
+    let first = state.borrow().checkpoints[0].clone();
+    assert_eq!(first["receipt"]["observed_unchanged_main"], BASE);
+    assert_eq!(first["receipt"]["candidate_commit"], CANDIDATE);
+    assert_eq!(
+        state.borrow().effects,
+        vec![BranchEffect::Acquire, BranchEffect::CheckOwner]
+    );
+
+    fixture.main(BASE);
+    fixture.git(
+        Some(fixture.canonical()),
+        &["rev-parse", &format!("{CANDIDATE}^{{tree}}")],
+        None,
+        Ok(TREE.as_bytes().to_vec()),
+    );
+    fixture.git(
+        Some(fixture.canonical()),
+        &[
+            "-c",
+            "credential.helper=!/usr/bin/gh auth git-credential",
+            "push",
+            "--porcelain",
+            "--no-verify",
+            "--",
+            REMOTE,
+            &format!("{CANDIDATE}:refs/heads/forge/external-candidate-{PREPARE}"),
+        ],
+        None,
+        Ok(vec![]),
+    );
+    fixture.api(
+        "GET",
+        &format!("git/commits/{CANDIDATE}"),
+        None,
+        json!({"sha":CANDIDATE,"tree":{"sha":TREE}}),
+    );
+    fixture.main(BASE);
+    fixture.update_main();
+    fixture.main(CANDIDATE);
+    assert!(worker.run_once().unwrap());
+    assert!(!worker.run_once().unwrap());
+    let state = state.borrow();
+    assert_eq!(state.checkpoints.len(), 2);
+    assert_eq!(state.checkpoints[1]["status"], "merged");
+    assert_eq!(state.checkpoints[1]["receipt"]["merge_commit"], CANDIDATE);
+    assert_eq!(
+        state
+            .effects
+            .iter()
+            .filter(|e| matches!(e, BranchEffect::Release { .. }))
+            .count(),
+        1
+    );
+    fixture.assert_finished();
+}
+
+#[test]
+fn a_transport_failure_or_branch_wait_cannot_reaffirm_an_older_merge_observation() {
+    for busy in [true, false] {
+        let fixture = DeliveryFixture::new();
+        let mut request = scoped_request(valid_merge());
+        request["previous_receipt"] = json!({"candidate_commit":CANDIDATE,"expected_main":BASE,
+            "observed_unchanged_main":BASE,"observation_generation":6});
+        if !busy {
+            fixture.enqueue(CommandStep {
+                argv: vec![
+                    "/usr/bin/gh",
+                    "api",
+                    "--method",
+                    "GET",
+                    "repos/lrocha/homelab/git/ref/heads/main",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+                input: None,
+                response: Err(PublicationError::new("fixture_transport").into()),
+                timeout: 30.0,
+            });
+        }
+        let (mut worker, state) = worker(
+            &fixture,
+            "merge",
+            request,
+            State {
+                blocked_by_other: busy,
+                valid_owner: true,
+                ..State::default()
+            },
+        );
+        assert!(worker.run_once().unwrap());
+        let state = state.borrow();
+        assert_eq!(state.checkpoints.len(), 1);
+        assert_eq!(state.checkpoints[0]["status"], "pending");
+        let receipt = &state.checkpoints[0]["receipt"];
+        assert_eq!(receipt["candidate_commit"], CANDIDATE);
+        assert!(receipt.get("observation_generation").is_none());
+        assert!(receipt.get("observed_unchanged_main").is_none());
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn expired_merge_observer_cannot_write_or_reserve_a_workspace_even_with_writable_input() {
+    for head in [BASE, CANDIDATE] {
+        let fixture = DeliveryFixture::new();
+        fixture.main(head);
+        let mut request = scoped_request(valid_merge());
+        request["observation_only"] = json!(false);
+        let (mut worker, state) = worker(
+            &fixture,
+            "expired_merge_observation",
+            request,
+            State::default(),
+        );
+        assert!(worker.run_once().unwrap());
+        let state = state.borrow();
+        assert!(state.effects.is_empty());
+        assert_eq!(state.checkpoints.len(), 1);
+        let result = &state.checkpoints[0];
+        assert_eq!(result["receipt"]["candidate_commit"], CANDIDATE);
+        if head == BASE {
+            assert_eq!(result["status"], "pending");
+            assert_eq!(result["receipt"]["observed_unchanged_main"], BASE);
+            assert_eq!(result["receipt"]["observation_generation"], 7);
+        } else {
+            assert_eq!(result["status"], "merged");
+        }
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn losing_cleanup_after_confirmed_main_keeps_the_durable_merge_receipt() {
+    let fixture = DeliveryFixture::new();
+    fixture.main(CANDIDATE);
+    let (mut worker, state) = worker(
+        &fixture,
+        "merge",
+        scoped_request(valid_merge()),
+        State {
+            release_error: true,
+            valid_owner: true,
+            ..Default::default()
+        },
+    );
+    assert!(worker
+        .run_once()
+        .unwrap_err()
+        .contains("branch reconciliation pending"));
+    assert_eq!(state.borrow().checkpoints.len(), 1);
+    assert_eq!(
+        state.borrow().checkpoints[0]["receipt"]["merge_commit"],
+        CANDIDATE
+    );
+    assert!(!worker.run_once().unwrap());
+    fixture.assert_finished();
 }

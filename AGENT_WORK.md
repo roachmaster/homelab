@@ -1,5 +1,302 @@
 # Current Homelab handoff
 
+## Consolidated Mission Control baseline
+
+### Review checkpoint, 2026-12-05
+
+The protected main host builds each service executable with its own package
+invocation. The installed CI smoke command checks the supplied executable
+against the sealed five-role inventory before creating a namespace or staging
+bytes. The six focused suites passed 173 cases, including the explicit
+real-Helm render with scripted cluster I/O. See `stop-point-role-matching.log`.
+The last full workspace coverage and scenario ledger are for `97c64f3b`.
+The intermediate `106920f7` run stopped during workspace tests after seven
+checks had passed. The grouped release build also stopped at the review
+checkpoint. Neither supplies a release receipt.
+
+Resume by qualifying this published tip through the branch gates and updating
+the path-and-title ledger. Next trace the automatic protected bundle publisher
+through durable release-ready delivery and independent service activation and
+rollback. The Git verification-to-push and cancellation fences and protected
+environment runs also remain open.
+
+The archive SHA-256 is `c0a5f698212ad45d14ac343af9030de3d5911c0e7270b84eadd49e8f465c17c3`.
+On main `0e306fc4` plus the five replayed Codex commits, commit `3c4c38fe`
+reconciled 159 features and 884 scenarios. Both previously published feature
+files and all six new saga diagrams are retained. The matched pre-change
+branch measurement was 152,027 / 212,619 lines at `054a3ffb`.
+The evidence directory on Mission Control is
+`/mnt/data/homelab-build/mission-control-baseline.mj18DvDr`.
+
+At published checkpoint `97c64f3b`, eleven branch gates passed. Matched LLVM
+coverage was 161,641 of 222,128 lines (72.769304185%); 60,487 were uncovered.
+Of the 884 ledger rows, 691 have a typed branch receipt, 191 are unmatched and
+two link to historical regressions. The archive, including the ledger, per-file
+LLVM/AST mapping, and commands, is Drive file `1i7b-rqp0Y0dibEjMQCtMYdqXEEhEZcVe`.
+Open protected runs include disposable PostgreSQL 16, real broker deliveries,
+browser journeys and cluster smoke for the tested candidate.
+
+`106920f7` verifies signed Cloudflare identity in both installed origins with
+local transport tests and rendered policy mounts. `6f8a72e1` fixes a real Git
+rebase that had silently dropped a change committed during a feature merge.
+The writer pins the complete integrated tree. A genuine conflict reaches the
+owner, and a stopped writer's successor can continue or abort to the original
+checkpoint. See `merge-amendment-red.log` and `merge-amendment-final.log`.
+
+The protected native main host now builds all five declared service roles and
+captures an immutable candidate-bound inventory alongside the existing portal
+export. This evidence precedes independent rebuild, global PVC publication
+and role activation. See `release-inventory-rerun.log`. New service binaries and
+policy digests require the usual protected release before live qualification.
+
+At published checkpoint `22d76354`, all eleven recorded branch checks passed.
+LLVM covered 160,309 of 221,611 executable lines (72.3380157%). The ledger
+matched 682 typed branch scenarios, with 200 unmatched and two historical.
+The evidence archive is Drive file `1Krgqmum7oiiqZwtLFf2CQBeFD1oeVyqv`.
+The later `c7477183` suite matched 686 branch scenarios.
+
+The installed workspace supervisor now drives a real conflicting checkout,
+reconnects to the same repair, and restores the original clean branch on
+exhaustion after two failed repair Jobs (`cae67f01`). Kubernetes activation
+checks the role's exact declared readiness probe (`c40f8e98`). The native
+publication worker verifies frozen branch scope and records exact covered
+and total lines from a digest-checked verifier spool. Equality fails.
+`c5883da4` exercises the operator's paired portal, task list, task reader,
+stage selection, bounded failure detail and cross-correlation refusal.
+The portal deployment's rendered mounts denied overwrite and unlink under
+its own UID. See `portal-reader-full.log`, `portal-mount-scene.log` and
+`portal-publication-full.log` in the evidence directory. PostgreSQL 16
+store replay through the reconciler, the browser journey and deployed pod
+checks require the protected pipeline. The branch threshold remains open.
+
+Published checkpoint `a7678a0e` passed the eleven branch checks. Its
+identical-source coverage retry measured 160,080 of 221,298 lines
+(72.336849%), 61,218 uncovered. Of 884 scenario rows, 678 have matching
+typed branch receipts, 204 lack one and two link to historical regressions.
+Drive file `1p8mxQ5ywNhHR4TSh9gg1EXJPOOJbdcjl` contains the ledger, the
+per-crate and per-file reports, AST ranges, both LLVM exports, and the first
+failed coverage run. The strict 85% gate is still open.
+
+The installed MCP and runner now share their selected database session factory
+through service construction, catalog, work DAO, workflow coordinator and repair
+(`385f690d`). Lost cancellation replays and stale or ungranted decisions passed
+through both loopback HTTP listeners. At `9ed9c43a` the fixture also records
+the real plan approval, task update, resumed event, notification and receipt;
+another authorized subject cannot recover it, and the original subject can.
+The focused host suite passed both tests. PostgreSQL boot had 18 passes, runner
+HTTP had 15, and the protected PostgreSQL unit target compiled. These counts
+describe branch execution with a scripted database session.
+
+In the checkout planner, `e9c84419` runs affected builds from the caller's
+checkout and follows compiler-embedded repository inputs. The disposable
+five-crate CLI and registered-service tests verified new application bytes,
+unchanged upstream output, a root rebuild and no build for independent docs.
+The trusted main policy still needs to select that planner in its executable
+phase contract. The original coverage attempt for `a7678a0e` failed on the
+private-transfer directory lock. At `1351c911` writer exit unlocks explicitly
+while another descriptor is open. The deterministic lock and FS tests passed.
+`dcf375f7` and `c17dee8a` cover main evidence recovery and cleanup ownership.
+The PG16 replacement-attempt/held-queue scenario compiled for protected main.
+
+Migration 81 binds new post-merge verification records to the original task
+correlation. The protected coordinator/restart test compiles. The native
+verifier now reports bounded Cargo test failure names and validates a genuine
+LLVM export in its zero-skip unit suite. The installed workspace controller
+continues checking the bound Pod during foreground Job deletion (`54797baf`).
+The role-mount suite at `03fd170e` runs the actual rendered commands in Linux
+mount namespaces (`make node-runtime-mount-test`), including missing, truncated
+and altered artifacts. `02e4110b` checks the exact deployed checksum, stage,
+verifier, role and PVC before acknowledging activation. Its focused K3s unit
+and registered-bridge component tests passed. Real cluster admission and
+disposable PostgreSQL execution still belong to the protected main workflow.
+
+The workspace writer exports one complete source bundle under its write lease
+(`31ed9e28`). Migration 80 couples the exact stopped Pod and checkout to a
+durable verification input, including replays by older supervisors. Inputs from
+older writers that lack a bundle need a fresh capture. Independent protected
+transfer, CI submission of that input and feature publication remain open.
+The disposable PostgreSQL 16 input tests compiled with test-support. Branch
+tests exercised the supervisor, local Git and the PostgreSQL statement boundary.
+Native submission now verifies the durable packet before replay (`4446de99`).
+The installed branch verifier records downstream phases as unrun after an import
+or compiler failure. Both verifier observation and merge require a complete
+native phase witness and candidate-matched coverage (`93c3f307`).
+
+The frozen `40e45637` passed all 11 branch checks. The matching LLVM report has
+156,320 covered of 217,688 lines (61,368 missed). The ledger matched 652 typed
+branch receipts, recorded 230 unmatched and two historical regressions. The
+Drive evidence archive is `Homelab Mission Control evidence 40e45637.zip`.
+
+The later frozen `b4e0d7f9` covered 156,703 of 218,270 measured lines. Subsequent
+review found that LLVM emits tracked path aliases, old ambiguous writes require
+observation across a coverage gate upgrade, and the test objects need independent
+custody. The branch now exercises those cases and the real policy digest. The
+authenticated portal → mTLS agent proof reads granted bytes and observes zero opens
+of an ungranted file. Forge release promotion now reads back workload readiness,
+the deployed Helm record, claim UID and release ref before returning success.
+
+The later frozen `845c962b` passed the 11 branch verification steps. Its official
+measurement is 155,559 / 216,653 lines (71.800990524%, 61,094 missed). The
+884-row ledger matched 649 typed receipts, 233 without a matched typed receipt,
+and two historical incident regressions. The matching archive in the input Drive
+folder is `Homelab Mission Control evidence 845c962b.zip`. The gate remains open.
+
+The frozen `6e97a64c` workspace passed formatting, import/dependency/process/line
+guards, boot construction, compilation, the branch backend and workspace suites.
+Its matched LLVM report has 155,179 covered of 216,195 lines (61,016 missed).
+The 884-row ledger at that revision has 639 typed branch receipts, 243 rows
+awaiting matching typed execution, and two historical incident regressions.
+
+Subsequent checkout tests exercise the installed proxy bootstrap, immutable
+bundle selection and the four Helm releases. The workspace observer validates
+the stopped writer's actual termination message and preserves large conflict
+reports by digest. Bounded dispatch retention and periodic authoritative claims
+allow a worker to pick up durable work after a wakeup goes missing.
+M73 adds a role-scoped schema admission function. Managed factory acquisition,
+held reads, proxy traffic and DB listeners must observe a committed required
+migration and compatible ABI. Historic pre-admission binaries require a
+separate rollout drain before any incompatible change. The registered PG16
+main suite covers actual migration concurrency and additive/contract behavior.
+Its branch build is compilation evidence. K3s pod rollback still requires its
+protected readiness fixture. Neither finite broker delivery nor a release has
+been enabled on the cluster by this checkout.
+
+At `6f051f76` the same toolchain and LLVM profile measured 154,551 of
+215,499 executable lines. This was 71.717734%, with 60,948 uncovered. The
+strictly greater than 85% requirement was 28,624 lines away. The frozen
+source, JSON, LCOV, AST mapping, and individual gate logs are in
+`check-6f051f76` under the evidence directory above.
+
+The native and external main claimants now use a common project reservation.
+A reclaimed merge with a saved submission is limited to observation. The
+registered periodic source observer records the first release delta from an
+exact remote ref and stores its verified main receipt before opening admission.
+A failed main selects only its admitted repair root. The PostgreSQL 16
+contention and receipt tests require the protected fixture. Existing historical
+native actions already escalated to needs_reconcile retain their evidence.
+
+M69 separates observation leases from write admission for both Main writers.
+It drains unsettled earlier-version merges during transactional preflight and
+keeps legacy claim routes available for other work. Both updated writers
+use GitHub's atomic before/after ref compare with fast-forward enforcement.
+An exact unchanged-base observation is fenced to its lease and cannot be
+reused after another generation. The protected PostgreSQL fixture checks
+mixed claimants, stale generations, and replay. The native worker holds an
+ambiguous write, sends confirmed rejections through bounded repair and
+retains historical needs_reconcile on confirmed mutable conflicts. The full
+coverage attempt at `10ebb643` exposed four regressions in that saga and
+produced no accepted percentage. Requalify the repaired candidate.
+
+The matched run at `21ada1e6` covered 155,068 / 215,994 lines (71.792735%).
+Its JSON, LCOV, Rust AST line map and gate logs are in `check-21ada1e6`.
+M70 introduces a separate read-only lease to reconcile expired external
+merges and recover an accepted merge missing its root-correlated protected
+verification. Original accepted receipts survive replay. A changed main
+requires independent observation before settlement. An unchanged upstream
+base after an ambiguous, expired write keeps the reservation until there is
+positive remote evidence. Autonomous negative settlement of a delayed write
+requires an upstream action fence. Historical unfenced writers with an
+unresolved submission remain held. The periodic branch reconciler checks
+the epoch and open PRs before releasing a settled terminal workflow.
+Protect real contention and cutover assertions with disposable PostgreSQL 16.
+
+At `21ada1e6`, all eleven local checks passed. Of the 884 scenario keys,
+639 have typed branch receipts, 243 lack one, and two historical incidents
+link to their pinpoint tests. The evidence ZIP in the Mission Control Drive
+folder is `Homelab Mission Control evidence 21ada1e6.zip` (SHA-256
+`39e70d9e6f7c5766094341620c7b649e6696627b1b15b582ad9bea81660203f4`).
+M71 captures broker max-delivery advisories before changing any consumer.
+The relay checks the SQL route, commits an alert and acknowledges afterward.
+Only a confirmed owner, event, pool and stream sequence link the alert to a
+task. The protected delivery observer can read its own project's alerts.
+Late publication confirmation reconciles early observations. Mission Control
+continues unlimited broker redelivery until exhausted originals can be
+safely retired and eligible work independently republished. The protected
+broker and PostgreSQL suites exercise the finite ceiling and its recovery
+evidence. A guarded PostgreSQL test return supplies no branch receipt.
+
+The registered init-container composition is exercised with two retained
+Pod selections, real executable files, a moved Git branch, corrupt staging,
+and the degraded warning and refusal on fresh storage. Six distribution
+scenarios run in the normal branch target. One additional chart scenario
+requires local Helm. The full proxy verification scenario still requires a
+passing candidate on the assigned PVC. The tracked shared digest names the
+older base; the protected proxy-base build must supply its qualified digest.
+
+The Pod now stages Forge and vendor executables as one verified local bundle.
+Its staged proxy sends only a wake byte to a fixed Unix socket. A separate
+trusted coordinator uses the existing K3s peer-authenticated PostgreSQL socket
+and never mounts the workspace. The normal registered actor submits one order
+per writer lease through M65. The Git Job entry point checkpoints dirty files,
+rebases and can resume or abort a multi-commit repair. The verified publication
+port uses an explicit fetched feature OID and re-fetches on contested publication.
+Branch tests use two actual writers and a disposable bare remote.
+
+M67 adds owner-fenced relay reservation and acknowledgment for confirmed-merge wakeups.
+A distinct durable subscription per agent invokes the installed coordinator.
+A local Unix socket component replays a lost broker reply and asserts that the
+registered database providers retain one Job order and its original writer lease.
+The protected PG16 fixture checks relay contention and idempotent confirmation.
+
+M63 and M64 record confirmed merges and project connected successors. The
+external merge coordinator closes retry scope and records correlated completion.
+The scoped MCP bridge passes plan feedback to the native runner and retrieves
+the replay receipt after reply loss. The HTTPS adapter enforces expiry before
+reading the body. Broker claims renew in-progress and delayed NAKs back off on
+database outages. Activation replay verifies the immutable binary mount.
+
+After one stopped repair failure the coordinator retries the same assignment once
+under a new lease. A second failure admits a separate abort Job. Only a stopped
+Pod with the original restored checkpoint can leave a terminal branch hold.
+Tests exercise durable restart, replay, stale leases and the retry limit.
+
+The order controller, verified publication receipt reader, active cancellation,
+all-writer lease integration and release publication/subscription
+still require implementation. Never treat an admitted order as a launched Job.
+The protected PG16 and K3s suites require their designated main pipeline.
+See the per-scenario and ingress evidence tables before making rollout claims.
+
+The proxy bootstrap and database coordinator now have protected image build
+inputs. The shared image pin needs a newly qualified main artifact before
+deployment. The IDE host serves static assets during a blocked remote request
+and keeps timed-out client requests distinct from work still running remotely.
+Five Forge Scene scenarios exercise that host and browser model.
+
+M66 retains each retired task notification's scoped confirmation and worker
+routing identity. The relay prunes bounded batches independently of broker
+acknowledgment. The PG16 fixture compares complete coding event history across
+cleanup and retries confirmation and worker claims after pruning. Run this in
+the protected database suite. The branch counterpart exercises the registered
+SQL session and rejects invalid cleanup counts.
+
+The six presence/auth scenarios now exercise real loopback HTTP, SQLite, PKCE
+and simultaneous static/OAuth clients. Test-only SQL and runner ports record
+effects. Presence validates the original file identity, 0600 mode and trusted
+directory chain, and sets both the byte-derived and 256-page cap on each
+reopen. Its 1 MiB ceiling applies to the main SQLite database file. SQLite
+journaling retains its normal crash-recovery semantics. The six saga diagrams
+identify the pending controller, subscribers and protected release handoffs.
+
+## Production wiring verification
+
+The workspace ledger and proxy factory share an owner-scoped PostgreSQL
+transaction. The Forge Scene tests drive a conflict from sync into the repair
+port with the assigned claim and one durable lease. The installed agent proxy
+consumes JetStream merge wakeups against durable desired state. The trusted
+Job controller and lease-fenced adapters for all PVC writers are still open. Run the protected main backend suite
+to verify migration 62 and row contention against disposable PostgreSQL 16.
+
+The host-only `forge-k8s runtime-release-promote` command validates the protected
+main receipt, the authoritative remote main ref, the built binary, and the bound
+role claim. It confirms the release ref and submits atomic Helm activation with
+a read-only, revision-specific PVC mount. Live rollout requires an authorized
+protected main receipt, a populated role claim, and the protected kubeconfig.
+The automatic global PVC publisher and release-ready subscribers remain open.
+
+The MCP gateway retains the validated Forge request and correlation IDs in
+the HTTP response. The Forge Scene HTTP tests use the same connection handler
+as the listener and verify owner-scoped CRUD routing and rejection before SQL.
+
 ## Codex PVC coverage
 
 The `forge-codex-proxy-smoke` declaration selects the Codex CLI and owns
@@ -727,3 +1024,169 @@ replacement pod passed the same checks with the integrated source.
 
 Evidence and the full conflict list are under
 `/mnt/data/homelab-build/forge-agent-pod-check.V3rBUL0k`.
+
+The workspace supervisor is staged on feature/codex. Its protected shared image must contain
+both `forge-workspace-control --supervise` and `forge-proxy-bootstrap --writer`.
+M74 gives the supervisor a dedicated peer identity and binds each leased Job to one Pod.
+Helm renders an administrator-controlled writer specification and a per-agent grant projection.
+The stopped writer's inline or digest-bound conflict reaches the owning proxy. A single
+bounded report file per agent handles large path lists without granting access to Pod logs.
+Multiple owner retries, the authenticated agent's actual conflict-editing process, protected
+candidate verification and Git publication still require a joined end-to-end run. Legacy
+coverage Jobs use private cache and login subpaths. Serialization of all PVC writes across
+those Jobs and supervisor grants remains open. A prepared checkout stays leased
+until independent verification and publication. Protected qualification requires PG16,
+K3s admission with the installed controller identities, scoped HTTPS egress, the read-only
+Git reader Secret, and a candidate-matched shared image. No live activation is recorded.
+
+M75 tracks continuous loss of an exact bound writer in PostgreSQL. After five minutes the
+first observer records a single dead-letter diagnostic and emits its lease ID; reconnects
+continue to probe the same owner. A confirmed stop closes the diagnostic. The branch
+component exercises the installed consumer with scripted deadline replies. Concurrent
+database insert, actual elapsed-time comparison and recovery belong to the protected
+PG16 workspace suite. On startup the supervisor also performs server-side dry runs for
+all four canonical Jobs and their policy-denied counterparts before admitting work.
+
+The native branch verifier now runs the pinned workspace LLVM collector and records the
+candidate commit, tree, action and exact measured line counts in protected evidence.
+Trusted delivery re-reads that receipt before a native merge or replay. The comparison
+is integer-strictly above 85 percent. A measured branch below the gate remains ineligible.
+The verifier, publication, Jenkins-contract and K3s image unit tests exercise the new
+path. Executing the privileged verifier inside the candidate CI image belongs to protected
+qualification. The measured predecessor 9fb6eafd covered 156459 of 217859 lines.
+
+## Mission Control baseline checkpoint (December 5)
+
+The final archive SHA-256 is c0a5f698212ad45d14ac343af9030de3d5911c0e7270b84eadd49e8f465c17c3.
+The reconciled tree has 159 feature files and 884 scenarios. At b4e0d7f9 the branch
+suite produced 655 matched typed scenario receipts. Another 227 had no matched branch
+receipt and two historical incidents have owning regressions. The full evidence
+archive is in [Mission Control architecture](https://drive.google.com/file/d/1JiYktgaX0o2lFB7EDrypKz82wCYZ5auK/view).
+The source-matched LLVM report for 9eac69db measured 157009 of 218552 lines,
+up from 152027 of 212619 at 054a3ffb. The strict 85 percent gate remains open.
+
+At 17eadbe4 the controller records an exact stopped writer OOM and the immediate
+successor can clear its proven orphan index lock. The local Git suite passed three
+times. Dirty edits survive in the checkpoint and rebased tree. The protected PG16
+test compiled with test-support. An abort writer killed by OOM, an active rebase
+interrupted midway through sync and a second failure before the successor marker
+is installed still need recovery evidence. Preserve the old lease evidence and
+workspace when these cases cannot be reconciled.
+
+JetStream task redelivery reopens a failed database session within the
+acknowledgment window and reuses a healthy session. The branch tests exercise
+delayed NAK, retry, schema admission, commit and ACK ordering. The paired
+PostgreSQL 16 and JetStream fixtures run only through the protected main suite.
+Disposable broker, browser and K3s receipts are separate from local evidence.
+The global runtime-bundle publisher, independent role activations and verified
+checkout publication still need an end-to-end production handoff.
+
+The independently reviewed feature checkpoint `9eac69db` is published on
+`origin/feature/codex`. Its eleven branch checks passed. The
+[portable evidence](https://drive.google.com/file/d/1qTEh8rIwgdlb4ab_YXfQs7BHIJA9eSgr/view)
+covers 657 typed branch receipts, 225 scenarios without a matched receipt and
+two historical regressions. At `27749f06` the next matched measurement was
+157,224 / 218,793 (71.859703%). Its protected PostgreSQL/broker cases require
+the two real disposable services.
+
+M78 (`83ad5c17`) lets the installed source observer queue a build after seeing
+the exact protected candidate on the release ref. The order retains the real
+main gate contract, receipt digest and verifier action, including a replacement
+action after a retry. Protected PostgreSQL execution is pending. Node staging
+(`8c15b9d6`) verifies root:root 0755 executables and confirms directory
+durability on replay. At `cc9cee4d` the workspace lease retains the older
+recovery target across a newer main event. A stopped writer's conflicting index
+and original source refs survive transfer to the owner and a lost ref-copy
+reply. An interrupted rebase with no confirmed conflict, a second termination
+before the successor activates its marker, and a killed abort writer remain
+conservative holds. The release build order alone does not announce artifacts.
+
+The published `27749f06` branch checkpoint passed the 11 branch checks.
+Its ledger has 659 typed branch receipts, 223 scenarios without a matching
+branch receipt and two historical regressions. Drive evidence is file
+`1J8X__qKWzFYNhQF-LDb9DAmRpY7zZ--R`. The next frozen candidate
+`0b2c046e` covered 157,759 / 219,333 lines (71.926705%). It still needs
+28,675 additional hits at that denominator to clear the strict gate.
+
+CI node staging takes `--main-action`. Both promotion and staging verify
+one protected smoke/build receipt per action and complete rebuild identity.
+The receipt carries the captured request, tree, bundle, registry, original
+build Job and artifact, and the smoke Job, Pod, namespace and cleanup.
+A recreated build can obtain new evidence without overwriting an old receipt.
+The independent rebuild reports the actual SHA-256 of both sealed inputs
+and its binary. The source ref publisher and the complete global bundle
+with independent role subscribers still require further work.
+
+At `c4ddf181` matched branch coverage measured 157,839 / 219,442
+(71.927434%), with 61,603 uncovered. The M79 source observer first persists
+the protected candidate against the observed upstream ref. With its separate
+project grant it compares the exact old release OID or creates an absent ref,
+then confirms the GitHub repository, ref and commit before queuing M78.
+Source divergence retains the candidate and main admission. Unknown replies,
+competing creators, first observation of an existing release and delayed
+finish responses have separate evidence. Three typed release-branch cases
+and two additional disposable Git cases run through the installed source
+observer factory. The 223 publication and 127 PostgreSQL library tests
+passed. The protected main admission target compiled; PostgreSQL 16 lock
+and replay assertions await its trusted run. The global role bundle and
+independent subscribers remain open.
+
+The V3 CI staging proof includes the disposable rebuild Job and Pod, smoke
+Job and Pod, and namespace UID. Both workloads must match the protected
+chart rendered before admission. The immutable CI node path includes the
+verified build fingerprint, allowing two approved builds of one source to
+coexist. The registered verification command passed with real offline Helm
+and scripted cluster I/O; changing the admitted build arguments prevented a
+receipt and triggered cleanup. The main backend suite includes this test.
+The preceding published evidence ZIP for `c4ddf181` is Drive file
+`1OTD-Zp1tTjMChlqLAhmSj3VCgKswScKV` (660 typed branch scenario receipts).
+
+V4 binds the protected chart digest to both workload identities and checks
+the SHA-256 of the executable presented to the smoke container. The
+registered Forge command rejects an altered command or executable and
+cleans up the disposable namespace in both cases. The offline Helm test and
+all 11 artifact staging/promotion cases passed. Cluster admission and volume
+behavior still require the protected K3s suite.
+
+The published checkpoint `1db32adb` passed its eleven branch checks and
+measured 158,144 / 219,827 lines. Its 884-row ledger has 663 matched branch
+scenario receipts, 219 without a branch receipt and two historical regressions.
+The verified evidence archive in the input folder is Drive file
+`1Np3cxvzO-A8K_8dd-_EOET3x6VP3U1iC`. At `fda6431c` the same LLVM profile
+measured 158,425 / 220,122 lines (71.971452195%). That candidate remains
+28,679 lines short of strictly greater than 85% at its measured denominator.
+
+The installed runner now selects an author handoff implementation in the normal
+coordinator factory. Stopped AGY-to-Codex handoff preserves the frozen reviewer,
+original stop proof and retry history; a denied grant rolls the transaction
+back. This path is exercised separately from generic portable work transfer.
+The native MCP gateway requires confirmed rollback for a successful read.
+The protected main-lock scenario admits three publications, listens for real
+PostgreSQL notifications and checks that the retired owner cannot release its
+successor's lease. It has been compiled for its protected PG16 suite.
+
+Six additional broker and worker workspace cases enter the installed subscriber
+or reconnect socket and observe the registered proxy's durable Job intents.
+The forge-host library passed 43 tests. At `0dbb8f12` all 208 forge-work-worker
+unit cases and nine real Git component cases passed. A rejected feature push
+protects the competing revision and both writers' edits; a second lease must
+obtain fresh candidate approval. Installing the protected verifier-to-publisher
+handoff, portable cross-agent feature work, the complete global bundle and
+independent role activation remain outstanding. Branch fixtures do not certify
+PostgreSQL locks, JetStream permissions or PVC activation on the cluster.
+
+At `906362e1` the normal workspace supervisor also launches one fenced Job on
+duplicate delivery and retains its UID across an ambiguous create response.
+Delivery generation overflow and inconsistent checkpoint replies roll back.
+The installed worker has branch scenarios for delayed NAK, in-progress renewal
+and replay after the broker deduplication horizon, with scripted wire and SQL.
+The protected PG16/broker suite supplies the independent durable-state check.
+
+Portal, K3s promotion and the trusted delivery observer now validate the same
+raw native main receipt before accepting success. The owning provider regression
+starts from the actual spool and build observation, then distinguishes a missing
+failure field from the verifier's explicit successful result. The full
+forge-work-publication suite and 14 focused Forge Scene release/recovery cases
+passed. The last published full measurement was at `fda6431c`. Use the
+revision-stamped candidate directories in the evidence directory above for
+subsequent workspace suites and LLVM counts.

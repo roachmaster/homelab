@@ -136,13 +136,13 @@ spec:
         - name: prepare
           image: {{ $image | quote }}
           imagePullPolicy: Never
-          command: ["/usr/bin/install", "-d", "-m", "0700", {{ $root | quote }}, {{ printf "%s/cargo/registry" $root | quote }}, {{ printf "%s/tmp" $root | quote }}]
+          command: ["/usr/bin/install", "-d", "-m", "0700", {{ printf "%s/cargo/registry" $root | quote }}, {{ printf "%s/tmp" $root | quote }}]
           securityContext: &restricted
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           volumeMounts:
-            - {name: workspace, mountPath: /workspace}
+            - {name: workspace, mountPath: /workspace/coverage, subPath: coverage}
         {{- range $steps }}
         - name: {{ .name }}
           image: {{ $image | quote }}

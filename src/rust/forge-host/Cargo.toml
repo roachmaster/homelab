@@ -17,6 +17,7 @@ test-doubles = [
 ]
 
 [dependencies]
+forge-clients = { path = "../forge-clients", features = ["jetstream"] }
 forge-core = { workspace = true }
 forge-postgres = { workspace = true }
 forge-work = { workspace = true }
@@ -29,7 +30,7 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 ctrlc = { version = "=3.5.2", features = ["termination"] }
 
 [dev-dependencies]
-forge-mcp-db.workspace = true
+forge-mcp-db = { workspace = true, features = ["test-doubles"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 forge-postgres = { path = "../forge-postgres", features = ["test-doubles", "pg-fixture"] }
 forge-work = { path = "../forge-work", features = ["test-doubles"] }
@@ -51,3 +52,7 @@ path = "src/bin/forge-publication-worker.rs"
 [[bin]]
 name = "forge-runner"
 path = "src/bin/forge-runner.rs"
+
+[[bin]]
+name = "forge-agent-proxy"
+path = "src/bin/forge-agent-proxy.rs"

@@ -243,6 +243,62 @@ fn jetstream_claim_leases_only_the_task_addressed_by_the_event() {
         task_id,
         profile: profile.to_owned(),
     };
+    let audit = |db: &mut PgSession| {
+        db.call_json(
+            "SELECT jsonb_agg(to_jsonb(e) ORDER BY e.event_id)
+         FROM forge_agent.coding_events e WHERE e.owner_id='fixture'",
+            &[],
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let history = audit(&mut admin);
+    admin.execute_count(
+        "UPDATE forge_agent.jetstream_outbox SET published_at=clock_timestamp()-interval '31 days',
+         stream_sequence=1 WHERE event_id IN ($1,$2)", &[&event_id, &older_event],
+    ).unwrap();
+    let relay = PgOutbox::new(config(&cluster, "forge_event_relay", "fixture"));
+    for expected in [1, 0] {
+        assert_eq!(
+            relay
+                .execute(OutboxRequest::PruneConfirmed { limit: 1 })
+                .unwrap(),
+            OutboxResponse::Pruned(expected)
+        );
+    }
+    for (stream, sequence, matches) in [
+        (TASK_STREAM, 1, true),
+        (TASK_STREAM, 2, false),
+        (RELEASE_STREAM, 1, false),
+    ] {
+        let result = relay.execute(OutboxRequest::Confirm {
+            event_id,
+            receipt: PublishReceipt {
+                stream: stream.into(),
+                sequence,
+            },
+        });
+        assert_eq!(result.is_ok(), matches);
+    }
+    assert_eq!(history, audit(&mut admin));
+    for (id, remaining) in [
+        (event_id, false),
+        (older_event, true),
+        (resumed_event, true),
+    ] {
+        assert_eq!(
+            admin
+                .call_bool(
+                    "SELECT EXISTS (SELECT FROM forge_agent.jetstream_outbox WHERE event_id=$1)",
+                    &[&id]
+                )
+                .unwrap(),
+            remaining
+        );
+    }
+    let mut wrong_profile = request(event_id);
+    wrong_profile.profile = "muse-db-primary".into();
+    assert!(adapter.execute(wrong_profile).is_err());
     assert!(adapter.execute(request(older_event)).is_err());
     assert_eq!(
         adapter.execute(request(event_id)).unwrap(),
@@ -280,4 +336,146 @@ fn jetstream_claim_leases_only_the_task_addressed_by_the_event() {
             .task_id,
         older_task.to_string(),
     );
+}
+
+/// A broker's stream sequence may be reused, and a duplicate outside its window
+/// may carry a new sequence. Only exact scoped publication evidence can link an alert.
+#[test]
+fn max_delivery_links_only_a_confirmed_owner_event_and_survives_lost_ack() {
+    use crate::jetstream_outbox::PgDeliveryAlerts;
+    use forge_work::event_delivery::max_delivery::{DeliveryDiagnostic, MaxDelivery};
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let mut admin = PgSession::connect(config(&cluster, "postgres", "fixture")).unwrap();
+    admin
+        .execute_count(
+            "INSERT INTO forge_agent.jetstream_relay_owners VALUES('fixture'),('other')",
+            &[],
+        )
+        .unwrap();
+    let (task, event) = create_task(&mut admin, "fixture");
+    let (_, other) = create_task(&mut admin, "other");
+    let relay = PgOutbox::new(config(&cluster, "forge_event_relay", "fixture"));
+    let store = PgDeliveryAlerts(PgOutbox::new(config(
+        &cluster,
+        "forge_event_relay",
+        "fixture",
+    )));
+    let diagnostic = |id: &str, seq, event| DeliveryDiagnostic {
+        advisory: MaxDelivery {
+            advisory_id: id.into(),
+            pool: "muse-db-primary".into(),
+            sequence: seq,
+            deliveries: 8,
+        },
+        event,
+    };
+    let record = |id: &str, seq, event| store.execute(diagnostic(id, seq, event));
+    assert!(store.check_ready().is_ok());
+    record("early", 1, Some(event)).unwrap();
+    record("unknown", 33, None).unwrap();
+    record("foreign", 37, None).unwrap();
+    record("foreign", 37, Some(other)).unwrap();
+    assert!(admin.call_bool("SELECT count(*)=3 AND count(owner_id)=0 AND count(event_id)=0 FROM forge_agent.task_delivery_alerts",&[]).unwrap());
+    assert!(
+        matches!(relay.execute(OutboxRequest::Pending{limit:8}),Ok(OutboxResponse::Pending(events)) if events.len()==1)
+    );
+    assert_eq!(
+        relay
+            .execute(OutboxRequest::Confirm {
+                event_id: event,
+                receipt: PublishReceipt {
+                    stream: TASK_STREAM.into(),
+                    sequence: 1
+                }
+            })
+            .unwrap(),
+        OutboxResponse::Confirmed
+    );
+    assert!(admin.call_bool("SELECT event_id=$1 AND owner_id='fixture' FROM forge_agent.task_delivery_alerts WHERE advisory_id='early'",&[&event]).unwrap(), "later confirmation links the alert before advisory replay");
+    record("early", 1, Some(event)).unwrap();
+    record("early", 1, None).unwrap();
+    let foreign_store = PgDeliveryAlerts(PgOutbox::new(config(
+        &cluster,
+        "forge_event_relay",
+        "other",
+    )));
+    assert!(foreign_store
+        .execute(diagnostic("early", 1, Some(event)))
+        .is_err());
+    assert!(record("early", 1, Some(other)).is_err());
+    assert!(record("early", 2, Some(event)).is_err());
+    record("duplicate-window", 2, Some(event)).unwrap();
+    assert!(admin.call_bool("SELECT count(*)=1 FROM forge_agent.task_delivery_alerts WHERE event_id=$1 AND owner_id='fixture' AND stream_sequence=1",&[&event]).unwrap());
+    let mut reader =
+        PgSession::connect(config(&cluster, "forge_coding_reconciler", "fixture")).unwrap();
+    let inspect =
+        "SELECT count(*) FROM forge_coding_reconciler_api.task_delivery_alerts WHERE task_id=$1";
+    assert_eq!(
+        reader.call_scalar::<i64>(inspect, &[&task]).unwrap(),
+        Some(0)
+    );
+    admin.execute_count("INSERT INTO forge_agent.delivery_capability_grants VALUES('forge_coding_reconciler','fixture','homelab','observe',true)",&[]).unwrap();
+    assert_eq!(
+        reader.call_scalar::<i64>(inspect, &[&task]).unwrap(),
+        Some(1)
+    );
+    assert!(reader
+        .query_rows("SELECT * FROM forge_agent.task_delivery_alerts", &[])
+        .is_err());
+    assert!(admin
+        .call_bool(
+            "SELECT count(*)=1 FROM forge_agent.coding_events WHERE task_id=$1",
+            &[&task]
+        )
+        .unwrap());
+}
+
+/// Both sessions start without an association. A concurrent replay must never
+/// report success for two different broker message IDs on the same diagnostic.
+#[test]
+fn concurrent_advisory_replay_accepts_only_one_original_event_id() {
+    use crate::jetstream_outbox::PgDeliveryAlerts;
+    use forge_work::event_delivery::max_delivery::{DeliveryDiagnostic, MaxDelivery};
+    use std::sync::Barrier;
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let mut admin = PgSession::connect(config(&cluster, "postgres", "fixture")).unwrap();
+    admin
+        .execute_count(
+            "INSERT INTO forge_agent.jetstream_relay_owners VALUES('fixture')",
+            &[],
+        )
+        .unwrap();
+    let sql = config(&cluster, "forge_event_relay", "fixture");
+    let diagnostic = |event| DeliveryDiagnostic {
+        advisory: MaxDelivery {
+            advisory_id: "racing".into(),
+            pool: "muse-db-primary".into(),
+            sequence: 49,
+            deliveries: 2,
+        },
+        event,
+    };
+    PgDeliveryAlerts(PgOutbox::new(sql.clone()))
+        .execute(diagnostic(None))
+        .unwrap();
+    let barrier = Barrier::new(2);
+    let replay = |event| {
+        let store = PgDeliveryAlerts(PgOutbox::new(sql.clone()));
+        barrier.wait();
+        (event, store.execute(diagnostic(Some(event))).is_ok())
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| replay(Uuid::new_v4()));
+        let second = scope.spawn(|| replay(Uuid::new_v4()));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    assert_ne!(a.1, b.1);
+    let winner = if a.1 { a.0 } else { b.0 };
+    assert!(admin.call_bool("SELECT observed_event=$1 AND owner_id IS NULL AND event_id IS NULL FROM forge_agent.task_delivery_alerts WHERE advisory_id='racing'",&[&winner]).unwrap());
 }

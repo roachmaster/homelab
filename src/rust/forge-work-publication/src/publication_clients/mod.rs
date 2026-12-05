@@ -573,6 +573,7 @@ pub fn parent_environment(config: &PublicationConfig) -> Vec<(String, String)> {
 mod git_prepare;
 mod git_repo;
 mod github;
+pub(crate) mod main_ref;
 mod snapshot;
 
 pub use git_repo::{utc_now_iso, GitRepositoryProvider, RemoteUrlFactory};

@@ -41,6 +41,7 @@ impl CodingWorker {
         CodingWorker {
             config,
             delivery: None,
+            delivery_schedule: Default::default(),
             store: handles.worker,
             renew_store: Arc::new(Mutex::new(handles.renew)),
             progress_store: Arc::new(Mutex::new(handles.progress)),
@@ -661,23 +662,22 @@ impl CodingWorker {
             self.collect_usage();
             return Ok(false);
         }
-        let delivered = if let Some(delivery) = &mut self.delivery {
-            match delivery.claim(&self.config.worker_id, &self.incarnation, &profiles) {
-                Ok(lease) => lease,
-                Err(_) => {
-                    eprintln!("Task delivery unavailable; checking durable work");
-                    None
-                }
-            }
+        let worker_id = &self.config.worker_id;
+        let incarnation = &self.incarnation;
+        let mut durable = || self.store.claim(worker_id, incarnation, &profiles);
+        let lease = if let Some(delivery) = &mut self.delivery {
+            self.delivery_schedule.claim(
+                || match delivery.claim(worker_id, incarnation, &profiles) {
+                    Ok(lease) => lease,
+                    Err(_) => {
+                        eprintln!("Task delivery unavailable; checking durable work");
+                        None
+                    }
+                },
+                durable,
+            )?
         } else {
-            None
-        };
-        // Keep the durable scan for older queued work and broker outages.
-        let lease = match delivered {
-            Some(lease) => Some(lease),
-            None => self
-                .store
-                .claim(&self.config.worker_id, &self.incarnation, &profiles)?,
+            durable()?
         };
         if let Some(lease) = lease {
             self.process(lease)?;

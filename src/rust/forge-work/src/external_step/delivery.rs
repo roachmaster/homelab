@@ -512,6 +512,7 @@ impl ExternalWorkflowStore {
             None,
             false,
         )?;
+        self.resolve_open_retries(tx, w)?;
         Ok(true)
     }
 

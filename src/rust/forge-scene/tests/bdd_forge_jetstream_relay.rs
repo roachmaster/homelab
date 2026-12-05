@@ -2,10 +2,11 @@ use forge_core::io_client::IoClient;
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::event_delivery::{
     DeliveryError, DeliveryEvent, DeliveryKind, OutboxRelay, OutboxRequest, OutboxResponse,
-    PublishReceipt, DELIVERY_SCHEMA_VERSION, RELEASE_STREAM, TASK_STREAM,
+    PublishReceipt, RelayRetry, DELIVERY_SCHEMA_VERSION, RELEASE_STREAM, TASK_STREAM,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 use uuid::Uuid;
 
 const FEATURE: &str = include_str!("../features/forge_jetstream_relay.feature");
@@ -86,6 +87,9 @@ impl IoClient for Store {
     fn execute(&self, request: OutboxRequest) -> Result<OutboxResponse, DeliveryError> {
         let mut records = self.0.borrow_mut();
         match request {
+            OutboxRequest::PruneConfirmed { .. } => {
+                panic!("unexpected maintenance in publication turn")
+            }
             OutboxRequest::Pending { limit } => Ok(OutboxResponse::Pending(
                 records
                     .committed
@@ -510,7 +514,156 @@ fn jetstream_relay_contract() {
                     "retry must keep event identity and finish acknowledgments in order",
                 )
             },
-        );
+        )
+        .given("the outbox can supply a committed release and lose its first confirmation write", |world, _| {
+            let mut records = world.records.borrow_mut();
+            records.committed = vec![release()];
+            records.fail_confirmation = true;
+            Ok(())
+        })
+        .when("a fresh relay reconciles that release after the store failure", |world, _| {
+            world.turn();
+            world.first_result = world.result.take();
+            world.turn();
+            Ok(())
+        })
+        .then("the relay publishes the same release identity again and records a single successful confirmation", |world, _| {
+            let records = world.records.borrow();
+            ensure(
+                world.first_result == Some(Err(DeliveryError::Store("confirmation write failed".into())))
+                    && world.result == Some(Ok(1))
+                    && records.confirmed == [RELEASE_EVENT]
+                    && records.effects == [
+                        Effect::Publish(release()),
+                        Effect::Confirm(RELEASE_EVENT),
+                        Effect::Publish(release()),
+                        Effect::Confirm(RELEASE_EVENT),
+                    ],
+                "replacement relay changed the release identity or lost the pending release",
+            )
+        });
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(report.scenarios, 11);
+    assert_eq!(report.scenarios, 12);
+}
+
+#[derive(Default)]
+struct RelayEdgeWorld {
+    delivery: World,
+    delay: RelayRetry,
+    delays: Vec<Duration>,
+}
+
+fn retry_publication(world: &mut RelayEdgeWorld) -> Result<(), String> {
+    for _ in 0..6 {
+        world.delivery.turn();
+        let result = &world.delivery.result;
+        let records = world.delivery.records.borrow();
+        ensure(
+            matches!(result, Some(Err(DeliveryError::Publisher(_))))
+                && records.committed == [task(TASK_EVENT)]
+                && records.confirmed.is_empty(),
+            "a failed publication settled or removed the committed task",
+        )?;
+        world.delays.push(world.delay.failure_delay());
+    }
+    world.delivery.records.borrow_mut().behavior = PublisherBehavior::Acknowledge;
+    world.delivery.turn();
+    ensure(world.delivery.result == Some(Ok(1)), "retry did not settle")?;
+    world.delay.reset();
+    Ok(())
+}
+
+#[test]
+fn relay_to_jetstream_edge_uses_stable_publication_and_bounded_retry() {
+    let steps = Steps::<RelayEdgeWorld>::new()
+        .given(
+            "the relay can request an acknowledged JetStream publication",
+            |world, _| {
+                world
+                    .delivery
+                    .records
+                    .borrow_mut()
+                    .committed
+                    .push(task(TASK_EVENT));
+                Ok(())
+            },
+        )
+        .when(
+            "it receives a successful publish acknowledgment for a committed event",
+            |world, _| {
+                world.delivery.turn();
+                Ok(())
+            },
+        )
+        .then("Forge records publication for that event ID", |world, _| {
+            let records = world.delivery.records.borrow();
+            ensure(
+                world.delivery.result == Some(Ok(1))
+                    && records.effects
+                        == [
+                            Effect::Publish(task(TASK_EVENT)),
+                            Effect::Confirm(TASK_EVENT),
+                        ]
+                    && records.confirmed == [TASK_EVENT],
+                "expected one matching confirmation after publication",
+            )
+        })
+        .given(
+            "the relay can keep an event pending across a rejected or uncertain publication",
+            |_, _| Ok(()),
+        )
+        .when(
+            "JetStream refuses the publish or its acknowledgment is lost",
+            |world, _| {
+                for behavior in [
+                    PublisherBehavior::Refuse,
+                    PublisherBehavior::LoseAcknowledgment,
+                ] {
+                    *world = RelayEdgeWorld::default();
+                    {
+                        let mut records = world.delivery.records.borrow_mut();
+                        records.committed.push(task(TASK_EVENT));
+                        records.behavior = behavior;
+                    }
+                    retry_publication(world)?;
+                    let records = world.delivery.records.borrow();
+                    ensure(
+                        records
+                            .effects
+                            .iter()
+                            .take(7)
+                            .all(|effect| *effect == Effect::Publish(task(TASK_EVENT)))
+                            && records.effects.len() == 8
+                            && records.effects.last() == Some(&Effect::Confirm(TASK_EVENT)),
+                        "a refusal or lost acknowledgment changed the publication identity",
+                    )?;
+                    ensure(
+                        world.delays == [2, 4, 8, 16, 32, 32].map(Duration::from_secs)
+                            && !world.delay.recovering(),
+                        "backoff did not increase, cap and reset",
+                    )?;
+                }
+                Ok(())
+            },
+        )
+        .then(
+            "Forge retries the same publication identity after the configured backoff",
+            |world, _| {
+                ensure(
+                    world.delays.last() == Some(&Duration::from_secs(32)),
+                    "retry delay missing",
+                )
+            },
+        )
+        .then(
+            "the task remains durable in PostgreSQL throughout the outage",
+            |world, _| {
+                ensure(
+                    world.delivery.records.borrow().committed == [task(TASK_EVENT)],
+                    "committed event missing",
+                )
+            },
+        );
+    let feature = include_str!("../features/forge_edge_outbox_relay_jetstream.feature");
+    assert_eq!(verify(feature, &steps).unwrap().scenarios, 2);
 }

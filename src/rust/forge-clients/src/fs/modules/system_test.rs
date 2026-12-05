@@ -197,9 +197,16 @@ fn memory_and_spy_fs_record_operations() {
 
 #[path = "system_test/copy_tree.rs"]
 mod copy_tree;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "system_test/protected_publish.rs"]
+mod protected_publish;
 
 #[path = "system_test/file_operations.rs"]
 mod file_operations;
 
 #[path = "system_test/inspection.rs"]
 mod inspection;
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "system_test/directory_publication.rs"]
+mod directory_publication;

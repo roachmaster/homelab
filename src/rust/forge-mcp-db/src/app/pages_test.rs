@@ -22,6 +22,7 @@ impl Authenticator for NoAuth {
 fn page_app() -> McpApp {
     McpApp::new(
         Arc::new(Config {
+            access: None,
             listen_host: "127.0.0.1".into(),
             listen_port: 0,
             allowed_hosts: Default::default(),
@@ -43,6 +44,7 @@ fn page_app() -> McpApp {
             presence: PresenceConfig::default(),
             postgres_admin: None,
             task_submit: None,
+            task_control: None,
         }),
         Arc::new(NoAuth),
         Backend::new("invalid-unselected-dsn".into(), 100),

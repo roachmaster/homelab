@@ -33,6 +33,9 @@ use crate::workflow_ingress::parse_ts;
 use crate::workflow_policy::WorkflowCatalog;
 use crate::workflow_tx::{WorkflowTx, WorkflowTxFactory};
 
+mod receipt;
+use receipt::{completed_handoff, replay_handoff};
+
 pub const HANDOFF_POLICY: &str = "forge-provider-author-handoff-v1";
 pub const HANDOFF_PREFIX: &str = "provider-author-handoff:";
 
@@ -46,6 +49,14 @@ fn reconcile_required() -> WorkError {
 
 fn opt_uuid(row: &Value, key: &str) -> Option<Uuid> {
     row[key].as_str().and_then(|raw| raw.parse().ok())
+}
+
+/// A task locked from PostgreSQL always projects the nullable latest attempt.
+fn attempt_matches(task: &Value, expected: Option<Uuid>) -> bool {
+    match expected {
+        Some(id) => opt_uuid(task, "latest_attempt_id") == Some(id),
+        None => task.get("latest_attempt_id") == Some(&Value::Null),
+    }
 }
 
 /// changed_snapshot (work_agent_handoff): substitute only the
@@ -107,7 +118,7 @@ impl BoundAuthorHandoffAuthority {
             || opt_uuid(task, "workflow_id") != Some(self.workflow_id)
             || opt_uuid(task, "id") != Some(self.task_id)
             || int_of(task, "revision") != self.revision
-            || opt_uuid(task, "latest_attempt_id") != self.source_attempt_id
+            || !attempt_matches(task, self.source_attempt_id)
             || text(task, "status") != self.source_status
             || (mode != "plan" && mode != "implement")
             || (self.source_status != "queued" && self.source_status != "quota_blocked")
@@ -136,6 +147,33 @@ fn quota_source_in_tx(
     Ok(Some(row))
 }
 
+/// A handoff can only transfer a workspace after the published attempt stopped.
+fn stop_receipt_matches(attempt: &Value, receipt: &Value, now: Option<i128>) -> bool {
+    let stop = &receipt["stop_proof"];
+    let instant = |row: &Value, key: &str| row[key].as_str().and_then(parse_ts);
+    let valid = (|| -> Option<bool> {
+        let unit = attempt["unit_name"].as_str()?;
+        let started = instant(attempt, "started_at")?;
+        let finished = instant(attempt, "finished_at")?;
+        let checked = instant(stop, "checked_at")?;
+        let recorded = instant(receipt, "created_at")?;
+        Some(
+            attempt["phase"] == "stopped"
+                && !attempt["published_at"].is_null()
+                && attempt["reservation_active"] == false
+                && attempt["lease_expires_at"].is_null()
+                && !unit.is_empty()
+                && stop["unit_name"].as_str()? == unit
+                && stop["scope_stopped"] == true
+                && stop["source"] == "systemd"
+                && started <= checked
+                && checked <= now?
+                && finished <= recorded,
+        )
+    })();
+    valid == Some(true)
+}
+
 /// effective() over the caller's transaction (the port method
 /// opens its own read transaction; handles_quota reuses this
 /// inside one).
@@ -158,55 +196,8 @@ fn effective_in_tx(
         return Err(reconcile_required());
     }
     let row = &rows[0];
-    let intent = &row["intent"];
-    let finish = &row["finish_receipt"];
-    // A changed_snapshot denial propagates (Rejected is not
-    // in Python's caught set); every other structural defect
-    // collapses to reconcile_required.
     let expected = handoff_changed_snapshot(source, catalog, native)?;
-    let valid = (|| -> Option<bool> {
-        let source_mode = intent["source_mode"].as_str()?;
-        let entry = format!("author_{source_mode}");
-        let source_digest = source["recipes"][&entry]["digest"].as_str()?;
-        let expected_digest = expected["recipes"][&entry]["digest"].as_str()?;
-        let task_uuid = intent["task_id"]
-            .as_str()
-            .and_then(|raw| raw.parse::<Uuid>().ok())?;
-        let source_revision = intent["source_revision"].as_i64()?;
-        Some(
-            intent["policy"].as_str()? == HANDOFF_POLICY
-                && intent["owner"].as_str()? == owner
-                && intent["project_alias"].as_str()? == workflow["project_alias"].as_str()?
-                && intent["workflow_id"].as_str()? == workflow["workflow_id"].as_str()?
-                && intent["original_snapshot_sha256"].as_str()?
-                    == workflow["policy_digest"].as_str()?
-                && intent["source_snapshot"] == *source
-                && intent["source_snapshot_sha256"].as_str()?
-                    == source["policy_digest"].as_str()?
-                && intent["source_profile"].as_str()? == source["author_profile"].as_str()?
-                && matches!(
-                    intent["source_status"].as_str()?,
-                    "queued" | "quota_blocked"
-                )
-                && matches!(source_mode, "plan" | "implement")
-                && intent["source_recipe_digest"].as_str()? == source_digest
-                && intent["target_profile"].as_str()? == expected["author_profile"].as_str()?
-                && intent["effective_snapshot"] == expected
-                && row["source_key"].as_str()? == format!("{HANDOFF_PREFIX}{task_uuid}")
-                && finish["status"].as_str()? == "provider_author_handed_off"
-                && finish["intent_sha256"].as_str()? == sha256_canonical(intent)
-                && finish["receipt"]["task_id"].as_str()? == intent["task_id"].as_str()?
-                && finish["receipt"]["revision"].as_i64()? == source_revision + 1
-                && finish["receipt"]["base_revision"].as_i64()? == source_revision
-                && finish["receipt"]["project_alias"].as_str()?
-                    == workflow["project_alias"].as_str()?
-                && finish["receipt"]["recipe_digest"].as_str()? == expected_digest
-                && finish["receipt"]["status"].as_str()? == "queued",
-        )
-    })();
-    if valid != Some(true) {
-        return Err(reconcile_required());
-    }
+    completed_handoff(row, workflow, owner, source, &expected)?;
     Ok(expected)
 }
 
@@ -399,7 +390,7 @@ impl WorkflowStore {
                 if old["intent"]["request"] != request {
                     return Err(WorkError::rejected(409, "idempotency_conflict"));
                 }
-                return Ok(old["finish_receipt"]["receipt"].clone());
+                return replay_handoff(tx, &old, &workflow, &self.config().owner, command);
             }
             self.current_policy(tx, &workflow)?;
             let source = self.model_snapshot(tx, &workflow)?;
@@ -411,7 +402,7 @@ impl WorkflowStore {
                 || !matches!(status, "queued" | "quota_blocked")
                 || !task["cancelled_at"].is_null()
                 || int_of(&task, "revision") != command.expected_revision
-                || opt_uuid(&task, "latest_attempt_id") != command.source_attempt_id
+                || !attempt_matches(&task, command.source_attempt_id)
                 || !matches!(mode.as_str(), "plan" | "implement")
                 || !bool_of(&task, "workflow_required")
                 || !task["workflow_review_id"].is_null()
@@ -451,35 +442,10 @@ impl WorkflowStore {
                 let rec = tx
                     .latest_receipt(&project, command.task_id, attempt_id)?
                     .ok_or_else(reconcile_required)?;
-                let stop = &rec["stop_proof"];
-                let checked_ok = (|| -> bool {
-                    let Some(checked) = stop["checked_at"]
-                        .as_str()
-                        .and_then(parse_ts)
-                    else {
-                        return false;
-                    };
-                    let Some(started) = attempt["started_at"].as_str().and_then(parse_ts)
-                    else {
-                        return false;
-                    };
-                    let now = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|elapsed| elapsed.as_nanos() as i128)
-                        .unwrap_or(i128::MAX);
-                    started <= checked && checked <= now
-                })();
-                if text(&attempt, "phase") != "stopped"
-                    || attempt["published_at"].is_null()
-                    || attempt["finished_at"].is_null()
-                    || rec["created_at"].as_str() < attempt["finished_at"].as_str()
-                    || attempt["agent_profile"].as_str() != source["author_profile"].as_str()
-                    || bool_of(&attempt, "reservation_active")
-                    || !attempt["lease_expires_at"].is_null()
-                    || stop["scope_stopped"].as_bool() != Some(true)
-                    || stop["source"].as_str() != Some("systemd")
-                    || stop["unit_name"].as_str() != attempt["unit_name"].as_str()
-                    || !checked_ok
+                let now = SystemTime::now().duration_since(UNIX_EPOCH)
+                    .ok().map(|elapsed| elapsed.as_nanos() as i128);
+                if attempt["agent_profile"].as_str() != source["author_profile"].as_str()
+                    || !stop_receipt_matches(&attempt, &rec, now)
                 {
                     return Err(reconcile_required());
                 }

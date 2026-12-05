@@ -22,6 +22,7 @@ pub(crate) struct SourcePreparation<'a> {
     pub deadline: Instant,
     pub cancellation: Arc<AtomicBool>,
 }
+#[derive(Clone)]
 pub(crate) struct SealedSource {
     pub paths: Vec<String>,
     pub package_targets: PathBuf,

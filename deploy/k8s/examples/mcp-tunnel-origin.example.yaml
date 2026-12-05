@@ -9,3 +9,8 @@ service: forge-mcp-postgres-gateway
 expected_origin: http://127.0.0.1:8791
 
 gateway_origin: http://10.43.0.241:8791
+
+# Public identifiers of the Access application for this hostname.
+access:
+  team_name: "<your-zero-trust-team>"
+  audience: "<MCP-application-AUD>"

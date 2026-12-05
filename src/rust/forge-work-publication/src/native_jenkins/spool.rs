@@ -378,6 +378,14 @@ impl NativeJenkinsVerification {
         {
             return Some(false);
         }
+        if plan.profile == forge_jenkins::native_policy::NATIVE_PROFILE
+            && plan.scope == "branch"
+            && observed["status"] == "passed"
+            && (!plan.accepts_branch_pass(&root)
+                || root["workspace_line_coverage"] != receipt["workspace_line_coverage"])
+        {
+            return Some(false);
+        }
         validate_digest(text(&root, "log_sha256")).ok()?;
         if (observed.get("status").and_then(Value::as_str) != Some("cancelled")
             || receipt.get("log_sha256").is_some())

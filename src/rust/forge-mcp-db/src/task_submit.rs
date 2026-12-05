@@ -1,13 +1,17 @@
 //! Authenticated MCP ingress to the native runner's work submission route.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::Arc;
 
-use forge_mcp::{McRequest, WorkSubmit, WORK_SUBMIT_DESTINATION, WORK_SUBMIT_TOOL};
+use forge_mcp::{McRequest, WorkSubmit, WORK_SUBMIT_TOOL};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::Principal;
+
+mod transport;
+pub(crate) use transport::RunnerSubmitClient;
+pub use transport::{SubmitClient, SubmitRequest, SubmitResponse, SubmitTransportError};
 
 const MAX_DISPATCH_BYTES: usize = 32 * 1024;
 
@@ -27,7 +31,7 @@ struct Grant {
     agent_profile: String,
 }
 
-fn identifier(value: &str) -> bool {
+pub(crate) fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value
@@ -35,22 +39,27 @@ fn identifier(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
+/// Validate the internal dispatch transport before any credential is opened.
+pub(crate) fn valid_endpoint(url: &str, credential: &std::path::Path, legacy: bool) -> bool {
+    let Ok(uri) = url.parse::<ureq::http::Uri>() else {
+        return false;
+    };
+    let Some(host) = uri.host() else { return false };
+    (uri.scheme_str() == Some("https")
+        || uri.scheme_str() == Some("http") && matches!(host, "127.0.0.1" | "[::1]"))
+        && (uri.path() == "/forge/v1/dispatch" || legacy && uri.path() == "/v1/dispatch")
+        && uri.query().is_none()
+        && !uri.authority().is_some_and(|a| a.as_str().contains('@'))
+        && !url.contains('#')
+        && credential.is_absolute()
+}
+
 impl Config {
-    pub(crate) fn load(value: &Value) -> Result<Self, &'static str> {
+    /// Validate the gateway configuration before selecting a submission client.
+    pub fn load(value: &Value) -> Result<Self, &'static str> {
         let config: Self = serde_json::from_value(value.clone())
             .map_err(|_| "invalid task_submit configuration")?;
-        let uri = config
-            .dispatch_url
-            .parse::<ureq::http::Uri>()
-            .map_err(|_| "invalid task_submit dispatch URL")?;
-        let host = uri.host().ok_or("missing task_submit dispatch host")?;
-        let loopback = matches!(host, "127.0.0.1" | "[::1]");
-        if !(uri.scheme_str() == Some("https") || uri.scheme_str() == Some("http") && loopback)
-            || uri.path() != "/v1/dispatch"
-            || uri.query().is_some()
-            || uri.authority().is_some_and(|a| a.as_str().contains('@'))
-            || config.dispatch_url.contains('#')
-            || !config.credential_file.is_absolute()
+        if !valid_endpoint(&config.dispatch_url, &config.credential_file, true)
             || config.grants.is_empty()
         {
             return Err("task_submit requires a private runner dispatch URL, absolute credential file and grants");
@@ -100,19 +109,20 @@ struct SubmittedEvent {
 
 pub(crate) struct Submitter {
     config: Config,
-    client: ureq::Agent,
+    client: Arc<SubmitClient>,
 }
 
 impl Submitter {
     pub(crate) fn new(config: Config) -> Self {
-        let client = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(10)))
-            .build()
-            .into();
+        let client = Arc::new(RunnerSubmitClient::new(
+            &config.dispatch_url,
+            &config.credential_file,
+        ));
         Self { config, client }
+    }
+
+    pub(crate) fn bind(&mut self, client: Arc<SubmitClient>) {
+        self.client = client;
     }
 
     pub(crate) fn discoverable(&self, principal: &Principal) -> bool {
@@ -157,29 +167,19 @@ impl Submitter {
         if body.len() > MAX_DISPATCH_BYTES {
             return Err("work submission exceeds the runner request size".into());
         }
-        let credential = crate::credential_file::read(&self.config.credential_file)
-            .map_err(|_| "task submission credential is unavailable")?;
-        let token = std::str::from_utf8(&credential)
-            .ok()
-            .map(str::trim)
-            .filter(|token| {
-                (32..=128).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_hexdigit())
-            })
-            .ok_or("task submission credential is unavailable")?;
-
         const UNCERTAIN: &str = "runner receipt unavailable. Retry with the same idempotency key";
-        let mut response = self
+        let response = self
             .client
-            .post(&self.config.dispatch_url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .header("Forge-Envelope-Version", "1")
-            .header("Forge-Contract-Version", "1")
-            .header("Forge-Request-Id", &request_id)
-            .header("Forge-Destination", WORK_SUBMIT_DESTINATION)
-            .send(body.as_bytes())
-            .map_err(|_| UNCERTAIN)?;
-        match response.status().as_u16() {
+            .execute(SubmitRequest {
+                destination: forge_mcp::WORK_SUBMIT_DESTINATION,
+                request_id: request_id.clone(),
+                body: body.into_bytes(),
+            })
+            .map_err(|error| match error {
+                SubmitTransportError::Credential => "task submission credential is unavailable",
+                SubmitTransportError::Unavailable => UNCERTAIN,
+            })?;
+        match response.status {
             202 => {}
             400 => return Err("runner rejected the submission fields".into()),
             401 | 403 => return Err("runner denied this task submission".into()),
@@ -190,13 +190,10 @@ impl Submitter {
             }
             _ => return Err(UNCERTAIN.into()),
         }
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_DISPATCH_BYTES as u64)
-            .read_to_vec()
-            .map_err(|_| UNCERTAIN)?;
-        let receipt: Receipt = serde_json::from_slice(&bytes).map_err(|_| UNCERTAIN)?;
+        if response.body.len() > MAX_DISPATCH_BYTES {
+            return Err(UNCERTAIN.into());
+        }
+        let receipt: Receipt = serde_json::from_slice(&response.body).map_err(|_| UNCERTAIN)?;
         let event = receipt.event;
         if receipt.protocol_version != 1
             || event.kind != "work_submitted"

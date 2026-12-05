@@ -1,5 +1,6 @@
 //! In-memory release turns only: no actor, database, services or deployment proof.
 use super::*;
+use crate::delivery_stores::{ReleaseRefAttempt, ReleaseRefOutcome, ReleaseRefTarget};
 use serde_json::json;
 use std::{collections::VecDeque, sync::Mutex};
 
@@ -65,6 +66,39 @@ impl DeliveryStorePort for Store {
         _: Option<&str>,
     ) -> Result<Value, ProviderError> {
         panic!("unused")
+    }
+    fn record_release_candidate(
+        &self,
+        _: crate::delivery_stores::ObservedReleaseCandidate<'_>,
+    ) -> Result<bool, ProviderError> {
+        unreachable!("unexpected release observation")
+    }
+    fn observe_release_head(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> Result<bool, ProviderError> {
+        unreachable!("unexpected build observation")
+    }
+    fn next_release_ref(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<ReleaseRefTarget>, ProviderError> {
+        panic!("unexpected release lookup")
+    }
+    fn claim_release_ref(&self, _: &ReleaseRefAttempt<'_>) -> Result<bool, ProviderError> {
+        panic!("unexpected release source claim")
+    }
+    fn finish_release_ref(
+        &self,
+        _: &ReleaseRefAttempt<'_>,
+        _: Option<&str>,
+        _: ReleaseRefOutcome,
+    ) -> Result<bool, ProviderError> {
+        panic!("unexpected release source settlement")
     }
     fn delivery_release_claim(&self, _: &str) -> Result<Option<Value>, ProviderError> {
         let mut s = self.0.lock().unwrap();

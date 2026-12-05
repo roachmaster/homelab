@@ -3,7 +3,7 @@
 //! No system trust stores, external hosts or operational identities are changed.
 use forge_core::bootstrap::Registry;
 use forge_core::provider::Factory;
-use forge_ide_web_host::{load_config, register_host, ServeOutcome};
+use forge_ide_web_host::{load_config, register_host};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
@@ -252,13 +252,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("READY {}", host.origin());
     println!("PAIRING {}", host.pairing_code().ok_or("pairing")?);
     std::io::stdout().flush()?;
-    loop {
-        match host.serve_next(&stop)? {
-            ServeOutcome::Stopped => break,
-            ServeOutcome::Idle => std::thread::sleep(Duration::from_millis(10)),
-            ServeOutcome::Served => {}
-        }
-    }
+    host.serve(&stop)?;
     if let Some(relay) = relay {
         relay.join().map_err(|_| "managed chat fixture panicked")?;
     }

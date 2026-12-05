@@ -202,7 +202,22 @@ fn run() -> Result<i32, CliError> {
         )));
     }
 
-    let repo_root = default_repo_root();
+    let repo_root = if subcmd == "affected" && rest.iter().any(|a| a == "--main") {
+        let cwd = env::current_dir().map_err(|e| e.to_string())?;
+        // A released binary can run on any agent PVC. The first-parent diff belongs to its checkout.
+        let checkout = cwd
+            .ancestors()
+            .find(|p| p.join(".git").exists())
+            .ok_or_else(|| "main selection requires a Git checkout".to_string())?;
+        if !checkout.join("src/rust/Cargo.toml").is_file() {
+            return Err(CliError::Runtime(
+                "main checkout has no Forge Rust workspace".into(),
+            ));
+        }
+        checkout.to_owned()
+    } else {
+        default_repo_root()
+    };
     let config = RepoToolsConfig::for_repo_root(&repo_root);
     let group = register_repo_tools(config).map_err(|e| e.to_string())?;
     let frozen = Registry::new()

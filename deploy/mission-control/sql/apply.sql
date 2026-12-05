@@ -1,6 +1,9 @@
 \set ON_ERROR_STOP on
 
 BEGIN ISOLATION LEVEL READ COMMITTED;
+\if :{?forge_schema_preflight}
+SET LOCAL lock_timeout = '5s';
+\endif
 
 -- Keep this lock key stable across migration versions.
 SELECT pg_catalog.pg_advisory_xact_lock(20261111, 1);
@@ -470,4 +473,128 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=61) A
 \ir migrations/0061_jetstream_outbox.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(61,'jetstream_outbox');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=62) AS apply_0062
+\gset
+\if :apply_0062
+\ir migrations/0062_workspace_sync.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(62,'workspace_sync');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=63) AS apply_0063
+\gset
+\if :apply_0063
+\ir migrations/0063_workspace_main_target.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(63,'workspace_main_target');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=64) AS apply_0064
+\gset
+\if :apply_0064
+\ir migrations/0064_workspace_merge_wakeups.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(64,'workspace_merge_wakeups');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=65) AS apply_0065
+\gset
+\if :apply_0065
+\ir migrations/0065_workspace_job_admission.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(65,'workspace_job_admission');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=66) AS apply_0066
+\gset
+\if :apply_0066
+\ir migrations/0066_confirmed_dispatch_retention.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(66,'confirmed_dispatch_retention');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=67) AS apply_0067
+\gset
+\if :apply_0067
+\ir migrations/0067_workspace_wakeup_publication.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(67,'workspace_wakeup_publication');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=68) AS apply_0068
+\gset
+\if :apply_0068
+\ir migrations/0068_main_merge_admission.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(68,'main_merge_admission');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=69) AS apply_0069
+\gset
+\if :apply_0069
+\ir migrations/0069_fenced_merge_recovery.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(69,'fenced_merge_recovery');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=70) AS apply_0070
+\gset
+\if :apply_0070
+\ir migrations/0070_expired_merge_observation.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(70,'expired_merge_observation');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=71) AS apply_0071
+\gset
+\if :apply_0071
+\ir migrations/0071_task_delivery_advisories.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(71,'task_delivery_advisories');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=72) AS apply_0072
+\gset
+\if :apply_0072
+\ir migrations/0072_delivery_advisory_replay_lock.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(72,'delivery_advisory_replay_lock');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=73) AS apply_0073
+\gset
+\if :apply_0073
+\ir migrations/0073_runtime_schema_admission.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(73,'runtime_schema_admission');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=74) AS apply_0074
+\gset
+\if :apply_0074
+\ir migrations/0074_workspace_pod_grants.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(74,'workspace_pod_grants');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=75) AS apply_0075
+\gset
+\if :apply_0075
+\ir migrations/0075_workspace_stall_observation.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(75,'workspace_stall_observation');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=76) AS apply_0076
+\gset
+\if :apply_0076
+\ir migrations/0076_workspace_oom_recovery.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(76,'workspace_oom_recovery');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=77) AS apply_0077
+\gset
+\if :apply_0077
+\ir migrations/0077_workspace_lock_successor.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(77,'workspace_lock_successor');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=78) AS apply_0078
+\gset
+\if :apply_0078
+\ir migrations/0078_verified_release_builds.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(78,'verified_release_builds');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=79) AS apply_0079
+\gset
+\if :apply_0079
+\ir migrations/0079_release_ref_promotion.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(79,'release_ref_promotion');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=80) AS apply_0080
+\gset
+\if :apply_0080
+\ir migrations/0080_workspace_verification_inputs.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(80,'workspace_verification_inputs');
+\endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=81) AS apply_0081
+\gset
+\if :apply_0081
+\ir migrations/0081_post_merge_root_trace.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(81,'post_merge_root_trace');
+\endif
+\if :{?forge_schema_preflight}
+ROLLBACK;
+\else
 COMMIT;
+\endif

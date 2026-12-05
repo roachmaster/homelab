@@ -472,3 +472,6 @@ fn saga_recovery_routes_feature() {
     .unwrap_or_else(|errors| panic!("saga_recovery_routes.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 3);
 }
+
+#[path = "saga_recovery_routes/author_handoff.rs"]
+mod author_handoff;

@@ -12,6 +12,7 @@ mod connection;
 mod crud;
 mod gpu;
 mod inference_runs;
+pub mod main_verification;
 mod notifications;
 mod postfix_ledger;
 mod proxy_transport;
@@ -22,6 +23,7 @@ mod session_registration;
 mod tests;
 mod work_store;
 mod workflow_transactions;
+mod workspace_sync;
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub use crate::io_client::{AdminQuery, CrudParameter, CrudQuery};
@@ -45,8 +47,9 @@ pub use registration::{
     WORK_EXTERNAL_BINDING, WORK_STORE_BINDING,
 };
 
-pub(crate) use workflow_transactions::{native_statements, native_transactions};
+pub(crate) use workflow_transactions::native_transactions;
 
+#[cfg(all(test, feature = "test-support"))]
 pub(crate) use work_store::pg_work_store;
 
 pub use session::{open_session, DatabaseSessionFactory};
@@ -67,9 +70,26 @@ pub(crate) use ci_event_delivery::{compose_ci_events, SharedCiObserver};
 
 pub(crate) mod compatibility;
 pub mod config;
+pub mod delivery_advisory;
+#[cfg(feature = "jetstream")]
+pub mod jetstream_relay;
 #[cfg(feature = "jetstream")]
 pub mod jetstream_worker;
 pub mod publication_composition;
 pub mod runner_composition;
+pub mod task_delivery;
 pub mod worker_composition;
 pub(crate) mod worker_contexts;
+
+pub use crate::dao::workspace_sync::PgWorkspaceStore;
+pub use workspace_sync::{
+    create_workspace_proxy, installed_workspace_proxy, installed_workspace_proxy_with,
+    register_workspace_store, register_workspace_store_with, WorkspaceStoreFactory,
+};
+
+mod admitted_session;
+mod schema_sessions;
+
+pub use crate::dao::workspace_pod_grants::PgWriterGrants;
+mod workspace_grants;
+pub use workspace_grants::{register_workspace_supervisor, GrantFactory};

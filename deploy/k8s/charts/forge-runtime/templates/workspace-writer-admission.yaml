@@ -1,0 +1,94 @@
+{{- if eq .Values.role "workspace-supervisor" }}
+{{- $agents := list "codex" "grok" "agy" "muse" }}
+{{- $sa := "system:serviceaccount:cicd:forge-workspace-supervisor" }}
+{{- $agent := "forge.thedevex.com/workspace-agent" }}
+{{- $lease := "forge.thedevex.com/workspace-lease" }}
+{{- range $scope := prepend $agents "identity" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: forge-workspace-writer-{{ $scope }}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs"]
+  matchConditions:
+    - name: cicd
+      expression: request.namespace == 'cicd'
+{{- if eq $scope "identity" }}
+    - name: reserved-workspace-jobs
+      expression: >-
+        request.userInfo.username == '{{ $sa }}' || object.metadata.name.startsWith('forge-ws-') ||
+        (has(object.spec.template.spec.volumes) && object.spec.template.spec.volumes.exists(v,
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-workspace$')) ||
+          (has(v.configMap) && v.configMap.name.matches('^forge-(codex|grok|agy|muse)-writer-grant$')) ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-writer-evidence$')))) ||
+        (has(object.metadata.labels) && '{{ $agent }}' in object.metadata.labels) ||
+        (oldObject != null && has(oldObject.metadata.labels) && '{{ $agent }}' in oldObject.metadata.labels)
+  variables:
+    - name: cache
+      expression: >-
+        object.metadata.name.matches('^forge-(codex|grok|agy|muse)-coverage-(implement|baseline|verify|login)-[0-9]+$') &&
+        has(object.spec.template.metadata.labels) && 'forge.thedevex.com/coverage-run' in object.spec.template.metadata.labels &&
+        object.spec.template.metadata.labels['forge.thedevex.com/coverage-run'] == object.metadata.name &&
+        request.userInfo.username != '{{ $sa }}'
+  validations:
+    - expression: >-
+        !variables.cache || ((request.operation != 'CREATE' || authorizer.group('').resource('configmaps').namespace('cicd').name('forge-workspace-job-templates').check('update').allowed()) &&
+        object.spec.template.spec.automountServiceAccountToken == false &&
+        !object.spec.template.spec.volumes.exists(v,
+          (has(v.configMap) && v.configMap.name.matches('^forge-(codex|grok|agy|muse)-writer-grant$')) ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-writer-evidence$'))) &&
+        {{ include "forge-runtime.cacheMounts" $ | replace "SPEC" "object.spec.template.spec" | replace "RUN" "object.metadata.name" | indent 8 | trim }})
+      message: Only protected coverage Jobs may write their isolated cache or login home.
+    - expression: variables.cache || request.operation != 'CREATE' || request.userInfo.username == '{{ $sa }}'
+      message: Only the installed workspace supervisor may create a writer Job.
+    - expression: request.operation != 'UPDATE' || (object.spec == oldObject.spec && object.metadata.labels == oldObject.metadata.labels)
+      message: A writer Job and its identity are immutable.
+    - expression: >-
+        variables.cache || (object.metadata.name.matches('^forge-ws-[0-9a-f]{32}$') &&
+        has(object.metadata.labels) && '{{ $agent }}' in object.metadata.labels && '{{ $lease }}' in object.metadata.labels &&
+        object.metadata.labels['{{ $agent }}'] in ['codex', 'grok', 'agy', 'muse'] &&
+        object.metadata.labels['{{ $lease }}'].matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') &&
+        object.metadata.name == 'forge-ws-' + object.metadata.labels['{{ $lease }}'].replace('-', ''))
+      message: The Job name must identify its lease and assigned agent.
+    - expression: >-
+        variables.cache || (object.spec.parallelism == 1 && object.spec.completions == 1 && object.spec.backoffLimit == 0 &&
+        (!has(object.spec.manualSelector) || !object.spec.manualSelector) &&
+        (!has(object.spec.suspend) || !object.spec.suspend) &&
+        has(object.spec.template.metadata.labels) &&
+        object.spec.template.metadata.labels['{{ $agent }}'] == object.metadata.labels['{{ $agent }}'] &&
+        object.spec.template.metadata.labels['{{ $lease }}'] == object.metadata.labels['{{ $lease }}'] &&
+        object.spec.template.metadata.labels.all(k, k in ['{{ $agent }}','{{ $lease }}','controller-uid','job-name','batch.kubernetes.io/controller-uid','batch.kubernetes.io/job-name']) &&
+        has(object.spec.template.metadata.annotations) && size(object.spec.template.metadata.annotations) == 1 &&
+        object.spec.template.metadata.annotations['forge.thedevex.com/workspace-action'] in ['prepare','continue','abort'])
+      message: The writer must be a single attempt with a matching Pod identity and declared action.
+{{- else }}
+    - name: assigned-agent
+      expression: has(object.metadata.labels) && '{{ $agent }}' in object.metadata.labels && object.metadata.labels['{{ $agent }}'] == '{{ $scope }}'
+  paramKind:
+    apiVersion: v1
+    kind: PodTemplate
+  validations:
+    - expression: params != null && object.spec.template.spec == params.template.spec
+      message: The complete writer Pod spec must match its administrator-owned agent template.
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: forge-workspace-writer-{{ $scope }}}
+spec:
+  policyName: forge-workspace-writer-{{ $scope }}
+  validationActions: [Deny]
+{{- if ne $scope "identity" }}
+  paramRef:
+    name: forge-{{ $scope }}-writer
+    namespace: cicd
+    parameterNotFoundAction: Deny
+{{- end }}
+{{- end }}
+{{- end }}

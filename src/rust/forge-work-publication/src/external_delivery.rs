@@ -35,7 +35,9 @@ impl ExternalDeliveryLease {
             workflow_id: object.get("workflow_id")?.as_str()?.to_string(),
             project_alias: object.get("project_alias")?.as_str()?.to_string(),
             kind: object.get("kind")?.as_str()?.to_string(),
-            generation: object.get("generation")?.as_i64()?,
+            generation: i64::from(crate::delivery_stores::lease_generation(
+                object.get("generation")?.as_i64()?,
+            )?),
             token: object.get("token")?.as_str()?.to_string(),
             lease_until: object.get("lease_until")?.as_str()?.to_string(),
             request: object.get("request")?.clone(),

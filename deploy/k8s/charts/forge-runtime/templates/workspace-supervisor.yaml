@@ -1,0 +1,122 @@
+{{- if eq .Values.role "workspace-supervisor" -}}
+{{- $name := "forge-workspace-supervisor" -}}
+{{- $image := .Values.proxyInfrastructure.image -}}
+{{- if or (ne .Release.Name $name) (ne .Release.Namespace "cicd") (not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image)) -}}{{- fail "workspace supervisor requires the protected cicd release and pinned shared image" -}}{{- end -}}
+{{- $agents := list "codex" "grok" "agy" "muse" -}}
+{{- $templates := dict -}}
+{{- range $agent := $agents }}
+{{- $pod := include "forge-runtime.workspaceWriterSpec" (dict "agent" $agent "image" $image "distribution" (include "forge-runtime.distributionClaim" $)) | fromYaml -}}
+{{- $labels := dict "forge.thedevex.com/workspace-agent" $agent "forge.thedevex.com/workspace-lease" "@lease" -}}
+{{- $spec := dict "backoffLimit" 0 "parallelism" 1 "completions" 1 "template" (dict "metadata" (dict "labels" $labels "annotations" (dict "forge.thedevex.com/workspace-action" "@action")) "spec" $pod) -}}
+{{- $_ := set $templates $agent (dict "apiVersion" "batch/v1" "kind" "Job" "metadata" (dict "name" "@job" "namespace" "cicd" "labels" $labels) "spec" $spec) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: forge-{{ $agent }}-writer-evidence, annotations: {helm.sh/resource-policy: keep}}
+spec:
+  storageClassName: {{ $.Values.proxyInfrastructure.storageClass | quote }}
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 16Mi}}
+---
+apiVersion: v1
+kind: PodTemplate
+metadata: {name: forge-{{ $agent }}-writer}
+template:
+  spec: {{ $pod | toJson }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: forge-{{ $agent }}-writer-grant}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: forge-workspace-job-templates}
+data:
+  job.json: {{ $templates | toJson | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $name }}}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $name }}}
+rules:
+  - {apiGroups: [batch], resources: [jobs], verbs: [get, create]}
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - apiGroups: [""]
+    resources: [podtemplates]
+    resourceNames: [forge-codex-writer, forge-grok-writer, forge-agy-writer, forge-muse-writer]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [forge-codex-writer-grant, forge-grok-writer-grant, forge-agy-writer-grant, forge-muse-writer-grant]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $name }}}
+subjects: [{kind: ServiceAccount, name: {{ $name }}, namespace: cicd}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: forge-workspace-template-reader}
+rules:
+  - apiGroups: [""]
+    resources: [podtemplates]
+    resourceNames: [forge-codex-writer, forge-grok-writer, forge-agy-writer, forge-muse-writer]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: forge-workspace-template-reader}
+subjects:
+  - {kind: ServiceAccount, name: job-controller, namespace: kube-system}
+  - {kind: ServiceAccount, name: replicaset-controller, namespace: kube-system}
+  - {kind: User, name: "system:kube-controller-manager", apiGroup: rbac.authorization.k8s.io}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: forge-workspace-template-reader}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: {{ $name }}}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: {{ $name }}}}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsUser: 10082, runAsGroup: 10082, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: supervisor
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/lib/forge/forge-workspace-control", "--supervise"]
+          env: [{name: FORGE_ROLE, value: workspace-supervisor}]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 250m, memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            {{- range $agent := $agents }}
+            - {name: {{ $agent }}-evidence, mountPath: /run/forge-reports/{{ $agent }}, readOnly: true}
+            {{- end }}
+            - {name: templates, mountPath: /etc/forge-workspace, readOnly: true}
+            - {name: database-socket, mountPath: /database-socket, readOnly: true}
+            - {name: credentials, mountPath: /run/forge-kube, readOnly: true}
+      volumes:
+        {{- range $agent := $agents }}
+        - {name: {{ $agent }}-evidence, persistentVolumeClaim: {claimName: forge-{{ $agent }}-writer-evidence, readOnly: true}}
+        {{- end }}
+        - {name: templates, configMap: {name: forge-workspace-job-templates}}
+        - {name: database-socket, hostPath: {path: /run/postgresql, type: Directory}}
+        - name: credentials
+          projected:
+            sources:
+              - serviceAccountToken: {expirationSeconds: 3600, path: token}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+{{- end }}

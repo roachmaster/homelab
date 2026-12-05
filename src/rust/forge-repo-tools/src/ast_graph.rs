@@ -7,6 +7,8 @@
 //! 4. Explicit portal UI asset (`portal:ui-assets`) and design doc (`portal:design-docs`) edges
 //!    plus global manifest/build file SHA-256 digests.
 
+mod compiler_inputs;
+
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse};
 use crate::yaml_io::dump_yaml;
@@ -557,6 +559,7 @@ where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
     let mut graph = workspace_graph(fs, proc, repo_root, None, None, false)?;
+    compiler_inputs::add(fs, repo_root, &mut graph)?;
     graph["graph_kind"] = json!("cargo-compilation");
     Ok(graph)
 }

@@ -201,6 +201,10 @@ impl UiModel {
         if self.pending.is_some() {
             return Err(UiError::Busy);
         }
+        self.issue_inspection(now, effects)
+    }
+
+    fn issue_inspection(&mut self, now: u64, effects: &mut Vec<UiEffect>) -> Result<(), UiError> {
         let c = self.catalog.as_ref().ok_or(UiError::NotConnected)?;
         let n = self.selected_node().ok_or(UiError::InvalidSelection)?;
         if !n.projects.iter().any(|p| p.alias == self.project) {

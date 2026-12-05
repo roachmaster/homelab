@@ -19,10 +19,10 @@ use uuid::Uuid;
 #[path = "post_merge_receipt.rs"]
 mod receipt;
 pub use receipt::{job, passed, request};
-fn config() -> PublicationConfig {
+pub fn config_for(owner: &str) -> PublicationConfig {
     let worker = forge_work_worker::config::parse_config(&json!({
         "worker_id": "fixture-worker",
-        "owner": "fixture-owner",
+        "owner": owner,
         "database": {
             "host": "/run/postgresql",
             "port": 5432,
@@ -137,6 +137,7 @@ pub enum Reply {
     Pending,
     Passed,
     WrongTree,
+    MissingPhases,
     Cancelled,
     ForeignCancellation,
 }
@@ -147,6 +148,11 @@ pub struct Provider {
 pub struct ProviderFactory {
     state: Arc<Mutex<State>>,
     script: Vec<Reply>,
+}
+impl ProviderFactory {
+    pub fn new(state: Arc<Mutex<State>>, script: Vec<Reply>) -> Self {
+        Self { state, script }
+    }
 }
 impl Factory<Provider> for ProviderFactory {
     type Error = Infallible;
@@ -181,9 +187,19 @@ impl Provider {
                 }),
             ),
             Reply::Passed => ("passed", passed(request)),
+            Reply::MissingPhases => {
+                let mut r = passed(request);
+                r.as_object_mut().unwrap().remove("phase_results");
+                ("passed", r)
+            }
             Reply::WrongTree => {
                 let mut r = passed(request);
-                r["candidate_tree"] = json!("d".repeat(40));
+                r["candidate_tree"] = json!(if request["candidate_tree"] == "d".repeat(40) {
+                    "a"
+                } else {
+                    "d"
+                }
+                .repeat(40));
                 ("passed", r)
             }
             Reply::Cancelled => (
@@ -250,18 +266,18 @@ impl World {
             active: true,
             ..State::default()
         }));
-        let factory = ProviderFactory {
-            state: state.clone(),
-            script,
-        };
+        let factory = ProviderFactory::new(state.clone(), script);
         let provider = factory.create().unwrap();
         assert!(
             state.lock().unwrap().effects.is_empty(),
             "construction must be effect-free"
         );
-        let worker =
-            PostMergeWorker::new(config(), Arc::new(Store(state.clone())), Box::new(provider))
-                .unwrap();
+        let worker = PostMergeWorker::new(
+            config_for("fixture-owner"),
+            Arc::new(Store(state.clone())),
+            Box::new(provider),
+        )
+        .unwrap();
         assert!(
             state.lock().unwrap().effects.is_empty(),
             "worker construction must be effect-free"

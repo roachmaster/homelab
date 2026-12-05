@@ -586,6 +586,8 @@ pub fn create_release_provider(
     })
 }
 
+mod release_observation;
+
 pub struct SourceObserver {
     pub config: PublicationConfig,
     pub store: Box<dyn DeliveryStorePort>,
@@ -677,9 +679,11 @@ impl SourceObserver {
             )
             .map_err(|error| error.to_string())?;
         let tree = validate_sha(tree.trim()).map_err(|error| error.to_string())?;
-        self.store
+        let observed = self
+            .store
             .delivery_observe(&project, &repository, &commit, &tree, previous.as_deref())
             .map_err(provider_message)?;
+        self.observe_release(&project, &repository, &commit, &tree, &observed)?;
         Ok(true)
     }
 }

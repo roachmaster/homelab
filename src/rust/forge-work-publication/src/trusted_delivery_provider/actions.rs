@@ -159,61 +159,28 @@ impl TrustedDeliveryPort {
         )?);
         let jenkins_gid = (self.spool_group)("jenkins")
             .ok_or_else(|| DeliveryError::value("Unknown jenkins group".to_string()))?;
-        if !path.exists() {
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                std::fs::DirBuilder::new()
-                    .mode(0o750)
-                    .create(&path)
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-            }
-            std::os::unix::fs::chown(&path, Some(self.owner), Some(jenkins_gid))
-                .map_err(|error| DeliveryError::value(error.to_string()))?;
-            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o750))
-                .map_err(|error| DeliveryError::value(error.to_string()))?;
-        } else if path
-            .symlink_metadata()
-            .map(|meta| meta.file_type().is_symlink())
-            .unwrap_or(false)
-        {
-            return value_error("Unsafe CI submission");
-        }
         let record =
             submission_request_record(request, &plan, &branch_scope, &sha256_hex(&bundle))?;
-        let request_path = path.join("request.json");
-        if request_path.exists() {
-            let existing = parse_json(&read_private(&request_path, 65536, Some(self.owner))?)?;
-            if existing != record {
-                return value_error("CI submission identity conflict");
-            }
-        } else {
-            let bundle_path = path.join("candidate.bundle");
-            {
-                use std::io::Write;
-                use std::os::unix::fs::OpenOptionsExt;
-                let mut options = std::fs::OpenOptions::new();
-                options
-                    .write(true)
-                    .create_new(true)
-                    .custom_flags(0o400000)
-                    .mode(0o440);
-                let mut file = options
-                    .open(&bundle_path)
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-                std::os::unix::fs::chown(&bundle_path, Some(self.owner), Some(jenkins_gid))
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-                file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o440))
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-                file.write_all(&bundle)
-                    .and_then(|_| file.sync_all())
-                    .map_err(|error| DeliveryError::value(error.to_string()))?;
-            }
-            crate::durable_files::durable_json_group(
-                &request_path,
-                &record,
-                Some(jenkins_gid),
-                0o440,
-            )?;
+        let mut encoded = canonical_bytes(&record);
+        encoded.push(b'\n');
+        let result = self
+            .submission_files
+            .execute(
+                crate::boot::PublicationFsRequest::PublishVerificationPacket {
+                    directory: path.clone(),
+                    group: jenkins_gid,
+                    bundle,
+                    request: encoded,
+                },
+            )
+            .map_err(|e| match e {
+                crate::boot::PublicationFsError::Busy => {
+                    DeliveryError::Unavailable("verifier packet is still being staged".into())
+                }
+                other => DeliveryError::value(other.to_string()),
+            })?;
+        if !matches!(result, crate::boot::PublicationFsResponse::Written) {
+            return value_error("Verifier packet was not confirmed");
         }
         Ok((path, record))
     }
@@ -224,9 +191,14 @@ impl TrustedDeliveryPort {
         require_lease: &RequireLease,
     ) -> DeliveryResult<Value> {
         let instance = self.config.jenkins_instance.clone();
-        let directory = self.directory(request)?;
+        let directory = self.action_path(request)?;
         let parameters = self.parameters(request)?;
-        let (_submission, record) = self.submission(request)?;
+        if directory
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return value_error("Unsafe delivery state");
+        }
         let journal = directory.join("jenkins.json");
         let previous: Option<Value> = if journal.exists() {
             Some(parse_json(&read_private(
@@ -242,6 +214,9 @@ impl TrustedDeliveryPort {
                 return value_error("Jenkins replay intent changed");
             }
         }
+        require_lease()?;
+        self.directory(request)?;
+        let (_submission, record) = self.submission(request)?;
         require_lease()?;
         let mut receipt = record.clone();
         receipt["provider"] = json!("jenkins");
@@ -275,6 +250,7 @@ impl TrustedDeliveryPort {
             if let Some(instance) = &instance {
                 journal_record["jenkins_instance"] = json!(instance);
             }
+            require_lease()?;
             durable_json(&journal, &journal_record, 0o600)?;
             require_lease()?;
             match self.jenkins.submit(&parameters) {
@@ -348,7 +324,13 @@ impl TrustedDeliveryPort {
                 "summary": "The finished Jenkins build has no trusted verification receipt.",
             }));
         }
-        let raw = read_private(&result_file, 262144, Some(0))?;
+        let raw = self
+            .pass_files
+            .execute(PassProofRead::VerificationResult { path: result_file })
+            .map_err(|error| match error {
+                WorkError::Store { message } => DeliveryError::value(message),
+                other => DeliveryError::Unavailable(other.to_string()),
+            })?;
         let result = parse_json(&raw)?;
         for key in [
             "action_id",
@@ -382,6 +364,9 @@ impl TrustedDeliveryPort {
         if result["stages"].is_array() {
             receipt["stages"] = result["stages"].clone();
         }
+        if let Some(proof) = result.get("workspace_line_coverage") {
+            receipt["workspace_line_coverage"] = proof.clone();
+        }
         let checks = result["checks"].clone();
         let plan = contract_for_config(&self.config)?
             .plan(record["branch_scope"].as_str().unwrap_or_default())
@@ -399,7 +384,7 @@ impl TrustedDeliveryPort {
             // fields; never classify a failure from logs.
             let witness = crate::verification::protected_retry_observation(
                 &plan.profile,
-                &plan.scope,
+                record["branch_scope"].as_str().unwrap_or_default(),
                 Some(&result),
                 Some(&check_receipt_sha256),
             )?;
@@ -408,7 +393,8 @@ impl TrustedDeliveryPort {
             }
             receipt["retry_observation"] = witness.unwrap_or(Value::Null);
         }
-        let complete = result["version"].as_i64().is_some()
+        let complete = plan.accepts_branch_pass(&result)
+            && result["version"].as_i64().is_some()
             && result["version"].as_i64() == Some(plan.result_version())
             && (plan.coverage().is_none() || result["coverage"] == plan.coverage().unwrap())
             && checks.is_array()
@@ -432,6 +418,15 @@ impl TrustedDeliveryPort {
             && result["cleanup_confirmed"] == Value::Bool(true)
             && complete
         {
+            if plan.profile == forge_jenkins::native_policy::NATIVE_PROFILE && plan.scope == "main"
+            {
+                forge_jenkins::native_policy::verify_main_release_receipt(
+                    &result,
+                    record["action_id"].as_str().unwrap_or_default(),
+                    record["candidate_commit"].as_str().unwrap_or_default(),
+                )
+                .map_err(DeliveryError::value)?;
+            }
             receipt["result"] = json!("SUCCESS");
             receipt["jenkins_result"] = value["result"].clone();
             let summary = if plan.profile == crate::ci_contract::LEGACY_PROFILE {
@@ -490,162 +485,6 @@ impl TrustedDeliveryPort {
             "status": "failed",
             "receipt": receipt,
             "summary": summary,
-        }))
-    }
-
-    pub fn merge(
-        &mut self,
-        request: &Value,
-        require_lease: &RequireLease,
-    ) -> DeliveryResult<Value> {
-        let project = request["project_alias"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let candidate = sha(request["candidate_commit"].as_str().unwrap_or_default())?;
-        let expected = sha(request["integration_base"].as_str().unwrap_or_default())?;
-        let tree = sha(request["candidate_tree"].as_str().unwrap_or_default())?;
-        require_lease()?;
-        let current = self.source_head(&project)?;
-        let receipt = json!({
-            "candidate_commit": candidate,
-            "candidate_tree": tree,
-            "expected_main": expected,
-            "merge_commit": candidate,
-            "workflow_id": validate_uid(request["workflow_id"].as_str().unwrap_or_default())?,
-        });
-        let verification = &request["verification"];
-        if verification["result"].as_str() != Some("SUCCESS")
-            || verification["candidate_commit"].as_str() != Some(candidate.as_str())
-            || verification["candidate_tree"].as_str() != Some(tree.as_str())
-            || verification["gate_manifest_sha256"] != request["gate_manifest_sha256"]
-            || verification["cleanup_confirmed"].as_bool() != Some(true)
-        {
-            return value_error("Merge lacks an exact-source successful verification");
-        }
-        if current == candidate {
-            return Ok(json!({
-                "status": "merged",
-                "receipt": receipt,
-                "summary": "The exact verified candidate is already main.",
-            }));
-        }
-        let project_config = self.config.projects[&project].clone();
-        let repository = project_config.canonical_repo.clone();
-        let remote = format!("https://github.com/{}.git", project_config.repository);
-        if current != expected {
-            self.git(
-                Some(&repository),
-                &[
-                    "-c",
-                    "credential.helper=!/usr/bin/gh auth git-credential",
-                    "fetch",
-                    "--quiet",
-                    "--no-tags",
-                    "--no-write-fetch-head",
-                    "--",
-                    &remote,
-                    &current,
-                ],
-                None,
-                None,
-                45.0,
-            )?;
-            match self.git(
-                Some(&repository),
-                &["merge-base", "--is-ancestor", &candidate, &current],
-                None,
-                None,
-                45.0,
-            ) {
-                Err(DeliveryError::Publication(_)) => {
-                    let mut changed = receipt.clone();
-                    changed["observed_main"] = json!(current);
-                    return Ok(json!({
-                        "status": "main_changed",
-                        "receipt": changed,
-                        "summary": "Main advanced; the candidate needs fresh integration and verification.",
-                    }));
-                }
-                Err(error) => return Err(error),
-                Ok(_) => {
-                    let mut merged = receipt.clone();
-                    merged["observed_main"] = json!(current);
-                    return Ok(json!({
-                        "status": "merged",
-                        "receipt": merged,
-                        "summary": "The exact verified candidate is already in the current main history.",
-                    }));
-                }
-            }
-        }
-        // Only the sanitized commit and its already-public
-        // main ancestry leave the quarantine. The raw
-        // external author's private history never does.
-        let observed_tree = self.git_text(
-            Some(&repository),
-            &["rev-parse", &format!("{candidate}^{{tree}}")],
-            None,
-            None,
-            45.0,
-        )?;
-        if observed_tree != tree {
-            return value_error("Local publication tree changed");
-        }
-        let reference = format!(
-            "refs/heads/forge/external-candidate-{}",
-            validate_uid(request["prepare_action_id"].as_str().unwrap_or_default())?
-        );
-        require_lease()?;
-        self.git(
-            Some(&repository),
-            &[
-                "-c",
-                "credential.helper=!/usr/bin/gh auth git-credential",
-                "push",
-                "--porcelain",
-                "--no-verify",
-                "--",
-                &remote,
-                &format!("{candidate}:{reference}"),
-            ],
-            None,
-            None,
-            45.0,
-        )?;
-        require_lease()?;
-        let observed = self.api(&project, "GET", &format!("git/commits/{candidate}"), None)?;
-        if observed["sha"].as_str() != Some(candidate.as_str())
-            || observed["tree"]["sha"].as_str() != Some(tree.as_str())
-        {
-            return value_error("Remote candidate identity changed");
-        }
-        require_lease()?;
-        if self.source_head(&project)? != expected {
-            return Ok(json!({
-                "status": "main_changed",
-                "receipt": receipt,
-                "summary": "Main advanced during candidate publication; fresh review and checks are required.",
-            }));
-        }
-        require_lease()?;
-        self.api(
-            &project,
-            "PATCH",
-            "git/refs/heads/main",
-            Some(&json!({"sha": candidate, "force": false})),
-        )?;
-        if self.source_head(&project)? != candidate {
-            return Ok(json!({
-                "status": "pending",
-                "receipt": receipt,
-                "summary": "Reconciling the guarded main update.",
-            }));
-        }
-        Ok(json!({
-            "status": "merged",
-            "receipt": receipt,
-            "summary": "The independently reviewed and Jenkins-verified candidate was merged.",
         }))
     }
 

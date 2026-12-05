@@ -10,6 +10,9 @@
 // each of which exercises only a subset of its helpers.
 #![allow(dead_code)]
 
+#[path = "saga_harness/handoff.rs"]
+mod handoff;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -39,6 +42,8 @@ pub struct SagaDb {
     pub feedback: BTreeMap<String, Value>,
     pub owner_capability: Option<Value>,
     pub superseding_schema: bool,
+    pub handoff_schema: bool,
+    pub denied_workflow_roles: Vec<(Uuid, String, String)>,
     pub workflow_tx_owner: Option<String>,
     pub job_notifications: usize,
     pub publications: BTreeMap<String, Value>,
@@ -823,6 +828,13 @@ impl WorkflowTx for SagaTx {
         operation: forge_work::workflow_transition::WorkflowTransition<'_>,
     ) -> Result<Value, WorkError> {
         match operation {
+            forge_work::workflow_transition::WorkflowTransition::Handoff {
+                command,
+                target_profile,
+                recipe,
+                workspace_digest,
+                authority,
+            } => self.transfer_task(command, target_profile, recipe, workspace_digest, authority),
             forge_work::workflow_transition::WorkflowTransition::ResumeProviderModel {
                 request,
                 authority,
@@ -1550,11 +1562,16 @@ impl WorkflowTx for SagaTx {
     }
     fn role_granted(
         &mut self,
-        _workflow_id: Uuid,
-        _profile: &str,
-        _mode: &str,
+        workflow: Uuid,
+        profile: &str,
+        mode: &str,
     ) -> Result<bool, WorkError> {
-        Ok(true) // seeded workflows hold their policy roles by construction
+        Ok(!lock_db(&self.db)
+            .denied_workflow_roles
+            .iter()
+            .any(|(id, alias, grant_mode)| {
+                *id == workflow && alias == profile && grant_mode == mode
+            }))
     }
     fn policy_drifted(
         &mut self,
@@ -2496,39 +2513,54 @@ impl WorkflowTx for SagaTx {
             Uuid::parse_str(&id).unwrap_or_else(|_| Uuid::new_v4()),
         ))
     }
-    fn handoff_actions(
-        &mut self,
-        _project: &str,
-        _workflow_id: Uuid,
-    ) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::handoff_actions not yet live")
+    fn handoff_actions(&mut self, project: &str, workflow: Uuid) -> Result<Vec<Value>, WorkError> {
+        Ok(self.completed_handoffs(project, workflow))
     }
     fn quota_source_attempt(
         &mut self,
-        _project: &str,
-        _profile: &str,
-        _model: &str,
+        project: &str,
+        profile: &str,
+        model: &str,
     ) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::quota_source_attempt not yet live")
+        Ok(self.stopped_quota_source(project, profile, model))
     }
-    fn handoff_busy(&mut self, _workflow_id: Uuid, _task_id: Uuid) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTx::handoff_busy not yet live")
+    fn handoff_busy(&mut self, workflow: Uuid, task: Uuid) -> Result<bool, WorkError> {
+        Ok(handoff::busy(&lock_db(&self.db), workflow, task))
     }
     fn latest_receipt(
         &mut self,
-        _project: &str,
+        project: &str,
         task_id: Uuid,
         attempt_id: Uuid,
     ) -> Result<Option<Value>, WorkError> {
-        let db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        let db = lock_db(&self.db);
+        // Compact fixture rows inherit their enclosing task's scope. Explicit
+        // owner and project columns represent the persisted PostgreSQL row.
+        let task = db.tasks.get(&task_id.to_string());
         Ok(db
             .receipts
             .values()
-            .filter(|row| {
-                text(row, "task_id") == task_id.to_string()
-                    && text(row, "attempt_id") == attempt_id.to_string()
+            .filter(|r| {
+                let project_column = r
+                    .get("project_alias")
+                    .or_else(|| task.and_then(|t| t.get("project_alias")));
+                let owner_column = r
+                    .get("owner_id")
+                    .or_else(|| task.and_then(|t| t.get("owner_id")));
+                uuid_of(r, "task_id") == Some(task_id)
+                    && uuid_of(r, "attempt_id") == Some(attempt_id)
+                    && project_column.is_none_or(|p| p == project)
+                    && db
+                        .workflow_tx_owner
+                        .as_ref()
+                        .is_none_or(|owner| owner_column.is_none_or(|p| p == owner.as_str()))
             })
-            .max_by_key(|row| number(row, "task_revision").unwrap_or(0))
+            .max_by_key(|r| {
+                (
+                    forge_work::workflow_ingress::parse_ts(text(r, "created_at")),
+                    uuid_of(r, "receipt_id").or_else(|| uuid_of(r, "id")),
+                )
+            })
             .cloned())
     }
     fn correction_receipt(
@@ -3545,13 +3577,13 @@ impl WorkflowTxFactory for SagaTxFactory {
     }
     fn handoff_candidates(
         &self,
-        _profiles: &[String],
-        _position: Option<(&str, Uuid)>,
+        profiles: &[String],
+        position: Option<(&str, Uuid)>,
     ) -> Result<Vec<Value>, WorkError> {
-        unimplemented!("saga harness: WorkflowTxFactory::handoff_candidates not yet live")
+        Ok(self.handoff_scan(profiles, position))
     }
     fn handoff_available(&self) -> Result<bool, WorkError> {
-        unimplemented!("saga harness: WorkflowTxFactory::handoff_available not yet live")
+        Ok(lock_db(&self.db).handoff_schema)
     }
     fn superseding_candidates(&self) -> Result<Vec<Value>, WorkError> {
         let db = lock_db(&self.db);
@@ -3691,13 +3723,28 @@ impl RetryEvents for ExternalSagaTx {
     }
     fn resolve_verified(
         &mut self,
-        _scope: &RetryScope,
-        _kind: &str,
-        _key: &str,
-        _summary: &str,
-        _digest: Option<&str>,
+        scope: &RetryScope,
+        kind: &str,
+        _source_id: &str,
+        _digest: &str,
+        phase_id: Option<&str>,
     ) -> Result<Value, WorkError> {
-        unimplemented!("saga harness: ExternalTx RetryEvents::resolve_verified not yet live")
+        let mut db = self.db.lock().unwrap();
+        let mut resolved = Value::Null;
+        for row in db.retry_events.values_mut() {
+            if text(row, "owner_id") == scope.owner_id
+                && text(row, "project_alias") == scope.project_alias
+                && text(row, "scope_kind") == scope.scope_kind
+                && text(row, "scope_id") == scope.scope_id.to_string()
+                && text(row, "kind") == kind
+                && phase_id.is_none_or(|phase| text(row, "phase_id") == phase)
+                && matches!(text(row, "status"), "open" | "exhausted")
+            {
+                row["status"] = json!("resolved");
+                resolved = row.clone();
+            }
+        }
+        Ok(resolved)
     }
     fn resolve_open_scope(&mut self, scope: &RetryScope) -> Result<i64, WorkError> {
         let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
@@ -3707,7 +3754,7 @@ impl RetryEvents for ExternalSagaTx {
                 && text(row, "project_alias") == scope.project_alias
                 && text(row, "scope_kind") == scope.scope_kind
                 && text(row, "scope_id") == scope.scope_id.to_string()
-                && matches!(text(row, "status"), "open" | "reserved")
+                && text(row, "status") == "open"
             {
                 row["status"] = json!("resolved");
                 count += 1;
@@ -3735,8 +3782,8 @@ impl RetryEvents for ExternalSagaTx {
     fn get(&mut self, _event_id: Uuid) -> Result<Value, WorkError> {
         unimplemented!("saga harness: ExternalTx RetryEvents::get not yet live")
     }
-    fn project(&mut self, _scope: &RetryScope) -> Result<Option<Value>, WorkError> {
-        unimplemented!("saga harness: ExternalTx RetryEvents::project not yet live")
+    fn project(&mut self, scope: &RetryScope) -> Result<Option<Value>, WorkError> {
+        SagaTx::new(self.db.clone(), self._scope).project(scope)
     }
 }
 
@@ -4296,8 +4343,16 @@ impl ExternalTx for ExternalSagaTx {
             None => Ok(0),
         }
     }
-    fn reviewing_reviewer_task(&mut self, _workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
-        unimplemented!("saga harness: ExternalTx::reviewing_reviewer_task not yet live")
+    fn reviewing_reviewer_task(&mut self, workflow_id: Uuid) -> Result<Option<Uuid>, WorkError> {
+        let db = self.db.lock().unwrap();
+        Ok(db
+            .reviews
+            .values()
+            .filter(|row| {
+                row["workflow_id"] == workflow_id.to_string() && row["status"] == "reviewing"
+            })
+            .max_by_key(|row| text(row, "created_at"))
+            .and_then(|row| text(row, "reviewer_task_id").parse().ok()))
     }
     fn action_by_key(
         &mut self,

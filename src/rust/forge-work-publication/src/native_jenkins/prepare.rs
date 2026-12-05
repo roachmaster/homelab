@@ -455,6 +455,7 @@ impl NativeJenkinsVerification {
         );
         let passed = result.get("status").and_then(Value::as_str) == Some("passed")
             && accounting.complete
+            && plan.accepts_branch_pass(&receipt)
             && receipt
                 .get("failure")
                 .map(|value| value.is_null())
@@ -511,7 +512,9 @@ impl NativeJenkinsVerification {
         {
             let witness = protected_retry_observation(
                 &plan.profile,
-                &plan.scope,
+                binding["request"]["branch_scope"]
+                    .as_str()
+                    .unwrap_or_default(),
                 Some(&receipt),
                 receipt.get("check_receipt_sha256").and_then(Value::as_str),
             )
@@ -612,152 +615,6 @@ impl NativeJenkinsVerification {
             tracker.observe_cancelled(&value);
         }
     }
-
-    pub(super) fn persist_stage_artifacts(
-        &mut self,
-        binding: &Value,
-        result: &Value,
-        store: &mut dyn NativeCiStorePort,
-    ) {
-        let request = &binding["request"];
-        let scope = &binding["scope"];
-        let action = text(request, "action_id");
-        if action.is_empty() {
-            return;
-        }
-        let Some(receipt) = result.get("receipt").filter(|value| value.is_object()) else {
-            return;
-        };
-        let results_root = &self.delivery.config.results_root;
-        let receipt_sha = receipt["check_receipt_sha256"].as_str().filter(|value| {
-            value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-        });
-        // The transport observation has already verified the receipt. Only
-        // enrich it from files still matching that exact protected evidence.
-        let full_receipt = receipt_sha
-            .and_then(|digest| {
-                protected_evidence_bytes(
-                    &results_root.join(format!("{action}.json")),
-                    262_144,
-                    digest,
-                )
-            })
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| receipt.clone());
-        let log_bytes = full_receipt["log_sha256"].as_str().and_then(|digest| {
-            protected_evidence_bytes(
-                &results_root.join(format!("{action}.log")),
-                64 * 1024 * 1024,
-                digest,
-            )
-        });
-        let receipt_sha = receipt_sha
-            .map(str::to_string)
-            .unwrap_or_else(|| sha256_hex(&canonical_bytes(&full_receipt)));
-        if let Some(provider) = &mut self.branch_provider {
-            if provider.persistent_enabled() {
-                if let Some(cache) = full_receipt.get("cache").filter(|value| value.is_object()) {
-                    let raw_status = cache
-                        .get("restore_status")
-                        .and_then(Value::as_str)
-                        .or_else(|| cache.get("status").and_then(Value::as_str))
-                        .unwrap_or_default();
-                    let status = if raw_status == "hit_main_seed" {
-                        "hit_main"
-                    } else {
-                        raw_status
-                    };
-                    if ["hit_branch", "hit_main", "miss", "disabled"].contains(&status) {
-                        let source_pub = binding.get("source_publication");
-                        let profile = source_pub
-                            .and_then(|value| value.get("agent_profile"))
-                            .and_then(Value::as_str)
-                            .map(|value| value.to_string());
-                        let branch = source_pub
-                            .and_then(|value| value.get("branch"))
-                            .and_then(Value::as_str)
-                            .map(|value| value.to_string())
-                            .or_else(|| {
-                                request
-                                    .get("source_branch")
-                                    .and_then(Value::as_str)
-                                    .map(|value| value.to_string())
-                            });
-                        let profile = match profile {
-                            Some(profile) => Some(profile),
-                            None => store
-                                .task_branch_scope(
-                                    text(scope, "project_alias"),
-                                    text(scope, "task_id"),
-                                )
-                                .ok()
-                                .flatten()
-                                .and_then(|info| {
-                                    info.get("agent_profile")
-                                        .and_then(Value::as_str)
-                                        .map(|value| value.to_string())
-                                }),
-                        };
-                        if let (Some(profile), Some(branch)) = (profile, branch) {
-                            if branch != "main" {
-                                let _ = provider.record_cache_sync(
-                                    text(scope, "project_alias"),
-                                    &profile,
-                                    &branch,
-                                    status,
-                                    scope.get("task_id").and_then(Value::as_str),
-                                    scope.get("correlation_id").and_then(Value::as_str),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let branch_scope = request
-            .get("branch_scope")
-            .and_then(Value::as_str)
-            .unwrap_or("detached")
-            .to_string();
-        let params = crate::cicd_artifacts::StageEvidenceParams {
-            project_alias: text(scope, "project_alias").to_string(),
-            action_id: action.to_string(),
-            correlation_id: text(scope, "correlation_id").to_string(),
-            job_name: self.delivery.config.jenkins_job.clone(),
-            commit_sha: text(request, "candidate_commit").to_string(),
-            branch_scope: branch_scope.clone(),
-            pipeline_scope: if branch_scope == "main" {
-                "main".to_string()
-            } else {
-                "branch".to_string()
-            },
-            receipt_sha256: receipt_sha,
-            task_id: scope
-                .get("task_id")
-                .and_then(Value::as_str)
-                .map(|value| value.to_string()),
-            build_number: receipt.get("build_number").and_then(Value::as_i64),
-            branch_name: request
-                .get("source_branch")
-                .and_then(Value::as_str)
-                .map(|value| value.to_string()),
-        };
-        let entries = crate::cicd_artifacts::extract_stage_evidence_from_receipt(
-            &full_receipt,
-            log_bytes.as_deref(),
-            &params,
-        );
-        for (evidence, chunks) in entries {
-            let _ = store.record_jenkins_stage_evidence(&evidence, &chunks);
-        }
-    }
-}
-
-fn protected_evidence_bytes(path: &Path, maximum: usize, expected_digest: &str) -> Option<Vec<u8>> {
-    read_private(path, maximum, Some(0))
-        .ok()
-        .filter(|bytes| sha256_hex(bytes) == expected_digest)
 }
 
 pub(super) fn create_dir_700(path: &Path) -> Result<(), PublicationError> {

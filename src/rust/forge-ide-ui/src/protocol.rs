@@ -572,6 +572,8 @@ pub enum UiEvent {
         value: String,
     },
     Inspect {},
+    /// Explicitly supersede a pending inspection on the same project.
+    RefreshInspection {},
     Cancel {},
     SelectEntry {
         report: RequestToken,

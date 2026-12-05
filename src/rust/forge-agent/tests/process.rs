@@ -326,3 +326,15 @@ fn repeated_identical_node_info_calls_produce_identical_output() {
     assert!(first.contains("test-node"));
     server.wait_success();
 }
+
+#[cfg(target_os = "linux")]
+#[path = "support/front_door.rs"]
+mod front_door;
+
+#[cfg(target_os = "linux")]
+#[path = "support/portal_source.rs"]
+mod portal_source;
+
+#[cfg(target_os = "linux")]
+#[path = "support/open_observer.rs"]
+mod open_observer;

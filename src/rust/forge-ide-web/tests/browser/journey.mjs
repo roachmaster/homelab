@@ -3783,6 +3783,7 @@ async function agentsJourney() {
 
     // Verify per-agent persistent branches on overview & interactive correlation CI/CD stages in reader.
     const branchActionId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const coverageActionId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const mainActionId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const cicdConsoleLog='[stage] compiling workspace\nerror[E0308]: mismatched types <script>window.__forgeCicdXss=true</script><img src=x onerror=window.__forgeCicdXss=true>\n'
       +'console detail line '.repeat(40)+'END_OF_CICD_LOG\n';
@@ -3812,6 +3813,17 @@ async function agentsJourney() {
       },
       waiting_on_branch_owner:false,
       runs:[
+        {
+          run_id:coverageActionId,action_id:coverageActionId,job_name:'forge-native-verify',build_number:41,
+          pipeline_scope:'branch',commit_sha:'d'.repeat(40),branch_name:'forge/agent/muse-db-primary',
+          branch_scope:'branch/forge-agent-muse-db-primary-0123456789abcdef',
+          phase:'complete',availability:'available',status:'failed',
+          started_at:'2026-11-19T17:50:00Z',completed_at:'2026-11-19T17:55:00Z',
+          stages:[
+            {stage_id:'workspace-line-coverage',label:'Workspace line coverage (85 of 100 lines)',status:'failed',
+              error_count:1,error_excerpt:'Workspace line coverage must exceed 85%.',has_console_log:false,log_byte_count:0,sub_phases:[]},
+          ],
+        },
         {
           run_id:branchActionId,action_id:branchActionId,job_name:'forge-native-verify',build_number:42,
           pipeline_scope:'branch',commit_sha:'e'.repeat(40),branch_name:'forge/agent/muse-db-primary',
@@ -3846,6 +3858,11 @@ async function agentsJourney() {
     // Latest run (Main CI #43) auto-selected with 28/28 tests.
     await check(page.locator('#agents-cicd-stages-diagram .fg-flow-dot-button[data-stage-id="real-browser"]')).toHaveAttribute('aria-pressed','true');
     await check(page.locator('#agents-cicd-stages-diagram .fg-flow-dot-button[data-stage-id="real-browser"]')).toContainText('28/28 tests');
+    await page.locator(`#agents-cicd-runs [data-row-id="${coverageActionId}"] .fg-row-select`).click();
+    const coverageDot=page.locator('#agents-cicd-stages-diagram .fg-flow-dot-button[data-stage-id="workspace-line-coverage"]');
+    await check(coverageDot).toHaveAttribute('aria-pressed','true');
+    await check(coverageDot).toContainText('Workspace line coverage (85 of 100 lines)');
+    await check(page.locator('#agents-cicd-log-content')).toContainText('Workspace line coverage must exceed 85%.');
     // Switch to Branch CI #42 run -> auto-selects failed Unit & In-Memory Tests dot.
     await page.locator(`#agents-cicd-runs [data-row-id="${branchActionId}"] .fg-row-select`).click();
     const unitDot=page.locator('#agents-cicd-stages-diagram .fg-flow-dot-button[data-stage-id="unit-tests"]');
@@ -4134,8 +4151,12 @@ async function controlledLifecycleJourney() {
   report.start('injected.requests.revisions');
 
   await selectProject(page, 'slow');
+  const firstInspectionCount = traffic.count('inspect');
   await page.locator('#inspect').click();
   await check(page.locator('#status')).toContainText('Inspecting');
+  await check.poll(() => traffic.count('inspect')).toBe(firstInspectionCount + 1);
+  await page.getByRole('button', { name: 'Refresh again', exact: true }).click();
+  await check.poll(() => traffic.count('inspect')).toBe(firstInspectionCount + 2);
   await selectProject(page, 'workspace');
   await selectProject(page, 'slow');
   await selectProject(page, 'workspace');

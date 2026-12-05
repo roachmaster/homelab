@@ -100,8 +100,8 @@ where
         }
 
         // 1. Static Tier-3 Helm contract gate first (never touches cluster if contract fails).
-        HelmContractCheckTask::new(self.helm_config.clone(), self.helm.clone()).run(
-            HelmContractCheckInput {
+        let contract = HelmContractCheckTask::new(self.helm_config.clone(), self.helm.clone())
+            .run(HelmContractCheckInput {
                 release: input.release.clone(),
                 chart_dir: input.chart_dir.clone(),
                 namespace: input.namespace.clone(),
@@ -110,8 +110,7 @@ where
                 set_string_values: input.set_string_values.clone(),
                 require_pinned_digest: input.require_pinned_digest,
                 require_network_policy: input.require_network_policy,
-            },
-        )?;
+            })?;
 
         // 2. Verify cluster has at least one Ready node before creating isolated namespace.
         let nodes_resp = self.k3s.execute(K3sRequest::KubectlGet {
@@ -147,7 +146,11 @@ where
         }
 
         // Execute post-namespace steps and ALWAYS run cleanup unless keep_namespace is set.
-        let inner = self.run_deployed_checks(&input);
+        let inner = self.run_deployed_checks(
+            &input,
+            &contract.deployment_name,
+            contract.release_id.as_deref(),
+        );
         let cleanup_confirmed = if input.keep_namespace {
             false
         } else {
@@ -181,6 +184,8 @@ where
     fn run_deployed_checks(
         &self,
         input: &LiveK3sSmokeInput,
+        deployment: &str,
+        release_id: Option<&str>,
     ) -> Result<(String, String, HelmServiceHealthReport), K8sError> {
         HelmUpgradeInstallTask::new(self.helm_config.clone(), self.helm.clone()).run(
             HelmUpgradeInstallInput {
@@ -200,7 +205,7 @@ where
 
         let wait_resp = self.k3s.execute(K3sRequest::KubectlWait {
             namespace: input.namespace.clone(),
-            target: format!("deployment/{}-forge-hello", input.release),
+            target: format!("deployment/{deployment}"),
             condition: "condition=Available".to_string(),
             timeout_secs: input.wait_timeout_secs,
         })?;
@@ -252,6 +257,11 @@ where
         }
         let hello_json: JsonValue = serde_json::from_str(&hello.body)
             .map_err(|e| K8sError::Parse(format!("GET /hello JSON: {e}")))?;
+        if release_id.is_some() && hello_json["release_id"].as_str() != release_id {
+            return Err(K8sError::HttpProbe(
+                "hello response identifies a different release".into(),
+            ));
+        }
         let hello_service = hello_json["service"]
             .as_str()
             .ok_or_else(|| K8sError::Parse("GET /hello missing `service` field".into()))?

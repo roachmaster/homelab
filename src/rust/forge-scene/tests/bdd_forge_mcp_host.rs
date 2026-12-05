@@ -114,6 +114,7 @@ fn steps() -> Steps<World> {
                 w.cancelled_id = Some(task_id);
             }
             let decide = McRequest::Decide(Box::new(Decide {
+                note: "Review feedback".into(),
                 project_alias: "homelab".into(),
                 task_id: "task-9".into(),
                 expected_revision: 4,

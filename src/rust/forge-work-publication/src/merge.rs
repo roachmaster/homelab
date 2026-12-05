@@ -490,14 +490,16 @@ impl MergeProviderPort for GitHubExactTreeMergeProvider {
             )));
         }
         require_lease()?;
-        // force:false is the server-side fast-forward guard.
-        // If another main writer introduces bytes not already
-        // in the verified candidate, that commit cannot be an
-        // ancestor of this frozen merge and GitHub rejects.
-        self.client.api(
-            "PATCH",
-            &format!("{}/git/refs/heads/main", self.prefix(job)?),
-            Some(&json!({"sha": intent["merge_commit"], "force": false})),
+        let repository =
+            &self.config.repositories[job["project_alias"].as_str().unwrap_or_default()];
+        crate::publication_clients::main_ref::update(
+            repository,
+            intent["expected_main"].as_str().unwrap_or_default(),
+            intent["merge_commit"].as_str().unwrap_or_default(),
+            |method, path, payload| {
+                require_lease()?;
+                self.client.api(method, path, payload)
+            },
         )?;
         if !self.reconcile(job, intent)? {
             return Err(ProviderError::Publication(PublicationError::Code(
@@ -516,6 +518,17 @@ impl MergeProviderPort for GitHubExactTreeMergeProvider {
         if main == intent["expected_main"].as_str().unwrap_or_default() {
             return Ok(false);
         }
+        let repository = self
+            .config
+            .repositories
+            .get(job["project_alias"].as_str().unwrap_or_default())
+            .ok_or_else(|| PublicationError::new("invalid_merge_project"))?;
+        let planned = intent["merge_commit"].as_str().unwrap_or_default();
+        if !crate::publication_clients::main_ref::object_exists(repository, planned, |payload| {
+            self.client.api("POST", "graphql", Some(payload))
+        })? {
+            return Ok(false);
+        }
         let value = self.client.api(
             "GET",
             &format!(
@@ -526,11 +539,20 @@ impl MergeProviderPort for GitHubExactTreeMergeProvider {
             ),
             None,
         )?;
-        Ok(
-            matches!(value["status"].as_str(), Some("ahead") | Some("identical"))
-                && value["base_commit"]["sha"].as_str() == intent["merge_commit"].as_str()
-                && value["merge_base_commit"]["sha"].as_str() == intent["merge_commit"].as_str(),
-        )
+        let planned = intent["merge_commit"].as_str().unwrap_or_default();
+        let base = sha(&value["base_commit"]["sha"])?;
+        let common = sha(&value["merge_base_commit"]["sha"])?;
+        if base == planned {
+            match value["status"].as_str() {
+                Some("ahead") if common == planned => return Ok(true),
+                Some("behind") if common == main => return Ok(false),
+                Some("diverged") if common != planned && common != main => return Ok(false),
+                _ => {}
+            }
+        }
+        Err(ProviderError::Publication(PublicationError::new(
+            "merge_comparison_unconfirmed",
+        )))
     }
 
     fn main_head(&mut self, job: &Value) -> Result<String, ProviderError> {
@@ -694,6 +716,21 @@ impl MergeWorker {
             self.provider.validate_intent(job, &intent_value)?;
             require_lease().map_err(ProviderError::Publication)?;
             if !self.provider.reconcile(job, &intent_value)? {
+                if job["observation_only"].as_bool() == Some(true) {
+                    let observed = self.provider.main_head(job)?;
+                    if intent_value["expected_main"].as_str() == Some(&observed) {
+                        require_lease().map_err(ProviderError::Publication)?;
+                        if self.store.merge_observed_base(job, &observed)? {
+                            return Ok(());
+                        }
+                        return Err(ProviderError::Publication(PublicationError::new(
+                            "merge_observation_lease_lost",
+                        )));
+                    }
+                    return Err(ProviderError::Publication(PublicationError::Code(
+                        "merge_main_requires_reverification".into(),
+                    )));
+                }
                 if reservation.is_some() {
                     if let Some(branch_provider) = self.branch_provider.as_mut() {
                         branch_provider.verify_merge_owner(job)?;
@@ -731,7 +768,10 @@ impl MergeWorker {
             Ok(())
         })();
         if let Err(error) = outcome {
-            if !lost.load(Ordering::SeqCst) {
+            // A failed read or checkpoint cannot establish whether a prior write landed.
+            let can_recover = job["observation_only"].as_bool() != Some(true)
+                || error_code(&error, "") == "merge_main_requires_reverification";
+            if can_recover && !lost.load(Ordering::SeqCst) {
                 self.recover_failure(job, intent.as_ref(), mutable, &error, require_lease);
             }
             return Err(error);
@@ -767,8 +807,18 @@ impl MergeWorker {
                     merged = true
                 }
             }
-            let mutable = mutable || (remote_merged && !merged);
+            // Keep the original lease reclaimable when a write may still be
+            // in flight or its local source synchronization has not finished.
             let code = error_code(error, "merge_unavailable");
+            let rejected = matches!(
+                code.as_str(),
+                "merge_main_requires_reverification"
+                    | "reference_not_fast_forward"
+                    | "main_merge_conflict"
+            );
+            if (remote_merged || mutable && !rejected) && !merged {
+                return Ok(());
+            }
             let current_main = if no_merge_confirmed && self.repair_sources.is_some() {
                 self.provider.main_head(job).ok()
             } else {
@@ -830,7 +880,7 @@ impl MergeWorker {
                 job,
                 if merged {
                     "merged"
-                } else if mutable {
+                } else if mutable && code == "main_merge_conflict" {
                     "needs_reconcile"
                 } else {
                     "handoff"

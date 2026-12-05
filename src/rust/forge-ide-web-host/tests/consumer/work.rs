@@ -2167,3 +2167,9 @@ fn invalid_catalog_negotiation_has_zero_upstream_calls_and_outages_are_not_retri
     );
     assert_eq!(worker.join().unwrap().len(), 1);
 }
+
+#[path = "work/bridge_edge.rs"]
+mod bridge_edge;
+
+#[path = "work/ci_receipts.rs"]
+mod ci_receipts;

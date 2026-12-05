@@ -1,0 +1,7 @@
+[
+  {"name":"portal","namespace":"mission-control","package":"forge-ide-web-host","binary":"forge-ide-web-host"},
+  {"name":"mcp","namespace":"mission-control","package":"forge-mcp-db","binary":"forge-mcp-db"},
+  {"name":"source-agent","namespace":"mission-control","package":"forge-agent","binary":"forge-agent"},
+  {"name":"ci","namespace":"cicd","package":"forge-ci-service","binary":"forge-ci-service"},
+  {"name":"pg-proxy","namespace":"database","package":"forge-postgres","binary":"forge-pg-proxy"}
+]

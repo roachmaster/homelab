@@ -1,3 +1,8 @@
+# PostgreSQL remains authoritative after a task notification expires. Enable a
+# finite consumer ceiling after the protected worker fallback and broker expiry
+# tests qualify together; existing acknowledged messages retain their history.
+task_max_age_seconds: 604800
+task_max_deliver: null
 task_max_bytes: 268435456
 release_max_bytes: 67108864
 release_max_age_seconds: 1209600
@@ -20,3 +25,8 @@ release_consumers:
   - source-agent
   - ci
   - pg-proxy
+workspace_consumers:
+  - codex
+  - agy
+  - grok
+  - muse

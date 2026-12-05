@@ -1,0 +1,22 @@
+flowchart LR
+    Caller["Portal and MCP clients"] --> Access["Cloudflare Access application"] --> Tunnel["Existing Cloudflare tunnel"]
+    Tunnel --> Entry["Mission Control ingress"]
+    Entry -->|"Signed MCP application assertion"| MCP["MCP gateway"]
+    Entry -->|"Signed Portal assertion and operator subject"| Portal["Portal"]
+    MCP -->|"Scoped submit, cancel, decide"| Runner["Forge work ingress"]
+    MCP -->|"Read-only SQL tool"| PG[("PostgreSQL")]
+    MCP -->|"Separately granted admin commands"| PG
+    Runner --> PG
+    PG --> Relay["Forge event relay"] --> NATS["JetStream"]
+    NATS -->|"When worker subscription is enabled"| Worker["Forge coding worker"]
+    Worker -->|"Claim by event ID"| PG
+    BinPVC[("Shared binaries PVC")] -->|"Verify and stage"| Proxy["Installed workspace proxy"]
+    Proxy --> PVC[("Agent PVC")]
+    Proxy -->|"Unix socket wake"| Control["Workspace coordinator"]
+    Control -->|"Lease and Job order"| PG
+    NATS -->|"Per-agent durable wakeup"| Control
+    Control -->|"Durable Job order"| Supervisor["Workspace supervisor"]
+    Supervisor -->|"Lease and Pod UID"| Job["Assigned writer Job"]
+    Job -->|"Fetch and rebase"| Git["Assigned agent branch"]
+    Job -.->|"Protected verification and publication handoff pending"| Git
+    Portal -->|"Granted receipt projection"| Receipts[("CI receipts")]

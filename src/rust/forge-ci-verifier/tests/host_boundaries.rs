@@ -71,6 +71,31 @@ fn consumer_freeze_is_effect_free_and_duplicate_binding_rejects() {
         .is_err());
 }
 #[test]
+fn a_synchronized_named_branch_at_main_keeps_its_branch_gates_and_cache_scope() {
+    let source = request();
+    let mut spool = source.clone();
+    spool.candidate_commit = spool.expected_main.clone();
+    let branch = spool.branch_scope.clone();
+    spool.validate(&spool.action_id, &config()).unwrap();
+    let policy = &forge_jenkins::native_policy::native_phases_for_scope(&branch).unwrap();
+    assert!(policy.iter().any(|p| p.phase_id == "backend-memory"));
+    assert!(!policy.iter().any(|p| p.phase_id == "browser-journeys"));
+    assert!(forge_jenkins::native_policy::requires_workspace_line_coverage(&branch).unwrap());
+
+    spool.branch_scope = "main".into();
+    assert_eq!(
+        spool.validate(&spool.action_id, &config()).unwrap_err(),
+        "native_gate_contract_mismatch"
+    );
+    spool.gate_manifest_sha256 =
+        forge_jenkins::native_policy::native_gate_contract("main").unwrap();
+    spool.candidate_commit = source.candidate_commit;
+    assert_eq!(
+        spool.validate(&spool.action_id, &config()).unwrap_err(),
+        "invalid_main_scope"
+    );
+}
+#[test]
 fn admission_rejects_scope_identity_cache_and_unpinned_helpers() {
     let c = config();
     let r = request();
@@ -84,7 +109,13 @@ fn admission_rejects_scope_identity_cache_and_unpinned_helpers() {
     assert!(bad.validate(&r.action_id, &c).is_err());
     bad = r.clone();
     bad.candidate_commit = bad.expected_main.clone();
-    assert!(bad.validate(&r.action_id, &c).is_err());
+    bad.branch_scope = "detached".into();
+    bad.gate_manifest_sha256 =
+        forge_jenkins::native_policy::native_gate_contract("detached").unwrap();
+    assert_eq!(
+        bad.validate(&r.action_id, &c).unwrap_err(),
+        "invalid_branch_scope"
+    );
     let mut bad = c.clone();
     bad.cargo_cache = Some(json!({"enabled":true}));
     assert!(bad.validate().is_ok());
@@ -411,4 +442,128 @@ fn normal_producer_wire_envelopes_are_accepted_and_db_inputs_are_not_spool_reque
         let round_trip: ActionRequest = serde_json::from_slice(&canonical_raw).unwrap();
         assert_eq!(round_trip.bundle_sha256, request.bundle_sha256);
     }
+}
+
+#[test]
+fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_asset() {
+    use forge_ci_verifier::{capture_release_artifacts, cargo_cache::CacheKey};
+    use sha2::{Digest, Sha256};
+    let (temp, target, assets, results, id) = fixture();
+    let source = temp.0.join("source");
+    fs::create_dir_all(source.join("src/rust")).unwrap();
+    fs::write(source.join("src/rust/Cargo.lock"), "pinned release inputs").unwrap();
+    fs::set_permissions(
+        source.join("src/rust/Cargo.lock"),
+        fs::Permissions::from_mode(0o440),
+    )
+    .unwrap();
+    let profile_data = json!({"compiler_and_feature_env":{"CARGO_INCREMENTAL":"0"},"toolchain":{"cargo":"pinned"},"repo_build_config":{},"host_platform":"fixture"});
+    let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    let profile = CacheKey {
+        project_alias: "homelab".into(),
+        branch_scope: "main".into(),
+        compat_key: hash(&serde_json::to_vec(&profile_data).unwrap()),
+        compat_inputs: profile_data,
+    };
+    let group = nix::unistd::getegid().as_raw();
+    let cancelled = AtomicBool::new(false);
+    let seal = || {
+        capture_release_artifacts(
+            ArtifactSealRequest {
+                identity: &id,
+                target: &target,
+                assets: &assets,
+                commands: &[],
+                build_uid: test_build_uid(),
+                results: &results,
+                reader_group: group,
+                cancelled: &cancelled,
+            },
+            &source,
+            &profile,
+        )
+    };
+    let receipt_path = results.join(format!("{}.release-inputs.json", id.action_id));
+    let binary = |name: &str| target.join("release").join(name);
+    for name in [
+        "forge-ide-web-host",
+        "forge-ci-service",
+        "forge-agent",
+        "forge-mcp-db",
+        "forge-pg-proxy",
+    ] {
+        let path = binary(name);
+        fs::write(&path, name).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        if nix::unistd::geteuid().is_root() {
+            nix::unistd::chown(
+                &path,
+                Some(nix::unistd::Uid::from_raw(test_build_uid())),
+                None,
+            )
+            .unwrap();
+        }
+    }
+    let pg = binary("forge-pg-proxy");
+    let held = pg.with_extension("held");
+    fs::rename(&pg, &held).unwrap();
+    assert!(seal().is_err());
+    assert!(!receipt_path.exists());
+    std::os::unix::fs::symlink(&held, &pg).unwrap();
+    assert!(seal().is_err());
+    assert!(!receipt_path.exists());
+    fs::remove_file(&pg).unwrap();
+    fs::rename(&held, &pg).unwrap();
+    fs::set_permissions(&pg, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(seal().is_err());
+    assert!(!receipt_path.exists());
+    fs::set_permissions(&pg, fs::Permissions::from_mode(0o750)).unwrap();
+    let (portal, receipt) = seal().unwrap();
+    let raw = fs::read(&receipt_path).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(receipt["manifest_sha256"], hash(&raw));
+    assert_eq!(body["portal_manifest_sha256"], portal.manifest_sha256);
+    assert_eq!(body["source_commit"], id.source_commit);
+    assert_eq!(body["source_tree"], id.source_tree);
+    assert_eq!(body["cargo_lock_sha256"], hash(b"pinned release inputs"));
+    assert_eq!(body["roles"].as_object().unwrap().len(), 5);
+    for (role, name, files) in [
+        ("portal", "forge-ide-web-host", 7),
+        ("ci", "forge-ci-service", 1),
+        ("source-agent", "forge-agent", 1),
+        ("mcp", "forge-mcp-db", 1),
+        ("pg-proxy", "forge-pg-proxy", 1),
+    ] {
+        let found = &body["roles"][role];
+        assert_eq!(found["sha256"], hash(name.as_bytes()));
+        assert_eq!(found["binary"], format!("bin/{name}"));
+        assert_eq!(found["file_count"], files);
+    }
+    let main = json!({"action_id":id.action_id,"candidate_commit":id.source_commit,"candidate_tree":id.source_tree,
+        "artifact_export":portal,"release_build_inputs":receipt});
+    for role in forge_jenkins::release_inputs::roles() {
+        forge_jenkins::release_inputs::verify_role(
+            &main,
+            &raw,
+            &role.name,
+            &hash(role.binary.as_bytes()),
+        )
+        .unwrap();
+    }
+    let mut different = main.clone();
+    different["candidate_tree"] = json!("d".repeat(40));
+    assert!(forge_jenkins::release_inputs::verify_role(
+        &different,
+        &raw,
+        "ci",
+        &hash(b"forge-ci-service")
+    )
+    .is_err());
+    assert_eq!(seal().unwrap().1, receipt);
+    fs::write(pg, "other build").unwrap();
+    assert!(seal().is_err());
+    assert_eq!(fs::read(&receipt_path).unwrap(), raw);
+    fs::write(assets.join("style.css"), "changed asset").unwrap();
+    assert!(seal().is_err());
+    assert_eq!(fs::read(receipt_path).unwrap(), raw);
 }

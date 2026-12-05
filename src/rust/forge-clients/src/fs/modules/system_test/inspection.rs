@@ -412,3 +412,54 @@ fn read_root_owned_file_rejects_unprotected_paths() {
         FsError::NotFound(absent.display().to_string())
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn private_transfer_replacement_keeps_previous_bytes_on_contention_and_refuses_aliases() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let f = ScopedFs::open("private-transfer");
+    let root = f.fresh_dir("root");
+    let path = root.join("candidate");
+    let write = |bytes: &[u8]| {
+        f.client.execute(FsRequest::ReplacePrivateTransfer {
+            path: path.clone(),
+            bytes: bytes.to_vec(),
+        })
+    };
+    let read = |path: PathBuf| {
+        f.client.execute(FsRequest::ReadPrivateTransfer {
+            path,
+            expected_bytes: 3,
+        })
+    };
+    write(b"old").unwrap();
+    let lock = std::fs::File::open(&root).unwrap();
+    lock.try_lock().unwrap();
+    assert!(write(b"new").is_err());
+    assert_eq!(
+        read(path.clone()).unwrap(),
+        FsResponse::Bytes(b"old".to_vec())
+    );
+    lock.unlock().unwrap();
+    write(b"new").unwrap();
+    assert_eq!(
+        read(path.clone()).unwrap(),
+        FsResponse::Bytes(b"new".to_vec())
+    );
+    assert!(f
+        .client
+        .execute(FsRequest::ReadPrivateTransfer {
+            path: path.clone(),
+            expected_bytes: 4
+        })
+        .is_err());
+    let alias = root.join("hard");
+    std::fs::hard_link(&path, &alias).unwrap();
+    assert!(read(path.clone()).is_err());
+    std::fs::remove_file(&alias).unwrap();
+    let outside = f.scope.join("redirected-parent");
+    symlink(&root, &outside).unwrap();
+    assert!(read(outside.join("candidate")).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(read(path).is_err());
+}

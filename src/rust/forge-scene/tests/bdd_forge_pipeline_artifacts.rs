@@ -17,6 +17,9 @@ use forge_k8s::{
     MemoryHttpProbeClient,
 };
 use forge_scene::bdd::{ensure, verify, Steps};
+#[path = "bdd_forge_pipeline_artifacts/fixtures.rs"]
+mod fixtures;
+use fixtures::{completed_job, BINARY, MAIN};
 use forge_work::canonical::sha256_hex;
 use serde_json::{json, Value};
 use std::{
@@ -27,12 +30,13 @@ use std::{
     },
 };
 
+#[path = "bdd_forge_pipeline_artifacts/planner.rs"]
+mod planner;
+
 const FEATURE: &str = include_str!("../features/forge_pipeline_artifact_admission.feature");
 const ARTIFACT: &str = "/fixture/output/target/release/forge-pg-proxy";
 const CI_ARTIFACT: &str = "/fixture/output/target/release/forge-ci-service";
 const RELAY_ARTIFACT: &str = "/fixture/output/target/release/forge-event-relay";
-const BINARY: &[u8] = b"\x7fELF fixture";
-const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SMOKE_RECEIPT: &str =
     "/var/lib/forge-provisioning/delivery-ci-results/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pg-proxy-smoke.json";
 const CI_SMOKE_RECEIPT: &str =
@@ -40,38 +44,36 @@ const CI_SMOKE_RECEIPT: &str =
 const RELEASE_DIR: &str =
     "/opt/homelab-forge/releases/forge-runtime-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// The general memory filesystem supports file rename. Model only the
-/// additional directory rename this staging test exercises.
-#[derive(Clone, Default)]
-struct ReleaseFs(MemoryFsClient, RuntimeRole);
-
+/// Installed staging owns a provisioned root and can lose the durability reply
+/// after a successful no-replace rename.
+#[derive(Clone)]
+struct ReleaseFs(
+    MemoryFsClient,
+    RuntimeRole,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+impl Default for ReleaseFs {
+    fn default() -> Self {
+        let fs = MemoryFsClient::new();
+        fs.seed_protected_dir("/opt/homelab-forge/releases");
+        Self(fs, RuntimeRole::default(), Default::default())
+    }
+}
 impl IoClient for ReleaseFs {
     type Request = FsRequest;
     type Response = FsResponse;
     type Error = FsError;
-
     fn execute(&self, request: FsRequest) -> Result<FsResponse, FsError> {
-        if let FsRequest::Rename { from, to } = &request {
-            let binary_path = match self.1 {
-                RuntimeRole::PgProxy => "bin/forge-pg-proxy",
-                RuntimeRole::Ci => "bin/forge-ci-service",
-                RuntimeRole::EventRelay => "bin/forge-event-relay",
-            };
-            let paths = [binary_path, "release.json"];
-            let mut files = Vec::new();
-            for path in paths {
-                let FsResponse::Bytes(bytes) =
-                    self.0.execute(FsRequest::ReadBytes(from.join(path)))?
-                else {
-                    return Err(FsError::Io("expected staged bytes".into()));
-                };
-                files.push((path, bytes));
+        if self.2.load(Ordering::SeqCst) {
+            if matches!(request, FsRequest::PublishDirectory { .. }) {
+                self.0.execute(request)?;
+                return Err(FsError::Io(
+                    "simulated parent sync failure after rename".into(),
+                ));
             }
-            for (path, bytes) in files {
-                self.0.seed_file(to.join(path), bytes);
+            if matches!(request, FsRequest::ConfirmDirectoryPublication(_)) {
+                return Err(FsError::Io("simulated confirmation sync failure".into()));
             }
-            self.0.execute(FsRequest::RemoveDirAll(from.clone()))?;
-            return Ok(FsResponse::Unit);
         }
         self.0.execute(request)
     }
@@ -90,6 +92,15 @@ impl IoClient for CompletedBuild {
 
     fn execute(&self, request: K3sRequest) -> Result<K3sResponse, K8sError> {
         let stdout = match request {
+            K3sRequest::KubectlGet {
+                resource,
+                namespace: Some(namespace),
+                ..
+            } if namespace == "cicd"
+                && (resource == "deployment/forge-ci" || resource == "configmap/forge-ci") =>
+            {
+                planner::registry_observation(&resource)
+            }
             K3sRequest::Hostname => b"mission-control".to_vec(),
             K3sRequest::RuntimeMainCommit => MAIN.as_bytes().to_vec(),
             K3sRequest::KubectlGet {
@@ -98,9 +109,17 @@ impl IoClient for CompletedBuild {
                 ..
             } if resource
                 == match self.fs.1 {
-                    RuntimeRole::PgProxy => "job/forge-proxy-main-build",
+                    RuntimeRole::PgProxy => {
+                        "job/forge-proxy-main-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
                     RuntimeRole::Ci => {
                         "job/forge-ci-main-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                    RuntimeRole::ProxyBootstrap => {
+                        "job/forge-boot-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                    RuntimeRole::WorkspaceControl => {
+                        "job/forge-control-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
                     RuntimeRole::EventRelay => {
                         "job/forge-relay-build-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -119,7 +138,7 @@ impl IoClient for CompletedBuild {
                 else {
                     return Err(K8sError::Io("expected binary bytes".into()));
                 };
-                self.fs.0.seed_file(destination, bytes);
+                self.fs.0.seed_root_owned_executable(destination, bytes);
                 Vec::new()
             }
             other => {
@@ -136,57 +155,11 @@ impl IoClient for CompletedBuild {
     }
 }
 
-fn completed_job(role: RuntimeRole) -> Vec<u8> {
-    let (package, binary) = match role {
-        RuntimeRole::PgProxy => ("forge-postgres", "forge-pg-proxy"),
-        RuntimeRole::Ci => ("forge-ci-service", "forge-ci-service"),
-        RuntimeRole::EventRelay => ("forge-postgres", "forge-event-relay"),
-    };
-    let mut args = vec![
-        "build",
-        "--manifest-path",
-        "/source/src/rust/Cargo.toml",
-        "--locked",
-        "--offline",
-        "--release",
-        "-p",
-        package,
-        "--bin",
-        binary,
-    ];
-    if role == RuntimeRole::EventRelay {
-        args.extend(["--features", "jetstream"]);
-    }
-    serde_json::to_vec(&json!({
-        "metadata": {
-            "uid": "build-fixture",
-            "annotations": {"forge.thedevex.com/source-commit": MAIN},
-        },
-        "status": {"conditions": [{"type": "Complete", "status": "True"}]},
-        "spec": {"template": {"spec": {
-            "volumes": [
-                {"name": "output", "hostPath": {"path": "/fixture/output"}},
-                {"name": "source", "hostPath": {"type": "Directory"}},
-            ],
-            "containers": [{
-                "command": ["/usr/local/cargo/bin/cargo"],
-                "args": args,
-                "image": format!("localhost/forge-base@sha256:{}", "b".repeat(64)),
-                "volumeMounts": [
-                    {"name": "output", "mountPath": "/out"},
-                    {"name": "source", "mountPath": "/source", "readOnly": true},
-                ],
-                "env": [{"name": "CARGO_TARGET_DIR", "value": "/out/target"}],
-            }],
-        }}},
-    }))
-    .unwrap()
-}
-
 #[derive(Default)]
 struct World {
     build: CompletedBuild,
     validation_error: Option<String>,
+    main_action: Option<String>,
     report: Option<Value>,
 }
 
@@ -215,15 +188,24 @@ fn dispatch_stage(world: &mut World) -> Result<(), String> {
         .map_err(|error| format!("{error:?}"))?;
     let header =
         Header::new(route, "bdd-release-evidence").map_err(|error| format!("{error:?}"))?;
-    let payload = K8sPayload::RuntimeReleaseStage(runtime_release::Input {
-        role: world.build.fs.1,
-        artifact: PathBuf::from(match world.build.fs.1 {
-            RuntimeRole::PgProxy => ARTIFACT,
-            RuntimeRole::Ci => CI_ARTIFACT,
-            RuntimeRole::EventRelay => RELAY_ARTIFACT,
-        }),
-        commit: MAIN.into(),
-        sha256: sha256_hex(BINARY),
+    let payload = K8sPayload::RuntimeReleaseStage(runtime_release::StageInput {
+        main_action: world.main_action.clone(),
+        artifact: runtime_release::Input {
+            role: world.build.fs.1,
+            artifact: PathBuf::from(match world.build.fs.1 {
+                RuntimeRole::PgProxy => ARTIFACT,
+                RuntimeRole::Ci => CI_ARTIFACT,
+                RuntimeRole::EventRelay => RELAY_ARTIFACT,
+                RuntimeRole::ProxyBootstrap => {
+                    "/fixture/output/target/release/forge-proxy-bootstrap"
+                }
+                RuntimeRole::WorkspaceControl => {
+                    "/fixture/output/target/release/forge-workspace-control"
+                }
+            }),
+            commit: MAIN.into(),
+            sha256: sha256_hex(BINARY),
+        },
     });
     match bridge.dispatch(Envelope::new(header, payload), &context) {
         Ok(response) => {
@@ -261,7 +243,11 @@ fn ci_role_stages_only_its_own_binary_with_matching_protected_evidence() {
     fs.seed_file(CI_ARTIFACT, BINARY);
     fs.seed_root_owned_file(CI_SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
     dispatch_stage(&mut world).unwrap();
-    assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
+    assert!(world
+        .validation_error
+        .as_ref()
+        .unwrap()
+        .contains("main action"));
     assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
 
     let mut receipt: Value = serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
@@ -269,37 +255,84 @@ fn ci_role_stages_only_its_own_binary_with_matching_protected_evidence() {
     receipt["artifact"]["path"] = json!("bin/forge-ci-service");
     fs.seed_root_owned_file(CI_SMOKE_RECEIPT, serde_json::to_vec(&receipt).unwrap());
     dispatch_stage(&mut world).unwrap();
+    assert!(world
+        .validation_error
+        .as_deref()
+        .unwrap()
+        .contains("CI staging requires a protected main action"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+    world.main_action = Some(planner::ACTION.into());
+    planner::seed(&fs, false);
+    dispatch_stage(&mut world).unwrap();
+    assert!(world
+        .validation_error
+        .as_deref()
+        .unwrap()
+        .contains("attestation is unavailable"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+    let proof = planner::seed(&fs, true);
+    dispatch_stage(&mut world).unwrap();
     assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
     assert_eq!(
-        world.report.unwrap()["binaryPath"],
-        format!("/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}/bin/forge-ci-service")
+        world.report.as_ref().unwrap()["binaryPath"],
+        format!("/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}-{proof}/bin/forge-ci-service")
     );
+    let first = world.report.clone().unwrap();
+    let next = "1a000000-0000-4000-8000-000000000002";
+    let refreshed = planner::seed_action(&fs, true, next);
+    world.main_action = Some(next.into());
+    dispatch_stage(&mut world).unwrap();
+    assert_ne!(refreshed, proof);
+    assert_eq!(
+        world.report.as_ref().unwrap()["binaryPath"],
+        format!(
+            "/opt/homelab-forge/releases/forge-runtime-ci-{MAIN}-{refreshed}/bin/forge-ci-service"
+        )
+    );
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 2);
+    world.main_action = Some(planner::ACTION.into());
+    dispatch_stage(&mut world).unwrap();
+    assert_eq!(world.report, Some(first));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 2);
 }
 
 #[test]
-fn event_relay_requires_its_own_protected_smoke_receipt() {
-    let mut world = World::default();
-    world.build.fs.1 = RuntimeRole::EventRelay;
-    let fs = world.build.fs.0.clone();
-    let receipt_path =
-        format!("/var/lib/forge-provisioning/delivery-ci-results/{MAIN}.event-relay-smoke.json");
-    fs.seed_file(RELAY_ARTIFACT, BINARY);
-    dispatch_stage(&mut world).unwrap();
-    assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
-    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
+fn event_workers_require_their_own_protected_smoke_receipt() {
+    for (role, name, binary) in [
+        (RuntimeRole::EventRelay, "event-relay", "forge-event-relay"),
+        (
+            RuntimeRole::ProxyBootstrap,
+            "proxy-bootstrap",
+            "forge-proxy-bootstrap",
+        ),
+        (
+            RuntimeRole::WorkspaceControl,
+            "workspace-control",
+            "forge-workspace-control",
+        ),
+    ] {
+        let mut world = World::default();
+        world.build.fs.1 = role;
+        let fs = world.build.fs.0.clone();
+        let receipt_path =
+            format!("/var/lib/forge-provisioning/delivery-ci-results/{MAIN}.{name}-smoke.json");
+        fs.seed_file(format!("/fixture/output/target/release/{binary}"), BINARY);
+        dispatch_stage(&mut world).unwrap();
+        assert!(world.validation_error.as_ref().unwrap().contains("smoke"));
+        assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 0);
 
-    let mut receipt: Value = serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
-    receipt["role"] = json!("event-relay");
-    receipt["artifact"]["path"] = json!("bin/forge-event-relay");
-    fs.seed_root_owned_file(receipt_path, serde_json::to_vec(&receipt).unwrap());
-    dispatch_stage(&mut world).unwrap();
-    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        world.report.unwrap()["binaryPath"],
-        format!(
-            "/opt/homelab-forge/releases/forge-runtime-event-relay-{MAIN}/bin/forge-event-relay"
-        )
-    );
+        let mut receipt: Value =
+            serde_json::from_slice(&smoke_receipt(sha256_hex(BINARY))).unwrap();
+        receipt["role"] = json!(name);
+        receipt["artifact"]["path"] = json!(format!("bin/{binary}"));
+        fs.seed_root_owned_file(receipt_path, serde_json::to_vec(&receipt).unwrap());
+        dispatch_stage(&mut world).unwrap();
+        assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            world.report.unwrap()["binaryPath"],
+            format!("/opt/homelab-forge/releases/forge-runtime-{name}-{MAIN}/bin/{binary}")
+        );
+    }
 }
 
 #[test]
@@ -329,7 +362,7 @@ fn stage_requires_and_uses_protected_runtime_smoke_evidence() {
                 "Forge attempted to copy the release artifact without matching protected smoke evidence",
             )?;
             ensure(
-                !world.build.fs.0.recorded_requests().iter().any(|request| matches!(request, FsRequest::CreateTempDir { .. })),
+                !world.build.fs.0.recorded_requests().iter().any(|request| matches!(request, FsRequest::CreateProtectedStaging { .. })),
                 "Forge created a staging directory before admitting smoke evidence",
             )?;
             ensure(
@@ -359,4 +392,68 @@ fn stage_requires_and_uses_protected_runtime_smoke_evidence() {
         });
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(report.scenarios, 4);
+}
+
+#[path = "bdd_forge_pipeline_artifacts/node_release.rs"]
+mod node_release;
+
+#[path = "bdd_forge_pipeline_artifacts/promotion.rs"]
+mod promotion;
+
+#[test]
+fn stage_replay_checks_the_installed_binary_and_original_build_uid_before_acceptance() {
+    let mut world = World::default();
+    let fs = world.build.fs.0.clone();
+    fs.seed_file(ARTIFACT, BINARY);
+    fs.seed_root_owned_file(SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
+    dispatch_stage(&mut world).unwrap();
+    let original = world.report.take().expect("first installation");
+    dispatch_stage(&mut world).unwrap();
+    assert_eq!(world.report.take(), Some(original.clone()));
+    let binary = PathBuf::from(RELEASE_DIR).join("bin/forge-pg-proxy");
+    let receipt = PathBuf::from(RELEASE_DIR).join("release.json");
+    fs.seed_root_owned_executable(&binary, b"wrong bytes");
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.report.is_none() && world.validation_error.take().unwrap().contains("checksum"));
+    fs.seed_root_owned_file(&binary, BINARY);
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.report.is_none() && world.validation_error.take().unwrap().contains("0755"));
+    fs.seed_root_owned_executable(&binary, BINARY);
+    let mut other = original;
+    other["buildUid"] = json!("replacement-job");
+    fs.seed_root_owned_file(&receipt, serde_json::to_vec(&other).unwrap());
+    dispatch_stage(&mut world).unwrap();
+    assert!(
+        world.report.is_none()
+            && world
+                .validation_error
+                .take()
+                .unwrap()
+                .contains("admitted build")
+    );
+    fs.execute(FsRequest::RemoveFile(receipt.clone())).unwrap();
+    fs.seed_file(&receipt, serde_json::to_vec(&other).unwrap());
+    dispatch_stage(&mut world).unwrap();
+    assert!(world.report.is_none() && world.validation_error.take().unwrap().contains("ownership"));
+    assert_eq!(world.build.copy_attempts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_visible_version_with_unconfirmed_durability_is_retried_without_another_copy() {
+    let mut w = World::default();
+    let fs = w.build.fs.0.clone();
+    fs.seed_file(ARTIFACT, BINARY);
+    fs.seed_root_owned_file(SMOKE_RECEIPT, smoke_receipt(sha256_hex(BINARY)));
+    w.build.fs.2.store(true, Ordering::SeqCst);
+    assert!(dispatch_stage(&mut w).is_err());
+    assert!(w.report.is_none());
+    assert_eq!(
+        fs.execute(FsRequest::IsDir(RELEASE_DIR.into())).unwrap(),
+        FsResponse::Bool(true)
+    );
+    assert!(dispatch_stage(&mut w).is_err());
+    w.build.fs.2.store(false, Ordering::SeqCst);
+    dispatch_stage(&mut w).unwrap();
+    assert_eq!(w.report.unwrap()["sha256"], sha256_hex(BINARY));
+    assert_eq!(w.build.copy_attempts.load(Ordering::SeqCst), 1);
 }

@@ -23,7 +23,7 @@ export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build ui-check ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -48,6 +48,7 @@ help:
 	  '  make check-deps        Package DAG and optional-feature regression guard' \
 	  '  make ci                Fixed full + minimal-feature quality gates; no deploy' \
 	  '  make ci-main           Branch gates (make ci) + headless browser QA + live-DB backend suites; main only' \
+	  '  make node-runtime-mount-test  Execute the rendered runtime using Helm and Linux user namespaces' \
 	  '  make backend-suites    Mission Control backend suites, zero silent skips (main only)' \
 	  '  make run ARGS="node.info"  Run the Forge terminal (default: --help)' \
 	  '  make session           Interactive terminal; Ctrl-D or exit finishes' \
@@ -156,6 +157,10 @@ ci:
 	$(MAKE) ui-check
 	$(MAKE) ui-qa-check
 
+# Exercise node staging with real read-only mounts, without cluster credentials.
+node-runtime-mount-test:
+	FORGE_SCENE_BDD_EVIDENCE=1 cargo test --manifest-path "$(FORGE_RUST_ROOT)/Cargo.toml" --offline --locked -p forge-scene --test bdd_node_runtime_mounts -- --ignored --nocapture
+
 # Run the backend crates against this checkout. The main gate requires the
 # disposable PostgreSQL fixture to start and verify the candidate SQL.
 backend-suites:
@@ -178,8 +183,28 @@ backend-suites:
 	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
 		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
 	fi; \
+	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_schema_rollout_safety -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cat "$$log"; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test protected_main_merge_lock -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cat "$$log"; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 3 --max-ignored 0; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --features protected-jetstream-postgres --test bdd_jetstream_consumer_bounds -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cat "$$log"; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --test protected_jetstream -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cat "$$log"; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test protected_planner_rebuild -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cat "$$log"; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --test release_subscriber_manifest -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cat "$$log"; \
+		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+	fi; \
 	set +e; \
-	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_forge_postgres_boot >"$$log" 2>&1; \
+	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_forge_postgres_boot --test bdd_jetstream_consumer_bounds >"$$log" 2>&1; \
 	rc=$$?; \
 	set -e; \
 	cat "$$log"; \

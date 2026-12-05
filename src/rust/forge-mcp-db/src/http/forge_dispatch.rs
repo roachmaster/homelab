@@ -37,6 +37,9 @@ impl Conn {
             self.send_json(404, Some(&json!({"error": "not_found"})), &[]);
             return;
         }
+        if !self.admit_origin() {
+            return;
+        }
         if ["Host", "Origin", "Authorization"]
             .iter()
             .any(|name| header_get_all(&self.headers, name).len() > 1)
@@ -90,13 +93,18 @@ impl Conn {
             body
         };
         let query = self.path.split_once('?').map(|(_, query)| query);
-        let (status, result) =
-            app.postgres_dispatch(&principal, &self.method, query, &self.headers, &body);
-        let headers = if status == 405 {
+        let result = app.postgres_dispatch(&principal, &self.method, query, &self.headers, &body);
+        let mut headers = if result.status == 405 {
             vec![("Allow", app.postgres_methods().into())]
         } else {
             Vec::new()
         };
-        self.send_json(status, Some(&result), &headers);
+        if let Some(header) = result.header {
+            headers.push(("Forge-Request-Id", header.request_id().into()));
+            if let Some(id) = header.correlation_id() {
+                headers.push(("Forge-Correlation-Id", id.into()));
+            }
+        }
+        self.send_json(result.status, Some(&result.body), &headers);
     }
 }

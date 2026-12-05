@@ -152,10 +152,15 @@ pub(crate) fn atomic_json(
     owner: u32,
     group: u32,
 ) -> Result<(), String> {
-    let tmp = path.with_extension(format!("{}.new", uuid::Uuid::new_v4()));
     let mut raw = canonical(value);
     raw.push(b'\n');
-    write_new(&tmp, &raw, owner, group, 0o640)?;
+    atomic_bytes(path, &raw, owner, group)
+}
+
+/// Publish exact reporter bytes durably with the same ownership checks as a receipt.
+pub(crate) fn atomic_bytes(path: &Path, raw: &[u8], owner: u32, group: u32) -> Result<(), String> {
+    let tmp = path.with_extension(format!("{}.new", uuid::Uuid::new_v4()));
+    write_new(&tmp, raw, owner, group, 0o640)?;
     if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file() || m.uid() != owner || m.nlink() != 1)
     {
         let _ = fs::remove_file(&tmp);
@@ -163,6 +168,44 @@ pub(crate) fn atomic_json(
     }
     fs::rename(&tmp, path).map_err(|_| "receipt_publish_failed")?;
     sync_dir(path.parent().ok_or("receipt_parent_missing")?)
+}
+
+/// Publish under an exclusive final name. A concurrent or interrupted writer
+/// may have installed these exact bytes; a different inventory is a conflict.
+pub(crate) fn publish_immutable(
+    parent: &Path,
+    name: &str,
+    raw: &[u8],
+    reader: u32,
+) -> Result<(), String> {
+    use nix::{
+        errno::Errno,
+        fcntl::{renameat2, RenameFlags},
+    };
+    let owner = nix::unistd::geteuid().as_raw();
+    no_symlink_components(parent)?;
+    directory(parent, owner)?;
+    let dir = File::open(parent).map_err(|_| "release_directory_unavailable")?;
+    let pending = format!(".release-inputs-{}", uuid::Uuid::new_v4());
+    let temporary = parent.join(&pending);
+    write_new(&temporary, raw, owner, reader, 0o440)?;
+    let result = renameat2(
+        &dir,
+        pending.as_str(),
+        &dir,
+        name,
+        RenameFlags::RENAME_NOREPLACE,
+    );
+    if result.is_err() {
+        fs::remove_file(temporary).map_err(|_| "release_stage_cleanup_failed")?;
+    }
+    match result {
+        Ok(()) => (),
+        Err(Errno::EEXIST) if read_owned(&parent.join(name), owner, raw.len())? == raw => (),
+        Err(Errno::EEXIST) => return Err("release_input_replay_changed".into()),
+        Err(_) => return Err("release_input_publish_failed".into()),
+    }
+    sync_dir(parent)
 }
 
 #[cfg(test)]

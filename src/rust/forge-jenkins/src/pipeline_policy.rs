@@ -78,9 +78,7 @@ const fn gate(name: &str) -> PipelineGate {
         b"unit-tests" => PipelineGate::UnitTests,
         b"component-tests" => PipelineGate::ComponentTests,
         b"in-memory-integration" => PipelineGate::InMemoryIntegrationTests,
-        b"branch-line-coverage" => PipelineGate::BranchLineCoverage(LineCoverageThreshold {
-            exclusive_percent: LINE_COVERAGE_EXCLUSIVE_PERCENT,
-        }),
+        b"branch-line-coverage" => PipelineGate::BranchLineCoverage(branch_line_threshold()),
         b"affected-main-plan" => PipelineGate::AffectedMainBuild(AffectedMainBuild::Plan),
         b"affected-main-compile" => PipelineGate::AffectedMainBuild(AffectedMainBuild::Compile),
         b"playwright-journeys" => PipelineGate::PlaywrightJourneys,
@@ -96,6 +94,13 @@ forge_macros::render_template!(
     "forge-jenkins/templates/pipeline_policy.tmpl",
     "forge-jenkins/resources/pipeline_policy.schema.yaml",
 );
+
+/// The exact exclusive line threshold from the branch policy declaration.
+pub const fn branch_line_threshold() -> LineCoverageThreshold {
+    LineCoverageThreshold {
+        exclusive_percent: LINE_COVERAGE_EXCLUSIVE_PERCENT,
+    }
+}
 
 /// An ordered policy, intentionally independent of verifier admission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

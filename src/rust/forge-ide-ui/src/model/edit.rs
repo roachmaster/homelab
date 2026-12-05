@@ -170,6 +170,7 @@ impl UiModel {
             UiEvent::SelectNode { .. }
                 | UiEvent::SelectProject { .. }
                 | UiEvent::Inspect {}
+                | UiEvent::RefreshInspection {}
                 | UiEvent::SelectEntry { .. }
                 | UiEvent::SelectSearchResult { .. }
                 | UiEvent::SelectProblem { .. }

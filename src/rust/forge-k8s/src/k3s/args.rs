@@ -15,7 +15,11 @@ use forge_clients::process::{
 use std::path::Path;
 use std::time::Duration;
 
-fn bounded_process(config: &K3sConfig, argv: Vec<String>, stdin: StdinPolicy) -> ProcessRequest {
+pub(crate) fn bounded_process(
+    config: &K3sConfig,
+    argv: Vec<String>,
+    stdin: StdinPolicy,
+) -> ProcessRequest {
     ProcessRequest {
         argv,
         cwd: None,
@@ -32,7 +36,7 @@ fn bounded_process(config: &K3sConfig, argv: Vec<String>, stdin: StdinPolicy) ->
     }
 }
 
-fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
+pub(super) fn kubectl_base_argv(config: &K3sConfig) -> Result<Vec<String>, K8sError> {
     kubectl_argv(config, config.request_timeout_secs)
 }
 
@@ -230,6 +234,31 @@ pub fn build_k3s_process_request(
                 None,
             ))
         }
+        K3sRequest::WorkspaceAdmissionSmoke { pod } => {
+            validate_dns_label("supervisor pod", pod)?;
+            if !pod.starts_with("forge-workspace-supervisor-") {
+                return Err(K8sError::Validation(
+                    "expected a workspace supervisor Pod".into(),
+                ));
+            }
+            let mut argv = kubectl_base_argv(config)?;
+            argv.extend(
+                [
+                    "exec",
+                    pod.as_str(),
+                    "--namespace",
+                    "cicd",
+                    "--container",
+                    "supervisor",
+                    "--",
+                    "/usr/lib/forge/forge-workspace-control",
+                    "--check-writer-admission",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+            Ok(bounded_process(config, argv, StdinPolicy::Null))
+        }
         K3sRequest::AgentSmokeExec { agent, probe } => {
             let mut argv = kubectl_base_argv(config)?;
             argv.extend([
@@ -261,6 +290,7 @@ pub fn build_k3s_process_request(
             let kind = match target {
                 WorkloadLogTarget::Deployment => "deployment",
                 WorkloadLogTarget::Job => "job",
+                WorkloadLogTarget::Pod => "pod",
             };
             argv.extend([
                 "logs".into(),
@@ -462,6 +492,12 @@ pub fn build_k3s_process_request(
             ].map(str::to_owned));
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
+        K3sRequest::RuntimeReleaseMain
+        | K3sRequest::RuntimeReleaseHead
+        | K3sRequest::RuntimeReleaseAncestor { .. }
+        | K3sRequest::RuntimeReleaseAdvance { .. } => {
+            crate::runtime_release::promotion::git_request(config, req)
+        }
         K3sRequest::RuntimeMainCommit | K3sRequest::InstallRuntimeBinary { .. } => {
             let argv = match req {
                 K3sRequest::RuntimeMainCommit => [
@@ -487,6 +523,8 @@ pub fn build_k3s_process_request(
                         crate::runtime_release::RuntimeRole::PgProxy,
                         crate::runtime_release::RuntimeRole::Ci,
                         crate::runtime_release::RuntimeRole::EventRelay,
+                        crate::runtime_release::RuntimeRole::ProxyBootstrap,
+                        crate::runtime_release::RuntimeRole::WorkspaceControl,
                     ]
                     .iter()
                     .any(|role| {
@@ -682,6 +720,10 @@ pub fn build_k3s_process_request(
             }
             Ok(bounded_process(config, argv, StdinPolicy::Null))
         }
+        K3sRequest::CreateRuntimeSmokeNamespace { namespace }
+        | K3sRequest::DeleteRuntimeSmokeNamespace { namespace, .. } => {
+            super::runtime_smoke::namespace_request(config, req, namespace)
+        }
         K3sRequest::KubectlApplyManifest { manifest_yaml } => {
             if manifest_yaml.trim().is_empty() {
                 return Err(K8sError::Validation(
@@ -722,16 +764,19 @@ pub fn build_k3s_process_request(
             validate_dns_label("namespace", namespace)?;
             validate_safe_token("wait_target", target)?;
             validate_safe_token("wait_condition", condition)?;
-            let mut argv = kubectl_base_argv(config)?;
+            let timeout = (*timeout_secs).clamp(5, 600);
+            let mut argv = kubectl_argv(config, timeout + 5)?;
             argv.extend([
                 "wait".to_string(),
                 "--namespace".to_string(),
                 namespace.clone(),
                 format!("--for={condition}"),
                 target.clone(),
-                format!("--timeout={}s", (*timeout_secs).clamp(5, 600)),
+                format!("--timeout={}s", timeout),
             ]);
-            Ok(bounded_process(config, argv, StdinPolicy::Null))
+            let mut process = bounded_process(config, argv, StdinPolicy::Null);
+            process.timeout = TimeoutPolicy::Bounded(Duration::from_secs(timeout + 10));
+            Ok(process)
         }
         K3sRequest::PostgresSql { database, sql }
         | K3sRequest::PostgresSchema { database, sql, .. } => {

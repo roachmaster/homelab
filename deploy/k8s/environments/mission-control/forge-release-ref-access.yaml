@@ -1,0 +1,20 @@
+# Apply through the authorized Forge PostgreSQL management workflow after M79.
+# The existing project registration supplies the owner for this exact repository.
+database: forge_agent
+sql: |
+  DO $grant$
+  DECLARE target_owner text;
+  BEGIN
+    SELECT owner_id INTO STRICT target_owner FROM forge_agent.delivery_projects
+     WHERE project_alias='homelab' AND repository='roachmaster/homelab';
+    IF NOT EXISTS (SELECT FROM forge_agent.delivery_capability_grants
+        WHERE worker_role='forge_coding_reconciler' AND owner_id=target_owner
+          AND project_alias='homelab' AND capability='observe' AND enabled)
+       OR NOT EXISTS (SELECT FROM forge_agent.post_merge_verification_grants
+        WHERE worker_role='forge_coding_reconciler' AND owner_id=target_owner AND project_alias='homelab' AND enabled) THEN
+        RAISE EXCEPTION 'Set up the scoped source observer before granting release promotion';
+    END IF;
+    INSERT INTO forge_agent.release_ref_grants(worker_role,owner_id,project_alias,repository,enabled)
+        VALUES('forge_coding_reconciler',target_owner,'homelab','roachmaster/homelab',true)
+        ON CONFLICT(worker_role,owner_id,project_alias,repository) DO UPDATE SET enabled=EXCLUDED.enabled;
+  END; $grant$;

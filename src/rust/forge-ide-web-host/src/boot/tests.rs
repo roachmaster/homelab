@@ -16,6 +16,7 @@ fn sample_host_config(assets: PathBuf) -> HostConfig {
     HostConfig {
         bind: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
         public_origin: None,
+        access: None,
         session_auth: SessionAuth::Pairing,
         assets,
         alternate_cooked_assets: None,

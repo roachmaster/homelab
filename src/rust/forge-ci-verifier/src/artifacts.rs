@@ -62,10 +62,18 @@ fn cargo_hash(value: &str) -> bool {
             .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
 }
 
-fn read_host(target: &Path, owner: u32) -> Result<Vec<u8>, String> {
+pub(super) fn read_cargo_binary(
+    target: &Path,
+    owner: u32,
+    package: &str,
+    binary: &str,
+    require_executable: bool,
+) -> Result<Vec<u8>, String> {
     let release = target.join("release");
     plain_directory(&release, owner)?;
-    let host = release.join("forge-ide-web-host");
+    let host = release.join(binary);
+    let cargo_name = binary.replace('-', "_");
+    let prefix = format!("{cargo_name}-");
     no_symlink_components(&host)?;
     let mut file = OpenOptions::new()
         .read(true)
@@ -74,6 +82,7 @@ fn read_host(target: &Path, owner: u32) -> Result<Vec<u8>, String> {
         .map_err(|_| "artifact_host_missing")?;
     let before = file.metadata().map_err(|_| "artifact_host_unavailable")?;
     if !before.is_file()
+        || (require_executable && before.mode() & 0o100 == 0)
         || before.uid() != owner
         || before.mode() & 0o022 != 0
         || !matches!(before.nlink(), 1 | 2)
@@ -89,15 +98,12 @@ fn read_host(target: &Path, owner: u32) -> Result<Vec<u8>, String> {
             plain_directory(&deps, owner)?;
             for p in bounded_entries(&deps)? {
                 let name = p.file_name().and_then(|v| v.to_str()).unwrap_or("");
-                if name
-                    .strip_prefix("forge_ide_web_host-")
-                    .is_some_and(cargo_hash)
-                {
+                if name.strip_prefix(&prefix).is_some_and(cargo_hash) {
                     aliases.push(p)
                 }
             }
         }
-        let units = release.join("build/forge-ide-web-host");
+        let units = release.join("build").join(package);
         if release.join("build").symlink_metadata().is_ok() {
             plain_directory(&release.join("build"), owner)?;
             if units.symlink_metadata().is_ok() {
@@ -114,7 +120,7 @@ fn read_host(target: &Path, owner: u32) -> Result<Vec<u8>, String> {
                     let out = unit.join("out");
                     if out.symlink_metadata().is_ok() {
                         plain_directory(&out, owner)?;
-                        let p = out.join("forge_ide_web_host");
+                        let p = out.join(&cargo_name);
                         if p.symlink_metadata().is_ok() {
                             aliases.push(p)
                         }
@@ -300,7 +306,13 @@ pub fn seal_portal_artifacts(request: ArtifactSealRequest<'_>) -> Result<Artifac
     let mut total = 0usize;
     for (name, path) in files {
         let raw = if name == "bin/forge-ide-web-host" {
-            read_host(&target, build_uid)?
+            read_cargo_binary(
+                &target,
+                build_uid,
+                "forge-ide-web-host",
+                "forge-ide-web-host",
+                false,
+            )?
         } else {
             read_owned(&path, build_uid, MAX_FILE)?
         };

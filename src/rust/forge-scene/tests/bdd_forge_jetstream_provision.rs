@@ -72,6 +72,7 @@ impl IoClient for Broker {
         let report = ConfigureReport {
             task_consumers: request.topology.task_pools.len(),
             release_consumers: request.topology.release_consumers.len(),
+            workspace_consumers: request.topology.workspace_consumers.len(),
         };
         self.0.borrow_mut().push(request);
         Ok(report)
@@ -104,6 +105,22 @@ fn jetstream_provisioning_uses_scoped_ports() {
         .given("Forge can resolve the broker from Kubernetes and validate its topology", |_, _| Ok(()))
         .given("Forge can inspect the Service exposure before acquiring credentials", |_, _| Ok(()))
         .given("Forge can validate stream policy and consumer names from YAML", |_, _| Ok(()))
+        .given("Forge can load the tracked release consumer declarations", |_, _| Ok(()))
+        .given("Forge can validate consumer names from a release topology declaration", |_, _| Ok(()))
+        .when("the declaration repeats a release consumer name", |world, _| {
+            world.configure(&DECLARATION.replace("  - pg-proxy", "  - portal"));
+            Ok(())
+        })
+        .then("the broker receives a distinct release consumer identity for each declared runtime role", |world, _| {
+            let requests = world.broker.0.borrow();
+            let targets: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../deploy/k8s/charts/forge-jetstream/files/release-roles.json")).unwrap();
+            let principals: Vec<_> = targets.iter().map(|target| target["name"].as_str().unwrap()).collect();
+            ensure(
+                requests.len() == 1 && principals==["portal","mcp","source-agent","ci","pg-proxy"]
+                    && requests[0].topology.release_consumers == principals,
+                "each runtime role needs its own declared durable consumer",
+            )
+        })
         .when("the topology command receives the tracked declaration", |world, _| {
             world.configure(DECLARATION);
             Ok(())
@@ -122,9 +139,12 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(requests.len() == 1, "expected one bounded broker operation")?;
             ensure(requests[0].endpoint == "nats://10.43.4.9:4222", "expected the private Service")?;
             ensure(requests[0].credentials.username == "admin", "expected the broker credential")?;
+            ensure(requests[0].topology.task_max_age == std::time::Duration::from_secs(604800), "task hints must expire without deleting durable tasks")?;
             ensure(requests[0].topology.task_max_bytes == 268435456, "expected the tracked task limit")?;
             let report = world.result.as_ref().and_then(|result| result.as_ref().ok());
-            ensure(report == Some(&Report { task_consumers: 7, release_consumers: 5 }), "expected only consumer counts")
+            let principals: Vec<String> = serde_json::from_str(include_str!("../../../../deploy/k8s/charts/forge-jetstream/files/workspace-agents.json")).unwrap();
+            ensure(requests[0].topology.workspace_consumers == principals, "every proxy requires its declared broker principal")?;
+            ensure(report == Some(&Report { task_consumers: 7, release_consumers: 5, workspace_consumers: 4 }), "expected only consumer counts")
         })
         .then("Forge rejects the endpoint and the credential and broker ports have no calls", |world, _| {
             ensure(matches!(world.result, Some(Err(K8sError::Validation(_)))), "expected invalid endpoint")?;
@@ -141,5 +161,23 @@ fn jetstream_provisioning_uses_scoped_ports() {
         &steps,
     )
     .expect("JetStream provisioning scenarios");
-    assert_eq!(report.scenarios, 3);
+    assert_eq!(report.scenarios, 5);
+}
+
+#[test]
+fn finite_delivery_or_invalid_retention_is_refused_before_external_io() {
+    for ttl in [
+        "",
+        "task_max_age_seconds: 3599",
+        "task_max_age_seconds: 2678401",
+    ] {
+        let mut world = World::default();
+        let declaration = DECLARATION
+            .replace("task_max_age_seconds: 604800", ttl)
+            .replace("task_max_deliver: null", "task_max_deliver: 3");
+        world.configure(&declaration);
+        assert!(matches!(world.result, Some(Err(K8sError::Validation(_)))));
+        assert!(world.broker.0.borrow().is_empty());
+        assert!(world.kubernetes.calls.borrow().is_empty());
+    }
 }

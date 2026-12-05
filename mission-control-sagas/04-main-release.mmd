@@ -1,0 +1,15 @@
+flowchart LR
+    Lock["One admitted main publication per project"] --> Merge["Reviewed change reaches main"]
+    Merge --> CI["Protected main verification"]
+    CI --> Gate{"Complete passing receipt for this source?"}
+    Gate -->|"Unusable evidence"| Retry["Reconcile stop and retry under the same event"]
+    Retry --> CI
+    Gate -->|"Confirmed failure"| Hold["Hold ordinary merges and admit eligible repair"]
+    Hold --> CI
+    Gate -->|"Pass"| Observer["Source observer checks main tree and release baseline"]
+    Observer --> Candidate[("Persist passing receipt and release candidate")]
+    Candidate --> Unlock["Next ordinary publication may acquire the lock"]
+    Candidate --> Ref["Fenced source writer checks ancestry and advances release"]
+    Ref --> Seen["Re-observe the exact release ref"]
+    Seen --> Order[("Enqueue one immutable build order")]
+    Order -.->|"Global publisher pending"| Publish["Rebuild complete smoke-tested bundle and record ready event"]

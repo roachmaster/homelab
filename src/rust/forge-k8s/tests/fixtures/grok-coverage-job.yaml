@@ -1,0 +1,3 @@
+phase: implement
+endpoints:
+  cli-chat-proxy.grok.com: 192.0.2.10

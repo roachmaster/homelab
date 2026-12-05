@@ -153,6 +153,39 @@ fn plan_seals_a_prepared_release() {
 fn plan_seals_abi19_release_with_exact_artifact_boundary() {
     plan_fixture(4, 19);
 }
+#[test]
+fn native_plan_refuses_inconsistent_receipts_before_writing_release_state() {
+    let mut fixture = release_fixture(4, 18);
+    let action = fixture.job["ci_action_id"].as_str().unwrap();
+    let path = fixture
+        .actor
+        .config
+        .ci_results_root
+        .join(format!("{action}.json"));
+    let original = decode(&std::fs::read(&path).unwrap()).unwrap();
+    let (state, release) = fixture.actor.paths(&fixture.job);
+    for (field, value) in [
+        ("gate_manifest_sha256", json!("d".repeat(64))),
+        ("failure", json!("cancelled_or_timed_out")),
+        ("failure_kind", json!("infrastructure")),
+        ("passed_kinds", json!(["tests"])),
+        ("request_sha256", json!("invalid")),
+    ] {
+        let mut receipt = original.clone();
+        receipt[field] = value;
+        let bytes = canonical(&receipt);
+        std::fs::write(&path, &bytes).unwrap();
+        let mut job = fixture.job.clone();
+        job["ci_receipt_sha256"] = json!(sha(&bytes));
+        job["gate_manifest_sha256"] = receipt["gate_manifest_sha256"].clone();
+        let result = fixture
+            .actor
+            .invoke("plan", &job, None, Some(&fixture.authority));
+        assert!(result.is_err(), "unexpected plan for {field}");
+        assert!(!state.join("state.json").exists());
+        assert!(!release.exists());
+    }
+}
 fn plan_fixture(version: i64, abi: i64) {
     release_fixture(version, abi).prepare();
 }
@@ -289,6 +322,9 @@ fn release_fixture(version: i64, abi: i64) -> ReleaseFixture {
         ]);
         if version == 4 {
             result["coverage"] = forge_jenkins::native_policy::native_coverage("main").unwrap();
+            result["gate_manifest_sha256"] =
+                json!(forge_jenkins::native_policy::native_gate_contract("main").unwrap());
+            result["failure"] = Value::Null;
         }
     }
     let result_raw = canonical(&result);
@@ -398,7 +434,7 @@ fn release_fixture(version: i64, abi: i64) -> ReleaseFixture {
         "commit_sha": commit, "tree_sha": tree,
         "ci_action_id": action,
         "ci_receipt_sha256": sha(&result_raw),
-        "gate_manifest_sha256": "d".repeat(64),
+        "gate_manifest_sha256": result["gate_manifest_sha256"],
     });
     if abi == 19 {
         assert!(actor.proof(&job).is_ok());

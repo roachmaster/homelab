@@ -398,6 +398,11 @@ impl UiModel {
             UiEvent::Inspect {} => {
                 self.begin_inspection(input.now_ms, &mut effects)?;
             }
+            UiEvent::RefreshInspection {} => {
+                if self.pending.is_some() {
+                    self.issue_inspection(input.now_ms, &mut effects)?;
+                }
+            }
             UiEvent::Cancel {} => {
                 if self.pending.is_none() {
                     if let Some(p) = self.pending_source.take() {

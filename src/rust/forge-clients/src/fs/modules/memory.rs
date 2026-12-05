@@ -1,6 +1,6 @@
 //! In-memory filesystem `IoClient` test double for `forge-clients::fs`.
 
-use super::types::{FsError, FsRequest, FsResponse};
+use super::types::{valid_protected_report_path, FsError, FsRequest, FsResponse};
 use forge_core::io_client::IoClient;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex};
 struct MemoryFsState {
     files: BTreeMap<PathBuf, Vec<u8>>,
     protected_files: BTreeSet<PathBuf>,
+    private_transfers: BTreeSet<PathBuf>,
+    root_executables: BTreeSet<PathBuf>,
+    protected_dirs: BTreeSet<PathBuf>,
     dirs: BTreeSet<PathBuf>,
     symlinks: BTreeMap<PathBuf, PathBuf>,
     executables: BTreeMap<String, PathBuf>,
@@ -39,7 +42,23 @@ impl MemoryFsClient {
             st.dirs.insert(dir.to_path_buf());
             cur = dir.parent();
         }
+        st.root_executables.remove(&path);
         st.files.insert(path, bytes.into());
+    }
+
+    /// Seed an existing directory chain the protected publication boundary accepts.
+    pub fn seed_protected_dir(&self, path: impl Into<PathBuf>) {
+        let path = path.into();
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut current = Some(path.as_path());
+        while let Some(dir) = current {
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+            st.protected_dirs.insert(dir.to_path_buf());
+            st.dirs.insert(dir.to_path_buf());
+            current = dir.parent();
+        }
     }
 
     /// Seed bytes the caller may acquire through the root-owned read boundary.
@@ -50,6 +69,16 @@ impl MemoryFsClient {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .protected_files
+            .insert(path);
+    }
+
+    pub fn seed_root_owned_executable(&self, path: impl Into<PathBuf>, bytes: impl Into<Vec<u8>>) {
+        let path = path.into();
+        self.seed_root_owned_file(&path, bytes);
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .root_executables
             .insert(path);
     }
 
@@ -92,7 +121,38 @@ impl IoClient for MemoryFsClient {
                 .cloned()
                 .map(FsResponse::Bytes)
                 .ok_or_else(|| FsError::NotFound(path.display().to_string())),
-            FsRequest::ReadRootOwnedFile { path, max_bytes } => st
+            FsRequest::ReadPrivateTransfer {
+                path,
+                expected_bytes,
+            } => st
+                .files
+                .get(&path)
+                .filter(|bytes| {
+                    expected_bytes > 0
+                        && bytes.len() == expected_bytes
+                        && st.private_transfers.contains(&path)
+                        && !path.ancestors().any(|p| st.symlinks.contains_key(p))
+                })
+                .cloned()
+                .map(FsResponse::Bytes)
+                .ok_or_else(|| FsError::Io("unsafe or incomplete private file".into())),
+            FsRequest::ReplacePrivateTransfer { path, bytes } => {
+                if !valid_protected_report_path(&path)
+                    || !path.parent().is_some_and(|p| {
+                        st.dirs.contains(p) && !p.ancestors().any(|a| st.symlinks.contains_key(a))
+                    })
+                {
+                    return Err(FsError::Io("unsafe private transfer directory".into()));
+                }
+                st.symlinks.remove(&path);
+                st.protected_files.remove(&path);
+                st.root_executables.remove(&path);
+                st.private_transfers.insert(path.clone());
+                st.files.insert(path, bytes);
+                Ok(FsResponse::Unit)
+            }
+            FsRequest::ReadRootOwnedFile { path, max_bytes }
+            | FsRequest::ReadConfirmedProtectedReport { path, max_bytes } => st
                 .files
                 .get(&path)
                 .filter(|bytes| {
@@ -103,6 +163,40 @@ impl IoClient for MemoryFsClient {
                 .cloned()
                 .map(FsResponse::Bytes)
                 .ok_or_else(|| FsError::Io("expected a protected root-owned file".into())),
+            FsRequest::ReadRootOwnedExecutable { path, max_bytes } => st
+                .files
+                .get(&path)
+                .filter(|bytes| {
+                    bytes.len() <= max_bytes
+                        && st.protected_files.contains(&path)
+                        && st.root_executables.contains(&path)
+                        && !st.symlinks.contains_key(&path)
+                })
+                .cloned()
+                .map(FsResponse::Bytes)
+                .ok_or_else(|| FsError::Io("expected a root-owned 0755 executable".into())),
+            FsRequest::ConfirmDirectoryPublication(path) => {
+                if st.dirs.contains(&path) && !st.symlinks.keys().any(|p| p.starts_with(&path)) {
+                    Ok(FsResponse::Unit)
+                } else {
+                    Err(FsError::Io("cannot confirm published directory".into()))
+                }
+            }
+            FsRequest::CreateProtectedStaging { parent } => {
+                if !st.protected_dirs.contains(&parent) {
+                    return Err(FsError::Io("expected protected staging parent".into()));
+                }
+                st.next_temp_id += 1;
+                let path = parent.join(format!("forge-runtime-stage-{}", st.next_temp_id));
+                st.dirs.insert(path.clone());
+                st.protected_dirs.insert(path.clone());
+                Ok(FsResponse::Path(path))
+            }
+            FsRequest::PublishProtectedReport {
+                path,
+                bytes,
+                max_bytes,
+            } => publish_protected_report(&mut st, path, bytes, max_bytes),
             FsRequest::WriteBytes { path, bytes } => {
                 if let Some(parent) = path.parent() {
                     if !parent.as_os_str().is_empty() {
@@ -130,6 +224,7 @@ impl IoClient for MemoryFsClient {
                 st.files.insert(to, bytes);
                 Ok(FsResponse::Unit)
             }
+            FsRequest::PublishDirectory { from, to } => publish_directory(&mut st, from, to),
             FsRequest::Rename { from, to } => {
                 let bytes = st
                     .files
@@ -151,12 +246,17 @@ impl IoClient for MemoryFsClient {
                 }
                 st.files.remove(&path);
                 st.symlinks.remove(&path);
+                st.root_executables.remove(&path);
                 st.protected_files.remove(&path);
                 Ok(FsResponse::Unit)
             }
             FsRequest::RemoveDir(path) | FsRequest::RemoveDirAll(path) => {
                 st.dirs.remove(&path);
                 st.files.retain(|p, _| !p.starts_with(&path));
+                st.root_executables.retain(|p| !p.starts_with(&path));
+                st.protected_files.retain(|p| !p.starts_with(&path));
+                st.protected_dirs
+                    .retain(|dir| dir != &path && !dir.starts_with(&path));
                 Ok(FsResponse::Unit)
             }
             FsRequest::IsFile(path) => Ok(FsResponse::Bool(st.files.contains_key(&path))),
@@ -260,4 +360,91 @@ impl IoClient for MemoryFsClient {
             }
         }
     }
+}
+
+/// Move one complete directory without overwriting an existing name.
+fn publish_directory(
+    st: &mut MemoryFsState,
+    from: PathBuf,
+    to: PathBuf,
+) -> Result<FsResponse, FsError> {
+    if !super::publish_directory::siblings(&from, &to)
+        || !st.dirs.contains(&from)
+        || st.dirs.contains(&to)
+        || st.files.contains_key(&to)
+        || st.symlinks.contains_key(&to)
+        || st.symlinks.keys().any(|p| p.starts_with(&from))
+    {
+        return Err(FsError::Io(
+            "invalid immutable directory publication".into(),
+        ));
+    }
+    let relocated =
+        |path: &PathBuf| to.join(path.strip_prefix(&from).expect("selected descendant"));
+    let paths: Vec<_> = st
+        .files
+        .keys()
+        .filter(|p| p.starts_with(&from))
+        .cloned()
+        .collect();
+    for p in paths {
+        let bytes = st.files.remove(&p).expect("selected file");
+        let new = relocated(&p);
+        if st.root_executables.remove(&p) {
+            st.root_executables.insert(new.clone());
+        }
+        if st.protected_files.remove(&p) {
+            st.protected_files.insert(new.clone());
+        }
+        st.files.insert(new, bytes);
+    }
+    let paths: Vec<_> = st
+        .dirs
+        .iter()
+        .filter(|p| p.starts_with(&from))
+        .cloned()
+        .collect();
+    for p in paths {
+        let new = relocated(&p);
+        st.dirs.remove(&p);
+        st.dirs.insert(new.clone());
+        if st.protected_dirs.remove(&p) {
+            st.protected_dirs.insert(new);
+        }
+    }
+    Ok(FsResponse::Unit)
+}
+
+fn publish_protected_report(
+    st: &mut MemoryFsState,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    max_bytes: usize,
+) -> Result<FsResponse, FsError> {
+    let refusal = || FsError::Io("expected a protected root-owned file".into());
+    if !valid_protected_report_path(&path) {
+        return Err(refusal());
+    }
+    let ancestors: Vec<PathBuf> = path.ancestors().skip(1).map(PathBuf::from).collect();
+    for parent in ancestors.into_iter().rev() {
+        if st.symlinks.contains_key(&parent) {
+            return Err(refusal());
+        }
+        if st.protected_dirs.contains(&parent) {
+            continue;
+        }
+        if st.dirs.contains(&parent) || st.files.contains_key(&parent) {
+            return Err(refusal());
+        }
+        return Err(FsError::NotFound(parent.display().to_string()));
+    }
+    if st.files.contains_key(&path) || st.symlinks.contains_key(&path) || st.dirs.contains(&path) {
+        return Err(FsError::Io("protected report already exists".into()));
+    }
+    if bytes.len() > max_bytes {
+        return Err(refusal());
+    }
+    st.protected_files.insert(path.clone());
+    st.files.insert(path, bytes);
+    Ok(FsResponse::Unit)
 }

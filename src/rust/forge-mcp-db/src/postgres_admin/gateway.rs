@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
-use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Envelope, Header, Payload, RouteKey};
+use forge_core::ingress::{
+    AdmissionDenied, AdmissionPolicy, Envelope, Header, Payload, ResponseHeader, RouteKey,
+};
 use forge_core::task::Task;
 use forge_postgres::boot::{AdminConfig, CrudConfig};
 use forge_postgres::task::{
@@ -128,7 +130,7 @@ impl Config {
     }
 }
 
-pub(super) fn valid_grant_subject(subject: &str) -> bool {
+pub(crate) fn valid_grant_subject(subject: &str) -> bool {
     subject
         .strip_prefix("static:")
         .is_some_and(crate::auth::is_token_id)
@@ -345,6 +347,22 @@ fn envelope(
     Ok(Envelope::new(header, request))
 }
 
+pub(crate) struct DispatchReply {
+    pub(crate) status: u16,
+    pub(crate) body: Value,
+    pub(crate) header: Option<ResponseHeader>,
+}
+
+impl DispatchReply {
+    pub(crate) fn local(status: u16, body: Value) -> Self {
+        Self {
+            status,
+            body,
+            header: None,
+        }
+    }
+}
+
 pub(crate) fn dispatch(
     tasks: Tasks<'_>,
     principal: &Principal,
@@ -352,24 +370,40 @@ pub(crate) fn dispatch(
     query: Option<&str>,
     headers: &[(String, String)],
     body: &[u8],
-) -> (u16, Value) {
+) -> DispatchReply {
     let envelope = match envelope(method, query, headers, body) {
         Ok(envelope) => envelope,
-        Err(error) => return error.response(),
+        Err(error) => {
+            let (status, body) = error.response();
+            return DispatchReply::local(status, body);
+        }
     };
     let ctx = Context { tasks, principal };
-    match bridge()
-        .dispatch(envelope, &ctx)
-        .map(|response| response.payload)
-    {
-        Ok(Outcome::Admin(outcome)) => admin::response(outcome),
-        Ok(Outcome::Crud(outcome)) => rows::response(outcome),
-        Err(DispatchError::Admission(_)) => Failure::Denied.response(),
-        Err(DispatchError::UnknownRoute(_)) => Failure::Unknown.response(),
-        Err(DispatchError::PayloadMismatch(_)) => {
-            Failure::Invalid("payload does not match destination").response()
-        }
-        Err(DispatchError::Handler(error)) => error.response(),
+    let request_header = ResponseHeader::from(&envelope.header);
+    let (header, (status, body)) = match bridge().dispatch(envelope, &ctx) {
+        Ok(response) => (
+            response.header,
+            match response.payload {
+                Outcome::Admin(outcome) => admin::response(outcome),
+                Outcome::Crud(outcome) => rows::response(outcome),
+            },
+        ),
+        Err(error) => (
+            request_header,
+            match error {
+                DispatchError::Admission(_) => Failure::Denied.response(),
+                DispatchError::UnknownRoute(_) => Failure::Unknown.response(),
+                DispatchError::PayloadMismatch(_) => {
+                    Failure::Invalid("payload does not match destination").response()
+                }
+                DispatchError::Handler(error) => error.response(),
+            },
+        ),
+    };
+    DispatchReply {
+        status,
+        body,
+        header: Some(header),
     }
 }
 

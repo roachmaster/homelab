@@ -54,6 +54,7 @@ impl WakeProvider for NativeWakeProvider {
                 Poll::Pending => return Poll::Pending,
             }
         }));
+        runtime.block_on(super::schema_check::check(&client, &self.config.user))?;
         runtime
             .block_on(client.simple_query(&format!("LISTEN {channel}")))
             .map_err(unavailable)?;

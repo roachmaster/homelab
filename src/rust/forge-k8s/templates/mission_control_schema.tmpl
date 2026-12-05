@@ -14,6 +14,7 @@ const PHASES: &[Phase] = &[
         database: {{{database.rust_str()}}},
         role: {{{role.rust_str()}}},
         skip_if_migration: {{skip_if_migration}},
+        preflight_script: {{{preflight_script.rust_str()}}},
         scripts: &[
 {{#scripts}}
             {{{.rust_str()}}},

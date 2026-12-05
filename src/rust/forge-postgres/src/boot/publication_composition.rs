@@ -39,9 +39,7 @@ use forge_work_publication::artifact_source::{
 use forge_work_publication::delivery_ops::{
     create_release_provider, RootActorPort, SourceObserver,
 };
-use forge_work_publication::delivery_stores::{
-    DeliveryStorePort, DeliveryVerificationStore, MergeStorePort, PostMergeStorePort,
-};
+use forge_work_publication::delivery_stores::{DeliveryStorePort, MergeStorePort};
 use forge_work_publication::delivery_worker::ReleaseWorker;
 use forge_work_publication::durable_files::{effective_uid, read_private};
 use forge_work_publication::external_identity::GitArtifactsProvider;
@@ -55,7 +53,7 @@ use forge_work_publication::native_jenkins::{
     create_native_jenkins, BranchProviderObject, NativeJenkinsOptions, SharedNativeCi,
 };
 use forge_work_publication::native_repair::BranchFirstRepairProvider;
-use forge_work_publication::post_merge::{PostMergeWorker, StageEvidenceContext};
+use forge_work_publication::post_merge::StageEvidenceContext;
 use forge_work_publication::post_merge_provider::PostMergeProviderFactory;
 use forge_work_publication::publication::PublicationWorker;
 use forge_work_publication::publication_checks::IsolatedCheckRunner;
@@ -85,7 +83,7 @@ fn executor() -> Box<dyn CommandExecutor> {
     Box::new(ProcessCommandExecutor::default())
 }
 
-fn provider_string(error: ProviderError) -> String {
+pub(super) fn provider_string(error: ProviderError) -> String {
     match error {
         ProviderError::Publication(publication) => publication.to_string(),
         ProviderError::Other(message) => message,
@@ -568,17 +566,7 @@ pub fn create_publication_worker(
     let mut source_observer = None;
     let mut release = None;
     if config.post_merge_enabled {
-        let available = if config.delivery_enabled {
-            delivery_store.delivery_available(&config.worker.owner)
-        } else {
-            delivery_store.post_merge_available(&config.worker.owner)
-        }
-        .map_err(provider_string)?;
-        if !available {
-            return Err(
-                "Post-merge schema and scoped worker grant must be provisioned".to_string(),
-            );
-        }
+        super::main_verification::require_main_verification(config, &delivery_store)?;
         let provider = PostMergeProviderFactory {
             config: config.clone(),
         }
@@ -609,23 +597,18 @@ pub fn create_publication_worker(
                 delivery,
             )?);
         }
-        let post_merge_store: Arc<dyn PostMergeStorePort> = if config.delivery_enabled {
-            Arc::new(DeliveryVerificationStore {
-                store: delivery_store.clone(),
-            })
-        } else {
-            delivery_store.clone()
-        };
         let stage_evidence = StageEvidenceContext {
             results_root: Some(provider.delivery.config.results_root.clone()),
             job_name: provider.delivery.config.jenkins_job.clone(),
             port: Box::new(PgDeliveryWorkers::new(pg.clone())),
         };
-        let mut worker =
-            PostMergeWorker::new(config.clone(), post_merge_store, Box::new(provider))?;
-        worker.stage_evidence = Some(stage_evidence);
-        worker.stop = Arc::clone(&stop);
-        post_merge = Some(worker);
+        post_merge = Some(super::main_verification::build_main_verification(
+            config,
+            delivery_store.clone(),
+            Box::new(provider),
+            Some(stage_evidence),
+            Arc::clone(&stop),
+        )?);
     }
     if config.release_enabled {
         let actor = RootActorPort::new(

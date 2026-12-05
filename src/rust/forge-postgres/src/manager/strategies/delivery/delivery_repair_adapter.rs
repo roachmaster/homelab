@@ -26,9 +26,11 @@ pub struct PgDeliveryRepairStore {
 
 impl PgDeliveryRepairStore {
     pub fn connect(config: PgConfig) -> Result<PgDeliveryRepairStore, AdapterError> {
-        Ok(PgDeliveryRepairStore {
-            session: open_session(config)?,
-        })
+        Ok(Self::from_session(open_session(config)?))
+    }
+
+    pub(crate) fn from_session(session: DatabaseSession) -> Self {
+        Self { session }
     }
 }
 
@@ -37,7 +39,7 @@ fn work_err(error: AdapterError) -> WorkError {
 }
 
 /// The (operation_id, generation, lease_token) lease triple.
-fn lease(job: &Value) -> Result<(Uuid, i64, Uuid), WorkError> {
+fn lease(job: &Value) -> Result<(Uuid, i32, Uuid), WorkError> {
     let parse = |key: &str| -> Result<Uuid, WorkError> {
         let text = job.get(key).and_then(Value::as_str).unwrap_or_default();
         Uuid::parse_str(text).map_err(|_| WorkError::store(format!("Invalid repair lease {key}")))
@@ -45,6 +47,7 @@ fn lease(job: &Value) -> Result<(Uuid, i64, Uuid), WorkError> {
     let generation = job
         .get("generation")
         .and_then(Value::as_i64)
+        .and_then(forge_work_publication::delivery_stores::lease_generation)
         .ok_or_else(|| WorkError::store("Invalid repair lease generation"))?;
     Ok((parse("operation_id")?, generation, parse("lease_token")?))
 }
@@ -62,7 +65,6 @@ impl DeliveryRepairStorePort for PgDeliveryRepairStore {
 
     fn renew(&mut self, job: &Value) -> Result<bool, WorkError> {
         let (operation, generation, token) = lease(job)?;
-        let generation = generation as i32;
         let params: &[&(dyn ToSql + Sync)] = &[&operation, &generation, &token];
         self.session
             .call_bool(
@@ -74,7 +76,6 @@ impl DeliveryRepairStorePort for PgDeliveryRepairStore {
 
     fn checkpoint(&mut self, job: &Value, intent: &Value) -> Result<bool, WorkError> {
         let (operation, generation, token) = lease(job)?;
-        let generation = generation as i32;
         let params: &[&(dyn ToSql + Sync)] = &[&operation, &generation, &token, intent];
         self.session
             .call_bool(
@@ -92,7 +93,6 @@ impl DeliveryRepairStorePort for PgDeliveryRepairStore {
         summary: &str,
     ) -> Result<bool, WorkError> {
         let (operation, generation, token) = lease(job)?;
-        let generation = generation as i32;
         let summary = bounded(summary, 2048);
         let params: &[&(dyn ToSql + Sync)] =
             &[&operation, &generation, &token, &status, receipt, &summary];
@@ -104,3 +104,7 @@ impl DeliveryRepairStorePort for PgDeliveryRepairStore {
             .map_err(work_err)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/repair_generation.rs"]
+mod tests;

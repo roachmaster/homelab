@@ -69,11 +69,13 @@ Working rules that go with it:
 The pipeline acceptance specification defines the evidence required to advance
 at each gate and the outcome when that evidence is missing or invalid.
 
+- [MCP task submission](../../src/rust/forge-mcp-db/features/task_submission.feature) covers caller admission, correlated queue receipts, and idempotent retry at the saga entry point.
 - [Plan review](../../src/rust/forge-scene/features/forge_pipeline_plan_review.feature) defines the brief, the record for each requested redo, and how reviewers evaluate compromises.
 - [Agent proxy](../../src/rust/forge-scene/features/forge_pipeline_agent_proxy.feature) owns the assigned PostgreSQL events, persistent workspace, and feature CI for one agent.
 - [Agent handoff](../../src/rust/forge-scene/features/forge_pipeline_agent_handoff.feature) lets idle, eligible agents claim released work without sharing branches or volumes.
 - [Branch verification](../../src/rust/forge-scene/features/forge_pipeline_branch_verification.feature) qualifies a reviewed candidate commit for merge.
 - [Main merge lock](../../src/rust/forge-scene/features/forge_pipeline_main_merge_lock.feature) serializes approved merges and notifies agents to sync after main changes.
+- [Workspace sync](../../src/rust/forge-scene/features/forge_pipeline_workspace_sync.feature) specifies the overall flow. Matching scenario IDs pair the [PostgreSQL saga](../../src/rust/forge-postgres/features/workspace_sync.feature) with the [JetStream saga](../../src/rust/forge-work/features/workspace_sync.feature) and the [agent proxy saga](../../src/rust/forge-work-worker/features/workspace_sync.feature). The [merge preview scenarios](../../src/rust/forge-scene/features/forge_workspace_merge_preview.feature) exercise Forge’s Git scanner.
 - [Main verification](../../src/rust/forge-scene/features/forge_pipeline_main_verification.feature) qualifies the exact merged source for release.
 - [Main recovery](../../src/rust/forge-scene/features/forge_pipeline_main_recovery.feature) holds merges after a failed main test and prioritizes the repair.
 - [Dead-letter queue](../../src/rust/forge-scene/features/forge_pipeline_dead_letter.feature) preserves terminal failures and supports authorized replay.
@@ -420,3 +422,46 @@ pretending to be a GitHub browser job.
 - The `forge-kernel` rename is done: the crate is now `forge-system`
   (crate-dependency-tree.md section 10). The `forge-llama` and
   demo-crate decisions are done too: both removed from the workspace.
+
+### Protected broker and K3s smoke fixtures
+
+The main backend suite renders the broker chart through Forge, starts a disposable
+loopback `/usr/local/bin/nats-server` in a private directory, and checks that
+two independently authorized workspace consumers can settle the same wakeup.
+The protected runner supplies the qualified broker binary and Helm. The fixture
+generates credentials, chooses a fresh port and reaps its own server.
+
+The native runner image copies Helm and nats-server from digest-pinned images.
+The broker runs in the candidate's isolated loopback network and uses a fresh store.
+
+The separate K3s platform smoke uses a trusted test binary and disposable
+cluster credentials outside the candidate network namespace. Its required mode
+uses `FORGE_REQUIRE_K3S_SMOKE=1`, `FORGE_K8S_LIVE_SMOKE=1`,
+`FORGE_SMOKE_KUBECONFIG`, `FORGE_SMOKE_CONTEXT`, `FORGE_SMOKE_IMAGE_DIGEST`,
+the candidate supervisor's protected `FORGE_SMOKE_WORKSPACE_IMAGE_DIGEST`,
+and a route from the protected runner to the newly created hello service
+(`FORGE_HELLO_PROBE_HOST` and `FORGE_HELLO_PROBE_PORT`). The HTTP reply must
+identify the same release as the rendered chart. Candidate qualification still
+needs a protected artifact-bound smoke receipt from a trusted producer.
+
+The native branch verifier uses the protected toolchain's matching LLVM tools
+and cargo-llvm-cov 0.9.2 packaged by the Forge native CI image build. Each
+branch or detached action gets a fresh instrumented target. After the tests
+exit and the build UID is quiescent, a separate restricted reporter exports
+workspace line totals. The verifier checks the tracked Rust paths, per-file
+sums, source manifest and tool version. The protected result store retains
+the LLVM JSON under `<action>.<digest>.coverage.json`. The receipt binds the
+counts and exclusive threshold to the action, commit and tree. Native delivery
+reads the protected result before a main write or a replayed merge acceptance.
+The installed service needs a qualified image, verifier and toolchain including
+`llvm-tools-preview` before its first measurement.
+
+
+The verifier includes the collector version, commands, prebuild runner and exclusive
+threshold in the native policy digest. Its first instrumented compile uses a
+no-op Cargo target runner to inventory executable objects. The next phase runs the
+actual tests with fresh profiles. The supervisor checks object identities after UID
+quiescence on both sides of export. The compact numerical receipt includes the
+canonical scope manifest and the digest of the raw report. Requalifying the native
+image requires its matching policy, verifier and child pins together. An old
+ambiguous merge can still be observed and settled without issuing another write.

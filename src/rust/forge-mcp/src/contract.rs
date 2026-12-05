@@ -81,6 +81,7 @@ impl WorkSubmit {
 /// `work_plan_decide` DTO field for field (decision itself is
 /// derived: approve -> "resume", otherwise "revise").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Decide {
     pub project_alias: String,
     pub task_id: String,
@@ -89,7 +90,33 @@ pub struct Decide {
     pub plan_sha256: String,
     pub agent_profile: String,
     pub approve: bool,
+    #[serde(default)]
+    pub note: String,
     pub idempotency_key: String,
+}
+
+impl Decide {
+    /// A revision request carries actionable feedback within the runner limit.
+    pub fn validate_note(&self) -> Result<(), &'static str> {
+        if self.note.len() > 2048
+            || (!self.approve && self.note.trim().is_empty())
+            || self
+                .note
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            return Err("revision requires a nonblank review note of at most 2048 bytes; invalid control characters are refused");
+        }
+        Ok(())
+    }
+
+    /// Project the validated plan identity into the runner's typed decision contract.
+    pub fn dispatch_body(&self, request_id: &str) -> Value {
+        json!({"kind":"work_plan_decide","request_id":request_id,"project_alias":self.project_alias,
+            "task_id":self.task_id,"expected_revision":self.expected_revision,"plan_attempt_id":self.plan_attempt_id,
+            "plan_sha256":self.plan_sha256,"decision":if self.approve {"resume"} else {"revise"},
+            "agent_profile":self.agent_profile,"idempotency_key":self.idempotency_key,"note":self.note})
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,6 +314,11 @@ pub fn parse_tool_call(name: &str, args: &Value) -> Result<McRequest, McError> {
             let decide: Decide =
                 serde_json::from_value(args.clone()).map_err(|e| McError::InvalidArgs {
                     detail: format!("decide payload: {e}"),
+                })?;
+            decide
+                .validate_note()
+                .map_err(|message| McError::InvalidArgs {
+                    detail: message.into(),
                 })?;
             Ok(McRequest::Decide(Box::new(decide)))
         }

@@ -37,31 +37,29 @@ fn pending_polls_reuse_one_checkpointed_request() {
     );
 }
 #[test]
-fn mismatched_success_becomes_pending_until_exact_action_cleanup() {
-    let mut world = World::new(vec![
-        Reply::WrongTree,
-        Reply::ForeignCancellation,
-        Reply::Cancelled,
-    ]);
-    world.turn().unwrap();
-    assert_eq!(world.status(), "pending");
-    assert_eq!(
-        world.state.lock().unwrap().job["receipt"]["cancellation_required"],
-        true
-    );
-    world.turn().unwrap();
-    assert_eq!(world.status(), "pending");
-    world.turn().unwrap();
-    assert_eq!(world.status(), "failed");
-    assert_eq!(
-        world.counts(),
-        EffectCounts {
-            prepare: 1,
-            verify: 1,
-            cancel: 2
-        }
-    );
-    assert_eq!(world.state.lock().unwrap().checkpoints.len(), 1);
+fn mismatched_or_incomplete_success_remains_pending_until_exact_action_cleanup() {
+    for unusable in [Reply::WrongTree, Reply::MissingPhases] {
+        let mut world = World::new(vec![unusable, Reply::ForeignCancellation, Reply::Cancelled]);
+        world.turn().unwrap();
+        assert_eq!(world.status(), "pending");
+        assert_eq!(
+            world.state.lock().unwrap().job["receipt"]["cancellation_required"],
+            true
+        );
+        world.turn().unwrap();
+        assert_eq!(world.status(), "pending");
+        world.turn().unwrap();
+        assert_eq!(world.status(), "failed");
+        assert_eq!(
+            world.counts(),
+            EffectCounts {
+                prepare: 1,
+                verify: 1,
+                cancel: 2
+            }
+        );
+        assert_eq!(world.state.lock().unwrap().checkpoints.len(), 1);
+    }
 }
 #[test]
 fn deadline_calls_cancel_with_frozen_request_without_repeated_prepare_or_verify() {

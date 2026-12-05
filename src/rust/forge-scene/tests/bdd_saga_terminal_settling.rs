@@ -18,6 +18,9 @@ use uuid::Uuid;
 #[path = "saga_harness.rs"]
 mod saga_harness;
 use saga_harness::{shared_db, SharedDb};
+#[allow(dead_code)]
+#[path = "bdd_saga_external_phases/world.rs"]
+mod external;
 
 fn native_matcher(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> bool {
     true
@@ -111,6 +114,7 @@ fn event_id() -> Uuid {
 
 #[derive(Default)]
 struct World {
+    external: Option<external::World>,
     db: Option<SharedDb>,
     claim: Option<Result<Option<Value>, WorkError>>,
 }
@@ -249,6 +253,35 @@ fn steps() -> Steps<World> {
                 Ok(())
             },
         )
+        .given("a workflow can finish merge verification while holding an open retry event", |w: &mut World, _| {
+            let mut external = external::World::default();
+            external.db = Some(w.db());
+            external.retries = true;
+            external.admit()?;
+            let scope = external.workflow()["workflow_id"].clone();
+            let store = w.db();
+            let mut db = store.lock().unwrap();
+            for (id, workflow) in [(event_id(), scope), (Uuid::from_u128(405), json!(Uuid::from_u128(406)))] {
+                db.retry_events.insert(id.to_string(), json!({"event_id": id, "owner_id":"saga-harness",
+                    "project_alias":"homelab","scope_kind":"external_workflow","scope_id": workflow,
+                    "kind":"infrastructure","phase_id":"prepare","status":"open"}));
+            }
+            w.external = Some(external);
+            Ok(())
+        })
+        .when("the coordinator settles the completed workflow", |w: &mut World, _|
+            w.external.as_mut().unwrap().full_saga())
+        .then("the event stream records completed under the root correlation id and no projection shows the task in progress", |w: &mut World, _| {
+            let external = w.external.as_ref().unwrap();
+            external.assert_completion()?;
+            let scope = external.projection()?;
+            let store = w.db();
+            let db = store.lock().unwrap();
+            ensure(scope["phase"] == "completed" && scope["can_cancel"] == false && scope.get("retry_event").is_none()
+                && db.retry_events[&Uuid::from_u128(405).to_string()]["status"] == "open"
+                && db.retry_events.values().filter(|row| row["scope_id"] == scope["workflow_id"]).all(|row| row["status"] == "resolved"),
+                "terminal projection or retry scope leaked after replay")
+        })
         .when("the coordinator ticks", |w: &mut World, _| {
             let store = w.store();
             w.claim = Some(store.claim("saga-coordinator"));
@@ -313,5 +346,5 @@ fn saga_terminal_settling_feature() {
         &steps(),
     )
     .unwrap_or_else(|errors| panic!("saga_terminal_settling.feature failed:\n{errors}"));
-    assert_eq!(report.scenarios, 2);
+    assert_eq!(report.scenarios, 3);
 }

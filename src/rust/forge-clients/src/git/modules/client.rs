@@ -18,6 +18,8 @@ use std::time::Duration;
 pub const DEFAULT_GIT_PROGRAM: &str = "/usr/bin/git";
 pub const DEFAULT_GIT_PATH: &str = "/usr/bin";
 pub const DEFAULT_GIT_MAX_STDOUT: usize = 16 * 1024 * 1024;
+/// The protected verifier admits at most 128 MiB of complete bundle input.
+pub const MAX_WORKSPACE_BUNDLE_BYTES: usize = 128 * 1024 * 1024;
 pub const DEFAULT_GIT_MAX_STDERR: usize = 1024 * 1024;
 pub const DEFAULT_GIT_TIMEOUT_SECS: u64 = 40;
 pub const DEFAULT_GIT_GRACE_SECS: u64 = 2;
@@ -33,6 +35,8 @@ pub struct GitPolicy {
     pub timeout: Duration,
     pub teardown: TeardownPolicy,
     pub no_optional_locks: bool,
+    /// Use the fixed, read-only repository credential projection in a workspace Job.
+    pub workspace_reader: bool,
 }
 
 impl Default for GitPolicy {
@@ -48,6 +52,7 @@ impl Default for GitPolicy {
                 kill_wait: Duration::from_secs(DEFAULT_GIT_KILL_WAIT_SECS),
             },
             no_optional_locks: false,
+            workspace_reader: false,
         }
     }
 }
@@ -74,15 +79,19 @@ impl GitPolicy {
     /// Return the pinned cleared environment policy (`PATH=/usr/bin`, `LANG=C`,
     /// `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`).
     pub fn env_policy(&self) -> EnvPolicy {
+        let mut set = BTreeMap::from([
+            ("PATH".to_string(), DEFAULT_GIT_PATH.to_string()),
+            ("LANG".to_string(), "C".to_string()),
+            ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
+            ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
+            ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
+        ]);
+        if self.workspace_reader {
+            set.insert("HOME".into(), "/home/forge".into());
+        }
         EnvPolicy::Cleared {
             retain: Vec::new(),
-            set: BTreeMap::from([
-                ("PATH".to_string(), DEFAULT_GIT_PATH.to_string()),
-                ("LANG".to_string(), "C".to_string()),
-                ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
-                ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
-                ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
-            ]),
+            set,
         }
     }
 }
@@ -219,7 +228,20 @@ where
         args: &[&str],
         timeout_override: Option<Duration>,
     ) -> Result<Vec<u8>, GitError> {
-        let request = self.build_request(repo, args, timeout_override);
+        self.checked_output(self.build_request(repo, args, timeout_override), args)
+    }
+
+    pub(super) fn workspace_bundle(&self, repo: &Path, branch: &str) -> Result<Vec<u8>, GitError> {
+        let reference = super::ops::feature_ref(branch)?;
+        let args = super::ops::bundle_args(&reference);
+        let mut request = self.build_request(repo, &args, None);
+        if let StdioPolicy::Capture { max_stdout, .. } = &mut request.stdio {
+            *max_stdout = Some(MAX_WORKSPACE_BUNDLE_BYTES);
+        }
+        self.checked_output(request, &args)
+    }
+
+    fn checked_output(&self, request: ProcessRequest, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let response = self.client.execute(request).map_err(|err| match err {
             ProcessError::CleanupUnconfirmed(_)
             | ProcessError::TimedOut {

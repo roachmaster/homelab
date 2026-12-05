@@ -1,6 +1,4 @@
-//! Authenticated connection presence (mcp_presence.py):
-//! configuration validation lands here in full; the provider and
-//! its SQLite store arrive with the heartbeat wiring.
+//! Bounded, authenticated agent presence backed by a private local SQLite file.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -209,7 +207,7 @@ impl ReaderTokenAuth {
         let file = std::fs::OpenOptions::new()
             .read(true)
             // O_NOFOLLOW | O_CLOEXEC
-            .custom_flags(0o400000 | 0o2000000)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK)
             .open(path)
             .map_err(|_| PresenceError("presence reader token cannot be read".to_string()))?;
         let info = file
@@ -256,6 +254,7 @@ impl ReaderTokenAuth {
 pub struct SqlitePresenceStore {
     path: std::path::PathBuf,
     agent_ids: BTreeSet<String>,
+    identity_file: std::fs::File,
     lock: Mutex<()>,
 }
 
@@ -266,18 +265,28 @@ fn unavailable() -> PresenceError {
 impl SqlitePresenceStore {
     pub fn new(path: &str, agent_ids: BTreeSet<String>) -> Result<Self, PresenceError> {
         use std::os::unix::fs::OpenOptionsExt;
+        if agent_ids.len() > MAX_AGENTS || agent_ids.iter().any(|id| !is_agent_id(id)) {
+            return Err(PresenceError("invalid presence agent set".into()));
+        }
         let path_buf = std::path::PathBuf::from(path);
         let parent = path_buf.parent().ok_or_else(unavailable)?;
-        let parent_info = std::fs::metadata(parent).map_err(|_| {
-            PresenceError("presence store parent must be service-owned and private".to_string())
-        })?;
         let euid = nix::unistd::geteuid().as_raw();
-        if !parent_info.is_dir()
-            || parent_info.uid() != euid
-            || parent_info.mode() & 0o022 != 0
-            || std::fs::symlink_metadata(parent)
-                .map(|meta| meta.file_type().is_symlink())
-                .unwrap_or(true)
+        // A checked immediate parent may itself be renamed by another user
+        // through its parent. Trust only the service and root all the way up.
+        // A sticky ancestor such as /tmp protects service-owned descendants.
+        if !path_buf.is_absolute()
+            || path_buf
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+            || parent.ancestors().any(|dir| {
+                let Ok(info) = std::fs::symlink_metadata(dir) else {
+                    return true;
+                };
+                !info.is_dir()
+                    || (info.uid() != 0 && info.uid() != euid)
+                    || (dir == parent && (info.uid() != euid || info.mode() & 0o022 != 0))
+                    || (info.mode() & 0o022 != 0 && info.mode() & 0o1000 == 0)
+            })
         {
             return Err(PresenceError(
                 "presence store parent must be service-owned and private".to_string(),
@@ -288,23 +297,23 @@ impl SqlitePresenceStore {
             .write(true)
             .create(true)
             // O_NOFOLLOW | O_CLOEXEC
-            .custom_flags(0o400000 | 0o2000000)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK)
             .mode(0o600)
             .open(&path_buf)
             .map_err(|_| unavailable())?;
         let info = file.metadata().map_err(|_| unavailable())?;
         if !info.is_file()
             || info.uid() != euid
-            || info.mode() & 0o077 != 0
+            || info.mode() & 0o777 != 0o600
             || info.size() > 1024 * 1024
         {
             return Err(PresenceError(
                 "presence store must be a bounded private service-owned file".to_string(),
             ));
         }
-        drop(file);
         let store = SqlitePresenceStore {
             path: path_buf,
+            identity_file: file,
             agent_ids,
             lock: Mutex::new(()),
         };
@@ -315,20 +324,42 @@ impl SqlitePresenceStore {
     fn connect(&self) -> Result<rusqlite::Connection, PresenceError> {
         let connection = rusqlite::Connection::open_with_flags(
             &self.path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(|_| unavailable())?;
         connection
             .busy_timeout(std::time::Duration::from_secs(1))
             .map_err(|_| unavailable())?;
+        let info = std::fs::symlink_metadata(&self.path).map_err(|_| unavailable())?;
+        let pinned = self.identity_file.metadata().map_err(|_| unavailable())?;
+        if !info.is_file()
+            || (info.dev(), info.ino()) != (pinned.dev(), pinned.ino())
+            || info.uid() != nix::unistd::geteuid().as_raw()
+            || info.mode() & 0o777 != 0o600
+            || info.size() > 1024 * 1024
+        {
+            return Err(unavailable());
+        }
+        // SQLite applies this ceiling per connection. Older files may have a
+        // different page size, so a page count by itself is not a byte limit.
+        let page_size: u32 = connection
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .map_err(|_| unavailable())?;
+        let pages = (1024_u32 * 1024)
+            .checked_div(page_size)
+            .ok_or_else(unavailable)?
+            .min(256);
+        let actual: u32 = connection
+            .query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))
+            .map_err(|_| unavailable())?;
+        if actual != pages || pages == 0 {
+            return Err(unavailable());
+        }
         Ok(connection)
     }
 
     fn initialize(&self) -> Result<(), PresenceError> {
-        let connection = rusqlite::Connection::open(&self.path).map_err(|_| unavailable())?;
-        connection
-            .busy_timeout(std::time::Duration::from_secs(1))
-            .map_err(|_| unavailable())?;
+        let connection = self.connect()?;
         let mut statement = connection
             .prepare("SELECT name FROM sqlite_master WHERE type='table'")
             .map_err(|_| unavailable())?;
@@ -352,8 +383,7 @@ impl SqlitePresenceStore {
         }
         connection
             .execute_batch(
-                "PRAGMA max_page_count=256;
-                 CREATE TABLE IF NOT EXISTS agent_presence(agent_id TEXT PRIMARY KEY CHECK(length(agent_id) BETWEEN 1 AND 64), last_seen INTEGER NOT NULL CHECK(typeof(last_seen)='integer' AND last_seen>=0)) WITHOUT ROWID;",
+                "CREATE TABLE IF NOT EXISTS agent_presence(agent_id TEXT PRIMARY KEY CHECK(length(agent_id) BETWEEN 1 AND 64), last_seen INTEGER NOT NULL CHECK(typeof(last_seen)='integer' AND last_seen>=0)) WITHOUT ROWID;",
             )
             .map_err(|_| unavailable())?;
         let mut statement = connection
@@ -518,6 +548,14 @@ impl PresenceProvider {
 
 /// PresenceProviderFactory.create()
 pub fn create_provider(config: &PresenceConfig) -> Result<Option<PresenceProvider>, PresenceError> {
+    create_with_clock(config, Box::new(crate::util::epoch_now))
+}
+
+/// Construct the same local presence provider with a host-supplied clock.
+pub fn create_with_clock(
+    config: &PresenceConfig,
+    clock: Box<dyn Fn() -> f64 + Send + Sync>,
+) -> Result<Option<PresenceProvider>, PresenceError> {
     if !config.enabled {
         return Ok(None);
     }
@@ -538,10 +576,14 @@ pub fn create_provider(config: &PresenceConfig) -> Result<Option<PresenceProvide
         agents,
         store,
         reader,
-        clock: Box::new(crate::util::epoch_now),
+        clock,
     }))
 }
 
 #[cfg(test)]
 #[path = "presence_provider_test.rs"]
 mod provider_tests;
+
+#[cfg(any(test, feature = "test-doubles"))]
+#[path = "presence_budget_fixture.rs"]
+pub mod budget_fixture;

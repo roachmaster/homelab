@@ -61,6 +61,15 @@ pub enum K3sRequest {
         enabled: bool,
     },
     RuntimeMainCommit,
+    RuntimeReleaseMain,
+    RuntimeReleaseHead,
+    RuntimeReleaseAncestor {
+        ancestor: String,
+        candidate: String,
+    },
+    RuntimeReleaseAdvance {
+        commit: String,
+    },
     InstallRuntimeBinary {
         artifact: PathBuf,
         destination: PathBuf,
@@ -105,6 +114,13 @@ pub enum K3sRequest {
     KubectlCreateNamespace {
         namespace: String,
         dry_run_client: bool,
+    },
+    CreateRuntimeSmokeNamespace {
+        namespace: String,
+    },
+    DeleteRuntimeSmokeNamespace {
+        namespace: String,
+        uid: String,
     },
     KubectlApplyManifest {
         manifest_yaml: String,
@@ -154,6 +170,10 @@ pub enum K3sRequest {
         target: WorkloadLogTarget,
         tail_lines: u32,
     },
+    /// Confirm the installed admission policies using the supervisor's own identity and server dry runs.
+    WorkspaceAdmissionSmoke {
+        pod: String,
+    },
     AgentSmokeExec {
         agent: crate::agent_smoke::Agent,
         probe: crate::agent_smoke::Probe,
@@ -194,6 +214,7 @@ pub enum K3sRequest {
 pub enum WorkloadLogTarget {
     Deployment,
     Job,
+    Pod,
 }
 
 /// Bounded response returned from a `K3sRequest`.
@@ -270,6 +291,20 @@ pub enum HelmRequest {
         wait: bool,
         timeout_secs: u64,
         create_namespace: bool,
+    },
+    /// Render the embedded chart under the same protected-root policy as its apply.
+    RuntimeSmokeTemplate {
+        release: String,
+        chart_dir: PathBuf,
+        namespace: String,
+        values: BTreeMap<String, String>,
+    },
+    RuntimeSmokeUpgrade {
+        release: String,
+        chart_dir: PathBuf,
+        namespace: String,
+        values: BTreeMap<String, String>,
+        dry_run: bool,
     },
     Uninstall {
         release: String,

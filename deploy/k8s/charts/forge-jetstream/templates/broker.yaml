@@ -15,7 +15,7 @@ metadata:
   name: forge-jetstream
 data:
   nats-server.conf: |-
-    {{- .Files.Get "files/nats-server.conf" | nindent 4 }}
+    {{- include "forge-jetstream.server-config" . | nindent 4 }}
 ---
 apiVersion: v1
 kind: Service
@@ -57,7 +57,7 @@ spec:
       labels:
         app.kubernetes.io/name: forge-jetstream
       annotations:
-        checksum/configuration: {{ .Files.Get "files/nats-server.conf" | sha256sum | quote }}
+        checksum/configuration: {{ include "forge-jetstream.server-config" . | sha256sum | quote }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -75,8 +75,8 @@ spec:
           ports:
             - {name: nats, containerPort: 4222}
           env:
-            {{- range $role := list "admin" "publisher" "worker" "release" }}
-            - name: FORGE_JS_{{ $role | upper }}_PASSWORD
+            {{- range $role := (include "forge-jetstream.roles" . | fromJsonArray) }}
+            - name: FORGE_JS_{{ $role | replace "-" "_" | upper }}_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: forge-jetstream-{{ $role }}
@@ -133,6 +133,12 @@ spec:
         - podSelector:
             matchLabels:
               forge.thedevex.com/jetstream-client: "true"
+        {{- range $target := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $target.namespace | quote }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ printf "forge-release-%s" $target.name | quote }}, forge.thedevex.com/release-consumer: {{ $target.name | quote }}}
+        {{- end }}
         {{- range .Values.nodeClientCidrs }}
         - ipBlock: {cidr: {{ . | quote }}}
         {{- end }}

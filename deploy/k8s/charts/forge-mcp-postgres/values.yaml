@@ -9,6 +9,8 @@ postgres:
     app.kubernetes.io/instance: postgres
 
 gateway:
+  # Public Access team, application audience and signing JWKS. Empty uses forge-mcp-access.
+  accessPolicy: {}
   # Enable after the immutable Forge image and verifier Secret are available.
   enabled: false
   image: ""

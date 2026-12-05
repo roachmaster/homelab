@@ -38,3 +38,22 @@ fn native_v4_plan_preserves_old_graphs_and_protects_rust_authority() {
     }
     assert_eq!(plan.required_hosted_checks()[0][1], "Forge main CI v4");
 }
+
+#[test]
+fn native_branch_and_detached_plans_retain_their_required_in_memory_coverage_scope() {
+    let factory = CiGateContractFactory::new(forge_jenkins::native_policy::NATIVE_PROFILE)
+        .unwrap()
+        .create();
+    for scope in ["branch/feature-codex", "detached", "main"] {
+        let plan = factory.plan(scope).unwrap();
+        assert_eq!(
+            plan.coverage(),
+            Some(forge_jenkins::native_policy::native_coverage(scope).unwrap())
+        );
+        assert_eq!(
+            forge_jenkins::native_policy::requires_workspace_line_coverage(scope).unwrap(),
+            scope != "main"
+        );
+    }
+    assert!(forge_jenkins::native_policy::requires_workspace_line_coverage("branch").is_err());
+}

@@ -397,7 +397,10 @@ impl IoClient for PgTaskClaim<'_> {
                 self.allowed_profiles,
                 request,
             )
-            .map_err(|error| DeliveryError::Store(error.to_string()))
+            .map_err(|error| match error {
+                AdapterError::Unavailable(reason) => DeliveryError::Unavailable(reason),
+                error => DeliveryError::Store(error.to_string()),
+            })
     }
 }
 

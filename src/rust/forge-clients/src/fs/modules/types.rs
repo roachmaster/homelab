@@ -2,7 +2,20 @@
 
 use std::error::Error;
 use std::fmt;
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+pub(super) fn valid_protected_report_path(path: &Path) -> bool {
+    path.is_absolute()
+        && path.file_name().is_some()
+        && !path
+            .components()
+            .any(|component| component == Component::ParentDir)
+        && !path
+            .as_os_str()
+            .as_encoded_bytes()
+            .split(|byte| *byte == b'/' || *byte == std::path::MAIN_SEPARATOR as u8)
+            .any(|segment| segment == b".")
+}
 
 /// Boot-time configuration for [`super::system::SystemFsClient`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,9 +51,44 @@ impl FsConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FsRequest {
     ReadBytes(PathBuf),
+    /// Open a private, singly linked file through no-follow directory descriptors.
+    ReadPrivateTransfer {
+        path: PathBuf,
+        expected_bytes: usize,
+    },
+    /// Atomically replace a private file after syncing staged bytes and the parent.
+    ReplacePrivateTransfer {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    },
     /// Read a bounded regular file beneath directories writable only by root.
     ReadRootOwnedFile {
         path: PathBuf,
+        max_bytes: usize,
+    },
+    /// Read protected report bytes after flushing their inode and parent directory.
+    ReadConfirmedProtectedReport {
+        path: PathBuf,
+        max_bytes: usize,
+    },
+    /// Read a root:root 0755 executable and validate its metadata on the same descriptor.
+    ReadRootOwnedExecutable {
+        path: PathBuf,
+        max_bytes: usize,
+    },
+    /// Flush a previously published directory and its parent before acknowledging replay.
+    ConfirmDirectoryPublication(PathBuf),
+    /// Make a root-writable staging directory beneath an existing protected release root.
+    CreateProtectedStaging {
+        parent: PathBuf,
+    },
+    /// Publish a bounded report once beneath existing root-owned directories.
+    ///
+    /// The destination name is created only after the bytes are complete.
+    /// An existing path is left unchanged.
+    PublishProtectedReport {
+        path: PathBuf,
+        bytes: Vec<u8>,
         max_bytes: usize,
     },
     WriteBytes {
@@ -56,6 +104,11 @@ pub enum FsRequest {
         to: PathBuf,
     },
     Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// Flush a complete staging tree and atomically give it an unused sibling name.
+    PublishDirectory {
         from: PathBuf,
         to: PathBuf,
     },

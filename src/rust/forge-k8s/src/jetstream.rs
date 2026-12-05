@@ -22,17 +22,30 @@ const MIB: i64 = 1024 * 1024;
 #[serde(deny_unknown_fields)]
 struct Declaration {
     task_max_bytes: i64,
+    #[serde(default)]
+    task_max_deliver: Option<i64>,
+    #[serde(default)]
+    task_max_age_seconds: Option<u64>,
     release_max_bytes: i64,
     release_max_age_seconds: u64,
     task_pools: Vec<String>,
     #[serde(default)]
     retire_empty_task_consumers: Vec<String>,
     release_consumers: Vec<String>,
+    #[serde(default)]
+    workspace_consumers: Vec<String>,
 }
 
 impl Declaration {
     fn topology(self) -> Result<Topology, K8sError> {
-        if !(MIB..=512 * MIB).contains(&self.task_max_bytes)
+        if self
+            .task_max_deliver
+            .is_some_and(|n| !(2..=100).contains(&n))
+            || self
+                .task_max_age_seconds
+                .is_some_and(|s| !(3600..=31 * 86400).contains(&s))
+            || self.task_max_deliver.is_some() && self.task_max_age_seconds.is_none()
+            || !(MIB..=512 * MIB).contains(&self.task_max_bytes)
             || !(MIB..=128 * MIB).contains(&self.release_max_bytes)
             || !(60..=31 * 86400).contains(&self.release_max_age_seconds)
         {
@@ -42,6 +55,9 @@ impl Declaration {
         }
         validate_consumers("task pool", &self.task_pools)?;
         validate_consumers("release consumer", &self.release_consumers)?;
+        if !self.workspace_consumers.is_empty() {
+            validate_consumers("workspace consumer", &self.workspace_consumers)?;
+        }
         if !self.retire_empty_task_consumers.is_empty() {
             validate_consumers("retiring task consumer", &self.retire_empty_task_consumers)?;
             if self
@@ -56,11 +72,14 @@ impl Declaration {
         }
         Ok(Topology {
             task_max_bytes: self.task_max_bytes,
+            task_max_deliver: self.task_max_deliver,
+            task_max_age: Duration::from_secs(self.task_max_age_seconds.unwrap_or_default()),
             release_max_bytes: self.release_max_bytes,
             release_max_age: Duration::from_secs(self.release_max_age_seconds),
             task_pools: self.task_pools,
             retire_empty_task_consumers: self.retire_empty_task_consumers,
             release_consumers: self.release_consumers,
+            workspace_consumers: self.workspace_consumers,
         })
     }
 }
@@ -89,6 +108,7 @@ struct Admin {
 pub struct Report {
     pub task_consumers: usize,
     pub release_consumers: usize,
+    pub workspace_consumers: usize,
 }
 
 pub fn configure(
@@ -146,6 +166,7 @@ pub fn configure(
     Ok(Report {
         task_consumers: report.task_consumers,
         release_consumers: report.release_consumers,
+        workspace_consumers: report.workspace_consumers,
     })
 }
 

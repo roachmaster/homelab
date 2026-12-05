@@ -822,8 +822,6 @@ impl WorkApiService {
             "retry_infrastructure" => ReviewDecision::RetryInfrastructure,
             _ => ReviewDecision::Cancel,
         };
-        // The store resolves an implement recipe only when the
-        // verdict queues implementation (approve).
         let mut request = ReviewDecideRequest {
             project_alias: command.project_alias.clone(),
             task_id: command.task_id,
@@ -843,7 +841,9 @@ impl WorkApiService {
         {
             return respond_review(correlation, command, &outcome);
         }
-        let recipe_digest = if command.decision == "approve" {
+        // Both verdicts can queue implementation. Replay keeps its recorded identity.
+        let recipe_digest = if matches!(decision, ReviewDecision::Approve | ReviewDecision::Repair)
+        {
             Some(
                 self.resolve_guarded(&command.agent_profile, "implement")?
                     .digest,

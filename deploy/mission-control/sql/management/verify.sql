@@ -31,6 +31,7 @@ SET LOCAL search_path = pg_catalog;
 \ir verify-cicd-stages.sql
 -- Verify M28 additions before excluding only its known catalog additions.
 \ir verify-delivery.sql
+\ir verify-post-merge-trace.sql
 \ir verify-post-merge.sql
 \ir verify-identity-catalog.sql
 \ir verify-typed-renew.sql
@@ -756,5 +757,14 @@ ORDER BY version;
 
 \ir verify-pg-proxy-chat-date.sql
 \ir verify-jetstream-outbox.sql
+\ir verify-workspace-sync.sql
+\ir verify-runtime-schema-admission.sql
+\ir verify-workspace-pod-grants.sql
+\ir verify-workspace-stall.sql
+\ir verify-workspace-oom.sql
+\ir verify-workspace-lock-successor.sql
+\ir verify-release-build-orders.sql
+\ir verify-release-ref-promotion.sql
+\ir verify-workspace-verification-inputs.sql
 
 COMMIT;

@@ -128,6 +128,21 @@ where
     type Error = K8sError;
 
     fn run(&self, input: Self::Input) -> Result<Self::Output, Self::Error> {
+        self.run_guarded(input, || Ok(()))
+    }
+}
+
+impl<H> HelmUpgradeInstallTask<H>
+where
+    H: IoClient<Request = HelmRequest, Response = HelmResponse, Error = K8sError>,
+{
+    /// Run the caller's final admission check after the mandatory dry run and
+    /// immediately before issuing the upgrade. Dry runs have no activation.
+    pub(crate) fn run_guarded(
+        &self,
+        input: HelmUpgradeInstallInput,
+        before_apply: impl FnOnce() -> Result<(), K8sError>,
+    ) -> Result<HelmUpgradeInstallReport, K8sError> {
         validate_dns_label("release", &input.release)?;
         validate_dns_label("namespace", &input.namespace)?;
         let _ = validate_chart_path(&self.config.chart_root, &input.chart_dir)?;
@@ -157,6 +172,9 @@ where
             }
         }
 
+        if !input.dry_run {
+            before_apply()?;
+        }
         let resp = self.client.execute(HelmRequest::UpgradeInstall {
             release: input.release.clone(),
             chart_dir: input.chart_dir,

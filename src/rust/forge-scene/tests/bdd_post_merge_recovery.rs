@@ -62,7 +62,7 @@ fn steps() -> Steps<World> {
             "the main verifier can return an unrelated cancellation followed by exact cleanup",
             |w, _| {
                 w.runtime = Some(PostMergeWorld::new(vec![
-                    Reply::WrongTree,
+                    Reply::MissingPhases,
                     Reply::ForeignCancellation,
                     Reply::Cancelled,
                 ]));

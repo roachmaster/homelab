@@ -6,6 +6,9 @@
 //! lease fences; production credentials and services are not test fixtures.
 
 use forge_core::provider::Factory;
+use forge_work_publication::delivery_stores::{
+    ReleaseRefAttempt, ReleaseRefOutcome, ReleaseRefTarget,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -69,8 +72,7 @@ fn coerce_uuid(job: &Value, key: &str) -> Result<Uuid, ProviderError> {
 fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i32, Uuid), ProviderError> {
     let generation = job["generation"]
         .as_i64()
-        .and_then(|value| i32::try_from(value).ok())
-        .filter(|value| *value > 0)
+        .and_then(forge_work_publication::delivery_stores::lease_generation)
         .ok_or_else(|| ProviderError::Other("Invalid delivery lease generation".into()))?;
     Ok((
         coerce_uuid(job, key)?,
@@ -116,7 +118,7 @@ impl MergeStorePort for PgDeliveryWorkers {
         let worker_id = validate_identifier(worker_id, "worker_id")?;
         let mut api = self.api().map_err(provider_error)?;
         api.call_json_params(
-            "SELECT forge_coding_reconciler_api.merge_claim($1)",
+            "SELECT forge_coding_reconciler_api.merge_claim_v2($1)",
             &[&worker_id],
         )
         .map_err(provider_error)
@@ -147,6 +149,18 @@ impl MergeStorePort for PgDeliveryWorkers {
             )
             .map_err(provider_error)?;
         result.ok_or_else(|| ProviderError::Other("merge_intent returned no row".to_string()))
+    }
+
+    fn merge_observed_base(&self, job: &Value, observed: &str) -> Result<bool, ProviderError> {
+        let id = coerce_uuid(job, "merge_id")?;
+        let token = coerce_uuid(job, "lease_token")?;
+        self.api()
+            .map_err(provider_error)?
+            .call_bool_params(
+                "SELECT forge_coding_reconciler_api.merge_observed_base($1, $2, $3)",
+                &[&id, &token, &observed],
+            )
+            .map_err(provider_error)
     }
 
     fn merge_finish(
@@ -409,12 +423,84 @@ impl DeliveryStorePort for PgDeliveryWorkers {
         let alias = validate_identifier(project_alias, "project_alias")?;
         let previous = expected_previous_commit.map(|value| value.to_string());
         let value = self.delivery_call(
-            "delivery_observe",
+            "observe_release_work",
             &[&alias, &repository, &commit_sha, &tree_sha, &previous],
         )?;
         value.ok_or_else(|| ProviderError::Other("delivery_observe returned no row".to_string()))
     }
 
+    fn record_release_candidate(
+        &self,
+        observation: forge_work_publication::delivery_stores::ObservedReleaseCandidate<'_>,
+    ) -> Result<bool, ProviderError> {
+        self.delivery_bool(
+            "record_release_candidate",
+            &[
+                &observation.project,
+                &observation.repository,
+                &observation.verification,
+                &observation.commit,
+                &observation.tree,
+                &observation.release_baseline,
+            ],
+        )
+    }
+    fn observe_release_head(
+        &self,
+        project: &str,
+        repository: &str,
+        promoted: &str,
+        on_main: bool,
+    ) -> Result<bool, ProviderError> {
+        self.delivery_bool(
+            "reconcile_promoted_ref",
+            &[&project, &repository, &promoted, &on_main],
+        )
+    }
+    fn next_release_ref(
+        &self,
+        project: &str,
+        repository: &str,
+    ) -> Result<Option<ReleaseRefTarget>, ProviderError> {
+        self.delivery_call("next_release_ref", &[&project, &repository])?
+            .map(|raw| {
+                serde_json::from_value(raw)
+                    .map_err(|_| ProviderError::Other("invalid release target".into()))
+            })
+            .transpose()
+    }
+
+    fn claim_release_ref(&self, a: &ReleaseRefAttempt<'_>) -> Result<bool, ProviderError> {
+        self.delivery_bool(
+            "claim_release_ref",
+            &[
+                &a.project,
+                &a.repository,
+                &a.commit,
+                &a.tree,
+                &a.previous,
+                &a.token,
+            ],
+        )
+    }
+    fn finish_release_ref(
+        &self,
+        a: &ReleaseRefAttempt<'_>,
+        observed: Option<&str>,
+        outcome: ReleaseRefOutcome,
+    ) -> Result<bool, ProviderError> {
+        self.delivery_bool(
+            "finish_release_ref",
+            &[
+                &a.project,
+                &a.repository,
+                &a.commit,
+                &a.token,
+                &observed,
+                &outcome.as_str(),
+            ],
+        )
+    }
     fn delivery_release_claim(&self, worker_id: &str) -> Result<Option<Value>, ProviderError> {
         let worker_id = validate_identifier(worker_id, "worker_id")?;
         self.delivery_call("delivery_release_claim", &[&worker_id])

@@ -7,7 +7,7 @@
 //! checkout.
 
 use crate::ci_phases::{event_phases_for_profile, CiPhase, EVENT_PROFILE};
-use forge_jenkins::native_policy::{native_coverage, native_protects, NATIVE_PROFILE};
+use forge_jenkins::native_policy::{native_protects, NATIVE_PROFILE};
 
 pub const LEGACY_PROFILE: &str = "forge-sdlc-jenkins-v1";
 pub const SCOPED_PROFILE: &str = "forge-sdlc-jenkins-v2";
@@ -240,12 +240,27 @@ impl CiGatePlan {
         }
     }
 
+    /// A current native branch pass binds the completed phase sequence and line measurement to the reviewed source.
+    pub(crate) fn accepts_branch_pass(&self, receipt: &serde_json::Value) -> bool {
+        self.profile != NATIVE_PROFILE
+            || self.scope != "branch"
+            || (forge_jenkins::workspace_coverage::qualifying_receipt(receipt)
+                && receipt["branch_scope"].as_str().is_some_and(|scope| {
+                    forge_jenkins::native_policy::verify_passing_phases(scope, receipt).is_ok()
+                }))
+    }
+
     pub fn coverage(&self) -> Option<serde_json::Value> {
         if self.profile == LEGACY_PROFILE {
             return None;
         }
         if self.profile == NATIVE_PROFILE {
-            return native_coverage(&self.scope).ok();
+            let scope = match self.scope.as_str() {
+                "main" => forge_jenkins::pipeline_policy::PipelineScope::Main,
+                "branch" => forge_jenkins::pipeline_policy::PipelineScope::Branch,
+                _ => return None,
+            };
+            return Some(forge_jenkins::native_policy::coverage_for_pipeline(scope));
         }
         let main = self.scope == "main";
         Some(serde_json::json!({

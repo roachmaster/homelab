@@ -3,6 +3,8 @@ allowed_edges:
   - { source: forge-ci-verifier, target: forge-jenkins, kind: normal }
   - { source: forge-ci-verifier, target: forge-scene, kind: dev }
   - { source: forge-ci-service, target: forge-core, kind: normal }
+  - { source: forge-mcp-db, target: forge-clients, kind: normal }
+  - { source: forge-ide-web-host, target: forge-clients, kind: normal }
   - { source: forge-ci-service, target: forge-clients, kind: normal }
   - { source: forge-ci-service, target: forge-clients, kind: dev }
   - { source: forge-ci-service, target: forge-jenkins, kind: normal }
@@ -10,6 +12,7 @@ allowed_edges:
   - { source: forge-k8s, target: forge-core, kind: normal }
   - { source: forge-k8s, target: forge-macros, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: normal }
+  - { source: forge-k8s, target: forge-jenkins, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: dev }
   - { source: forge-jenkins, target: forge-core, kind: normal }
   - { source: forge-jenkins, target: forge-macros, kind: normal }
@@ -74,6 +77,8 @@ allowed_edges:
   - { source: forge-scene, target: forge-usage, kind: dev }
   - { source: forge-scene, target: forge-repo-tools, kind: dev }
   - { source: forge-scene, target: forge-clients, kind: dev }
+  - { source: forge-agent, target: forge-scene, kind: dev }
+  - { source: forge-agent, target: forge-ide-web-host, kind: dev }
   - { source: forge-agent, target: forge-core, kind: normal }
   - { source: forge-agent, target: forge-macros, kind: normal }
   - { source: forge-agent, target: forge-clients, kind: normal }
@@ -130,6 +135,7 @@ allowed_edges:
   - { source: forge-work-publication, target: forge-work, kind: normal }
   - { source: forge-work-publication, target: forge-work-worker, kind: normal }
   - { source: forge-work-publication, target: forge-jenkins, kind: normal }
+  - { source: forge-host, target: forge-clients, kind: normal }
   - { source: forge-host, target: forge-core, kind: normal }
   - { source: forge-host, target: forge-work, kind: normal }
   - { source: forge-host, target: forge-work-worker, kind: normal }
@@ -280,10 +286,10 @@ external_allowed:
     crates: [serde_json, sha2, uuid]
   - kind: normal
     package: forge-clients
-    crates: [async-nats, futures-util, nix, tokio]
+    crates: [async-nats, base64, futures-util, nix, ring, serde, serde_json, tokio]
   - kind: normal
     package: forge-work-worker
-    crates: [serde_json, sha2, uuid, nix]
+    crates: [serde, serde_json, sha2, uuid, nix]
   - kind: normal
     package: forge-work-publication
     crates: [serde, serde_json, sha2, uuid, base64, rustpython-parser]
@@ -307,7 +313,7 @@ external_allowed:
     crates: [trybuild]
   - kind: dev
     package: forge-scene
-    crates: [uuid, tokio, tokio-postgres]
+    crates: [uuid, tokio, tokio-postgres, base64, rusqlite]
   - kind: dev
     package: forge-ide-ui
     crates: [serde_json]

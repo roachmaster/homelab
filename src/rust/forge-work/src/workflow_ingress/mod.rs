@@ -72,7 +72,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// stop-proof writer emits) into nanoseconds since the epoch.
 /// A naive timestamp returns None, mirroring Python's
 /// tzinfo-is-None rejection of checked_at.
-pub(crate) fn parse_ts(value: &str) -> Option<i128> {
+pub fn parse_ts(value: &str) -> Option<i128> {
     let bytes = value.as_bytes();
     if bytes.len() < 20 {
         return None;

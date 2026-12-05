@@ -1,0 +1,159 @@
+{{- if ne .Values.role "ci-build" -}}
+{{- $commit := default "" .Values.sourceCommit -}}
+{{- $sha := default "" .Values.sha256 -}}
+{{- $source := default "" .Values.artifact -}}
+{{- $image := default "" .Values.image -}}
+{{- $name := .Release.Name -}}
+{{- if or (ne .Values.role "ci") (and (ne .Release.Namespace "cicd") (not (regexMatch (printf "^%s-[0-9a-f]{8}-fixture$" $name) .Release.Namespace))) -}}
+{{- fail "CI planner smoke must run in cicd or its named disposable fixture" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[0-9a-f]{40}$" $commit)) (not (regexMatch "^[0-9a-f]{64}$" $sha)) -}}
+{{- fail "pin the main commit and exact planner executable digest" -}}
+{{- end -}}
+{{- if ne $name (printf "forge-ci-smoke-%s" (substr 0 8 $commit)) -}}
+{{- fail "the smoke release name must identify its main commit" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^/mnt/data/homelab-build/[A-Za-z0-9][A-Za-z0-9-]*/output/target/release/forge-ci-service$" $source)) (not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image)) -}}
+{{- fail "use the local main build artifact and digest-pinned Forge base image" -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  config.json: |
+    {"mode":"planning","bind_addr":"127.0.0.1:8792","state_dir":"/tmp","results_root":"/tmp/results","token_file":"/fixture/token"}
+  binary.sha256: {{ printf "%s  /runtime/forge-ci-service\n" $sha | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+stringData:
+  token: {{ randAlphaNum 48 | quote }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels: {forge.thedevex.com/runtime-smoke: {{ $name }}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  annotations:
+    forge.thedevex.com/source-commit: {{ $commit | quote }}
+    forge.thedevex.com/runtime-role: ci
+    forge.thedevex.com/artifact-sha256: {{ $sha | quote }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels: {forge.thedevex.com/runtime-smoke: {{ $name }}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: mission-control}
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: copy-binary
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-m", "0555", "/source/forge-ci-service", "/runtime/forge-ci-service"]
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: source, mountPath: /source/forge-ci-service, readOnly: true}
+            - {name: runtime, mountPath: /runtime}
+        - name: verify-binary
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "--check", "--strict", "/declaration/binary.sha256"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+            - {name: runtime, mountPath: /runtime, readOnly: true}
+        - name: observed-binary-digest
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sha256sum", "/runtime/forge-ci-service"]
+          securityContext: *restricted
+          volumeMounts:
+            - {name: runtime, mountPath: /runtime, readOnly: true}
+        - name: planner
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          restartPolicy: Always
+          command: ["/runtime/forge-ci-service", "--config", "/declaration/config.json"]
+          env:
+            - {name: FORGE_ROLE, value: ci}
+          startupProbe:
+            exec:
+              command: ["/usr/bin/curl", "--silent", "--fail", "--max-time", "2", "http://127.0.0.1:8792/readyz"]
+            periodSeconds: 2
+            failureThreshold: 15
+          securityContext: *restricted
+          volumeMounts:
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+            - {name: token, mountPath: /fixture, readOnly: true}
+            - {name: runtime, mountPath: /runtime, readOnly: true}
+        - name: without-token
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/curl", "--silent", "--show-error", "--max-time", "5", "--output", "/dev/null", "--write-out", "%{http_code}", "http://127.0.0.1:8792/health"]
+          securityContext: *restricted
+      containers:
+        - name: plan
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command:
+            - /usr/bin/curl
+            - --silent
+            - --show-error
+            - --fail
+            - --max-time
+            - "5"
+            - --header
+            - "Authorization: Bearer $(FORGE_SMOKE_TOKEN)"
+            - --header
+            - "Content-Type: application/json"
+            - --header
+            - "Forge-Envelope-Version: 1"
+            - --header
+            - "Forge-Contract-Version: 1"
+            - --header
+            - "Forge-Destination: ci.pipeline.plan"
+            - --header
+            - "Forge-Request-Id: runtime-smoke"
+            - --data-binary
+            - '{"scope":"main"}'
+            - http://127.0.0.1:8792/forge/v1/dispatch
+          env:
+            - name: FORGE_SMOKE_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $name }}, key: token}
+          securityContext: *restricted
+      volumes:
+        - name: source
+          hostPath: {path: {{ $source | quote }}, type: File}
+        - {name: runtime, emptyDir: {sizeLimit: 128Mi}}
+        - name: declaration
+          configMap: {name: {{ $name }}}
+        - name: token
+          secret: {secretName: {{ $name }}, defaultMode: 288}
+{{- end }}

@@ -631,7 +631,7 @@ impl ExternalTx for ExternalTxImpl<'_, '_, '_, '_> {
         let params: &[&(dyn ToSql + Sync)] = &[&expired, &action_id];
         self.tx
             .call_json(
-                "WITH upd AS (UPDATE forge_external_workflow.actions SET status='failed',lease_token=NULL,lease_role=NULL,lease_until=NULL,result=$1::jsonb,updated_at=clock_timestamp() WHERE action_id=$2 AND status IN('queued','leased') AND(deadline_at<=clock_timestamp() OR generation>=10000) RETURNING *) SELECT to_jsonb(upd) FROM upd",
+                "WITH upd AS (UPDATE forge_external_workflow.actions SET status='failed',lease_token=NULL,lease_role=NULL,lease_until=NULL,result=$1::jsonb,updated_at=clock_timestamp() WHERE action_id=$2 AND status IN('queued','leased') AND (kind<>'merge' OR generation=0) AND(deadline_at<=clock_timestamp() OR generation>=10000) RETURNING *) SELECT to_jsonb(upd) FROM upd",
                 params,
             )
             .map_err(work_err)

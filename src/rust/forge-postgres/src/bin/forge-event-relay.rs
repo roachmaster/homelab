@@ -1,9 +1,12 @@
 //! Run the PostgreSQL outbox relay as a Forge microservice.
 
-use forge_clients::jetstream::{Credentials, JetStreamSession, PublishRequest};
-use forge_core::io_client::IoClient;
-use forge_postgres::{jetstream_outbox::PgOutbox, PgConfig};
-use forge_work::event_delivery::{DeliveryError, DeliveryEvent, OutboxRelay, PublishReceipt};
+use forge_clients::jetstream::{Credentials, JetStreamSession};
+use forge_postgres::{
+    boot::jetstream_relay::{consume_advisory, Publisher},
+    jetstream_outbox::{PgDeliveryAlerts, PgOutbox},
+    PgConfig,
+};
+use forge_work::event_delivery::{DeliveryError, OutboxRelay, RelayRetry};
 use std::{
     fs, io,
     path::Path,
@@ -13,36 +16,12 @@ use std::{
         Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const CREDENTIAL_DIR: &str = "/run/forge-relay-nats";
 const READY: &str = "/run/forge-relay-state/ready";
 const BATCH: usize = 16;
-
-struct Publisher<'a>(&'a JetStreamSession);
-
-impl IoClient for Publisher<'_> {
-    type Request = DeliveryEvent;
-    type Response = PublishReceipt;
-    type Error = DeliveryError;
-
-    fn execute(&self, event: DeliveryEvent) -> Result<PublishReceipt, DeliveryError> {
-        let receipt = self
-            .0
-            .execute(PublishRequest {
-                stream: event.stream().into(),
-                subject: event.subject(),
-                message_id: event.event_id.to_string(),
-                payload: event.to_payload()?,
-            })
-            .map_err(|error| DeliveryError::Publisher(error.to_string()))?;
-        Ok(PublishReceipt {
-            stream: receipt.stream,
-            sequence: receipt.sequence,
-        })
-    }
-}
 
 fn env(name: &str) -> Result<String, String> {
     std::env::var(name)
@@ -95,31 +74,70 @@ fn run() -> Result<(), String> {
     )
     .map_err(|error| error.to_string())?;
     session.check_streams().map_err(|error| error.to_string())?;
-    let relay = OutboxRelay::new(PgOutbox::new(pg), Publisher(&session));
-    let mut failures = 0_u32;
+    let relay = OutboxRelay::new(PgOutbox::new(pg.clone()), Publisher(&session));
+    let alerts = PgDeliveryAlerts(PgOutbox::new(pg.clone()));
+    let mut advisory_retry = RelayRetry::default();
+    let mut next_advisory = Instant::now();
+    let workspaces = OutboxRelay::new(PgOutbox::new(pg).workspace_wakeups(), Publisher(&session));
+    let mut retry = RelayRetry::default();
+    let mut next_prune = Instant::now();
+    let mut workspace_retry = RelayRetry::default();
+    let mut next_workspace = Instant::now();
     while !stopped.load(Ordering::Relaxed) {
         let turn = session
             .check_connection()
             .map_err(|error| DeliveryError::Publisher(error.to_string()))
             .and_then(|()| relay.run_once(BATCH));
+        if Instant::now() >= next_workspace {
+            match workspaces.run_once(BATCH) {
+                Ok(_) => {
+                    workspace_retry.reset();
+                    next_workspace = Instant::now();
+                }
+                Err(error) => {
+                    if !workspace_retry.recovering() {
+                        eprintln!("forge-event-relay workspace wakeups: {error}");
+                    }
+                    next_workspace = Instant::now() + workspace_retry.failure_delay();
+                }
+            }
+        }
+        if Instant::now() >= next_advisory {
+            if let Err(error) = consume_advisory(&session, &alerts) {
+                if !advisory_retry.recovering() {
+                    eprintln!("forge-event-relay delivery advisory: {error}");
+                }
+                next_advisory = Instant::now() + advisory_retry.failure_delay();
+            } else {
+                advisory_retry.reset();
+                next_advisory = Instant::now();
+            }
+        }
+        if Instant::now() >= next_prune {
+            if let Err(error) = relay.prune_confirmed(BATCH) {
+                eprintln!("forge-event-relay retention: {error}");
+            }
+            next_prune = Instant::now() + Duration::from_secs(60);
+        }
         match turn {
             Ok(published) => {
-                if failures > 0 || !Path::new(READY).is_file() {
+                if advisory_retry.recovering() {
+                    clear_ready().map_err(|_| "cannot clear advisory readiness".to_string())?;
+                } else if retry.recovering() || !Path::new(READY).is_file() {
                     fs::write(READY, b"ready\n")
                         .map_err(|_| "cannot record relay readiness".to_string())?;
                 }
-                failures = 0;
+                retry.reset();
                 if published < BATCH {
                     thread::park_timeout(Duration::from_secs(1));
                 }
             }
             Err(error) => {
                 clear_ready().map_err(|_| "cannot clear relay readiness".to_string())?;
-                if failures == 0 {
+                if !retry.recovering() {
                     eprintln!("forge-event-relay: {error}");
                 }
-                failures = (failures + 1).min(5);
-                thread::park_timeout(Duration::from_secs(1 << failures));
+                thread::park_timeout(retry.failure_delay());
             }
         }
     }

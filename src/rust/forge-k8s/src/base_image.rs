@@ -50,6 +50,7 @@ struct Image {
 pub enum ImageRecipe {
     #[default]
     Base,
+    ProxyBase,
     NativeCi,
 }
 
@@ -100,18 +101,53 @@ pub(crate) fn containerfile(
     recipe: ImageRecipe,
 ) -> Result<String, K8sError> {
     validate_image(base, image, workdir)?;
+    let mut builder = String::new();
     let steps = match recipe {
         ImageRecipe::Base => "",
+        ImageRecipe::ProxyBase
+            if base.starts_with("docker.io/library/rust@")
+                && image.starts_with("localhost/forge-base:") =>
+        {
+            "COPY --chmod=0555 forge-proxy-bootstrap forge-workspace-control /usr/lib/forge/\n"
+        }
+        ImageRecipe::ProxyBase => {
+            return Err(invalid(
+                "proxy base requires the pinned Rust parent and shared Forge image name",
+            ))
+        }
         ImageRecipe::NativeCi
             if base.starts_with("docker.io/library/ubuntu@")
                 && image.starts_with("localhost/forge-native-ci:") =>
         {
+            let shared: Values = serde_yaml_ng::from_str(include_str!(
+                "../../../../deploy/k8s/environments/mission-control/forge-base.yaml"
+            ))
+            .map_err(|_| invalid("invalid shared Rust builder declaration"))?;
+            validate_image(
+                &shared.base_image.from,
+                &shared.base_image.name,
+                &shared.base_image.workdir,
+            )?;
+            if !shared
+                .base_image
+                .from
+                .starts_with("docker.io/library/rust@sha256:")
+            {
+                return Err(invalid(
+                    "coverage builder requires the pinned shared Rust image",
+                ));
+            }
+            builder = format!(
+                "FROM {} AS coverage-tools\n{}\n",
+                shared.base_image.from,
+                include_str!("../resources/native-ci-coverage.containerfile")
+            );
             include_str!("../resources/native-ci-image.containerfile")
         }
         ImageRecipe::NativeCi => return Err(invalid("native CI requires a pinned Ubuntu image")),
     };
     Ok(format!(
-        "FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\n{steps}"
+        "{builder}FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\n{steps}"
     ))
 }
 
@@ -210,6 +246,9 @@ fn build_in(
 ) -> Result<Report, K8sError> {
     fs.execute(FsRequest::CreateDirAll(stage.join("context")))?;
     let rendered = containerfile(&image.from, &image.name, &image.workdir, image.recipe)?;
+    if image.recipe == ImageRecipe::ProxyBase {
+        proxy_tools::prepare(fs, k3s, &stage.join("context"))?;
+    }
     let staged_archive = stage.join("base.oci.tar");
     for (name, request) in [
         (
@@ -474,6 +513,27 @@ mod tests {
         let result = containerfile(&image.from, &image.name, &image.workdir, image.recipe).unwrap();
         assert!(result.contains("RUN [\"apt-get\", \"install\""));
         assert!(result.contains("\"sudo\""));
+        let base: Values = serde_yaml_ng::from_str(include_str!(
+            "../../../../deploy/k8s/environments/mission-control/forge-base.yaml"
+        ))
+        .unwrap();
+        assert!(result.starts_with(&format!(
+            "FROM {} AS coverage-tools\n",
+            base.base_image.from
+        )));
+        assert!(result
+            .contains("\"install\", \"cargo-llvm-cov\", \"--version\", \"=0.9.2\", \"--locked\""));
+        assert!(result.contains("COPY --from=coverage-tools --chmod=0555"));
+        assert!(result.contains("RUN [\"/usr/local/libexec/forge-ci-tools/cargo-llvm-cov\", \"llvm-cov\", \"--version\"]"));
+        let broker: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
+            "../../../../deploy/k8s/environments/mission-control/forge-jetstream.yaml"
+        ))
+        .unwrap();
+        let (_, digest) = broker["image"].as_str().unwrap().split_once('@').unwrap();
+        assert!(result.contains(&format!(
+            "library/nats@{digest} /usr/local/bin/nats-server /usr/local/bin/nats-server"
+        )));
+        assert!(result.contains("/usr/bin/helm /usr/bin/helm"));
         let rust = image.from.replace("library/ubuntu", "library/rust");
         assert!(containerfile(&rust, &image.name, &image.workdir, image.recipe).is_err());
     }
@@ -482,3 +542,6 @@ mod tests {
 #[cfg(test)]
 #[path = "base_image_lifecycle_test.rs"]
 mod lifecycle_tests;
+
+#[path = "base_image/proxy_tools.rs"]
+mod proxy_tools;

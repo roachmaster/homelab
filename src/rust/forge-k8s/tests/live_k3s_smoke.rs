@@ -18,6 +18,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "fixtures/workspace_admission_smoke.rs"]
+mod workspace_admission;
+
 #[test]
 #[ignore = "explicit opt-in live k3s cluster smoke (set FORGE_K8S_LIVE_SMOKE=1)"]
 fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
@@ -33,6 +36,33 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
     let repo = std::fs::canonicalize(&raw_repo).expect("canonicalize repo root");
     let mut cfg = K8sConfig::default();
     cfg.helm.chart_root = repo.join("deploy/k8s/charts");
+    let protected_main = std::env::var("FORGE_REQUIRE_K3S_SMOKE").as_deref() == Ok("1");
+    let mut overrides = BTreeMap::new();
+    if protected_main {
+        assert!(
+            opt_in,
+            "protected main requires the dedicated K3s smoke environment"
+        );
+        let path = std::fs::canonicalize(
+            std::env::var_os("FORGE_SMOKE_KUBECONFIG").expect("protected smoke kubeconfig"),
+        )
+        .expect("readable smoke kubeconfig");
+        let ctx = std::env::var("FORGE_SMOKE_CONTEXT").expect("isolated protected smoke context");
+        assert!(!ctx.trim().is_empty());
+        cfg.k3s.kubeconfig_path = Some(path.clone());
+        cfg.helm.kubeconfig_path = Some(path);
+        cfg.k3s.context_name = Some(ctx.clone());
+        cfg.helm.kube_context = Some(ctx);
+        let digest =
+            std::env::var("FORGE_SMOKE_IMAGE_DIGEST").expect("qualified hello image digest");
+        forge_k8s::validation::validate_pinned_image_digest(&format!("smoke@{digest}")).unwrap();
+        assert_ne!(digest, format!("sha256:{}", "0".repeat(64)));
+        overrides.insert("image.digest".into(), digest);
+        overrides.insert(
+            "release.id".into(),
+            format!("smoke-{ts}-{}", std::process::id()),
+        );
+    }
 
     let proc_ops: Arc<dyn ProcessOps> = Arc::new(ProcessService::from_io(
         SystemProcessClient::new(ProcessConfig::default()),
@@ -48,7 +78,22 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         fs_ops,
     );
 
-    let host = std::env::var("FORGE_HELLO_PROBE_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    if protected_main {
+        let digest = std::env::var("FORGE_SMOKE_WORKSPACE_IMAGE_DIGEST")
+            .expect("protected candidate's qualified workspace supervisor digest");
+        let transport = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+            ProcessConfig::default(),
+        )));
+        workspace_admission::qualify(&CliK3sClient::new(cfg.k3s.clone(), transport), &digest)
+            .expect("candidate supervisor must confirm all four writer policies");
+    }
+
+    let host = if protected_main {
+        std::env::var("FORGE_HELLO_PROBE_HOST")
+            .expect("protected runner route to the fixture service")
+    } else {
+        std::env::var("FORGE_HELLO_PROBE_HOST").unwrap_or_else(|_| "127.0.0.1".into())
+    };
     let port: u16 = std::env::var("FORGE_HELLO_PROBE_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -61,7 +106,7 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         chart_dir: PathBuf::from("forge-hello"),
         values_files: Vec::new(),
         set_values: BTreeMap::new(),
-        set_string_values: BTreeMap::new(),
+        set_string_values: overrides,
         probe_host: host,
         probe_port: port,
         probe_timeout_ms: 5_000,
@@ -238,4 +283,51 @@ fn tier4_recorded_in_memory_k3s_smoke_rejects_unpinned_tag_before_cluster_io() {
             .any(|e| e.starts_with("k3s:create-namespace") || e.starts_with("helm:upgrade-install")),
         "contract failure must stop before mutating the cluster"
     );
+}
+
+#[test]
+fn a_healthy_reply_from_another_release_triggers_cleanup_without_a_passing_receipt() {
+    use forge_core::io_client::IoClient;
+    use forge_k8s::port::{HttpProbeRequest, HttpProbeResponse};
+    use forge_k8s::recorded::RecordedHttpProbeClient;
+    struct Stale(RecordedHttpProbeClient);
+    impl IoClient for Stale {
+        type Request = HttpProbeRequest;
+        type Response = HttpProbeResponse;
+        type Error = K8sError;
+        fn execute(&self, r: HttpProbeRequest) -> Result<HttpProbeResponse, K8sError> {
+            let hello = r.path == "/hello";
+            let mut response = self.0.execute(r)?;
+            if hello {
+                let mut payload: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+                payload["release_id"] = "unrelated-release".into();
+                response.body = payload.to_string();
+            }
+            Ok(response)
+        }
+    }
+    let cluster = RecordedLiveSmokeCluster::new();
+    let fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(MemoryFsClient::new()));
+    let receipt = PathBuf::from("/receipts/stale.json");
+    let task = LiveK3sSmokeTask::new(
+        canonical_chart_config().helm,
+        cluster.k3s(),
+        cluster.helm(),
+        Stale(cluster.http()),
+        fs.clone(),
+    );
+    let result = task.run(recorded_smoke_input(
+        "smoke-stale",
+        "forge-hello-smoke-stale",
+        Some(receipt.clone()),
+    ));
+    assert!(
+        matches!(result,Err(K8sError::HttpProbe(ref detail)) if detail.contains("different release")),
+        "{result:?}"
+    );
+    assert!(cluster
+        .events()
+        .iter()
+        .any(|e| e.starts_with("k3s:delete-namespace")));
+    assert!(fs.read_bytes(receipt).is_err());
 }

@@ -1,0 +1,83 @@
+{{- if eq .Values.role "workspace-supervisor" }}
+{{- range $agent := list "codex" "grok" "agy" "muse" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: forge-{{ $agent }}-workspace-pods}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: PodTemplate}
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: [pods, pods/ephemeralcontainers]}
+  matchConditions:
+    - name: managed-workspace
+      expression: >-
+        request.namespace == 'cicd' && has(object.spec.volumes) && object.spec.volumes.exists(v,
+        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace') ||
+        (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
+        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence' && (!has(v.persistentVolumeClaim.readOnly) || !v.persistentVolumeClaim.readOnly)))
+  variables:
+    - name: writer
+      expression: has(object.metadata.labels) && 'forge.thedevex.com/workspace-agent' in object.metadata.labels
+    - name: cache
+      expression: >-
+        has(object.metadata.labels) && 'forge.thedevex.com/coverage-run' in object.metadata.labels &&
+        object.metadata.labels['forge.thedevex.com/coverage-run'].matches('^forge-{{ $agent }}-coverage-(implement|baseline|verify|login)-[0-9]+$') &&
+        !variables.writer
+  validations:
+    - expression: >-
+        !variables.cache || ((request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:job-controller']) &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
+          has(r.controller) && r.controller && r.kind == 'Job' && r.apiVersion == 'batch/v1' &&
+          r.name == object.metadata.labels['forge.thedevex.com/coverage-run'] && r.uid == object.metadata.labels['batch.kubernetes.io/controller-uid']) &&
+        !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence')) &&
+        {{ include "forge-runtime.cacheMounts" $ | replace "SPEC" "object.spec" | replace "RUN" "object.metadata.labels['forge.thedevex.com/coverage-run']" | indent 8 | trim }})
+      message: Existing coverage Jobs may only write their isolated cache or login home.
+    - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
+      message: Workspace Pods cannot acquire additional processes.
+    - expression: >-
+        !variables.writer || (object.metadata.labels['forge.thedevex.com/workspace-agent'] == '{{ $agent }}' &&
+        (request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:job-controller']) &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
+          has(r.controller) && r.controller && r.kind == 'Job' && r.apiVersion == 'batch/v1' &&
+          r.uid == object.metadata.labels['batch.kubernetes.io/controller-uid'] &&
+          r.name == 'forge-ws-' + object.metadata.labels['forge.thedevex.com/workspace-lease'].replace('-', '')) &&
+        object.spec.volumes == params.template.spec.volumes &&
+        object.spec.containers == params.template.spec.containers &&
+        object.spec.initContainers == params.template.spec.initContainers &&
+        object.spec.securityContext == params.template.spec.securityContext &&
+        object.spec.serviceAccountName == params.template.spec.serviceAccountName &&
+        object.spec.automountServiceAccountToken == false &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace))
+      message: Only the assigned canonical Job Pod may write its checkout or receive its grant.
+    - expression: >-
+        variables.writer || variables.cache || ((request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller']) &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,has(r.controller) && r.controller && r.kind == 'ReplicaSet' &&
+        r.apiVersion == 'apps/v1' && r.name.startsWith('forge-{{ $agent }}-proxy-smoke-')) &&
+        !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence')) &&
+        object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
+          object.spec.containers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
+            (!has(c.volumeMounts) || c.volumeMounts.all(m,m.name != v.name || (has(m.readOnly) && m.readOnly)))) &&
+          object.spec.initContainers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
+            (!has(c.volumeMounts) || c.volumeMounts.all(m,m.name != v.name ||
+              (c.name == 'stage-verified-bundle' && c.image == '{{ $.Values.proxyInfrastructure.image }}' &&
+               c.command == ['/usr/lib/forge/forge-proxy-bootstrap'] && (!has(c.args) || size(c.args) == 0) &&
+               m.subPath == 'binaries' && m.mountPath == '/workspace/binaries' &&
+               (!has(m.subPathExpr) || m.subPathExpr == '')))))))
+      message: The proxy may stage its binaries and may only read its checkout.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: forge-{{ $agent }}-workspace-pods}
+spec:
+  policyName: forge-{{ $agent }}-workspace-pods
+  validationActions: [Deny]
+  paramRef: {name: forge-{{ $agent }}-writer, namespace: cicd, parameterNotFoundAction: Deny}
+{{- end }}
+{{- end }}

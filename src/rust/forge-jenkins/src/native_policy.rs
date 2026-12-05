@@ -204,19 +204,104 @@ pub fn native_gate_contract(scope: &str) -> Result<String, String> {
     scope_kind(scope)?;
     Ok(format!("{NATIVE_PROFILE}:{scope}"))
 }
+/// Admit a protected main result for release consumers using the verifier's
+/// own ordered checks and derived phase evidence. Callers establish file
+/// custody and bind the returned evidence to their artifact or release order.
+pub fn verify_main_release_receipt(
+    receipt: &Value,
+    action: &str,
+    commit: &str,
+) -> Result<(), String> {
+    let hex = |text: &str, length| {
+        text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if !hex(commit, 40)
+        || action.is_empty()
+        || receipt["version"] != 4
+        || receipt["verification_profile"] != NATIVE_PROFILE
+        || receipt["gate_manifest_sha256"] != native_gate_contract("main")?
+        || receipt["action_id"] != action
+        || receipt["branch_scope"] != "main"
+        || receipt["candidate_commit"] != commit
+        || receipt["expected_main"] != commit
+        || !receipt["candidate_tree"]
+            .as_str()
+            .is_some_and(|s| hex(s, 40))
+        || !receipt["request_sha256"]
+            .as_str()
+            .is_some_and(|s| hex(s, 64))
+        || receipt["status"] != "passed"
+        || receipt["cleanup_confirmed"] != true
+        || receipt["coverage"] != native_coverage("main")?
+    {
+        return Err("receipt does not prove full verification of this main source".into());
+    }
+    verify_passing_main_phases(receipt)
+}
+
+/// The protected result and the post-merge provider's projected receipt carry
+/// the same ordered phase witnesses. A successful process exit alone cannot
+/// release a main verification reservation.
+pub fn verify_passing_main_phases(receipt: &Value) -> Result<(), String> {
+    verify_passing_phases("main", receipt)
+}
+
+/// Validate all executed phases against the installed scope policy before a
+/// protected result can authorize a branch or main write.
+pub fn verify_passing_phases(scope: &str, receipt: &Value) -> Result<(), String> {
+    if receipt.get("failure") != Some(&Value::Null) {
+        return Err(format!(
+            "native {scope} receipt lacks a successful completion"
+        ));
+    }
+    let phases = native_stage_evidence(scope, &receipt["checks"], None)?;
+    for key in ["phase_results", "passed_kinds", "failure_kind"] {
+        if receipt.get(key) != phases.get(key) {
+            return Err(format!("protected {scope} receipt has inconsistent {key}"));
+        }
+    }
+    Ok(())
+}
+
+/// Every admitted non-main source must produce a candidate-bound line measurement.
+pub fn requires_workspace_line_coverage(scope: &str) -> Result<bool, String> {
+    Ok(scope_kind(scope)? == "branch")
+}
+
 pub fn native_coverage(scope: &str) -> Result<Value, String> {
-    let kind = scope_kind(scope)?;
-    Ok(
-        json!({"scope":kind,"browser":if kind=="main"{"required"}else{"not_run"},
+    let branch = requires_workspace_line_coverage(scope)?;
+    Ok(coverage_for_pipeline(if branch {
+        crate::pipeline_policy::PipelineScope::Branch
+    } else {
+        crate::pipeline_policy::PipelineScope::Main
+    }))
+}
+
+/// Coverage scope labels persisted by the native v4 protocol.
+pub fn coverage_for_pipeline(scope: crate::pipeline_policy::PipelineScope) -> Value {
+    let kind = match scope {
+        crate::pipeline_policy::PipelineScope::Branch => "branch",
+        crate::pipeline_policy::PipelineScope::Main => "main",
+    };
+    json!({"scope":kind,"browser":if kind=="main"{"required"}else{"not_run"},
         "database":if kind=="main"{"required_zero_skips"}else{"not_run"},
-        "backend_suites":if kind=="main"{"rust"}else{"rust_memory"}}),
-    )
+        "backend_suites":if kind=="main"{"rust"}else{"rust_memory"}})
 }
 pub fn native_policy_descriptor() -> Value {
-    sorted_json(json!({"version":1,"verification_profile":NATIVE_PROFILE,
+    sorted_json(json!({"version":2,"verification_profile":NATIVE_PROFILE,
         "protected_paths":NATIVE_PROTECTED_PATHS,"protected_prefixes":NATIVE_PROTECTED_PREFIXES,
         "protected_basenames":NATIVE_PROTECTED_BASENAMES,"protected_substrings":NATIVE_PROTECTED_SUBSTRINGS,
         "protected_name_prefixes":NATIVE_PROTECTED_NAME_PREFIXES,
+        "main_release_inputs":{"roles":crate::release_inputs::roles(),
+            "build":crate::release_inputs::build_arguments(),"inventory_version":1},
+        "branch_workspace_measurement":{
+            "collector":"cargo-llvm-cov","collector_version":"0.9.2","workspace":"src/rust/Cargo.toml",
+            "test":crate::workspace_coverage::BUILD_AND_TEST,
+            "prebuild_runner":crate::workspace_coverage::PREBUILD_RUNNER,"precompiled_object_inventory":1,"separate_auxiliary_target":true,
+            "fresh_raw_profile":crate::workspace_coverage::RAW_PROFILE,
+            "report":crate::workspace_coverage::REPORT,"disable_disposable_postgres":true,
+            "exclusive_line_percent":crate::pipeline_policy::branch_line_threshold().exclusive_percent()
+        },
         "branch_phases":phases_for_scope("branch/descriptor"),"main_phases":phases_for_scope("main"),
         "branch_coverage":native_coverage("branch/descriptor").expect("fixed scope"),
         "main_coverage":native_coverage("main").expect("fixed scope")}))

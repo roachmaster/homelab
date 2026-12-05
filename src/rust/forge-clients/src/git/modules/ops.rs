@@ -9,6 +9,36 @@ use std::time::Duration;
 /// Object-safe type alias for [`GitClient`] backed by a dynamically selected process core.
 pub type BoxedGitClient = GitClient<SharedProcessIo>;
 
+pub(super) fn feature_ref(branch: &str) -> Result<String, GitError> {
+    let agent = branch.strip_prefix("feature/").unwrap_or_default();
+    if agent.is_empty()
+        || agent.len() > 63
+        || !agent
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(GitError::Process(ProcessError::InvalidRequest(
+            "invalid workspace feature branch".into(),
+        )));
+    }
+    Ok(format!("refs/heads/{branch}"))
+}
+
+pub(super) fn bundle_args(reference: &str) -> [&str; 10] {
+    [
+        "--no-replace-objects",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "pack.threads=1",
+        "bundle",
+        "create",
+        "--version=2",
+        "-",
+        reference,
+    ]
+}
+
 /// Dyn-compatible git facade exposed over a boot-selected process core.
 pub trait GitOps: Send + Sync {
     /// Inspect the active [`GitPolicy`].
@@ -24,6 +54,12 @@ pub trait GitOps: Send + Sync {
 
     /// Execute a git command with the policy's configured bounded timeout.
     fn run_bytes(&self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError>;
+
+    /// Export the named local branch as a self-contained bundle. The system
+    /// client bounds the pack stream separately from ordinary command output.
+    fn workspace_bundle(&self, repo: &Path, branch: &str) -> Result<Vec<u8>, GitError> {
+        self.run_bytes(repo, &bundle_args(&feature_ref(branch)?))
+    }
 
     /// Execute a git command with an explicit per-call bounded timeout override.
     fn run_bytes_with_timeout(
@@ -62,6 +98,10 @@ where
 
     fn run_bytes(&self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
         self.run_bytes(repo, args)
+    }
+
+    fn workspace_bundle(&self, repo: &Path, branch: &str) -> Result<Vec<u8>, GitError> {
+        GitClient::workspace_bundle(self, repo, branch)
     }
 
     fn run_bytes_with_timeout(

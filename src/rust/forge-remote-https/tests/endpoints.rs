@@ -309,10 +309,11 @@ fn raw_request(
     output
 }
 #[test]
-fn payload_mismatch_and_spoofed_identity_fields_fail_before_dispatch() {
+fn payload_mismatch_and_invalid_metadata_fail_before_dispatch() {
     for body in [
         r#"{"payload":"status"}"#,
-        r#"{"payload":"info","subject":"operator"}"#,
+        r#"{"payload":"info","subject":123}"#,
+        r#"{"payload":"info","subject":"a","subject":"b"}"#,
         r#"{"payload":"info","operation":"node.info","request_id":"body-route"}"#,
     ] {
         let certs = Certificates::new();
@@ -320,6 +321,23 @@ fn payload_mismatch_and_spoofed_identity_fields_fail_before_dispatch() {
         assert!(raw(&certs, address, body).contains("invalid_request"));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         server.join().unwrap().unwrap();
+    }
+}
+#[test]
+fn only_mapped_peer_identity_can_authorize_a_node_request() {
+    let certs = Certificates::new();
+    for (peer, claim, expected_calls, expected_response) in [
+        ("operator", "different-peer", 1, "test-os"),
+        ("unprivileged", "operator", 0, "forbidden"),
+    ] {
+        let mut config = certs.server_config(limits());
+        let ServerConfig::LoopbackMutualTls { identities, .. } = &mut config;
+        identities[0].subject = peer.into();
+        let (address, calls, server) = start_server(config, true, false);
+        let body = serde_json::json!({"payload":"info", "subject":claim});
+        assert!(raw(&certs, address, &body.to_string()).contains(expected_response));
+        server.join().unwrap().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
     }
 }
 #[test]
@@ -753,6 +771,20 @@ fn combined_optional_metadata_and_missing_headers_fail_before_body_limits() {
     server.join().unwrap().unwrap();
 }
 
+#[test]
+fn expired_routing_headers_take_precedence_over_body_decoding_and_limits() {
+    let certs = Certificates::new();
+    for body in [String::from("not-json"), "x".repeat(5000)] {
+        let (addr, calls, server) = start_server(certs.server_config(limits()), true, false);
+        let mut fields = metadata();
+        fields.truncate(fields.find("Forge-Expires-Unix-Ms:").unwrap());
+        fields.push_str("Forge-Expires-Unix-Ms: 1\r\n");
+        let response = raw_request(&certs, addr, "POST", "/forge/v1/dispatch", &fields, &body);
+        assert!(response.contains("expired"), "{response}");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        server.join().unwrap().unwrap();
+    }
+}
 #[test]
 fn repeated_identical_calls_produce_identical_replies() {
     let certs = Certificates::new();

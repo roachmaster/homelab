@@ -242,13 +242,24 @@ TCP/UDP 53. The existing node-local Cloudflare connector reaches the gateway's
 ClusterIP on 8791. Only `/forge/v1/dispatch` moves to the K3s origin. The current
 `/mcp` and OAuth traffic keeps its existing fallback.
 
-Supply the existing tunnel IDs in a file based on
+Supply the existing tunnel IDs, Zero Trust team name and MCP Access application audience in a file based on
 [the tunnel identity example](examples/cloudflare-tunnel-identity.example.yaml)
 and a scoped Cloudflare management token in a private file. Before applying,
 Forge checks the declared Service, ready endpoints, and that an unauthenticated
-request from the connector node receives a Bearer challenge. Serialize changes
+request directly to the configured dispatch origin returns HTTP 403 with `ingress_identity_required`. Serialize changes
 to the tunnel configuration because Cloudflare publishes the full document.
-Forge detects edits between reads before publication.
+The gateway chart accepts `gateway.accessPolicy`. The runtime chart accepts
+`accessPolicy` for the MCP and Portal roles. Supply `team_name`, the application's
+64-hex `audience`, and `jwks.keys` from the tenant's public signing keys. The
+single-operator Portal additionally requires its operator's Access `sub` in
+`operator_subject`. Helm mounts the policy read-only and rotates the Pod when
+the inline policy changes. To use an externally managed ConfigMap, provide
+`policy.json` in `forge-mcp-access` or `forge-portal-access` in the role's
+namespace and roll the role after a key change. Stage current and next public
+keys before rotation. The binaries load the policy before opening their listeners.
+Use a release built with origin verification for the protected cutover.
+
+Forge requires the application audience on both the dispatch route and the MCP/OAuth fallback. It refuses a conflicting application policy and detects edits between reads before publication. Rollback retains connector-side Access verification on the fallback.
 
 ```sh
 sudo forge-k8s load-balancer apply --file deploy/k8s/environments/mission-control/mcp-postgres.yaml --provider-file /etc/homelab-forge/k8s/cloudflare-tunnel.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml
@@ -324,7 +335,9 @@ credentials.
 
 For a node-local release, the `forge-runtime-build` chart builds a read-only
 main source snapshot in `cicd`, using its own offline Cargo cache and output
-directory. From the Mission Control checkout, `forge-k8s runtime-release-stage`
+directory. Give each build its own Helm release name. PostgreSQL proxy
+build Jobs now include the selected main commit in their names.
+From the Mission Control checkout, `forge-k8s runtime-release-stage`
 checks the completed Job and artifact digest, records the Job UID, and
 publishes the binary into a new directory under `/opt/homelab-forge/releases`.
 Staging requires a protected v1 receipt at
@@ -344,46 +357,42 @@ change requires a pod rollout because Forge reads the token at startup.
 The pod checks its loopback health endpoint and uses the database Unix
 socket. The role deployment does not require migration 55.
 
-### Agent proxy smoke workspaces
+### Agent proxy binary distribution
 
-The `forge-codex-proxy-smoke`, `forge-grok-proxy-smoke`,
-`forge-agy-proxy-smoke`, and `forge-muse-proxy-smoke` releases in `cicd` select
-`FORGE_ROLE=agent-proxy` and smoke mode. Each gets its own retained
-`forge-workspace-local` claim. Startup fetches only the agent's Homelab
-branch from the Mission Control checkout's fetched origin refs and
-fast-forwards the PVC checkout. Refresh the origin refs on the node before
-creating or replacing the pods to pick up newer commits.
+The four existing cicd releases retain their agent workspace claims. Each
+environment declaration supplies the identity and its persistent feature branch.
+The chart supplies the shared digest-pinned base image and mounts
+`forge-global-binaries` read-only in the init container. The distribution claim
+exposes an atomically published `latest` symlink. Both trusted startup tools
+come from the shared OCI image. Forge builds that image using
+`environments/mission-control/forge-proxy-base.yaml`. It admits each binary
+only with its protected main smoke receipt and a matching, root-owned
+`forge-runtime-<role>-<commit>/bin/forge-<role>` release. The common
+`proxyInfrastructure.image` digest currently identifies the earlier base.
+Protected main must publish and select the qualified image before rollout.
+Each version contains
+`<agent>/manifest.json` and a `bin/` tree including `forge-agent-proxy`, `forge-workspace-job`, and
+the vendor CLI named for the agent. The manifest records version, agent, and
+an array of relative file paths with lowercase SHA-256 digests.
 
-The init containers install the checksum-pinned CLI in `/workspace/bin`.
-Grok, Antigravity, and Muse also copy the named provider login files into
-`/workspace/home` with mode `0600`. Grok seeds its login file once and retains the credential
-from a later device sign-in on its PVC. Forge logs the checkout identity,
-the credential file modes, and the result of a bounded CLI version check.
-The running pod keeps the claim mounted read-only. The smoke deployment uses a base-image keepalive,
-denies ingress and egress, and has no Service or event-stream credentials.
+The init container verifies the staged executables on the retained PVC. It
+binds a Pod-local symlink to that immutable directory before the runtime starts.
+The running container receives the selection and workspace read-only. Credentials
+already on the claim stay there. Writer Jobs require separate lease admission.
+A missing global target permits reuse of a completely reverified local bundle.
+A missing distribution claim prevents Kubernetes from mounting the Pod at all.
+Promote the bootstrap and complete role bundle through the protected release
+workflow before applying these candidate declarations.
 
-Render and apply chart `forge-runtime` using the correspondingly named
-values file under `environments/mission-control`. Use `forge-k8s
-workload-logs` with `checkout-proof`, `volume-proof`, `verify-cli`, or
-`cli-version` to see the smoke evidence.
-
-`forge-k8s agent-smoke-check <codex|grok|agy|muse>` runs the CLI version and help
-commands in the live container and reports the current branch, clean
-worktree status and Codex ancestry. An optional `agentProxy.codex` block
-selects a local Codex commit to fetch from the node's Git object store.
-`mode: merge` checks the assigned branch, tracked worktree and index and
-previews the merge before updating the PVC checkout. `mode: fetch`
-stages the source ref for reconciliation while preserving the assigned
-branch tip. `mode: source-tree` accepts an explicitly selected local
-reconciliation commit after checking that it preserves both histories
-and has the exact Codex tree. The assigned checkout advances only by
-fast-forward. The modes operate offline and keep publication separate.
-
-The Codex smoke proxy requests a 64 GiB claim for workspace-wide
-coverage. It stages its standalone CLI and leaves provider credentials
-out of the pod. Like every other agent proxy, it tracks the tip of its
-branch: it fetches the published ref from the seed repository and
-fast-forwards its checkout to that tip.
+The staged agent can request one reconciliation turn through a Pod-local Unix
+socket. The trusted coordinator runs from the digest-pinned image
+at `/usr/lib/forge/forge-workspace-control` and uses the same peer-authenticated
+K3s PostgreSQL socket as the other Mission Control services. The coordinator
+has no checkout mount. Only this helper mounts the database socket and its
+per-agent JetStream credential. NetworkPolicy allows the Pod to reach the private
+NATS service on TCP 4222 and cluster DNS. The vendor process shares that network
+namespace and receives neither credential. Pending orders retain their writer until a trusted Job controller
+records both Kubernetes UIDs and the final Pod observation.
 
 ### Agent coverage jobs
 
@@ -459,10 +468,11 @@ runner and workers have their own lifecycle.
 `environments/mission-control/forge-ci.yaml` selects `FORGE_ROLE=ci` in
 `cicd`. The shared runtime copies `forge-ci-service` from the reviewed main
 release and checks its checksum. The `forge-runtime-build` chart selects the
-CI build Job with `role: ci`. `forge-k8s runtime-release-stage --role ci`
-checks that Job, the binary, and the protected `<commit>.ci-smoke.json`
-receipt before returning release values. The receipt binds the `ci` role,
-`bin/forge-ci-service`, its digest and confirmed cleanup to that main commit.
+CI build Job with `role: ci`. `forge-k8s runtime-release-stage --role ci --main-action <uuid>`
+checks the current protected main receipt, source tree and captured bundle, the
+attested registry and build Job, the binary, and the action-specific v2 smoke
+receipt before returning release values. The receipt records the smoke Job,
+Pod and namespace, successful cleanup and the artifact digest.
 Populate `release` before using `forge-k8s helm-render` and
 `forge-k8s helm-apply` with chart `forge-runtime`, namespace `cicd` and
 release `forge-ci-planner`.
@@ -475,6 +485,23 @@ readiness using an authenticated main plan request. `/readyz` checks the
 listener. `/health` requires the bearer and reports the service mode.
 Planning mode denies verification submissions and has no verifier process,
 database mount or Kubernetes API credential.
+
+Use `forge-k8s runtime-release-verify-ci` with the protected
+`--main-action`, the matching `--commit`, and the build's `--artifact`
+and `--sha256`. Forge resolves the pinned Cargo registry from the existing
+native verifier release in `cicd`. It checks the full main result and
+reconstructs its captured source bundle in a disposable
+namespace. The rebuild must reproduce the artifact digest before Forge
+runs the planner smoke. The smoke Job checks the copied binary digest,
+HTTP 401 without a token, and the authenticated main plan. Forge confirms namespace removal
+before publishing the protected receipt used by `runtime-release-stage`.
+It also records a protected attestation binding the rebuilt digest to the
+selected build Job.
+
+For a diagnostic smoke in `cicd`, render the same chart with `role: ci`,
+`sourceCommit`, `sha256`, `artifact` and the digest-pinned base `image`.
+Use release `forge-ci-smoke-<first-eight-commit-characters>`. Remove it
+with Forge once the three checks are recorded.
 
 Mission Control's isolated preview uses release `forge-ci-preview` in
 `cicd` and overlays `forge-ci-preview.yaml` after `forge-ci.yaml`. Forge
@@ -524,7 +551,7 @@ inspection request using the portal client identity.
 The `forge-jetstream` chart declares the private broker in `cicd`. It
 uses one file-backed replica, a retained PVC, and separate credentials
 for stream administration, publication, task consumption, and release
-consumption. Forge looks up the broker's private Service and admin Secret
+consumption, plus a separate account and inbox for each workspace coordinator. Forge looks up the broker's private Service and admin Secret
 through its Kubernetes I/O client.
 
 ```sh
@@ -532,7 +559,7 @@ sudo forge-k8s helm-apply --release forge-jetstream --namespace cicd --chart for
 sudo forge-k8s jetstream-configure --file deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
-The second command verifies the task work-queue and release replay
+The second command verifies the task work-queue, release and declared workspace replay
 policies and creates the declared pull consumers. A repeat confirms
 matching resources. An incompatible existing configuration is reported
 before the affected stream or consumer is replaced.
@@ -546,6 +573,13 @@ receipt for `runtime-release-stage --role event-relay`, the reviewed
 PostgreSQL peer and migration configuration, and explicit enrollment of
 the task owner in the relay's PostgreSQL scope. The relay acknowledges
 publication in PostgreSQL after JetStream stores the message.
+
+M67 reserves confirmed-merge wakeups for the relay under its enrolled owner.
+The dedicated FORGE_WORKSPACES stream broadcasts the project and stable event ID.
+Each installed coordinator reads its own durable consumer and wakes the same
+socket handler used during startup. It acknowledges after its PostgreSQL turn.
+Polling still reconciles the durable desired revision when the broker is offline.
+The Job admission is a separate step from launching a writer Pod.
 
 A JetStream-enabled worker reads `FORGE_WORKER_JETSTREAM_URL` and its
 mounted worker credential directory from
@@ -563,3 +597,33 @@ and broker outages.
    - Tier 2 (`component_workflows`): `MemoryProcessClient` + `MemoryFsClient` + `MemoryHttpProbeClient` driving every `forge-k8s` Task.
    - Tier 3 (`static_helm_contract`): static manifest & contract verification (`--ignored` runs real `helm lint`/`helm template` when `helm` is present).
    - Tier 4 (`live_k3s_smoke`): `#[ignore]` live cluster smoke gated by `FORGE_K8S_LIVE_SMOKE=1` with isolated timestamped namespace and confirmed cleanup.
+
+### Release source promotion
+
+After schema 79, the publication worker can advance the release ref for a
+registered repository. Enable source observation in the worker and apply
+`environments/mission-control/forge-release-ref-access.yaml` through the
+reviewed Forge PostgreSQL management workflow. The declaration requires
+the existing observation and post-merge verification grants. The writer
+uses its existing scoped GitHub identity. It records its attempt before
+submitting a create-only or fast-forward request, then reads the exact
+upstream ref before queuing a build. A lost response is recoverable on
+the next observation. The build order identifies the source, tree and
+protected main receipt. Role artifact activation has its own admission.
+
+The Mission Control broker issues each release consumer a separate
+`forge-jetstream-release-<role>` Secret. A release role can pull and
+acknowledge its own durable, and can receive replies on its own inbox
+prefix. The chart retains existing Secrets across upgrades. The release
+roles in the stream declaration correspond to the broker chart's
+`files/release-roles.json`. Configure each service with its own role
+identity when enabling its subscriber.
+
+The broker's Secret in `cicd` supplies the password for each role.
+The chart projects only that role's credential into its runtime namespace.
+Portal, MCP and the source agent use `mission-control`, pg-proxy uses
+`database`, and CI uses `cicd`. A release subscriber Pod uses
+`app.kubernetes.io/name=forge-release-<role>` and
+`forge.thedevex.com/release-consumer=<role>`. Its dedicated network policy
+permits the broker on TCP 4222 and cluster DNS. Projected credentials do
+not confer an activation or publication grant.

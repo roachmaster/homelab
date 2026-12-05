@@ -12,6 +12,11 @@ fn stage_verification(fixture: &mut DeliveryFixture) -> Value {
 
     fixture.port.spool_group = fixture_spool_group;
     std::fs::create_dir_all(&fixture.port.config.spool_root).unwrap();
+    std::fs::set_permissions(
+        &fixture.port.config.spool_root,
+        std::os::unix::fs::PermissionsExt::from_mode(0o750),
+    )
+    .unwrap();
     let bundle = fixture
         .port
         .config
@@ -190,5 +195,178 @@ fn verification_rejects_conflicting_replay_and_cannot_follow_a_result_symlink() 
     );
     let result = fixture.port.verify(&request, &lease_ok);
     assert_eq!(result.unwrap_err().to_string(), "Unsafe delivery file");
+    fixture.assert_finished();
+}
+
+/// Capture exactly the protected result-file read. Spooling, build observation,
+/// request binding, and the decision to expose a successful pass run normally.
+struct MainResult {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl IoClient for MainResult {
+    type Request = PassProofRead;
+    type Response = Vec<u8>;
+    type Error = WorkError;
+
+    fn execute(&self, request: PassProofRead) -> Result<Vec<u8>, WorkError> {
+        assert_eq!(
+            request,
+            PassProofRead::VerificationResult {
+                path: self.path.clone()
+            }
+        );
+        Ok(self.bytes.clone())
+    }
+}
+
+#[test]
+fn native_main_observation_requires_the_original_verifiers_explicit_success() {
+    use forge_jenkins::native_policy::{
+        native_gate_contract, native_stage_evidence, NATIVE_PROFILE,
+    };
+
+    let mut fixture = DeliveryFixture::new();
+    let mut request = stage_verification(&mut fixture);
+    fixture.port.config.verification_profile = NATIVE_PROFILE.into();
+    request["verification_profile"] = json!(NATIVE_PROFILE);
+    request["integration_base"] = request["candidate_commit"].clone();
+    request["branch_scope"] = json!("main");
+    request["gate_manifest_sha256"] = json!(native_gate_contract("main").unwrap());
+    let params = fixture.port.parameters(&request).unwrap();
+    let build = |running| json!({"number":93,"queue_id":74,"building":running,"result":"SUCCESS","parameters":params});
+    fixture.observation(vec![], vec![build(true)]);
+    assert_eq!(
+        fixture.port.verify(&request, &lease_ok).unwrap()["status"],
+        "pending"
+    );
+
+    let spool = fixture
+        .port
+        .config
+        .spool_root
+        .join(ACTION)
+        .join("request.json");
+    let bytes = std::fs::read(spool).unwrap();
+    let mut full: Value = serde_json::from_slice(&bytes).unwrap();
+    let plan = contract_for_config(&fixture.port.config)
+        .unwrap()
+        .plan("main")
+        .unwrap();
+    full["checks"] = json!(plan
+        .checks
+        .iter()
+        .enumerate()
+        .map(|(index, argv)| json!({"index":index,"argv":argv,"returncode":0}))
+        .collect::<Vec<_>>());
+    full["coverage"] = plan.coverage().unwrap();
+    full["cleanup_confirmed"] = json!(true);
+    full["request_sha256"] = json!(sha256_hex(&bytes));
+    full["status"] = json!("passed");
+    full["log_sha256"] = json!("a".repeat(64));
+    let phases = native_stage_evidence("main", &full["checks"], None).unwrap();
+    for key in ["passed_kinds", "failure_kind", "phase_results"] {
+        full[key] = phases[key].clone();
+    }
+    let path = fixture
+        .port
+        .config
+        .results_root
+        .join(format!("{ACTION}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::File::create(&path).unwrap();
+
+    for explicit_success in [false, true] {
+        if explicit_success {
+            full["failure"] = Value::Null;
+        }
+        let raw = serde_json::to_vec(&full).unwrap();
+        fixture.port.pass_files = Box::new(MainResult {
+            path: path.clone(),
+            bytes: raw.clone(),
+        });
+        fixture.observation(vec![], vec![build(false)]);
+        let observed = fixture.port.verify(&request, &lease_ok);
+        if explicit_success {
+            let observed = observed.unwrap();
+            assert_eq!(observed["status"], "passed");
+            assert_eq!(
+                observed["receipt"]["check_receipt_sha256"],
+                sha256_hex(&raw)
+            );
+            assert_eq!(
+                observed["receipt"]["phase_results"],
+                phases["phase_results"]
+            );
+        } else {
+            assert_eq!(
+                observed.unwrap_err().to_string(),
+                "native main receipt lacks a successful completion"
+            );
+        }
+        fixture.assert_finished();
+    }
+}
+
+#[test]
+fn interrupted_spool_copy_resumes_without_replacing_a_committed_verifier_input() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mut fixture = DeliveryFixture::new();
+    let request = stage_verification(&mut fixture);
+    let packet = fixture.port.config.spool_root.join(ACTION);
+    std::fs::create_dir(&packet).unwrap();
+    std::fs::set_permissions(&packet, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let bundle = packet.join("candidate.bundle");
+    // The old uncommitted format could leave only the beginning of the frozen file.
+    std::fs::write(&bundle, b"candidate ").unwrap();
+    std::fs::set_permissions(&bundle, std::fs::Permissions::from_mode(0o440)).unwrap();
+    let (_, first) = fixture.port.submission(&request).unwrap();
+    assert_eq!(std::fs::read(&bundle).unwrap(), b"candidate bundle fixture");
+    let manifest = packet.join("request.json");
+    let ids = || [&bundle, &manifest].map(|p| std::fs::metadata(p).unwrap().ino());
+    let original = ids();
+    let next = packet.join(".forge-packet-next");
+    std::fs::hard_link(&manifest, &next).unwrap();
+    assert_eq!(std::fs::metadata(&manifest).unwrap().nlink(), 2);
+    assert_eq!(fixture.port.submission(&request).unwrap().1, first);
+    assert_eq!(ids(), original);
+    assert!(!next.exists());
+    assert_eq!(std::fs::metadata(&manifest).unwrap().nlink(), 1);
+    // Even an authorized replay cannot repair or rebind an already visible request.
+    std::fs::remove_file(&bundle).unwrap();
+    assert!(fixture.port.submission(&request).is_err());
+    assert!(!bundle.exists());
+    assert_eq!(std::fs::metadata(&manifest).unwrap().ino(), original[1]);
+    fixture.assert_finished();
+}
+
+#[test]
+fn an_unconfirmed_lease_or_a_conflicting_spool_never_launches_verification() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut fixture = DeliveryFixture::new();
+    let request = stage_verification(&mut fixture);
+    let packet = fixture.port.config.spool_root.join(ACTION);
+    assert!(fixture
+        .port
+        .verify(&request, &|| Err(DeliveryError::value("lease lost")))
+        .is_err());
+    assert!(!packet.exists());
+    std::fs::create_dir(&packet).unwrap();
+    std::fs::set_permissions(&packet, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let lock = std::fs::File::open(&packet).unwrap();
+    lock.lock().unwrap();
+    assert!(matches!(
+        fixture.port.verify(&request, &lease_ok),
+        Err(DeliveryError::Unavailable(_))
+    ));
+    assert!(!packet.join("request.json").exists());
+    lock.unlock().unwrap();
+    let bundle = packet.join("candidate.bundle");
+    std::fs::write(&bundle, b"other").unwrap();
+    std::fs::set_permissions(&bundle, std::fs::Permissions::from_mode(0o440)).unwrap();
+    assert!(fixture.port.verify(&request, &lease_ok).is_err());
+    assert_eq!(std::fs::read(bundle).unwrap(), b"other");
+    assert!(!packet.join("request.json").exists());
     fixture.assert_finished();
 }

@@ -67,6 +67,7 @@ pub struct ActorFactory {
     pub config_path: PathBuf,
 }
 
+mod main_proof;
 mod ops;
 mod stages;
 

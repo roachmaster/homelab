@@ -58,3 +58,8 @@ Feature: Forge records each outbox publication after its JetStream acknowledgmen
     When the relay retries after the failed store write
     Then the relay reports the store failure and eventually confirms both committed events
     And the already published event retains its identity on retry
+
+  Scenario: A replacement relay recovers a release whose broker acknowledgment was not recorded
+    Given the outbox can supply a committed release and lose its first confirmation write
+    When a fresh relay reconciles that release after the store failure
+    Then the relay publishes the same release identity again and records a single successful confirmation

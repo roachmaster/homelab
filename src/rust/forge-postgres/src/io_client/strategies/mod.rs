@@ -7,6 +7,7 @@ mod native;
 mod notifications;
 mod proxy_notifications;
 mod proxy_query;
+mod schema_check;
 #[cfg(test)]
 mod scripted;
 mod session;

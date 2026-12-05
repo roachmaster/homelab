@@ -622,9 +622,11 @@ dependencies = [
  "forge-clients",
  "forge-core",
  "forge-ide",
+ "forge-ide-web-host",
  "forge-macros",
  "forge-remote",
  "forge-remote-https",
+ "forge-scene",
  "nix 0.31.3",
  "rcgen",
  "rustls",
@@ -691,10 +693,14 @@ name = "forge-clients"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "base64 0.22.1",
  "forge-core",
  "forge-macros",
  "futures-util",
  "nix 0.31.3",
+ "ring",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -751,6 +757,7 @@ name = "forge-host"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-clients",
  "forge-core",
  "forge-jenkins",
  "forge-mcp-db",
@@ -812,6 +819,7 @@ name = "forge-ide-web-host"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-clients",
  "forge-core",
  "forge-ide",
  "forge-ide-ui",
@@ -865,6 +873,7 @@ version = "0.1.0"
 dependencies = [
  "forge-clients",
  "forge-core",
+ "forge-jenkins",
  "forge-macros",
  "serde",
  "serde_json",
@@ -910,6 +919,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "forge-clients",
  "forge-core",
  "forge-macros",
  "forge-mcp",
@@ -1025,6 +1035,7 @@ dependencies = [
 name = "forge-scene"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "forge-ci-service",
  "forge-clients",
  "forge-core",
@@ -1043,6 +1054,7 @@ dependencies = [
  "forge-work",
  "forge-work-publication",
  "forge-work-worker",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -1157,6 +1169,7 @@ dependencies = [
  "forge-macros",
  "forge-usage",
  "nix 0.31.3",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "uuid",
@@ -3527,6 +3540,7 @@ checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
+ "serde_core",
  "sha1_smol",
  "wasm-bindgen",
 ]

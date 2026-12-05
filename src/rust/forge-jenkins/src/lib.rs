@@ -20,8 +20,10 @@ mod observation;
 pub mod pipeline_policy;
 #[cfg(feature = "provisioning")]
 pub mod provisioning;
+pub mod release_inputs;
 pub mod store;
 pub mod strict_json;
+pub mod workspace_coverage;
 
 #[cfg(feature = "http")]
 pub mod http;

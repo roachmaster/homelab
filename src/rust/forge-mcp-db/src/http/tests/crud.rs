@@ -98,6 +98,7 @@ fn gateway(method: &str, path: &str, destination: &str, payload: Option<Value>) 
         ("Forge-Contract-Version", "1"),
         ("Forge-Destination", destination),
         ("Forge-Request-Id", "crud-fixture"),
+        ("Forge-Correlation-Id", "crud-parent"),
     ]);
     request(
         method,
@@ -160,6 +161,16 @@ fn all_four_http_methods_use_the_configured_task_and_owner_scope() {
         replies.iter().map(|reply| reply.status).collect::<Vec<_>>(),
         [201, 200, 200, 200]
     );
+    assert!(replies.iter().all(|reply| {
+        reply
+            .head
+            .lines()
+            .any(|line| line == "Forge-Request-Id: crud-fixture")
+            && reply
+                .head
+                .lines()
+                .any(|line| line == "Forge-Correlation-Id: crud-parent")
+    }));
     assert_eq!(replies[0].body["row"]["id"], ID);
     assert_eq!(replies[1].body["rows"][0]["fields"]["label"], "first");
     assert_eq!(replies[2].body["row"]["revision"], 2);
@@ -220,5 +231,7 @@ fn mismatches_bad_metadata_and_ungranted_resources_make_no_database_calls() {
         replies.iter().map(|reply| reply.status).collect::<Vec<_>>(),
         [405, 400, 400, 403, 401]
     );
+    assert!(replies[3].head.contains("Forge-Request-Id: crud-fixture"));
+    assert!(!replies[0].head.contains("Forge-Request-Id"));
     assert!(db.requests.lock().unwrap().is_empty());
 }

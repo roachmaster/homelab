@@ -279,13 +279,31 @@ impl DeliveryFixture {
         &self.port.config.projects["homelab"].canonical_repo
     }
 
+    fn update_main(&self) {
+        self.api(
+            "GET",
+            "",
+            None,
+            json!({"full_name":"lrocha/homelab","node_id":"repo-node"}),
+        );
+        self.api("POST","graphql",Some(json!({"query":"mutation ForgeUpdateMain($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}","variables":{"input":{
+            "clientMutationId":CANDIDATE,"repositoryId":"repo-node","refUpdates":[{
+                "name":"refs/heads/main","beforeOid":BASE,"afterOid":CANDIDATE,"force":false
+            }]
+        }}})),json!({"data":{"updateRefs":{"clientMutationId":CANDIDATE}}}));
+    }
+
     fn api(&self, method: &str, path: &str, input: Option<Value>, response: Value) {
         let mut argv = vec![
             "/usr/bin/gh".into(),
             "api".into(),
             "--method".into(),
             method.into(),
-            format!("repos/lrocha/homelab/{path}"),
+            match path {
+                "" => "repos/lrocha/homelab".into(),
+                "graphql" => "graphql".into(),
+                suffix => format!("repos/lrocha/homelab/{suffix}"),
+            },
         ];
         if input.is_some() {
             argv.extend(["--input".into(), "-".into()]);
@@ -760,13 +778,20 @@ fn merge_reobserves_advanced_main_before_deciding_replay_or_new_review() {
         fixture.fetch_main(ADVANCED);
         fixture.git(
             Some(fixture.canonical()),
-            &["merge-base", "--is-ancestor", CANDIDATE, ADVANCED],
+            &[
+                "rev-list",
+                "--max-count=1",
+                "--count",
+                CANDIDATE,
+                "--not",
+                ADVANCED,
+            ],
             None,
-            if already_merged {
-                Ok(vec![])
+            Ok(if already_merged {
+                b"0\n".to_vec()
             } else {
-                Err(PublicationError::new("fixture_cannot_prove_ancestry"))
-            },
+                b"1\n".to_vec()
+            }),
         );
         let outcome = fixture.port.merge(&valid_merge(), &lease_ok).unwrap();
         assert_eq!(
@@ -785,7 +810,13 @@ fn merge_reobserves_advanced_main_before_deciding_replay_or_new_review() {
 
 #[test]
 fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_reviewed_ref() {
-    for outcome in ["remote_changed", "main_changed", "pending", "merged"] {
+    for outcome in [
+        "remote_changed",
+        "main_changed",
+        "pending",
+        "merged",
+        "invalid_readback",
+    ] {
         let mut fixture = DeliveryFixture::new();
         fixture.main(BASE);
         fixture.git(
@@ -827,14 +858,13 @@ fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_review
                 BASE
             });
         }
-        if matches!(outcome, "pending" | "merged") {
-            fixture.api(
-                "PATCH",
-                "git/refs/heads/main",
-                Some(json!({"sha":CANDIDATE, "force":false})),
-                json!({}),
-            );
-            fixture.main(if outcome == "merged" { CANDIDATE } else { BASE });
+        if matches!(outcome, "pending" | "merged" | "invalid_readback") {
+            fixture.update_main();
+            if outcome == "invalid_readback" {
+                fixture.api("GET", "git/ref/heads/main", None, json!({"ref":"wrong"}));
+            } else {
+                fixture.main(if outcome == "merged" { CANDIDATE } else { BASE });
+            }
         }
         let result = fixture.port.merge(&valid_merge(), &lease_ok);
         if outcome == "remote_changed" {
@@ -843,7 +873,14 @@ fn merge_checks_remote_candidate_and_reobserves_main_after_publishing_the_review
                 "Remote candidate identity changed"
             );
         } else {
-            assert_eq!(result.unwrap()["status"], outcome);
+            assert_eq!(
+                result.unwrap()["status"],
+                if outcome == "invalid_readback" {
+                    "pending"
+                } else {
+                    outcome
+                }
+            );
         }
         fixture.assert_finished();
     }
@@ -933,3 +970,9 @@ mod candidate_workflow_tests;
 
 #[path = "worker_flow_tests.rs"]
 mod worker_flow_tests;
+
+#[path = "release_baseline_tests.rs"]
+mod release_baseline;
+
+#[path = "merge_line_coverage_tests.rs"]
+mod line_coverage;

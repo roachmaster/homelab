@@ -62,7 +62,13 @@ impl PgProxyDatabase {
         let (client, connection) = super::open(&self.pg_config(role))
             .await
             .map_err(|_| ProxyError::Database)?;
-        Ok((client, self.runtime.spawn(connection)))
+        let driver = self.runtime.spawn(connection);
+        if super::schema_check::check(&client, role).await.is_err() {
+            driver.abort();
+            let _ = driver.await;
+            return Err(ProxyError::Database);
+        }
+        Ok((client, driver))
     }
 }
 
@@ -116,6 +122,7 @@ impl IoClient for PgProxyDatabase {
                     "SET TRANSACTION READ ONLY; SET LOCAL statement_timeout='30s'; SET LOCAL lock_timeout='5s'"
                 };
                 tx.batch_execute(limits).await.map_err(|_| ProxyError::Database)?;
+                super::schema_check::check(&tx, &query.role).await.map_err(|_|ProxyError::Database)?;
                 tx.query_one("SELECT set_config('forge.coding_owner',$1,true)", &[&query.owner])
                     .await.map_err(|_| ProxyError::Database)?;
                 let params: Vec<WireText> = query.params.iter().map(|p| WireText(p.as_deref())).collect();

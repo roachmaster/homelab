@@ -9,6 +9,17 @@ fn exact_main_result_requires_identity_coverage_all_checks_and_cleanup() {
     let receipt = fixture::passed(&request);
     assert!(validate_request(&job, &request).is_ok());
     assert!(passed_receipt(&request, &receipt));
+    for field in ["failure", "failure_kind", "passed_kinds", "phase_results"] {
+        let mut missing = receipt.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(!passed_receipt(&request, &missing), "missing {field}");
+    }
+    let mut other_policy = request.clone();
+    other_policy["gate_manifest_sha256"] = json!("forge-sdlc-jenkins-v4:branch/grok");
+    let mut other_receipt = receipt.clone();
+    other_receipt["gate_manifest_sha256"] = other_policy["gate_manifest_sha256"].clone();
+    assert!(validate_request(&job, &other_policy).is_err());
+    assert!(!passed_receipt(&other_policy, &other_receipt));
     for (key, value) in [
         ("action_id", json!(uuid::Uuid::from_u128(90).to_string())),
         ("candidate_commit", json!("d".repeat(40))),
@@ -16,6 +27,9 @@ fn exact_main_result_requires_identity_coverage_all_checks_and_cleanup() {
         ("expected_main", json!("d".repeat(40))),
         ("branch_scope", json!("detached")),
         ("coverage", json!({})),
+        ("failure", json!("cancelled_or_timed_out")),
+        ("phase_results", json!([])),
+        ("passed_kinds", json!(["tests"])),
         ("checks", json!([])),
         ("cleanup_confirmed", json!(false)),
         ("result_version", json!(3)),

@@ -1,0 +1,29 @@
+sequenceDiagram
+    actor Caller
+    participant MCP as MCP gateway
+    participant Runner as Forge work ingress
+    participant PG as PostgreSQL
+    participant Relay as Forge outbox relay
+    participant NATS as JetStream
+    participant Worker as Forge coding worker
+    Caller->>MCP: Submit planning task with caller key
+    MCP->>MCP: Verify scope and submission grant
+    MCP->>Runner: Send correlated request with scoped key
+    Runner->>PG: Commit task, queued event and eligible outbox record
+    PG-->>Runner: Durable outcome
+    Runner-->>MCP: Correlated accepted receipt
+    MCP-->>Caller: Task UUID and initial queued sequence
+    Relay->>PG: Read pending event
+    Relay->>NATS: Publish with stable event identity
+    NATS-->>Relay: Publish acknowledgment
+    Relay->>PG: Record confirmation
+    Note over NATS,Worker: Delivery requires the configured worker subscription
+    NATS-->>Worker: Deliver eligible notification
+    Worker->>PG: Resolve ownership before acknowledging
+    PG-->>Worker: Acquired, deferred, or resolved
+    alt PostgreSQL committed ownership or resolution
+        Worker->>NATS: Acknowledge on the session that pulled the message
+    else Claim is deferred or the database is unavailable
+        Worker->>NATS: NAK with delay
+    end
+    Note over Worker,NATS: A slow claim sends in-progress before expiry. Redelivery keeps the event ID.

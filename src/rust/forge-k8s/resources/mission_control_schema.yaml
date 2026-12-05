@@ -7,24 +7,29 @@ phases:
     database: postgres
     role: postgres
     skip_if_migration: 0
+    preflight_script: ""
     scripts: [provision.sql]
   - name: migrate
     database: forge_agent
     role: forge_agent_owner
     skip_if_migration: 0
+    preflight_script: apply.sql
     scripts: [apply.sql, management/grant-runner.sql]
   - name: verify-schema
     database: forge_agent
     role: forge_agent_owner
     skip_if_migration: 0
+    preflight_script: ""
     scripts: [management/verify.sql]
   - name: verify-runner
     database: forge_agent
     role: forge_agent
     skip_if_migration: 0
+    preflight_script: ""
     scripts: [management/verify-runner-privileges.sql]
   - name: verify-behavior
     database: forge_agent
     role: forge_agent
     skip_if_migration: 55
+    preflight_script: ""
     scripts: [tests/schema.sql]

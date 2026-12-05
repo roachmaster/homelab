@@ -58,6 +58,7 @@ pub enum SessionAuth {
 }
 #[derive(Clone, Debug)]
 pub struct HostConfig {
+    pub access: Option<forge_clients::access::AccessVerifier>,
     pub bind: SocketAddr,
     /// Explicit HTTPS browser origin behind a trusted, access-controlled local
     /// reverse proxy. The listener still binds loopback; forwarded headers are
@@ -79,6 +80,15 @@ pub struct HostConfig {
 }
 impl HostConfig {
     pub fn validate(&self) -> Result<(), HostError> {
+        if self
+            .access
+            .as_ref()
+            .is_some_and(|policy| !policy.has_operator())
+        {
+            return Err(HostError::Configuration(
+                "portal Access policy requires the operator subject",
+            ));
+        }
         if let Some(origin) = &self.public_origin {
             https_authority(origin)?;
         }
@@ -394,6 +404,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
     let config = HostConfig {
         bind: f.bind,
         public_origin: f.public_origin,
+        access: None,
         session_auth: f.session_auth,
         assets: resolve(base, &f.assets),
         alternate_cooked_assets: f.alternate_cooked_assets.map(|path| resolve(base, &path)),

@@ -13,6 +13,7 @@ use crate::delivery_stores::{
     DeliveryStorePort, MergeStorePort, NativeMergeFailureError, PostMergeStorePort,
     StageEvidencePort,
 };
+use crate::delivery_stores::{ReleaseRefAttempt, ReleaseRefOutcome, ReleaseRefTarget};
 use crate::publication_clients::ProviderError;
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
@@ -231,6 +232,35 @@ impl IoClient for MemoryPublicationFs {
                 state.files.insert(path, raw);
                 Ok(PublicationFsResponse::Written)
             }
+            PublicationFsRequest::PublishVerificationPacket {
+                directory,
+                bundle,
+                request,
+                ..
+            } => {
+                let data = directory.join("candidate.bundle");
+                let record = directory.join("request.json");
+                if let Some(saved) = state.files.get(&record) {
+                    if saved != &request || state.files.get(&data) != Some(&bundle) {
+                        return Err(PublicationFsError::Invalid(
+                            "CI submission identity conflict".into(),
+                        ));
+                    }
+                } else {
+                    if state
+                        .files
+                        .get(&data)
+                        .is_some_and(|saved| !bundle.starts_with(saved))
+                    {
+                        return Err(PublicationFsError::Invalid(
+                            "CI submission identity conflict".into(),
+                        ));
+                    }
+                    state.files.insert(data, bundle);
+                    state.files.insert(record, request);
+                }
+                Ok(PublicationFsResponse::Written)
+            }
             PublicationFsRequest::ReadIdentitySnapshot { path, maximum, .. } => {
                 let value = state
                     .snapshots
@@ -292,6 +322,9 @@ struct FakeStoreState {
     release_jobs: VecDeque<Value>,
     post_merge_jobs: VecDeque<Value>,
     project_heads: BTreeMap<String, Value>,
+    release_candidates: BTreeMap<uuid::Uuid, Value>,
+    promoted_builds: BTreeMap<uuid::Uuid, String>,
+    source: release_source::SourcePromotions,
     finished: Vec<(String, String, Value)>,
     recorded_evidence: Vec<(Value, Vec<Value>)>,
 }
@@ -386,6 +419,17 @@ impl MergeStorePort for FakeStore {
         Ok(json!({ "job": job, "intent": intent }))
     }
 
+    fn merge_observed_base(&self, job: &Value, observed: &str) -> Result<bool, ProviderError> {
+        if job["intent"]["expected_main"].as_str() != Some(observed) {
+            return Ok(false);
+        }
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).finished.push((
+            "merge".into(), "observed_base".into(),
+            json!({"merge_id": job["merge_id"], "lease_token": job["lease_token"], "observed": observed}),
+        ));
+        Ok(true)
+    }
+
     fn merge_finish(
         &self,
         job: &Value,
@@ -472,20 +516,65 @@ impl DeliveryStorePort for FakeStore {
         tree_sha: &str,
         _expected_previous_commit: Option<&str>,
     ) -> Result<Value, ProviderError> {
-        let entry = json!({
-            "project_alias": project_alias,
-            "repository": repository,
-            "commit_sha": commit_sha,
-            "tree_sha": tree_sha,
-        });
-        self.state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let prior = state.project_heads.get(project_alias);
+        let verification = prior
+            .filter(|head| head["commit_sha"] == commit_sha && head["tree_sha"] == tree_sha)
+            .and_then(|head| head["verification_id"].as_str())
+            .and_then(|id| uuid::Uuid::parse_str(id).ok());
+        let entry = json!({"project_alias":project_alias,"repository":repository,"due":prior.is_some_and(|h| h["due"]==true),"commit_sha":commit_sha,
+            "tree_sha":tree_sha,"verification_id":verification,"candidate_due":verification.is_some_and(|id| !state.release_candidates.contains_key(&id)),
+            "release_build_due":verification.is_some_and(|id| !state.promoted_builds.contains_key(&id)) || state.release_candidates.iter().any(|(id,c)|c["project"]==project_alias && c["repository"]==repository && !state.promoted_builds.contains_key(id))});
+        state
             .project_heads
             .insert(project_alias.to_string(), entry.clone());
         Ok(entry)
     }
 
+    fn record_release_candidate(
+        &self,
+        observation: crate::delivery_stores::ObservedReleaseCandidate<'_>,
+    ) -> Result<bool, ProviderError> {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .project_heads
+            .get(observation.project)
+            .is_none_or(|head| {
+                head["commit_sha"] != observation.commit || head["tree_sha"] != observation.tree
+            })
+        {
+            return Ok(false);
+        }
+        state.release_candidates.entry(observation.verification).or_insert_with(|| json!({"project":observation.project,"repository":observation.repository,"commit":observation.commit,"tree":observation.tree,"release":observation.release_baseline}));
+        Ok(true)
+    }
+    fn observe_release_head(
+        &self,
+        project: &str,
+        repository: &str,
+        promoted: &str,
+        on_main: bool,
+    ) -> Result<bool, ProviderError> {
+        Ok(self.observe_source(project, repository, promoted, on_main))
+    }
+    fn next_release_ref(
+        &self,
+        project: &str,
+        repo: &str,
+    ) -> Result<Option<ReleaseRefTarget>, ProviderError> {
+        Ok(self.next_source(project, repo))
+    }
+    fn claim_release_ref(&self, attempt: &ReleaseRefAttempt<'_>) -> Result<bool, ProviderError> {
+        Ok(self.claim_source(attempt))
+    }
+    fn finish_release_ref(
+        &self,
+        attempt: &ReleaseRefAttempt<'_>,
+        observed: Option<&str>,
+        outcome: ReleaseRefOutcome,
+    ) -> Result<bool, ProviderError> {
+        Ok(self.finish_source(attempt, observed, outcome))
+    }
     fn delivery_release_claim(&self, _worker_id: &str) -> Result<Option<Value>, ProviderError> {
         Ok(self
             .state
@@ -667,3 +756,10 @@ pub fn register(seed: MemorySeed) -> Result<PreparedGroup<MemoryFactories>, Boot
     )
     .map_err(BootError::Registration)
 }
+
+#[path = "memory/release_source.rs"]
+mod release_source;
+
+#[cfg(any(test, feature = "test-doubles"))]
+#[path = "memory/release_fixture.rs"]
+mod release_fixture;

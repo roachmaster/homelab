@@ -13,10 +13,12 @@
 //! fixed function; outcomes come from the code under test, so a scenario can
 //! observe behaviour but never invent it. An unbound phrase is an error.
 
+mod execution;
 mod grammar;
 mod steps;
 mod voice;
 
+pub use execution::{verify, verify_scenarios};
 pub use grammar::{parse, ParseError};
 pub use steps::{ensure, Report, StepError, Steps};
 pub use voice::{check_voice, VoiceError};
@@ -77,28 +79,3 @@ impl Feature {
 
 /// The JSON Schema for parsed features.
 pub const FEATURE_SCHEMA: &str = include_str!("../../schemas/feature.schema.json");
-
-/// Parse a feature, check its AST against the feature schema, check the voice
-/// rules, then run it against `steps`. Every failure is reported with its line.
-pub fn verify<W: Default>(source: &str, steps: &Steps<W>) -> Result<Report, String> {
-    let feature = parse(source).map_err(|e| e.to_string())?;
-    let schema: serde_json::Value =
-        serde_json::from_str(FEATURE_SCHEMA).map_err(|e| e.to_string())?;
-    crate::json_schema::validate(&schema, &feature.to_json())
-        .map_err(|e| format!("feature AST: {e}"))?;
-    let voice = check_voice(&feature);
-    if !voice.is_empty() {
-        return Err(voice
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"));
-    }
-    steps.run(&feature).map_err(|errors| {
-        errors
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
-}

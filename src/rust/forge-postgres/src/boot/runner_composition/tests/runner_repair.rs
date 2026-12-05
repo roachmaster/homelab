@@ -67,7 +67,12 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
         admin.execute("INSERT INTO forge_agent.delivery_project_main_heads(owner_id,project_alias,repository,commit_sha,tree_sha,verification_id) VALUES('repair-fixture','homelab','fixture/repo',$1,$2,$3)",&[&"a".repeat(40),&"b".repeat(40),&verification]).await.unwrap();
         admin.execute("INSERT INTO forge_agent.delivery_operations(verification_id,owner_id,project_alias,kind) VALUES($1,'repair-fixture','homelab','repair')",&[&verification]).await.unwrap();
     });
-    let mut consumer = build_delivery_repair(&config, &pg, &normal.service).unwrap();
+    let mut consumer = build_delivery_repair(
+        &config,
+        &crate::boot::DatabaseSessionFactory::new(pg.clone()),
+        &normal.service,
+    )
+    .unwrap();
     assert!(consumer.run_once().unwrap());
     assert!(!consumer.run_once().unwrap());
     let (task, request, generation, lease_token, operation) = runtime.block_on(async {
@@ -83,7 +88,10 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
     });
     // Exact committed replay keeps the original private receipt and consumes no round.
     let command = &request["command"];
-    let mut ready = RepairSubmit::new(Arc::clone(&normal.service), &pg);
+    let mut ready = RepairSubmit::new(
+        Arc::clone(&normal.service),
+        &crate::boot::DatabaseSessionFactory::new(pg.clone()),
+    );
     let submit = forge_work_publication::delivery_repair::RepairSubmit {
         project_alias: "homelab".into(),
         base_revision: "a".repeat(40),

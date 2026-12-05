@@ -12,7 +12,7 @@ use forge_work::work_config::WorkApiConfig;
 use forge_work::work_error::WorkError;
 use forge_work::workflow_policy::CatalogProfile;
 
-use crate::boot::{native_statements, native_transactions, pg_work_store};
+use crate::boot::{work_store::pg_work_store_with_transactions, DatabaseSessionFactory};
 use crate::config::PgConfig;
 use crate::dao::{catalog::CatalogDao, WorkflowTransactions};
 use crate::manager::{bridge_catalog, profile_label};
@@ -94,6 +94,15 @@ pub struct RunnerWork {
 }
 
 pub fn create_work_service(config: &WorkApiConfig, pg: &PgConfig) -> Result<RunnerWork, WorkError> {
+    create_work_service_with(config, DatabaseSessionFactory::new(pg.clone()))
+}
+
+/// Build the runner and its coordinator from one selected session factory.
+pub fn create_work_service_with(
+    config: &WorkApiConfig,
+    sessions: DatabaseSessionFactory,
+) -> Result<RunnerWork, WorkError> {
+    let pg = sessions.config();
     if config.owner != pg.owner {
         return Err(WorkError::store("Runner database owner mismatch"));
     }
@@ -107,9 +116,12 @@ pub fn create_work_service(config: &WorkApiConfig, pg: &PgConfig) -> Result<Runn
         } else {
             None
         };
+    let database = Arc::new(sessions.clone());
+    let store = || pg_work_store_with_transactions(config, pg, database.clone());
+    let work = Arc::new(store()?);
     let catalog_port = PgWorkCatalog {
-        dao: CatalogDao::new(native_statements(pg.clone())),
-        transactions: WorkflowTransactions::new(native_transactions(pg.clone())),
+        dao: CatalogDao::new(database.clone()),
+        transactions: WorkflowTransactions::new(database.clone()),
         owner: config.owner.clone(),
         has_external_profiles: config.profiles.iter().any(|p| p.is_external()),
         delivery_enabled: config.delivery_enabled,
@@ -117,9 +129,9 @@ pub fn create_work_service(config: &WorkApiConfig, pg: &PgConfig) -> Result<Runn
     };
     let service = WorkApiService::new(
         config.clone(),
-        Arc::new(pg_work_store(config, pg)?),
-        Arc::new(pg_work_store(config, pg)?),
-        Arc::new(pg_work_store(config, pg)?),
+        work.clone(),
+        work.clone(),
+        work,
         Arc::new(catalog_port),
         bridge_catalog(config),
         external_control,
@@ -127,15 +139,13 @@ pub fn create_work_service(config: &WorkApiConfig, pg: &PgConfig) -> Result<Runn
             sender,
             owner: config.owner.clone(),
         })),
-        Arc::new(PgPolicyIdentity {
-            store: pg_work_store(config, pg)?,
-        }),
+        Arc::new(PgPolicyIdentity { store: store()? }),
     )?;
     Ok(RunnerWork {
         service: Arc::new(service),
         workflow_thread: WorkflowThreadStart {
             config: config.clone(),
-            pg: pg.clone(),
+            sessions,
             receiver,
         },
     })

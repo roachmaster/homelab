@@ -101,6 +101,7 @@ fn config(f: &Files) -> HostConfig {
         chat: None,
         bind: "127.0.0.1:0".parse().unwrap(),
         public_origin: None,
+        access: None,
         session_auth: SessionAuth::Pairing,
         assets: f.0.clone(),
         alternate_cooked_assets: None,
@@ -127,6 +128,12 @@ fn config(f: &Files) -> HostConfig {
         }],
     }
 }
+#[path = "consumer/concurrency.rs"]
+mod concurrency;
+#[path = "consumer/connector.rs"]
+mod connector;
+#[path = "consumer/ide_scenarios.rs"]
+mod ide_scenarios;
 #[cfg(unix)]
 #[path = "consumer/work.rs"]
 mod work;
@@ -2002,6 +2009,13 @@ fn slow_trusted_port_cannot_return_late_http_success() {
 
 #[test]
 fn actual_host_factory_roundtrips_mtls_and_agent_policy_denies_alias() {
+    let (refused, reply, permitted) = browser_peer_exchange();
+    assert!(refused.starts_with("HTTP/1.1 401"));
+    assert!(reply.contains(r#""kind":"report""#));
+    assert_eq!(permitted, 1);
+}
+
+fn browser_peer_exchange() -> (String, String, usize) {
     use forge_core::provider::Factory;
     use forge_ide::remote::{InspectCommand, ReportLimits};
     use forge_remote_https::{
@@ -2121,12 +2135,24 @@ fn actual_host_factory_roundtrips_mtls_and_agent_policy_denies_alias() {
         .into_factories();
     let h = factory.create().unwrap();
     let (cookie, csrf, epoch) = paired(&h);
-    let ok = exchange(&h, inspect(&h, &cookie, &csrf, &epoch, "workspace"));
+    let forged =
+        "X-Forwarded-Client-Cert: forged-client\r\nCf-Access-Jwt-Assertion: forged-token\r\n";
+    let with_headers = |r: String| r.replacen("Host: ", &format!("{forged}Host: "), 1);
+    let refused = exchange(
+        &h,
+        with_headers(inspect(&h, "forge_ui=foreign", &csrf, &epoch, "workspace")),
+    );
+    assert!(refused.starts_with("HTTP/1.1 401"));
+    let ok = exchange(
+        &h,
+        with_headers(inspect(&h, &cookie, &csrf, &epoch, "workspace")),
+    );
     assert!(ok.contains("\"kind\":\"report\""), "{ok}");
     let denied = exchange(&h, inspect(&h, &cookie, &csrf, &epoch, "denied"));
     assert!(denied.contains("\"category\":\"denied\""), "{denied}");
     assert_eq!(effects.load(Ordering::SeqCst), 1);
     server.join().unwrap();
+    (refused, ok, effects.load(Ordering::SeqCst))
 }
 
 #[test]

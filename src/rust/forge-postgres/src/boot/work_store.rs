@@ -1,6 +1,6 @@
 //! Work manager construction from the selected transaction provider.
 
-use super::{native_transactions, BootError};
+use super::BootError;
 use crate::config::PgConfig;
 use crate::io_client::TransactionClient;
 use crate::work_store::{PgWorkStore, ReviewPolicy};
@@ -85,14 +85,15 @@ fn review_policy(config: &WorkApiConfig) -> ReviewPolicy {
     }
 }
 
+#[cfg(all(test, feature = "test-support"))]
 pub(crate) fn pg_work_store(
     config: &WorkApiConfig,
     pg: &PgConfig,
 ) -> Result<PgWorkStore, WorkError> {
-    pg_work_store_with_transactions(config, pg, native_transactions(pg.clone()))
+    pg_work_store_with_transactions(config, pg, super::native_transactions(pg.clone()))
 }
 
-fn pg_work_store_with_transactions(
+pub(super) fn pg_work_store_with_transactions(
     config: &WorkApiConfig,
     pg: &PgConfig,
     transactions: Arc<dyn TransactionClient>,

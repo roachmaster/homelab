@@ -218,6 +218,7 @@ fn send_raw(
             &services,
             FAKE_TOKEN,
             submit_token.as_deref(),
+            Some("restricted-control-fixture"),
             &ready,
         );
     });
@@ -798,4 +799,40 @@ fn handle_connection_unknown_paths_and_incomplete_requests() {
     }
 
     assert_eq!(send_raw(b"GET /health HTTP/1.1\r\n", true, None), None);
+}
+
+#[test]
+fn control_credential_is_confined_to_canonical_typed_control_commands() {
+    let auth = bearer_auth("restricted-control-fixture");
+    let post = |path, destination, body: Value| {
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("Forge-Request-Id", "control-fixture"),
+            ("Forge-Envelope-Version", "1"),
+            ("Forge-Contract-Version", "1"),
+            ("Forge-Destination", destination),
+        ];
+        send_json_request(
+            "POST",
+            path,
+            &headers,
+            &serde_json::to_vec(&body).unwrap(),
+            true,
+            None,
+        )
+        .0
+    };
+    let cancel = json!({"kind":"work_cancel","request_id":"control-fixture","project_alias":"homelab",
+        "task_id":"00000000-0000-4000-a000-000000000001","expected_revision":1,"idempotency_key":"fixture"});
+    assert_eq!(post("/v1/dispatch", "ide.work.cancel", cancel.clone()), 403);
+    assert_eq!(
+        post("/forge/v1/dispatch", "ide.work.submit", cancel.clone()),
+        403
+    );
+    assert_eq!(
+        post("/forge/v1/dispatch", "ide.work.plan.decide", cancel.clone()),
+        400
+    );
+    // This fixture has no work database. Only an admitted control reaches that boundary.
+    assert_eq!(post("/forge/v1/dispatch", "ide.work.cancel", cancel), 503);
 }

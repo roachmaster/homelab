@@ -123,3 +123,40 @@ fn protected_observation_binds_to_stage_evidence() {
     )
     .is_err());
 }
+
+#[test]
+fn native_retry_binds_the_exact_source_even_when_two_branches_have_identical_gates() {
+    use forge_jenkins::native_policy;
+    let scope = "branch/feature-codex";
+    let checks = native_policy::native_phases_for_scope(scope)
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(index, phase)| json!({"index": index, "argv": phase.argv, "returncode": 0}))
+        .collect::<Vec<_>>();
+    let mut receipt = native_policy::native_stage_evidence(scope, &json!(checks), None).unwrap();
+    receipt["cleanup_confirmed"] = json!(true);
+    receipt["verification_profile"] = json!(native_policy::NATIVE_PROFILE);
+    receipt["version"] = json!(4);
+    receipt["checks"] = json!(checks);
+    receipt["branch_scope"] = json!(scope);
+    let digest = "d".repeat(64);
+    let observe = |wanted: &str, r: &Value| {
+        protected_retry_observation(
+            native_policy::NATIVE_PROFILE,
+            wanted,
+            Some(r),
+            Some(&digest),
+        )
+    };
+    let accepted = observe(scope, &receipt).unwrap().unwrap();
+    assert_eq!(
+        accepted["passed_phase_ids"].as_array().unwrap().len(),
+        checks.len()
+    );
+    for wrong in ["branch/feature-grok", "branch", "main"] {
+        assert!(observe(wrong, &receipt).is_err());
+    }
+    receipt.as_object_mut().unwrap().remove("branch_scope");
+    assert!(observe(scope, &receipt).is_err());
+}

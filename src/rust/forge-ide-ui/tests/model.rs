@@ -977,6 +977,48 @@ fn prepares_only_configured_typed_inspection_and_disables_repeat() {
     );
 }
 #[test]
+fn explicit_refresh_supersedes_same_project_without_accepting_an_old_report() {
+    let mut model = connected();
+    assert!(event(&mut model, UiEvent::RefreshInspection {})
+        .effects
+        .is_empty());
+    let original = inspect(&mut model);
+    let refreshed = model
+        .dispatch(Input {
+            now_ms: 119,
+            event: UiEvent::RefreshInspection {},
+        })
+        .unwrap();
+    let [UiEffect::Abort { token }, UiEffect::Inspect { request }] = refreshed.effects.as_slice()
+    else {
+        panic!("expected local abort then new inspection")
+    };
+    assert_eq!(token, &original.token);
+    assert!(
+        request.token.revision > original.token.revision
+            && request.expires_unix_ms > original.expires_unix_ms
+    );
+    assert_ne!(request.token.request_id, original.token.request_id);
+    let waiting = status(&model);
+    assert!(event(&mut model, result(&original, report()))
+        .effects
+        .is_empty());
+    assert_eq!(status(&model), waiting);
+    assert!(model
+        .view()
+        .visibility
+        .iter()
+        .any(|v| v.id == "refresh-inspection" && v.visible));
+    event(&mut model, result(request, report()));
+    assert!(status(&model).contains("Project ready"));
+    assert!(model
+        .view()
+        .visibility
+        .iter()
+        .any(|v| v.id == "refresh-inspection" && !v.visible));
+}
+
+#[test]
 fn real_outline_and_details_preserve_hierarchy_lines_and_spans() {
     let mut m = connected();
     let p = inspect(&mut m);

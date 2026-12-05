@@ -85,6 +85,34 @@ fn log(
         )
         .map(|(_, body)| body)
 }
+/// The real publication store writes the bounded stage through the reconciler role.
+fn store_coverage(scope: &ReadFixture<'_>, correlation: Uuid, action: Uuid) {
+    use crate::publication_store_adapter::PgNativeCiStore;
+    use forge_work_publication::native_jenkins::NativeCiStorePort;
+    let mut config = scope.pg.clone();
+    config.user = "forge_coding_reconciler".into();
+    let mut store = PgNativeCiStore::new(config);
+    let mut evidence = json!({"project_alias":"homelab","action_id":action,"stage_index":7,"correlation_id":correlation,
+        "task_id":scope.task,"job_name":forge_work_publication::pipeline_projection::NATIVE_JENKINS_JOB,
+        "build_number":1,"commit_sha":"a".repeat(40),"branch_name":"feature/codex",
+        "branch_scope":forge_work_worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap(),
+        "pipeline_scope":"branch","logical_stage_id":"workspace-line-coverage","phase_id":"workspace-line-coverage",
+        "phase_kind":"coverage","label":"Workspace line coverage (85 of 100 lines)","status":"failed",
+        "error_excerpt":"Workspace line coverage must exceed 85%.",
+        "test_summary":{"workspace_line_coverage":{"covered_lines":85,"measured_lines":100}},
+        "log_byte_count":0,"log_chunk_count":0,"receipt_sha256":"9".repeat(64)});
+    let saved = store.record_jenkins_stage_evidence(&evidence, &[]).unwrap();
+    assert_eq!(saved["action_id"], action.to_string());
+    assert_eq!(saved["stage_index"], 7);
+    assert_eq!(
+        saved,
+        store.record_jenkins_stage_evidence(&evidence, &[]).unwrap()
+    );
+    evidence["receipt_sha256"] = json!("8".repeat(64));
+    evidence["label"] = json!("Unrelated later measurement");
+    assert!(store.record_jenkins_stage_evidence(&evidence, &[]).is_err());
+}
+
 pub(super) fn exercise(scope: ReadFixture<'_>) {
     let branch_action = Uuid::new_v4();
     let foreign_action = Uuid::new_v4();
@@ -132,6 +160,7 @@ pub(super) fn exercise(scope: ReadFixture<'_>) {
         }
 
     });
+    store_coverage(&scope, correlation, branch_action);
     let first = log(&scope, correlation, branch_action, "fixture_0", None, 3).unwrap();
     let page = &first["event"];
     assert_eq!(page["content"], "éx");
@@ -282,6 +311,26 @@ pub(super) fn exercise(scope: ReadFixture<'_>) {
     );
     assert_eq!(cicd["waiting_on_branch_owner"], false);
     let runs = cicd["runs"].as_array().unwrap();
+    let branch = runs
+        .iter()
+        .find(|r| r["action_id"] == branch_action.to_string())
+        .unwrap();
+    let stages = branch["stages"].as_array().unwrap();
+    let measured: Vec<_> = stages
+        .iter()
+        .filter(|s| s["stage_id"] == "workspace-line-coverage")
+        .collect();
+    assert_eq!(measured.len(), 1);
+    assert_eq!(
+        measured[0]["label"],
+        "Workspace line coverage (85 of 100 lines)"
+    );
+    assert_eq!(measured[0]["status"], "failed");
+    assert_eq!(
+        measured[0]["error_excerpt"],
+        "Workspace line coverage must exceed 85%."
+    );
+
     assert!(runs
         .iter()
         .any(|run| run["action_id"] == main_action.to_string()));

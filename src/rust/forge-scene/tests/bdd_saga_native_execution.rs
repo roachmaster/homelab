@@ -25,8 +25,8 @@ use forge_work::work_types::{ControlOutcome, PolicyIdentity};
 use forge_work::WorkCatalog;
 use saga_worker_harness::saga_harness::{lock_db, shared_db, submit_task, SharedDb};
 use saga_worker_harness::{
-    build_coding_worker, saga_worker_config, BuiltWorker, ManualClock, ProfileSpec, RunnerScript,
-    SafeTempDir,
+    build_coding_worker_with_delivery, saga_worker_config, BuiltWorker, ManualClock, ProfileSpec,
+    RunnerScript, SafeTempDir,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -146,7 +146,10 @@ impl Default for World {
 }
 
 impl World {
-    fn assemble(&mut self) -> Result<(), String> {
+    fn assemble(
+        &mut self,
+        delivery: Option<forge_work_worker::worker::WorkDeliveryFactory>,
+    ) -> Result<(), String> {
         let root = SafeTempDir::new("saga-native-exec")?;
         let frozen = Registry::new()
             .register(register_work_memory(MemorySeed::default()).map_err(|e| e.to_string())?)
@@ -174,7 +177,7 @@ impl World {
             PROJECT,
             &[ProfileSpec::codex_author()],
         )?;
-        let built = build_coding_worker(
+        let built = build_coding_worker_with_delivery(
             self.db.clone(),
             &root,
             wcfg,
@@ -182,12 +185,54 @@ impl World {
             BASE_REV,
             self.script.clone(),
             ManualClock::new(1_700_000_000.0),
+            delivery,
         )?;
         self.worker = Some(built);
         self.root = Some(root);
         Ok(())
     }
 
+    fn submit_plan(&mut self) -> Result<(), String> {
+        let svc = self.service();
+        let cfg = self.config.as_ref().expect("config");
+        let digest = live_policy_digest(cfg);
+        let req_id = "native-exec-req-1";
+        let body = json!({
+            "kind": "work_submit",
+            "request_id": req_id,
+            "project_alias": PROJECT,
+            "base_revision": BASE_REV,
+            "mode": "plan",
+            "agent_profile": "codex-author",
+            "prompt": "Plan the native execution saga",
+            "acceptance_criteria": "All saga gates pass",
+            "idempotency_key": "native-exec-submit-1",
+            "workflow_policy_digest": digest,
+        });
+        let decoded = decode(WorkDestination::Submit, req_id, &body)
+            .map_err(|e| format!("decode failed: {e:?}"))?;
+        let (status, resp) = svc
+            .dispatch(WorkDestination::Submit, req_id, decoded, None)
+            .map_err(|e| format!("dispatch failed: {e:?}"))?;
+        ensure(
+            status == 202,
+            format!("expected 202 Accepted, got {status}"),
+        )?;
+        let task_id_str = resp["event"]["task_id"]
+            .as_str()
+            .ok_or("missing task_id in submit response")?;
+        let corr = {
+            let db = lock_db(&self.db);
+            db.tasks[task_id_str]["correlation_id"]
+                .as_str()
+                .ok_or("missing correlation_id on admitted task")?
+                .to_string()
+        };
+        self.task_id =
+            Some(Uuid::parse_str(task_id_str).map_err(|e| format!("parse task_id: {e}"))?);
+        self.correlation_id = Some(corr);
+        Ok(())
+    }
     fn service(&self) -> WorkApiService {
         let config = self.config.clone().expect("work config assembled");
         let catalog = self
@@ -234,7 +279,7 @@ fn saga_native_execution_feature() {
     let steps = Steps::<World>::new()
         .given(
             "a native coding worker can claim tasks admitted to the shared store",
-            |w, _| w.assemble(),
+            |w, _| w.assemble(None),
         )
         .given(
             "the scripted coding runner can return a completed plan reply",
@@ -248,44 +293,7 @@ fn saga_native_execution_feature() {
         )
         .when(
             "a plan task is submitted through the work service",
-            |w, _| {
-                let svc = w.service();
-                let cfg = w.config.as_ref().expect("config");
-                let digest = live_policy_digest(cfg);
-                let req_id = "native-exec-req-1";
-                let body = json!({
-                    "kind": "work_submit",
-                    "request_id": req_id,
-                    "project_alias": PROJECT,
-                    "base_revision": BASE_REV,
-                    "mode": "plan",
-                    "agent_profile": "codex-author",
-                    "prompt": "Plan the native execution saga",
-                    "acceptance_criteria": "All saga gates pass",
-                    "idempotency_key": "native-exec-submit-1",
-                    "workflow_policy_digest": digest,
-                });
-                let decoded = decode(WorkDestination::Submit, req_id, &body)
-                    .map_err(|e| format!("decode failed: {e:?}"))?;
-                let (status, resp) = svc
-                    .dispatch(WorkDestination::Submit, req_id, decoded, None)
-                    .map_err(|e| format!("dispatch failed: {e:?}"))?;
-                ensure(status == 202, format!("expected 202 Accepted, got {status}"))?;
-                let task_id_str = resp["event"]["task_id"]
-                    .as_str()
-                    .ok_or("missing task_id in submit response")?;
-                let corr = {
-                    let db = lock_db(&w.db);
-                    db.tasks[task_id_str]["correlation_id"]
-                        .as_str()
-                        .ok_or("missing correlation_id on admitted task")?
-                        .to_string()
-                };
-                w.task_id =
-                    Some(Uuid::parse_str(task_id_str).map_err(|e| format!("parse task_id: {e}"))?);
-                w.correlation_id = Some(corr);
-                Ok(())
-            },
+            |w, _| w.submit_plan(),
         )
         .when("the native coding worker runs one poll cycle", |w, _| {
             let built = w.worker.as_mut().ok_or("worker missing")?;
@@ -410,3 +418,52 @@ fn saga_native_execution_feature() {
 
     verify(FEATURE, &steps).expect("saga_native_execution.feature passed");
 }
+
+/// The exhausted notification has already disappeared from the broker. The
+/// normal registered worker must claim the durable task, execute it once, then
+/// leave the completed attempt and its original event lineage alone.
+#[test]
+fn a_missing_task_hint_still_drives_the_durable_plan_once() {
+    use forge_work_worker::{error::WorkerError, lease::Lease, ports_store::WorkDeliveryPort};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct EmptyBroker(Arc<AtomicUsize>);
+    impl WorkDeliveryPort for EmptyBroker {
+        fn claim(
+            &mut self,
+            worker: &str,
+            incarnation: &str,
+            profiles: &[String],
+        ) -> Result<Option<Lease>, WorkerError> {
+            assert_eq!(worker, "worker-native-1");
+            assert!(Uuid::parse_str(incarnation).is_ok());
+            assert_eq!(profiles, ["codex-author"]);
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }
+    }
+    let mut world = World::default();
+    let pulls = Arc::new(AtomicUsize::new(0));
+    let count = pulls.clone();
+    world
+        .assemble(Some(Box::new(move |_| {
+            Ok(Box::new(EmptyBroker(count.clone())))
+        })))
+        .unwrap();
+    world.submit_plan().unwrap();
+    world
+        .script
+        .push_succeed("Plan from durable work", "Plan complete.");
+    let worker = &mut world.worker.as_mut().unwrap().worker;
+    assert!(worker.run_once().unwrap());
+    assert!(!worker.run_once().unwrap());
+    assert_eq!(world.script.invocations().len(), 1);
+    assert_eq!(pulls.load(Ordering::SeqCst), 2);
+    let db = lock_db(&world.db);
+    assert_eq!(
+        db.event_kinds(world.task_id.unwrap()),
+        ["queued", "started", "checkpoint", "awaiting_review"]
+    );
+}
+
+#[path = "native_execution/broker_claim.rs"]
+mod broker_claim;

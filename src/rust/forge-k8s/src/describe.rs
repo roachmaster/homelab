@@ -298,6 +298,31 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         arguments: RUNTIME_RELEASE_ARGS,
     },
     CommandDescriptor {
+        name: "runtime.release_promote",
+        help: "Promote verified main history and activate the role from its bound artifact claim.",
+        arguments: &[
+            RUNTIME_RELEASE_ARGS[0], RUNTIME_RELEASE_ARGS[1], RUNTIME_RELEASE_ARGS[2], RUNTIME_RELEASE_ARGS[3],
+            ArgumentDescriptor { name: "main_action", help: "Protected main receipt action ID.", data_type: DataType::Text, presence: Presence::Required },
+            ArgumentDescriptor { name: "claim_uid", help: "UID of the role artifact PVC.", data_type: DataType::Text, presence: Presence::Required },
+            ArgumentDescriptor { name: "values", help: "Runtime role YAML.", data_type: DataType::Path, presence: Presence::Required },
+        ],
+    },
+    CommandDescriptor {
+        name: "runtime.release_verify_ci",
+        help: "Verify the planner's exact main binary in a disposable K3s namespace and record confirmed cleanup.",
+        arguments: &[
+            ArgumentDescriptor {
+                name: "main_action",
+                help: "Protected full main verification action ID for the selected commit.",
+                data_type: DataType::Text,
+                presence: Presence::Required,
+            },
+            RUNTIME_RELEASE_ARGS[1],
+            RUNTIME_RELEASE_ARGS[2],
+            RUNTIME_RELEASE_ARGS[3],
+        ],
+    },
+    CommandDescriptor {
         name: "postgres.manager_clean_draft",
         help: "Remove an unmounted claim or released volume left by the retired PostgreSQL manager draft.",
         arguments: &[ArgumentDescriptor {

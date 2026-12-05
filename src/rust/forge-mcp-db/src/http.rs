@@ -43,7 +43,8 @@ struct Conn {
     close_connection: bool,
 }
 
-fn handle_connection(stream: TcpStream, app: Arc<McpApp>) {
+/// Serve a single accepted connection using the same routes as the listener.
+pub fn handle_connection(stream: TcpStream, app: Arc<McpApp>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let Ok(writer) = stream.try_clone() else {
@@ -256,6 +257,27 @@ impl Conn {
         }
     }
 
+    fn admit_origin(&mut self) -> bool {
+        if self.app.config.access.as_ref().is_some_and(|policy| {
+            policy
+                .admit(
+                    header_get_all(&self.headers, forge_clients::access::ASSERTION_HEADER)
+                        .into_iter(),
+                )
+                .is_none()
+        }) {
+            self.close_connection = true;
+            self.body_cache = Some((None, Some("denied")));
+            self.send_json(
+                403,
+                Some(&json!({"error":"ingress_identity_required"})),
+                &[],
+            );
+            return false;
+        }
+        true
+    }
+
     fn dispatch(&mut self) {
         if self.path == dispatch_wire::PATH
             || (self.method == "GET"
@@ -265,6 +287,13 @@ impl Conn {
                     .is_some_and(|(path, _)| path == dispatch_wire::PATH))
         {
             self.forge_dispatch();
+            return;
+        }
+        // Presence authenticates its loopback reader separately. Health returns a status only.
+        let internal_presence =
+            self.method == "GET" && self.path.split('?').next() == Some(PRESENCE_PATH);
+        let health = self.method == "GET" && self.path == "/healthz";
+        if !internal_presence && !health && !self.admit_origin() {
             return;
         }
         match self.method.as_str() {
@@ -720,6 +749,9 @@ impl Conn {
         }
     }
 }
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub mod test_support;
 
 #[cfg(test)]
 mod tests;

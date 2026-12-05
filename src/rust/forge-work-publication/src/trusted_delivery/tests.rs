@@ -11,6 +11,15 @@ fn branch_scopes_derive_and_validate() {
         derive_branch_scope(&commit, &other, None).unwrap(),
         "detached"
     );
+    let synchronized = derive_branch_scope(&commit, &commit, Some("feature/codex")).unwrap();
+    assert_eq!(
+        synchronized,
+        format!("branch/{}", canonical_branch_slug("feature/codex").unwrap())
+    );
+    assert_eq!(
+        validate_branch_scope(&synchronized, &commit, &commit).unwrap(),
+        synchronized
+    );
     let scope = derive_branch_scope(&commit, &other, Some("feature/Portal-Work")).unwrap();
     assert!(scope.starts_with("branch/feature-portal-work-"));
     assert_eq!(

@@ -14,6 +14,7 @@ struct Phase {
     database: &'static str,
     role: &'static str,
     skip_if_migration: u32,
+    preflight_script: &'static str,
     scripts: &'static [&'static str],
 }
 
@@ -127,9 +128,31 @@ where
                 // CREATE DATABASE needs autocommit; serialize provisioning for this session.
                 sql.push_str("SELECT pg_catalog.pg_advisory_lock(20261111, 1);\n");
             }
+            if !phase.preflight_script.is_empty()
+                && (phase.name != "migrate"
+                    || phase.database != "forge_agent"
+                    || phase.role != "forge_agent_owner"
+                    || phase.scripts.first() != Some(&phase.preflight_script)
+                    || phase.skip_if_migration != 0)
+            {
+                return Err(invalid(
+                    "preflight must select the migration transaction before grants",
+                ));
+            }
             for script in phase.scripts {
-                let script = relative(Path::new(""), Path::new(script))?;
-                renderer.append(&script, &mut Vec::new(), &mut sql)?;
+                let path = relative(Path::new(""), Path::new(script))?;
+                let offset = sql.len();
+                renderer.append(&path, &mut Vec::new(), &mut sql)?;
+                if *script == phase.preflight_script {
+                    let mut preflight = sql[..offset].to_owned();
+                    preflight.push_str("\\set forge_schema_preflight on\n");
+                    preflight.push_str(&sql[offset..]);
+                    rendered.push(RenderedPhase {
+                        name: "preflight",
+                        database: phase.database,
+                        sql: preflight,
+                    });
+                }
             }
             if version != 0 {
                 sql.push_str("\\endif\n");
@@ -250,7 +273,7 @@ impl Renderer<'_> {
                 if trimmed.starts_with('\\')
                     && !matches!(
                         trimmed.split_whitespace().next(),
-                        Some("\\set" | "\\gset" | "\\gexec" | "\\if" | "\\endif")
+                        Some("\\set" | "\\gset" | "\\gexec" | "\\if" | "\\else" | "\\endif")
                     )
                 {
                     return Err(invalid(format!(

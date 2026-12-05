@@ -10,12 +10,17 @@ use sha2::{Digest, Sha256};
 
 use crate::durable_files::{effective_uid, group_id, home_dir};
 use crate::external_identity::ExternalCandidateIdentityProvider;
+use crate::native_ci_proofs::{PassProofRead, ProtectedPassProofFiles};
 use crate::publication_clients::CommandExecutor;
 use crate::trusted_delivery::{
     canonical_branch_slug, canonical_bytes, sha, validate_branch_name, validate_uid,
     DeliveryConfig, DeliveryError, DeliveryResult, ForgeJenkinsPort, RequireLease,
     EPHEMERAL_BRANCH_PREFIX,
 };
+use forge_core::io_client::IoClient;
+use forge_work::WorkError;
+
+mod release_ref;
 
 pub(super) fn value_error<T>(message: &str) -> DeliveryResult<T> {
     Err(DeliveryError::value(message.to_string()))
@@ -49,7 +54,18 @@ pub struct TrustedDeliveryPort {
     pub identities: Option<ExternalCandidateIdentityProvider>,
     pub env: Vec<(String, String)>,
     pub owner: u32,
+    submission_files: Box<
+        dyn IoClient<
+                Request = crate::boot::PublicationFsRequest,
+                Response = crate::boot::PublicationFsResponse,
+                Error = crate::boot::PublicationFsError,
+            > + Send
+            + Sync,
+    >,
     spool_group: fn(&str) -> Option<u32>,
+    pass_files: Box<
+        dyn IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError> + Send + Sync,
+    >,
 }
 
 impl TrustedDeliveryPort {
@@ -73,6 +89,7 @@ impl TrustedDeliveryPort {
             ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
             ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
             ("GIT_NO_REPLACE_OBJECTS".to_string(), "1".to_string()),
+            ("GIT_GRAFT_FILE".to_string(), "/dev/null".to_string()),
             ("GIT_AUTHOR_NAME".to_string(), "Forge publisher".to_string()),
             (
                 "GIT_COMMITTER_NAME".to_string(),
@@ -87,7 +104,12 @@ impl TrustedDeliveryPort {
                 "forge@thedevex.com".to_string(),
             ),
         ];
+        let fs = crate::boot::Config::new(config.state_root.clone());
         TrustedDeliveryPort {
+            submission_files: Box::new(crate::boot::SystemPublicationFs::new(
+                fs.state_root,
+                fs.max_snapshot_bytes,
+            )),
             config,
             jenkins,
             execute,
@@ -95,7 +117,23 @@ impl TrustedDeliveryPort {
             env,
             owner: effective_uid(),
             spool_group: group_id,
+            pass_files: Box::new(ProtectedPassProofFiles),
         }
+    }
+
+    pub(crate) fn read_stage_proof(&self, read: PassProofRead) -> Result<Vec<u8>, WorkError> {
+        self.pass_files.execute(read)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_fixture_proof_files(
+        &mut self,
+        files: impl IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        self.pass_files = Box::new(files);
     }
 
     pub fn git(
@@ -147,12 +185,21 @@ impl TrustedDeliveryPort {
             .get(project)
             .map(|item| item.repository.clone())
             .unwrap_or_default();
+        self.github_request(method, &format!("repos/{repository}/{suffix}"), payload)
+    }
+
+    fn github_request(
+        &mut self,
+        method: &str,
+        path: &str,
+        payload: Option<&Value>,
+    ) -> DeliveryResult<Value> {
         let mut argv = vec![
             "/usr/bin/gh".to_string(),
             "api".to_string(),
             "--method".to_string(),
             method.to_string(),
-            format!("repos/{repository}/{suffix}"),
+            path.to_string(),
         ];
         let data;
         if let Some(payload) = payload {
@@ -183,10 +230,19 @@ impl TrustedDeliveryPort {
             return value_error("Invalid source ref");
         }
         let observed = sha(result["object"]["sha"].as_str().unwrap_or_default())?;
-        let repository = project.canonical_repo.clone();
+        self.ensure_commit_object(&project.canonical_repo, &project.repository, &observed)?;
+        Ok(observed)
+    }
+
+    fn ensure_commit_object(
+        &mut self,
+        repository: &Path,
+        project: &str,
+        observed: &str,
+    ) -> DeliveryResult<()> {
         let verify = format!("{observed}^{{commit}}");
         let available = self.git_text(
-            Some(&repository),
+            Some(repository),
             &["rev-parse", "--verify", &verify],
             None,
             None,
@@ -195,9 +251,9 @@ impl TrustedDeliveryPort {
         let available = match available {
             Ok(text) => text,
             Err(DeliveryError::Publication(_)) => {
-                let remote = format!("https://github.com/{}.git", project.repository);
+                let remote = format!("https://github.com/{project}.git");
                 self.git(
-                    Some(&repository),
+                    Some(repository),
                     &[
                         "-c",
                         "credential.helper=!/usr/bin/gh auth git-credential",
@@ -207,14 +263,14 @@ impl TrustedDeliveryPort {
                         "--no-write-fetch-head",
                         "--",
                         &remote,
-                        &observed,
+                        observed,
                     ],
                     None,
                     None,
                     45.0,
                 )?;
                 self.git_text(
-                    Some(&repository),
+                    Some(repository),
                     &["rev-parse", "--verify", &verify],
                     None,
                     None,
@@ -226,10 +282,69 @@ impl TrustedDeliveryPort {
         if available != observed {
             return value_error("Configured source object identity changed");
         }
-        Ok(observed)
+        Ok(())
     }
 
-    pub fn directory(&self, request: &Value) -> DeliveryResult<PathBuf> {
+    /// Confirm exact release membership in the locally verified main history.
+    /// Only a repository-confirmed absent ref proves first promotion.
+    pub fn release_baseline(
+        &mut self,
+        alias: &str,
+        commit: &str,
+    ) -> DeliveryResult<Option<String>> {
+        let candidate = sha(commit)?;
+        let Some(tip) = self.release_head(alias)? else {
+            return Ok(None);
+        };
+        if !self.release_ancestor(alias, &tip, &candidate)? {
+            return value_error("Release is outside the verified main history");
+        }
+        Ok(Some(tip))
+    }
+
+    pub(crate) fn release_ancestor(
+        &mut self,
+        alias: &str,
+        ancestor: &str,
+        descendant: &str,
+    ) -> DeliveryResult<bool> {
+        if ancestor == descendant {
+            return Ok(true);
+        }
+        let project = self
+            .config
+            .projects
+            .get(alias)
+            .cloned()
+            .ok_or_else(|| DeliveryError::Value("Unconfigured release project".into()))?;
+        let repo = &project.canonical_repo;
+        let args = [
+            "rev-list",
+            "--max-count=1",
+            "--count",
+            ancestor,
+            "--not",
+            descendant,
+        ];
+        let outside = match self.git(Some(repo), &args, None, None, 45.0) {
+            Ok(outside) => outside,
+            Err(DeliveryError::Publication(_)) => {
+                // The upstream release may include objects that have never belonged
+                // to the local main checkout. Fetch only the observed OIDs.
+                self.ensure_commit_object(repo, &project.repository, ancestor)?;
+                self.ensure_commit_object(repo, &project.repository, descendant)?;
+                self.git(Some(repo), &args, None, None, 45.0)?
+            }
+            Err(e) => return Err(e),
+        };
+        match outside.as_slice() {
+            b"0\n" => Ok(true),
+            b"1\n" => Ok(false),
+            _ => value_error("Invalid release ancestry observation"),
+        }
+    }
+
+    fn action_path(&self, request: &Value) -> DeliveryResult<PathBuf> {
         validate_uid(request["action_id"].as_str().unwrap_or_default())?;
         validate_uid(request["workflow_id"].as_str().unwrap_or_default())?;
         if !self
@@ -239,11 +354,15 @@ impl TrustedDeliveryPort {
         {
             return value_error("Delivery project denied");
         }
-        let path = self
+        Ok(self
             .config
             .state_root
             .join("actions")
-            .join(request["action_id"].as_str().unwrap_or_default());
+            .join(request["action_id"].as_str().unwrap_or_default()))
+    }
+
+    pub fn directory(&self, request: &Value) -> DeliveryResult<PathBuf> {
+        let path = self.action_path(request)?;
         {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new()
@@ -398,6 +517,7 @@ impl TrustedDeliveryPort {
 
 mod actions;
 mod candidate;
+mod merge;
 mod worker;
 
 pub use candidate::submission_request_record;

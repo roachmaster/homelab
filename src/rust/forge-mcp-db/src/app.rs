@@ -24,15 +24,24 @@ pub const PRESENCE_PATH: &str = "/internal/agent-presence";
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
 const TABLES_FROM: &str = "
-FROM information_schema.tables
-WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+FROM information_schema.tables AS t
+JOIN pg_catalog.pg_namespace AS n ON n.nspname = t.table_schema
+JOIN pg_catalog.pg_class AS c ON c.relnamespace = n.oid AND c.relname = t.table_name
+WHERE pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+  AND pg_catalog.has_any_column_privilege(c.oid, 'SELECT')
+  AND table_schema NOT IN ('pg_catalog', 'information_schema')
   AND ($1::text IS NULL OR table_schema = $1::text)
 ORDER BY table_schema, table_name
 LIMIT $2 OFFSET $3
 ";
 const COLUMNS_FROM: &str = "
-FROM information_schema.columns
-WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position
+FROM information_schema.columns AS cols
+JOIN pg_catalog.pg_namespace AS n ON n.nspname = cols.table_schema
+JOIN pg_catalog.pg_class AS c ON c.relnamespace = n.oid AND c.relname = cols.table_name
+WHERE table_schema = $1 AND table_name = $2
+  AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+  AND pg_catalog.has_column_privilege(c.oid, cols.ordinal_position::smallint, 'SELECT')
+ORDER BY ordinal_position
 ";
 
 const PAGEABLE_FIRST: [&str; 4] = ["select", "with", "values", "table"];
@@ -169,6 +178,8 @@ fn tool_scopes(name: &str) -> Option<&'static str> {
         | "describe_table"
         | "get_task"
         | "heartbeat"
+        | "forge.work_cancel"
+        | "forge.decide"
         | forge_mcp::WORK_SUBMIT_TOOL => Some("read"),
         _ => None,
     }
@@ -319,6 +330,7 @@ pub struct McpApp {
     postgres_admin: Option<forge_postgres::task::AdminTask>,
     postgres_rows: Option<forge_postgres::task::CrudTask>,
     task_reader: Option<crate::task_read::TaskReader>,
+    task_controls: Option<crate::task_control::Controls>,
     task_submitter: Option<crate::task_submit::Submitter>,
     pub limiter: Arc<FailureLimiter>,
     pub login_limiter: Arc<FailureLimiter>,
@@ -338,6 +350,10 @@ impl McpApp {
         limiter: Arc<FailureLimiter>,
     ) -> Self {
         let login = &config.oauth.login_rate_limit;
+        let task_controls = config
+            .task_control
+            .clone()
+            .map(crate::task_control::Controls::new);
         let task_submitter = config
             .task_submit
             .clone()
@@ -365,6 +381,7 @@ impl McpApp {
             auth,
             backend,
             task_reader: None,
+            task_controls,
             task_submitter,
             limiter,
             presence: None,
@@ -376,6 +393,22 @@ impl McpApp {
     /// own backend; this does not bypass authentication, admission or formatting.
     pub fn with_task_reader(mut self, task_reader: crate::task_read::TaskReader) -> Self {
         self.task_reader = Some(task_reader);
+        self
+    }
+
+    /// Select the runner transport for configured submission without changing admission.
+    pub fn with_task_submission_client(mut self, client: Arc<crate::SubmitClient>) -> Self {
+        if let Some(submitter) = &mut self.task_submitter {
+            submitter.bind(client);
+        }
+        self
+    }
+
+    /// Substitute the control transport without changing subject or operation checks.
+    pub fn with_task_control_client(mut self, client: Arc<crate::SubmitClient>) -> Self {
+        if let Some(controls) = &mut self.task_controls {
+            controls.client = client;
+        }
         self
     }
 
@@ -455,6 +488,12 @@ impl McpApp {
                 {
                     tools.as_array_mut().unwrap().push(heartbeat_tool_json());
                 }
+                if let Some(controls) = &self.task_controls {
+                    tools
+                        .as_array_mut()
+                        .unwrap()
+                        .extend(controls.tools(principal));
+                }
                 if self.can_submit(principal) {
                     tools
                         .as_array_mut()
@@ -525,6 +564,12 @@ impl McpApp {
             "describe_table" => self.tool_describe_table(&arguments, principal, view),
             "get_task" => self.tool_task(&arguments, view),
             "heartbeat" => self.tool_heartbeat(&arguments, principal, view),
+            "forge.work_cancel" | "forge.decide" => self
+                .task_controls
+                .as_ref()
+                .ok_or_else(|| "task control is not granted".to_owned())
+                .and_then(|controls| controls.execute(&name, principal, &arguments))
+                .map(|receipt| view.result(receipt)),
             forge_mcp::WORK_SUBMIT_TOOL => self
                 .task_submitter
                 .as_ref()

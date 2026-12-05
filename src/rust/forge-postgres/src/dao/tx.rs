@@ -117,3 +117,9 @@ impl<'t, 'c> Tx<'t, 'c> {
 fn unexpected_result() -> AdapterError {
     AdapterError::Protocol("unexpected transaction statement result".into())
 }
+
+impl StatementClient for Tx<'_, '_> {
+    fn execute(&mut self, statement: Statement<'_>) -> Result<StatementResult, AdapterError> {
+        self.statements.execute(statement)
+    }
+}

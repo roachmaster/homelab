@@ -40,6 +40,9 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-gateway
 data:
+  {{- with .Values.gateway.accessPolicy }}
+  policy.json: {{ . | toJson | quote }}
+  {{- end }}
   server.json: |
     {{ $config | toJson }}
   cloudflare-origin: {{ printf "http://%s:8791" $ip | quote }}
@@ -61,7 +64,7 @@ spec:
         {{- include "forge-mcp-postgres.selector" . | nindent 8 }}
         forge-role: gateway
       annotations:
-        checksum/config: {{ $config | toJson | sha256sum | quote }}
+        checksum/config: {{ list $config .Values.gateway.accessPolicy | toJson | sha256sum | quote }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -75,6 +78,8 @@ spec:
         - name: mcp
           image: {{ $image | quote }}
           args: ["--config", "/conf/server.json"]
+          env:
+            - {name: FORGE_ACCESS_POLICY_FILE, value: /run/forge-access/policy.json}
           ports:
             - {name: http, containerPort: 8791}
           securityContext:
@@ -91,10 +96,15 @@ spec:
                   value: {{ first .Values.gateway.allowedHosts | quote }}
           livenessProbe: *gatewayProbe
           volumeMounts:
+            - {name: access, mountPath: /run/forge-access, readOnly: true}
             - {name: config, mountPath: /conf, readOnly: true}
             - {name: auth, mountPath: /auth, readOnly: true}
             - {name: database, mountPath: /db, readOnly: true}
       volumes:
+        - name: access
+          configMap:
+            name: {{ ternary (printf "%s-gateway" .Release.Name) "forge-mcp-access" (not (empty .Values.gateway.accessPolicy)) | quote }}
+            items: [{key: policy.json, path: policy.json}]
         - name: config
           configMap:
             name: {{ .Release.Name }}-gateway

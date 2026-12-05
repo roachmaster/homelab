@@ -10,6 +10,7 @@ mod request;
 mod session;
 mod statements;
 mod strategies;
+pub mod task_notification;
 #[cfg(test)]
 mod tests;
 mod transactions;
@@ -59,3 +60,11 @@ pub mod error;
 #[cfg(any(test, feature = "pg-fixture"))]
 #[path = "tests/pg_fixture.rs"]
 pub mod pg_fixture;
+
+#[cfg(any(test, feature = "test-doubles"))]
+#[path = "tests/workspace_fixture.rs"]
+pub mod workspace_fixture;
+
+#[cfg(any(test, feature = "test-doubles"))]
+#[path = "tests/control_fixture.rs"]
+pub mod control_fixture;
