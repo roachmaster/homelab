@@ -1,4 +1,4 @@
-use forge_core::command::{
+use crate::command::{
     validate_descriptors, ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand,
     DescriptorError, Presence,
 };
