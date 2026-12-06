@@ -1,8 +1,8 @@
 {{- define "forge-runtime.workspaceWriterSpec" -}}
 {{- $agent := .agent -}}
 {{- $security := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
-{{/* The writer runs the agent CLI, whose shell sandbox (bwrap) must create a user namespace. Hosts with AppArmor-restricted unprivileged user namespaces refuse that for a fully confined process, so the writer alone gets SYS_ADMIN and an unconfined seccomp profile; the init containers keep the locked-down profile. */}}
-{{- $writerSecurity := dict "allowPrivilegeEscalation" true "readOnlyRootFilesystem" true "seccompProfile" (dict "type" "Unconfined") "capabilities" (dict "drop" (list "ALL") "add" (list "SYS_ADMIN")) -}}
+{{/* The writer runs the agent CLI, whose shell sandbox (bwrap) must create a user namespace. Hosts with AppArmor-restricted unprivileged user namespaces refuse that for a fully confined process, so the writer alone gets SYS_ADMIN plus unconfined seccomp and AppArmor profiles (AppArmor confinement also blocks bwrap at the mount-propagation step: Failed to make / slave); the init containers keep the locked-down profile. */}}
+{{- $writerSecurity := dict "allowPrivilegeEscalation" true "readOnlyRootFilesystem" true "seccompProfile" (dict "type" "Unconfined") "appArmorProfile" (dict "type" "Unconfined") "capabilities" (dict "drop" (list "ALL") "add" (list "SYS_ADMIN")) -}}
 {{- $identity := list (dict "name" "FORGE_ROLE" "value" "workspace-job") (dict "name" "FORGE_AGENT" "value" $agent) -}}
 {{- range $env, $field := dict "FORGE_JOB_LEASE" "metadata.labels['forge.thedevex.com/workspace-lease']" "FORGE_JOB_UID" "metadata.labels['batch.kubernetes.io/controller-uid']" "FORGE_POD_UID" "metadata.uid" "FORGE_JOB_ACTION" "metadata.annotations['forge.thedevex.com/workspace-action']" -}}
 {{- $identity = append $identity (dict "name" $env "valueFrom" (dict "fieldRef" (dict "apiVersion" "v1" "fieldPath" $field))) -}}
