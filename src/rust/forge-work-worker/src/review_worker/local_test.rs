@@ -446,3 +446,41 @@ fn an_unstopped_local_scope_blocks_snapshot_and_preserves_the_prior_receipt() {
     assert_eq!(*trace.lock().unwrap(), ["acquire-branch", "quiesce"]);
     f.assert_prior_only();
 }
+
+#[test]
+fn protected_gate_change_and_open_findings_repair_decisions_cover_local_branches() {
+    // Protected gate change sets repair_requires_new_workspace and failure kind.
+    let f1 = Fixture::new(true);
+    let (mut w1, _) = worker(
+        &f1,
+        LocalControls {
+            protected_change: true,
+            report: Some(checks(true, true)),
+            ..Default::default()
+        },
+    );
+    let mut job1 = local_job();
+    job1["auto_repair"] = json!(true);
+    w1.process(&job1).unwrap();
+    let out1 = f1.finished();
+    assert_eq!(out1["disposition"], "awaiting_review");
+    assert_eq!(out1["verification"]["gate_changes_require_review"], true);
+
+    // Open finding resolved by passing check triggers verified finding repair path.
+    let f2 = Fixture::new(true);
+    let (mut w2, _) = worker(
+        &f2,
+        LocalControls {
+            report: Some(checks(true, true)),
+            ..Default::default()
+        },
+    );
+    let mut job2 = local_job();
+    job2["open_findings"] = json!([
+        {"finding_id": "f-1", "check_id": "cargo", "status": "open"},
+        {"finding_id": "f-2", "check_id": "other", "status": "resolved"}
+    ]);
+    w2.process(&job2).unwrap();
+    let out2 = f2.finished();
+    assert_eq!(out2["disposition"], "awaiting_review");
+}

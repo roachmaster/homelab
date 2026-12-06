@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+#[derive(Default)]
 struct ScriptedHostProcess {
     fail_phase_index: Option<usize>,
     dirty_tree: bool,
@@ -25,21 +26,9 @@ struct ScriptedHostProcess {
     main_ancestor_fail: bool,
     child_setup_failed: Option<String>,
     cancel_on_phase: Option<usize>,
+    low_coverage: bool,
+    coverage_error: bool,
     calls: Arc<Mutex<Vec<Vec<String>>>>,
-}
-
-impl Default for ScriptedHostProcess {
-    fn default() -> Self {
-        Self {
-            fail_phase_index: None,
-            dirty_tree: false,
-            tree_mismatch: false,
-            main_ancestor_fail: false,
-            child_setup_failed: None,
-            cancel_on_phase: None,
-            calls: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
 }
 
 impl IoClient for ScriptedHostProcess {
@@ -188,9 +177,18 @@ impl IoClient for ScriptedHostProcess {
                             .map_err(|e| e.to_string())?;
                     }
                 } else {
+                    if self.coverage_error {
+                        return Ok(ExecutionResult {
+                            code: 1,
+                            stdout: b"llvm-cov unavailable".to_vec(),
+                            interrupted: false,
+                        });
+                    }
                     let manifest = spec.cwd.join("src/rust/Cargo.toml");
                     let lib_rs = spec.cwd.join("src/rust/sub/src/lib.rs");
-                    let lines = json!({"count": 100_000, "covered": 86_000, "percent": 86.0});
+                    let covered = if self.low_coverage { 70_000 } else { 86_000 };
+                    let pct = if self.low_coverage { 70.0 } else { 86.0 };
+                    let lines = json!({"count": 100_000, "covered": covered, "percent": pct});
                     let report = json!({
                         "type": "llvm.coverage.json.export",
                         "cargo_llvm_cov": {
@@ -583,4 +581,161 @@ fn host_run_handles_dirty_tree_setup_failure_and_env_ioclient_contract() {
     assert_eq!(setup_receipt["status"], "failed");
     assert_eq!(setup_receipt["failure"], "verification_unavailable");
     assert!(sb2.root.exists());
+}
+
+#[test]
+fn host_run_covers_pins_accounts_replay_main_export_coverage_and_cache_fallback() {
+    // 1. Validate pin mismatches & account isolation checks.
+    for (mutate, expected_err) in [
+        (0u8, "verifier_digest_mismatch"),
+        (1u8, "child_digest_mismatch"),
+        (2u8, "native_policy_pin_mismatch"),
+        (3u8, "nonisolated_build_account"),
+        (4u8, "nonisolated_build_account"),
+    ] {
+        let mut sb = setup_sandbox();
+        match mutate {
+            0 => fs::write(&sb.env.verifier_exe, b"tampered-verifier").unwrap(),
+            1 => sb.config.child_sha256 = "f".repeat(64),
+            2 => sb.config.policy_sha256 = "f".repeat(64),
+            3 => sb.env.accounts.build_uid = 0,
+            _ => sb.env.accounts.build_group_name = "other".into(),
+        }
+        let err = VerificationHost::with_env(
+            sb.config.clone(),
+            ScriptedHostProcess::default(),
+            sb.env.clone(),
+        )
+        .run(&sb.action, Arc::new(AtomicBool::new(false)))
+        .unwrap_err();
+        assert_eq!(err, expected_err);
+    }
+
+    // 2. Existing result replay match, intent mismatch, and cache replay unavailable.
+    let mut sb_replay = setup_sandbox();
+    let initial = VerificationHost::with_env(
+        sb_replay.config.clone(),
+        ScriptedHostProcess::default(),
+        sb_replay.env.clone(),
+    )
+    .run(&sb_replay.action, Arc::new(AtomicBool::new(false)))
+    .unwrap();
+    let replayed = VerificationHost::with_env(
+        sb_replay.config.clone(),
+        ScriptedHostProcess::default(),
+        sb_replay.env.clone(),
+    )
+    .run(&sb_replay.action, Arc::new(AtomicBool::new(false)))
+    .unwrap();
+    assert_eq!(replayed["action_id"], initial["action_id"]);
+
+    let req_path = sb_replay
+        .config
+        .spool_root
+        .join(&sb_replay.action)
+        .join("request.json");
+    let mut modified_req: Value = serde_json::from_slice(&fs::read(&req_path).unwrap()).unwrap();
+    modified_req["candidate_commit"] = json!("d".repeat(40));
+    fs::write(&req_path, canonical(&modified_req)).unwrap();
+    let intent_err = VerificationHost::with_env(
+        sb_replay.config.clone(),
+        ScriptedHostProcess::default(),
+        sb_replay.env.clone(),
+    )
+    .run(&sb_replay.action, Arc::new(AtomicBool::new(false)))
+    .unwrap_err();
+    assert_eq!(intent_err, "replay_intent_changed");
+
+    sb_replay.config.cargo_cache = Some(json!({
+        "enabled": true,
+        "root": format!("/mnt/data/forge-homelab/missing-{}", sb_replay.action)
+    }));
+    let cache_replay_err = VerificationHost::with_env(
+        sb_replay.config.clone(),
+        ScriptedHostProcess::default(),
+        sb_replay.env.clone(),
+    )
+    .run(&sb_replay.action, Arc::new(AtomicBool::new(false)))
+    .unwrap_err();
+    assert!(cache_replay_err.starts_with("cache_replay_recovery_unavailable:"));
+
+    // 3. Enabled cargo_cache falls back cleanly when cache lease cannot open as owner 0.
+    let mut sb_cache = setup_sandbox();
+    sb_cache.config.cargo_cache = Some(json!({
+        "enabled": true,
+        "root": format!("/mnt/data/forge-homelab/missing-{}", sb_cache.action)
+    }));
+    let cache_res = VerificationHost::with_env(
+        sb_cache.config.clone(),
+        ScriptedHostProcess::default(),
+        sb_cache.env.clone(),
+    )
+    .run(&sb_cache.action, Arc::new(AtomicBool::new(false)))
+    .unwrap();
+    assert_eq!(cache_res["status"], "passed");
+    assert_eq!(cache_res["cache"]["restore_status"], "unavailable");
+
+    // 4. Main branch scope requires portal_artifact_export=true.
+    let sb_main = setup_sandbox();
+    let mut main_req: Value = serde_json::from_slice(
+        &fs::read(
+            sb_main
+                .config
+                .spool_root
+                .join(&sb_main.action)
+                .join("request.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    main_req["branch_scope"] = json!("main");
+    main_req["expected_main"] = main_req["candidate_commit"].clone();
+    main_req["gate_manifest_sha256"] = json!(native_gate_contract("main").unwrap());
+    fs::write(
+        sb_main
+            .config
+            .spool_root
+            .join(&sb_main.action)
+            .join("request.json"),
+        canonical(&main_req),
+    )
+    .unwrap();
+    let main_err = VerificationHost::with_env(
+        sb_main.config.clone(),
+        ScriptedHostProcess::default(),
+        sb_main.env.clone(),
+    )
+    .run(&sb_main.action, Arc::new(AtomicBool::new(false)))
+    .unwrap_err();
+    assert_eq!(main_err, "portal_artifact_export_required_on_main");
+
+    // 5. Workspace line coverage threshold unmet & coverage measurement unavailable.
+    let sb_low = setup_sandbox();
+    let low_res = VerificationHost::with_env(
+        sb_low.config.clone(),
+        ScriptedHostProcess {
+            low_coverage: true,
+            ..Default::default()
+        },
+        sb_low.env.clone(),
+    )
+    .run(&sb_low.action, Arc::new(AtomicBool::new(false)))
+    .unwrap();
+    assert_eq!(
+        low_res["failure"],
+        "workspace_line_coverage_threshold_unmet"
+    );
+
+    let sb_cov_err = setup_sandbox();
+    let cov_err_res = VerificationHost::with_env(
+        sb_cov_err.config.clone(),
+        ScriptedHostProcess {
+            coverage_error: true,
+            ..Default::default()
+        },
+        sb_cov_err.env.clone(),
+    )
+    .run(&sb_cov_err.action, Arc::new(AtomicBool::new(false)))
+    .unwrap();
+    assert_eq!(cov_err_res["failure"], "verification_unavailable");
 }

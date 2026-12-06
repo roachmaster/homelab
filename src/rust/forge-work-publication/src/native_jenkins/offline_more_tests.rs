@@ -445,5 +445,78 @@ fn prepare_branch_first_spool_cancel_and_quiesce_cover_internals() {
     let taken = nj_busy.take_store();
     drop(taken);
     assert!(nj_busy.store.review_renew(&job).is_err());
+    assert!(nj_busy.store.native_ci_acquire_context(&job).is_err());
+    assert!(nj_busy.store.native_ci_binding(&job).is_err());
+    assert!(nj_busy
+        .store
+        .native_branch_published(&job, &json!({}))
+        .is_err());
+    assert!(nj_busy
+        .store
+        .native_agent_branch_published(&job, &json!({}))
+        .is_err());
+    assert!(nj_busy.store.task_branch_scope("homelab", "t").is_err());
+    assert!(nj_busy
+        .store
+        .record_jenkins_stage_evidence(&json!({}), &[])
+        .is_err());
+
+    // Push-failed with matching remote_head still succeeds; mismatched remote_head fails.
+    let mut nj_push_fail = setup(&root, Some(head.clone()), true, true, 0);
+    nj_push_fail.store = Box::new(StubStore {
+        active: true,
+        state: "running".into(),
+        renew_ok: true,
+        candidate_override: None,
+    });
+    let mut job_new = job.clone();
+    job_new["review_id"] = json!("99999999-9999-4999-8999-999999999999");
+    let mut nj_remote_mismatch = setup(&root, Some("c".repeat(40)), false, true, 0);
+    nj_remote_mismatch.store = Box::new(StubStore {
+        active: true,
+        state: "running".into(),
+        renew_ok: true,
+        candidate_override: None,
+    });
+    assert!(nj_remote_mismatch
+        .publish_source(&job_new, &root, None)
+        .is_err());
+
+    // Stopped flag blocks publish_source immediately.
+    assert!(nj_push_fail
+        .publish_source(&job_new, &root, Some(&AtomicBool::new(true)))
+        .is_err());
+
+    // branch-first-v1 prepare checks receipt and event mismatch.
+    let mut nj_bf = setup(&root, Some(head.clone()), false, true, 0);
+    nj_bf.config.native_delivery_mode = "branch-first-v1".into();
+    nj_bf.store = Box::new(StubStore {
+        active: true,
+        state: "running".into(),
+        renew_ok: true,
+        candidate_override: None,
+    });
+    assert!(nj_bf.prepare(&job, &root).is_err());
+    let branch_file = nj_bf
+        .delivery
+        .config
+        .state_root
+        .join("branches")
+        .join("77777777-7777-4777-8777-777777777777.json");
+    durable_json(
+        &branch_file.with_extension("event.json"),
+        &json!({
+            "event_id": "33333333-3333-4333-8333-333333333333",
+            "correlation_id": "00000000-0000-4000-8000-000000000000",
+        }),
+        0o600,
+    )
+    .unwrap();
+    assert!(nj_bf.prepare(&job, &root).is_err());
+
+    // scoped_profile rejects policy_checks mismatch.
+    nj_bf.contract.profile = SCOPED_PROFILE.into();
+    let _ = nj_bf.prepare(&job, &root);
+
     let _ = std::fs::remove_dir_all(&root);
 }

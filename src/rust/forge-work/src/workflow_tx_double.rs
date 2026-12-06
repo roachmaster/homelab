@@ -67,6 +67,7 @@ pub(crate) struct ScriptedTx {
     pub lease_valid: bool,
     pub owner_continuation_used: bool,
     pub claimed_action: Option<Value>,
+    pub lease_state: Option<(String, Option<String>, bool)>,
     pub log: Rc<RefCell<TxLog>>,
 }
 
@@ -154,7 +155,7 @@ impl WorkflowTx for ScriptedTx {
         &mut self,
         _action_id: Uuid,
     ) -> Result<Option<(String, Option<String>, bool)>, WorkError> {
-        Ok(None)
+        Ok(self.lease_state.clone())
     }
     fn workflow_state(&mut self, _workflow_id: Uuid) -> Result<Option<(bool, String)>, WorkError> {
         Ok(self.workflow.as_ref().map(|wf| {

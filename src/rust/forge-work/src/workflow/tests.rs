@@ -275,3 +275,247 @@ fn delegated_authority_rejects_dead_lease_and_moved_task() {
         Err(WorkError::rejected(409, "result_mismatch"))
     );
 }
+
+#[test]
+fn apply_verdict_covers_plan_and_code_decisions_retry_events_and_handoffs() {
+    use crate::canonical::sha256_hex;
+    use crate::peer_review::{parse_review_target, validate_live_review_verdict};
+    use crate::pinned_recipe::PinnedRecipe;
+    use crate::workflow_tx_double::{build_store, ScriptedTx};
+
+    fn make_ids(n: u128) -> String {
+        Uuid::from_u128(n).to_string()
+    }
+
+    let wf_id = Uuid::from_u128(0x1001);
+    let rev_id = Uuid::from_u128(0x1002);
+    let critic_id = Uuid::from_u128(0x1003);
+    let critic_att = Uuid::from_u128(0x1004);
+    let src_task_id = Uuid::from_u128(0x1005);
+    let src_att_id = Uuid::from_u128(0x1006);
+    let src_rev_id = Uuid::from_u128(0x1007);
+    let src_text = "the plan text";
+    let src_sha = sha256_hex(src_text.as_bytes());
+
+    let setup_tx = |kind: &str,
+                    verdict_json: String|
+     -> (WorkflowStore, ScriptedTx, Value, Value, Value, Value, Value) {
+        let mut target = json!({
+            "version": 1,
+            "workflow_id": wf_id.to_string(),
+            "workflow_review_id": rev_id.to_string(),
+            "policy_digest": "a".repeat(64),
+            "target_kind": kind,
+            "reviewer_task_id": critic_id.to_string(),
+            "author_profile": "codex-author",
+            "reviewer_profile": "codex-reviewer",
+            "source_task_id": src_task_id.to_string(),
+            "source_attempt_id": src_att_id.to_string(),
+            "source_result_sha256": src_sha,
+            "source_revision": 1,
+            "base_revision": if kind == "code" { "c".repeat(40) } else { "b".repeat(40) },
+            "plan_revision": 0,
+            "plan_decision_id": if kind == "code" { json!(make_ids(0x1008)) } else { Value::Null },
+            "review_id": if kind == "code" { json!(src_rev_id.to_string()) } else { Value::Null },
+            "candidate_commit": if kind == "code" { json!("c".repeat(40)) } else { Value::Null },
+            "gate_manifest_sha256": if kind == "code" { json!("d".repeat(64)) } else { Value::Null },
+            "workspace_digest": if kind == "code" { json!("e".repeat(64)) } else { Value::Null },
+            "integration_base": if kind == "code" { json!("f".repeat(40)) } else { Value::Null },
+            "source_text": src_text,
+            "request_prompt": "review it",
+            "acceptance_criteria": "",
+            "findings": [],
+            "verification": if kind == "code" {
+                json!({
+                    "checks_passed": true,
+                    "toolchain": "stable",
+                    "checks": [{"check_id": "make-ci", "status": "passed", "head_sha": "c".repeat(40)}],
+                })
+            } else {
+                Value::Null
+            },
+            "approved_plan": if kind == "code" {
+                json!({"attempt_id": make_ids(0x1009), "sha256": sha256_hex(b"plan"), "content": "plan"})
+            } else {
+                Value::Null
+            },
+        });
+        let target_raw = serde_json::to_vec(&target).unwrap();
+        let target_sha = sha256_hex(&target_raw);
+        let parsed_target = parse_review_target(&target_raw, &target_sha).unwrap();
+        let _ = (&mut target, &parsed_target);
+
+        let recipe_entry = |mode: &str| {
+            let r = crate::workflow_tx_double::build_recipe(mode);
+            json!({"recipe": r.to_dict(), "digest": r.digest})
+        };
+        let workflow = json!({
+            "workflow_id": wf_id.to_string(),
+            "project_alias": "homelab",
+            "policy_digest": "a".repeat(64),
+            "root_task_id": src_task_id.to_string(),
+            "plan_revisions": 0,
+            "enabled": true,
+            "phase": if kind == "plan" { "plan_review" } else { "code_review" },
+            "snapshot": {
+                "author_profile": "codex-author",
+                "reviewer_profile": "codex-reviewer",
+                "max_plan_revisions": 2,
+                "max_code_revisions": 2,
+                "recipes": {
+                    "reviewer_review": recipe_entry("review"),
+                    "author_plan": recipe_entry("plan"),
+                    "author_implement": recipe_entry("implement"),
+                }
+            }
+        });
+        let mut tx = ScriptedTx {
+            owner: "forge-owner".into(),
+            scope: 11,
+            workflow: Some(workflow.clone()),
+            lease_state: Some(("leased".into(), Some("tok".into()), true)),
+            lease_valid: true,
+            ..Default::default()
+        };
+        let store = build_store(tx.clone(), "codex-author", "codex-reviewer", true);
+        let snapshot = store.snapshot_of(&workflow).unwrap();
+        let rev_recipe =
+            PinnedRecipe::from_snapshot(&snapshot, "reviewer_review", store.native()).unwrap();
+        let critic = json!({
+            "id": critic_id.to_string(),
+            "mode": "review",
+            "agent_profile": "codex-reviewer",
+            "recipe_digest": rev_recipe.digest,
+            "workflow_review_id": rev_id.to_string(),
+            "status": "awaiting_review",
+            "latest_attempt_id": critic_att.to_string(),
+        });
+        let task = json!({
+            "id": src_task_id.to_string(),
+            "workflow_id": wf_id.to_string(),
+            "project_alias": "homelab",
+            "status": "awaiting_review",
+            "revision": 1,
+            "latest_attempt_id": src_att_id.to_string(),
+            "latest_review_id": src_rev_id.to_string(),
+            "latest_review": {
+                "review_id": src_rev_id.to_string(),
+                "candidate_commit": "c".repeat(40),
+                "verification": {"integration_base": "f".repeat(40)},
+            }
+        });
+        let review = json!({
+            "workflow_review_id": rev_id.to_string(),
+            "target_kind": kind,
+            "reviewer_task_id": critic_id.to_string(),
+            "source_task_id": src_task_id.to_string(),
+            "source_revision": 1,
+            "source_attempt_id": src_att_id.to_string(),
+            "source_result_sha256": src_sha,
+            "source_review_id": src_rev_id.to_string(),
+            "candidate_commit": if kind == "code" { json!("c".repeat(40)) } else { Value::Null },
+            "gate_manifest_sha256": if kind == "code" { json!("d".repeat(64)) } else { Value::Null },
+        });
+        let action = json!({
+            "action_id": make_ids(0x100a),
+            "lease_token": "tok",
+        });
+        tx.tasks.insert(critic_id, critic);
+        tx.tasks.insert(src_task_id, task.clone());
+        tx.artifacts.insert(
+            (critic_id, critic_att),
+            json!({"content": verdict_json, "result_sha256": "a".repeat(64)}),
+        );
+        (store, tx, workflow, review, task, action, parsed_target)
+    };
+
+    let build_verdict = |kind: &str, target: &Value, decision: &str| -> String {
+        let findings = if decision == "approve" {
+            json!([])
+        } else {
+            json!([{
+                "finding_id": "f2",
+                "category": "source",
+                "summary": "wrong",
+                "check_id": "plan",
+                "actual": "bad",
+                "expected": "good"
+            }])
+        };
+        let doc = json!({
+            "version": 1,
+            "workflow_id": wf_id.to_string(),
+            "workflow_review_id": rev_id.to_string(),
+            "target_kind": kind,
+            "source_task_id": src_task_id.to_string(),
+            "source_attempt_id": src_att_id.to_string(),
+            "source_result_sha256": src_sha,
+            "source_revision": 1,
+            "context_sha256": target["_context_sha256"],
+            "decision": decision,
+            "summary": "verdict summary",
+            "findings": findings,
+            "attested_finding_ids": [],
+        });
+        let raw = serde_json::to_string(&doc).unwrap();
+        validate_live_review_verdict(raw.as_bytes(), target).unwrap();
+        raw
+    };
+
+    // 1. Plan approve, plan revise (with retry events), plan escalate.
+    for (decision, exhausted) in [
+        ("approve", false),
+        ("revise", false),
+        ("revise", true),
+        ("escalate", false),
+    ] {
+        let (store, mut tx, wf, rev, task, act, target) = setup_tx("plan", String::new());
+        let vjson = build_verdict("plan", &target, decision);
+        tx.artifacts.insert(
+            (critic_id, critic_att),
+            json!({"content": vjson, "result_sha256": "a".repeat(64)}),
+        );
+        if exhausted {
+            tx.event_reserved_status = "exhausted".into();
+        }
+        let r = store
+            .apply_verdict(&mut tx, &wf, &rev, &task, &act, &target)
+            .unwrap();
+        if decision == "escalate" || exhausted {
+            assert_eq!(r["status"], "escalated");
+        }
+    }
+
+    // 2. Code approve, code revise, code revise with owner_continuation_used.
+    for (decision, owner_used) in [("approve", false), ("revise", false), ("revise", true)] {
+        let (store, mut tx, wf, rev, task, act, target) = setup_tx("code", String::new());
+        let vjson = build_verdict("code", &target, decision);
+        tx.artifacts.insert(
+            (critic_id, critic_att),
+            json!({"content": vjson, "result_sha256": "a".repeat(64)}),
+        );
+        tx.owner_continuation_used = owner_used;
+        tx.reviews.insert(
+            src_rev_id,
+            json!({
+                "review_id": src_rev_id.to_string(),
+                "status": "awaiting_review",
+                "attempt_id": src_att_id.to_string(),
+                "candidate_commit": "c".repeat(40),
+                "gate_manifest_sha256": "d".repeat(64),
+                "verification": {
+                    "checks_passed": true,
+                    "cleanup_confirmed": true,
+                    "integration_base": "f".repeat(40),
+                },
+                "source_task_id": src_task_id.to_string(),
+            }),
+        );
+        let r = store
+            .apply_verdict(&mut tx, &wf, &rev, &task, &act, &target)
+            .unwrap();
+        if owner_used {
+            assert_eq!(r["status"], "escalated");
+        }
+    }
+}

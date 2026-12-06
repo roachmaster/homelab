@@ -177,3 +177,102 @@ fn candidate_inventory_preserves_typed_artifact_rejections_without_exporting_byt
     assert!(!fixture.action_path("candidate.bundle").exists());
     fixture.assert_finished();
 }
+
+#[test]
+fn prepare_candidate_covers_replay_errors_validation_and_clean_bundle_export() {
+    // 1. Unknown identity protocol & missing content identity provider & symlink quarantine.
+    let mut fixture = DeliveryFixture::new();
+    let mut bad_proto = preparation_request();
+    bad_proto["identity_protocol"] = json!("weird-v9");
+    assert!(fixture
+        .port
+        .prepare_candidate(&bad_proto, &lease_ok)
+        .is_err());
+
+    let mut no_identities = preparation_request();
+    no_identities["identity_protocol"] = json!("content-v2");
+    assert!(fixture
+        .port
+        .prepare_candidate(&no_identities, &lease_ok)
+        .is_err());
+
+    let quarantine = fixture.action_path("quarantine");
+    std::fs::create_dir_all(quarantine.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(quarantine.parent().unwrap(), &quarantine).unwrap();
+    assert!(fixture
+        .port
+        .prepare_candidate(&preparation_request(), &lease_ok)
+        .is_err());
+
+    // 2. Existing prepared.json replay hit and replay conflict.
+    let mut fixture2 = DeliveryFixture::new();
+    let mut same_req = preparation_request();
+    same_req["source_branch"] = Value::Null;
+    let intended = json!({
+        "workflow_id": same_req["workflow_id"],
+        "project_alias": same_req["project_alias"],
+        "source_task_id": same_req["source_task_id"],
+        "source_assignment_id": same_req["source_assignment_id"],
+        "source_sha256": same_req["source_sha256"],
+        "base_revision": same_req["base_revision"],
+        "candidate_commit": same_req["candidate_commit"],
+        "candidate_tree": same_req["candidate_tree"],
+        "source_branch": Value::Null,
+    });
+    let intent_sha = sha256_hex(&canonical_bytes(&intended));
+    durable_json(
+        &fixture2.action_path("prepared.json"),
+        &json!({
+            "intent_sha256": intent_sha,
+            "candidate": {"prepared_tree": TREE, "ok": true}
+        }),
+        0o600,
+    )
+    .unwrap();
+    let replayed = fixture2
+        .port
+        .prepare_candidate(&same_req, &lease_ok)
+        .unwrap();
+    assert_eq!(replayed["ok"], true);
+    let mut conflict_req = same_req.clone();
+    conflict_req["source_branch"] = json!("feature/other");
+    assert!(fixture2
+        .port
+        .prepare_candidate(&conflict_req, &lease_ok)
+        .is_err());
+
+    // 3. Tree mismatch and non-ancestor failure.
+    let mut fixture3 = DeliveryFixture::new();
+    let repo3 = fixture3.preparation_fetch(BASE);
+    let tree_arg = format!("{CANDIDATE}^{{tree}}");
+    fixture3.git(
+        Some(&repo3),
+        &["rev-parse", &tree_arg],
+        None,
+        Ok(format!("{ADVANCED}\n").into_bytes()),
+    );
+    assert!(fixture3
+        .port
+        .prepare_candidate(&preparation_request(), &lease_ok)
+        .is_err());
+
+    let mut fixture4 = DeliveryFixture::new();
+    let repo4 = fixture4.preparation_fetch(BASE);
+    let tree_arg4 = format!("{CANDIDATE}^{{tree}}");
+    fixture4.git(
+        Some(&repo4),
+        &["rev-parse", &tree_arg4],
+        None,
+        Ok(format!("{TREE}\n").into_bytes()),
+    );
+    fixture4.git(
+        Some(&repo4),
+        &["merge-base", "--all", BASE, CANDIDATE],
+        None,
+        Ok(format!("{ADVANCED}\n").into_bytes()),
+    );
+    assert!(fixture4
+        .port
+        .prepare_candidate(&preparation_request(), &lease_ok)
+        .is_err());
+}
