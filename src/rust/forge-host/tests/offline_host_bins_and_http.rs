@@ -34,6 +34,15 @@ fn send_raw(port: u16, req: &str) -> String {
     out
 }
 
+fn cleared_cmd(bin: &str) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.stdin(Stdio::null()).env_clear();
+    if let Ok(profile) = std::env::var("LLVM_PROFILE_FILE") {
+        cmd.env("LLVM_PROFILE_FILE", profile);
+    }
+    cmd
+}
+
 #[test]
 fn forge_host_clis_validate_credentials_and_args_offline() {
     let dir = temp_dir("forge-host-bins");
@@ -47,9 +56,7 @@ fn forge_host_clis_validate_credentials_and_args_offline() {
 
     // Runner with valid CREDENTIALS_DIRECTORY + nonexistent FORGE_RUNNER_WORK_CONFIG fails closed cleanly
     let runner_bin = env!("CARGO_BIN_EXE_forge-runner");
-    let r_out = Command::new(runner_bin)
-        .stdin(Stdio::null())
-        .env_clear()
+    let r_out = cleared_cmd(runner_bin)
         .env("FORGE_RUNNER_PORT", "18090")
         .env("FORGE_RUNNER_API_ONLY", "0")
         .env("CREDENTIALS_DIRECTORY", &dir)
@@ -58,9 +65,38 @@ fn forge_host_clis_validate_credentials_and_args_offline() {
         .unwrap();
     assert!(!r_out.status.success());
 
-    let r_jenkins = Command::new(runner_bin)
-        .stdin(Stdio::null())
-        .env_clear()
+    let bad_tok_dir = temp_dir("forge-host-badtok");
+    std::fs::create_dir_all(&bad_tok_dir).unwrap();
+    std::fs::write(bad_tok_dir.join("runner.token"), &runner_tok).unwrap();
+    std::fs::write(bad_tok_dir.join("task-submit.token"), &runner_tok).unwrap();
+    let r_dup_tok = cleared_cmd(runner_bin)
+        .env("FORGE_RUNNER_PORT", "18090")
+        .env("CREDENTIALS_DIRECTORY", &bad_tok_dir)
+        .output()
+        .unwrap();
+    assert!(!r_dup_tok.status.success());
+
+    std::fs::write(bad_tok_dir.join("task-submit.token"), &submit_tok).unwrap();
+    std::fs::write(bad_tok_dir.join("task-control.token"), &submit_tok).unwrap();
+    let r_dup_ctrl = cleared_cmd(runner_bin)
+        .env("FORGE_RUNNER_PORT", "18090")
+        .env("CREDENTIALS_DIRECTORY", &bad_tok_dir)
+        .output()
+        .unwrap();
+    assert!(!r_dup_ctrl.status.success());
+
+    let bad_usage_cfg = dir.join("bad-usage.json");
+    std::fs::write(&bad_usage_cfg, b"{not json").unwrap();
+    let r_bad_usage = cleared_cmd(runner_bin)
+        .env("FORGE_RUNNER_PORT", "18090")
+        .env("FORGE_RUNNER_API_ONLY", "1")
+        .env("CREDENTIALS_DIRECTORY", &dir)
+        .env("FORGE_RUNNER_USAGE_CONFIG", &bad_usage_cfg)
+        .output()
+        .unwrap();
+    assert!(!r_bad_usage.status.success());
+
+    let r_jenkins = cleared_cmd(runner_bin)
         .env("FORGE_RUNNER_PORT", "18090")
         .env("FORGE_RUNNER_API_ONLY", "1")
         .env("CREDENTIALS_DIRECTORY", &dir)
@@ -71,32 +107,46 @@ fn forge_host_clis_validate_credentials_and_args_offline() {
 
     // Workspace coordinator CLI offline negative paths (fast non-blocking exits)
     let wsc_bin = env!("CARGO_BIN_EXE_forge-workspace-control");
-    for args in [vec!["--unsupported"], vec!["--ready"], vec![]] {
-        let out = Command::new(wsc_bin)
-            .stdin(Stdio::null())
-            .env_clear()
-            .args(&args)
-            .output()
-            .unwrap();
+    for args in [
+        vec!["--unsupported"],
+        vec!["--ready"],
+        vec!["--check-writer-admission"],
+        vec!["--supervise"],
+        vec![],
+    ] {
+        let out = cleared_cmd(wsc_bin).args(&args).output().unwrap();
         assert!(!out.status.success());
     }
+    let wsc_scope = cleared_cmd(wsc_bin)
+        .env("FORGE_AGENT", "invalid-agent")
+        .env("FORGE_ROLE", "workspace-control")
+        .output()
+        .unwrap();
+    assert!(!wsc_scope.status.success());
+    let wsc_nobranch = cleared_cmd(wsc_bin)
+        .env("FORGE_AGENT", "agy")
+        .env("FORGE_ROLE", "workspace-control")
+        .output()
+        .unwrap();
+    assert!(!wsc_nobranch.status.success());
 
     // External delivery CLI offline negative paths
     let ext_bin = env!("CARGO_BIN_EXE_forge-external-delivery");
+    let invalid_delivery_json = dir.join("invalid-delivery.json");
+    std::fs::write(&invalid_delivery_json, br#"{"bad":1}"#).unwrap();
     for args in [
         vec!["--bad-flag"],
         vec!["--config"],
         vec!["--config", "/a", "--config", "/b"],
         vec!["--config", dir.join("missing.json").to_str().unwrap()],
+        vec!["--config", invalid_delivery_json.to_str().unwrap()],
+        vec![],
     ] {
-        let out = Command::new(ext_bin)
-            .stdin(Stdio::null())
-            .env_clear()
-            .args(&args)
-            .output()
-            .unwrap();
+        let out = cleared_cmd(ext_bin).args(&args).output().unwrap();
         assert!(!out.status.success());
     }
+
+    let _ = std::fs::remove_dir_all(&bad_tok_dir);
 
     let mut env = HashMap::new();
     env.insert("CREDENTIALS_DIRECTORY".into(), dir.display().to_string());
