@@ -5,18 +5,17 @@
 mod inputs;
 use super::execution::BuildCommand;
 use super::VerificationHost;
-use crate::filesystem::{digest, directory, no_symlink_components};
+use crate::filesystem::digest;
 use crate::{ActionRequest, ExecutionRequest, ExecutionResult};
 use forge_core::io_client::IoClient;
 use forge_jenkins::strict_json::strict_parse;
 use forge_jenkins::workspace_coverage::{
     WorkspaceCoverage, BUILD_AND_TEST, PREBUILD_RUNNER, RAW_PROFILE, REPORT,
 };
-use nix::unistd::{chown, Gid, Uid};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{symlink, DirBuilderExt};
 use std::path::{Component, Path, PathBuf};
 
 fn counts(lines: &Value) -> Result<(u64, u64), String> {
@@ -99,27 +98,18 @@ fn inspect_summary(raw: &[u8], source: &Path, inventory: &[String]) -> Result<(u
     Ok((hit, total))
 }
 
-fn fresh(path: &Path, uid: u32, gid: u32) -> Result<(), String> {
+fn fresh<E: crate::host_env::HostEnv>(
+    path: &Path,
+    uid: u32,
+    gid: u32,
+    env: &E,
+) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
     fs::DirBuilder::new()
         .mode(0o700)
         .create(path)
         .map_err(|_| "coverage_scratch_create_failed")?;
-    chown(path, Some(Uid::from_raw(uid)), Some(Gid::from_raw(gid)))
-        .map_err(|_| "coverage_scratch_owner_failed".into())
-}
-
-/// The configured CI toolchain is a protected mount. Refuse a user-writable path
-/// even when its executable happens to report the expected version.
-fn installed(path: &Path) -> Result<PathBuf, String> {
-    no_symlink_components(path)?;
-    for ancestor in path.ancestors().skip(1) {
-        directory(ancestor, 0)?;
-    }
-    let m = fs::symlink_metadata(path).map_err(|_| "coverage_tool_unavailable")?;
-    if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 || m.mode() & 0o111 == 0 {
-        return Err("untrusted_coverage_tool".into());
-    }
-    Ok(path.to_owned())
+    env.chown(path, uid, gid, "coverage_scratch_owner_failed")
 }
 
 /// Invoke the instrumented suite, quiesce through the launcher, then ask the reporter for exact
@@ -161,8 +151,10 @@ fn collect(
     })
 }
 
-impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>>
-    VerificationHost<P>
+impl<
+        P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>,
+        E: crate::host_env::HostEnv,
+    > VerificationHost<P, E>
 {
     pub(super) fn measure_workspace(
         &self,
@@ -173,17 +165,25 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let packaged = Path::new("/usr/local/libexec/forge-ci-tools/cargo-llvm-cov");
         let tool = match fs::symlink_metadata(packaged) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                installed(&self.config.toolchain.join("bin/cargo-llvm-cov"))?
+                let p = self.config.toolchain.join("bin/cargo-llvm-cov");
+                self.env.verify_installed_tool(&p)?;
+                p
             }
-            _ => installed(packaged)?,
+            _ => {
+                self.env.verify_installed_tool(packaged)?;
+                packaged.to_path_buf()
+            }
         };
-        let cargo = installed(&self.config.toolchain.join("bin/cargo"))?;
+        let cargo = self.config.toolchain.join("bin/cargo");
+        self.env.verify_installed_tool(&cargo)?;
         let llvm = self
             .config
             .toolchain
             .join("lib/rustlib/x86_64-unknown-linux-gnu/bin");
-        let cov = installed(&llvm.join("llvm-cov"))?;
-        let profdata = installed(&llvm.join("llvm-profdata"))?;
+        let cov = llvm.join("llvm-cov");
+        self.env.verify_installed_tool(&cov)?;
+        let profdata = llvm.join("llvm-profdata");
+        self.env.verify_installed_tool(&profdata)?;
         let scratch = job.active.join("workspace-coverage");
         fs::DirBuilder::new()
             .mode(0o711)
@@ -198,8 +198,8 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         // The official branch profile keeps Cargo-spawned fixtures (including
         // trybuild) outside the directory used for the instrumented test objects.
         let target = scratch.join("llvm-cov-target");
-        fresh(&cargo_target, job.uid, job.gid)?;
-        fresh(&target, job.uid, job.gid)?;
+        fresh(&cargo_target, job.uid, job.gid, &self.env)?;
+        fresh(&target, job.uid, job.gid, &self.env)?;
         let layout = job.layout;
         let mut expected_objects = None;
         collect(
@@ -214,8 +214,8 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     inputs::retire(&home)?;
                     inputs::retire(&cargo_home)?;
                 }
-                fresh(&home, job.uid, job.gid)?;
-                fresh(&cargo_home, job.uid, job.gid)?;
+                fresh(&home, job.uid, job.gid, &self.env)?;
+                fresh(&cargo_home, job.uid, job.gid, &self.env)?;
                 symlink(&self.config.cargo_registry, cargo_home.join("registry"))
                     .map_err(|_| "coverage_registry_unavailable")?;
                 for (key, path) in [
@@ -260,11 +260,11 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                 })?;
                 if !result.interrupted && result.code == 0 {
                     if phase == 0 {
-                        inputs::profiles(&target, job.uid, true)?;
+                        inputs::profiles(&target, job.fs_build_uid, true)?;
                         expected_objects = Some(inputs::ObjectInventory::capture(&target)?);
                     } else {
                         if phase == 1 {
-                            inputs::profiles(&target, job.uid, false)?;
+                            inputs::profiles(&target, job.fs_build_uid, false)?;
                         }
                         if expected_objects.as_ref()
                             != Some(&inputs::ObjectInventory::capture(&target)?)
@@ -280,7 +280,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
                     .config
                     .results_root
                     .join(format!("{}.{hash}.coverage.json", request.action_id));
-                crate::filesystem::atomic_bytes(&destination, bytes, 0, reader_gid)
+                crate::filesystem::atomic_bytes(&destination, bytes, job.fs_root_uid, reader_gid)
             },
         )
     }

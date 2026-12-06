@@ -82,3 +82,20 @@ pub use work_payload::{WorkCategory, WorkKind, WorkPayload};
 pub use work_response::{WorkContext, WorkResponse};
 pub use work_service::{work_bridge, WorkAdmissionPolicy, WorkBridge};
 pub use work_types::{ControlOutcome, PolicyIdentity, TaskSummary, TaskView};
+
+#[cfg(test)]
+mod external_offline_tests;
+#[cfg(test)]
+mod external_step_offline_tests;
+#[cfg(test)]
+mod offline_batch7c_internal_tests;
+#[cfg(test)]
+mod offline_batch7d_internal_tests;
+#[cfg(test)]
+mod offline_workflow_coverage_tests;
+#[cfg(test)]
+mod workflow_offline_tests;
+#[cfg(test)]
+mod workflow_recovery_offline_tests;
+#[cfg(test)]
+mod workflow_tx_double;

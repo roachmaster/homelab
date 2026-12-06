@@ -18,6 +18,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use forge_core::provider::Factory;
 use serde_json::{json, Value};
 
 use forge_jenkins::config::load_jenkins_config;
@@ -67,7 +68,7 @@ use forge_work_publication::source_revision::VerifiedSourceSyncProvider;
 use forge_work_publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
 use forge_work_publication::trusted_delivery_provider::DeliveryProviderFactory;
 
-use crate::boot::{compose_ci_events, open_session, DatabaseSessionFactory, SharedCiObserver};
+use crate::boot::{compose_ci_events_with, DatabaseSessionFactory, SharedCiObserver};
 use crate::config::PgConfig;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
 use crate::external_delivery_adapter::PgBranchProvider;
@@ -78,6 +79,38 @@ use crate::review_store::PgReviewStore;
 use crate::worker_composition::pg_config_for;
 
 type FactoryResult<T> = Result<T, String>;
+pub type ExecutorFactory = Arc<dyn Fn() -> Box<dyn CommandExecutor> + Send + Sync>;
+pub type SupervisorFactory =
+    Arc<dyn Fn(&WorkerConfig) -> FactoryResult<Box<dyn SupervisorPort + Send>> + Send + Sync>;
+pub type ListenerFactory = Arc<
+    dyn Fn(&PgConfig) -> Box<dyn forge_work_publication::publication::PublicationListenerPort>
+        + Send
+        + Sync,
+>;
+
+/// Injected I/O and store seams for [`create_publication_worker_with`].
+#[derive(Clone)]
+pub struct PublicationCompositionDeps {
+    pub sessions: DatabaseSessionFactory,
+    pub make_executor: ExecutorFactory,
+    pub make_supervisor: SupervisorFactory,
+    pub git_port: Arc<dyn GitArtifactGitPort + Send + Sync>,
+    pub make_listener: ListenerFactory,
+}
+
+impl PublicationCompositionDeps {
+    /// Production dependencies rooted at native PostgreSQL, `ProcessCommandExecutor`,
+    /// and `SystemdSupervisor`.
+    pub fn production(pg: PgConfig) -> Self {
+        Self {
+            sessions: DatabaseSessionFactory::new(pg),
+            make_executor: Arc::new(executor),
+            make_supervisor: Arc::new(supervisor),
+            git_port: git_port(),
+            make_listener: Arc::new(|cfg| Box::new(RetryingPublicationListener::new(cfg.clone()))),
+        }
+    }
+}
 
 fn executor() -> Box<dyn CommandExecutor> {
     Box::new(ProcessCommandExecutor::default())
@@ -221,6 +254,7 @@ fn projects_map(config: &PublicationConfig) -> BTreeMap<String, PathBuf> {
 
 fn make_identity_provider(
     config: &PublicationConfig,
+    git: Arc<dyn GitArtifactGitPort + Send + Sync>,
 ) -> FactoryResult<Option<NativeVerificationIdentityProvider>> {
     if config.hosted_provider != "jenkins" || config.native_identity_protocol != "content-v2" {
         return Ok(None);
@@ -235,13 +269,16 @@ fn make_identity_provider(
         owner: effective_uid(),
     };
     Ok(Some(factory.create(Box::new(GitArtifactsProvider {
-        git: git_port(),
+        git,
         limits: SourceLimits::default(),
     }))))
 }
 
-fn make_candidates(config: &PublicationConfig) -> FactoryResult<ReviewedCandidateProvider> {
-    let identities = make_identity_provider(config)?
+fn make_candidates(
+    config: &PublicationConfig,
+    deps: &PublicationCompositionDeps,
+) -> FactoryResult<ReviewedCandidateProvider> {
+    let identities = make_identity_provider(config, Arc::clone(&deps.git_port))?
         .map(|provider| Box::new(provider) as Box<dyn ContentIdentityPort>);
     Ok(ReviewedCandidateProvider::new(
         config.state_root(),
@@ -249,27 +286,28 @@ fn make_candidates(config: &PublicationConfig) -> FactoryResult<ReviewedCandidat
         json!(config.required_hosted_checks),
         config.jenkins_verification_profile.clone(),
         projects_map(config),
-        Box::new(make_git(config, None)),
+        Box::new(make_git(config, (deps.make_executor)(), None)),
         identities,
     ))
 }
 
 fn make_git(
     config: &PublicationConfig,
+    exec: Box<dyn CommandExecutor>,
     branch_provider: Option<Box<dyn PublicationBranchPort>>,
 ) -> GitRepositoryProvider {
-    GitRepositoryProvider::new(config.clone(), executor(), None, branch_provider)
+    GitRepositoryProvider::new(config.clone(), exec, None, branch_provider)
 }
 
 fn make_branch_provider(
     config: &PublicationConfig,
-    pg: &PgConfig,
+    sessions: &DatabaseSessionFactory,
 ) -> FactoryResult<Option<AgentBranchProvider<PgBranchProvider>>> {
     if config.branch_policy != PERSISTENT_BRANCH_POLICY {
         return Ok(None);
     }
     let policy = config.resolved_branch_policy()?;
-    let session = open_session(pg.clone()).map_err(|error| error.to_string())?;
+    let session = sessions.create().map_err(|error| error.to_string())?;
     Ok(Some(AgentBranchProvider::new(
         policy,
         PgBranchProvider::new(session),
@@ -356,6 +394,22 @@ pub fn create_publication_worker(
     stop: Arc<AtomicBool>,
     observer: Option<Box<dyn JenkinsObserverPort>>,
 ) -> FactoryResult<PublicationWorker> {
+    let pg = pg_config_for(&config.worker, true);
+    create_publication_worker_with(
+        config,
+        stop,
+        observer,
+        PublicationCompositionDeps::production(pg),
+    )
+}
+
+/// Build the publication worker with injected database sessions, executors, supervisor, and listener.
+pub fn create_publication_worker_with(
+    config: &PublicationConfig,
+    stop: Arc<AtomicBool>,
+    observer: Option<Box<dyn JenkinsObserverPort>>,
+    deps: PublicationCompositionDeps,
+) -> FactoryResult<PublicationWorker> {
     validate_factory_selection(config, observer.is_some())?;
     let observer = observer.map(|port| Arc::new(Mutex::new(port)));
     let selected_observer = || {
@@ -385,19 +439,20 @@ pub fn create_publication_worker(
     workspaces.prepare().map_err(|error| error.to_string())?;
     let snapshots = SharedSnapshots::new(WorkspaceSnapshotProvider::new(
         Box::new(workspaces),
-        executor(),
+        (deps.make_executor)(),
     ));
 
-    let pg = pg_config_for(&config.worker, true);
-    let store = Arc::new(PgPublicationStore::new(pg.clone()));
-    let delivery_store = Arc::new(PgDeliveryWorkers::new(pg.clone()));
+    let pg = deps.sessions.config().clone();
+    let store = Arc::new(PgPublicationStore::with_sessions(deps.sessions.clone()));
+    let delivery_store = Arc::new(PgDeliveryWorkers::with_sessions(deps.sessions.clone()));
 
     let git = make_git(
         config,
-        make_branch_provider(config, &pg)?
+        (deps.make_executor)(),
+        make_branch_provider(config, &deps.sessions)?
             .map(|provider| Box::new(provider) as Box<dyn PublicationBranchPort>),
     );
-    let pulls = GitHubPullRequestClient::new(config.clone(), executor());
+    let pulls = GitHubPullRequestClient::new(config.clone(), (deps.make_executor)());
 
     let mut native_shared: Option<SharedNativeCi> = None;
     let mut jenkins_drain: Option<IntentDrain> = None;
@@ -423,31 +478,35 @@ pub fn create_publication_worker(
                         .as_ref(),
                 ))?
                 .ok_or_else(|| "Jenkins events configuration is unavailable".to_string())?;
-                let (emitter, lookup, instance, drain) = compose_ci_events(config, &selected)?;
+                let (emitter, lookup, instance, drain) =
+                    compose_ci_events_with(config, &selected, Some(deps.sessions.clone()))?;
                 (Some(emitter), Some(lookup), Some(instance), Some(drain))
             }
             None => (None, None, None, None),
         };
         let options = NativeJenkinsOptions {
-            client: Some(GitHubPullRequestClient::new(config.clone(), executor())),
+            client: Some(GitHubPullRequestClient::new(
+                config.clone(),
+                (deps.make_executor)(),
+            )),
             stop: Some(Arc::clone(&stop)),
             emitter,
             event_lookup,
             jenkins_instance: instance,
-            identity_provider: make_identity_provider(config)?,
-            branch_provider: make_branch_provider(config, &pg)?
+            identity_provider: make_identity_provider(config, Arc::clone(&deps.git_port))?,
+            branch_provider: make_branch_provider(config, &deps.sessions)?
                 .map(|provider| Box::new(provider) as Box<dyn BranchProviderObject>),
             observer: selected_observer(),
-            jenkins_execute: executor(),
-            execute: executor(),
-            git_port: git_port(),
+            jenkins_execute: (deps.make_executor)(),
+            execute: (deps.make_executor)(),
+            git_port: Arc::clone(&deps.git_port),
         };
         let native = create_native_jenkins(
             config,
-            Box::new(PgNativeCiStore::new(pg.clone())),
-            make_git(config, None),
-            make_candidates(config)?,
-            supervisor(&config.worker)?,
+            Box::new(PgNativeCiStore::with_sessions(deps.sessions.clone())),
+            make_git(config, (deps.make_executor)(), None),
+            make_candidates(config, &deps)?,
+            (deps.make_supervisor)(&config.worker)?,
             options,
         )?;
         let shared = SharedNativeCi::new(native);
@@ -459,8 +518,8 @@ pub fn create_publication_worker(
             let repair = || -> FactoryResult<BranchFirstRepairProvider> {
                 Ok(BranchFirstRepairProvider::new(
                     config.clone(),
-                    make_git(config, None),
-                    make_candidates(config)?,
+                    make_git(config, (deps.make_executor)(), None),
+                    make_candidates(config, &deps)?,
                     Box::new(shared.clone()),
                 ))
             };
@@ -476,22 +535,22 @@ pub fn create_publication_worker(
     } else {
         reviewer_checks = Box::new(IsolatedCheckRunner::new(
             config.clone(),
-            supervisor(&config.worker)?,
+            (deps.make_supervisor)(&config.worker)?,
         ));
         worker_checks = Box::new(IsolatedCheckRunner::new(
             config.clone(),
-            supervisor(&config.worker)?,
+            (deps.make_supervisor)(&config.worker)?,
         ));
         reviewer_hosted = Some(Box::new(GitHubHostedChecksProvider::new(
             config.clone(),
-            executor(),
-            executor(),
+            (deps.make_executor)(),
+            (deps.make_executor)(),
         )));
         reviewer_native = None;
         merge_hosted = Box::new(GitHubHostedChecksProvider::new(
             config.clone(),
-            executor(),
-            executor(),
+            (deps.make_executor)(),
+            (deps.make_executor)(),
         ));
     }
 
@@ -511,15 +570,15 @@ pub fn create_publication_worker(
     review_config.native_delivery_mode = config.native_delivery_mode.clone();
     let reviewer = ReviewWorker::new(
         review_config,
-        Arc::new(PgReviewStore::new(DatabaseSessionFactory::new(pg.clone()))),
+        Arc::new(PgReviewStore::new(deps.sessions.clone())),
         Box::new(snapshots.clone()),
-        Box::new(make_git(config, None)),
+        Box::new(make_git(config, (deps.make_executor)(), None)),
         reviewer_checks,
-        make_candidates(config)?,
+        make_candidates(config, &deps)?,
         reviewer_hosted,
         reviewer_native,
         repair_for_review,
-        make_branch_provider(config, &pg)?.map(|provider| {
+        make_branch_provider(config, &deps.sessions)?.map(|provider| {
             Box::new(provider) as Box<dyn forge_work_worker::review_ports::ReviewBranchPort>
         }),
         Arc::clone(&stop),
@@ -528,9 +587,9 @@ pub fn create_publication_worker(
     let merger = if config.merge_enabled {
         let provider = GitHubExactTreeMergeProvider {
             config: config.clone(),
-            client: GitHubPullRequestClient::new(config.clone(), executor()),
-            git: make_git(config, None),
-            candidates: make_candidates(config)?,
+            client: GitHubPullRequestClient::new(config.clone(), (deps.make_executor)()),
+            git: make_git(config, (deps.make_executor)(), None),
+            candidates: make_candidates(config, &deps)?,
             hosted: merge_hosted,
             now: Box::new(|| {
                 let epoch = std::time::SystemTime::now()
@@ -547,7 +606,7 @@ pub fn create_publication_worker(
             provider: Box::new(provider),
             source_sync: Box::new(VerifiedSourceSyncProvider {
                 config: config.clone(),
-                git: make_git(config, None),
+                git: make_git(config, (deps.make_executor)(), None),
             }),
             stop: Arc::clone(&stop),
             native_ci: native_shared.as_ref().map(|shared| {
@@ -555,7 +614,7 @@ pub fn create_publication_worker(
                     as Box<dyn forge_work_publication::merge::MergeNativeCiPort>
             }),
             repair_sources: repair_for_merge,
-            branch_provider: make_branch_provider(config, &pg)?
+            branch_provider: make_branch_provider(config, &deps.sessions)?
                 .map(|provider| Box::new(provider) as Box<dyn MergeBranchPort>),
         })
     } else {
@@ -570,12 +629,14 @@ pub fn create_publication_worker(
         let provider = PostMergeProviderFactory {
             config: config.clone(),
         }
-        .create_with_observer(executor(), executor(), git_port(), selected_observer())
+        .create_with_observer(
+            (deps.make_executor)(),
+            (deps.make_executor)(),
+            Arc::clone(&deps.git_port),
+            selected_observer(),
+        )
         .map_err(provider_string)?;
         if config.source_observation_enabled {
-            // A second delivery port over the same validated
-            // post-merge configuration (Python shares the
-            // provider's port; the Rust port is stateless).
             let delivery_path = config
                 .post_merge_jenkins_delivery_config
                 .clone()
@@ -589,18 +650,22 @@ pub fn create_publication_worker(
                 config: selected,
                 observer: selected_observer(),
             }
-            .create(executor(), executor(), git_port())
+            .create(
+                (deps.make_executor)(),
+                (deps.make_executor)(),
+                Arc::clone(&deps.git_port),
+            )
             .map_err(|error| error.to_string())?;
             source_observer = Some(SourceObserver::new(
                 config.clone(),
-                Box::new(PgDeliveryWorkers::new(pg.clone())),
+                Box::new(PgDeliveryWorkers::with_sessions(deps.sessions.clone())),
                 delivery,
             )?);
         }
         let stage_evidence = StageEvidenceContext {
             results_root: Some(provider.delivery.config.results_root.clone()),
             job_name: provider.delivery.config.jenkins_job.clone(),
-            port: Box::new(PgDeliveryWorkers::new(pg.clone())),
+            port: Box::new(PgDeliveryWorkers::with_sessions(deps.sessions.clone())),
         };
         post_merge = Some(super::main_verification::build_main_verification(
             config,
@@ -631,7 +696,7 @@ pub fn create_publication_worker(
         git,
         worker_checks,
         pulls,
-        make_candidates(config)?,
+        make_candidates(config, &deps)?,
     );
     worker.reviewer = Some(reviewer);
     worker.merger = merger;
@@ -640,10 +705,10 @@ pub fn create_publication_worker(
     worker.source_observer = source_observer;
     worker.release = release;
     worker.jenkins_drain = jenkins_drain;
-    worker.branch_provider = make_branch_provider(config, &pg)?
+    worker.branch_provider = make_branch_provider(config, &deps.sessions)?
         .map(|provider| Box::new(provider) as Box<dyn BranchProviderObject>);
     worker.stop = stop;
-    worker.listener = Some(Box::new(RetryingPublicationListener::new(pg)));
+    worker.listener = Some((deps.make_listener)(&pg));
     worker.refresh_automation();
     Ok(worker)
 }
@@ -683,8 +748,6 @@ pub fn external_delivery_worker(
     observer: Option<Box<dyn JenkinsObserverPort>>,
     stop: Arc<AtomicBool>,
 ) -> Result<forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker, String> {
-    use crate::external_delivery_adapter::PgExternalDeliveryStore;
-    use forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker;
     let pg = PgConfig {
         host: config.database["host"]
             .as_str()
@@ -709,10 +772,35 @@ pub fn external_delivery_worker(
         connect_timeout: Duration::from_secs(4),
         statement_timeout: Duration::from_secs(10),
     };
-    let dao = PgExternalDeliveryStore::new(pg, &config.owner).map_err(|e| e.to_string())?;
+    external_delivery_worker_with(
+        config,
+        observer,
+        stop,
+        DatabaseSessionFactory::new(pg),
+        executor,
+        git_port(),
+    )
+}
+
+/// Compose the standalone external delivery daemon with injected sessions and command/git ports.
+pub fn external_delivery_worker_with<F>(
+    config: DeliveryConfig,
+    observer: Option<Box<dyn JenkinsObserverPort>>,
+    stop: Arc<AtomicBool>,
+    sessions: DatabaseSessionFactory,
+    make_executor: F,
+    git_port: Arc<dyn GitArtifactGitPort + Send + Sync>,
+) -> Result<forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker, String>
+where
+    F: Fn() -> Box<dyn CommandExecutor>,
+{
+    use crate::external_delivery_adapter::PgExternalDeliveryStore;
+    use forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker;
+    let dao = PgExternalDeliveryStore::with_sessions(sessions, &config.owner)
+        .map_err(|e| e.to_string())?;
     let worker_id = config.worker_id.clone();
     let delivery = DeliveryProviderFactory { config, observer }
-        .create(executor(), executor(), git_port())
+        .create(make_executor(), make_executor(), git_port)
         .map_err(|e| e.to_string())?;
     Ok(ExternalDeliveryWorker {
         dao: std::rc::Rc::new(std::cell::RefCell::new(Box::new(dao))),

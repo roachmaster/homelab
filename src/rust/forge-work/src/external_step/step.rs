@@ -15,7 +15,7 @@ use super::*;
 
 impl ExternalWorkflowStore {
     /// _validate_prepared_branch_scope.
-    pub(super) fn validate_prepared_branch_scope(candidate: &Value) -> Result<String, String> {
+    pub(crate) fn validate_prepared_branch_scope(candidate: &Value) -> Result<String, String> {
         let scope_raw = candidate["branch_scope"]
             .as_str()
             .ok_or_else(|| "Invalid workflow branch scope".to_string())?;
@@ -51,7 +51,7 @@ impl ExternalWorkflowStore {
 
     /// _candidate_manifest: the strict version-1 author
     /// manifest.
-    pub(super) fn candidate_manifest(content: &str) -> Result<Value, String> {
+    pub(crate) fn candidate_manifest(content: &str) -> Result<Value, String> {
         let value = parse_strict(content).map_err(|_| "Invalid candidate manifest".to_string())?;
         let object = value
             .as_object()

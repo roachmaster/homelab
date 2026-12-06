@@ -1,6 +1,7 @@
 //! Execute and reap one fixed command through the pinned, privilege-dropping build helper.
 use super::{strict, VerificationHost};
 use crate::filesystem::{digest, read_owned, write_new};
+use crate::host_env::HostEnv;
 use crate::process::{ChildSpec, ChildState, ChildStatus};
 use crate::source::trusted_environment;
 use crate::{ExecutionRequest, ExecutionResult, ProcessAuthority};
@@ -12,8 +13,10 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::{atomic::AtomicBool, Arc};
 use std::time::{Duration, Instant};
-impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>>
-    VerificationHost<P>
+impl<
+        P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>,
+        E: HostEnv,
+    > VerificationHost<P, E>
 {
     pub(super) fn quiesce(&self, uid: u32) -> Result<(), String> {
         if uid == 0 {
@@ -72,6 +75,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         kind: &str,
         log_path: &Path,
     ) -> Result<super::phases::PhaseExit, String> {
+        let fs_root_uid = command.fs_root_uid;
         let offset = if kind == "tests" {
             command.log.metadata().ok().map(|m| m.len())
         } else {
@@ -81,7 +85,7 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         let mut exit = super::phases::PhaseExit::from(result.code);
         if result.code != 0 && !result.interrupted {
             if let Some(start) = offset.and_then(|n| usize::try_from(n).ok()) {
-                if let Ok(log) = read_owned(log_path, 0, 64 * 1024 * 1024) {
+                if let Ok(log) = read_owned(log_path, fs_root_uid, 64 * 1024 * 1024) {
                     exit.log = Some((log, start));
                 }
             }
@@ -95,9 +99,10 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         &self,
         command: BuildCommand<'_>,
     ) -> Result<ExecutionResult, String> {
+        let child_path = self.env.resolve_opt_path(&self.config.child_path()?)?;
         if digest(&read_owned(
-            &self.config.child_path()?,
-            0,
+            &child_path,
+            command.fs_root_uid,
             128 * 1024 * 1024,
         )?) != self.config.child_sha256
         {
@@ -116,8 +121,8 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
         write_new(
             &path,
             &serde_json::to_vec(&spec).map_err(|_| "child_spec_encode_failed")?,
-            0,
-            0,
+            command.fs_root_uid,
+            command.fs_root_gid,
             0o400,
         )?;
         if Instant::now() >= command.deadline {
@@ -134,10 +139,16 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             return Err("process_output_limit".into());
         }
         let status_path = path.with_extension("status.json");
-        write_new(&status_path, b"", 0, 0, 0o600)?;
+        write_new(
+            &status_path,
+            b"",
+            command.fs_root_uid,
+            command.fs_root_gid,
+            0o600,
+        )?;
         let response = self.process.execute(ExecutionRequest {
             argv: vec![
-                self.config.child_path()?.to_string_lossy().into_owned(),
+                child_path.to_string_lossy().into_owned(),
                 path.to_string_lossy().into_owned(),
             ],
             cwd: None,
@@ -148,11 +159,12 @@ impl<P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error =
             cancellation_file: Some(command.cancelled.to_path_buf()),
             log: Some(command.log.try_clone().map_err(|_| "log_clone_failed")?),
             authority: ProcessAuthority::PrivateBuildHelper {
-                executable: self.config.child_path()?,
+                executable: child_path,
             },
         })?;
         self.quiesce(command.uid)?;
-        let witness = read_owned(&status_path, 0, 4096).and_then(|raw| strict::<ChildStatus>(&raw));
+        let witness = read_owned(&status_path, command.fs_root_uid, 4096)
+            .and_then(|raw| strict::<ChildStatus>(&raw));
         fs::remove_file(path).map_err(|_| "child_spec_cleanup_failed")?;
         fs::remove_file(status_path).map_err(|_| "child_status_cleanup_failed")?;
         let witness = match witness {
@@ -209,6 +221,9 @@ pub(super) struct BuildCommand<'a> {
     pub(super) layout: &'a crate::source::SealedSource,
     pub(super) uid: u32,
     pub(super) gid: u32,
+    pub(super) fs_root_uid: u32,
+    pub(super) fs_root_gid: u32,
+    pub(super) fs_build_uid: u32,
     pub(super) active: &'a Path,
     pub(super) index: usize,
     pub(super) deadline: Instant,
@@ -218,7 +233,7 @@ pub(super) struct BuildCommand<'a> {
 }
 
 /// Record the measured duration of a child stage against the monotonic clock.
-pub(super) fn monotonic_ms() -> Result<i64, String> {
+pub(crate) fn monotonic_ms() -> Result<i64, String> {
     let t = nix::time::clock_gettime(nix::time::ClockId::CLOCK_MONOTONIC)
         .map_err(|_| "clock_unavailable")?;
     Ok(t.tv_sec() * 1000 + t.tv_nsec() / 1_000_000)

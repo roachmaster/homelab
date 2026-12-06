@@ -163,6 +163,19 @@ impl ProxyConfig {
 pub(crate) fn private_bytes(path: &Path, max: usize) -> Result<Vec<u8>, ProxyError> {
     private_file(path, max, 0o022, false)
 }
+#[cfg(target_os = "macos")]
+fn in_supplementary_group(_gid: u32) -> Result<bool, ProxyError> {
+    Ok(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_supplementary_group(gid: u32) -> Result<bool, ProxyError> {
+    Ok(nix::unistd::getgroups()
+        .map_err(|_| ProxyError::Config)?
+        .iter()
+        .any(|g| g.as_raw() == gid))
+}
+
 fn private_file(
     path: &Path,
     max: usize,
@@ -189,10 +202,7 @@ fn private_file(
     if check_group
         && m.mode() & 0o040 != 0
         && m.gid() != nix::unistd::getegid().as_raw()
-        && !nix::unistd::getgroups()
-            .map_err(|_| ProxyError::Config)?
-            .iter()
-            .any(|g| g.as_raw() == m.gid())
+        && !in_supplementary_group(m.gid())?
     {
         return Err(ProxyError::Config);
     }

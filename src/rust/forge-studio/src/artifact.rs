@@ -456,6 +456,17 @@ pub fn build_with_facade(
     build_from_archive(&archive, directory)
 }
 
+const fn o_nofollow() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        0x0100
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0o400000
+    }
+}
+
 pub fn publish(directory: &Path, content: &[u8]) -> Result<(String, i64), String> {
     use std::io::Write;
     let digest = sha256_hex(content);
@@ -463,7 +474,10 @@ pub fn publish(directory: &Path, content: &[u8]) -> Result<(String, i64), String
     let temporary = directory.join(format!(".forge-studio-{}.tmp", uuid::Uuid::new_v4()));
     {
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true).custom_flags(0o400000);
+        options
+            .write(true)
+            .create_new(true)
+            .custom_flags(o_nofollow());
         let mut file = options
             .open(&temporary)
             .map_err(|error| error.to_string())?;
@@ -500,7 +514,7 @@ pub fn read_artifact(directory: &Path, digest: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut options = std::fs::OpenOptions::new();
-    options.read(true).custom_flags(0o400000);
+    options.read(true).custom_flags(o_nofollow());
     let mut file = options.open(directory.join(format!("{digest}.zip"))).ok()?;
     let mut content = Vec::new();
     (&mut file)

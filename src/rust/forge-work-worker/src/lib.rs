@@ -68,3 +68,12 @@ pub use types::{
     SessionSelection, StopProof,
 };
 pub use workspace::WorkspaceLease;
+
+#[cfg(test)]
+mod offline_batch7c_worker_internal_tests;
+#[cfg(test)]
+mod offline_cli_engine_tests;
+#[cfg(test)]
+mod offline_coverage_tests;
+#[cfg(test)]
+mod offline_worker_runtime_tests;

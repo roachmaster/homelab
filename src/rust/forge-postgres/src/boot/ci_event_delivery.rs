@@ -15,6 +15,7 @@ use forge_work_publication::publication_config::PublicationConfig;
 use forge_work_publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
 use serde_json::Value;
 
+use super::DatabaseSessionFactory;
 use crate::ci_event_store::PgCiEventStore;
 use crate::config::PgConfig;
 use crate::worker_composition::passfile_password;
@@ -39,9 +40,10 @@ pub(crate) type CiEventPorts = (
     Box<dyn JenkinsEventEmitter>,
 );
 
-pub(crate) fn compose_ci_events(
+pub(crate) fn compose_ci_events_with(
     config: &PublicationConfig,
     selected: &JenkinsConfig,
+    sessions_override: Option<DatabaseSessionFactory>,
 ) -> Result<CiEventPorts, String> {
     let section = config
         .jenkins_events
@@ -93,8 +95,12 @@ pub(crate) fn compose_ci_events(
         statement_timeout: Duration::from_secs(10),
     };
     let store_config = selected.clone();
+    let store_sessions = sessions_override.unwrap_or_else(|| DatabaseSessionFactory::new(pg));
     let store_factory: forge_jenkins::consumer::StoreFactory = Arc::new(move || {
-        Box::new(PgCiEventStore::new(store_config.clone(), pg.clone())) as Box<dyn JenkinsStorePort>
+        Box::new(PgCiEventStore::with_sessions(
+            store_config.clone(),
+            store_sessions.clone(),
+        )) as Box<dyn JenkinsStorePort>
     });
     let build_service = || -> Result<JenkinsService, String> {
         create_jenkins_service(

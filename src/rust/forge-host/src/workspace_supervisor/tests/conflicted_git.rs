@@ -166,6 +166,13 @@ impl Environment {
             sequence: 1,
             revision: repos.main.clone(),
         });
+        #[cfg(target_os = "macos")]
+        let socket = {
+            static NEXT_SOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seq = NEXT_SOCK.fetch_add(1, Ordering::Relaxed);
+            PathBuf::from(format!("/tmp/fg-cg-{}-{seq}.sock", std::process::id()))
+        };
+        #[cfg(not(target_os = "macos"))]
         let socket = repos.root.join("turn.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         Self {
@@ -219,6 +226,12 @@ impl Environment {
             supervisor.run(())?.recorded == 1,
             "missing stopped writer observation",
         )
+    }
+}
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.socket);
     }
 }
 

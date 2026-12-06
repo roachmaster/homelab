@@ -25,6 +25,14 @@ fn rejected(status: u16, code: &str) -> WorkError {
 }
 
 pub fn dispatch(pg: &PgConfig, body: &Value) -> Result<Value, WorkError> {
+    let transactions = WorkflowTransactions::new(crate::boot::native_transactions(pg.clone()));
+    dispatch_with(&transactions, body)
+}
+
+pub(crate) fn dispatch_with(
+    transactions: &WorkflowTransactions,
+    body: &Value,
+) -> Result<Value, WorkError> {
     let fields = body
         .as_object()
         .ok_or_else(|| rejected(400, "invalid_workspace_request"))?;
@@ -45,8 +53,7 @@ pub fn dispatch(pg: &PgConfig, body: &Value) -> Result<Value, WorkError> {
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>();
-            WorkflowTransactions::new(crate::boot::native_transactions(pg.clone()))
-                .run_work(TransactionMode::Default, |tx| restore(tx, tab, &lease))
+            transactions.run_work(TransactionMode::Default, |tx| restore(tx, tab, &lease))
         }
         Some("save") if fields.len() == 6 && fields.contains_key("snapshot") => {
             let lease = body["lease"]
@@ -64,10 +71,9 @@ pub fn dispatch(pg: &PgConfig, body: &Value) -> Result<Value, WorkError> {
             if ascii_size(snapshot) > LIMIT {
                 return Err(rejected(400, "invalid_workspace"));
             }
-            WorkflowTransactions::new(crate::boot::native_transactions(pg.clone()))
-                .run_work(TransactionMode::Default, |tx| {
-                    save(tx, tab, lease, revision, snapshot)
-                })
+            transactions.run_work(TransactionMode::Default, |tx| {
+                save(tx, tab, lease, revision, snapshot)
+            })
         }
         _ => Err(rejected(400, "invalid_workspace_request")),
     }

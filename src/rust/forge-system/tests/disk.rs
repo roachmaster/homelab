@@ -398,7 +398,12 @@ fn native_non_utf8_names_survive_listing_and_inspection() {
     use std::os::unix::ffi::OsStringExt;
     let fixture = Fixture::new();
     let name = OsString::from_vec(vec![b'n', 0xff]);
-    fs::write(fixture.join(&name), b"bytes").unwrap();
+    if let Err(error) = fs::write(fixture.join(&name), b"bytes") {
+        if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) {
+            return;
+        }
+        panic!("failed to write non-utf8 test fixture: {error}");
+    }
     let client = factory(fixture.path()).create().unwrap();
     let result = list(&client, ".");
     assert_eq!(result.entries[0].name, name);

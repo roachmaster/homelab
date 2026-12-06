@@ -2,9 +2,9 @@
 //! object inventory, then materialize root-owned source with exact writable
 //! output links. Candidate code is never run by this preparation boundary.
 use crate::filesystem::{digest, write_new};
+use crate::host_env::{HostEnv, ResolvedAccounts};
 use crate::{ActionRequest, Config, ExecutionRequest, ExecutionResult, ProcessAuthority};
 use forge_core::io_client::IoClient;
-use nix::unistd::{chown, Gid, Uid};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -17,8 +17,7 @@ pub(crate) struct SourcePreparation<'a> {
     pub request: &'a ActionRequest,
     pub active: &'a Path,
     pub bundle: &'a [u8],
-    pub uid: u32,
-    pub gid: u32,
+    pub accounts: &'a ResolvedAccounts,
     pub deadline: Instant,
     pub cancellation: Arc<AtomicBool>,
 }
@@ -186,12 +185,20 @@ fn readonly_tree(path: &Path) -> Result<(), String> {
 }
 pub(crate) fn prepare<
     P: IoClient<Request = ExecutionRequest, Response = ExecutionResult, Error = String>,
+    E: HostEnv,
 >(
     p: SourcePreparation<'_>,
     port: &P,
+    env: &E,
 ) -> Result<SealedSource, String> {
     let bundle = p.active.join("verified.bundle");
-    write_new(&bundle, p.bundle, 0, 0, 0o444)?;
+    write_new(
+        &bundle,
+        p.bundle,
+        p.accounts.fs_root_uid,
+        p.accounts.fs_root_gid,
+        0o444,
+    )?;
     let source = p.active.join("source");
     let invoke = |argv| observe(port, argv, p.deadline, p.cancellation.clone());
     invoke(vec![
@@ -269,12 +276,12 @@ pub(crate) fn prepare<
     for name in ["home", "target", "cargo-home", "qa", "package-targets"] {
         let path = scratch.join(name);
         fs::create_dir(&path).map_err(|_| "scratch_create_failed")?;
-        chown(
+        env.chown(
             &path,
-            Some(Uid::from_raw(p.uid)),
-            Some(Gid::from_raw(p.gid)),
-        )
-        .map_err(|_| "scratch_owner_failed")?;
+            p.accounts.build_uid,
+            p.accounts.build_gid,
+            "scratch_owner_failed",
+        )?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
             .map_err(|_| "scratch_mode_failed")?;
     }
@@ -296,8 +303,12 @@ pub(crate) fn prepare<
                 .join("package-targets")
                 .join(digest(parent.to_string_lossy().as_bytes()));
             fs::create_dir(&d).map_err(|_| "target_create_failed")?;
-            chown(&d, Some(Uid::from_raw(p.uid)), Some(Gid::from_raw(p.gid)))
-                .map_err(|_| "target_owner_failed")?;
+            env.chown(
+                &d,
+                p.accounts.build_uid,
+                p.accounts.build_gid,
+                "target_owner_failed",
+            )?;
             fs::set_permissions(&d, fs::Permissions::from_mode(0o700))
                 .map_err(|_| "target_mode_failed")?;
             d
@@ -309,15 +320,23 @@ pub(crate) fn prepare<
         return Err("browser_parent_missing".into());
     }
     symlink(&p.config.node_modules, &node).map_err(|_| "candidate_output_path")?;
-    let short_tmp = PathBuf::from(format!("/tmp/fci-{}", uuid::Uuid::new_v4().simple()));
-    crate::supervision::record_temporary(p.active, &short_tmp, p.uid, 0, 0)?;
-    fs::create_dir(&short_tmp).map_err(|_| "tmp_create_failed")?;
-    chown(
+    let short_tmp = env
+        .tmp_root()
+        .join(format!("fci-{}", uuid::Uuid::new_v4().simple()));
+    crate::supervision::record_temporary(
+        p.active,
         &short_tmp,
-        Some(Uid::from_raw(p.uid)),
-        Some(Gid::from_raw(p.gid)),
-    )
-    .map_err(|_| "tmp_owner_failed")?;
+        p.accounts.fs_build_uid,
+        p.accounts.fs_root_uid,
+        p.accounts.fs_root_gid,
+    )?;
+    fs::create_dir(&short_tmp).map_err(|_| "tmp_create_failed")?;
+    env.chown(
+        &short_tmp,
+        p.accounts.build_uid,
+        p.accounts.build_gid,
+        "tmp_owner_failed",
+    )?;
     fs::set_permissions(&short_tmp, fs::Permissions::from_mode(0o700))
         .map_err(|_| "tmp_mode_failed")?;
     let mut environment = trusted_environment();

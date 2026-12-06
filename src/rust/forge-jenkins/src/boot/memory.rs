@@ -360,3 +360,7 @@ pub fn register(seed: MemorySeed) -> Result<PreparedGroup<MemoryStoreFactory>, B
     )
     .map_err(BootError::Registration)
 }
+
+#[cfg(test)]
+#[path = "offline_memory_tests.rs"]
+mod offline_memory_tests;

@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
+     Running unittests src/lib.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/forge_host-b075d05aaed1df2d)
+
+running 4 tests
+test workspace_subscription::tests::broker_redelivery_reaches_the_installed_coordinator_and_settles_after_job_admission ... ok
+test workspace_subscription::tests::durable_turn_governs_acknowledgment_and_scope ... ok
+test workspace_subscription::tests::sagas::broker_delivery_respects_the_latest_target_feature_writer_and_committed_retry ... FORGE_BDD {"assertions":["the proxy reconciles the current desired revision and may acknowledge either delivery after durable acceptance","neither delivery creates a second sync Job for the same active workspace lease"],"feature":"JetStream delivers durable workspace sync wakeups","line":12,"scenario":"WS-02 Newer merge overtakes delayed wakeups","test":"workspace_subscription::tests::sagas::broker_delivery_respects_the_latest_target_feature_writer_and_committed_retry"}
+FORGE_BDD {"assertions":["the proxy acknowledges after durable deferral or leaves the delivery available for retry","broker delivery changes no workspace write authority"],"feature":"JetStream delivers durable workspace sync wakeups","line":18,"scenario":"WS-03 Feature work checkpoints before sync","test":"workspace_subscription::tests::sagas::broker_delivery_respects_the_latest_target_feature_writer_and_committed_retry"}
+FORGE_BDD {"assertions":["the proxy records a durable retry before acknowledging or leaves the wakeup available for redelivery","no repair notification is published for that failure"],"feature":"JetStream delivers durable workspace sync wakeups","line":42,"scenario":"WS-07 Infrastructure failures retry","test":"workspace_subscription::tests::sagas::broker_delivery_respects_the_latest_target_feature_writer_and_committed_retry"}
+ok
+test workspace_subscription::tests::sagas::proxy_discovers_unannounced_work_and_checks_delayed_and_failed_jobs ... FORGE_BDD {"assertions":["the proxy queries desired state and requests a sync lease for its assigned workspace"],"feature":"An agent proxy acts on workspace sync and repair events","line":5,"scenario":"WS-01 Confirmed merge survives broker outage","test":"workspace_subscription::tests::sagas::proxy_discovers_unannounced_work_and_checks_delayed_and_failed_jobs"}
+FORGE_BDD {"assertions":["the proxy fetches the current target and starts at most one Job for that workspace and active lease"],"feature":"An agent proxy acts on workspace sync and repair events","line":10,"scenario":"WS-02 Newer merge overtakes delayed wakeups","test":"workspace_subscription::tests::sagas::proxy_discovers_unannounced_work_and_checks_delayed_and_failed_jobs"}
+FORGE_BDD {"assertions":["the proxy records an operational failure and uses retry without invoking the agent CLI"],"feature":"An agent proxy acts on workspace sync and repair events","line":36,"scenario":"WS-07 Infrastructure failures retry","test":"workspace_subscription::tests::sagas::proxy_discovers_unannounced_work_and_checks_delayed_and_failed_jobs"}
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.02s

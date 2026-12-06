@@ -1,0 +1,371 @@
+//! Offline unit tests for `jetstream` over `ScriptedJetStreamDriver`.
+
+use super::memory::{AckAction, ScriptedDeliverySpec, ScriptedJetStreamDriver};
+use super::*;
+use async_nats::jetstream::stream::{DiscardPolicy, RetentionPolicy};
+
+fn base_topology() -> Topology {
+    Topology {
+        task_max_bytes: 1_048_576,
+        task_max_deliver: Some(3),
+        task_max_age: Duration::from_secs(600),
+        release_max_bytes: 1_048_576,
+        release_max_age: Duration::from_secs(3600),
+        task_pools: vec!["codex-primary".into()],
+        retire_empty_task_consumers: Vec::new(),
+        release_consumers: vec!["portal".into()],
+        workspace_consumers: vec!["ws-proxy".into()],
+    }
+}
+
+#[test]
+fn pull_and_acknowledge_clients_enforce_bounds_ownership_and_errors_offline() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let other_session = JetStreamSession::from_scripted(driver.clone());
+    let pull = PullClient(&session);
+
+    // Invalid stream, zero wait, and oversize wait rejected before calling driver
+    assert!(pull
+        .execute(PullRequest {
+            stream: "BAD_STREAM",
+            consumer: "c".into(),
+            wait: Duration::from_secs(1),
+        })
+        .is_err());
+    assert!(pull
+        .execute(PullRequest {
+            stream: TASK_STREAM,
+            consumer: "c".into(),
+            wait: Duration::ZERO,
+        })
+        .is_err());
+    assert!(pull
+        .execute(PullRequest {
+            stream: TASK_STREAM,
+            consumer: "c".into(),
+            wait: Duration::from_secs(6),
+        })
+        .is_err());
+    assert!(driver.pull_calls().is_empty());
+
+    // Stream lookup error & consumer lookup error propagate
+    driver.fail_stream_lookup(RELEASE_STREAM, failed("stream lookup"));
+    assert!(pull
+        .execute(PullRequest {
+            stream: RELEASE_STREAM,
+            consumer: "portal".into(),
+            wait: Duration::from_secs(1),
+        })
+        .is_err());
+    driver.fail_consumer_lookup(TASK_STREAM, "missing", failed("consumer lookup"));
+    assert!(pull
+        .execute(PullRequest {
+            stream: TASK_STREAM,
+            consumer: "missing".into(),
+            wait: Duration::from_secs(1),
+        })
+        .is_err());
+
+    // Empty queue returns Ok(None); scripted error propagates
+    assert!(pull
+        .execute(PullRequest {
+            stream: TASK_STREAM,
+            consumer: "codex-primary".into(),
+            wait: Duration::from_secs(1),
+        })
+        .unwrap()
+        .is_none());
+    driver.push_pull(Err(failed("pull")));
+    assert!(pull
+        .execute(PullRequest {
+            stream: TASK_STREAM,
+            consumer: "codex-primary".into(),
+            wait: Duration::from_secs(1),
+        })
+        .is_err());
+
+    // Delivery inspection, progress, retry_after, double_ack, and cross-session rejection
+    let mut spec = ScriptedDeliverySpec::simple(
+        TASK_STREAM,
+        "codex-primary",
+        "forge.tasks.dispatch.codex-primary",
+        b"hello-payload".to_vec(),
+    );
+    spec.delivered = 2;
+    driver.push_pull(Ok(Some(spec)));
+    let delivery = pull
+        .execute(PullRequest {
+            stream: TASK_STREAM,
+            consumer: "codex-primary".into(),
+            wait: Duration::from_secs(2),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(delivery.ack_wait(), Duration::from_secs(30));
+    assert_eq!(delivery.delivery_count().unwrap(), 2);
+    assert_eq!(delivery.payload(), b"hello-payload");
+    assert_eq!(delivery.subject(), "forge.tasks.dispatch.codex-primary");
+
+    let ack = AcknowledgeClient {
+        session: &session,
+        delivery: &delivery,
+    };
+    ack.progress().unwrap();
+    assert!(ack.retry_after(Duration::ZERO).is_err());
+    assert!(ack.retry_after(Duration::from_secs(31)).is_err());
+    ack.retry_after(Duration::from_secs(4)).unwrap();
+    ack.execute(()).unwrap();
+    assert_eq!(
+        driver.ack_actions(),
+        vec![
+            AckAction::Progress,
+            AckAction::Nak(Some(Duration::from_secs(4))),
+            AckAction::DoubleAck,
+        ]
+    );
+
+    // Cross-session delivery ownership rejected
+    let foreign_ack = AcknowledgeClient {
+        session: &other_session,
+        delivery: &delivery,
+    };
+    assert!(foreign_ack.progress().is_err());
+    assert!(foreign_ack.execute(()).is_err());
+
+    // Double-ack timeout/error propagated
+    let mut fail_spec = ScriptedDeliverySpec::simple(TASK_STREAM, "codex-primary", "s", b"x");
+    fail_spec.double_ack_error = Some(failed("acknowledgment timeout"));
+    driver.push_pull(Ok(Some(fail_spec)));
+    let d2 = pull
+        .execute(PullRequest {
+            stream: TASK_STREAM,
+            consumer: "codex-primary".into(),
+            wait: Duration::from_secs(1),
+        })
+        .unwrap()
+        .unwrap();
+    assert!(AcknowledgeClient {
+        session: &session,
+        delivery: &d2,
+    }
+    .execute(())
+    .is_err());
+}
+
+#[test]
+fn original_dispatch_id_publish_and_readiness_checks_work_offline() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let pull = PullClient(&session);
+
+    // check_connection & check_streams
+    session.check_connection().unwrap();
+    driver.set_connection_error(Some(failed("connection check timeout")));
+    assert!(session.check_connection().is_err());
+    driver.set_connection_error(None);
+    assert!(session.check_streams().is_err());
+
+    driver.seed_stream(
+        stream::Config {
+            name: TASK_STREAM.into(),
+            ..stream_defaults()
+        },
+        1,
+    );
+    driver.seed_stream(
+        stream::Config {
+            name: RELEASE_STREAM.into(),
+            ..stream_defaults()
+        },
+        1,
+    );
+    session.check_streams().unwrap();
+
+    // PublishRequest + error propagation
+    let receipt = session
+        .execute(PublishRequest {
+            stream: TASK_STREAM.into(),
+            subject: "forge.tasks.dispatch.codex".into(),
+            message_id: "msg-1".into(),
+            payload: b"body".to_vec(),
+        })
+        .unwrap();
+    assert_eq!(receipt.stream, TASK_STREAM);
+    assert_eq!(receipt.sequence, 1);
+    assert_eq!(driver.published().len(), 1);
+    driver.set_publish_error(Some(failed("publication")));
+    assert!(session
+        .execute(PublishRequest {
+            stream: TASK_STREAM.into(),
+            subject: "s".into(),
+            message_id: "m".into(),
+            payload: Vec::new(),
+        })
+        .is_err());
+
+    // original_dispatch_id cases
+    let mut bad_route = ScriptedDeliverySpec::simple(TASK_STREAM, "wrong", "sub", b"{}");
+    bad_route.published_nanos = 500;
+    let mut adv_spec =
+        ScriptedDeliverySpec::simple(ADVISORY_STREAM, ADVISORY_CONSUMER, "adv", b"{}");
+    adv_spec.published_nanos = 500;
+    driver.push_pull(Ok(Some(bad_route)));
+    driver.push_pull(Ok(Some(adv_spec)));
+    let wrong_deliv = pull
+        .execute(PullRequest {
+            stream: ADVISORY_STREAM,
+            consumer: ADVISORY_CONSUMER.into(),
+            wait: Duration::from_secs(1),
+        })
+        .unwrap()
+        .unwrap();
+    assert!(session
+        .original_dispatch_id(&wrong_deliv, "codex", 10)
+        .is_err());
+
+    let adv = pull
+        .execute(PullRequest {
+            stream: ADVISORY_STREAM,
+            consumer: ADVISORY_CONSUMER.into(),
+            wait: Duration::from_secs(1),
+        })
+        .unwrap()
+        .unwrap();
+    assert!(session.original_dispatch_id(&adv, "codex", 0).is_err());
+    assert_eq!(
+        session.original_dispatch_id(&adv, "codex", 99).unwrap(),
+        None
+    );
+
+    driver.seed_raw_message(
+        TASK_STREAM,
+        7,
+        400,
+        "forge.tasks.dispatch.codex",
+        Some("id-7"),
+    );
+    driver.seed_raw_message(
+        TASK_STREAM,
+        8,
+        900,
+        "forge.tasks.dispatch.codex",
+        Some("too-late"),
+    );
+    assert_eq!(
+        session
+            .original_dispatch_id(&adv, "codex", 7)
+            .unwrap()
+            .as_deref(),
+        Some("id-7")
+    );
+    assert_eq!(
+        session.original_dispatch_id(&adv, "other", 7).unwrap(),
+        None
+    );
+    assert_eq!(
+        session.original_dispatch_id(&adv, "codex", 8).unwrap(),
+        None
+    );
+
+    driver.fail_raw_lookup(Some(failed("original task lookup")));
+    assert!(session.original_dispatch_id(&adv, "codex", 7).is_err());
+}
+
+#[test]
+fn topology_configuration_migration_drift_and_retirement_run_offline() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+
+    // Invalid max_deliver / zero retention rejected
+    let mut bad = base_topology();
+    bad.task_max_deliver = Some(1);
+    assert!(session.configure_topology(bad).is_err());
+    let mut zero_age = base_topology();
+    zero_age.task_max_age = Duration::ZERO;
+    assert!(session.configure_topology(zero_age).is_err());
+
+    // Fresh full provision succeeds and reports consumer counts
+    let mut topo = base_topology();
+    topo.retire_empty_task_consumers = vec!["legacy-empty".into()];
+    driver.seed_consumer(
+        TASK_STREAM,
+        "legacy-empty",
+        "forge.tasks.dispatch.legacy-empty",
+        3,
+        0,
+    );
+    let report = session.configure_topology(topo.clone()).unwrap();
+    assert_eq!(
+        report,
+        ConfigureReport {
+            task_consumers: 1,
+            release_consumers: 1,
+            workspace_consumers: 1,
+        }
+    );
+    assert!(!driver.has_consumer(TASK_STREAM, "legacy-empty"));
+
+    // Non-empty consumer retirement rejected
+    driver.seed_consumer(
+        TASK_STREAM,
+        "busy-old",
+        "forge.tasks.dispatch.busy-old",
+        3,
+        2,
+    );
+    let mut retire_busy = topo.clone();
+    retire_busy.retire_empty_task_consumers = vec!["busy-old".into()];
+    assert!(session
+        .configure_topology(retire_busy)
+        .unwrap_err()
+        .to_string()
+        .contains("not empty"));
+
+    // Explicit one-time TASK_STREAM retention migration & consumer max_deliver migration
+    let mig_driver = ScriptedJetStreamDriver::new();
+    let mig_sess = JetStreamSession::from_scripted(mig_driver.clone());
+    mig_driver.seed_stream(
+        stream::Config {
+            name: TASK_STREAM.into(),
+            subjects: vec!["forge.tasks.dispatch.>".into()],
+            retention: RetentionPolicy::WorkQueue,
+            discard: DiscardPolicy::New,
+            max_bytes: 1_048_576,
+            max_age: Duration::ZERO,
+            ..stream_defaults()
+        },
+        42,
+    );
+    mig_driver.seed_consumer(
+        TASK_STREAM,
+        "codex-primary",
+        "forge.tasks.dispatch.codex-primary",
+        -1,
+        0,
+    );
+    assert!(mig_sess.configure_topology(base_topology()).is_ok());
+
+    // Stream config drift rejected
+    let drift_driver = ScriptedJetStreamDriver::new();
+    let drift_sess = JetStreamSession::from_scripted(drift_driver.clone());
+    drift_driver.seed_stream(
+        stream::Config {
+            name: TASK_STREAM.into(),
+            subjects: vec!["forge.tasks.wrong.>".into()],
+            ..stream_defaults()
+        },
+        1,
+    );
+    assert!(drift_sess.configure_topology(base_topology()).is_err());
+
+    // Consumer drift rejected
+    let cdrift_driver = ScriptedJetStreamDriver::new();
+    let cdrift_sess = JetStreamSession::from_scripted(cdrift_driver.clone());
+    cdrift_driver.seed_consumer(TASK_STREAM, "codex-primary", "wrong.subject", 3, 0);
+    assert!(cdrift_sess.configure_topology(base_topology()).is_err());
+
+    // JetStreamError Display formatting
+    let err = failed("sample");
+    assert_eq!(format!("{err}"), "JetStream sample failed");
+}

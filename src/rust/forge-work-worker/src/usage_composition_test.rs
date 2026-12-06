@@ -3,10 +3,14 @@ use forge_usage::rpc::SpawnSpec;
 
 #[test]
 fn std_factory_runs_true_and_reports_exit() {
+    #[cfg(target_os = "linux")]
+    let true_bin = "/bin/true";
+    #[cfg(not(target_os = "linux"))]
+    let true_bin = "/usr/bin/true";
     let factory = StdProcessFactory;
     let mut process = factory
         .spawn(&SpawnSpec {
-            argv: vec!["/bin/true".to_string()],
+            argv: vec![true_bin.to_string()],
             env: Vec::new(),
             run_uid: None,
             run_gid: None,

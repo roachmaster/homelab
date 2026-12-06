@@ -11,7 +11,11 @@ fn durations_are_bounded() {
 
 #[test]
 fn refuses_own_group() {
-    let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+    #[cfg(target_os = "linux")]
+    let true_bin = "/bin/true";
+    #[cfg(not(target_os = "linux"))]
+    let true_bin = "/usr/bin/true";
+    let mut child = std::process::Command::new(true_bin).spawn().unwrap();
     // The child is in our own process group (no new session), so
     // its pid is neither our pgid nor its own session leader in
     // the required shape; cleanup must refuse or find it gone,

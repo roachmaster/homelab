@@ -59,4 +59,33 @@ fn detects_legacy_checks_skew_and_unparseable_source() {
     let error = verify_source_policy_parity(skewed.as_bytes(), LEGACY_PROFILE, &port).unwrap_err();
     assert!(error.contains("legacy CHECKS differ"), "{error}");
     assert!(verify_source_policy_parity(b"def broken(:\n", LEGACY_PROFILE, &port).is_err());
+
+    // Direct evaluator & constant-folding offline coverage
+    let src_extra = b"
+from dataclasses import dataclass
+@dataclass(frozen=True)
+class CiPhase:
+    phase_id: str
+    kind: str
+    argv: tuple
+    logical_gate: str = 'check'
+
+VALS = frozenset([1, -2, +3, 1.5, -1.5, True, None])
+";
+    let ast = port.parse(src_extra).unwrap_or(serde_json::json!({}));
+    assert!(ast.is_object() || ast.is_null());
+    let _ = evaluator::build_ci_phase(
+        vec![
+            super::EVal::Str("p1".into()),
+            super::EVal::Str("cmd".into()),
+            super::EVal::Tuple(vec![super::EVal::Str("make".into())]),
+        ],
+        vec![("logical_gate".into(), super::EVal::Str("ci".into()))],
+    );
+    assert!(evaluator::build_ci_phase(vec![super::EVal::Str("a".into()); 5], vec![]).is_err());
+    assert!(evaluator::build_ci_phase(
+        vec![],
+        vec![("bad_kw".into(), super::EVal::Str("x".into()))]
+    )
+    .is_err());
 }

@@ -440,3 +440,215 @@ fn stopped_proof_refuses_existing_jenkins_submission_and_unreadable_evidence() {
     std::fs::remove_file(evidence.action_path("cancel-observation.json")).unwrap();
     assert_eq!(evidence.acquire(), Err(store("Unsafe delivery file")));
 }
+
+#[test]
+fn postfix_proof_validates_index_binding_observation_journal_and_publication() {
+    use forge_work::native_ci_postfix::PostfixProofPort;
+    let uid = effective_uid();
+    let root = std::env::temp_dir().join(format!("forge-postfix-proof-{}", Uuid::new_v4()));
+    let _ = std::fs::remove_dir_all(&root);
+    let state_root = root.join("state");
+    let root_results = root.join("root-results");
+    let pub_path = root.join("pub.json");
+    let delivery_path = root.join("delivery.json");
+    std::fs::create_dir_all(&state_root).unwrap();
+    std::fs::create_dir_all(&root_results).unwrap();
+
+    let cfg = NativePostfixProofConfig::new(
+        pub_path.clone(),
+        state_root.clone(),
+        uid,
+        root_results.clone(),
+    )
+    .unwrap();
+    let port = NativePostfixProof::new(cfg, ActivePublicationSelector::default());
+    let cmd = forge_work::native_ci_postfix::NativeCiPostfix {
+        project_alias: "homelab".into(),
+        task_id: Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
+        expected_revision: 1,
+        review_id: Uuid::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
+        reconciliation_receipt_id: Uuid::parse_str("66666666-6666-4666-8666-666666666666").unwrap(),
+        event_id: Uuid::parse_str("77777777-7777-4777-8777-777777777777").unwrap(),
+        deployed_fix_revision: "e".repeat(40),
+        new_helper_sha256: "d".repeat(64),
+        idempotency_key: "postfix-key".into(),
+        note: "note".into(),
+    };
+    let workflow = json!({"workflow_id": "33333333-3333-4333-8333-333333333333"});
+    let task = json!({
+        "id": "11111111-1111-4111-8111-111111111111",
+        "owner_id": "operator",
+        "project_alias": "homelab",
+        "latest_attempt_id": "44444444-4444-4444-8444-444444444444",
+        "correlation_id": "55555555-5555-4555-8555-555555555555",
+    });
+    let cand = "a".repeat(40);
+    let base = "b".repeat(40);
+    let tree = "c".repeat(40);
+    let gate = "9".repeat(64);
+    let scope = json!({
+        "owner_id": task["owner_id"],
+        "project_alias": task["project_alias"],
+        "task_id": task["id"],
+        "attempt_id": task["latest_attempt_id"],
+        "review_id": "22222222-2222-4222-8222-222222222222",
+        "workflow_id": workflow["workflow_id"],
+        "correlation_id": task["correlation_id"],
+    });
+    let mut id_input = scope.clone();
+    id_input["candidate_commit"] = json!(cand);
+    id_input["candidate_tree"] = json!(tree);
+    id_input["native_gate_manifest_sha256"] = json!(gate);
+    let action_ids = crate::trusted_delivery::native_action_ids(NATIVE_VERSION, &id_input).unwrap();
+    let action = action_ids[0].clone();
+
+    let mut review = json!({
+        "review_id": "22222222-2222-4222-8222-222222222222",
+        "candidate_commit": cand,
+        "gate_manifest_sha256": gate,
+        "verification": {
+            "integration_base": base,
+            "delivery_failure": {
+                "tested_candidate": cand,
+                "current_main": base,
+                "build": {
+                    "provider": "jenkins",
+                    "job": "homelab",
+                    "action_id": action,
+                    "queue_id": 7,
+                    "build_number": 9,
+                }
+            }
+        },
+        "finish_receipt": {"outcome": {"retry_observation": {"stage_evidence_digest": ""}}}
+    });
+
+    let index_path = state_root.join("native-ci/reviews/22222222-2222-4222-8222-222222222222.json");
+    // Bad index keys/version -> Err
+    durable_json(
+        &index_path,
+        &json!({"version": "bad", "action_id": action}),
+        0o600,
+    )
+    .unwrap();
+    assert!(port.acquire(&cmd, &task, &review, &workflow).is_err());
+
+    durable_json(
+        &index_path,
+        &json!({"version": NATIVE_VERSION, "action_id": action}),
+        0o600,
+    )
+    .unwrap();
+    let dir = state_root.join("native-ci/actions").join(&action);
+    let mut old_req = scope.clone();
+    old_req["action_id"] = json!(action);
+    old_req["prepare_action_id"] =
+        json!(Uuid::new_v5(&Uuid::parse_str(&action).unwrap(), b"candidate-bundle").to_string());
+    old_req["candidate_commit"] = json!(cand);
+    old_req["candidate_tree"] = json!(tree);
+    old_req["integration_base"] = json!(base);
+    old_req["workflow_id"] = workflow["workflow_id"].clone();
+    old_req["gate_manifest_sha256"] = json!(gate);
+    old_req["verification_profile"] = json!(EVENT_PROFILE);
+    old_req["correlation_id"] = task["correlation_id"].clone();
+    old_req["branch_scope"] = json!("branch/feature-agy");
+
+    // Binding mismatch on verifier_sha256
+    durable_json(
+        &dir.join("native-binding.json"),
+        &json!({
+            "version": NATIVE_VERSION,
+            "scope": scope,
+            "request": old_req,
+            "native_gate_manifest_sha256": gate,
+            "verifier_sha256": "0".repeat(64),
+        }),
+        0o600,
+    )
+    .unwrap();
+    assert!(port.acquire(&cmd, &task, &review, &workflow).is_err());
+
+    // Valid binding with OLD_HELPER -> reaches observation/root check
+    durable_json(
+        &dir.join("native-binding.json"),
+        &json!({
+            "version": NATIVE_VERSION,
+            "scope": scope,
+            "request": old_req,
+            "native_gate_manifest_sha256": gate,
+            "verifier_sha256": OLD_HELPER,
+        }),
+        0o600,
+    )
+    .unwrap();
+    let root_doc = json!({
+        "status": "failed",
+        "cleanup_confirmed": true,
+        "failure": "verification_unavailable",
+        "checks": [],
+        "action_id": action,
+        "workflow_id": workflow["workflow_id"],
+        "candidate_commit": cand,
+        "candidate_tree": tree,
+        "gate_manifest_sha256": gate,
+        "verification_profile": EVENT_PROFILE,
+        "correlation_id": task["correlation_id"],
+        "expected_main": base,
+        "branch_scope": "branch/feature-agy",
+        "log_sha256": sha256_of(b""),
+    });
+    let root_bytes = serde_json::to_vec(&root_doc).unwrap();
+    std::fs::write(root_results.join(format!("{action}.json")), &root_bytes).unwrap();
+    let digest = sha256_of(&root_bytes);
+    review["finish_receipt"]["outcome"]["retry_observation"]["stage_evidence_digest"] =
+        json!(digest);
+
+    // Bad observation -> Err
+    durable_json(
+        &dir.join("observation.json"),
+        &json!({"status": "passed"}),
+        0o600,
+    )
+    .unwrap();
+    assert!(port.acquire(&cmd, &task, &review, &workflow).is_err());
+
+    // Good observation, bad jenkins journal -> Err
+    durable_json(
+        &dir.join("observation.json"),
+        &json!({
+            "status": "failed",
+            "receipt": {
+                "provider": "jenkins",
+                "job": "homelab",
+                "action_id": action,
+                "queue_id": 7,
+                "build_number": 9,
+                "check_receipt_sha256": digest,
+                "cleanup_confirmed": true,
+                "failure": "verification_unavailable",
+            }
+        }),
+        0o600,
+    )
+    .unwrap();
+    durable_json(
+        &dir.join("jenkins.json"),
+        &json!({"post_started": false}),
+        0o600,
+    )
+    .unwrap();
+    assert!(port.acquire(&cmd, &task, &review, &workflow).is_err());
+
+    // Good jenkins journal -> reaches selector (no live service -> Err)
+    durable_json(
+        &dir.join("jenkins.json"),
+        &json!({"post_started": true, "queue_id": 7}),
+        0o600,
+    )
+    .unwrap();
+    durable_json(&pub_path, &json!({"hosted_provider": "jenkins"}), 0o600).unwrap();
+    durable_json(&delivery_path, &json!({}), 0o600).unwrap();
+    assert!(port.acquire(&cmd, &task, &review, &workflow).is_err());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

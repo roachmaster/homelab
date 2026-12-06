@@ -1,15 +1,19 @@
 //! Bounded, synchronous JetStream adapter for Forge IoClient consumers.
 
+#[path = "jetstream_driver.rs"]
+mod driver;
+
+#[cfg(any(test, feature = "test-doubles"))]
+pub use driver::memory;
+
 use async_nats::jetstream::{
-    consumer::{pull, AckPolicy, DeliverPolicy, FromConsumer},
-    message::PublishMessage,
+    consumer::{pull, AckPolicy, DeliverPolicy},
     stream::{self, DiscardPolicy, RetentionPolicy, StorageType},
-    AckKind, Context, Message,
+    AckKind,
 };
+use driver::{AsyncNatsDriver, DeliveryOps, JetStreamDriver, StreamState};
 use forge_core::io_client::IoClient;
-use futures_util::StreamExt;
 use std::{fmt, sync::Arc, time::Duration};
-use tokio::runtime::{Builder, Runtime};
 
 pub const TASK_STREAM: &str = "FORGE_TASKS";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
@@ -73,11 +77,22 @@ pub struct PullRequest {
     pub wait: Duration,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct DeliveryMetadata {
+    pub delivered: i64,
+    pub stream: String,
+    pub consumer: String,
+    pub published_nanos: i128,
+}
+
 /// A delivery remains unacknowledged unless its consumer explicitly executes the ack port.
 pub struct Delivery {
-    message: Message,
-    ack_wait: Duration,
-    session_identity: Arc<()>,
+    pub(crate) subject: String,
+    pub(crate) payload: Vec<u8>,
+    pub(crate) ack_wait: Duration,
+    pub(crate) session_identity: Arc<()>,
+    pub(crate) info: Result<DeliveryMetadata, JetStreamError>,
+    pub(crate) ops: Arc<dyn DeliveryOps>,
 }
 
 impl Delivery {
@@ -87,18 +102,18 @@ impl Delivery {
     }
 
     pub fn delivery_count(&self) -> Result<i64, JetStreamError> {
-        self.message
-            .info()
+        self.info
+            .as_ref()
             .map(|info| info.delivered)
-            .map_err(|_| failed("delivery metadata"))
+            .map_err(Clone::clone)
     }
 
     pub fn payload(&self) -> &[u8] {
-        &self.message.payload
+        &self.payload
     }
 
     pub fn subject(&self) -> &str {
-        self.message.subject.as_ref()
+        &self.subject
     }
 }
 
@@ -118,35 +133,12 @@ impl IoClient for PullClient<'_> {
         {
             return Err(failed("invalid pull request"));
         }
-        self.0.runtime.block_on(async {
-            let stream = self
-                .0
-                .context
-                .get_stream(request.stream)
-                .await
-                .map_err(|_| failed("stream lookup"))?;
-            let consumer = stream
-                .get_consumer::<pull::Config>(&request.consumer)
-                .await
-                .map_err(|_| failed("consumer lookup"))?;
-            let ack_wait = consumer.cached_info().config.ack_wait;
-            let mut batch = consumer
-                .batch()
-                .max_messages(1)
-                .expires(request.wait)
-                .messages()
-                .await
-                .map_err(|_| failed("pull"))?;
-            match tokio::time::timeout(request.wait + Duration::from_secs(1), batch.next()).await {
-                Ok(Some(Ok(message))) => Ok(Some(Delivery {
-                    message,
-                    ack_wait,
-                    session_identity: self.0.identity.clone(),
-                })),
-                Ok(None) => Ok(None),
-                _ => Err(failed("delivery")),
-            }
-        })
+        self.0.driver.pull_one(
+            request.stream,
+            &request.consumer,
+            request.wait,
+            &self.0.identity,
+        )
     }
 }
 
@@ -167,12 +159,7 @@ impl AcknowledgeClient<'_> {
     }
     fn advise(&self, kind: AckKind) -> Result<(), JetStreamError> {
         self.session.ensure_delivery_owner(self.delivery)?;
-        self.session.runtime.block_on(async {
-            tokio::time::timeout(TIMEOUT, self.delivery.message.ack_with(kind))
-                .await
-                .map_err(|_| failed("delivery advisory timeout"))?
-                .map_err(|_| failed("delivery advisory"))
-        })
+        self.delivery.ops.ack_with(kind)
     }
 }
 
@@ -183,12 +170,7 @@ impl IoClient for AcknowledgeClient<'_> {
 
     fn execute(&self, (): ()) -> Result<(), JetStreamError> {
         self.session.ensure_delivery_owner(self.delivery)?;
-        self.session.runtime.block_on(async {
-            tokio::time::timeout(TIMEOUT, self.delivery.message.double_ack())
-                .await
-                .map_err(|_| failed("acknowledgment timeout"))?
-                .map_err(|_| failed("delivery acknowledgment"))
-        })
+        self.delivery.ops.double_ack()
     }
 }
 
@@ -203,14 +185,13 @@ impl fmt::Display for JetStreamError {
 
 impl std::error::Error for JetStreamError {}
 
-fn failed(operation: &str) -> JetStreamError {
+pub(crate) fn failed(operation: &str) -> JetStreamError {
     JetStreamError(format!("JetStream {operation} failed"))
 }
 
 pub struct JetStreamSession {
     identity: Arc<()>,
-    runtime: Runtime,
-    context: Context,
+    driver: Arc<dyn JetStreamDriver>,
 }
 
 impl JetStreamSession {
@@ -219,35 +200,20 @@ impl JetStreamSession {
         credentials: Credentials,
         inbox_prefix: &str,
     ) -> Result<Self, JetStreamError> {
-        let runtime = Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .map_err(|_| failed("runtime startup"))?;
-        let client = runtime
-            .block_on(async {
-                tokio::time::timeout(
-                    TIMEOUT,
-                    async_nats::ConnectOptions::new()
-                        .user_and_password(credentials.username, credentials.password)
-                        .custom_inbox_prefix(inbox_prefix)
-                        .connection_timeout(TIMEOUT)
-                        .connect(endpoint),
-                )
-                .await
-            })
-            .map_err(|_| failed("connection timeout"))?
-            .map_err(|_| failed("authentication or connection"))?;
-        let context = runtime.block_on(async {
-            let mut context = async_nats::jetstream::new(client);
-            context.set_timeout(TIMEOUT);
-            context
-        });
+        let driver = AsyncNatsDriver::connect(endpoint, credentials, inbox_prefix)?;
         Ok(Self {
             identity: Arc::new(()),
-            runtime,
-            context,
+            driver: Arc::new(driver),
         })
+    }
+
+    /// Construct a `JetStreamSession` backed by an injected offline `ScriptedJetStreamDriver`.
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn from_scripted(driver: memory::ScriptedJetStreamDriver) -> Self {
+        Self {
+            identity: Arc::new(()),
+            driver: Arc::new(driver),
+        }
     }
 
     // A NATS message retains the authenticated connection used to pull it.
@@ -269,8 +235,8 @@ impl JetStreamSession {
     ) -> Result<Option<String>, JetStreamError> {
         self.ensure_delivery_owner(advisory)?;
         let metadata = advisory
-            .message
-            .info()
+            .info
+            .as_ref()
             .map_err(|_| failed("advisory metadata"))?;
         if metadata.stream != ADVISORY_STREAM
             || metadata.consumer != ADVISORY_CONSUMER
@@ -278,46 +244,35 @@ impl JetStreamSession {
         {
             return Err(failed("unexpected advisory route"));
         }
-        self.runtime.block_on(async {
-            let stream = self
-                .context
-                .get_stream_no_info(TASK_STREAM)
-                .await
-                .map_err(|_| failed("task stream lookup"))?;
-            match stream.get_raw_message(sequence).await {
-                Ok(m)
-                    if m.sequence == sequence
-                        && m.time <= metadata.published
-                        && m.subject.as_str() == format!("{TASK_ROOT}.{pool}") =>
-                {
-                    Ok(m.headers.get("Nats-Msg-Id").map(ToString::to_string))
-                }
-                Ok(_) => Ok(None),
-                Err(e) if matches!(e.kind(), stream::RawMessageErrorKind::NoMessageFound) => {
-                    Ok(None)
-                }
-                Err(_) => Err(failed("original task lookup")),
+        match self.driver.original_raw_message(TASK_STREAM, sequence)? {
+            Some(m)
+                if m.sequence == sequence
+                    && m.time_nanos <= metadata.published_nanos
+                    && m.subject == format!("{TASK_ROOT}.{pool}") =>
+            {
+                Ok(m.msg_id)
             }
-        })
+            Some(_) | None => Ok(None),
+        }
     }
 
     pub fn check_connection(&self) -> Result<(), JetStreamError> {
-        self.runtime
-            .block_on(async { tokio::time::timeout(TIMEOUT, self.context.client().flush()).await })
-            .map_err(|_| failed("connection check timeout"))?
-            .map_err(|_| failed("connection check"))
+        self.driver.check_connection()
     }
 
     pub fn check_streams(&self) -> Result<(), JetStreamError> {
-        self.runtime.block_on(async {
-            for name in [TASK_STREAM, RELEASE_STREAM] {
-                self.context
-                    .get_stream(name)
-                    .await
-                    .map_err(|_| failed(&format!("stream readiness for {name}")))?;
-            }
-            Ok(())
-        })
+        for name in [TASK_STREAM, RELEASE_STREAM] {
+            self.driver.check_stream(name)?;
+        }
+        Ok(())
+    }
+
+    /// Apply and verify declarative stream/consumer topology against this session's driver.
+    pub fn configure_topology(
+        &self,
+        topology: Topology,
+    ) -> Result<ConfigureReport, JetStreamError> {
+        self.configure(topology)
     }
 
     fn configure(&self, topology: Topology) -> Result<ConfigureReport, JetStreamError> {
@@ -328,101 +283,112 @@ impl JetStreamSession {
         {
             return Err(failed("finite redelivery requires bounded task retention"));
         }
-        self.runtime.block_on(async {
-            let task_config = stream::Config {
-                name: TASK_STREAM.into(),
-                subjects: vec![format!("{TASK_ROOT}.>")],
+        let task_config = stream::Config {
+            name: TASK_STREAM.into(),
+            subjects: vec![format!("{TASK_ROOT}.>")],
+            retention: RetentionPolicy::WorkQueue,
+            discard: DiscardPolicy::New,
+            max_bytes: topology.task_max_bytes,
+            max_age: topology.task_max_age,
+            ..stream_defaults()
+        };
+        let release_config = stream::Config {
+            name: RELEASE_STREAM.into(),
+            subjects: vec![RELEASE_SUBJECT.into()],
+            retention: RetentionPolicy::Limits,
+            discard: DiscardPolicy::Old,
+            max_bytes: topology.release_max_bytes,
+            max_age: topology.release_max_age,
+            ..stream_defaults()
+        };
+        // Establish durable capture before changing any live consumer's redelivery limit.
+        ensure_stream(
+            self.driver.as_ref(),
+            stream::Config {
+                name: ADVISORY_STREAM.into(),
+                subjects: vec![MAX_DELIVERY_SUBJECT.into()],
                 retention: RetentionPolicy::WorkQueue,
                 discard: DiscardPolicy::New,
-                max_bytes: topology.task_max_bytes,
-                max_age: topology.task_max_age,
-                ..stream_defaults()
-            };
-            let release_config = stream::Config {
-                name: RELEASE_STREAM.into(),
-                subjects: vec![RELEASE_SUBJECT.into()],
-                retention: RetentionPolicy::Limits,
-                discard: DiscardPolicy::Old,
                 max_bytes: topology.release_max_bytes,
-                max_age: topology.release_max_age,
                 ..stream_defaults()
-            };
-            // Establish durable capture before changing any live consumer's redelivery limit.
-            let diagnostics = ensure_stream(
-                &self.context,
-                stream::Config {
-                    name: ADVISORY_STREAM.into(),
-                    subjects: vec![MAX_DELIVERY_SUBJECT.into()],
-                    retention: RetentionPolicy::WorkQueue,
-                    discard: DiscardPolicy::New,
-                    max_bytes: topology.release_max_bytes,
-                    ..stream_defaults()
-                },
-            )
-            .await?;
-            ensure_consumer(&diagnostics, ADVISORY_CONSUMER, MAX_DELIVERY_SUBJECT, None).await?;
-            let tasks = ensure_stream(&self.context, task_config).await?;
-            let workspaces = stream::Config {
-                name: WORKSPACE_STREAM.into(),
-                subjects: vec![WORKSPACE_SUBJECT.into()],
-                ..release_config.clone()
-            };
-            let releases = ensure_stream(&self.context, release_config).await?;
-            if !topology.workspace_consumers.is_empty() {
-                let wakes = ensure_stream(&self.context, workspaces).await?;
-                for proxy in &topology.workspace_consumers {
-                    ensure_consumer(&wakes, proxy, WORKSPACE_SUBJECT, None).await?;
-                }
-            }
-            for pool in &topology.task_pools {
+            },
+        )?;
+        ensure_consumer(
+            self.driver.as_ref(),
+            ADVISORY_STREAM,
+            ADVISORY_CONSUMER,
+            MAX_DELIVERY_SUBJECT,
+            None,
+        )?;
+        let _ = ensure_stream(self.driver.as_ref(), task_config)?;
+        let workspaces = stream::Config {
+            name: WORKSPACE_STREAM.into(),
+            subjects: vec![WORKSPACE_SUBJECT.into()],
+            ..release_config.clone()
+        };
+        let _ = ensure_stream(self.driver.as_ref(), release_config)?;
+        if !topology.workspace_consumers.is_empty() {
+            let _ = ensure_stream(self.driver.as_ref(), workspaces)?;
+            for proxy in &topology.workspace_consumers {
                 ensure_consumer(
-                    &tasks,
-                    pool,
-                    &format!("{TASK_ROOT}.{pool}"),
-                    topology.task_max_deliver,
-                )
-                .await?;
+                    self.driver.as_ref(),
+                    WORKSPACE_STREAM,
+                    proxy,
+                    WORKSPACE_SUBJECT,
+                    None,
+                )?;
             }
-            for service in &topology.release_consumers {
-                ensure_consumer(&releases, service, RELEASE_SUBJECT, None).await?;
-            }
-            retire_empty_consumers(&tasks, &topology.retire_empty_task_consumers).await?;
-            Ok(ConfigureReport {
-                task_consumers: topology.task_pools.len(),
-                release_consumers: topology.release_consumers.len(),
-                workspace_consumers: topology.workspace_consumers.len(),
-            })
+        }
+        for pool in &topology.task_pools {
+            ensure_consumer(
+                self.driver.as_ref(),
+                TASK_STREAM,
+                pool,
+                &format!("{TASK_ROOT}.{pool}"),
+                topology.task_max_deliver,
+            )?;
+        }
+        for service in &topology.release_consumers {
+            ensure_consumer(
+                self.driver.as_ref(),
+                RELEASE_STREAM,
+                service,
+                RELEASE_SUBJECT,
+                None,
+            )?;
+        }
+        retire_empty_consumers(
+            self.driver.as_ref(),
+            TASK_STREAM,
+            &topology.retire_empty_task_consumers,
+        )?;
+        Ok(ConfigureReport {
+            task_consumers: topology.task_pools.len(),
+            release_consumers: topology.release_consumers.len(),
+            workspace_consumers: topology.workspace_consumers.len(),
         })
     }
 }
 
-async fn retire_empty_consumers(
-    stream: &stream::Stream,
+fn retire_empty_consumers(
+    driver: &dyn JetStreamDriver,
+    stream_name: &str,
     targets: &[String],
 ) -> Result<(), JetStreamError> {
     if targets.is_empty() {
         return Ok(());
     }
-    let mut names = stream.consumer_names();
-    while let Some(name) = names.next().await {
-        let name = name.map_err(|_| failed("consumer inventory"))?;
+    for name in driver.consumer_names(stream_name)? {
         if !targets.contains(&name) {
             continue;
         }
-        let consumer = stream
-            .get_consumer::<pull::Config>(&name)
-            .await
-            .map_err(|_| failed(&format!("retiring consumer {name}")))?;
-        let info = consumer.cached_info();
+        let info = driver.consumer_info(stream_name, &name)?;
         if info.num_pending != 0 || info.num_ack_pending != 0 || info.num_waiting != 0 {
             return Err(JetStreamError(format!(
                 "JetStream consumer {name} is not empty"
             )));
         }
-        stream
-            .delete_consumer(&name)
-            .await
-            .map_err(|_| failed(&format!("retiring consumer {name}")))?;
+        driver.delete_consumer(stream_name, &name)?;
     }
     Ok(())
 }
@@ -437,15 +403,12 @@ fn stream_defaults() -> stream::Config {
     }
 }
 
-async fn ensure_stream(
-    context: &Context,
+fn ensure_stream(
+    driver: &dyn JetStreamDriver,
     desired: stream::Config,
-) -> Result<stream::Stream, JetStreamError> {
-    let stream = context
-        .get_or_create_stream(desired.clone())
-        .await
-        .map_err(|_| failed(&format!("stream {}", desired.name)))?;
-    let actual = &stream.cached_info().config;
+) -> Result<StreamState, JetStreamError> {
+    let stream = driver.get_or_create_stream(desired.clone())?;
+    let actual = &stream.config;
     if actual.subjects != desired.subjects
         || actual.retention != desired.retention
         || actual.discard != desired.discard
@@ -470,20 +433,14 @@ async fn ensure_stream(
         }
         // This is an explicit, one-time retention transition for disposable task
         // notifications. Copy the current config so unowned settings survive.
-        let created = stream.cached_info().created;
+        let created = stream.created_nanos;
         let mut config = actual.clone();
         config.max_age = desired.max_age;
-        let installed = context
-            .update_stream(config)
-            .await
-            .map_err(|_| failed("updating task notification retention"))?;
-        let refreshed = context
-            .get_stream(TASK_STREAM)
-            .await
-            .map_err(|_| failed("reading installed task retention"))?;
-        if installed.created != created
-            || refreshed.cached_info().created != created
-            || refreshed.cached_info().config.max_age != desired.max_age
+        let installed = driver.update_stream(config)?;
+        let refreshed = driver.get_stream_info(TASK_STREAM)?;
+        if installed.created_nanos != created
+            || refreshed.created_nanos != created
+            || refreshed.config.max_age != desired.max_age
         {
             return Err(failed("task retention update did not preserve the stream"));
         }
@@ -492,28 +449,27 @@ async fn ensure_stream(
     Ok(stream)
 }
 
-async fn ensure_consumer(
-    stream: &stream::Stream,
+fn ensure_consumer(
+    driver: &dyn JetStreamDriver,
+    stream_name: &str,
     name: &str,
     subject: &str,
     max_deliver: Option<i64>,
 ) -> Result<(), JetStreamError> {
-    let consumer = stream
-        .get_or_create_consumer(
-            name,
-            pull::Config {
-                durable_name: Some(name.into()),
-                filter_subject: subject.into(),
-                ack_policy: AckPolicy::Explicit,
-                deliver_policy: DeliverPolicy::All,
-                max_deliver: max_deliver.unwrap_or(-1),
-                max_ack_pending: 32,
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|_| failed(&format!("consumer {name}")))?;
-    let actual = &consumer.cached_info().config;
+    let consumer = driver.get_or_create_consumer(
+        stream_name,
+        name,
+        pull::Config {
+            durable_name: Some(name.into()),
+            filter_subject: subject.into(),
+            ack_policy: AckPolicy::Explicit,
+            deliver_policy: DeliverPolicy::All,
+            max_deliver: max_deliver.unwrap_or(-1),
+            max_ack_pending: 32,
+            ..Default::default()
+        },
+    )?;
+    let actual = &consumer.config;
     if actual.filter_subject != subject
         || actual.ack_policy != AckPolicy::Explicit
         || actual.deliver_policy != DeliverPolicy::All
@@ -529,14 +485,10 @@ async fn ensure_consumer(
             return Err(failed("consumer delivery limit drift"));
         }
         // Keep the durable, its offsets, ack_wait and every unrelated server setting.
-        let mut config = pull::Config::try_from_consumer_config(actual.clone())
-            .map_err(|_| failed("existing pull configuration"))?;
+        let mut config = actual.clone();
         config.max_deliver = desired;
-        let updated = stream
-            .update_consumer(config)
-            .await
-            .map_err(|_| failed("update task delivery limit"))?;
-        if updated.cached_info().config.max_deliver != desired {
+        let updated = driver.update_consumer(stream_name, config)?;
+        if updated.config.max_deliver != desired {
             return Err(failed("unconfirmed task delivery limit"));
         }
     }
@@ -549,25 +501,7 @@ impl IoClient for JetStreamSession {
     type Error = JetStreamError;
 
     fn execute(&self, request: PublishRequest) -> Result<PublishReceipt, JetStreamError> {
-        self.runtime.block_on(async {
-            let ack = self
-                .context
-                .send_publish(
-                    request.subject,
-                    PublishMessage::build()
-                        .payload(request.payload.into())
-                        .message_id(request.message_id)
-                        .expected_stream(request.stream),
-                )
-                .await
-                .map_err(|_| failed("publication"))?
-                .await
-                .map_err(|_| failed("publish acknowledgment"))?;
-            Ok(PublishReceipt {
-                stream: ack.stream,
-                sequence: ack.sequence,
-            })
-        })
+        self.driver.publish(request)
     }
 }
 
@@ -583,3 +517,7 @@ impl IoClient for SystemJetStream {
             .configure(request.topology)
     }
 }
+
+#[cfg(test)]
+#[path = "jetstream_tests.rs"]
+mod tests;

@@ -34,10 +34,11 @@ pub(crate) fn record_temporary(
     write_new(&active.join("temporary.json"), &raw, owner, group, 0o600)?;
     sync_dir(active)
 }
-pub(crate) fn cleanup_recorded_temporary(
+pub(crate) fn cleanup_recorded_temporary_in(
     active: &Path,
     uid: u32,
     owner: u32,
+    tmp_root: &Path,
 ) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let record = active.join("temporary.json");
@@ -55,7 +56,7 @@ pub(crate) fn cleanup_recorded_temporary(
         .ok_or("invalid_temporary_record")?;
     if body.version != 1
         || body.uid != uid
-        || body.path.parent() != Some(Path::new("/tmp"))
+        || body.path.parent() != Some(tmp_root)
         || !name
             .strip_prefix("fci-")
             .is_some_and(|s| crate::admission::hex(s, 32))

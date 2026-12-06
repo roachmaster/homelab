@@ -668,3 +668,7 @@ impl StageEvidencePort for PgDeliveryWorkers {
 #[cfg(test)]
 #[path = "tests/delivery_workers_adapter_scalar.rs"]
 mod scalar_tests;
+
+#[cfg(test)]
+#[path = "tests/delivery_workers_offline.rs"]
+mod offline_tests;

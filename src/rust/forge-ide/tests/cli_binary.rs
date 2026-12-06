@@ -116,19 +116,28 @@ fn native_names_and_symlinks_do_not_alias_or_escape() {
     std::fs::write(outside.0.join("must-not-read.rs"), "bad syntax").unwrap();
     symlink(&outside.0, t.0.join("escape")).unwrap();
     symlink(".", t.0.join("loop")).unwrap();
-    std::fs::write(
+    match std::fs::write(
         t.0.join(OsString::from_vec(vec![0xff, b'.', b'r', b's'])),
         "struct X;",
-    )
-    .unwrap();
-    let out = cli().arg("inspect").arg(&t.0).output().unwrap();
-    assert!(out.status.success());
-    let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&out.stdout).unwrap();
-    assert_eq!(yaml["files"].as_u64(), Some(1));
-    assert_eq!(
-        yaml["tree"]["detail"]["children"][2]["name"]["encoding"].as_str(),
-        Some("unix_bytes")
-    );
+    ) {
+        Ok(()) => {
+            let out = cli().arg("inspect").arg(&t.0).output().unwrap();
+            assert!(out.status.success());
+            let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&out.stdout).unwrap();
+            assert_eq!(yaml["files"].as_u64(), Some(1));
+            assert_eq!(
+                yaml["tree"]["detail"]["children"][2]["name"]["encoding"].as_str(),
+                Some("unix_bytes")
+            );
+        }
+        Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) => {
+            let out = cli().arg("inspect").arg(&t.0).output().unwrap();
+            assert!(out.status.success());
+            let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&out.stdout).unwrap();
+            assert_eq!(yaml["files"].as_u64(), Some(0));
+        }
+        Err(error) => panic!("failed to write non-utf8 test fixture: {error}"),
+    }
 }
 #[test]
 fn closed_stdout_pipe_is_quiet() {

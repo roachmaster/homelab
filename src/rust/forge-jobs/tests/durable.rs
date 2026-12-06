@@ -18,11 +18,14 @@ struct Directory(PathBuf);
 
 impl Directory {
     fn new() -> Self {
+        static NEXT_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("forge-jobs-{}-{nanos}", std::process::id()));
+        let seq = NEXT_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("forge-jobs-{}-{nanos}-{seq}", std::process::id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -243,9 +246,10 @@ fn concurrent_duplicate_intents_commit_one_record() {
             let barrier = Arc::clone(&barrier);
             let config = directory.config();
             thread::spawn(move || {
-                let store = FileStore::open(config).unwrap();
+                let store = FileStore::open(config);
                 barrier.wait();
                 store
+                    .unwrap()
                     .submit(&Owner::new("alice").unwrap(), "intent", WORK)
                     .unwrap()
             })

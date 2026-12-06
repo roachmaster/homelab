@@ -197,3 +197,163 @@ fn actor_command_with_facade_routes_through_spy_memory() {
     assert_eq!(recorder.entries().len(), 1);
     assert_eq!(recorder.entries()[0].request.argv[0], ACTOR);
 }
+
+struct StubActorPort {
+    responses: std::collections::VecDeque<Result<Value, String>>,
+    valid: bool,
+}
+
+impl ActorPort for StubActorPort {
+    fn validate(&self) -> Result<(), String> {
+        if self.valid {
+            Ok(())
+        } else {
+            Err("actor invalid".into())
+        }
+    }
+
+    fn call(
+        &mut self,
+        _action: &str,
+        _release_id: &str,
+        _job: &Value,
+        _plan: Option<&Value>,
+        _authority: &Value,
+    ) -> Result<Value, String> {
+        self.responses
+            .pop_front()
+            .unwrap_or_else(|| Err("unexpected actor call".into()))
+    }
+}
+
+#[test]
+fn release_provider_plan_activate_reconcile_and_rollback_cover_observations() {
+    use crate::publication_clients::PublicationResult;
+    use forge_work_worker::config::parse_config as parse_worker_config;
+
+    let mut id = identity();
+    id["gate_manifest_sha256"] = json!("e".repeat(64));
+    let mut plan = id.clone();
+    plan["version"] = json!(1);
+    plan["policy"] = json!(POLICY);
+    plan["artifact_manifest_sha256"] = json!("f".repeat(64));
+    plan["plan_sha256"] = json!("0".repeat(64));
+    let unsigned = Value::Object(
+        plan.as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| k.as_str() != "plan_sha256")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    );
+    plan["plan_sha256"] = json!(sha256_hex(&canonical_bytes(&unsigned)));
+
+    let worker = parse_worker_config(&json!({
+        "worker_id": "w1",
+        "owner": "leonardo",
+        "database": {"host": "/run/postgresql", "port": 5432, "name": "forge_agent", "user": "u"},
+        "account": {"user": "forgeqa", "uid": 1000, "gid": 1000, "home": "/srv/home"},
+        "workspace_root": "/srv/ws",
+        "state_root": "/srv/state",
+        "projects": {"homelab": "/srv/source"},
+        "profiles": {"codex-primary": {"backend": "codex", "model": "fixture", "modes": ["plan"]}},
+        "binaries": {"codex": "/usr/bin/false"},
+        "autonomous_projects": ["homelab"],
+    }))
+    .unwrap();
+    let branch = crate::ci_contract::CiGateContractFactory::new("forge-sdlc-jenkins-v4")
+        .unwrap()
+        .create()
+        .plan("detached")
+        .unwrap();
+    let mut cfg = crate::publication_config::parse_config(
+        &json!({
+            "worker_config": "/srv/worker.json",
+            "repositories": {"homelab": "lrocha/homelab"},
+            "github_config_dir": "/srv/home/.config/gh",
+            "merge_enabled": true,
+            "hosted_provider": "jenkins",
+            "jenkins_delivery_config": "/srv/branch.json",
+            "post_merge_enabled": true,
+            "post_merge_jenkins_delivery_config": "/srv/main.json",
+            "jenkins_verification_profile": "forge-sdlc-jenkins-v4",
+            "jenkins_verification_scope": "branch",
+            "checks": branch.checks,
+            "required_hosted_checks": branch.required_hosted_checks(),
+            "delivery_enabled": true,
+            "release_enabled": true,
+            "release_actor_sha256": "e".repeat(64),
+        }),
+        &worker,
+        None,
+    )
+    .unwrap();
+
+    // Disabled config fails factory.
+    cfg.release_enabled = false;
+    assert!(create_release_provider(
+        &cfg,
+        Box::new(StubActorPort {
+            responses: Default::default(),
+            valid: true,
+        }),
+    )
+    .is_err());
+    cfg.release_enabled = true;
+
+    let mut receipt = plan.clone();
+    receipt["unit"] = json!("homelab-web.service");
+    receipt["health_confirmed"] = json!(true);
+    receipt["entry_bridge_confirmed"] = json!(true);
+    receipt["cleanup_confirmed"] = json!(true);
+    receipt["rollback_confirmed"] = json!(false);
+    receipt["activation_receipt_sha256"] = json!("a".repeat(64));
+
+    let mut rollback_receipt = receipt.clone();
+    rollback_receipt["rollback_confirmed"] = json!(true);
+
+    let mut bad_receipt = receipt.clone();
+    bad_receipt["health_confirmed"] = json!(false);
+
+    let mut rp = create_release_provider(
+        &cfg,
+        Box::new(StubActorPort {
+            responses: std::collections::VecDeque::from([
+                Ok(json!({"status": "planned", "plan": plan.clone()})),
+                Ok(json!({"status": "deployed", "summary": "ok", "receipt": receipt.clone()})),
+                Ok(json!({"status": "deployed", "summary": "reconciled", "receipt": receipt.clone()})),
+                Ok(json!({"status": "failed", "summary": "rolled back", "receipt": rollback_receipt})),
+                Ok(json!({"status": "deployed", "summary": "bad", "receipt": bad_receipt})),
+            ]),
+            valid: true,
+        }),
+    )
+    .unwrap();
+
+    let mut job = id.clone();
+    job["generation"] = json!(1);
+    job["lease_token"] = json!("123e4567-e89b-42d3-a456-426614174009");
+    let lease_ok = || -> PublicationResult<()> { Ok(()) };
+
+    assert_eq!(rp.plan(&job, &lease_ok).unwrap()["status"], "planned");
+    assert_eq!(
+        rp.activate(&job, &plan, &lease_ok).unwrap()["status"],
+        "deployed"
+    );
+    assert_eq!(
+        rp.reconcile(&job, None, &lease_ok).unwrap()["status"],
+        "deployed"
+    );
+    assert_eq!(
+        rp.rollback(&job, &plan, &lease_ok).unwrap()["status"],
+        "failed"
+    );
+    assert!(rp.activate(&job, &plan, &lease_ok).is_err());
+    assert!(rp.activate(&job, &plan, &lease_ok).is_err());
+
+    let mut bad_job = job;
+    bad_job["owner_id"] = json!("other");
+    assert!(rp.plan(&bad_job, &lease_ok).is_err());
+    let _ = sorted_projects(&cfg);
+    let _ = owner_uid();
+}

@@ -56,6 +56,14 @@ impl PgCiEventStore {
 
     pub fn with_sessions(config: JenkinsConfig, sessions: DatabaseSessionFactory) -> Self {
         let notifications = wake_provider(sessions.config().clone(), WakeChannel::CiEvents);
+        Self::with_sessions_and_wake(config, sessions, notifications)
+    }
+
+    pub(crate) fn with_sessions_and_wake(
+        config: JenkinsConfig,
+        sessions: DatabaseSessionFactory,
+        notifications: std::sync::Arc<dyn WakeProvider>,
+    ) -> Self {
         Self {
             config,
             transactions: CiEventTransactions::new(sessions),
@@ -732,3 +740,7 @@ impl JenkinsStorePort for PgCiEventStore {
         )?))
     }
 }
+
+#[cfg(test)]
+#[path = "tests/ci_event_store_offline.rs"]
+mod offline_tests;

@@ -1,0 +1,103 @@
+   Compiling rustls v0.23.46
+   Compiling forge-clients v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-clients)
+   Compiling rcgen v0.14.10
+   Compiling tokio-rustls v0.26.6
+   Compiling forge-remote-https v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-remote-https)
+   Compiling forge-ide-web-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-ide-web-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.02s
+     Running tests/consumer.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/consumer-244e560a3f1a4b2a)
+
+running 82 tests
+test actual_host_factory_roundtrips_mtls_and_agent_policy_denies_alias ... ok
+test binary_help_does_not_load_config_or_bind ... ok
+test browser_playtest_serves_generated_assets_on_fixed_paths ... ok
+test coding_agent_and_usage_design_readers_serve_only_fixed_pages_and_diagrams ... ok
+test concurrency::static_asset_and_overload_reply_arrive_while_authenticated_remote_inspection_is_held ... ok
+test configured_host_resources_open_only_at_factory_creation ... ok
+test connector::connector_portal_browser_session_admission ... FORGE_BDD {"assertions":["Forge Portal receives the browser request with its trusted caller context"],"feature":"The connector delivers portal requests to Forge Portal","line":9,"scenario":"The portal accepts an admitted browser request","test":"connector::connector_portal_browser_session_admission"}
+FORGE_BDD {"assertions":["the browser receives an authentication failure before a portal session starts"],"feature":"The connector delivers portal requests to Forge Portal","line":14,"scenario":"The portal rejects an invalid ingress identity","test":"connector::connector_portal_browser_session_admission"}
+ok
+test content_identity_reader_exposes_frozen_protocol_and_only_fixed_diagrams ... ok
+test default_host_limits_are_exact_and_boundaries_are_enforced ... ok
+test denied_alias_csrf_epoch_and_header_mismatch_never_call_port ... ok
+test design_reference_serves_only_the_fixed_documents_and_images ... ok
+test direct_workbench_edit_write_routes_save_and_undo_and_rejects_apply ... ok
+test held_body_expires_without_pairing_or_remote_effects ... ok
+test host_config_validation_names_each_failure_exactly ... ok
+test host_error_display_names_each_failure_exactly ... ok
+test https_origin_rejects_wrong_authority_origin_and_forwarded_header_spoofing ... ok
+test https_origin_uses_secure_cookie_and_preserves_session_csrf_project_admission ... ok
+test ide_scenarios::ide_model_and_loopback_host_contract ... FORGE_BDD {"assertions":["the state machine ignores the stale token and keeps the newer loading or settled view intact"],"feature":"Forge IDE UI and loopback web host enforce token lifetimes and active surface boundaries","line":6,"scenario":"Late inspection responses carrying a superseded request token are discarded","test":"ide_scenarios::ide_model_and_loopback_host_contract"}
+FORGE_BDD {"assertions":["the view transitions to timed-out diagnostic state without falsely reporting that remote work was rolled back"],"feature":"Forge IDE UI and loopback web host enforce token lifetimes and active surface boundaries","line":11,"scenario":"Request deadline expiry transitions loading views cleanly without claiming remote cancellation","test":"ide_scenarios::ide_model_and_loopback_host_contract"}
+FORGE_BDD {"assertions":["Agents opens by default alongside Workbench, Home, and Design while quarantined Chat and Mail surfaces stay inactive"],"feature":"Forge IDE UI and loopback web host enforce token lifetimes and active surface boundaries","line":16,"scenario":"Navigation exposes active surfaces and keeps legacy Chat and Mail quarantined","test":"ide_scenarios::ide_model_and_loopback_host_contract"}
+FORGE_BDD {"assertions":["the host strips or rejects untrusted headers and enforces user authorization before relaying over mTLS"],"feature":"Forge IDE UI and loopback web host enforce token lifetimes and active surface boundaries","line":21,"scenario":"Browser caller context cannot impersonate the web host's mTLS service certificate","test":"ide_scenarios::ide_model_and_loopback_host_contract"}
+FORGE_BDD {"assertions":["the asset request completes promptly without blocking behind the slow relay connection"],"feature":"Forge IDE UI and loopback web host enforce token lifetimes and active surface boundaries","line":26,"scenario":"Loopback web host serves static assets while a slow upstream relay is in flight","test":"ide_scenarios::ide_model_and_loopback_host_contract"}
+ok
+test legacy_mail_and_agents_entry_paths_redirect_to_agents_fragment ... ok
+test legacy_or_unknown_asset_abi_is_rejected_before_host_admission ... ok
+test manual_mail_archive_boundary::inconsistent_archive_config_is_rejected_before_construction ... ok
+test manual_mail_archive_boundary::retired_capabilities_stay_disabled_with_legacy_config_and_epoch_rotation ... ok
+test pair_resume_inspect_use_public_port_once_and_filtered_catalog ... ok
+test pairing_is_one_use_and_attempts_bounded ... ok
+test portal_home_serves_the_fixed_script_free_landing_page ... ok
+test public_origin_rejects_browser_numeric_hosts_without_rejecting_dns_digits ... ok
+test public_origin_requires_canonical_https_and_keeps_loopback_binding ... ok
+test public_registrar_is_effect_free_and_must_freeze ... ok
+test repeated_static_asset_requests_produce_identical_responses ... ok
+test retired_chat_and_mail_destinations_are_rejected_before_upstream_io ... ok
+test session_expiry_and_duplicate_cookie_fail_closed ... ok
+test slow_trusted_port_cannot_return_late_http_success ... ok
+test source_uses_only_current_report_entry_and_revalidates_substituted_port ... ok
+test stale_browser_documents_redirect_to_the_portal ... ok
+test startup_file_loads_explicit_https_origin_and_old_config_remains_local ... ok
+test static_assets_are_whitelisted_hashed_and_have_security_headers ... ok
+test stop_during_held_body_prevents_admission ... ok
+test studio_catalog_uses_the_private_relay_and_filters_project_grants ... ok
+test symlink_assets_are_rejected_even_with_matching_hash ... ok
+test trusted_proxy_expired_resume_rotates_credentials_without_manual_pairing ... ok
+test trusted_proxy_mode_requires_explicit_https_origin_and_loopback ... ok
+test trusted_proxy_resume_establishes_session_without_pairing_and_preserves_active_clients ... ok
+test trusted_proxy_resume_keeps_origin_checks_and_headers_cannot_enable_mode ... ok
+test work::agents_and_legacy_mail_entries_redirect_in_the_same_document_and_usage_is_default_off ... ok
+test work::autonomous_submission_forwards_exact_policy_without_receipt_stranding_precheck ... ok
+test work::bridge_edge::malformed_portal_work_returns_a_correlated_error_before_opening_the_runner_connection ... FORGE_BDD {"assertions":["the browser receives a validation error before dispatch begins"],"feature":"Forge Portal submits typed commands to Forge Bridge","line":15,"scenario":"A portal request with an invalid payload is rejected","test":"work::bridge_edge::malformed_portal_work_returns_a_correlated_error_before_opening_the_runner_connection"}
+ok
+test work::ci_receipts::authenticated_ci_read_rejects_foreign_correlation_and_unbounded_failure ... FORGE_BDD {"assertions":["the portal displays the authoritative stage outcomes, coverage metrics, and bounded failure details"],"feature":"Forge Portal reads correlated verification receipts and stage logs","line":9,"scenario":"Operator opens correlated CI view from immutable verifier receipts","test":"work::ci_receipts::authenticated_ci_read_rejects_foreign_correlation_and_unbounded_failure"}
+ok
+test work::cicd_stage_log_admission_bounds_and_catalog_branch_filtering ... ok
+test work::defect_metadata_negotiation_preserves_legacy_raw_reply_and_selects_header_per_request ... ok
+test work::defect_submission_and_filtered_portal_projection_use_the_normal_relay ... ok
+test work::extra_authors_are_read_negotiated_grant_filtered_and_selected_submit_is_relayed_exactly ... ok
+test work::extra_authors_require_granted_roles_and_catalog_fallback_is_one_read_only_on_explicit_invalid_request ... ok
+test work::invalid_catalog_negotiation_has_zero_upstream_calls_and_outages_are_not_retried ... ok
+test work::invalid_defect_negotiation_fails_before_backend_effects ... ok
+test work::mcp_presence_is_host_owned_optional_and_reader_failure_does_not_hide_catalog ... ok
+test work::mcp_presence_selected_reader_gets_only_dedicated_bearer_and_projects_typed_data ... ok
+test work::negotiated_delivery_is_typed_and_invalid_source_evidence_fails_closed ... ok
+test work::nonexecution_review_controls_survive_removed_profile_and_implementation_grant ... ok
+test work::organized_work_list_keeps_authenticated_scope_and_validates_current_workflow_projection ... ok
+test work::plan_decision_admission_requires_target_mode_but_cancel_needs_no_profile_execution_grant ... ok
+test work::plan_decisions_keep_the_exact_intent_and_replay_without_a_stale_saved_plan_precheck ... ok
+test work::recorded_cancellation_attribution_is_typed_and_rejects_invented_causes ... ok
+test work::review_infrastructure_retry_rejects_wrong_scope_revision_identity_and_repair_receipts ... ok
+test work::review_infrastructure_retry_relays_new_review_once_through_authenticated_gateway ... ok
+test work::review_repair_rechecks_the_saved_implementation_mode_before_mutation ... ok
+test work::usage_grants_and_refresh_scope_are_checked_before_io ... ok
+test work::usage_selected_singleton_is_independent_and_filters_metadata_profiles ... ok
+test work::work_catalog_intersects_independent_grants_and_accepts_execution_event_sequences ... ok
+test work::work_checks_event_order_cursors_filters_and_receipt_revisions ... ok
+test work::work_checks_submit_cancel_receipts_and_boundary_pages ... ok
+test work::work_configuration_is_typed_effect_free_and_independent_of_node_read_grants ... ok
+test work::work_denies_grants_and_malformed_dtos_before_upstream_effects ... ok
+test work::work_is_default_off_and_unknown_destinations_are_explicitly_unsupported ... ok
+test work::work_publication_projection_rejects_an_arbitrary_href_before_returning_it_to_the_browser ... ok
+test work::work_rejects_wrong_identity_scope_digest_status_and_unrecognized_response_fields ... ok
+test work::work_resume_rechecks_saved_mode_before_any_mutation ... ok
+test work::work_selected_singleton_relays_all_five_operations_and_immutable_retry_receipts ... ok
+test work::work_validates_typed_failure_codes_against_the_upstream_http_status ... ok
+test workspace_checkpoint_isolates_tabs_and_keeps_the_newest_revision_across_resume ... ok
+test workspace_checkpoint_requires_session_csrf_origin_and_a_bounded_body ... ok
+test workspace_endpoint_round_trips_legacy_chat_and_strips_top_level_mail ... ok
+test wrong_origin_host_duplicate_headers_and_method_fail_closed ... ok
+
+test result: ok. 82 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.88s

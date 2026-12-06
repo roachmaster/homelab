@@ -62,8 +62,11 @@ pub fn assemble_in_memory(config: Config, seed: MemorySeed) -> Result<InMemoryHo
     let host_group = register(&config)?;
     let frozen = Registry::new()
         .register(
-            register_pg_memory(PgMemorySeed { fs: seed.proof_fs })
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
+            register_pg_memory(PgMemorySeed {
+                fs: seed.proof_fs,
+                ..Default::default()
+            })
+            .map_err(|err| BootError::Configuration(err.to_string()))?,
         )
         .map_err(|err| BootError::Registration(err.reason().clone()))?
         .register(

@@ -763,6 +763,7 @@ impl GitRepositoryProvider {
 /// The effective uid (os.geteuid): std has no getter, so it
 /// is read from the Uid line of /proc/self/status (the second
 /// field is the effective uid).
+#[cfg(not(target_os = "macos"))]
 pub(super) fn nix_uid() -> u32 {
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status.lines() {
@@ -777,6 +778,11 @@ pub(super) fn nix_uid() -> u32 {
         }
     }
     u32::MAX
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn nix_uid() -> u32 {
+    crate::durable_files::effective_uid()
 }
 
 impl ReviewGitPort for GitRepositoryProvider {

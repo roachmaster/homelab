@@ -82,7 +82,7 @@ pub fn read_private_json(
     let file = std::fs::OpenOptions::new()
         .read(true)
         // O_NOFOLLOW | O_CLOEXEC
-        .custom_flags(0o400000 | 0o2000000)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
         .open(path)
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {

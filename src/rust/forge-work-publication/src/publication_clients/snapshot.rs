@@ -193,7 +193,7 @@ pub(super) fn read_no_follow(path: &Path, limit: usize) -> PublicationResult<Vec
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(0o400000); // O_NOFOLLOW
+        options.custom_flags(crate::durable_files::O_NOFOLLOW);
     }
     let mut file = options
         .open(path)

@@ -12,7 +12,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(crate) struct StageRequest {
+pub struct StageRequest {
     pub event: JenkinsEventEmit,
     pub request_id: String,
     pub deadline: Instant,

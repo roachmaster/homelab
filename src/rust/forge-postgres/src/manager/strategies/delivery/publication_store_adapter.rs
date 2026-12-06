@@ -491,3 +491,7 @@ impl forge_work_publication::publication::PublicationListenerPort for RetryingPu
         false
     }
 }
+
+#[cfg(test)]
+#[path = "tests/publication_store_offline.rs"]
+mod offline_tests;

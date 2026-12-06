@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running tests/bdd_pdf.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_pdf-73c3a931f6cc25dc)
+
+running 1 test
+test bdd_forge_doc_pdf ... FORGE_BDD {"assertions":["all three SVG documents and PNG digests are produced with bounded text counts"],"feature":"Forge documentation wireframe SVGs and proposal PDF generation","line":3,"scenario":"Wireframe builder generates three deterministic SVG sheets and invokes Inkscape PNG previews","test":"bdd_forge_doc_pdf"}
+FORGE_BDD {"assertions":["valid PDF 1.4 documents are written with the expected page counts and normalized SVG colors"],"feature":"Forge documentation wireframe SVGs and proposal PDF generation","line":8,"scenario":"Proposal PDF builder emits deterministic Forge IDE UI and Remote IDE PDFs","test":"bdd_forge_doc_pdf"}
+FORGE_BDD {"assertions":["the builder refuses with a missing canonical SVG error"],"feature":"Forge documentation wireframe SVGs and proposal PDF generation","line":13,"scenario":"Proposal PDF builder fails closed when a canonical Mermaid SVG is missing","test":"bdd_forge_doc_pdf"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

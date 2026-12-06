@@ -263,7 +263,12 @@ fn non_utf8_names_and_file_contents_remain_native_bytes() {
     use std::os::unix::ffi::OsStringExt;
     let fixture = Fixture::new();
     let name = OsString::from_vec(vec![b'n', 0xff, b'm']);
-    fs::write(fixture.path(&name), [0_u8, 255, 128]).unwrap();
+    if let Err(error) = fs::write(fixture.path(&name), [0_u8, 255, 128]) {
+        if cfg!(target_os = "macos") && error.raw_os_error() == Some(92) {
+            return;
+        }
+        panic!("failed to write non-utf8 test fixture: {error}");
+    }
     let client = fixture.client();
     assert_eq!(list(&client, ".", 1).unwrap()[0].name, name);
     assert_eq!(

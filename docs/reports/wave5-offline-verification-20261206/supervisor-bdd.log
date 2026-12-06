@@ -1,0 +1,33 @@
+   Compiling rustls v0.23.46
+   Compiling tokio-rustls v0.26.6
+   Compiling ureq v3.5.2
+   Compiling async-nats v0.53.0
+   Compiling forge-clients v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-clients)
+   Compiling forge-work-worker v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-worker)
+   Compiling forge-work-publication v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-publication)
+   Compiling forge-postgres v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-postgres)
+   Compiling forge-mcp-db v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-mcp-db)
+   Compiling forge-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.71s
+     Running unittests src/lib.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/forge_host-b075d05aaed1df2d)
+
+running 11 tests
+test workspace_supervisor::tests::a_finished_checkout_keeps_the_lease_until_independent_verification ... ok
+test workspace_supervisor::tests::a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_operator ... FORGE_BDD {"assertions":["Forge keeps write authority fenced to prevent split-brain corruption","Forge emits a single stall alert and dead-letter diagnostic so the branch cannot starve silently"],"feature":"K3s pod supervisor verifies container termination and fences wedged nodes","line":26,"scenario":"Prolonged unknown Pod state on an unreachable node triggers bounded operator escalation","test":"workspace_supervisor::tests::a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_operator"}
+ok
+test workspace_supervisor::tests::a_stale_controller_cannot_recreate_a_bound_job_or_replace_a_newer_projection ... ok
+test workspace_supervisor::tests::an_oom_with_a_live_init_container_holds_the_writer_then_schedules_one_operational_retry ... ok
+test workspace_supervisor::tests::claim_scope::a_misassigned_workspace_is_refused_before_the_first_kubernetes_write ... FORGE_BDD {"assertions":["the volume request is denied before that workspace is mounted"],"feature":"Agent proxies use their own feature workspaces","line":14,"scenario":"Workspace authority is scoped to the owning agent","test":"workspace_supervisor::tests::claim_scope::a_misassigned_workspace_is_refused_before_the_first_kubernetes_write"}
+ok
+test workspace_supervisor::tests::conflict_from_the_bound_container_reaches_one_branch_owner_repair ... ok
+test workspace_supervisor::tests::conflicted_git::an_interrupted_abort_requires_a_new_fenced_writer_to_attest_the_same_clean_checkpoint ... ok
+test workspace_supervisor::tests::conflicted_git::the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_restart ... FORGE_BDD {"assertions":["the proxy pod stays healthy for status, heartbeats, and repair execution","exactly one conflict-resolution assignment is queued for the proxy's own agent rather than the orchestrator","the workspace remains in the conflicted rebase state while new ordinary feature claims for that branch are deferred"],"feature":"A proxy keeps its feature branch rebased on main and repairs its own conflicts","line":34,"scenario":"A conflict is assigned to the proxy's own agent while ordinary work waits","test":"workspace_supervisor::tests::conflicted_git::the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_restart"}
+FORGE_BDD {"assertions":["the proxy aborts the in-progress rebase and restores the clean pre-rebase branch checkout","the proxy stays running with the repair surfaced in a terminal failed state","ordinary feature publication on that branch remains held with no further automatic retry"],"feature":"A proxy keeps its feature branch rebased on main and repairs its own conflicts","line":48,"scenario":"A failed repair is retried once and then aborts back to the pre-rebase checkout","test":"workspace_supervisor::tests::conflicted_git::the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_restart"}
+FORGE_BDD {"assertions":["the replacement pod comes up healthy and resumes the existing repair assignment for the owning agent","synchronization does not restart from scratch or create a duplicate repair assignment"],"feature":"A proxy keeps its feature branch rebased on main and repairs its own conflicts","line":55,"scenario":"A restart during repair resumes the same assignment without restarting sync","test":"workspace_supervisor::tests::conflicted_git::the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_restart"}
+ok
+test workspace_supervisor::tests::deleting_or_absent_job_keeps_its_writer_until_the_original_terminal_pod_can_be_observed ... ok
+test workspace_supervisor::tests::installed_proxies_report_only_the_lease_that_reached_the_pod ... FORGE_BDD {"assertions":["the denied proxy starts no writable Pod and the current proxy reports using its own lease identity"],"feature":"An agent proxy acts on workspace sync and repair events","line":20,"scenario":"WS-04 Concurrent proxy attempts and late results","test":"workspace_supervisor::tests::installed_proxies_report_only_the_lease_that_reached_the_pod"}
+ok
+test workspace_supervisor::tests::oversized_conflict_reaches_the_same_owner_only_after_pod_and_digest_match ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 4.80s

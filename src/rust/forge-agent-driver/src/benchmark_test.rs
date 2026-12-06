@@ -108,6 +108,11 @@ fn current_identity() -> (u32, u32) {
     )
 }
 
+#[cfg(target_os = "macos")]
+const WC_STDOUT: &str = "       2 notes.txt\n";
+#[cfg(not(target_os = "macos"))]
+const WC_STDOUT: &str = "2 notes.txt\n";
+
 fn owned_count_lines_case() -> Case {
     let mut files = BTreeMap::new();
     files.insert("notes.txt".to_string(), "plan\nforge\n".to_string());
@@ -116,7 +121,7 @@ fn owned_count_lines_case() -> Case {
         task: "Print the line count.".to_string(),
         files,
         reference: "wc -l notes.txt".to_string(),
-        stdout: "2 notes.txt\n".to_string(),
+        stdout: WC_STDOUT.to_string(),
     }
 }
 
@@ -125,15 +130,18 @@ fn cases_yaml_parses_block_scalars() {
     let directory = std::env::temp_dir().join(format!("forge-driver-cases-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("cases.yaml");
+    let escaped_stdout = WC_STDOUT.replace('\n', "\\n");
     std::fs::write(
         &path,
-        "- id: count-lines\n  task: Print the line count.\n  files:\n    notes.txt: |\n      plan\n      forge\n  reference: wc -l notes.txt\n  stdout: \"2 notes.txt\\n\"\n",
+        format!(
+            "- id: count-lines\n  task: Print the line count.\n  files:\n    notes.txt: |\n      plan\n      forge\n  reference: wc -l notes.txt\n  stdout: \"{escaped_stdout}\"\n"
+        ),
     )
     .unwrap();
     let cases = load_cases(&path).unwrap();
     assert_eq!(cases.len(), 1);
     assert_eq!(cases[0].files["notes.txt"], "plan\nforge\n");
-    assert_eq!(cases[0].stdout, "2 notes.txt\n");
+    assert_eq!(cases[0].stdout, WC_STDOUT);
     let fixtures = directory.join("fixtures");
     std::fs::create_dir(&fixtures).unwrap();
     check_fixtures(&cases, &fixtures, current_identity()).unwrap();
@@ -249,13 +257,13 @@ fn benchmark_lifecycle_persists_ledger_and_summary() {
     let row: Value = serde_json::from_str(ledger_lines[0]).unwrap();
     assert_eq!(row["model"], json!(model));
     assert_eq!(row["case"], json!("count-lines"));
-    assert_eq!(row["expected_stdout"], json!("2 notes.txt\n"));
+    assert_eq!(row["expected_stdout"], json!(WC_STDOUT));
     assert_eq!(row["finish_reason"], json!("stop"));
     assert_eq!(row["usage"], usage);
     assert_eq!(row["command"], json!("wc -l notes.txt"));
     assert_eq!(row["result"], json!("passed"));
     assert_eq!(row["status"], json!(0));
-    assert_eq!(row["stdout"], json!("2 notes.txt\n"));
+    assert_eq!(row["stdout"], json!(WC_STDOUT));
     assert_eq!(row["stderr"], json!(""));
     assert!(row["seconds"].as_f64().is_some_and(|secs| secs >= 0.0));
 

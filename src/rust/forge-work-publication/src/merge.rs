@@ -21,7 +21,7 @@ use crate::publication_clients::{
 };
 use crate::publication_config::PublicationConfig;
 
-const O_NOFOLLOW: i32 = 0o400000;
+use crate::durable_files::O_NOFOLLOW;
 
 fn sha(value: &Value) -> Result<String, PublicationError> {
     let text = value.as_str().unwrap_or_default();

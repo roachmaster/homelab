@@ -20,3 +20,13 @@ pub mod work_read_result;
 pub mod workspace_store;
 
 pub mod work_catalog;
+
+#[cfg(test)]
+#[path = "tests/work_admission_offline.rs"]
+mod work_admission_offline;
+#[cfg(test)]
+#[path = "tests/work_decision_offline.rs"]
+mod work_decision_offline;
+#[cfg(test)]
+#[path = "tests/work_read_catalog_offline.rs"]
+mod work_read_catalog_offline;

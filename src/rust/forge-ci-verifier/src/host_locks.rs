@@ -10,10 +10,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 #[derive(Clone)]
-pub(super) struct LockWait {
-    pub(super) deadline: Instant,
-    pub(super) cancellation: Arc<AtomicBool>,
-    pub(super) cancel_file: Option<PathBuf>,
+pub struct LockWait {
+    pub deadline: Instant,
+    pub cancellation: Arc<AtomicBool>,
+    pub cancel_file: Option<PathBuf>,
 }
 fn owned_lock(path: &Path, owner: u32, wait: &LockWait) -> Result<Flock<File>, String> {
     let file = OpenOptions::new()
@@ -48,12 +48,12 @@ fn owned_lock(path: &Path, owner: u32, wait: &LockWait) -> Result<Flock<File>, S
         }
     }
 }
-pub(super) struct RunLocks {
+pub struct RunLocks {
     _action: Flock<File>,
     _scope: Flock<File>,
     _uid: Flock<File>,
 }
-pub(super) fn acquire_run_locks(
+pub(crate) fn acquire_run_locks(
     global: &Path,
     results: &Path,
     action: &str,
@@ -69,16 +69,16 @@ pub(super) fn acquire_run_locks(
         _uid: uid,
     })
 }
-pub(super) fn fixed_uid_lock() -> Result<PathBuf, String> {
+pub(crate) fn fixed_uid_lock(run_root: &Path, owner: u32) -> Result<PathBuf, String> {
     use std::os::unix::fs::DirBuilderExt;
-    directory(Path::new("/run"), 0)?;
-    let root = Path::new("/run/forge-ci");
-    match fs::DirBuilder::new().mode(0o700).create(root) {
+    directory(run_root, owner)?;
+    let root = run_root.join("forge-ci");
+    match fs::DirBuilder::new().mode(0o700).create(&root) {
         Ok(()) => (),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(_) => return Err("uid_lock_directory_unavailable".into()),
     }
-    directory(root, 0)?;
+    directory(&root, owner)?;
     Ok(root.join("build-uid.lock"))
 }
 

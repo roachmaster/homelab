@@ -68,17 +68,21 @@ fn retry_cleans_only_exact_recorded_temporary_and_rejects_symlink_or_unrelated_p
     fs::set_permissions(&active, fs::Permissions::from_mode(0o700)).unwrap();
     let uid = nix::unistd::geteuid().as_raw();
     let gid = nix::unistd::getegid().as_raw();
-    let temporary = std::path::PathBuf::from(format!("/tmp/fci-{}", uuid::Uuid::new_v4().simple()));
+    #[cfg(target_os = "linux")]
+    let tmp_root = std::path::PathBuf::from("/tmp");
+    #[cfg(not(target_os = "linux"))]
+    let tmp_root = fs::canonicalize("/tmp").unwrap();
+    let temporary = tmp_root.join(format!("fci-{}", uuid::Uuid::new_v4().simple()));
     record_temporary(&active, &temporary, uid, uid, gid).unwrap();
-    cleanup_recorded_temporary(&active, uid, uid).unwrap();
+    cleanup_recorded_temporary_in(&active, uid, uid, &tmp_root).unwrap();
     fs::create_dir(&temporary).unwrap();
     fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(temporary.join("scratch"), b"actual partial scratch").unwrap();
-    cleanup_recorded_temporary(&active, uid, uid).unwrap();
+    cleanup_recorded_temporary_in(&active, uid, uid, &tmp_root).unwrap();
     assert!(!temporary.exists());
     std::os::unix::fs::symlink(&active, &temporary).unwrap();
     assert_eq!(
-        cleanup_recorded_temporary(&active, uid, uid).unwrap_err(),
+        cleanup_recorded_temporary_in(&active, uid, uid, &tmp_root).unwrap_err(),
         "unsafe_recorded_temporary"
     );
     assert!(active.exists());
@@ -87,7 +91,7 @@ fn retry_cleans_only_exact_recorded_temporary_and_rejects_symlink_or_unrelated_p
         serde_json::to_vec(&serde_json::json!({"version":1,"path":active,"uid":uid})).unwrap();
     fs::write(active.join("temporary.json"), raw).unwrap();
     assert_eq!(
-        cleanup_recorded_temporary(&active, uid, uid).unwrap_err(),
+        cleanup_recorded_temporary_in(&active, uid, uid, &tmp_root).unwrap_err(),
         "invalid_temporary_record"
     );
     assert!(active.exists());

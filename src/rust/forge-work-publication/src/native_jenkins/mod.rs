@@ -414,4 +414,6 @@ use accounting::{err, is_int, read_json, sha256_hex, text, text_map, write_json}
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
+mod offline_more_tests;
+#[cfg(test)]
 mod tests;

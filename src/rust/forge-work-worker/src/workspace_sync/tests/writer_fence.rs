@@ -111,3 +111,26 @@ fn confirmed_predecessor_cannot_unlink_aliased_files_or_a_replaced_git_directory
     assert_eq!(fs::read(lock).unwrap(), b"new checkout");
     assert_eq!(fs::read(outside).unwrap(), b"preserve");
 }
+
+#[test]
+fn cancellation_fencing_applies_across_all_four_writer_roles() {
+    use super::WriterRole;
+    let f = Fixture::new();
+    let root = f.0.join("evidence");
+    let repo = f.0.join("repo");
+    let scope = assignment();
+
+    for (gen, role) in [
+        (1, WriterRole::Task),
+        (2, WriterRole::Sync),
+        (3, WriterRole::Repair),
+        (4, WriterRole::Coverage),
+    ] {
+        let fence = WriterFence::acquire(&root).unwrap();
+        let w = identity(gen);
+        fence.admit_role(&scope, role, &w).unwrap();
+        fence.begin(&repo, &scope, &w, None, None).unwrap();
+        // Prior generation rejected for every role after handover
+        assert!(fence.admit_role(&scope, role, &identity(gen - 1)).is_err());
+    }
+}

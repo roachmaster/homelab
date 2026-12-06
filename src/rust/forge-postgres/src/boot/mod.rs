@@ -66,7 +66,7 @@ pub(crate) use gpu::{compose_gpu_store, gpu_passfile_config};
 
 pub(crate) use inference_runs::inference_runs;
 
-pub(crate) use ci_event_delivery::{compose_ci_events, SharedCiObserver};
+pub(crate) use ci_event_delivery::{compose_ci_events_with, SharedCiObserver};
 
 pub(crate) mod compatibility;
 pub mod config;

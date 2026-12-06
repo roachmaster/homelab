@@ -15,6 +15,7 @@ const SMOKE_RECEIPT_LIMIT: usize = 16 * 1024;
 
 mod activation;
 pub mod ci_smoke;
+pub mod distribution;
 pub mod promotion;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,10 +1,24 @@
 //! forge-agent-driver: compare independent Forge chat responses on
 //! fixed command fixtures (benchmark.py's main).
 
+#[cfg(target_os = "linux")]
 use std::ffi::CString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+#[cfg(target_os = "linux")]
+fn supplementary_groups(gid: nix::unistd::Gid) -> Vec<nix::unistd::Gid> {
+    CString::new(DRIVER)
+        .ok()
+        .and_then(|name| nix::unistd::getgrouplist(&name, gid).ok())
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn supplementary_groups(_gid: nix::unistd::Gid) -> Vec<nix::unistd::Gid> {
+    Vec::new()
+}
 
 use forge_agent_driver::benchmark::{
     check_fixtures, load_cases, run_benchmark, DRIVER, LOCK_PATH, MODELS, RESULTS_PATH,
@@ -46,10 +60,7 @@ fn main() -> ExitCode {
         Ok(Some(account)) => account,
         _ => parser_error("Create the driver account using setup-user.sh"),
     };
-    let groups = CString::new(DRIVER)
-        .ok()
-        .and_then(|name| nix::unistd::getgrouplist(&name, account.gid).ok())
-        .unwrap_or_default();
+    let groups = supplementary_groups(account.gid);
     if account.uid.as_raw() == 0
         || account.gid.as_raw() == 0
         || account.dir != Path::new("/nonexistent")

@@ -788,7 +788,10 @@ impl NativeCargoCache {
             // it. Thousands of per-artifact fsync calls are unnecessary; the
             // legacy supervisor used a broader whole-system sync here.
             let filesystem = File::open(&path).map_err(|_| "cache_sync_failed")?;
+            #[cfg(target_os = "linux")]
             nix::unistd::syncfs(&filesystem).map_err(|_| "cache_sync_failed")?;
+            #[cfg(not(target_os = "linux"))]
+            filesystem.sync_all().map_err(|_| "cache_sync_failed")?;
             sync_dir(&path)?;
             validate_snapshot_cancelled(&path, &metadata, self.owner, cancelled)?;
             Ok(StagedSnapshot {

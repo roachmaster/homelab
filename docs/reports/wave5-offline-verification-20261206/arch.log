@@ -1,0 +1,10 @@
+0 error(s), 0 warning(s)
+Core layer check: 0 error(s)
+PASS: 21 in-memory negative architecture fixtures rejected
+PASS: remote typed port is transport-free; HTTPS is absent from existing local/IDE/template consumers
+PASS: optional IDE parser/rooted native client isolated; YAML/CLI absent from library default
+PASS: one contract core + optional system clients + local application/terminal; local allowed DAG
+PASS: renderer default exposes only forge-core assembly; opt-in CLI adds no crate; terminal omits it
+PASS: node-only terminal omits disk/jobs; jobs-only omits disk
+Process-exec guard: 0 error(s) (1647 files scanned, 7 allowlisted sites across 6 files)
+rust-ast max-lines check (limit 999): 0 file(s) over limit

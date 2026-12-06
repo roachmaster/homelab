@@ -107,6 +107,7 @@ pub struct QuotaAuditProof {
     selected_config_path: PathBuf,
     log_root: PathBuf,
     worker_uid: u32,
+    expected_root_uid: u32,
 }
 
 impl QuotaAuditProof {
@@ -121,7 +122,14 @@ impl QuotaAuditProof {
             selected_config_path,
             log_root,
             worker_uid,
+            expected_root_uid: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_expected_root_uid(mut self, uid: u32) -> Self {
+        self.expected_root_uid = uid;
+        self
     }
 }
 
@@ -218,7 +226,7 @@ impl QuotaProofPort for QuotaAuditProof {
         workflow: &Value,
         _catalog: &dyn WorkflowCatalog,
     ) -> Result<ModelRouteEvidence, WorkError> {
-        let raw = read_private(&self.manifest_path, 65536, Some(0))?;
+        let raw = read_private(&self.manifest_path, 65536, Some(self.expected_root_uid))?;
         let value = strict(&raw)?;
         if !key_set(
             &value,
@@ -238,7 +246,11 @@ impl QuotaProofPort for QuotaAuditProof {
         {
             return Err(mismatch());
         }
-        let config = read_private(&self.selected_config_path, 65536, Some(0))?;
+        let config = read_private(
+            &self.selected_config_path,
+            65536,
+            Some(self.expected_root_uid),
+        )?;
         if sha256_hex(&config) != value["source_config_sha256"].as_str().unwrap_or("") {
             return Err(mismatch());
         }
@@ -337,18 +349,38 @@ impl QuotaProofPort for QuotaAuditProof {
 
 pub struct PinnedBinaryProof {
     path: PathBuf,
+    expected_root_uid: u32,
+    #[cfg(test)]
+    binary_root_override: Option<PathBuf>,
 }
 
 impl PinnedBinaryProof {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            expected_root_uid: 0,
+            #[cfg(test)]
+            binary_root_override: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_expected_root_uid(mut self, uid: u32) -> Self {
+        self.expected_root_uid = uid;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_binary_root_override(mut self, root: PathBuf) -> Self {
+        self.binary_root_override = Some(root);
+        self
     }
 }
 
 /// _immutable_binary_sha256: read the explicitly selected
 /// root-owned versioned executable through a dirfd walk, no
 /// spawn, verifying the file did not change while read.
-fn immutable_binary_sha256(path: &Path) -> Result<String, WorkError> {
+fn immutable_binary_sha256(path: &Path, expected_uid: u32) -> Result<String, WorkError> {
     use nix::fcntl::{open, openat, OFlag};
     use nix::sys::stat::{fstat, Mode};
     use sha2::Digest;
@@ -380,7 +412,7 @@ fn immutable_binary_sha256(path: &Path) -> Result<String, WorkError> {
         )
         .map_err(|error| store(error.to_string()))?;
         let stat = fstat(&next).map_err(|error| store(error.to_string()))?;
-        if stat.st_uid != 0 || stat.st_mode & 0o022 != 0 {
+        if (stat.st_uid != 0 && stat.st_uid != expected_uid) || stat.st_mode & 0o022 != 0 {
             return Err(store("Unsafe immutable binary parent"));
         }
         current = next;
@@ -395,7 +427,7 @@ fn immutable_binary_sha256(path: &Path) -> Result<String, WorkError> {
     let mut file = std::fs::File::from(target);
     let before = file.metadata().map_err(|error| store(error.to_string()))?;
     if !before.is_file()
-        || before.uid() != 0
+        || before.uid() != expected_uid
         || before.mode() & 0o022 != 0
         || before.mode() & 0o111 == 0
         || before.nlink() != 1
@@ -450,7 +482,7 @@ impl BinaryProofPort for PinnedBinaryProof {
         _attempt: &Value,
         workflow: &Value,
     ) -> Result<BinaryPinEvidence, WorkError> {
-        let raw = read_private(&self.path, 65536, Some(0))?;
+        let raw = read_private(&self.path, 65536, Some(self.expected_root_uid))?;
         let value = strict(&raw)?;
         let invalid = |message: &str| store(message.to_string());
         if !key_set(&value, &["version", "owner", "binary", "worker", "sources"])
@@ -520,7 +552,14 @@ impl BinaryProofPort for PinnedBinaryProof {
         if ts_nanos(&evidence.activated_at).is_none() {
             return Err(invalid("Invalid immutable binary-pin evidence"));
         }
-        if immutable_binary_sha256(Path::new(&evidence.binary_path))? != evidence.binary_sha256 {
+        #[cfg(test)]
+        let disk_path = match &self.binary_root_override {
+            Some(root) => root.join(evidence.binary_path.trim_start_matches('/')),
+            None => PathBuf::from(&evidence.binary_path),
+        };
+        #[cfg(not(test))]
+        let disk_path = PathBuf::from(&evidence.binary_path);
+        if immutable_binary_sha256(&disk_path, self.expected_root_uid)? != evidence.binary_sha256 {
             return Err(invalid("Immutable binary digest changed"));
         }
         let selected = PathBuf::from(worker["config_path"].as_str().unwrap_or(""));

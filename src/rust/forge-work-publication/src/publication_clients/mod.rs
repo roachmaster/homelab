@@ -585,4 +585,6 @@ pub use snapshot::{
 };
 
 #[cfg(test)]
+mod offline_snapshot_tests;
+#[cfg(test)]
 mod tests;

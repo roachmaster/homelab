@@ -1,0 +1,30 @@
+   Compiling rustls v0.23.46
+   Compiling tokio-rustls v0.26.6
+   Compiling ureq v3.5.2
+   Compiling async-nats v0.53.0
+   Compiling hyper-rustls v0.27.10
+   Compiling reqwest v0.12.28
+   Compiling forge-clients v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-clients)
+   Compiling forge-work-worker v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-worker)
+   Compiling forge-k8s v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-k8s)
+   Compiling forge-repo-tools v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-repo-tools)
+   Compiling forge-ci-service v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-ci-service)
+   Compiling forge-local v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-local)
+   Compiling forge-work-publication v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-publication)
+   Compiling forge-postgres v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-postgres)
+   Compiling forge-mcp-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-mcp-host)
+   Compiling forge-mcp-db v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-mcp-db)
+   Compiling forge-scene v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-scene)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.41s
+     Running tests/render_golden.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/render_golden-d4d6c3ccb3ddff20)
+
+running 7 tests
+test business_code_has_no_option_or_string_lookup ... ok
+test dog_scene_renders_byte_for_byte ... ok
+test instances_are_only_constructed_inside_factories ... ok
+test rendering_is_deterministic ... ok
+test semantic_rules_catch_wiring_the_template_cannot_compile ... ok
+test the_schema_rejects_unknown_fields_and_bad_names ... ok
+test feature_files_parse_into_the_feature_schema ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s

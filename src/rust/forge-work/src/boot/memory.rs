@@ -19,7 +19,12 @@ use crate::work_types::{
 };
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
+
+#[path = "memory_ports.rs"]
+mod memory_ports;
+
 use forge_core::provider::Factory;
+pub use memory_ports::MemoryWorkPorts;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

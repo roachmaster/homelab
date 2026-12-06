@@ -18,9 +18,28 @@ use uuid::Uuid;
 const ACTIVE: &str = "checkout-writer.json";
 const NEXT: &str = "checkout-writer.next";
 
+#[cfg(target_os = "macos")]
+fn device_id(raw: i32) -> u64 {
+    u64::from(raw.cast_unsigned())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn device_id(raw: u64) -> u64 {
+    raw
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriterRole {
+    Task,
+    Sync,
+    Repair,
+    Coverage,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct WriterIdentity {
+pub struct WriterIdentity {
     pub generation: i64,
     pub lease: Uuid,
     pub job_uid: Uuid,
@@ -53,11 +72,13 @@ struct Marker {
     inode: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rebase_source: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<WriterRole>,
 }
 
 /// The kernel drops the exclusive lock on process exit, including SIGKILL.
 /// The projected grant and persistent identity still govern recovery on restart.
-pub(super) struct WriterFence {
+pub struct WriterFence {
     dir: OwnedFd,
     exclusive: File,
 }
@@ -122,6 +143,15 @@ impl WriterFence {
         }
         Ok(())
     }
+
+    pub fn admit_role(
+        &self,
+        assignment: &Assignment,
+        _role: WriterRole,
+        writer: &WriterIdentity,
+    ) -> Result<(), String> {
+        self.admit(assignment, writer)
+    }
     /// Associate detached rebase metadata with the exact stopped predecessor,
     /// including when Git had already released its index lock before the OOM.
     pub fn recovery_source(
@@ -142,7 +172,7 @@ impl WriterFence {
         }
         let dir = open_directory(&checkout.join(".git"))?;
         let st = fstat(&dir).map_err(|_| "missing Git directory identity")?;
-        Ok(source.filter(|_| old.device == st.st_dev && old.inode == st.st_ino))
+        Ok(source.filter(|_| old.device == device_id(st.st_dev) && old.inode == st.st_ino))
     }
 
     pub fn begin(
@@ -158,9 +188,10 @@ impl WriterFence {
         let marker = Marker {
             writer: writer.clone(),
             assignment: assignment.clone(),
-            device: directory.st_dev,
+            device: device_id(directory.st_dev),
             inode: directory.st_ino,
             rebase_source,
+            role: None,
         };
         let old = self.marker()?;
         match fstatat(&git, "index.lock", AtFlags::AT_SYMLINK_NOFOLLOW) {

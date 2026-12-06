@@ -92,6 +92,9 @@ impl<'a> WorkspaceCheckout<'a> {
             "-c",
             "core.fsmonitor=false",
             "-c",
+            #[cfg(target_os = "macos")]
+            "core.editor=/usr/bin/true",
+            #[cfg(not(target_os = "macos"))]
             "core.editor=/bin/true",
             "-c",
             "user.name=Forge workspace",
@@ -160,6 +163,10 @@ impl<'a> WorkspaceCheckout<'a> {
                 "core.repositoryformatversion" => value == "0",
                 "core.bare" => value == "false",
                 "core.filemode" | "core.logallrefupdates" => matches!(value, "true" | "false"),
+                #[cfg(target_os = "macos")]
+                "core.ignorecase" | "core.precomposeunicode" | "core.trustctime" => {
+                    matches!(value, "true" | "false")
+                }
                 "remote.origin.url" => origin.replace(value).is_none() && value == self.remote,
                 "remote.origin.tagopt" => value == "--no-tags",
                 "remote.origin.fetch" => {
@@ -615,7 +622,7 @@ impl<'a> WorkspaceCheckout<'a> {
 
     /// Export only the checked-out branch, including its ancestry. A single
     /// writer holds the PVC fence through publication of the captured bytes.
-    pub(super) fn export_for_verification(
+    pub fn export_for_verification(
         &self,
         receipt: &mut CheckoutReceipt,
     ) -> Result<(), CheckoutError> {
@@ -704,3 +711,6 @@ fn git_failure(err: GitError) -> CheckoutError {
 fn fs_error(err: forge_clients::fs::FsError) -> CheckoutError {
     CheckoutError::Operational(err.to_string())
 }
+
+#[cfg(test)]
+mod offline_tests;

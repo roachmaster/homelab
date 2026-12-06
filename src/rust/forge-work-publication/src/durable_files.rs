@@ -12,15 +12,62 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-const O_NOFOLLOW: i32 = 0o400000;
-const O_NONBLOCK: i32 = 0o4000;
+#[cfg(target_os = "macos")]
+pub(crate) const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(not(target_os = "macos"))]
+pub(crate) const O_NOFOLLOW: i32 = 0o400000;
 
-/// The process effective uid (Python: os.geteuid()), read
-/// from the /proc/self metadata — no libc dependency.
+#[cfg(target_os = "macos")]
+pub(crate) const O_NONBLOCK: i32 = 0x0004;
+#[cfg(not(target_os = "macos"))]
+pub(crate) const O_NONBLOCK: i32 = 0o4000;
+
+/// The process effective uid (Python: os.geteuid()).
+#[cfg(not(target_os = "macos"))]
 pub fn effective_uid() -> u32 {
     std::fs::metadata("/proc/self")
         .map(|meta| meta.uid())
         .unwrap_or(0)
+}
+
+/// The process effective uid without `/proc/self` on macOS.
+#[cfg(target_os = "macos")]
+pub fn effective_uid() -> u32 {
+    let probe = std::env::temp_dir().join(format!(".forge-uid-{}", uuid::Uuid::new_v4()));
+    let uid = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&probe)
+        .and_then(|file| file.metadata())
+        .map(|meta| meta.uid())
+        .unwrap_or(0);
+    let _ = std::fs::remove_file(&probe);
+    uid
+}
+
+/// The process effective gid (Python: os.getegid()).
+#[cfg(not(target_os = "macos"))]
+pub fn effective_gid() -> u32 {
+    std::fs::metadata("/proc/self")
+        .map(|meta| meta.gid())
+        .unwrap_or(0)
+}
+
+/// The process effective gid without `/proc/self` on macOS.
+#[cfg(target_os = "macos")]
+pub fn effective_gid() -> u32 {
+    let probe = std::env::temp_dir().join(format!(".forge-gid-{}", uuid::Uuid::new_v4()));
+    let gid = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&probe)
+        .and_then(|file| file.metadata())
+        .map(|meta| meta.gid())
+        .unwrap_or(0);
+    let _ = std::fs::remove_file(&probe);
+    gid
 }
 
 /// A group id by name (Python: grp.getgrnam(name).gr_gid),

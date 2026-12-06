@@ -28,3 +28,34 @@ fn parse_retains_both_uuids_and_refuses_counters_outside_the_ledger_type() {
             .contains("Invalid repair lease generation"));
     }
 }
+
+#[test]
+fn pg_delivery_repair_store_claim_renew_checkpoint_finish_work_offline() {
+    use super::PgDeliveryRepairStore;
+    use crate::boot::memory::{test_pg_config, FixtureRow, ScriptedReply, ScriptedSessionProvider};
+    use forge_work_publication::delivery_repair::DeliveryRepairStorePort;
+
+    let sessions = ScriptedSessionProvider::new();
+    let mut store =
+        PgDeliveryRepairStore::from_session(sessions.database_session(&test_pg_config("codex")));
+    let job = json!({
+        "operation_id": Uuid::new_v4().to_string(),
+        "generation": 1,
+        "lease_token": Uuid::new_v4().to_string(),
+    });
+    sessions.on_sql(
+        "delivery_repair_claim",
+        ScriptedReply::json_col(job.clone()),
+    );
+    assert_eq!(store.claim("w1").unwrap(), Some(job.clone()));
+
+    sessions.on_sql(
+        "delivery_repair_",
+        ScriptedReply::single_row(FixtureRow::new().bool("ok", true)),
+    );
+    assert!(store.renew(&job).unwrap());
+    assert!(store.checkpoint(&job, &json!({"step": 1})).unwrap());
+    assert!(store
+        .finish(&job, "completed", &json!({}), &"x".repeat(3000))
+        .unwrap());
+}
