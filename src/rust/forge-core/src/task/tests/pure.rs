@@ -1,4 +1,4 @@
-use forge_core::task::Task;
+use crate::task::Task;
 use std::convert::Infallible;
 
 struct CharacterCount;
