@@ -49,6 +49,8 @@ pub mod verification;
 pub mod verifier_parity;
 
 #[cfg(test)]
+mod offline_batch6b_internal_tests;
+#[cfg(test)]
 mod offline_delivery_clients_tests;
 #[cfg(test)]
 mod offline_delivery_tests;
