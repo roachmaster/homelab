@@ -24,9 +24,16 @@ fn contract_module_inventory_is_explicit() {
     let on_disk: BTreeSet<String> = std::fs::read_dir(&src)
         .expect("cannot list src/")
         .filter_map(|entry| entry.ok())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".rs") && name != "lib.rs")
-        .map(|name| name.trim_end_matches(".rs").to_string())
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().is_dir() {
+                Some(name)
+            } else if name.ends_with(".rs") && name != "lib.rs" {
+                Some(name.trim_end_matches(".rs").to_string())
+            } else {
+                None
+            }
+        })
         .collect();
     let expected: BTreeSet<String> = MODULES.iter().map(|name| name.to_string()).collect();
     assert_eq!(
