@@ -20,7 +20,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         .canonicalize()
         .unwrap();
     let mut helm = K8sConfig::default().helm;
-    helm.chart_root = root.join("deploy/k8s/charts");
+    helm.chart_root = root.join("src/resources/deploy/k8s/charts");
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         Config::default(),
     )));
@@ -31,7 +31,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             namespace: "cicd".into(),
             chart_dir: "forge-runtime".into(),
             values_files: vec![root
-                .join("deploy/k8s/environments/mission-control/forge-workspace-supervisor.yaml")],
+                .join("src/resources/deploy/k8s/environments/mission-control/forge-workspace-supervisor.yaml")],
             set_values: Default::default(),
             set_string_values: Default::default(),
         })

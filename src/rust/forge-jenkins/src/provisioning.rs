@@ -1,5 +1,5 @@
 //! Shared helpers for the Jenkins provisioning bins (the common
-//! file/command discipline of deploy/mission-control/jenkins/*.py).
+//! file/command discipline of src/resources/deploy/mission-control/jenkins/*.py).
 //! Only built with the `provisioning` feature; the library default
 //! tree is unchanged.
 

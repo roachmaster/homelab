@@ -334,8 +334,8 @@ user approval; Git merge/push remains an independent action.
 
 ## Database fences
 
-Migration [0009](../../deploy/mission-control/sql/migrations/0009_coding_admission.sql)
-remains unchanged. [0010](../../deploy/mission-control/sql/migrations/0010_coding_execution_and_usage.sql)
+Migration [0009](../../src/resources/deploy/mission-control/sql/migrations/0009_coding_admission.sql)
+remains unchanged. [0010](../../src/resources/deploy/mission-control/sql/migrations/0010_coding_execution_and_usage.sql)
 extends tasks/events/control receipts and adds worker grants/readiness, attempts,
 result chunks, reconciliation receipts, provider snapshots, private identity
 bindings and metadata-refresh requests.
@@ -370,10 +370,10 @@ pins approved projects, signed account, binaries, models, policy, separate DB
 roles and optional usage credentials. Nothing auto-enables from the presence of
 a UI link or an installed CLI.
 
-See the [runner guide](../../deploy/mission-control/agent-runner/README.md),
+See the [runner guide](../../src/resources/deploy/mission-control/agent-runner/README.md),
 [host guide](../../src/rust/forge-ide-web-host/README.md),
-[worker](../../deploy/mission-control/agent-runner/work_worker.py),
-[executor](../../deploy/mission-control/agent-runner/work_executor.py) and
+[worker](../../src/resources/deploy/mission-control/agent-runner/work_worker.py),
+[executor](../../src/resources/deploy/mission-control/agent-runner/work_executor.py) and
 [current implementation reference](../design/implementation-status.md).
 Source tests, disposable PostgreSQL checks, real process isolation, authenticated
 metadata probes, end-to-end CLI result checks and a production activation record

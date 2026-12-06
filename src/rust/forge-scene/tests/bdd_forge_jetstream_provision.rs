@@ -9,7 +9,7 @@ use serde_json::json;
 use std::{cell::RefCell, path::Path};
 
 const DECLARATION: &str = include_str!(
-    "../../../../deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml"
+    "../../../../src/resources/deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml"
 );
 
 #[derive(Default)]
@@ -113,7 +113,7 @@ fn jetstream_provisioning_uses_scoped_ports() {
         })
         .then("the broker receives a distinct release consumer identity for each declared runtime role", |world, _| {
             let requests = world.broker.0.borrow();
-            let targets: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../deploy/k8s/charts/forge-jetstream/files/release-roles.json")).unwrap();
+            let targets: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../src/resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json")).unwrap();
             let principals: Vec<_> = targets.iter().map(|target| target["name"].as_str().unwrap()).collect();
             ensure(
                 requests.len() == 1 && principals==["portal","mcp","source-agent","ci","pg-proxy"]
@@ -142,7 +142,7 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(requests[0].topology.task_max_age == std::time::Duration::from_secs(604800), "task hints must expire without deleting durable tasks")?;
             ensure(requests[0].topology.task_max_bytes == 268435456, "expected the tracked task limit")?;
             let report = world.result.as_ref().and_then(|result| result.as_ref().ok());
-            let principals: Vec<String> = serde_json::from_str(include_str!("../../../../deploy/k8s/charts/forge-jetstream/files/workspace-agents.json")).unwrap();
+            let principals: Vec<String> = serde_json::from_str(include_str!("../../../../src/resources/deploy/k8s/charts/forge-jetstream/files/workspace-agents.json")).unwrap();
             ensure(requests[0].topology.workspace_consumers == principals, "every proxy requires its declared broker principal")?;
             ensure(report == Some(&Report { task_consumers: 7, release_consumers: 5, workspace_consumers: 4 }), "expected only consumer counts")
         })

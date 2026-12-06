@@ -23,7 +23,7 @@ struct World {
 
 fn valid_checklist(verify_exists: bool) -> DeployChecklistInput {
     DeployChecklistInput {
-        generated_config_path: "deploy/mission-control/portal.env".into(),
+        generated_config_path: "src/resources/deploy/mission-control/portal.env".into(),
         verify_config_path_exists: verify_exists,
         expected_unauth_http_status: 401,
         restart_services: vec!["forge-api".into(), "forge-web".into()],
@@ -54,7 +54,7 @@ fn steps() -> Steps<World> {
             "a small diff with an HTTP 401 checklist and startup grace period runs through the gate",
             |w, _| {
                 let fs = MemoryRepoFs::new();
-                fs.seed("/repo/deploy/mission-control/portal.env", b"PORT=8788");
+                fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"PORT=8788");
                 let proc = MemoryRepoProcess::default();
                 proc.push_response(0, b"10\t2\tsrc/rust/forge-work/src/queue.rs\n", b"");
                 let reg = Registry::new()

@@ -1,5 +1,5 @@
 //! Homelab MCP server: read-only PostgreSQL tools over MCP
-//! Streamable HTTP (Rust port of deploy/mission-control/
+//! Streamable HTTP (Rust port of src/resources/deploy/mission-control/
 //! mcp-postgres). Static bearer tokens, a built-in OAuth 2.1
 //! authorization server, and connection presence.
 

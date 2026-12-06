@@ -11,7 +11,7 @@ have separate receipts.
 alias differs from the independent reviewer. For example, `agy-primary`
 delegates to `codex-author`, while `codex-primary` reviews in fresh sessions.
 These profiles can share a subscription; aliases do not create extra allowance.
-See the [configuration example](../../deploy/mission-control/agent-runner/quota-handoff-config.example.json).
+See the [configuration example](../../src/resources/deploy/mission-control/agent-runner/quota-handoff-config.example.json).
 
 The normal `WorkflowFactory` creates the selected execution-policy provider.
 Its `AgentHandoffFactory` injects a ready handoff port and the original model

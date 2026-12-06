@@ -421,13 +421,13 @@ fn main_build_includes_transitive_dependents_and_declared_root_expands_workspace
     let docs = plan("docs/architecture/ci-pipeline.md");
     assert_eq!(docs["unmapped_invalidation"], false);
     assert_eq!(docs["commands"], json!([]));
-    let sql_path = "deploy/mission-control/sql/migrations/0060_main_verification_retry.sql";
+    let sql_path = "src/resources/deploy/mission-control/sql/migrations/0060_main_verification_retry.sql";
     let sql = plan(sql_path);
     assert_eq!(sql["unmapped_invalidation"], false);
     assert_eq!(sql["main_verification_inputs"], json!([sql_path]));
     assert_eq!(sql["commands"], json!([]));
 
-    let helm_path = "deploy/k8s/charts/forge-runtime-build/templates/job.yaml";
+    let helm_path = "src/resources/deploy/k8s/charts/forge-runtime-build/templates/job.yaml";
     let workflow_path = ".github/workflows/rust.yml";
     let verification = select_main_affected(
         &graph,

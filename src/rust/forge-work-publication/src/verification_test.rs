@@ -12,7 +12,7 @@ fn check_ids_and_manifest() {
     assert_eq!(check_id(&commands()[0], 0), "make-ci");
     assert_eq!(check_id(&commands()[1], 1), "browser-acceptance");
     assert_eq!(
-        check_id(&["deploy/mission-control/agent-runner".to_string()], 4),
+        check_id(&["src/resources/deploy/mission-control/agent-runner".to_string()], 4),
         "agent-runner-tests"
     );
     assert_eq!(check_id(&["x".to_string()], 2), "fixed-check-3");

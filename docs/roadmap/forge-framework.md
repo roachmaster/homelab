@@ -23,7 +23,7 @@ pause. Main promotion, main qualification and runtime activation are distinct.
 No fleet scheduler, broker, container runtime or Kubernetes rollout is selected
 by this sequence.
 
-The [preserved task inventory](../../deploy/mission-control/preserved-task-queue/README.md) records further
+The [preserved task inventory](../../src/resources/deploy/mission-control/preserved-task-queue/README.md) records further
 requests for defect/backlog flows, proxy boundaries and a verified-main Drive
 snapshot stage. Re-triage them against the consolidated source and exact saved
 acceptance criteria; their collection-time flags are not current execution orders.

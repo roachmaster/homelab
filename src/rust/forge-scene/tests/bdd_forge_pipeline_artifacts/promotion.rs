@@ -135,7 +135,7 @@ impl World {
         config.k3s.kubeconfig_path = Some("/fixture/k3s.yaml".into());
         config.helm.kubeconfig_path = config.k3s.kubeconfig_path.clone();
         config.helm.chart_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../deploy/k8s/charts")
+            .join("../../../src/resources/deploy/k8s/charts")
             .canonicalize()
             .map_err(|error| error.to_string())?;
         let clients = register_clients(

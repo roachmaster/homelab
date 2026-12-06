@@ -16,7 +16,7 @@ pub fn documents() -> Vec<serde_json::Value> {
         .canonicalize()
         .unwrap();
     let mut helm = K8sConfig::default().helm;
-    helm.chart_root = root.join("deploy/k8s/charts");
+    helm.chart_root = root.join("src/resources/deploy/k8s/charts");
     helm.kubeconfig_path = None;
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         ProcessConfig::default(),
@@ -27,7 +27,7 @@ pub fn documents() -> Vec<serde_json::Value> {
             namespace: "cicd".into(),
             chart_dir: "forge-jetstream".into(),
             values_files: vec![
-                root.join("deploy/k8s/environments/mission-control/forge-jetstream.yaml")
+                root.join("src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml")
             ],
             set_values: Default::default(),
             set_string_values: Default::default(),

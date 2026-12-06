@@ -7,6 +7,7 @@ Current implementation status, Forge IDE component and wireframe contracts, and 
 
 Every file in this section:
 
+- [design-forge.md](design-forge.md)
 - [forge-ide-components/README.md](forge-ide-components/README.md)
 - [forge-ide-components/components.md](forge-ide-components/components.md)
 - [forge-ide-components/transitions.md](forge-ide-components/transitions.md)

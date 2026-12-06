@@ -28,8 +28,8 @@ completion consumer instead of the legacy Mission Control inference worker. A
 configured tool repository can still start a **tools-only** local worker; it must
 not claim distributed Chat/Mail inference. `legacy` is retained as an explicit
 alternate mode, including the compatibility request that may wait up to 13 seconds.
-[Runner composition](../../deploy/mission-control/agent-runner/runner.py) ·
-[Service declaration](../../deploy/mission-control/agent-runner/forge-agent-runner-dispatch.service)
+[Runner composition](../../src/resources/deploy/mission-control/agent-runner/runner.py) ·
+[Service declaration](../../src/resources/deploy/mission-control/agent-runner/forge-agent-runner-dispatch.service)
 
 ## Request and completion sequence
 
@@ -88,7 +88,7 @@ a missed wake-up, and reconnects after connection loss. It loads the next eligib
 model locally before claiming it. Claims use `FOR UPDATE SKIP LOCKED`, a fresh
 attempt token, and a 60-second lease bounded by the run deadline. Renewal runs
 every ten seconds using database time. Model execution does not hold the claim
-transaction open. [Worker loop](../../deploy/mission-control/agent-runner/forge_gpu_worker.py)
+transaction open. [Worker loop](../../src/resources/deploy/mission-control/agent-runner/forge_gpu_worker.py)
 
 Publication checks the current attempt and lease, stores a bounded result, and
 moves the run to `result_ready`. The unique inbox receipt permits an identical
@@ -103,8 +103,8 @@ Cancellation invalidates future result acceptance; socket interruption is best
 effort and is not proof that every local model computation stopped. Deletion and
 expiration lock the chat before its linked runs, purge linked content and
 checkpoints, and leave a tombstone that blocks late recreation.
-[Queue and finalization](../../deploy/mission-control/agent-runner/queue_store.py) ·
-[History DAO](../../deploy/mission-control/agent-runner/chat_history_store.py)
+[Queue and finalization](../../src/resources/deploy/mission-control/agent-runner/queue_store.py) ·
+[History DAO](../../src/resources/deploy/mission-control/agent-runner/chat_history_store.py)
 
 ## Header routing and DTOs
 
@@ -120,8 +120,8 @@ checkpoints, and leave a tombstone that blocks late recreation.
 Both version headers are `1`; the request ID must match the correlation header.
 Rust DTOs validate the browser contract, Python command dataclasses validate the
 private runner contract, and neither side accepts an arbitrary endpoint or owner.
-[Chat DTOs](../../deploy/mission-control/agent-runner/chat_run_api.py) ·
-[Mail DTOs](../../deploy/mission-control/agent-runner/mail_api.py)
+[Chat DTOs](../../src/resources/deploy/mission-control/agent-runner/chat_run_api.py) ·
+[Mail DTOs](../../src/resources/deploy/mission-control/agent-runner/mail_api.py)
 
 Chat's configured catalog supports GPT-OSS 20B and Qwen2.5-Coder 7B. Each job pins
 the selected model; the current Chat run admission reserves 384 generation tokens
@@ -132,7 +132,7 @@ deadline is four hours and the local adapter allows up to 30 minutes of inferenc
 The adapter can be configured up to 8,192 context tokens, but Mission Control's
 admission budget and Forge's profile must agree; adapter capacity alone is not
 an enabled 8k Mail profile.
-[Profile](../../deploy/mission-control/agent-runner/mail_tokenizer.py)
+[Profile](../../src/resources/deploy/mission-control/agent-runner/mail_tokenizer.py)
 
 The IDE checkpoints a pending Chat run ID and resumes event pages after reload,
 including before a first reply creates a visible saved chat. The generated worker
@@ -177,9 +177,9 @@ The worker receives only execution grants on `forge_agent_worker_api`
 chat/checkpoint table grants. The migrations derive worker identity from
 `session_user`, set trusted `SECURITY DEFINER` search paths, and revoke default
 public function execution.
-[Dispatch migration](../../deploy/mission-control/sql/migrations/0005_inference_dispatch.sql) ·
-[Model selection](../../deploy/mission-control/sql/migrations/0006_inference_model_selection.sql) ·
-[Mail migration](../../deploy/mission-control/sql/migrations/0007_ide_mail.sql)
+[Dispatch migration](../../src/resources/deploy/mission-control/sql/migrations/0005_inference_dispatch.sql) ·
+[Model selection](../../src/resources/deploy/mission-control/sql/migrations/0006_inference_model_selection.sql) ·
+[Mail migration](../../src/resources/deploy/mission-control/sql/migrations/0007_ide_mail.sql)
 
 ## Validation and operational limits
 

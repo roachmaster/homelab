@@ -1,4 +1,4 @@
-//! Provider usage accounting for Forge (the Rust port of the deploy/
+//! Provider usage accounting for Forge (the Rust port of the src/resources/deploy/
 //! Python usage modules).
 //!
 //! Allowance comes only from pinned native metadata channels; this

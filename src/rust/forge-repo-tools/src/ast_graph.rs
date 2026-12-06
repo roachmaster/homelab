@@ -50,7 +50,7 @@ pub const GLOBAL_TRACKED_FILES: &[&str] = &[
 ];
 
 pub const PYTHON_SCAN_ROOTS: &[&str] =
-    &["deploy/mission-control", "src/rust/scripts", "src/python"];
+    &["src/resources/deploy/mission-control", "src/rust/scripts", "src/python"];
 
 /// Default output location for `ast-graph.yaml` (honors `CARGO_TARGET_DIR`).
 pub fn default_ast_output_path(repo_root: &Path) -> PathBuf {
@@ -340,7 +340,7 @@ where
             .file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|n| n.starts_with("test_"));
-        let is_portal = rel.starts_with("deploy/mission-control/")
+        let is_portal = rel.starts_with("src/resources/deploy/mission-control/")
             || rel.starts_with("src/python/game-assets/");
         modules.push(json!({
             "id": src_id,

@@ -140,7 +140,7 @@ fn macro_declared_schema_render_accounts_for_all_migrations_and_holds_cutover() 
     let fs = Arc::new(FsService::from_io(SystemFsClient::new(FsConfig::default())));
     let task = SchemaTask::new(k3s, fs);
     let root =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../deploy/mission-control/sql");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../src/resources/deploy/mission-control/sql");
     let report = task
         .run((root.clone(), SchemaAction::Render("migrate".into())))
         .unwrap();
@@ -779,7 +779,7 @@ fn failed_migration_preflight_withholds_apply_grants_and_service_changes() {
         Arc::new(FsService::from_io(SystemFsClient::new(FsConfig::default()))),
     );
     let root =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../deploy/mission-control/sql");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../src/resources/deploy/mission-control/sql");
     let preview = task
         .run((root.clone(), SchemaAction::Render("preflight".into())))
         .unwrap();

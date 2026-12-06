@@ -7,7 +7,7 @@ tests, formatting, lint and browser failures no longer share an opaque
 original commands and interpretation.
 
 The effect-free plan is defined by `event_phases_for_scope` in
-[`work_ci_phases.py`](../../deploy/mission-control/agent-runner/work_ci_phases.py).
+[`work_ci_phases.py`](../../src/resources/deploy/mission-control/agent-runner/work_ci_phases.py).
 The installed root-owned verifier mirrors the closed declarations. It never
 imports executable code from a candidate checkout to decide the gate. Contract
 tests compare the complete mirrored phase data. The gate digest binds phase IDs,

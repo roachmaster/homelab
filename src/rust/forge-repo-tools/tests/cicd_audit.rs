@@ -70,8 +70,8 @@ fn dangling_graph_edge_endpoints_are_rejected() {
 
 #[test]
 fn deploy_tree_contains_no_python_runtime_or_unit_invocations() {
-    let deploy = repo_root().join("deploy");
-    assert!(deploy.is_dir(), "deploy/ must exist");
+    let deploy = repo_root().join("src/resources/deploy");
+    assert!(deploy.is_dir(), "src/resources/deploy/ must exist");
     let mut stack = vec![deploy];
     let banned_exts = ["py", "whl", "pyc", "pyo", "pyz"];
     let banned_names = [
@@ -93,13 +93,13 @@ fn deploy_tree_contains_no_python_runtime_or_unit_invocations() {
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
             assert!(
                 !banned_exts.contains(&ext),
-                "unexpected Python artifact in deploy/: {}",
+                "unexpected Python artifact in src/resources/deploy/: {}",
                 path.display()
             );
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
             assert!(
                 !banned_names.contains(&name),
-                "unexpected Python dependency manifest in deploy/: {}",
+                "unexpected Python dependency manifest in src/resources/deploy/: {}",
                 path.display()
             );
             if ext == "service" || ext == "timer" {

@@ -459,7 +459,7 @@ fn release_fixture(version: i64, abi: i64) -> ReleaseFixture {
         bad["checks"][45]["argv"] = json!([
             "/usr/bin/python3",
             "-B",
-            "deploy/mission-control/backend-suites.py",
+            "src/resources/deploy/mission-control/backend-suites.py",
             "--scope",
             "main"
         ]);

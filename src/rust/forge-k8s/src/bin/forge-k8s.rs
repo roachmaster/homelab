@@ -420,7 +420,7 @@ fn run() -> Result<(), String> {
         }
         "postgres-schema-check" | "postgres-schema-render" | "postgres-schema-apply" => {
             let path = PathBuf::from(
-                flag_value(&args, "--sql-root").unwrap_or("deploy/mission-control/sql"),
+                flag_value(&args, "--sql-root").unwrap_or("src/resources/deploy/mission-control/sql"),
             );
             let (action, route, caller) = match cmd {
                 "postgres-schema-apply" => (

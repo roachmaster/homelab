@@ -18,6 +18,6 @@ This page is the front door. Each section page links every document in that sect
 
 - [Mantra](MANTRA.md)
 - [Cleanup manifest](docs-cleanup-manifest.md) — what was deleted or moved, and why.
-- [Preserved task queue](../deploy/mission-control/preserved-task-queue/README.md) — task definitions kept with deploy data, not in this documentation home.
+- [Preserved task queue](../src/resources/deploy/mission-control/preserved-task-queue/README.md) — task definitions kept with deploy data, not in this documentation home.
 
 [Homelab](../README.md)

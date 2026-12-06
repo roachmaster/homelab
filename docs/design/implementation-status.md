@@ -117,7 +117,7 @@ those dependencies and does not change the native-systemd operating boundary.
 
 ## Preserved work queue and planning direction
 
-The [resubmission queue](../../deploy/mission-control/preserved-task-queue/README.md) preserves task
+The [resubmission queue](../../src/resources/deploy/mission-control/preserved-task-queue/README.md) preserves task
 prompts and acceptance criteria collected before a planned database reset. Its
 saved task states and `resubmit` flags describe collection-time intent. They are
 not current completion, deployment or automatic-resubmission decisions. The
@@ -399,7 +399,7 @@ Implementation authority is the code and its configuration, not the older diagra
 
 - [UI declarations and transport map](https://github.com/roachmaster/homelab/blob/main/src/rust/forge-ide-web/src/generate/application.rs), [Rust UI model](https://github.com/roachmaster/homelab/blob/main/src/rust/forge-ide-ui/src/model.rs), [Workbench guide](https://github.com/roachmaster/homelab/blob/main/src/rust/forge-ide-web/WORKBENCH.md).
 - [Native host](https://github.com/roachmaster/homelab/tree/main/src/rust/forge-ide-web-host/src), [managed agent](https://github.com/roachmaster/homelab/tree/main/src/rust/forge-agent/src).
-- [Chat/Mail runner](https://github.com/roachmaster/homelab/tree/main/deploy/mission-control/agent-runner), [Mail profile](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/mail_tokenizer.py), [Studio service](https://github.com/roachmaster/homelab/tree/main/deploy/mission-control/studio).
+- [Chat/Mail runner](https://github.com/roachmaster/homelab/tree/main/src/resources/deploy/mission-control/agent-runner), [Mail profile](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/agent-runner/mail_tokenizer.py), [Studio service](https://github.com/roachmaster/homelab/tree/main/src/resources/deploy/mission-control/studio).
 - [Framework roadmap](https://github.com/roachmaster/homelab/blob/main/docs/roadmap/forge-framework.md), [service inventory](https://github.com/roachmaster/homelab/blob/main/docs/architecture/forge-ide-system-inventory.yaml).
 
 Native/model tests, actual-WASM checks, controlled worker faults and sandboxed browser journeys establish different evidence. Captures illustrate fixture states; they do not establish physical Safari behavior, production credential rotation, or successful execution of an unconfigured service. Fresh validation results belong to the change/release record rather than a permanent claim that every future revision passes.

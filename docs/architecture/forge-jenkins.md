@@ -215,7 +215,7 @@ RUSTUP_TOOLCHAIN=1.97.1 make run FEATURES=jenkins ARGS='--no-disk --jenkins-conf
 ```
 
 See the [terminal guide](../../src/rust/forge-terminal/README.md) for argument
-syntax and the [deployment guide](../../deploy/mission-control/jenkins/README.md)
+syntax and the [deployment guide](../../src/resources/deploy/mission-control/jenkins/README.md)
 for native service and credential setup. Source/transport fixtures, the separate
 public consumer, CLI admission/private-file tests and live read-only acceptance
 are distinct evidence. Fake HTTP tests never submit a real Jenkins build.

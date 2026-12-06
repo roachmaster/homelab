@@ -42,7 +42,7 @@ use std::sync::Arc;
 fn config_with_chart_root() -> K8sConfig {
     let mut cfg = K8sConfig::default();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../deploy/k8s/charts")
+        .join("../../../src/resources/deploy/k8s/charts")
         .canonicalize()
         .unwrap();
     cfg.helm.chart_root = root;

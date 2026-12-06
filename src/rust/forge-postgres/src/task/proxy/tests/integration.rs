@@ -272,7 +272,7 @@ fn actual_postgres_atomic_audit_scoped_reads_notifications_and_http() {
         admin
             .batch_execute(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../deploy/mission-control/sql/migrations/0057_pg_proxy_chat_date.sql"
+                "/../../../src/resources/deploy/mission-control/sql/migrations/0057_pg_proxy_chat_date.sql"
             )))
             .await
             .unwrap();

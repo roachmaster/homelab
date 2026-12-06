@@ -42,7 +42,7 @@ pub fn main_checks() -> Vec<Vec<String>> {
         vec![
             "/usr/bin/python3".into(),
             "-B".into(),
-            "deploy/mission-control/backend-suites.py".into(),
+            "src/resources/deploy/mission-control/backend-suites.py".into(),
             "--scope".into(),
             "main".into(),
         ],

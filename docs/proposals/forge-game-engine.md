@@ -20,7 +20,7 @@ as the current API.
 Source: [runtime](https://github.com/roachmaster/homelab/tree/main/src/rust/forge-game-runtime/src),
 [playtest boundary](https://github.com/roachmaster/homelab/blob/main/src/rust/forge-ide-web/src/playtest.rs),
 [cooker](https://github.com/roachmaster/homelab/blob/main/src/python/game-assets/README.md),
-[Studio](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/studio/README.md).
+[Studio](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/studio/README.md).
 
 ## Package layout and ownership
 
@@ -109,7 +109,7 @@ checks its own configured project, revision and profile.
 ### Build data and worker lifecycle
 
 The actual DAO is Python `studio_store.Store`, with `submit`, `status`, `cancel`,
-`claim`, `renew` and `finish`. SQL lives in `deploy/mission-control/studio/schema.sql`
+`claim`, `renew` and `finish`. SQL lives in `src/resources/deploy/mission-control/studio/schema.sql`
 and uses the `forge_game` schema with separate API/worker role grants. Jobs and
 ordered events commit in short transactions; the worker polls the queue rather
 than relying on `NOTIFY` as a durable dispatcher.
@@ -147,9 +147,9 @@ sequenceDiagram
 Here “build and verify” means the bounded static-web packaging operation above.
 The preview listener verifies recorded artifact bytes and a signed link valid
 for 15 minutes. API, worker and preview are separate processes with scoped
-credentials. Source: [service](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/studio/studio.py),
-[Store](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/studio/studio_store.py),
-[artifacts](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/studio/studio_artifact.py),
+credentials. Source: [service](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/studio/studio.py),
+[Store](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/studio/studio_store.py),
+[artifacts](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/studio/studio_artifact.py),
 [host relay](https://github.com/roachmaster/homelab/blob/main/src/rust/forge-ide-web-host/src/studio.rs).
 
 ## Portal integration

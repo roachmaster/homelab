@@ -117,7 +117,7 @@ impl NativeArtifactsPort for StubNativeArtifacts {
         let entries = vec![
             ArtifactEntry::new("README.md", "100644", 5, &content)
                 .map_err(|e| PublicationError::Code(e))?,
-            ArtifactEntry::new("deploy/gate.sh", "100755", 10, &sha_fill('3'))
+            ArtifactEntry::new("src/resources/deploy/gate.sh", "100755", 10, &sha_fill('3'))
                 .map_err(|e| PublicationError::Code(e))?,
         ];
         ArtifactManifest::new(entries).map_err(|e| PublicationError::Code(e))
@@ -218,7 +218,7 @@ fn external_identity_prepare_validate_and_error_cases() {
             &rev_fill('b'),
             &policy,
             generation,
-            &|p| p.starts_with("deploy/"),
+            &|p| p.starts_with("src/resources/deploy/"),
         )
         .unwrap();
     assert!(ExternalCandidateIdentityProvider::validate_snapshot(&snap, &reference).is_ok());

@@ -3,7 +3,7 @@ name = "forge-host"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Forge host composition binaries: the production process roots that wire the forge-* crates to PostgreSQL and the host (Rust port of the deploy/mission-control host entry points)."
+description = "Forge host composition binaries: the production process roots that wire the forge-* crates to PostgreSQL and the host (Rust port of the src/resources/deploy/mission-control host entry points)."
 
 [features]
 jetstream = ["forge-postgres/jetstream"]

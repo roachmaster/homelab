@@ -25,7 +25,7 @@ fn mcp_reader_keeps_exact_values_across_pages_and_database_denies_writes() {
     ],false)).unwrap();
     let (status, _, stderr) = cluster
         .run_sql_script(
-            &repo_root().join("deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql"),
+            &repo_root().join("src/resources/deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql"),
             "postgres",
         )
         .unwrap();

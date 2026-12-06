@@ -101,7 +101,7 @@ fn native_v4_and_historical_main_receipts_require_their_actual_closed_commands()
                         changed["checks"][45]["argv"] = json!([
                             "/usr/bin/python3",
                             "-B",
-                            "deploy/mission-control/backend-suites.py",
+                            "src/resources/deploy/mission-control/backend-suites.py",
                             "--scope",
                             "main"
                         ])

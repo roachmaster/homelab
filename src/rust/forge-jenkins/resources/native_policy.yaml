@@ -110,7 +110,7 @@ branch_tail_phases:
     logical_gate: in-memory-backend
 
 protected_paths:
-  - deploy/k8s/charts/forge-jetstream/files/release-roles.json
+  - src/resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json
   - Makefile
   - src/rust/Cargo.toml
   - src/rust/Cargo.lock
@@ -128,8 +128,8 @@ protected_prefixes:
   - src/rust/forge-work/
   - src/rust/forge-postgres/
   - src/rust/forge-portal-release-actor/
-  - deploy/mission-control/sql/
-  - deploy/mission-control/jenkins/
+  - src/resources/deploy/mission-control/sql/
+  - src/resources/deploy/mission-control/jenkins/
 
 protected_substrings:
   - /.cargo/

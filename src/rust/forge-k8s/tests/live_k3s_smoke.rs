@@ -35,7 +35,7 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         .join("..");
     let repo = std::fs::canonicalize(&raw_repo).expect("canonicalize repo root");
     let mut cfg = K8sConfig::default();
-    cfg.helm.chart_root = repo.join("deploy/k8s/charts");
+    cfg.helm.chart_root = repo.join("src/resources/deploy/k8s/charts");
     let protected_main = std::env::var("FORGE_REQUIRE_K3S_SMOKE").as_deref() == Ok("1");
     let mut overrides = BTreeMap::new();
     if protected_main {
@@ -134,7 +134,7 @@ fn canonical_chart_config() -> K8sConfig {
         .join("..");
     let repo = std::fs::canonicalize(&raw_repo).expect("canonicalize repo root");
     let mut cfg = K8sConfig::default();
-    cfg.helm.chart_root = repo.join("deploy/k8s/charts");
+    cfg.helm.chart_root = repo.join("src/resources/deploy/k8s/charts");
     cfg
 }
 

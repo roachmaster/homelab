@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn units_publish_only_the_declared_loopback_socket_and_cluster_ip() {
         let values: Values = serde_yaml_ng::from_str(include_str!(
-            "../../../../deploy/k8s/environments/mission-control/postgres16.yaml"
+            "../../../../src/resources/deploy/k8s/environments/mission-control/postgres16.yaml"
         ))
         .unwrap();
         let report = Report {

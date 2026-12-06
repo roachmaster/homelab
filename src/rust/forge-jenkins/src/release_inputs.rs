@@ -15,7 +15,7 @@ pub struct ReleaseRole {
 pub fn roles() -> &'static [ReleaseRole] {
     static ROLES: LazyLock<Vec<ReleaseRole>> = LazyLock::new(|| {
         serde_json::from_str(include_str!(
-            "../../../../deploy/k8s/charts/forge-jetstream/files/release-roles.json"
+            "../../../../src/resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json"
         ))
         .expect("compiled release role declaration")
     });

@@ -1,6 +1,10 @@
 # Source-set guide
 
 Organize code as `src/<language>/<purpose>/`, using `rust`, `python`, or `bash`.
+Checked-in deployment assets — Kubernetes charts, environment values, and
+mission-control material — live in [`src/resources/deploy/`](resources/deploy/),
+with the same internal layout. Design-store JSON for `forge-design-forge` lives
+in [`src/resources/tools/design-forge/`](resources/tools/design-forge/).
 A source set is a cohesive capability or tool, not necessarily a separate
 process, deployment, or published package. Name it for what it does, using
 lowercase hyphenated directory names; follow language rules for identifiers.

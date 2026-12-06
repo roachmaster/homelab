@@ -26,7 +26,7 @@ fn repo_root() -> PathBuf {
 
 #[test]
 fn checked_in_forge_hello_chart_satisfies_stateless_contract_and_has_no_shell_scripts() {
-    let chart = repo_root().join("deploy/k8s/charts/forge-hello");
+    let chart = repo_root().join("src/resources/deploy/k8s/charts/forge-hello");
     assert!(chart.join("Chart.yaml").is_file());
     assert!(chart.join("values.yaml").is_file());
     assert!(chart.join("templates/deployment.yaml").is_file());
@@ -52,8 +52,8 @@ fn checked_in_forge_hello_chart_satisfies_stateless_contract_and_has_no_shell_sc
     );
     assert!(values.contains("/healthz") && values.contains("/readyz"));
 
-    // No .sh files anywhere under deploy/k8s.
-    let mut stack = vec![repo_root().join("deploy/k8s")];
+    // No .sh files anywhere under src/resources/deploy/k8s.
+    let mut stack = vec![repo_root().join("src/resources/deploy/k8s")];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let p = entry.unwrap().path();
@@ -217,7 +217,7 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
 
 #[test]
 fn canonical_chart_root_passes_validation_and_parent_dir_fails_closed() {
-    let chart_root = repo_root().join("deploy/k8s/charts");
+    let chart_root = repo_root().join("src/resources/deploy/k8s/charts");
     let resolved = forge_k8s::validation::validate_chart_path(
         &chart_root,
         std::path::Path::new("forge-hello"),
@@ -233,7 +233,7 @@ fn canonical_chart_root_passes_validation_and_parent_dir_fails_closed() {
         .join("..")
         .join("..")
         .join("..")
-        .join("deploy/k8s/charts");
+        .join("src/resources/deploy/k8s/charts");
     let err = forge_k8s::validation::validate_chart_path(
         &uncanonicalized_root,
         std::path::Path::new("forge-hello"),
@@ -246,7 +246,7 @@ fn canonical_chart_root_passes_validation_and_parent_dir_fails_closed() {
 #[ignore = "requires helm binary installed on host"]
 fn tier3_live_helm_cli_contract_check() {
     let mut cfg = K8sConfig::default();
-    cfg.helm.chart_root = repo_root().join("deploy/k8s/charts");
+    cfg.helm.chart_root = repo_root().join("src/resources/deploy/k8s/charts");
     let proc_ops: Arc<dyn ProcessOps> = Arc::new(ProcessService::from_io(
         SystemProcessClient::new(ProcessConfig::default()),
     ));
@@ -264,7 +264,7 @@ fn tier3_live_helm_cli_contract_check() {
 #[test]
 #[ignore = "requires helm binary installed on host"]
 fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
-    let k8s_root = repo_root().join("deploy/k8s");
+    let k8s_root = repo_root().join("src/resources/deploy/k8s");
     let mut config = K8sConfig::default().helm;
     config.chart_root = k8s_root.join("charts");
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
@@ -448,7 +448,7 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
 #[ignore = "requires helm binary installed on host"]
 fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
     let mut config = K8sConfig::default().helm;
-    config.chart_root = repo_root().join("deploy/k8s/charts");
+    config.chart_root = repo_root().join("src/resources/deploy/k8s/charts");
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         ProcessConfig::default(),
     )));
@@ -548,7 +548,7 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
 #[test]
 #[ignore = "requires helm binary installed on host"]
 fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
-    let k8s_root = repo_root().join("deploy/k8s");
+    let k8s_root = repo_root().join("src/resources/deploy/k8s");
     let mut config = K8sConfig::default().helm;
     config.chart_root = k8s_root.join("charts");
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
@@ -614,7 +614,7 @@ fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
 fn coverage_job_checks_and_launches_the_same_private_copy() {
     let root = repo_root();
     let mut helm = K8sConfig::default().helm;
-    helm.chart_root = root.join("deploy/k8s/charts");
+    helm.chart_root = root.join("src/resources/deploy/k8s/charts");
     let proc = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         ProcessConfig::default(),
     )));
@@ -625,7 +625,7 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
             namespace: "cicd".into(),
             chart_dir: "forge-agent-coverage".into(),
             values_files: vec![
-                root.join("deploy/k8s/environments/mission-control/forge-grok-coverage.yaml"),
+                root.join("src/resources/deploy/k8s/environments/mission-control/forge-grok-coverage.yaml"),
                 root.join("src/rust/forge-k8s/tests/fixtures/grok-coverage-job.yaml"),
             ],
             set_string_values: Default::default(),
@@ -681,7 +681,7 @@ fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers
     use sha2::{Digest, Sha256};
     let root = repo_root();
     let mut helm = K8sConfig::default().helm;
-    helm.chart_root = root.join("deploy/k8s/charts");
+    helm.chart_root = root.join("src/resources/deploy/k8s/charts");
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         ProcessConfig::default(),
     )));
@@ -692,7 +692,7 @@ fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers
             namespace: "cicd".into(),
             chart_dir: "forge-jetstream".into(),
             values_files: vec![
-                root.join("deploy/k8s/environments/mission-control/forge-jetstream.yaml")
+                root.join("src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml")
             ],
             set_string_values: Default::default(),
             set_values: Default::default(),
@@ -713,7 +713,7 @@ fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers
         .as_sequence()
         .unwrap();
     let agents: Vec<String> = serde_json::from_str(include_str!(
-        "../../../../deploy/k8s/charts/forge-jetstream/files/workspace-agents.json"
+        "../../../../src/resources/deploy/k8s/charts/forge-jetstream/files/workspace-agents.json"
     ))
     .unwrap();
     for agent in agents {

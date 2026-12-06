@@ -116,17 +116,17 @@ fn validators_enforce_dns_paths_flags_and_immutable_digests() {
     assert!(validate_api_host("http://192.168.4.142").is_err());
 
     assert!(validate_chart_path(
-        &PathBuf::from("deploy/k8s/charts"),
+        &PathBuf::from("src/resources/deploy/k8s/charts"),
         &PathBuf::from("forge-hello")
     )
     .is_ok());
     assert!(validate_chart_path(
-        &PathBuf::from("deploy/k8s/charts"),
+        &PathBuf::from("src/resources/deploy/k8s/charts"),
         &PathBuf::from("../secrets")
     )
     .is_err());
     assert!(validate_chart_path(
-        &PathBuf::from("deploy/k8s/charts"),
+        &PathBuf::from("src/resources/deploy/k8s/charts"),
         &PathBuf::from("/etc/passwd")
     )
     .is_err());
@@ -219,7 +219,7 @@ fn argv_builders_emit_explicit_bounded_commands_without_shells() {
     assert!(helm_up.argv.contains(&"--set-string".to_string()));
     assert!(helm_up
         .argv
-        .contains(&"deploy/k8s/charts/forge-hello".to_string()));
+        .contains(&"src/resources/deploy/k8s/charts/forge-hello".to_string()));
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn describe_catalog_validates_cleanly_without_io() {
 #[test]
 fn sanitized_example_yaml_loads_and_validates_through_crate_validator() {
     let raw =
-        std::fs::read_to_string(repo_root().join("deploy/k8s/examples/k8s-config.example.yaml"))
+        std::fs::read_to_string(repo_root().join("src/resources/deploy/k8s/examples/k8s-config.example.yaml"))
             .expect("example config must exist");
     let parsed = K8sConfig::from_yaml_str(&raw).expect("example config must validate");
     assert_eq!(parsed, K8sConfig::default());

@@ -7,7 +7,7 @@ fn bin() -> Command {
 
 fn chart_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../deploy/k8s/charts")
+        .join("../../../src/resources/deploy/k8s/charts")
         .canonicalize()
         .unwrap()
 }

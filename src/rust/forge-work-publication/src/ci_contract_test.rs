@@ -42,10 +42,10 @@ fn plans_versions_and_protection() {
     assert_eq!(event.scope, "branch");
     let contract = CiGateContractFactory::new(EVENT_PROFILE).unwrap().create();
     assert!(contract.protects(
-        "deploy/mission-control/sql/migrations/0031_anything.sql",
+        "src/resources/deploy/mission-control/sql/migrations/0031_anything.sql",
         |_| false
     ));
-    assert!(contract.protects("deploy/mission-control/agent-runner/work_api.py", |_| false));
+    assert!(contract.protects("src/resources/deploy/mission-control/agent-runner/work_api.py", |_| false));
     assert!(!contract.protects("src/main.rs", |_| false));
     assert!(CiGateContractFactory::new("v9").is_err());
 }

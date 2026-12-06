@@ -16,7 +16,7 @@ status_definitions:
   implemented: Present in source with tests/contracts; not a claim the live host enables it.
 mission_control_deployment:
   service_manager: systemd
-  lifecycle_script: ../../deploy/mission-control/services.py
+  lifecycle_script: ../../src/resources/deploy/mission-control/services.py
   port_source: Listener fields in this inventory.
   service_bundles: Reviewed unit files and registered drop-ins from an operator-provided directory.
   future_provisioning:
@@ -78,7 +78,7 @@ components:
   - Authenticate every MCP request with a static, scoped, expiring bearer token or an OAuth 2.1 access token (no Cloudflare Access).
   - Serve a minimal OAuth 2.1 authorization server (code + PKCE S256, pre-registered clients, single operator login) for hosted connectors.
   - Query as the SELECT-only homelab_mcp role in rolled-back READ ONLY transactions with a statement timeout.
-  source: ../../deploy/mission-control/mcp-postgres/README.md
+  source: ../../src/resources/deploy/mission-control/mcp-postgres/README.md
 - id: forge-ide-web-host
   status: deployed
   placement: mission-control
@@ -198,7 +198,7 @@ components:
   uses:
   - postgres
   - inference-connector
-  source: ../../deploy/mission-control/agent-runner/README.md
+  source: ../../src/resources/deploy/mission-control/agent-runner/README.md
   responsibilities:
   - Admit a prompt, assign a durable run ID, and commit ordered job events to PostgreSQL.
   - Pin the selected model for the run and submit model turns to Forge.
@@ -236,7 +236,7 @@ components:
   status: deployed
   placement: mission-control
   service: postgresql@16-main.service
-  provisioning_script: ../../deploy/mission-control/setup-postgres.sh
+  provisioning_script: ../../src/resources/deploy/mission-control/setup-postgres.sh
   cluster: 16/main
   observed_version: '16.15'
   database: forge_agent
@@ -244,7 +244,7 @@ components:
   responsibility: Store durable run/events, current saved Chat records and tab checkpoints, Mail threads/messages/recall;
     Studio has its own configured schema/service.
   storage: postgres-data
-  sql_drop: ../../deploy/mission-control/sql/README.md
+  sql_drop: ../../src/resources/deploy/mission-control/sql/README.md
   access: The forge_agent OS account connects as forge_agent through Unix socket peer authentication.
   notifications: A wake-up signal can prompt the runner to read committed event rows.
   observed_state: Initial cluster/schema observation is dated by verified_at_utc. Current repository migrations
@@ -259,7 +259,7 @@ components:
   - postgres
   owner: postgres
   backup_directory: /mnt/data/forge-homelab/postgres-backups
-  backup_script: ../../deploy/mission-control/backup-postgres.sh
+  backup_script: ../../src/resources/deploy/mission-control/backup-postgres.sh
   backup_verification: Initial logical archive restored and schema verified in a disposable database.
 - id: repository-sync
   status: proposed
@@ -334,7 +334,7 @@ components:
 - id: forge-studio
   status: implemented
   placement: mission-control
-  source: ../../deploy/mission-control/studio/README.md
+  source: ../../src/resources/deploy/mission-control/studio/README.md
   configured_in_portal_at_local_checkpoint: false
   responsibility: Admit idempotent static-web builds; PostgreSQL leases/cancel/recovery and verified short-lived
     preview artifacts.

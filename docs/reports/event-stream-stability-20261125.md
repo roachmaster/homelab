@@ -168,7 +168,7 @@ run needrestart after package transactions and permit automatic service restarts
 caller attribution was not recorded. The exact-unit override now defers automatic
 restart of`forge-jenkins-ci-agent.service`. It leaves package updates and other
 service selections unchanged. Planned maintenance must drain CI first, as described
-in[the Jenkins runbook](../../deploy/mission-control/jenkins/README.md).
+in[the Jenkins runbook](../../src/resources/deploy/mission-control/jenkins/README.md).
 
 A private interruption cleanup must bind the old stopped service invocation,
 exact request/source/protected progress, idle executor and exclusive locks. It
