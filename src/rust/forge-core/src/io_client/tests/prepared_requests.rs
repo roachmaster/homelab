@@ -1,4 +1,4 @@
-use forge_core::io_client::IoClient;
+use crate::io_client::IoClient;
 use std::cell::RefCell;
 
 // Capability-owned prepared data; deliberately not Clone or an ingress envelope.

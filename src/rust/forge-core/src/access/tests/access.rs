@@ -1,8 +1,8 @@
-use forge_core::access::{
+use crate::access::{
     AuthenticatedBoundary, AuthenticationError, Context, Grant, GrantError, IdentityFacts,
     RoutePolicy, Verifier,
 };
-use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header, RouteKey};
+use crate::ingress::{AdmissionDenied, AdmissionPolicy, Header, RouteKey};
 use std::{
     cell::RefCell,
     rc::Rc,

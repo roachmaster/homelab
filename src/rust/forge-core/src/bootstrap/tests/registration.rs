@@ -1,4 +1,4 @@
-use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use crate::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use std::{cell::Cell, error::Error, rc::Rc};
 
 #[test]
