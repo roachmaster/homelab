@@ -1,0 +1,36 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running tests/bdd.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd-28b94e421796bfae)
+
+running 1 test
+test bdd_forge_asset_cook ... FORGE_BDD {"assertions":["registration fails and zero ports are called"],"feature":"Game asset cooker validates recipes, rasterizes sprites, and publishes atomically","line":3,"scenario":"Registrar rejects out-of-range atlas scale before any I/O","test":"bdd_forge_asset_cook"}
+FORGE_BDD {"assertions":["recipe validation fails with a cycle diagnostic"],"feature":"Game asset cooker validates recipes, rasterizes sprites, and publishes atomically","line":8,"scenario":"Recipe parser rejects duplicate JSON keys and part parent cycles","test":"bdd_forge_asset_cook"}
+FORGE_BDD {"assertions":["a valid RGBA PNG sheet and version-1 manifest are produced"],"feature":"Game asset cooker validates recipes, rasterizes sprites, and publishes atomically","line":13,"scenario":"Sprite exporter rasterizes rotated and mirrored poses cleanly","test":"bdd_forge_asset_cook"}
+FORGE_BDD {"assertions":["level validation rejects the blocked patrol segment"],"feature":"Game asset cooker validates recipes, rasterizes sprites, and publishes atomically","line":18,"scenario":"Level validator enforces open patrol segments and sorted tables","test":"bdd_forge_asset_cook"}
+FORGE_BDD {"assertions":["the second cook reuses the cached atlas and publishes a valid manifest"],"feature":"Game asset cooker validates recipes, rasterizes sprites, and publishes atomically","line":23,"scenario":"Full cook caches intact atlases and publishes a generation symlink","test":"bdd_forge_asset_cook"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/bdd.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd-0c8fae57b5ae28db)
+
+running 1 test
+test bdd_forge_design_forge ... FORGE_BDD {"assertions":["registration fails and zero ports are touched"],"feature":"Design forge assembles packets and enforces model safety policy","line":3,"scenario":"Registration rejects invalid configuration without I/O","test":"bdd_forge_design_forge"}
+FORGE_BDD {"assertions":["the packet lists house rules, glossary terms, and collaborator signatures"],"feature":"Design forge assembles packets and enforces model safety policy","line":8,"scenario":"Packet assembly includes target card and collaborator signatures only","test":"bdd_forge_design_forge"}
+FORGE_BDD {"assertions":["the slot is erased once and the retried source file is saved"],"feature":"Design forge assembles packets and enforces model safety policy","line":13,"scenario":"Hallucinated module triggers one memory clear and retry","test":"bdd_forge_design_forge"}
+FORGE_BDD {"assertions":["a blocked NEED marker is recorded and no source file is written"],"feature":"Design forge assembles packets and enforces model safety policy","line":18,"scenario":"Repeated failure after retry blocks the target cleanly","test":"bdd_forge_design_forge"}
+FORGE_BDD {"assertions":["the repaired file is written with a lean packet and raised token cap"],"feature":"Design forge assembles packets and enforces model safety policy","line":23,"scenario":"Repair round expands output budget and omits collaborators","test":"bdd_forge_design_forge"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd-fea411ee3707bfff)
+
+running 1 test
+test bdd_forge_doc_tools ... FORGE_BDD {"assertions":["startup staging fails and no port executes"],"feature":"Documentation tools validate Mermaid SVGs and export QA captures safely","line":3,"scenario":"Registrar rejects empty configuration before any I/O","test":"bdd_forge_doc_tools"}
+FORGE_BDD {"assertions":["rendering fails with a version mismatch error"],"feature":"Documentation tools validate Mermaid SVGs and export QA captures safely","line":8,"scenario":"Mermaid rendering refuses an unpinned renderer version","test":"bdd_forge_doc_tools"}
+FORGE_BDD {"assertions":["rendering fails and tracked SVG images stay untouched"],"feature":"Documentation tools validate Mermaid SVGs and export QA captures safely","line":13,"scenario":"Mermaid rendering rejects unsafe SVG output before writing","test":"bdd_forge_doc_tools"}
+FORGE_BDD {"assertions":["all ten PNG assets and the provenance manifest are written"],"feature":"Documentation tools validate Mermaid SVGs and export QA captures safely","line":18,"scenario":"Capture export copies verified PNGs and writes SHA-256 provenance","test":"bdd_forge_doc_tools"}
+FORGE_BDD {"assertions":["export is rejected and no destination PNG is written"],"feature":"Documentation tools validate Mermaid SVGs and export QA captures safely","line":23,"scenario":"Capture export rejects a failed or symlinked fixture","test":"bdd_forge_doc_tools"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

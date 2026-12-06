@@ -1,0 +1,32 @@
+   Compiling ring v0.17.14
+   Compiling forge-ide-web v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-ide-web)
+   Compiling rustls v0.23.46
+   Compiling rustls-webpki v0.103.16
+   Compiling tokio-rustls v0.26.6
+   Compiling ureq v3.5.2
+   Compiling async-nats v0.53.0
+   Compiling forge-remote-https v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-remote-https)
+   Compiling hyper-rustls v0.27.10
+   Compiling reqwest v0.12.28
+   Compiling forge-clients v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-clients)
+   Compiling forge-work-worker v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-worker)
+   Compiling forge-k8s v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-k8s)
+   Compiling forge-local v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-local)
+   Compiling forge-ci-service v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-ci-service)
+   Compiling forge-terminal v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-terminal)
+   Compiling forge-asset-cook v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-asset-cook)
+   Compiling forge-work-publication v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-publication)
+   Compiling forge-agent-driver v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-agent-driver)
+   Compiling forge-services v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-services)
+   Compiling forge-repo-tools v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-repo-tools)
+   Compiling forge-portal-release-actor v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-portal-release-actor)
+   Compiling forge-postgres v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-postgres)
+   Compiling forge-doc-tools v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-doc-tools)
+   Compiling forge-ide-web-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-ide-web-host)
+   Compiling forge-agent v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-agent)
+   Compiling forge-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-host)
+   Compiling forge-mcp-db v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-mcp-db)
+   Compiling forge-mcp-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-mcp-host)
+   Compiling forge-studio v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-studio)
+   Compiling forge-system v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-system)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 48.11s

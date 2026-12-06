@@ -1,0 +1,111 @@
+   Compiling ring v0.17.14
+   Compiling rustls v0.23.46
+   Compiling rustls-webpki v0.103.16
+   Compiling rcgen v0.14.10
+   Compiling tokio-rustls v0.26.6
+   Compiling ureq v3.5.2
+   Compiling async-nats v0.53.0
+   Compiling forge-remote-https v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-remote-https)
+   Compiling forge-clients v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-clients)
+   Compiling forge-work-worker v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-worker)
+   Compiling forge-asset-cook v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-asset-cook)
+   Compiling forge-agent-driver v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-agent-driver)
+   Compiling forge-services v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-services)
+   Compiling forge-doc-tools v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-doc-tools)
+   Compiling forge-ide-web-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-ide-web-host)
+   Compiling forge-portal-release-actor v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-portal-release-actor)
+   Compiling forge-work-publication v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-work-publication)
+   Compiling forge-postgres v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-postgres)
+   Compiling forge-host v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-host)
+   Compiling forge-studio v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-studio)
+   Compiling forge-mcp-db v0.1.0 (/Users/leonardorocha/homelab-agy/src/rust/forge-mcp-db)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.20s
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-a07403e30143bae5)
+
+running 1 test
+test forge_agent_driver_boot_feature ... FORGE_BDD {"assertions":["staging succeeds while benchmark factory creation reports a construction error"],"feature":"Agent-driver boot module wires benchmark and command-policy doubles","line":8,"scenario":"Registration defers token file reads until factory creation","test":"forge_agent_driver_boot_feature"}
+FORGE_BDD {"assertions":["the seeded fixture and parsed command output are returned"],"feature":"Agent-driver boot module wires benchmark and command-policy doubles","line":13,"scenario":"Component registration loads fixture cases and validates commands in memory","test":"forge_agent_driver_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-901652cc935a4144)
+
+running 1 test
+test forge_asset_cook_boot_feature ... FORGE_BDD {"assertions":["staging succeeds while filesystem factory creation reports a construction error"],"feature":"Asset-cook boot module wires FS, rasterizer, and service factories cleanly","line":8,"scenario":"Registration defers repository directory checks until factory creation","test":"forge_asset_cook_boot_feature"}
+FORGE_BDD {"assertions":["the level bytes and rasterizer output are returned"],"feature":"Asset-cook boot module wires FS, rasterizer, and service factories cleanly","line":13,"scenario":"Component registration serves seeded assets and rasterizer output in memory","test":"forge_asset_cook_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-6210eb67741a488c)
+
+running 1 test
+test forge_ci_verifier_boot_feature ... FORGE_BDD {"assertions":["staging succeeds while filesystem factory creation reports a construction error"],"feature":"CI verifier boot module wires process, stage, and filesystem doubles","line":8,"scenario":"Registration defers work directory checks until factory creation","test":"forge_ci_verifier_boot_feature"}
+FORGE_BDD {"assertions":["all three doubles return the expected in-memory outcomes"],"feature":"CI verifier boot module wires process, stage, and filesystem doubles","line":13,"scenario":"Component registration drives process, stage, and filesystem doubles","test":"forge_ci_verifier_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-bcf93eeb67f178ef)
+
+running 1 test
+test forge_design_forge_boot_feature ... FORGE_BDD {"assertions":["registration rejects the configuration before freeze"],"feature":"Design-forge boot module wires FS, LLM, and service factories cleanly","line":8,"scenario":"Invalid endpoint configuration is rejected during registration","test":"forge_design_forge_boot_feature"}
+FORGE_BDD {"assertions":["the card text and completion reply are returned"],"feature":"Design-forge boot module wires FS, LLM, and service factories cleanly","line":13,"scenario":"Component registration serves seeded files and LLM replies in memory","test":"forge_design_forge_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-8ba68d03b574da9e)
+
+running 1 test
+test forge_doc_tools_boot_feature ... FORGE_BDD {"assertions":["staging succeeds while filesystem factory creation reports a construction error"],"feature":"Doc-tools boot module wires FS, process, and service factories cleanly","line":8,"scenario":"Registration defers repository directory checks until factory creation","test":"forge_doc_tools_boot_feature"}
+FORGE_BDD {"assertions":["the diagram bytes and renderer output are returned"],"feature":"Doc-tools boot module wires FS, process, and service factories cleanly","line":13,"scenario":"Component registration serves seeded documents and process output in memory","test":"forge_doc_tools_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-4202f41b8bb418e3)
+
+running 1 test
+test forge_host_boot_feature ... FORGE_BDD {"assertions":["freeze fails because upstream capability bindings are absent"],"feature":"Host composition root freezes all seven crates and swaps storage doubles cleanly","line":8,"scenario":"Freezing host without upstream capability groups fails","test":"forge_host_boot_feature"}
+FORGE_BDD {"assertions":["all seven groups freeze and every daemon plan and catalog resolves cleanly"],"feature":"Host composition root freezes all seven crates and swaps storage doubles cleanly","line":13,"scenario":"Swapping PostgreSQL for memory doubles freezes the full seven-crate graph","test":"forge_host_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-989f39ada2514eac)
+
+running 1 test
+test forge_ide_web_host_boot_feature ... FORGE_BDD {"assertions":["freeze fails because upstream bindings are absent"],"feature":"IDE web host boot module stages assets and relays cleanly","line":9,"scenario":"Freezing web host without upstream HTTPS and web asset bindings fails","test":"forge_ide_web_host_boot_feature"}
+FORGE_BDD {"assertions":["the seeded asset bytes and relay payload are returned"],"feature":"IDE web host boot module stages assets and relays cleanly","line":14,"scenario":"Component registration serves assets and backend relays from memory doubles","test":"forge_ide_web_host_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-d30abe7fcc440849)
+
+running 1 test
+test forge_portal_release_actor_boot_feature ... FORGE_BDD {"assertions":["freeze fails because the Jenkins client binding is absent"],"feature":"Portal release actor boot module enforces Jenkins client ordering and doubles","line":8,"scenario":"Freezing release actor without Jenkins client binding fails","test":"forge_portal_release_actor_boot_feature"}
+FORGE_BDD {"assertions":["FakeSystem records the reload and MemoryProbe reports healthy status"],"feature":"Portal release actor boot module enforces Jenkins client ordering and doubles","line":13,"scenario":"Component registration executes FakeSystem and MemoryProbe cleanly","test":"forge_portal_release_actor_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-5475a9a5c9ccef95)
+
+running 1 test
+test forge_services_boot_feature ... FORGE_BDD {"assertions":["staging succeeds while manager factory creation reports a construction error"],"feature":"Services boot module wires systemd manager over in-memory doubles","line":8,"scenario":"Registration defers unit directory checks until factory creation","test":"forge_services_boot_feature"}
+FORGE_BDD {"assertions":["the active unit properties are returned"],"feature":"Services boot module wires systemd manager over in-memory doubles","line":13,"scenario":"Component registration queries seeded unit properties in memory","test":"forge_services_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bdd_boot.rs (/Volumes/ForgeSSD/Developer/Build/Cargo/c1/c80fa1b1a27046/debug/deps/bdd_boot-dfec4b48c049750c)
+
+running 1 test
+test forge_studio_boot_feature ... FORGE_BDD {"assertions":["staging succeeds while artifact factory creation reports a construction error"],"feature":"Studio boot module wires store and artifact IoClients over doubles","line":8,"scenario":"Registration defers artifact directory checks until factory creation","test":"forge_studio_boot_feature"}
+FORGE_BDD {"assertions":["the build state and preview bytes are returned"],"feature":"Studio boot module wires store and artifact IoClients over doubles","line":13,"scenario":"Component registration resolves seeded builds and preview assets","test":"forge_studio_boot_feature"}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
