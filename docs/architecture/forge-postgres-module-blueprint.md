@@ -9,7 +9,7 @@ this repo and the foundation for a future "forge managed crate" skill.
 
 Scope and method: every directory under
 `src/rust/forge-postgres/src/` is covered individually below
-(40 directories, including the `src/` root and `src/bin/`).
+(41 directories, including the `src/` root and `src/bin/`).
 Evidence is the crate's own `lib.rs`/`mod.rs` doc comments, module
 declarations, and sampled leaf files; file/line citations refer to
 the reviewed HEAD. No source file was modified for this review.
@@ -77,7 +77,32 @@ with `util/` for shared validation.
 - Notable files: `registration.rs` (the `register*` family),
   `config.rs` (`PgConfig`, re-exported at crate root as
   `crate::config::PgConfig`, `src/lib.rs:47`), `memory.rs`
-  (in-memory doubles), `compatibility/` (§1.4).
+  (in-memory doubles), `memory_session.rs` (session-level scripted
+  double, see below), `compatibility/` (§1.4).
+- `memory_session.rs`: lives at `src/boot/memory_session.rs`,
+  alongside `memory.rs` in `src/boot/`; attached as
+  `boot::memory::memory_session` by `#[path]` from
+  `src/boot/memory.rs:3-5` under
+  `#[cfg(any(test, feature = "test-doubles"))]` and re-exported
+  through `boot::memory` (`src/boot/memory.rs:8-11`). It holds
+  `ScriptedSessionProvider`
+  (`src/boot/memory_session.rs:393-398,714,729,744`), the crate's
+  session-level scripted double: a deterministic, thread-safe
+  in-memory `SessionProvider` / `StatementProvider` /
+  `TransactionClient` backed by `DatabaseRow::fixture`, with
+  queued `ScriptedReply` outcomes, SQL-substring matchers,
+  `FixtureRow` builders, and `RecordedStatement` capture
+  (`:1-2,22-28,319-326`). It differs from
+  `io_client/strategies/scripted.rs` (`ScriptedCrudClient`, §1.15)
+  in layer and contract: `ScriptedSessionProvider` scripts raw
+  statements and transactions below the DAO layer and yields
+  `StatementResult` / `DatabaseRow`, while the crate-private
+  `ScriptedCrudClient`
+  (`src/io_client/strategies/scripted.rs:12,23-26`) is an
+  `IoClient` double at the CRUD-query layer (`CrudQuery` →
+  `Vec<CrudRow>`) that records exact prepared requests. Two
+  different scripted doubles at two different layers sharing a
+  name shape — see D8 in §4.
 - Neighbors: sits above `dao/`, `manager/`, `io_client/`; it is
   the only top-level module allowed to know all of them. The host
   (runner/proxy binaries, Helm `FORGE_ROLE` selection) talks to
@@ -203,7 +228,7 @@ with `util/` for shared validation.
 - Neighbors: injected with `Tx` (§1.8); sibling
   `external_adapter/` (§1.11) shares its `sql_binding` conventions
   (`bind`, `col_type`, `placeholder`, `Params`, `Ty` — imported
-  under `#[cfg(test)]` at `:25-27`). Tests in §1.10a.
+  under `#[cfg(test)]` at `:22-30`). Tests in §1.10a.
 
 ### 1.10a `src/dao/strategies/workflow_adapter/tests/` (test-files only)
 
@@ -247,6 +272,25 @@ with `util/` for shared validation.
   flat DAOs), or presentation formatting (caller's concern).
 - Neighbors: consumed by `manager/strategies/work/` read paths;
   kept `pub(crate)` so projections cannot leak as public API.
+
+### 1.12a `src/dao/projection/tests/` (test-files only)
+
+- Responsibility: review-projection tests for §1.12. Sole file
+  `work_projection_review.rs` ("Review projections and the limits
+  on exposed evidence",
+  `src/dao/projection/tests/work_projection_review.rs:1`):
+  retained-review budget/findings and hosted-exhaustion cases
+  against `review_view` / `ReviewBinding`.
+- Belongs: test files only; no production code.
+- Does not belong: production code or shared fixtures.
+- Observation: there is no `mod.rs` of its own, and no wiring for
+  it was found from `src/dao/projection/mod.rs`,
+  `src/dao/tests/`, or `src/lib.rs`; its only attachment is the
+  `#[cfg(test)] #[path]` declaration in the leaf under test
+  (`src/dao/projection/work_projection_review.rs:231-233`), so the
+  directory is invisible from the parent `mod.rs` tree — an
+  apparent lack of wiring at the §1.12 level, unlike the
+  parent-wired suites in §1.10a/§1.11a.
 
 ### 1.13 `src/dao/tests/`
 
@@ -585,7 +629,7 @@ with `util/` for shared validation.
 - Belongs: `#[cfg(test)]`-only tests (`src/util/mod.rs:6-7`).
 - Does not belong: production code.
 
-### Directory index (40 directories)
+### Directory index (41 directories)
 
 `src/` (§1.1), `src/bin/` (§1.2), `src/boot/` (§1.3),
 `src/boot/compatibility/` (§1.4), `src/boot/runner_composition/`
@@ -595,7 +639,8 @@ with `util/` for shared validation.
 `src/dao/strategies/workflow_adapter/tests/` (§1.10a),
 `src/dao/strategies/external_adapter/` (§1.11),
 `src/dao/strategies/external_adapter/tests/` (§1.11a),
-`src/dao/projection/` (§1.12), `src/dao/tests/` (§1.13),
+`src/dao/projection/` (§1.12), `src/dao/projection/tests/`
+(§1.12a), `src/dao/tests/` (§1.13),
 `src/io_client/` (§1.14), `src/io_client/strategies/` (§1.15),
 `src/io_client/strategies/tests/` (§1.16), `src/io_client/tests/`
 (§1.17), `src/manager/` (§1.18), `src/manager/strategies/` (§1.19),
@@ -781,7 +826,7 @@ Invariants of the template, each visible in `forge-postgres`:
 
 Mechanically checkable rules for a future "forge managed crate"
 skill. Each rule states its check and the `forge-postgres` evidence
-it generalizes. Deviations (D1-D7) are where this crate departs
+it generalizes. Deviations (D1-D8) are where this crate departs
 from its own pattern; a skill should flag them in new crates and
 grandfather them here only explicitly.
 
@@ -855,10 +900,19 @@ Named deviations of `forge-postgres` from its own pattern:
   `#[path]` targets with no `mod.rs` (§1.6, §1.10a, §1.22). A
   skill should pick one style — the `mod.rs` form — and require
   it uniformly.
+- D8 Scripted-double name collision. `ScriptedSessionProvider`
+  (`src/boot/memory_session.rs:396`, §1.3) and `ScriptedCrudClient`
+  (`src/io_client/strategies/scripted.rs:12`, §1.15) share the
+  `Scripted*` name shape but are different doubles at different
+  layers: the former scripts sessions/statements/transactions
+  (`SessionProvider` / `StatementProvider` / `TransactionClient`),
+  the latter scripts CRUD queries (`IoClient`, `CrudQuery` →
+  `Vec<CrudRow>`). Readers must qualify by layer; new crates
+  should name doubles for the contract they fake.
 
 End of notes. Reviewed HEAD:
 `8c0051303ee4e6332c1f3be9c781652d894f560d`; directories covered:
-40; `lib.rs`/`mod.rs` files audited: 30; violations found: 0.
+41; `lib.rs`/`mod.rs` files audited: 30; violations found: 0.
 
 
 
