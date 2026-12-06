@@ -16,4 +16,14 @@ Files that were only doubtful — including the Rust Jenkins client reference, t
 
 ## Moved
 
-Recorded in the move commit that follows this deletion pass.
+| From | To | Why |
+| --- | --- | --- |
+| `docs/architecture/proposals/` | `docs/proposals/` | Proposals are their own section of the documentation home, not a third level under architecture. |
+| `docs/architecture/diagrams/` | `docs/diagrams/` | Diagrams (C4/DOT and the Mermaid gallery) are their own section so a reader reaches them from the index in one hop. |
+| `docs/reviews/forge/` | `docs/reviews/` | The extra `forge/` directory made reviews one level deeper than the other sections. The review pages now sit directly in `docs/reviews/`. |
+| `mission-control-sagas/` | `docs/diagrams/mission-control-sagas/` | These are Mermaid saga diagrams, so they belong with the other diagrams. They are documentation, not runtime data. |
+| `resubmission-queue/` | `deploy/mission-control/preserved-task-queue/` | YAML task definitions collected before a database reset. This is data, not the documentation facade. It is not merged into `deploy/mission-control/resubmission-queue/`: those flat copies differ in content. The structured features/defects/backlogs/archive tree and its README stay intact under the new name. |
+
+`docs/architecture/templates/` stays under architecture. It is the module starter scaffold, linked from the architecture catalog.
+
+Root entry files `README.md`, `AGENTS.md`, `GEMINI.md`, `AGENT_WORK.md`, and `AGENT_WORK_HISTORY.md` stay at the repository root. `.agents/` skills are not part of this cleanup.
