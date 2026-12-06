@@ -164,3 +164,124 @@ fn scope_assertion_uses_public_parameters() {
         .assert_scope("forge-native-candidate", "http://example/", &parameters)
         .is_err());
 }
+
+#[test]
+fn find_validates_queue_items_and_correlated_build_consistency() {
+    let mk = |queue: Value, builds: Vec<Value>| {
+        let binary = b"binary".to_vec();
+        let cli = json!({
+            "allow_mutations": false,
+            "endpoint": OBSERVER_ENDPOINT,
+            "observed_parameters": PUBLIC_PARAMETERS,
+        });
+        let cli_raw = serde_json::to_vec(&cli).unwrap();
+        let config_raw = serde_json::to_vec(&json!({
+            "version": 1,
+            "binary": "/opt/jenkins-cli",
+            "binary_sha256": sha256_hex(&binary),
+            "jenkins_config": "/etc/jenkins-cli.json",
+            "jenkins_config_sha256": sha256_hex(&cli_raw),
+            "jobs": ["forge-native-candidate"],
+            "page_size": 2,
+        }))
+        .unwrap();
+        let mut files = Map::new();
+        files.insert(PathBuf::from("/etc/observer.json"), config_raw);
+        files.insert(PathBuf::from("/opt/jenkins-cli"), binary);
+        files.insert(PathBuf::from("/etc/jenkins-cli.json"), cli_raw);
+        JenkinsReadObserverFactory::new(
+            PathBuf::from("/etc/observer.json"),
+            FakeExecute { queue, builds },
+            FakeReader { files },
+            FakeClock::default(),
+            "/root".to_string(),
+        )
+        .unwrap()
+        .create()
+        .unwrap()
+    };
+
+    // 1. Consistent queued + running build correlation returns build.
+    let obs_ok = mk(
+        json!({
+            "items": [{
+                "id": 107,
+                "job": "forge-native-candidate",
+                "parameters": {"FORGE_ACTION_ID": "wanted"},
+                "executable": {"number": 7},
+            }],
+            "truncated": false
+        }),
+        vec![build_row(7, "wanted")],
+    );
+    let found = obs_ok
+        .find(
+            "forge-native-candidate",
+            &json!({"FORGE_ACTION_ID": "wanted"}),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.0, "build");
+
+    // 2. Queue-only item returns ("queue", row).
+    let obs_q = mk(
+        json!({
+            "items": [{
+                "id": 55,
+                "job": "forge-native-candidate",
+                "parameters": {"FORGE_ACTION_ID": "queued-only"},
+                "executable": null,
+            }],
+            "truncated": false
+        }),
+        vec![],
+    );
+    let q_found = obs_q
+        .find(
+            "forge-native-candidate",
+            &json!({"FORGE_ACTION_ID": "queued-only"}),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(q_found.0, "queue");
+
+    // 3. Duplicate queue IDs, bad executable, wrong job, and queue/build mismatch fail.
+    let bad_dup = mk(
+        json!({
+            "items": [
+                {"id": 1, "job": "forge-native-candidate", "parameters": {}, "executable": null},
+                {"id": 1, "job": "forge-native-candidate", "parameters": {}, "executable": null}
+            ],
+            "truncated": false
+        }),
+        vec![],
+    );
+    assert!(bad_dup.find("forge-native-candidate", &json!({})).is_err());
+
+    let bad_exec = mk(
+        json!({
+            "items": [
+                {"id": 2, "job": "forge-native-candidate", "parameters": {}, "executable": {"bad": 1}}
+            ],
+            "truncated": false
+        }),
+        vec![],
+    );
+    assert!(bad_exec.find("forge-native-candidate", &json!({})).is_err());
+
+    let conflict = mk(
+        json!({
+            "items": [{
+                "id": 999,
+                "job": "forge-native-candidate",
+                "parameters": {"FORGE_ACTION_ID": "dup"},
+                "executable": {"number": 7},
+            }],
+            "truncated": false
+        }),
+        vec![build_row(7, "dup")],
+    );
+    assert!(conflict
+        .find("forge-native-candidate", &json!({"FORGE_ACTION_ID": "dup"}))
+        .is_err());
+}

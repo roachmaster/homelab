@@ -514,9 +514,25 @@ fn prepare_branch_first_spool_cancel_and_quiesce_cover_internals() {
     .unwrap();
     assert!(nj_bf.prepare(&job, &root).is_err());
 
-    // scoped_profile rejects policy_checks mismatch.
+    // scoped_profile rejects policy_checks mismatch, then full match prepares and replays binding.
     nj_bf.contract.profile = SCOPED_PROFILE.into();
     let _ = nj_bf.prepare(&job, &root);
+
+    let mut nj_ev = setup(&root, Some(head.clone()), false, true, 0);
+    nj_ev.config.native_delivery_mode = "event-v1".into();
+    nj_ev.store = Box::new(StubStore {
+        active: true,
+        state: "running".into(),
+        renew_ok: true,
+        candidate_override: None,
+    });
+    let plan = nj_ev.contract.plan("main").unwrap();
+    nj_ev.config.checks = plan.checks.clone();
+    nj_ev.config.required_hosted_checks = plan.required_hosted_checks();
+    let mut job_ev = job.clone();
+    job_ev["policy"] = json!({"required_hosted_checks": plan.logical_checks});
+    let _ = nj_ev.prepare(&job_ev, &root);
+    let _ = nj_ev.prepare(&job_ev, &root);
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -756,3 +756,6 @@ mod tests;
 
 #[cfg(test)]
 mod native_v4_tests;
+
+#[cfg(test)]
+mod evaluator_batch7d_tests;

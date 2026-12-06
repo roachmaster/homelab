@@ -90,6 +90,8 @@ mod external_step_offline_tests;
 #[cfg(test)]
 mod offline_batch7c_internal_tests;
 #[cfg(test)]
+mod offline_batch7d_internal_tests;
+#[cfg(test)]
 mod offline_workflow_coverage_tests;
 #[cfg(test)]
 mod workflow_offline_tests;

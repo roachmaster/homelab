@@ -173,7 +173,6 @@ fn external_workflow_step_queue_review_and_consume_verification_cover_phases() {
     let sha_a = "a".repeat(40);
     let sha_b = "b".repeat(40);
     let dig_a = "c".repeat(64);
-    let dig_b = "d".repeat(64);
 
     let grant = Arc::new(StubGrantProvider {
         planning_event: None,
@@ -217,6 +216,10 @@ fn external_workflow_step_queue_review_and_consume_verification_cover_phases() {
             "recipe_digest": dig_a,
         }),
     );
+    let ext = make_ext_store(tx_cancel.clone(), Some(grant.clone()));
+    let policy_snapshot = ext.policies["homelab"]
+        .snapshot(&*ext.catalog, &ext.native)
+        .unwrap();
     let mut wf_cancel = json!({
         "workflow_id": wf_id.to_string(),
         "owner_id": "forge-owner",
@@ -229,17 +232,9 @@ fn external_workflow_step_queue_review_and_consume_verification_cover_phases() {
         "plan_revisions": 0,
         "code_revisions": 0,
         "state": {"base_revision": sha_a},
-        "snapshot": {
-            "max_plan_revisions": 5,
-            "max_code_revisions": 20,
-            "recipes": {
-                "author_plan": {"digest": dig_a, "recipe": {"backend": "muse"}},
-                "author_implement": {"digest": dig_a, "recipe": {"backend": "muse"}},
-                "reviewer_review": {"digest": dig_b, "recipe": {"backend": "codex"}},
-            }
-        }
+        "policy_digest": policy_snapshot["policy_digest"],
+        "snapshot": policy_snapshot,
     });
-    let ext = make_ext_store(tx_cancel.clone(), Some(grant.clone()));
     assert!(ext.step(&mut tx_cancel, &mut wf_cancel).unwrap());
 
     // 2. step(): missing artifact on failed task escalates
@@ -306,8 +301,109 @@ fn external_workflow_step_queue_review_and_consume_verification_cover_phases() {
     let _ = (
         NativePolicyRef {
             policy_id: "p".into(),
-            policy_digest: dig_a,
+            policy_digest: dig_a.clone(),
         },
         EXTERNAL_AUTONOMY_VERSION,
     );
+
+    // 6. step(): manifest["base_revision"] != task["base_revision"] -> first round revise, repeated -> escalate.
+    let mut tx_step = ScriptedExternalTx {
+        owner: "forge-owner".into(),
+        scope_ok: true,
+        ..Default::default()
+    };
+    let manifest_tid = Uuid::from_u128(0x8101);
+    let wrong_base = "e".repeat(40);
+    let manifest_json = json!({
+        "version": 1,
+        "candidate_commit": sha_b,
+        "candidate_tree": sha_b,
+        "base_revision": wrong_base,
+        "summary": "authored change",
+        "source_branch": null,
+    });
+    let manifest_raw = serde_json::to_string(&manifest_json).unwrap();
+    tx_step.tasks.insert(
+        root_id,
+        json!({
+            "id": root_id.to_string(),
+            "correlation_id": wf_id.to_string(),
+            "project_alias": "homelab",
+            "status": "completed",
+            "mode": "plan",
+            "prompt": "do it",
+            "acceptance_criteria": "passes",
+            "base_revision": sha_a,
+            "revision": 1,
+            "pinned_recipe": {"backend": "muse"},
+            "recipe_digest": dig_a,
+        }),
+    );
+    tx_step.tasks.insert(
+        manifest_tid,
+        json!({
+            "id": manifest_tid.to_string(),
+            "correlation_id": wf_id.to_string(),
+            "project_alias": "homelab",
+            "status": "awaiting_review",
+            "mode": "implement",
+            "prompt": "do it",
+            "acceptance_criteria": "passes",
+            "base_revision": sha_a,
+            "revision": 2,
+            "pinned_recipe": {"backend": "muse"},
+            "recipe_digest": dig_a,
+        }),
+    );
+    tx_step.artifact = Some(json!({
+        "assignment_id": assign_id.to_string(),
+        "sha256": sha256_hex(manifest_raw.as_bytes()),
+        "content": manifest_raw,
+    }));
+    let mut wf_step = wf_cancel.clone();
+    wf_step["active_task_id"] = json!(manifest_tid.to_string());
+    wf_step["phase"] = json!("implement");
+    wf_step["state"]["approved_plan"] = json!({"sha256": dig_a, "text": "plan"});
+    assert!(ext.step(&mut tx_step, &mut wf_step).unwrap());
+    assert_eq!(wf_step["state"]["manifest_returns"]["rounds"], 1);
+
+    // Repeated identical manifest at wrong base stops loop & escalates.
+    wf_step["active_task_id"] = json!(manifest_tid.to_string());
+    wf_step["phase"] = json!("implement");
+    assert!(ext.step(&mut tx_step, &mut wf_step).unwrap());
+    assert_eq!(wf_step["state"]["manifest_returns"]["stopped"], true);
+
+    // 7. delivery.rs request_integration_refresh + request_rebase (budget under limit and exhausted).
+    let act = json!({
+        "action_id": Uuid::from_u128(0x8201).to_string(),
+        "result": {"reason": "stale"},
+    });
+    let mut tx_del = ScriptedExternalTx {
+        owner: "forge-owner".into(),
+        scope_ok: true,
+        ..Default::default()
+    };
+    tx_del
+        .tasks
+        .insert(root_id, tx_step.tasks[&root_id].clone());
+    let mut ext_no_events = make_ext_store(tx_del.clone(), Some(grant.clone()));
+    ext_no_events.retry_events = false;
+    let mut wf_ref = wf_cancel.clone();
+    wf_ref["code_revisions"] = json!(0);
+    wf_ref["state"]["trusted_main_refreshes"] = json!(0);
+    wf_ref["state"]["candidate"] = json!({"candidate_commit": sha_b});
+    assert!(ext_no_events
+        .request_integration_refresh(&mut tx_del, &mut wf_ref, &act)
+        .unwrap());
+    assert_eq!(wf_ref["state"]["trusted_main_refreshes"], 1);
+    assert!(ext_no_events
+        .request_rebase(&mut tx_del, &mut wf_ref, "rebase onto new main", Some(&act))
+        .unwrap());
+    wf_ref["code_revisions"] = json!(25);
+    assert!(ext_no_events
+        .request_integration_refresh(&mut tx_del, &mut wf_ref, &act)
+        .unwrap());
+    assert!(ext_no_events
+        .request_rebase(&mut tx_del, &mut wf_ref, "exhausted rebase", Some(&act))
+        .unwrap());
 }

@@ -275,3 +275,85 @@ fn workspace_provider_prepares_acquires_digests_and_releases_real_git_repo() {
     lease.project_alias = "nonexistent".into();
     assert!(ws.acquire(&lease).is_err());
 }
+
+#[test]
+fn workspace_provider_acquires_owned_feature_branch_worktree() {
+    let dir = TempDir::new().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "test@example.com"][..],
+        &["config", "user.name", "Test"][..],
+    ] {
+        assert!(Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .stdin(Stdio::null())
+            .status()
+            .unwrap()
+            .success());
+    }
+    fs::write(repo.join("README.md"), "branch\n").unwrap();
+    for args in [
+        &["add", "README.md"][..],
+        &["commit", "-q", "-m", "init"][..],
+    ] {
+        assert!(Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .stdin(Stdio::null())
+            .status()
+            .unwrap()
+            .success());
+    }
+    let head = RealGit.git(&repo, &["rev-parse", "HEAD"]).unwrap();
+
+    let mut cfg_val = base_cfg_json(dir.path(), &repo);
+    cfg_val["profiles"]["codex-author"]["branch"] = json!("feature/codex");
+    let cfg = parse_config(&cfg_val).unwrap();
+    let mut ws = WorkspaceProvider::new(cfg, Box::new(RealGit), None, None);
+    ws.prepare().unwrap();
+
+    let attempt_id = "22222222-2222-2222-2222-222222222223";
+    let lease = Lease {
+        task_id: "11111111-1111-1111-8111-111111111112".into(),
+        project_alias: "homelab".into(),
+        base_revision: head,
+        mode: "implement".into(),
+        agent_profile: "codex-author".into(),
+        prompt: "implement".into(),
+        acceptance_criteria: "ok".into(),
+        recipe: json!({"backend": "codex", "model": "gpt-5"}),
+        attempt_id: attempt_id.into(),
+        attempt_token: "33333333-3333-4333-8333-333333333334".into(),
+        worker_id: "worker-7c2".into(),
+        incarnation: "44444444-4444-4444-8444-444444444445".into(),
+        lease_expires_at: "2026-12-31T00:00:00Z".into(),
+        deadline_at: "2026-12-31T01:00:00Z".into(),
+        unit_name: unit_name(attempt_id).unwrap(),
+        task_kind: "feature".into(),
+        defect: None,
+        resume_workspace_digest: None,
+        resume_attempt_id: None,
+        plan_decision_id: None,
+        feedback_id: None,
+        feedback_sha256: None,
+        repair_source_review_id: None,
+        repair_candidate_commit: None,
+        scope_plan_decision_id: None,
+        parent_task_id: None,
+        workflow_id: None,
+        workflow_review_id: None,
+        review_target_sha256: None,
+        workflow_feedback_review_id: None,
+        workflow_feedback_sha256: None,
+    };
+
+    let leased = ws.acquire(&lease).unwrap();
+    let branch_out = RealGit
+        .git(&leased.path, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .unwrap();
+    assert_eq!(branch_out, "feature/codex");
+    ws.release(&leased).unwrap();
+}

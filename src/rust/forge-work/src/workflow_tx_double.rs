@@ -68,6 +68,25 @@ pub(crate) struct ScriptedTx {
     pub owner_continuation_used: bool,
     pub claimed_action: Option<Value>,
     pub lease_state: Option<(String, Option<String>, bool)>,
+    pub revival_live: bool,
+    pub operator_cancelled: bool,
+    pub action_prefix_count: i64,
+    pub queue_count: i64,
+    pub deadline_witnessed: bool,
+    pub blocked_event: bool,
+    pub writer_active: bool,
+    pub workflow_busy: bool,
+    pub sibling_failure: bool,
+    pub owner_workflow_busy: bool,
+    pub legacy_deadline_actions: Vec<Value>,
+    pub retained_resume_receipt: Option<Value>,
+    pub event_get: Option<Value>,
+    pub control_receipts: BTreeMap<String, Value>,
+    pub latest_review: Option<Value>,
+    pub budget: Option<Value>,
+    pub owner_capability: Option<Value>,
+    pub native_timeout_candidates: Vec<Value>,
+    pub inserted_tasks: Rc<RefCell<Vec<Value>>>,
     pub log: Rc<RefCell<TxLog>>,
 }
 
@@ -140,7 +159,16 @@ impl RetryEvents for ScriptedTx {
     ) -> Result<(), WorkError> {
         Ok(())
     }
-    unused!(get, Uuid => Result<Value, WorkError>);
+    fn get(&mut self, event_id: Uuid) -> Result<Value, WorkError> {
+        Ok(self.event_get.clone().unwrap_or_else(|| {
+            json!({
+                "event_id": event_id.to_string(),
+                "used": 1,
+                "limit": 20,
+                "status": "open",
+            })
+        }))
+    }
     unused!(project, &RetryScope => Result<Option<Value>, WorkError>);
 }
 
@@ -230,7 +258,14 @@ impl WorkflowTx for ScriptedTx {
         Ok(self.actions.get(source_key).cloned())
     }
     unused!(actions_by_source_prefix, Uuid, Option<&str>, &str => Result<Vec<Value>, WorkError>);
-    unused!(count_actions_by_source_prefix, Uuid, Option<&str>, &str => Result<i64, WorkError>);
+    fn count_actions_by_source_prefix(
+        &mut self,
+        _workflow_id: Uuid,
+        _kind: Option<&str>,
+        _prefix: &str,
+    ) -> Result<i64, WorkError> {
+        Ok(self.action_prefix_count)
+    }
     fn attempt(&mut self, _task_id: Uuid, _attempt_id: Uuid) -> Result<Option<Value>, WorkError> {
         Ok(self.attempt.clone())
     }
@@ -258,7 +293,7 @@ impl WorkflowTx for ScriptedTx {
         Ok(self.plan_decisions.get(&decision_id).cloned())
     }
     fn budget(&mut self, _project: &str, _task_id: Uuid) -> Result<Option<Value>, WorkError> {
-        Ok(None)
+        Ok(self.budget.clone())
     }
     fn readiness(&mut self, _policy_digests: Option<&[String]>) -> Result<Vec<Value>, WorkError> {
         Ok(self.readiness_rows.clone())
@@ -293,7 +328,9 @@ impl WorkflowTx for ScriptedTx {
     fn retained_sources(&mut self, _workflow_id: Uuid) -> Result<Vec<Value>, WorkError> {
         Ok(self.retained_sources.clone())
     }
-    unused!(queue_count, &str => Result<i64, WorkError>);
+    fn queue_count(&mut self, _project: &str) -> Result<i64, WorkError> {
+        Ok(self.queue_count)
+    }
     unused!(max_review_no, &str, Uuid => Result<Option<i64>, WorkError>);
     fn review_identity(&mut self, _review_id: Uuid) -> Result<Option<(Uuid, Uuid)>, WorkError> {
         Ok(self.review_identity)
@@ -304,9 +341,16 @@ impl WorkflowTx for ScriptedTx {
     fn lease_valid(&mut self, _action_id: Uuid) -> Result<bool, WorkError> {
         Ok(self.lease_valid)
     }
-    unused!(revival_live, Uuid => Result<bool, WorkError>);
-    unused!(operator_cancelled, Uuid => Result<bool, WorkError>);
-    unused!(insert_task, &Value => Result<(), WorkError>);
+    fn revival_live(&mut self, _workflow_id: Uuid) -> Result<bool, WorkError> {
+        Ok(self.revival_live)
+    }
+    fn operator_cancelled(&mut self, _workflow_id: Uuid) -> Result<bool, WorkError> {
+        Ok(self.operator_cancelled)
+    }
+    fn insert_task(&mut self, row: &Value) -> Result<(), WorkError> {
+        self.inserted_tasks.borrow_mut().push(row.clone());
+        Ok(())
+    }
     fn queue_workflow_review(&mut self, _row: &Value) -> Result<Option<Uuid>, WorkError> {
         Ok(self.queue_review_id)
     }
@@ -411,8 +455,16 @@ impl WorkflowTx for ScriptedTx {
         }));
         Ok(())
     }
-    unused!(workflow_busy, Uuid, crate::workflow_tx::BusyCheck => Result<bool, WorkError>);
-    unused!(writer_active, Uuid => Result<bool, WorkError>);
+    fn workflow_busy(
+        &mut self,
+        _workflow_id: Uuid,
+        _check: crate::workflow_tx::BusyCheck,
+    ) -> Result<bool, WorkError> {
+        Ok(self.workflow_busy)
+    }
+    fn writer_active(&mut self, _workflow_id: Uuid) -> Result<bool, WorkError> {
+        Ok(self.writer_active)
+    }
     fn amend_policy_available(&mut self) -> Result<bool, WorkError> {
         Ok(self.amend_available)
     }
@@ -437,12 +489,45 @@ impl WorkflowTx for ScriptedTx {
     ) -> Result<(), WorkError> {
         Ok(())
     }
-    unused!(control_receipt, &str, Uuid, &str => Result<Option<Value>, WorkError>);
-    unused!(deadline_witnessed, Uuid, Uuid, &str => Result<bool, WorkError>);
-    unused!(blocked_event, Uuid, &str => Result<bool, WorkError>);
-    unused!(sibling_failure, Uuid, Uuid => Result<bool, WorkError>);
-    unused!(legacy_deadline_actions, Uuid, &str, Uuid, &str => Result<Vec<Value>, WorkError>);
-    unused!(retained_resume_receipt, Uuid, Uuid, &str => Result<Option<Value>, WorkError>);
+    fn control_receipt(
+        &mut self,
+        _project: &str,
+        _task_id: Uuid,
+        key: &str,
+    ) -> Result<Option<Value>, WorkError> {
+        Ok(self.control_receipts.get(key).cloned())
+    }
+    fn deadline_witnessed(
+        &mut self,
+        _task_id: Uuid,
+        _attempt_id: Uuid,
+        _deadline_at: &str,
+    ) -> Result<bool, WorkError> {
+        Ok(self.deadline_witnessed)
+    }
+    fn blocked_event(&mut self, _task_id: Uuid, _started_at: &str) -> Result<bool, WorkError> {
+        Ok(self.blocked_event)
+    }
+    fn sibling_failure(&mut self, _workflow_id: Uuid, _task_id: Uuid) -> Result<bool, WorkError> {
+        Ok(self.sibling_failure)
+    }
+    fn legacy_deadline_actions(
+        &mut self,
+        _workflow_id: Uuid,
+        _project: &str,
+        _task_id: Uuid,
+        _started_at: &str,
+    ) -> Result<Vec<Value>, WorkError> {
+        Ok(self.legacy_deadline_actions.clone())
+    }
+    fn retained_resume_receipt(
+        &mut self,
+        _task_id: Uuid,
+        _receipt_id: Uuid,
+        _key: &str,
+    ) -> Result<Option<Value>, WorkError> {
+        Ok(self.retained_resume_receipt.clone())
+    }
     unused!(action_by_source_review, Uuid, Uuid, &str, &str, bool => Result<Option<Value>, WorkError>);
     unused!(insert_workflow_review, &Value => Result<Uuid, WorkError>);
     unused!(insert_readiness_successor, Uuid, Uuid, &str => Result<Uuid, WorkError>);
@@ -488,22 +573,54 @@ impl WorkflowTx for ScriptedTx {
     unused!(owner_source_history, Uuid, &str, &str, &[String], i64 => Result<Vec<Value>, WorkError>);
     unused!(owner_followup_actions, &str, Uuid, &str, &str, &str, &str => Result<Vec<Value>, WorkError>);
     unused!(owner_followup_orphaned, Uuid, &str, &str => Result<bool, WorkError>);
-    unused!(owner_workflow_busy, Uuid => Result<bool, WorkError>);
-    unused!(deadline_retry_count, Uuid => Result<i64, WorkError>);
-    unused!(verification_retries_sum, Uuid, Uuid => Result<i64, WorkError>);
+    fn owner_workflow_busy(&mut self, _workflow_id: Uuid) -> Result<bool, WorkError> {
+        Ok(self.owner_workflow_busy)
+    }
+    fn deadline_retry_count(&mut self, _workflow_id: Uuid) -> Result<i64, WorkError> {
+        Ok(0)
+    }
+    fn verification_retries_sum(
+        &mut self,
+        _workflow_id: Uuid,
+        _review_id: Uuid,
+    ) -> Result<i64, WorkError> {
+        Ok(0)
+    }
     unused!(receipt_review_actions, &str, Uuid, &str, &[String] => Result<Vec<Value>, WorkError>);
-    unused!(latest_review, &str, Uuid => Result<Option<Value>, WorkError>);
+    fn latest_review(
+        &mut self,
+        _project: &str,
+        _task_id: Uuid,
+    ) -> Result<Option<Value>, WorkError> {
+        Ok(self.latest_review.clone())
+    }
     unused!(peer_for_source_review, Uuid, Uuid, Uuid => Result<Option<Value>, WorkError>);
     unused!(decided_action_for_review, Uuid, Uuid => Result<Option<Value>, WorkError>);
     unused!(critic_attempt_binding, &str, Uuid, Uuid => Result<Option<Value>, WorkError>);
-    unused!(owner_capability, => Result<Option<Value>, WorkError>);
-    unused!(insert_control_receipt, &str, Uuid, &str, &str, &str, i64, i64, &Value => Result<(), WorkError>);
+    fn owner_capability(&mut self) -> Result<Option<Value>, WorkError> {
+        Ok(self.owner_capability.clone())
+    }
+    fn insert_control_receipt(
+        &mut self,
+        _project: &str,
+        _task_id: Uuid,
+        _action: &str,
+        _key: &str,
+        _digest: &str,
+        _base_rev: i64,
+        _result_rev: i64,
+        _receipt: &Value,
+    ) -> Result<(), WorkError> {
+        Ok(())
+    }
     unused!(owner_queue_task, &str, Uuid, &str, Uuid, &str, &str => Result<Option<i64>, WorkError>);
     unused!(make_feedback, Uuid, Uuid, &str, &Value => Result<Option<Uuid>, WorkError>);
     fn feedback_by_id(&mut self, feedback_id: Uuid) -> Result<Option<Value>, WorkError> {
         Ok(self.feedbacks.get(&feedback_id).cloned())
     }
-    unused!(clear_pending_review, Uuid, Uuid => Result<u64, WorkError>);
+    fn clear_pending_review(&mut self, _new_id: Uuid, _old_id: Uuid) -> Result<u64, WorkError> {
+        Ok(1)
+    }
     unused!(workflow_root, &str, Uuid => Result<Option<Uuid>, WorkError>);
     unused!(task_workflow, &str, Uuid => Result<Option<Uuid>, WorkError>);
     unused!(continuation_source, &str, Uuid, Uuid => Result<Value, WorkError>);
@@ -544,6 +661,17 @@ impl WorkflowTx for ScriptedTx {
                     request.recipe_digest.as_deref()
                 );
                 request.task_id
+            }
+            WorkflowTransition::ResumeNativeRetry { request, .. } => request.task_id,
+            WorkflowTransition::ReviewPreparation { request, .. } => {
+                return Ok(json!({
+                    "project_alias": request.project_alias,
+                    "task_id": request.task_id.to_string(),
+                    "review_id": Uuid::from_u128(0x9999).to_string(),
+                    "base_revision": request.expected_revision,
+                    "revision": request.expected_revision + 1,
+                    "status": "queued",
+                }));
             }
             _ => panic!("unexpected scripted transition"),
         };
@@ -603,7 +731,7 @@ impl WorkflowTxFactory for ScriptedTxFactory {
         body(&mut tx)
     }
     fn native_timeout_candidates(&self, _: bool, _: &[String]) -> Result<Vec<Value>, WorkError> {
-        Ok(vec![])
+        Ok(self.0.native_timeout_candidates.clone())
     }
     fn peer_verdict_candidates(&self) -> Result<Vec<Value>, WorkError> {
         Ok(vec![])

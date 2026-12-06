@@ -275,4 +275,114 @@ fn prepare_candidate_covers_replay_errors_validation_and_clean_bundle_export() {
         .port
         .prepare_candidate(&preparation_request(), &lease_ok)
         .is_err());
+
+    // 4. Clean preparation scripts full bundle export and prepared.json persistence.
+    let mut fixture5 = DeliveryFixture::new();
+    fixture5.port.config.verifier = PathBuf::from("/etc/hosts");
+    let repo5 = fixture5.preparation_fetch(BASE);
+    fixture5.preparation_ancestry(&repo5, BASE);
+    fixture5.git(
+        Some(&repo5),
+        &["ls-tree", "-r", "-z", "--full-tree", TREE],
+        None,
+        Ok(format!("100644 blob {ADVANCED}\tsrc/lib.rs\0").into_bytes()),
+    );
+    fixture5.git(
+        Some(&repo5),
+        &["cat-file", "blob", ADVANCED],
+        None,
+        Ok(b"pub fn clean() {}\n".to_vec()),
+    );
+    fixture5.git(
+        Some(&repo5),
+        &["rev-parse", &format!("{BASE}^{{tree}}")],
+        None,
+        Ok(format!("{ADVANCED}\n").into_bytes()),
+    );
+    fixture5.git(
+        Some(&repo5),
+        &["show", "-s", "--format=%ct", BASE],
+        None,
+        Ok(b"1700000000\n".to_vec()),
+    );
+    fixture5.git(
+        Some(&repo5),
+        &["commit-tree", TREE, "-p", BASE],
+        Some(format!("Verified Forge workflow {PREPARE}\n").as_bytes()),
+        Ok(format!("{CANDIDATE}\n").into_bytes()),
+    );
+    fixture5.branch_heads(&repo5, &format!("{CANDIDATE}\trefs/heads/feature/fix\n"));
+    let ref_name = format!("refs/forge/external-candidates/{ACTION}");
+    fixture5.git(
+        Some(&repo5),
+        &["update-ref", &ref_name, CANDIDATE],
+        None,
+        Ok(vec![]),
+    );
+    let bundle_path = fixture5.action_path("candidate.bundle");
+    std::fs::create_dir_all(bundle_path.parent().unwrap()).unwrap();
+    std::fs::write(&bundle_path, b"synthetic-bundle-bytes").unwrap();
+    fixture5.git(
+        Some(&repo5),
+        &[
+            "bundle",
+            "create",
+            &bundle_path.to_string_lossy(),
+            &ref_name,
+        ],
+        None,
+        Ok(vec![]),
+    );
+    let canon_repo5 = fixture5.canonical().to_path_buf();
+    let fetch_spec = format!("{ref_name}:{ref_name}");
+    fixture5.git(
+        Some(&canon_repo5),
+        &[
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--",
+            &bundle_path.to_string_lossy(),
+            &fetch_spec,
+        ],
+        None,
+        Ok(vec![]),
+    );
+    let mut diff_args: Vec<&str> = vec!["diff"];
+    diff_args.extend(
+        forge_work::external_review::EXTERNAL_DIFF_FLAGS
+            .iter()
+            .copied(),
+    );
+    diff_args.push(BASE);
+    diff_args.push(CANDIDATE);
+    fixture5.git(
+        Some(&repo5),
+        &diff_args,
+        None,
+        Ok(b"diff --git a/src/lib.rs b/src/lib.rs\n".to_vec()),
+    );
+    fixture5.git(
+        Some(&repo5),
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            BASE,
+            CANDIDATE,
+        ],
+        None,
+        Ok(b"src/lib.rs\0Makefile\0".to_vec()),
+    );
+    let prepared = fixture5
+        .port
+        .prepare_candidate(&preparation_request(), &lease_ok)
+        .unwrap();
+    assert_eq!(prepared["candidate_commit"], CANDIDATE);
+    assert!(fixture5.action_path("prepared.json").exists());
+    fixture5.assert_finished();
 }

@@ -234,4 +234,120 @@ fn command_runner_invocation_stages_plan_defect_peer_and_auth_cleanup() {
     assert!(runner
         .invocation(&l_bad, &ws_lease, false, &InvocationContexts::default())
         .is_err());
+
+    // 5. Grok & Muse invocation fail closed on unauthenticated / unsandboxed paths; feedback.build stages context.
+    struct NoSandboxSup;
+    impl SupervisorPort for NoSandboxSup {
+        fn enforces_coding_sandbox(&self) -> bool {
+            false
+        }
+        fn argv(&mut self, _: &Lease, inv: &Invocation) -> Result<Vec<String>, WorkerError> {
+            Ok(inv.argv.clone())
+        }
+        fn proof(&mut self, unit: &str) -> Result<StopProof, WorkerError> {
+            Ok(StopProof {
+                unit_name: unit.into(),
+                scope_stopped: true,
+                source: "stub".into(),
+                checked_at: "2026-12-01T00:00:00Z".into(),
+            })
+        }
+        fn stop(&mut self, unit: &str) -> Result<StopProof, WorkerError> {
+            self.proof(unit)
+        }
+    }
+
+    let bin_grok = root.join("grok");
+    let bin_muse = root.join("muse");
+    for b in [&bin_grok, &bin_muse] {
+        fs::write(b, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(b, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cfg_gm = parse_config(&json!({
+        "worker_id": "worker-gm",
+        "owner": "forge",
+        "database": {"host": "/run/postgresql", "port": 5432, "name": "forge_agent", "user": "forge_coding_worker"},
+        "account": {"user": "u", "uid": nix::unistd::geteuid().as_raw(), "gid": nix::unistd::getegid().as_raw(), "home": home.to_str().unwrap()},
+        "workspace_root": ws.to_str().unwrap(),
+        "state_root": state.to_str().unwrap(),
+        "projects": {"homelab": repo.to_str().unwrap()},
+        "profiles": {
+            "grok-author": {"backend": "grok", "model": "grok-4", "modes": ["plan", "implement"]},
+            "muse-author": {"backend": "muse", "model": "claude-4", "modes": ["plan", "implement"]},
+        },
+        "binaries": {"grok": bin_grok.to_str().unwrap(), "muse": bin_muse.to_str().unwrap()},
+        "allow_implement": true,
+    }))
+    .unwrap();
+    let gm_digest = cfg_gm.policy_digest();
+    let gm_rp = cfg_gm.resource_profile.clone();
+
+    let mut runner_nosb = CommandRunnerProvider::new(
+        cfg_gm.clone(),
+        Box::new(NoSandboxSup),
+        None,
+        None,
+        None,
+        None,
+        Box::new(StubGit),
+    )
+    .unwrap();
+    for (idx, (prof, backend, model)) in [
+        ("grok-author", "grok", "grok-4"),
+        ("muse-author", "muse", "claude-4"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut l = base_lease.clone();
+        l.attempt_id = format!("22222222-2222-4222-8222-22222222230{idx}");
+        l.agent_profile = prof.into();
+        l.recipe = json!({
+            "version": 2,
+            "backend": backend,
+            "model": model,
+            "mode": "implement",
+            "resource_profile": gm_rp,
+            "generation_token_limit": null,
+            "policy_digest": gm_digest,
+        });
+        assert!(runner_nosb
+            .invocation(&l, &ws_lease, false, &InvocationContexts::default())
+            .is_err());
+    }
+
+    let mut runner_sb = CommandRunnerProvider::new(
+        cfg_gm,
+        Box::new(StubSup),
+        None,
+        None,
+        None,
+        None,
+        Box::new(StubGit),
+    )
+    .unwrap();
+    for (idx, (prof, backend, model)) in [
+        ("grok-author", "grok", "grok-4"),
+        ("muse-author", "muse", "claude-4"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut l = base_lease.clone();
+        l.attempt_id = format!("22222222-2222-4222-8222-22222222240{idx}");
+        l.agent_profile = prof.into();
+        l.recipe = json!({
+            "version": 2,
+            "backend": backend,
+            "model": model,
+            "mode": "implement",
+            "resource_profile": gm_rp,
+            "generation_token_limit": null,
+            "policy_digest": gm_digest,
+        });
+        // No auth file in home -> cleanly fails in stage_native.
+        assert!(runner_sb
+            .invocation(&l, &ws_lease, false, &InvocationContexts::default())
+            .is_err());
+    }
 }
