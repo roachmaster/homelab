@@ -10,8 +10,6 @@ mod error;
 mod tests;
 mod validation;
 
-pub use descriptor::{
-    ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence,
-};
+pub use descriptor::{ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence};
 pub use error::DescriptorError;
 pub use validation::validate_descriptors;

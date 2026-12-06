@@ -1,4 +1,4 @@
-use forge_core::ingress::{
+use crate::ingress::{
     AdmissionDenied, AdmissionPolicy, Envelope, Header, HeaderError, Payload, ResponseHeader,
     RouteKey, MAX_TOKEN_BYTES,
 };
