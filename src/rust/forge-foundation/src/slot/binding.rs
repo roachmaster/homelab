@@ -1,5 +1,3 @@
-//! A port's binding inside one environment.
-
 use crate::{FoundationError, ProviderRef};
 use std::sync::Arc;
 
@@ -45,7 +43,3 @@ impl<T: ?Sized> Slot<T> {
         matches!(self, Self::Bound(_))
     }
 }
-
-#[cfg(test)]
-#[path = "slot_test.rs"]
-mod tests;

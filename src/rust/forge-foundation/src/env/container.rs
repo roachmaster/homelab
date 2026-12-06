@@ -1,5 +1,3 @@
-//! Per-environment containers: stage, freeze, then construct.
-
 use crate::FoundationError;
 use forge_core::bootstrap::{GroupInfo, PreparedGroup, Registry};
 
@@ -72,7 +70,3 @@ impl FrozenEnv {
         self.groups.iter().map(|group| group.id())
     }
 }
-
-#[cfg(test)]
-#[path = "env_test.rs"]
-mod tests;

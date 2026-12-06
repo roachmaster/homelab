@@ -1,5 +1,6 @@
-use super::*;
-use crate::SingletonProvider;
+use std::sync::Arc;
+
+use crate::{FoundationError, SingletonProvider, Slot};
 
 trait Tag: Send + Sync {
     fn read(&self) -> String;

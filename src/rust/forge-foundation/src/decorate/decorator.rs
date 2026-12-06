@@ -1,5 +1,3 @@
-//! Decorators by composition: wrap what a factory creates.
-
 use forge_core::provider::Factory;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -51,7 +49,3 @@ impl CallLog {
         self.0.load(Ordering::SeqCst)
     }
 }
-
-#[cfg(test)]
-#[path = "decorate_test.rs"]
-mod tests;

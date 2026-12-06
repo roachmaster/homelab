@@ -1,5 +1,6 @@
-use super::*;
 use forge_core::bootstrap::{RegistrationError, ValidationError};
+
+use crate::{EnvBuilder, FoundationError};
 
 #[test]
 fn a_complete_plan_freezes_in_dependency_order() {
