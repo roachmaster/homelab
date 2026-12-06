@@ -49,7 +49,7 @@ Other scenarios require substantial redesign before implementation. Remote shell
 
 ## Where it belongs in Homelab
 
-Use the [implemented Rust packages](../../../src/rust/README.md), [bootstrap design](../../architecture/bootstrap-registrars.md) and [hosted-kernel plan](../../architecture/forge-kernel-plan.md) as the destination architecture—not the historical repository's module names.
+Use the [implemented Rust packages](../../src/rust/README.md), [bootstrap design](../architecture/bootstrap-registrars.md) and [hosted-kernel plan](../architecture/forge-system-plan.md) as the destination architecture—not the historical repository's module names.
 
 | Boundary | Current Homelab status | Pi Cluster Control's contribution |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ Use the [implemented Rust packages](../../../src/rust/README.md), [bootstrap des
 
 The proposed request path remains: selected thin adapter or in-process caller → canonical typed envelope plus separately trusted context → shared admission bridge → registered capability handler → task → injected I/O clients. Header routing must not resolve arbitrary dependencies, choose raw shell commands, or bypass admission. The current bridge is synchronous; it does not already supply remote authentication, job scheduling, durability or cancellation enforcement.
 
-At bootstrap, each selected package owns typed configuration and a cohesive factory-group registrar. The application registers groups in declared dependency order, validates/freezes the plan, then explicitly constructs and injects the selected clients. Current bootstrap validates metadata; it does not execute a dependency graph or supervise services. **Factory registration, ingress-operation registration and node enrollment are three different operations.** Peer identities/endpoints belong in a future application-owned configuration boundary; a configured node label is not authenticated identity. [Homelab bootstrap](../../architecture/bootstrap-registrars.md), [DI design](../../architecture/dependency-injection.md)
+At bootstrap, each selected package owns typed configuration and a cohesive factory-group registrar. The application registers groups in declared dependency order, validates/freezes the plan, then explicitly constructs and injects the selected clients. Current bootstrap validates metadata; it does not execute a dependency graph or supervise services. **Factory registration, ingress-operation registration and node enrollment are three different operations.** Peer identities/endpoints belong in a future application-owned configuration boundary; a configured node label is not authenticated identity. [Homelab bootstrap](../architecture/bootstrap-registrars.md), [DI design](../architecture/dependency-injection.md)
 
 Avoid a separate crate for every node operation. Start with cohesive modules in the optional package/application and split only when dependency or release boundaries justify it. The generic core should compile without fleet management, HTTP, k3s, package scanners, shell execution or infrastructure tooling.
 
@@ -107,4 +107,4 @@ These are source-relative locators, not files included in Homelab. Exact private
 | E11 | `forge/forge-test/src/main.cpp:3–11`; `forge-js/test/integrity/lifecycle_integrity.test.js:6–54`; `py/bdd/bdd_to_yaml.py:12–48`; `py/bdd/convert_bdd_yaml_to_step_json.py:25–77` — observed verification and metadata conversion |
 | E12 | `forge-js/package.json:1–16`; `requirements.txt:1–4`; full recursive tree — dependency/license scope |
 
-[All repository reviews](README.md) · [Reuse map](../../architecture/reuse-map.md) · [Hosted-kernel plan](../../architecture/forge-kernel-plan.md)
+[All repository reviews](README.md) · [Reuse map](../architecture/reuse-map.md) · [Hosted-kernel plan](../architecture/forge-system-plan.md)

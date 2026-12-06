@@ -197,7 +197,7 @@ This is an original, narrower implementation of the **observed rendering pattern
 in the reviewed Forge framework: `.forge` text, parse-once/render-many, escaped/raw
 variables, sections/current-parent lookup and schema-before-output validation, method chains and builtin/custom transformations.
 It is not a wholesale copy, drop-in API port or claim that every historical
-`.forge` file is supported. [Review context](../../../docs/reviews/forge/forge-framework.md).
+`.forge` file is supported. [Review context](../../../docs/reviews/forge-framework.md).
 
 **Deliberate differences:** local `Value`/`Schema` types, bounded traversal, strict
 ASCII lookup paths and schema-guided optional shadowing. `Value` belongs only to

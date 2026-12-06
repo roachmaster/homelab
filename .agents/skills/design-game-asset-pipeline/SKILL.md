@@ -5,7 +5,7 @@ description: Design or review the path from authored content to runtime objects 
 
 # Design the game asset pipeline
 
-Start from the [asset pipeline design](../../../docs/architecture/proposals/forge-game-asset-pipeline.md).
+Start from the [asset pipeline design](../../../docs/proposals/forge-game-asset-pipeline.md).
 The pipeline turns editable source into runtime objects that load by identity, validate before they activate, and unload together. No stage skips the one before it.
 
 ## Stages
@@ -73,8 +73,8 @@ identity and activation tick, and preload the recorded inputs during replay.
 
 ## Cross-references
 
-- Asset pipeline design: [forge-game-asset-pipeline.md](../../../docs/architecture/proposals/forge-game-asset-pipeline.md)
-- Entity model: [forge-game-entity-model.md](../../../docs/architecture/proposals/forge-game-entity-model.md)
-- Physics design: [forge-game-physics.md](../../../docs/architecture/proposals/forge-game-physics.md)
+- Asset pipeline design: [forge-game-asset-pipeline.md](../../../docs/proposals/forge-game-asset-pipeline.md)
+- Entity model: [forge-game-entity-model.md](../../../docs/proposals/forge-game-entity-model.md)
+- Physics design: [forge-game-physics.md](../../../docs/proposals/forge-game-physics.md)
 - Pixel-art authoring: [README](../../../src/python/pixel-art/README.md)
 - Gregory study notes: chapter 6 §§6.1–6.2 and chapter 15 §§15.3–15.5

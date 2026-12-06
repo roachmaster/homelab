@@ -6,10 +6,10 @@ the generated playtest adapter. The original scalar path remains a compatibility
 fallback. Current game publication also includes a 32-byte FGP1 player pose and
 5,216-byte FGC1 collision diagnostic buffer; they preserve the v1 world layout.
 
-Source: [wire writer](../../../src/rust/forge-ide-web/src/playtest_wire.rs),
-[pose writer/exports](../../../src/rust/forge-ide-web/src/playtest.rs),
-[collision writer](../../../src/rust/forge-ide-web/src/playtest_collision.rs),
-[generated reader](../../../src/rust/forge-ide-web-host/src/design/playtest_snapshot_browser.rs).
+Source: [wire writer](../../src/rust/forge-ide-web/src/playtest_wire.rs),
+[pose writer/exports](../../src/rust/forge-ide-web/src/playtest.rs),
+[collision writer](../../src/rust/forge-ide-web/src/playtest_collision.rs),
+[generated reader](../../src/rust/forge-ide-web-host/src/design/playtest_snapshot_browser.rs).
 The [engine reference](forge-game-engine.md) distinguishes this shipped slice
 from future desktop and simulation-worker placement.
 

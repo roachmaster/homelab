@@ -191,7 +191,7 @@ Permission-dependent checks only exercise denial where host permissions enforce 
 a special-file fixture explicitly reports a skip when socket creation is denied.
 Linux is the tested host, not evidence of a Raspberry Pi image or Windows conformance.
 
-[Implemented flow diagram](../../../docs/architecture/diagrams/mermaid/README.md#implemented-forge-ide)
+[Implemented flow diagram](../../../docs/diagrams/mermaid/README.md#implemented-forge-ide)
 
 ## Optional remote conversation and project catalogs
 

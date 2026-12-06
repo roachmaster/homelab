@@ -2896,7 +2896,7 @@ fn coding_agent_and_usage_design_readers_serve_only_fixed_pages_and_diagrams() {
             path: "/design/coding-agents",
             heading: "Coding-agent dispatch",
             cross_link: "/design/agent-usage",
-            source_url: "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-coding-agent-dispatch.md",
+            source_url: "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-coding-agent-dispatch.md",
             markers: &[
                 "<strong>Implemented; activation is deployment controlled.</strong>",
                 "generation_token_limit: null",
@@ -2919,7 +2919,7 @@ fn coding_agent_and_usage_design_readers_serve_only_fixed_pages_and_diagrams() {
             path: "/design/agent-usage",
             heading: "Agent usage and token limits",
             cross_link: "/design/coding-agents",
-            source_url: "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-agent-usage.md",
+            source_url: "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-agent-usage.md",
             markers: &[
                 "<strong>Implemented; activation is deployment controlled.</strong>",
                 "generation_token_limit: null",

@@ -38,7 +38,7 @@ pub const UI_ASSET_FILES: &[&str] = &[
 
 pub const DESIGN_DOC_FILES: &[&str] = &[
     "docs/design/implementation-status.md",
-    "docs/architecture/proposals/forge-game-engine.md",
+    "docs/proposals/forge-game-engine.md",
 ];
 
 pub const GLOBAL_TRACKED_FILES: &[&str] = &[

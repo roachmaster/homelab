@@ -218,7 +218,7 @@ fn tracked_repo_mermaid_svgs_all_pass_rust_validator() {
         .unwrap()
         .parent()
         .unwrap();
-    let images = repo_root.join("docs/architecture/diagrams/mermaid/images");
+    let images = repo_root.join("docs/diagrams/mermaid/images");
     let mut checked = 0;
     for entry in std::fs::read_dir(&images).unwrap() {
         let path = entry.unwrap().path();

@@ -14,11 +14,11 @@ actual APIs; the broader dynamic-body design remains future work.
 | Animation | `Animator` derives Idle, Walk, Rise, Fall and Land from the resolved `MotionFrame`. |
 | Publication | Existing FGS1 world snapshot plus same-epoch/tick/player FGP1 pose and separate FGC1 collision diagnostics. |
 
-Source: [runtime](../../../src/rust/forge-game-runtime/src/lib.rs),
-[controller and sweeps](../../../src/rust/forge-game-runtime/src/physics.rs),
-[room queries](../../../src/rust/forge-game-runtime/src/queries.rs),
-[animation](../../../src/rust/forge-game-runtime/src/animation.rs),
-[publication](../../../src/rust/forge-ide-web/src/playtest.rs).
+Source: [runtime](../../src/rust/forge-game-runtime/src/lib.rs),
+[controller and sweeps](../../src/rust/forge-game-runtime/src/physics.rs),
+[room queries](../../src/rust/forge-game-runtime/src/queries.rs),
+[animation](../../src/rust/forge-game-runtime/src/animation.rs),
+[publication](../../src/rust/forge-ide-web/src/playtest.rs).
 
 ## Fixed tick and motion
 
@@ -79,7 +79,7 @@ The generated Debug tools draw them outside the simulation and expose the pose,
 clock, trace and replay state. No sleeping-body state is implemented.
 
 [Landing and publication](../diagrams/mermaid/images/game-physics-animation.svg) ·
-[Diagnostic writer](../../../src/rust/forge-ide-web/src/playtest_collision.rs)
+[Diagnostic writer](../../src/rust/forge-ide-web/src/playtest_collision.rs)
 
 ## Authored data and art
 
@@ -94,8 +94,8 @@ recipe, preserves limb poses, and materializes timing/collider data in each
 level. Optional atlas failure uses primitive drawing without changing physics
 or animation timing. The 4x illustrated atlas retains the same logical footprint.
 
-Source: [level validation](../../../src/rust/forge-game-runtime/src/level.rs) ·
-[cooker](../../../src/python/game-assets/README.md)
+Source: [level validation](../../src/rust/forge-game-runtime/src/level.rs) ·
+[cooker](../../src/python/game-assets/README.md)
 
 ## Factory/provider boundary
 
@@ -120,7 +120,7 @@ No new physics dependency is required by the implemented tile controller.
 
 [Engine reference](forge-game-engine.md) ·
 [Asset pipeline](forge-game-asset-pipeline.md) ·
-[Actual-WASM tests](../../../src/rust/forge-ide-web/tests/playtest-wire.mjs)
+[Actual-WASM tests](../../src/rust/forge-ide-web/tests/playtest-wire.mjs)
 
 The design rationale draws on Gregory, *Game Engine Architecture*, second
 edition, chapter 12 and the study collection retained in Study Notes.

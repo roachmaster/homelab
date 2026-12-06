@@ -5,7 +5,7 @@ description: Add collision shapes, queries, and contacts to the game through the
 
 # Integrate collision detection
 
-Start from the [physics design](../../../docs/architecture/proposals/forge-game-physics.md).
+Start from the [physics design](../../../docs/proposals/forge-game-physics.md).
 The collision world is the structure: it holds the collidable
 set, the static tile grid, and the persistent contact set, and
 every shape, query, and contact goes through it. Nothing
@@ -178,9 +178,9 @@ still a test failure.
 
 ## Cross-references
 
-- Physics design: [forge-game-physics.md](../../../docs/architecture/proposals/forge-game-physics.md)
+- Physics design: [forge-game-physics.md](../../../docs/proposals/forge-game-physics.md)
   (collision world, queries, contact identity, bounds, caveats)
-- Entity model: [forge-game-entity-model.md](../../../docs/architecture/proposals/forge-game-entity-model.md)
+- Entity model: [forge-game-entity-model.md](../../../docs/proposals/forge-game-entity-model.md)
   (phase names, generation tags, event delivery)
 - Animation bridge: [bridge-animation-physics](../bridge-animation-physics/SKILL.md)
   (ground probe, action boxes as phantom queries)

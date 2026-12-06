@@ -16,10 +16,10 @@ This is a local game debugger, not a new remote Forge command endpoint.
 | Debug drawing | Canvas overlays body boxes, contacts, ray hits and event/location information without mutating the game. |
 | Capture and replay | Separate trace/timing JSON exports and the Rust-owned full session recorder/import/playback path. |
 
-Source: [runtime trace](../../../src/rust/forge-game-runtime/src/lib.rs),
-[wire writer](../../../src/rust/forge-ide-web/src/playtest_wire.rs),
-[debug adapter](../../../src/rust/forge-ide-web-host/src/design/playtest_debug_browser.rs),
-[typed adapter declarations](../../../src/rust/forge-ide-web-host/src/design/playtest_browser.rs).
+Source: [runtime trace](../../src/rust/forge-game-runtime/src/lib.rs),
+[wire writer](../../src/rust/forge-ide-web/src/playtest_wire.rs),
+[debug adapter](../../src/rust/forge-ide-web-host/src/design/playtest_debug_browser.rs),
+[typed adapter declarations](../../src/rust/forge-ide-web-host/src/design/playtest_browser.rs).
 
 ## Trace contract
 
@@ -71,8 +71,8 @@ named capture actions. Its bounded command vocabulary includes `pause`,
 execute arbitrary source or expose an `eval`/script console. Input while paused
 can be applied by Step without allowing background frame time to run ticks.
 
-[Playtest host](../../../src/rust/forge-ide-web/src/playtest.rs) ·
-[collision diagnostics](../../../src/rust/forge-ide-web/src/playtest_collision.rs)
+[Playtest host](../../src/rust/forge-ide-web/src/playtest.rs) ·
+[collision diagnostics](../../src/rust/forge-ide-web/src/playtest_collision.rs)
 
 ## Full replay and historical assets
 
@@ -88,8 +88,8 @@ separate replay view. Step, play and restart of that replay do not replace live
 state. The configured host archive is required when an older cooked generation
 is no longer resident; no missing historical data is silently substituted.
 
-[Replay state](../../../src/rust/forge-ide-web/src/playtest_replay.rs) ·
-[replay browser adapter](../../../src/rust/forge-ide-web-host/src/design/playtest_replay_browser.rs) ·
+[Replay state](../../src/rust/forge-ide-web/src/playtest_replay.rs) ·
+[replay browser adapter](../../src/rust/forge-ide-web-host/src/design/playtest_replay_browser.rs) ·
 [asset retention](forge-game-asset-pipeline.md#replay-retention)
 
 ## Verification and remaining work

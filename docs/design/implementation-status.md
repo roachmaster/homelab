@@ -117,7 +117,7 @@ those dependencies and does not change the native-systemd operating boundary.
 
 ## Preserved work queue and planning direction
 
-The [resubmission queue](../../resubmission-queue/README.md) preserves task
+The [resubmission queue](../../deploy/mission-control/preserved-task-queue/README.md) preserves task
 prompts and acceptance criteria collected before a planned database reset. Its
 saved task states and `resubmit` flags describe collection-time intent. They are
 not current completion, deployment or automatic-resubmission decisions. The
@@ -197,7 +197,7 @@ authority for the latest source, checks and activation. This historical checkpoi
 remains for rollback/provenance; updating this reference does not establish a new
 rollout. Optional M27 Jenkins observations retain their separate default-off
 selection and never grant trusted verification or deployment authority. The separate PostgreSQL/queue split is
-a [proposal](https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/postgres-queue-split.md), not an installed
+a [proposal](https://github.com/roachmaster/homelab/blob/main/docs/proposals/postgres-queue-split.md), not an installed
 broker or orchestration service. Native `forge-coding-v10` and external
 `forge-external-db-v2` remain separate contracts.
 
@@ -246,14 +246,14 @@ The current [implementation captures](/design/wireframes) use disposable accepta
 | Mail persistence | PostgreSQL retains threads, ordered messages, queued runs and recall metadata for backend access. | Supported legacy navigation snapshots retain inert draft hints. No Mail UI or polling is active, and there is no durable cross-device Mail-draft table. |
 | Dispatch | Mission Control commits scoped queued work and events. Native workers own isolated CLI processes; Muse claims its external assignments; the database coordinator validates actual results and schedules review/delivery successors. | Notifications only wake discovery. Committed rows, leases, immutable hashes, current grants and actual receipts authorize transitions. The browser never advances workflow state. |
 | Trusted delivery | A separate scoped delivery worker prepares a sanitized same-tree candidate, requests fixed Jenkins checks and records a guarded remote-main receipt. A private journal reconciles lost queue/merge acknowledgements. | Models receive no GitHub/Jenkins credentials. Required gates are `make ci`, `make ui-qa` and the full backend Python suite on the exact reviewed source; GitHub Actions stay disabled. Cancellation needs actual process cleanup. |
-| Jenkins observations | Authenticated `ci.jenkins.*` dispatch, HMAC webhook translation, immutable event records, leased consumer deliveries and monotonic observations use explicit factories and an optional API-owned consumer. | These observations do not authorize CI, review or merge. The default-disabled capability requires M27 and explicit runtime configuration; source support does not establish live activation. See the [Jenkins event contract](https://github.com/roachmaster/homelab/blob/main/docs/architecture/jenkins-events.md). |
-| Queue process split | A [design proposal](https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/postgres-queue-split.md) separates PostgreSQL state from queue delivery and reconciliation. | No message broker, new queue consumer or orchestration microservice is implemented or enabled by that document. Existing committed rows, leases and scoped coordinator admissions remain authoritative. |
+| Jenkins observations | Authenticated `ci.jenkins.*` dispatch, HMAC webhook translation, immutable event records, leased consumer deliveries and monotonic observations use explicit factories and an optional API-owned consumer. | These observations do not authorize CI, review or merge. The default-disabled capability requires M27 and explicit runtime configuration; source support does not establish live activation. See the [Jenkins event contract](https://github.com/roachmaster/homelab/blob/main/src/rust/forge-jenkins/README.md). |
+| Queue process split | A [design proposal](https://github.com/roachmaster/homelab/blob/main/docs/proposals/postgres-queue-split.md) separates PostgreSQL state from queue delivery and reconciliation. | No message broker, new queue consumer or orchestration microservice is implemented or enabled by that document. Existing committed rows, leases and scoped coordinator admissions remain authoritative. |
 | Historical Mail token profile | Earlier runner observations recorded **4,096 context / 1,024 completion / 16 safety margin / 256 minimum follow-up tokens**. | These are dated profile observations, not a fresh GPU/model qualification or active Mail UI promise. New profiles require separate verification; context reservation never guarantees response length. |
 | Coding execution | Root-managed namespace supervisor drops to the approved signed-in CLI UID, zero capabilities and no-new-privileges; scoped worker/reconciler roles, isolated worktree, database-time leases, stop proofs and immutable full results. | Source capability; deployment is separately verified. Expiry/uncertain stop keeps the workspace reserved and requires trusted reconciliation plus explicit user resume. |
 | Agent usage | Codex supported metadata-only allowance/activity; fresh-session per-job counters for both adapters; decimal counters, provenance and stale/unknown states. | Antigravity headless allowance is `unsupported_headless`; external Muse allowance and unsupplied token observations stay Not reported. Account activity is separate from project totals. Context/cost estimates are future work; metadata refresh never generates a model turn. |
 | Recall/cache | The complete selected thread is re-tokenized within its profile. Mail can request llama.cpp prefix-cache reuse; the database remains the transcript authority. | Prefix caching is an optimization, not persistent model memory. A full thread archives for review when follow-up no longer fits. |
 
-The current [external workflow](https://github.com/roachmaster/homelab/blob/main/docs/architecture/external-agent-workflow.md) documents the full Plan → independent review → Implement → code review → Jenkins → merge saga and factory/provider boundaries. [Task envelopes](https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-task-event-envelope.md) records M21 and bounded Rust history.
+The current [external workflow](https://github.com/roachmaster/homelab/blob/main/docs/architecture/external-agent-workflow.md) documents the full Plan → independent review → Implement → code review → Jenkins → merge saga and factory/provider boundaries. [Task envelopes](https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-task-event-envelope.md) records M21 and bounded Rust history.
 
 Read the focused [Chat history](/design/chat-history), [dispatch](/design/chat-dispatch), [Mail](/design/mail) and [workspace recovery](/design/workspace) contracts for the exact DAO/DTO, event and recovery flows.
 
@@ -284,7 +284,7 @@ activation receipt. The subsequent `95651a5` Web rollout above did not apply M27
 
 ## Historical feedback-loop source checkpoint — 20 November 2026
 
-The [feedback-loop implementation](https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-agent-feedback-loop.md)
+The [feedback-loop implementation](https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-agent-feedback-loop.md)
 adds migration15 and `forge-coding-v5`, immutable lease-bound repair feedback,
 independent local/hosted verification, append-only retry runs and a frozen root
 repair budget. The default policy permits three repair rounds, two successive

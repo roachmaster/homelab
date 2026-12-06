@@ -1,7 +1,7 @@
 # Proposed external Muse submission storage
 
 This is an archived, unimplemented intake contract, not the current
-[Muse DB provider](../muse-agent.md) or an executable migration. No migration
+[Muse DB provider](../architecture/muse-agent.md) or an executable migration. No migration
 number, database role or consumer is allocated. Migrations1–19 and their strict
 catalog/privilege verifiers remain unchanged.
 

@@ -16,11 +16,11 @@ a general registry remain future work.
 | Read | Generated playtest I/O worker returns bounded buffers or a correlated failure. |
 | Admit and activate | Rust `Assets` verifies bytes/dependencies and `Loader` constructs a bounded candidate and activates only the newest request at a tick boundary. |
 
-Source: [cooker guide](../../../src/python/game-assets/README.md),
-[cook implementation](../../../src/python/game-assets/cook.py),
-[host asset source](../../../src/rust/forge-ide-web-host/src/assets.rs),
-[Rust asset admission](../../../src/rust/forge-ide-web/src/playtest_asset.rs),
-[level loader](../../../src/rust/forge-ide-web/src/playtest_level.rs).
+Source: [cooker guide](../../src/python/game-assets/README.md),
+[cook implementation](../../src/python/game-assets/cook.py),
+[host asset source](../../src/rust/forge-ide-web-host/src/assets.rs),
+[Rust asset admission](../../src/rust/forge-ide-web/src/playtest_asset.rs),
+[level loader](../../src/rust/forge-ide-web/src/playtest_level.rs).
 
 ## Cooking and identity
 
@@ -41,7 +41,7 @@ relative `--out` symlink. Existing readers can retain the old resolved generatio
 browser bundle. A reader must not re-resolve the symlink between files.
 
 [Cook sequence](../diagrams/mermaid/images/game-asset-pipeline-cook.svg) ·
-[Cooker tests](../../../src/python/game-assets/tests/test_cook.py)
+[Cooker tests](../../src/python/game-assets/tests/test_cook.py)
 
 ## Level and atlas contract
 
@@ -57,9 +57,9 @@ physics owns travel. Timing and collider data stay available even if cosmetic
 loading fails. Atlas metadata requires its PNG, while levels treat the art as
 optional.
 
-Source: [authored levels](../../../src/python/game-assets/examples/levels),
-[level decoder](../../../src/rust/forge-ide-web/src/playtest_level.rs),
-[logical geometry validation](../../../src/rust/forge-game-runtime/src/level.rs).
+Source: [authored levels](../../src/python/game-assets/examples/levels),
+[level decoder](../../src/rust/forge-ide-web/src/playtest_level.rs),
+[logical geometry validation](../../src/rust/forge-game-runtime/src/level.rs).
 
 ## Bytes, readiness and lifetime
 
@@ -98,8 +98,8 @@ archive routes. Import prepares typed missing-generation requests, obtains those
 bytes through the I/O worker, validates them in Rust, then publishes a separate
 replay view. An absent archive cannot guarantee playback of an older release.
 
-[Replay state and archive port](../../../src/rust/forge-ide-web/src/playtest_replay.rs) ·
-[Browser replay adapter](../../../src/rust/forge-ide-web-host/src/design/playtest_replay_browser.rs)
+[Replay state and archive port](../../src/rust/forge-ide-web/src/playtest_replay.rs) ·
+[Browser replay adapter](../../src/rust/forge-ide-web-host/src/design/playtest_replay_browser.rs)
 
 ## Verification and remaining work
 

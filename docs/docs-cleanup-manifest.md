@@ -26,4 +26,4 @@ Files that were only doubtful — including the Rust Jenkins client reference, t
 
 `docs/architecture/templates/` stays under architecture. It is the module starter scaffold, linked from the architecture catalog.
 
-Root entry files `README.md`, `AGENTS.md`, `GEMINI.md`, `AGENT_WORK.md`, and `AGENT_WORK_HISTORY.md` stay at the repository root. `.agents/` skills are not part of this cleanup.
+Root entry files `README.md`, `AGENTS.md`, `GEMINI.md`, `AGENT_WORK.md`, and `AGENT_WORK_HISTORY.md` stay at the repository root. `.agents/` skills were not reorganized. Six skill files only had links retargeted onto the paths above so those links still resolve.

@@ -31,10 +31,10 @@ localhost tests are distinct from deployment and credential provisioning in the
 [service inventory](forge-ide-system-inventory.yaml). See the
 [current implementation inventory](forge-framework-blueprint.md#current-implementation).
 
-[Source ledger](forge-system-sources.md) · [Plan diagram](diagrams/07-hosted-system-plan.svg) ·
+[Source ledger](forge-system-sources.md) · [Plan diagram](../diagrams/07-hosted-system-plan.svg) ·
 [Existing bootstrap](bootstrap-registrars.md) · [Current disk client](../../src/rust/forge-system/README.md)
 
-The [Pi Cluster Control review](../reviews/forge/pi-cluster-control.md) supplies historical node/coordinator use cases for this sequence. Its cluster behavior remains specification, not an implemented control plane; it adds no mandatory crate, transport or provisioning dependency.
+The [Pi Cluster Control review](../reviews/pi-cluster-control.md) supplies historical node/coordinator use cases for this sequence. Its cluster behavior remains specification, not an implemented control plane; it adds no mandatory crate, transport or provisioning dependency.
 
 The next foundations now have a [detailed module/interface proposal](foundation-interfaces.md)
 and [Rust contract sketches](foundation-contracts.md). They refine bounded jobs,

@@ -4,7 +4,7 @@
 
 These source implementation views document explicitly selected `content-v2`
 and preserved `legacy-v1` work. They do not claim live activation or a non-Git
-CI/publication adapter. See the [identity reference](../../content-identity.md)
+CI/publication adapter. See the [identity reference](../../architecture/content-identity.md)
 and [portal reader](https://portal.thedevex.com/design/content-identity).
 
 | View | Editable source | Rendered diagram |
@@ -39,38 +39,38 @@ Editable Mermaid sources and committed SVGs for the current Forge framework. **M
 
 UML-like notation abbreviates Rust, not a generated API reference. Dashed hollow-triangle arrows mean trait implementation; diamonds mean ownership; other labeled arrows show construction or use. Type parameters are omitted from class names for readability: the actual contracts include `Factory<T>` and `InstanceProvider<T>`, and the concrete containers are generic. `InstanceProvider::Lease<'a>` is a borrow-tied **GAT** promising `Deref`, not a dyn-compatible universal provider. `Singleton` owns one prebuilt value per provider and returns a borrow; `Transient` retains its factory and constructs an `OwnedLease` on each acquisition. Associated errors are preserved in `Result`.
 
-`Task` and `IoClient` have independent normal dependency graphs. A pure task requires no client. `ListCurrentTask<C>` demonstrates constructor-injected client use, not a dependency of the Task contract on disk. The client accepts the task's prepared typed request. See the [actual Rust API](../../../../src/rust/README.md), [provider contracts](../../../../src/rust/forge-provider/src/lib.rs) and [disk consumer](../../../../src/rust/examples/forge-bootstrap-demo/src/disk.rs).
+`Task` and `IoClient` have independent normal dependency graphs. A pure task requires no client. `ListCurrentTask<C>` demonstrates constructor-injected client use, not a dependency of the Task contract on disk. The client accepts the task's prepared typed request. See the [actual Rust API](../../../src/rust/README.md), [provider contracts](../../../src/rust/forge-provider/src/lib.rs) and [disk consumer](../../../src/rust/examples/forge-bootstrap-demo/src/disk.rs).
 
 `DescribeCommand` is independent of `Task`: `NodeTask<C>` implements both,
 while discovery implements description without Task and the older list-current
 Task need not expose metadata. Static per-operation descriptors own names/help
 and semantic argument types/presence; they are not reflection over Rust input
 fields. The terminal owns its help-option syntax and renders only the admitted
-catalog. See [command descriptions](../../../../src/rust/forge-core/README.md).
+catalog. See [command descriptions](../../../src/rust/forge-core/README.md).
 
 ## M02 — Implemented bootstrap
 
 ![Implemented disk registrar, freeze and explicit singleton assembly](images/m02-bootstrap.svg)
 
-This is the successful `DiskApplication` assembly path. The disk registrar is an ordinary package function returning a typed cohesive factory group, not a universal registrar trait. Registration validates configuration syntax without filesystem I/O. Consuming registry operations own metadata and typed tuples together; a conflict returns the unchanged original and incoming group. Freeze validates declared dependency availability/order; it is not an automatic graph executor or route-descriptor coverage checker. Factory creation is explicit after freeze; errors return no assembled application. The application itself wraps the singleton in `Rc`; the handle arrow is ownership shorthand, not a provider method returning `Rc`. The shown singleton path does not eagerly create transient instances. See [bootstrap contracts and limits](../../bootstrap-registrars.md).
+This is the successful `DiskApplication` assembly path. The disk registrar is an ordinary package function returning a typed cohesive factory group, not a universal registrar trait. Registration validates configuration syntax without filesystem I/O. Consuming registry operations own metadata and typed tuples together; a conflict returns the unchanged original and incoming group. Freeze validates declared dependency availability/order; it is not an automatic graph executor or route-descriptor coverage checker. Factory creation is explicit after freeze; errors return no assembled application. The application itself wraps the singleton in `Rc`; the handle arrow is ownership shorthand, not a provider method returning `Rc`. The shown singleton path does not eagerly create transient instances. See [bootstrap contracts and limits](../../architecture/bootstrap-registrars.md).
 
 ## M03 — Implemented request
 
 ![Implemented list-current request, header admission gates, task and native client](images/m03-disk-request.svg)
 
-The main arrows show **success**, with rejection points annotated rather than alternate executions drawn over the same path. Exact header destination/version lookup precedes admission, which precedes registered payload-kind consistency. Unknown route, denied policy or mismatched variant returns a typed error before calling the task/client. The task prepares `DiskRequest::List`; the injected handle acquires the singleton client; native filesystem inspection preserves paths and sorts entries. I/O errors propagate, not hidden retries. Header routing does not guess from payloads. The demo admission flag is not production authentication, and the current bridge is synchronous and not `Send`/`Sync`-shareable unchanged. A separate change-directory binding updates only client-local state after successful validation. See [typed ingress](../../framework-dsl.md) and [disk semantics](../../../../src/rust/forge-system/README.md).
+The main arrows show **success**, with rejection points annotated rather than alternate executions drawn over the same path. Exact header destination/version lookup precedes admission, which precedes registered payload-kind consistency. Unknown route, denied policy or mismatched variant returns a typed error before calling the task/client. The task prepares `DiskRequest::List`; the injected handle acquires the singleton client; native filesystem inspection preserves paths and sorts entries. I/O errors propagate, not hidden retries. Header routing does not guess from payloads. The demo admission flag is not production authentication, and the current bridge is synchronous and not `Send`/`Sync`-shareable unchanged. A separate change-directory binding updates only client-local state after successful validation. See [typed ingress](../../architecture/framework-dsl.md) and [disk semantics](../../../src/rust/forge-system/README.md).
 
 ## M04 — Local checkpoint and proposed system phases
 
 ![Existing core and disk foundation followed by proposed hosted system phases](images/m04-system-phases.svg)
 
-The foundation, local node/discovery/terminal and explicitly stepped counter jobs are implemented. Teal marks existing code; amber marks proposed phases; gray marks host responsibilities or later gates. Later phase arrows show recommended delivery order, not runtime calls. The narrow M12 node-info proof selects optional mutual-TLS HTTPS on loopback; reachable remote deployment remains future. Jobs are not OS processes, and cancellation is cooperative. The host OS still supplies protected memory, processes and drivers. This is not a bootable kernel or a tested Raspberry Pi deployment. Follow the [researched kernel plan](../../forge-system-plan.md) for acceptance gates and open decisions.
+The foundation, local node/discovery/terminal and explicitly stepped counter jobs are implemented. Teal marks existing code; amber marks proposed phases; gray marks host responsibilities or later gates. Later phase arrows show recommended delivery order, not runtime calls. The narrow M12 node-info proof selects optional mutual-TLS HTTPS on loopback; reachable remote deployment remains future. Jobs are not OS processes, and cancellation is cooperative. The host OS still supplies protected memory, processes and drivers. This is not a bootable kernel or a tested Raspberry Pi deployment. Follow the [researched kernel plan](../../architecture/forge-system-plan.md) for acceptance gates and open decisions.
 
 ## Proposed foundation interfaces
 
-The [module design](../../foundation-interfaces.md) and [Rust contract sketches](../../foundation-contracts.md)
+The [module design](../../architecture/foundation-interfaces.md) and [Rust contract sketches](../../architecture/foundation-contracts.md)
 are the source of semantics for these four views. Broader module/port APIs remain **proposed**; the narrow M07 counter lifecycle is
-now [implemented](../../../../src/rust/forge-local/JOBS.md). Proposed names are not
+now [implemented](../../../src/rust/forge-local/JOBS.md). Proposed names are not
 exported APIs and diagrams do not establish stability. Existing Task, description, I/O, provider and bridge contracts remain
 independent and unchanged.
 
@@ -100,7 +100,7 @@ concurrent; the provider GAT remains a separate non-universal-dyn contract.
 
 ![Implemented local counter lifecycle](images/m07-job-lifecycle.svg)
 
-[Mermaid source](m07-job-lifecycle.mmd). Arrows show allowed state transitions; the [state table](../../foundation-interfaces.md#state-and-cancellation-rules) defines their triggers. Local owner labels are trusted input, not production authentication. This is a state-machine-style flowchart,
+[Mermaid source](m07-job-lifecycle.mmd). Arrows show allowed state transitions; the [state table](../../architecture/foundation-interfaces.md#state-and-cancellation-rules) defines their triggers. Local owner labels are trusted input, not production authentication. This is a state-machine-style flowchart,
 chosen from the renderer's supported Mermaid subset. “Running, cancel requested”
 is a flag on Running, not confirmation of stopping. Queued expiry means never
 started; a runtime overrun requests cooperative cancellation. Terminal states
@@ -123,7 +123,7 @@ HTTPS node-read proof, not disk navigation or job submission. No exactly-once cl
 These views describe an **optional library and runnable development examples**, not
 another deployed application or a new Forge terminal command. The library exposes reusable config/factory/registrar integration and has exactly
 two unconditional dependencies: bootstrap and provider contracts. The opt-in
-[single-shot CLI](../../../../src/rust/forge-template/CLI.md) adds only its selected
+[single-shot CLI](../../../src/rust/forge-template/CLI.md) adds only its selected
 contracts and is not pictured in this example-focused view. Its rendering engine
 modules do not import those contracts. Application Task, description and bridge
 imports remain dev-dependencies of the example and optional dependencies of the CLI.
@@ -149,9 +149,9 @@ fresh parsed templates. Provider choice stays with the host; transient acquisiti
 does not reset shared callback state. The engine separates parsing from per-render
 schema/data validation, expression preflight and execution. Custom callbacks are
 trusted native code, not sandboxed or preempted by limits. See the [public API and
-standalone consumer proof](../../../../src/rust/forge-template/README.md#public-forge-integration),
-[all38 builtin semantics](../../../../src/rust/forge-template/METHODS.md) and
-[composition example](../../../../src/rust/forge-template/examples/registered_render.rs).
+standalone consumer proof](../../../src/rust/forge-template/README.md#public-forge-integration),
+[all38 builtin semantics](../../../src/rust/forge-template/METHODS.md) and
+[composition example](../../../src/rust/forge-template/examples/registered_render.rs).
 
 ### M10 — Parse, validate, chain methods, render
 
@@ -173,7 +173,7 @@ bypass it, and literal template text is unchanged. This is not whole-document or
 context-specific HTML safety. The private bounded buffer is returned only on
 success; errors do not return a partial document, but cannot undo trusted callback
 effects. Traversal/output budgets do not preempt callback allocation, blocking,
-panics or destruction. See [limits and compatibility](../../../../src/rust/forge-template/METHODS.md).
+panics or destruction. See [limits and compatibility](../../../src/rust/forge-template/METHODS.md).
 
 ## Remote IDE proposal
 
@@ -258,7 +258,7 @@ The canonical renderer for these SVGs is **`mermaid-rs-renderer` 0.3.1 (`mmdr`)*
 From the repository root, with Rust/Cargo, Node 24 (24.15 or newer) and DejaVu Sans available:
 
 ```bash
-D=docs/architecture/diagrams/mermaid
+D=docs/diagrams/mermaid
 # Documentation tools only; neither modifies the application Cargo workspace.
 cargo install mermaid-rs-renderer --version 0.3.1 --locked --root "$D/.tools"
 npm --prefix "$D" ci --ignore-scripts --no-audit --no-fund
@@ -282,7 +282,7 @@ The typed report becomes YAML only at the optional output boundary. Dashed edges
 are ownership/result annotations, not additional entry points; no callbacks bypass
 the bridge. The local policy flag is not authentication. Filesystem handles prevent
 symlink traversal, not all snapshot/mount races, and parser budgets are not a
-hostile-source execution sandbox. See [actual contracts and limits](../../../../src/rust/forge-ide/README.md).
+hostile-source execution sandbox. See [actual contracts and limits](../../../src/rust/forge-ide/README.md).
 
 ## M12 — Implemented authenticated node-info boundary
 
@@ -303,15 +303,15 @@ connection/request at a time; trusted synchronous callbacks are not preempted.
 The client validates original metadata and target/incarnation. Unknown outcomes
 are not retries, cancellation or durable acceptance. The demo is loopback-only
 with ephemeral in-memory credentials, not a deployed daemon or an implementation
-of all M08 delegation/resource-policy sketches. [Actual API and limits](../../remote-node-info.md).
+of all M08 delegation/resource-policy sketches. [Actual API and limits](../../architecture/remote-node-info.md).
 
 ## M18 — Implemented configured remote IDE agent
 
-This view records the initial configured read-only milestone. The current agent also supports separate `ide.source` reads and explicitly opted-in managed writes; see the [agent guide](../../../../src/rust/forge-agent/README.md) and current M25 view. The initial proof is not the full present capability inventory.
+This view records the initial configured read-only milestone. The current agent also supports separate `ide.source` reads and explicitly opted-in managed writes; see the [agent guide](../../../src/rust/forge-agent/README.md) and current M25 view. The initial proof is not the full present capability inventory.
 
 ![Implemented agent composition and admitted request flow](images/m18-agent-implementation.svg)
 
-[Mermaid source](m18-agent-implementation.mmd) · [Actual API, config and limits](../../../../src/rust/forge-agent/README.md).
+[Mermaid source](m18-agent-implementation.mmd) · [Actual API, config and limits](../../../src/rust/forge-agent/README.md).
 This is the implemented localhost-tested milestone following historical proposal
 M13–M17, not a two-physical-machine deployment claim. The app owns typed command
 sums and configuration. Public registrars stage a homogeneous project factory batch;
@@ -326,7 +326,7 @@ preempted. No remote jobs, mutations or additional verbs are implemented.
 > **Earlier visual snapshot; authoring rule updated 2 November 2026, 14:56 UTC.**
 > M19–M24 and the PDF remain unchanged. In particular M20's authored web-source
 > labels are superseded: application HTML/CSS/JS must be generated from YAML or
-> Rust component declarations. Follow the [current UI skill](../../../../.agents/skills/design-forge-ui/SKILL.md)
+> Rust component declarations. Follow the [current UI skill](../../../.agents/skills/design-forge-ui/SKILL.md)
 > and [updated proposal](../../proposals/forge-ide-ui.md), not the older
 > authored-template/worker-JS advice below. The package and admission boundaries
 > remain useful; these images do not establish an implemented generator.
@@ -377,7 +377,7 @@ preempted. No remote jobs, mutations or additional verbs are implemented.
 
 ## Forge IDE workbench decomposition
 
-[Current specification](../../../design/forge-ide-components/README.md) · [components](../../../design/forge-ide-components/components.md) · [transitions](../../../design/forge-ide-components/transitions.md) · [current layouts](../../../design/forge-ide-wireframes/README.md).
+[Current specification](../../design/forge-ide-components/README.md) · [components](../../design/forge-ide-components/components.md) · [transitions](../../design/forge-ide-components/transitions.md) · [current layouts](../../design/forge-ide-wireframes/README.md).
 
 ### M26 — Components and state ownership
 

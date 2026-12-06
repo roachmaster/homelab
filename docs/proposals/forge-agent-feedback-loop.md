@@ -10,8 +10,8 @@ not be presented as the normal interaction for an autonomous task.
 and deployment are pending.** Migration15, policy `forge-coding-v5`, the review
 worker/DAO flow and browser ABI8 must be rolled out together after the release
 gates pass. This document does not establish that a running host has them.
-It extends the [coding workflow](../coding-admission.md) and follows
-[Forge provider wiring](../../../.agents/skills/wire-forge-providers/SKILL.md).
+It extends the [coding workflow](../architecture/coding-admission.md) and follows
+[Forge provider wiring](../../.agents/skills/wire-forge-providers/SKILL.md).
 The focused portal reader is [/design/agent-feedback-loop](/design/agent-feedback-loop).
 
 ## Why the workflow changed
@@ -211,7 +211,7 @@ push, merge main or recreate a PR after an uncertain acknowledgement.
 | Real agent pilot | No new included-account repair pilot is claimed by this source implementation. Run an explicitly authorized broken-fixture repair after qualification; review evidence before coordinator source edits. |
 
 Run full browser acceptance through `make ui-qa` from the repository root; see
-[its prerequisites and report contract](../../../src/rust/forge-ide-web/tests/browser/README.md).
+[its prerequisites and report contract](../../src/rust/forge-ide-web/tests/browser/README.md).
 `make ui-qa-check`, native tests and generated-JS fixtures support that gate but do
 not substitute for it. Keep run output and Cargo caches outside the source tree,
 record the exact source identity and do not edit the checkout during validation.

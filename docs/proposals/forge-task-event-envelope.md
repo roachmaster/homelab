@@ -5,7 +5,7 @@ Status: implemented in M21 and the ABI12 task reader; deployment remains separat
 The source includes required UUID projections, a separate50-event history page,
 a 256KiB summary budget, 64 bounded cursor bookmarks, explicit First/Previous/Next
 controls, keyed event disclosures and the unchanged 21-entry native milestone
-window. M22 adds the separately scoped [external review/delivery workflow](../external-agent-workflow.md).
+window. M22 adds the separately scoped [external review/delivery workflow](../architecture/external-agent-workflow.md).
 SQL/DAO, Rust protocol/model, host and actual owned browser checks cover these
 paths. Publishing this source does not substitute for live migration/rollout receipts.
 

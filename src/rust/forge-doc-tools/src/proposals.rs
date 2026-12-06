@@ -28,7 +28,7 @@ const AMBER_PALE: Rgb = Rgb::from_hex(0xFFF5E4);
 
 const GH: &str = "https://github.com/roachmaster/homelab";
 const GALLERY: &str =
-    "https://github.com/roachmaster/homelab/tree/main/docs/architecture/diagrams/mermaid";
+    "https://github.com/roachmaster/homelab/tree/main/docs/diagrams/mermaid";
 
 const UI_DIAGRAMS: &[&str] = &[
     "m19-ui-layout",
@@ -182,7 +182,7 @@ fn draw_panel(
 
 fn draw_diagram_box(p: &mut PdfPage, diagram_name: &str) {
     let url =
-        format!("{GH}/blob/main/docs/architecture/diagrams/mermaid/images/{diagram_name}.svg");
+        format!("{GH}/blob/main/docs/diagrams/mermaid/images/{diagram_name}.svg");
     p.draw_link_uri("Open full size SVG", &url, W - M - 78.0, 480.0, 7.1, BLUE);
     p.fill_round_rect(M, 171.0, W - 2.0 * M, 304.0, 8.0, BG);
     p.draw_text(
@@ -206,7 +206,7 @@ fn draw_evidence(p: &mut PdfPage, items: &[(&str, String)], y: f64, gap: f64) {
 /// Build the 8-page Forge IDE UI Architecture Report PDF document.
 pub fn build_forge_ide_ui_doc() -> PdfDocument {
     let base = "175315b4fe1c993f15bb2ff52d824ee4cdaecc88";
-    let proposal = format!("{GH}/blob/main/docs/architecture/proposals/forge-ide-ui.md");
+    let proposal = format!("{GH}/blob/main/docs/proposals/forge-ide-ui.md");
     let skill = format!("{GH}/blob/{base}/.agents/skills/design-forge-front-door/SKILL.md");
     let src = |p: &str| format!("{GH}/blob/{base}/{p}");
     let nav = [
@@ -420,7 +420,7 @@ pub fn build_forge_ide_ui_doc() -> PdfDocument {
 /// Build the 6-page Remote Forge IDE Proposal PDF document.
 pub fn build_remote_ide_doc() -> PdfDocument {
     let base = "a11d327a3fd1aadec232a47f1c7cc8d086a7ef0f";
-    let proposal = format!("{GH}/blob/main/docs/architecture/proposals/remote-ide.md");
+    let proposal = format!("{GH}/blob/main/docs/proposals/remote-ide.md");
     let skill = format!("{GH}/blob/{base}/.agents/skills/design-forge-front-door/SKILL.md");
     let nav = [
         ("Context", "context"),
@@ -585,7 +585,7 @@ where
     F: IoClient<Request = DocFsRequest, Response = DocFsResponse, Error = DocError>,
     P: IoClient<Request = DocProcRequest, Response = DocProcResponse, Error = DocError>,
 {
-    let diagrams_dir = repo_root.join("docs/architecture/diagrams/mermaid/images");
+    let diagrams_dir = repo_root.join("docs/diagrams/mermaid/images");
     let temp = if export_diagram_pdfs {
         match fs.execute(DocFsRequest::CreateTempDir {
             prefix: "forge-proposal-pdf-".into(),
@@ -652,7 +652,7 @@ where
         let pdf_bytes = doc.to_bytes();
         let out: PathBuf = output_path.map(Path::to_path_buf).unwrap_or_else(|| {
             repo_root
-                .join("docs/architecture/proposals")
+                .join("docs/proposals")
                 .join(kind.default_filename())
         });
         fs.execute(DocFsRequest::WriteBytes {

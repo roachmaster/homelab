@@ -3,7 +3,7 @@
 Forge supports an external Muse runner through PostgreSQL. Muse owns its runner
 and compute; Mission Control does not launch its CLI or send email. Bootstrap
 selects a scoped external provider through the normal WorkService factory and
-injects its narrow DAO into WorkStore. The old [intake prototype](proposals/muse-intake-rejected.md)
+injects its narrow DAO into WorkStore. The old [intake prototype](../proposals/muse-intake-rejected.md)
 remains dormant and is not this protocol.
 
 The configured profile is `muse-db-primary`, backend `muse`, model metadata

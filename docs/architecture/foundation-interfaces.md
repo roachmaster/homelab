@@ -19,7 +19,7 @@ promise. Preserve the invariants; earn API stability through implementation,
 consumer tests and failure tests before freezing exact signatures.
 
 This refines the [system plan](forge-system-plan.md), not a replacement for it.
-[Interface sketches](foundation-contracts.md) · [UML-like gallery](diagrams/mermaid/README.md#proposed-foundation-interfaces)
+[Interface sketches](foundation-contracts.md) · [UML-like gallery](../diagrams/mermaid/README.md#proposed-foundation-interfaces)
 
 ## 1. What we keep, and what is actually missing
 
@@ -61,7 +61,7 @@ no ceremonial registrar.
 The proposed normal-import direction is application → capabilities/contracts and
 selected adapters → their consumed contracts. Jobs may depend on access; access
 must not depend on jobs. Remote addresses contain identifiers, not an access
-policy. The [module diagram](diagrams/mermaid/images/m05-foundation-modules.svg)
+policy. The [module diagram](../diagrams/mermaid/images/m05-foundation-modules.svg)
 shows these **proposed** edges, separately from the actual package DAG.
 
 ### Type ownership

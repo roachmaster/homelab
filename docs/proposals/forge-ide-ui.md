@@ -1,6 +1,6 @@
 # Forge IDE UI: implemented browser boundary
 
-**Current repository reference — reviewed 19 November 2026.** The original proposal was implemented and extended. Use the [implementation status](../../design/implementation-status.md), [application guide](../../../src/rust/forge-ide-web/README.md) and [Workbench contract](../../../src/rust/forge-ide-web/WORKBENCH.md) for current behavior. The retained [PDF](forge-ide-ui.pdf) and M19–M24 diagrams are historical proposal snapshots, not current authoring or API instructions.
+**Current repository reference — reviewed 19 November 2026.** The original proposal was implemented and extended. Use the [implementation status](../design/implementation-status.md), [application guide](../../src/rust/forge-ide-web/README.md) and [Workbench contract](../../src/rust/forge-ide-web/WORKBENCH.md) for current behavior. The retained [PDF](forge-ide-ui.pdf) and M19–M24 diagrams are historical proposal snapshots, not current authoring or API instructions.
 
 ## 1. Current application
 
@@ -36,7 +36,7 @@ Local filtering, pane switches and line paging do not issue inspection requests.
 
 The repository browser/WASM ABI is **5**, and the native HTTP protocol remains **1**. The separately dated 18 November live portal checkpoint used ABI 4; this source update does not deploy or enable the new capability. Replace the five generated assets and matching WASM atomically with a verified manifest. The source agent and its configured feature set have an independent release lifecycle.
 
-Manual Mail archive requires the native `chat.mail_archive_enabled` opt-in (false by default), the matching runner/schema migration 0008, and coordinated host/ABI 5 asset rollout with session rotation. The terminal operation records a Manual reason and replays a matching owner/thread/base receipt without advancing its revision again. Older readers cannot decode that reason, so rollback after Manual records exist requires a compatible reader. See [host compatibility](../../../src/rust/forge-ide-web-host/README.md#workbench-asset-compatibility).
+Manual Mail archive requires the native `chat.mail_archive_enabled` opt-in (false by default), the matching runner/schema migration 0008, and coordinated host/ABI 5 asset rollout with session rotation. The terminal operation records a Manual reason and replays a matching owner/thread/base receipt without advancing its revision again. Older readers cannot decode that reason, so rollback after Manual records exist requires a compatible reader. See [host compatibility](../../src/rust/forge-ide-web-host/README.md#workbench-asset-compatibility).
 
 Report-local integer IDs are not filesystem authority or stable bookmarks. Prepared source requests carry accepted report context; source bytes must match the inspected digest. Managed writes additionally require native revision fencing and a durable operation receipt. Unknown write outcomes remain reconcilable rather than being reported as a successful save.
 
@@ -60,4 +60,4 @@ Docs links to `/#chat`, `/#mail` or `/#workbench` select declared existing Rust 
 
 `make ui-check` checks deterministic assets, JS grammar, real WASM and controlled worker/presentation contracts. `make ui-qa` runs the fixed 28-group sandboxed Chrome suite, including real host→mTLS-agent flows and separately labeled controlled Chat/Mail/managed-write fixtures. Native tests, diagram validation and browser screenshots establish different evidence.
 
-Remaining work includes the Studio browser Rust-policy migration, enabling/configuring services and managed writes where intended, and any future LSP/general editor, arbitrary tool execution or multiuser delegation. The current textarea editor and static-web Studio build do not imply those larger capabilities. See the [current status matrix](../../design/implementation-status.md) and [roadmap](../../roadmap/forge-framework.md).
+Remaining work includes the Studio browser Rust-policy migration, enabling/configuring services and managed writes where intended, and any future LSP/general editor, arbitrary tool execution or multiuser delegation. The current textarea editor and static-web Studio build do not imply those larger capabilities. See the [current status matrix](../design/implementation-status.md) and [roadmap](../roadmap/forge-framework.md).

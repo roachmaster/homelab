@@ -168,7 +168,7 @@ fn steps() -> Steps<World> {
                     .chain(ProposalKind::RemoteIde.diagrams().iter())
                 {
                     w.fs.put(
-                        format!("/repo/docs/architecture/diagrams/mermaid/images/{name}.svg"),
+                        format!("/repo/docs/diagrams/mermaid/images/{name}.svg"),
                         r#"<svg xmlns="http://www.w3.org/2000/svg"><rect fill="rgba(23, 108, 104, 0.5)"/></svg>"#,
                     );
                 }
@@ -214,11 +214,11 @@ fn steps() -> Steps<World> {
                 let rem = w.remote_report.as_ref().ok_or("missing remote report")?;
                 let ui_bytes = w
                     .fs
-                    .get(Path::new("/repo/docs/architecture/proposals/forge-ide-ui.pdf"))
+                    .get(Path::new("/repo/docs/proposals/forge-ide-ui.pdf"))
                     .ok_or("missing ui pdf")?;
                 let rem_bytes = w
                     .fs
-                    .get(Path::new("/repo/docs/architecture/proposals/remote-ide-proposal.pdf"))
+                    .get(Path::new("/repo/docs/proposals/remote-ide-proposal.pdf"))
                     .ok_or("missing remote pdf")?;
                 if ui.pages == 8
                     && ui.diagrams_checked == 6

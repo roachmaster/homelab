@@ -14,8 +14,8 @@ archived separately in Muse's long-term storage as `forge-history-export/`
 
 This directory preserves collection-time requests. The original YAML prompts,
 acceptance criteria and `resubmit` flags remain unchanged. Before filing work,
-compare them with [the current system picture](../docs/design/implementation-status.md#preserved-work-queue-and-planning-direction)
-and [the delivery roadmap](../docs/roadmap/forge-framework.md).
+compare them with [the current system picture](../../../docs/design/implementation-status.md#preserved-work-queue-and-planning-direction)
+and [the delivery roadmap](../../../docs/roadmap/forge-framework.md).
 
 - The requested branch cleanup is complete: the consolidated source is in
   `backup/main` / draft PR29, and the task/development refs were deleted after

@@ -5,9 +5,9 @@
 the original design-only status at `2e1300a00da92e9f97bdb1a656c2b182d4219a6c`.
 Work remains optional/default-off until explicitly configured. The live Homelab
 portal now enables the two verified profiles; see the
-[deployment checkpoint](../../design/implementation-status.md#observed-deployment-checkpoint).
+[deployment checkpoint](../design/implementation-status.md#observed-deployment-checkpoint).
 
-The authoritative current contract is [Coding-agent workflow](../coding-admission.md).
+The authoritative current contract is [Coding-agent workflow](../architecture/coding-admission.md).
 It covers exact destinations, bounded DTOs, role grants, execution policy,
 publication, paging, explicit review/resume and failure behavior. The retained
 UML and sequence diagrams below explain responsibility and flow; original
@@ -336,8 +336,8 @@ Still outside this slice: automatic account rotation, purchased-credit fallback,
 automatic Git merge/push, arbitrary user commands/paths and general worktree
 retention/garbage collection. Uncertain or reserved workspaces must not be removed
 by a generic cleanup. See [usage visibility](forge-agent-usage.md),
-[runner operations](../../../deploy/mission-control/agent-runner/README.md) and
-[current source status](../../design/implementation-status.md).
+[runner operations](../../deploy/mission-control/agent-runner/README.md) and
+[current source status](../design/implementation-status.md).
 
 ### Structured defect filing
 

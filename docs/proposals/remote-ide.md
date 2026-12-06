@@ -1,7 +1,7 @@
 # Proposal: Forge IDE across two machines
 
 **Current implementation — reviewed 18 November 2026.** The configured
-[agent](../../../src/rust/forge-agent/README.md) now serves node information,
+[agent](../../src/rust/forge-agent/README.md) now serves node information,
 project inspection, bounded digest-verified source reads and explicitly granted
 Unix managed-project writes over one HTTPS/mTLS command gateway. Managed writes
 require project opt-in, both peer grants and a private workspace owned by a
@@ -10,7 +10,7 @@ maps its `ide.edit_write` operation to the agent's `ide.managed_write` contract.
 
 Automated process fixtures use real localhost processes and temporary credentials.
 Operational deployment and credential lifecycle belong to the
-[service inventory](../forge-ide-system-inventory.yaml), not to a proposal diagram.
+[service inventory](../architecture/forge-ide-system-inventory.yaml), not to a proposal diagram.
 Generic remote jobs, delegation and arbitrary process execution remain outside
 this agent. See the [current implementation diagram](../diagrams/mermaid/images/m18-agent-implementation.svg)
 for the initial configured inspection slice and source for its later extensions.
@@ -28,8 +28,8 @@ at a generic dispatch seam; the application uses private `config`, `dispatch`,
 `forge-ide` remains independent of HTTPS. No core trait signatures changed.
 
 [Visual PDF](remote-ide-proposal.pdf) · [Mermaid/SVG gallery](../diagrams/mermaid/README.md#remote-ide-proposal)
-· [Current network implementation](../remote-node-info.md)
-· [Single-front-door skill](../../../.agents/skills/design-forge-front-door/SKILL.md)
+· [Current network implementation](../architecture/remote-node-info.md)
+· [Single-front-door skill](../../.agents/skills/design-forge-front-door/SKILL.md)
 
 ## 1. The outcome
 
@@ -51,12 +51,12 @@ runtime conversations, not Cargo imports. The current proof still uses loopback.
 
 | Existing code | Verified responsibility | Required next change |
 | --- | --- | --- |
-| [`forge-remote`](../../../src/rust/forge-remote/src/lib.rs) | `NodeCall` wraps `Target`, `Envelope<NodeCommand>` and expiry; `RemoteNodeClient`, `ReadNodeTask`, node-only `Destination` and injected `Authorize` | Keep these public node contracts working; do not claim `Destination` already accepts IDE commands |
-| [`forge-remote-https`](../../../src/rust/forge-remote-https/src/transport.rs) | `HttpsClient`, loopback `HttpsServer::serve_one`, private DTOs, mTLS mapping and one checked POST gateway | Opt-in agent serving lifecycle and IDE codec; non-loopback configuration is new, not an existing option |
-| [`forge_ide::assembly`](../../../src/rust/forge-ide/src/assembly.rs) | `IdeConfig::Native`, `register_ide`, `InspectFactory`; root opening occurs at factory creation after freeze | Add a batch registrar for one typed collection of configured project factories |
-| [`forge_ide::task`](../../../src/rust/forge-ide/src/task.rs) | `InspectTask<C>: Task<Input=InspectRequest, Output=ProjectReport, Error=InspectError>`; `InspectRequest::Project` inspects its configured root | Reuse the task unchanged behind an authorized alias binding; do not inject remote paths into it |
-| [`filesystem` / `syntax` / `model`](../../../src/rust/forge-ide/src/lib.rs) | Injected native List/Read, actual Rust parsing, typed declaration hierarchy and report | Bound remote report serialization/decoding; preserve partial-report status and privacy caveats |
-| [`forge-bootstrap`](../../../src/rust/forge-bootstrap/src/lib.rs), [`forge-provider`](../../../src/rust/forge-provider/src/lib.rs), [`forge-bridge`](../../../src/rust/forge-bridge/src/lib.rs) | Typed staged factory groups, explicit construction/acquisition, header-selected admitted dispatch | Reuse contracts; no universal container, global business enum or mandatory async conversion |
+| [`forge-remote`](../../src/rust/forge-remote/src/lib.rs) | `NodeCall` wraps `Target`, `Envelope<NodeCommand>` and expiry; `RemoteNodeClient`, `ReadNodeTask`, node-only `Destination` and injected `Authorize` | Keep these public node contracts working; do not claim `Destination` already accepts IDE commands |
+| [`forge-remote-https`](../../src/rust/forge-remote-https/src/transport.rs) | `HttpsClient`, loopback `HttpsServer::serve_one`, private DTOs, mTLS mapping and one checked POST gateway | Opt-in agent serving lifecycle and IDE codec; non-loopback configuration is new, not an existing option |
+| [`forge_ide::assembly`](../../src/rust/forge-ide/src/assembly.rs) | `IdeConfig::Native`, `register_ide`, `InspectFactory`; root opening occurs at factory creation after freeze | Add a batch registrar for one typed collection of configured project factories |
+| [`forge_ide::task`](../../src/rust/forge-ide/src/task.rs) | `InspectTask<C>: Task<Input=InspectRequest, Output=ProjectReport, Error=InspectError>`; `InspectRequest::Project` inspects its configured root | Reuse the task unchanged behind an authorized alias binding; do not inject remote paths into it |
+| [`filesystem` / `syntax` / `model`](../../src/rust/forge-ide/src/lib.rs) | Injected native List/Read, actual Rust parsing, typed declaration hierarchy and report | Bound remote report serialization/decoding; preserve partial-report status and privacy caveats |
+| [`forge-bootstrap`](../../src/rust/forge-bootstrap/src/lib.rs), [`forge-provider`](../../src/rust/forge-provider/src/lib.rs), [`forge-bridge`](../../src/rust/forge-bridge/src/lib.rs) | Typed staged factory groups, explicit construction/acquisition, header-selected admitted dispatch | Reuse contracts; no universal container, global business enum or mandatory async conversion |
 
 The local IDE report is a **structural syntax summary**, not a full expression AST,
 type checker or macro evaluator. It includes declaration nesting, traits/impls,
@@ -146,7 +146,7 @@ format version, target/incarnation, route and original request/correlation IDs.
    expected logical target/incarnation. No network address is chosen by task data.
 2. Use **POST `/forge/v1/dispatch`** for both current `node.info` and proposed
    `ide.inspect`; `Forge-Destination` selects the registered operation. Reuse the
-   [actual header projection](../../../src/rust/forge-remote-https/README.md#http-header-projection),
+   [actual header projection](../../src/rust/forge-remote-https/README.md#http-header-projection),
    including version, target, expiry and request/correlation fields. The body carries
    typed arguments only. Do not add `/ide`, `/files` or a controller per task.
 3. mTLS verifies the peer; explicit verified-leaf mapping produces the subject.
@@ -258,4 +258,4 @@ from other Forge repositories. The five new diagrams are canonical Mermaid asset
 the PDF embeds their rendered images and links back here and to source. Existing M11
 and M12 remain the authoritative **implemented** local/network views.
 
-[PDF rebuild instructions](remote-ide-pdf.md) · [Diagram rebuild/validation](../diagrams/mermaid/README.md#rebuild-locally)
+[Visual PDF](remote-ide-proposal.pdf) · [Diagram rebuild/validation](../diagrams/mermaid/README.md#rebuild-locally)

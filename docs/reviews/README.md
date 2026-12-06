@@ -27,8 +27,32 @@ Read-only architectural reviews of 16 related repositories: 15 Forge experiments
 
 ## From evidence to assembly
 
-See the [cross-repository reuse map](../../architecture/reuse-map.md) for consolidated dispositions. Start with the [framework blueprint](../../architecture/forge-framework-blueprint.md), then explore the [diagrams](../../architecture/diagrams/README.md), [architecture decisions](../../architecture/decisions.md), [module-authoring contract](../../architecture/module-authoring.md), and [phased roadmap](../../roadmap/forge-framework.md).
+See the [cross-repository reuse map](../architecture/reuse-map.md) for consolidated dispositions. Start with the [framework blueprint](../architecture/forge-framework-blueprint.md), then explore the [diagrams](../diagrams/README.md), [architecture decisions](../architecture/decisions.md), [module-authoring contract](../architecture/module-authoring.md), and [phased roadmap](../roadmap/forge-framework.md).
 
 Repository-relative source locators in the reports identify reviewed evidence; they are not links to source files in Homelab. Review coverage and limitations are stated per repository.
 
-[Documentation index](../../README.md)
+[Documentation index](../README.md)
+
+<!-- catalog:start -->
+## Catalog
+
+Every file in this section:
+
+- [forge-agent-runtime.md](forge-agent-runtime.md)
+- [forge-bitwave-system.md](forge-bitwave-system.md)
+- [forge-codegen.md](forge-codegen.md)
+- [forge-framework.md](forge-framework.md)
+- [forge-fsm.md](forge-fsm.md)
+- [forge-game-framework.md](forge-game-framework.md)
+- [forge-hpvs.md](forge-hpvs.md)
+- [forge-ios-sdk.md](forge-ios-sdk.md)
+- [forge-llm.md](forge-llm.md)
+- [forge-os.md](forge-os.md)
+- [forge-oss.md](forge-oss.md)
+- [forge-ui-framework.md](forge-ui-framework.md)
+- [forge.md](forge.md)
+- [forge_rust.md](forge_rust.md)
+- [gemini-agents-dashboard-20261119.md](gemini-agents-dashboard-20261119.md)
+- [mission-control.md](mission-control.md)
+- [pi-cluster-control.md](pi-cluster-control.md)
+<!-- catalog:end -->

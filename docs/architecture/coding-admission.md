@@ -1,7 +1,7 @@
 # Coding-agent workflow
 
 Configured autonomous projects use the
-[cross-agent author/reviewer coordinator](proposals/forge-autonomous-agent-workflow.md).
+[cross-agent author/reviewer coordinator](../proposals/forge-autonomous-agent-workflow.md).
 One assignment automatically advances through planning, independent agent review,
 bounded revision, implementation, checks and authorized merge. The manual decision
 operations documented below remain available for manual and legacy tasks.
@@ -19,8 +19,8 @@ Work and Usage remain independently configured. Source implementation and owned
 fixture validation do not certify live activation; see the dated
 [deployment checkpoints](../design/implementation-status.md#observed-deployment-checkpoint).
 
-The [dispatch design](proposals/forge-coding-agent-dispatch.md) and
-[usage design](proposals/forge-agent-usage.md) retain the sequence diagrams and
+The [dispatch design](../proposals/forge-coding-agent-dispatch.md) and
+[usage design](../proposals/forge-agent-usage.md) retain the sequence diagrams and
 explain how the implementation maps to the original design.
 
 ## Portal and ownership
@@ -358,7 +358,7 @@ or reconciler proof.
 
 ## Usage, configuration and rollout
 
-The [usage implementation](proposals/forge-agent-usage.md) separates provider
+The [usage implementation](../proposals/forge-agent-usage.md) separates provider
 allowance/account activity from Forge project job totals. Codex supports bounded
 metadata-only account reads; Antigravity headless allowance is explicitly
 `unsupported_headless`, while real per-job counters can still be recorded.

@@ -9,7 +9,7 @@ explicitly requested.**
 
 This design defines a single, narrow, audited operator contract—`ExternalPlanApproveOverride`—that allows an external `muse-db` workflow stranded in plan-revision exhaustion (e.g., `phase = 'escalated'`, `enabled = false`, last plan review `status = 'revise'`, planning retry event `used = 20 / exhausted`) to proceed to `implement` when the human owner has explicitly accepted the latest plan artifact as-is.
 
-It fits directly into the existing external workflow schema ([0022_external_workflows.sql](../../../deploy/mission-control/sql/migrations/0022_external_workflows.sql)), `muse-db` transport ([0020_external_agent_transport.sql](../../../deploy/mission-control/sql/migrations/0020_external_agent_transport.sql)), retry-event ledger ([0031_retry_events.sql](../../../deploy/mission-control/sql/migrations/0031_retry_events.sql)), event attribution rules ([work_events.py](../../../deploy/mission-control/agent-runner/work_events.py)), and private operator recovery pattern ([work_external_recovery.py](../../../deploy/mission-control/agent-runner/work_external_recovery.py), [work_retry_continuation.py](../../../deploy/mission-control/agent-runner/work_retry_continuation.py)).
+It fits directly into the existing external workflow schema ([0022_external_workflows.sql](../../deploy/mission-control/sql/migrations/0022_external_workflows.sql)), `muse-db` transport ([0020_external_agent_transport.sql](../../deploy/mission-control/sql/migrations/0020_external_agent_transport.sql)), retry-event ledger ([0031_retry_events.sql](../../deploy/mission-control/sql/migrations/0031_retry_events.sql)), event attribution rules ([work_events.py](../../deploy/mission-control/agent-runner/work_events.py)), and private operator recovery pattern ([work_external_recovery.py](../../deploy/mission-control/agent-runner/work_external_recovery.py), [work_retry_continuation.py](../../deploy/mission-control/agent-runner/work_retry_continuation.py)).
 
 ---
 
@@ -42,7 +42,7 @@ Inside one transaction locking `workflows`, `root` task, `source` plan task, `re
    - `w.code_revisions = 0`; `w.state` contains valid 40-hex `base_revision` and `active_review_id == source_review_id`, and contains **none** of `approved_plan`, `candidate`, or `merge_receipt`.
    - No row in `forge_agent.coding_control_receipts` with `action = 'cancel'` on `root_task_id` (proves system escalation, not user cancellation).
 3. **Verified plan-revision exhaustion**:
-   - `forge_external_workflow.reviews` row for `source_review_id` has `target_kind = 'plan'`, `status = 'revise'`, `verdict->>'decision' = 'revise'`, `receipt->>'decision' = 'revise'`, valid `target_json`/`target_sha256` binding `source_task_id == w.active_task_id`, `source_assignment_id == plan_assignment_id`, `source_sha256 == plan_sha256`, and a reconciled stopped native reviewer attempt with valid systemd stop proof (matching [work_retry_continuation.py](../../../deploy/mission-control/agent-runner/work_retry_continuation.py#L130-L157)).
+   - `forge_external_workflow.reviews` row for `source_review_id` has `target_kind = 'plan'`, `status = 'revise'`, `verdict->>'decision' = 'revise'`, `receipt->>'decision' = 'revise'`, valid `target_json`/`target_sha256` binding `source_task_id == w.active_task_id`, `source_assignment_id == plan_assignment_id`, `source_sha256 == plan_sha256`, and a reconciled stopped native reviewer attempt with valid systemd stop proof (matching [work_retry_continuation.py](../../deploy/mission-control/agent-runner/work_retry_continuation.py#L130-L157)).
    - Exhaustion matches **either**:
      - Current retry-event model: `forge_agent.coding_retry_events` row for `(scope_kind='external_workflow', scope_id=workflow_id, kind='planning', phase_id='planning')` has `status = 'exhausted'`, `used = 20`, `attempt_limit = 20`, 20 real rows in `coding_retry_event_admissions` (or adopted `legacy_used` plus real admissions totaling 20), and a failure observation for `review:<source_review_id>`; **or**
      - Pre-M31 legacy budget exhaustion: `w.state->>'escalation_reason'` starts with `'The plan revision budget is exhausted. '` and `w.plan_revisions >= w.snapshot->>'max_plan_revisions'`.
@@ -74,12 +74,12 @@ Inside one transaction locking `workflows`, `root` task, `source` plan task, `re
 - **Forbidden**: External Muse runners (`muse-db` / `muse_events`), native workers (`forge_coding_worker`), delivery workers (`forge_coding_reconciler`), LLM/model tool calls, and the automatic coordinator (`ExternalWorkflowStore.run_once()`). None of these principals receive execute/insert grants or port references for the override.
 
 ### Wiring & Invocation Surfaces (Following `wire-forge-providers`)
-1. **Primary surface (Phase 1 — smallest blast radius, matches [work_external_recovery.py](../../../deploy/mission-control/agent-runner/work_external_recovery.py))**:
+1. **Primary surface (Phase 1 — smallest blast radius, matches [work_external_recovery.py](../../deploy/mission-control/agent-runner/work_external_recovery.py))**:
    - Private operator CLI (`work_external_plan_override.py`, or subcommand alongside `work_external_recovery.py`) running from an installed immutable release under operator host access, acquiring real peer-authenticated `forge_agent` + read/lock `postgres` connections.
    - `ExternalWorkflowStore.approve_plan_override(command)` requires a dedicated bootstrap-injected private grant provider (`plan_override_grant_provider`, or an explicit capability on `recovery_grant_provider`). The HTTP host's normal `WorkServiceFactory` does **not** inject this provider, so no HTTP route or worker can reach it in Phase 1.
 2. **Optional Portal surface (Phase 2, if later requested)**:
    - Admitted through Forge's single header-routed front door with a dedicated destination (`X-Forge-Destination: ide.work.external.plan.approve_override`), authenticated strictly to the session `owner_id` (never caller-supplied).
-   - Existing `forbid_manual_control()` in [work_api.py](../../../deploy/mission-control/agent-runner/work_api.py#L345-L348) stays unchanged for `ide.work.accept`, `ide.work.resume`, `ide.work.plan.decide`, and `ide.work.review.decide`.
+   - Existing `forbid_manual_control()` in [work_api.py](../../deploy/mission-control/agent-runner/work_api.py#L345-L348) stays unchanged for `ide.work.accept`, `ide.work.resume`, `ide.work.plan.decide`, and `ide.work.review.decide`.
 
 ### How Explicit User Acceptance Is Verified
 The override rejects blind workflow-ID approvals. Acceptance is proven by five combined checks:
@@ -94,7 +94,7 @@ The override rejects blind workflow-ID approvals. Acceptance is proven by five c
 ## 3. Immutable Audit Record & Visibility
 
 ### Authoritative Audit Table (`forge_external_workflow.plan_approve_overrides`)
-Proposed in a future migration (e.g., `0038_external_plan_approve_override.sql`, with matching catalog verification update in [verify-external-workflows.sql](../../../deploy/mission-control/sql/management/verify-external-workflows.sql)):
+Proposed in a future migration (e.g., `0038_external_plan_approve_override.sql`, with matching catalog verification update in [verify-external-workflows.sql](../../deploy/mission-control/sql/management/verify-external-workflows.sql)):
 
 - **Columns**:
   - Identity & scope: `override_id uuid PRIMARY KEY DEFAULT gen_random_uuid()`, `owner_id text NOT NULL`, `project_alias text NOT NULL`, `workflow_id uuid NOT NULL UNIQUE`, `root_task_id uuid NOT NULL`.
@@ -109,12 +109,12 @@ Proposed in a future migration (e.g., `0038_external_plan_approve_override.sql`,
 ### Where the Audit Record Is Visible
 1. **PostgreSQL audit log**: Direct query on `forge_external_workflow.plan_approve_overrides` joined to `workflows`, `reviews`, and `forge_external_agent.artifacts`.
 2. **Task event stream (`forge_agent.coding_events` -> `ide.work.events`)**:
-   - Emitted via [work_events.py](../../../deploy/mission-control/agent-runner/work_events.py#L84) `insert_event()` on `root_task_id` (preserving `correlation_id`):
+   - Emitted via [work_events.py](../../deploy/mission-control/agent-runner/work_events.py#L84) `insert_event()` on `root_task_id` (preserving `correlation_id`):
      - **Event N+1 (operator audit event)**: `event_kind = 'checkpoint'`, `actor = {"kind": "operator", "id": owner}`, payload `{stage: "plan_approve_override", override_id, workflow_id, prior_phase: "escalated", prior_review_id, prior_escalation_reason, plan_revisions, retry_event_id, plan_assignment_id, plan_sha256, reason, acceptance_ref, implement_task_id, summary}`. Readable by operators and `muse_events` (which already has `SELECT` on `forge_agent.coding_events`).
      - **Event N+2 (coordinator transition checkpoint)**: `event_kind = 'checkpoint'`, `actor = COORDINATOR_ACTOR`, exact `_public_workflow_progress` shape `{workflow_id, phase: "implement", related_task_id: implement_task_id, summary: "Plan approved by operator override <override_id> (<owner>, plan <sha256[:12]>): <reason>. Implementation queued."}`.
-   - **Strict DTO compatibility**: Because `WorkWorkflowSummary` ([workflow.rs](../../../src/rust/forge-ide-ui/src/protocol/work/workflow.rs#L65-L90)) and `WorkLogEvent` ([work.rs](../../../src/rust/forge-ide-ui/src/protocol/work.rs#L982-L997)) use `#[serde(deny_unknown_fields)]`, Event N+2 makes the override immediately visible in the existing Portal Agents timeline and stage diagram with zero wire-ABI break in Phase 1. In a follow-up UI slice, adding optional `plan_approve_override` fields to `WorkLogEvent` and `WorkWorkflowSummary` (with a matching `_public_plan_approve_override` validator in [work_store.py](../../../deploy/mission-control/agent-runner/work_store.py#L117-L138)) exposes structured override badges in the task header and history.
+   - **Strict DTO compatibility**: Because `WorkWorkflowSummary` ([workflow.rs](../../src/rust/forge-ide-ui/src/protocol/work/workflow.rs#L65-L90)) and `WorkLogEvent` ([work.rs](../../src/rust/forge-ide-ui/src/protocol/work.rs#L982-L997)) use `#[serde(deny_unknown_fields)]`, Event N+2 makes the override immediately visible in the existing Portal Agents timeline and stage diagram with zero wire-ABI break in Phase 1. In a follow-up UI slice, adding optional `plan_approve_override` fields to `WorkLogEvent` and `WorkWorkflowSummary` (with a matching `_public_plan_approve_override` validator in [work_store.py](../../deploy/mission-control/agent-runner/work_store.py#L117-L138)) exposes structured override badges in the task header and history.
 3. **Downstream delivery action intents (`forge_external_workflow.actions`)**:
-   - `w.state['plan_review']` is carried into `verify` and `merge` intents by `_delivery_request(w)` ([work_external_workflow.py](../../../deploy/mission-control/agent-runner/work_external_workflow.py#L713-L715)). Recording `decision: "user_override_approve"` with `override_id`, `actor`, `reason`, `approved_at`, `plan_assignment_id`, `plan_sha256`, and `prior_review_id` keeps the override permanently visible in every downstream delivery receipt without ever claiming Codex approved the plan.
+   - `w.state['plan_review']` is carried into `verify` and `merge` intents by `_delivery_request(w)` ([work_external_workflow.py](../../deploy/mission-control/agent-runner/work_external_workflow.py#L713-L715)). Recording `decision: "user_override_approve"` with `override_id`, `actor`, `reason`, `approved_at`, `plan_assignment_id`, `plan_sha256`, and `prior_review_id` keeps the override permanently visible in every downstream delivery receipt without ever claiming Codex approved the plan.
 
 ---
 
@@ -129,7 +129,7 @@ Proposed in a future migration (e.g., `0038_external_plan_approve_override.sql`,
 
 ## 5. Implement Handoff After Override
 
-The override hands off directly into the existing `muse-db` + M22 implementation pipeline in one atomic transaction—requiring **zero** changes to the Muse runner protocol (`forge_external_agent_api.claim` / `finish`) or delivery worker ([work_external_delivery.py](../../../deploy/mission-control/agent-runner/work_external_delivery.py)):
+The override hands off directly into the existing `muse-db` + M22 implementation pipeline in one atomic transaction—requiring **zero** changes to the Muse runner protocol (`forge_external_agent_api.claim` / `finish`) or delivery worker ([work_external_delivery.py](../../deploy/mission-control/agent-runner/work_external_delivery.py)):
 
 ```mermaid
 sequenceDiagram
@@ -154,10 +154,10 @@ sequenceDiagram
 ```
 
 Key handoff details:
-1. **Satisfies SQL `enqueue_v2` gate naturally**: [0022_external_workflows.sql](../../../deploy/mission-control/sql/migrations/0022_external_workflows.sql#L130) allows `enqueue_v2` for `mode = 'implement'` only when `w.enabled AND w.phase IN ('implement','repair') AND w.active_task_id = t.id AND w.state ? 'approved_plan'`. Persisting `approved_plan = {assignment_id, sha256, content}` and `phase = 'implement'`, `enabled = true` before invoking `enqueue_v2` keeps that SQL gate completely unchanged.
-2. **Exact Muse claim payload**: Reusing `_queue_author(cursor, w, 'implement', artifact, None)` ([work_external_workflow.py](../../../deploy/mission-control/agent-runner/work_external_workflow.py#L696-L711)) writes the canonical v2 `forge_external_workflow.contexts` row (`approved_plan`, `previous_artifact`, `base_revision`, `request_prompt`, `acceptance_criteria`, `result_contract`, `feedback: None`) and emits `pg_notify('forge_external_agent_jobs', '')`.
+1. **Satisfies SQL `enqueue_v2` gate naturally**: [0022_external_workflows.sql](../../deploy/mission-control/sql/migrations/0022_external_workflows.sql#L130) allows `enqueue_v2` for `mode = 'implement'` only when `w.enabled AND w.phase IN ('implement','repair') AND w.active_task_id = t.id AND w.state ? 'approved_plan'`. Persisting `approved_plan = {assignment_id, sha256, content}` and `phase = 'implement'`, `enabled = true` before invoking `enqueue_v2` keeps that SQL gate completely unchanged.
+2. **Exact Muse claim payload**: Reusing `_queue_author(cursor, w, 'implement', artifact, None)` ([work_external_workflow.py](../../deploy/mission-control/agent-runner/work_external_workflow.py#L696-L711)) writes the canonical v2 `forge_external_workflow.contexts` row (`approved_plan`, `previous_artifact`, `base_revision`, `request_prompt`, `acceptance_criteria`, `result_contract`, `feedback: None`) and emits `pg_notify('forge_external_agent_jobs', '')`.
 3. **Main drift safely handled**: The workflow already holds a trusted `w.state['base_revision']` from planning. If `main` moved while the workflow was stranded, Muse's candidate submission hits the existing delivery `prepare` -> `main_changed` -> `_request_rebase()` path automatically, avoiding any new intermediate phase.
-4. **Full downstream gates preserved**: Because `approved_plan` matches the exact 3-key schema validated by `validate_target()` ([work_external_review_context.py](../../../deploy/mission-control/agent-runner/work_external_review_context.py#L57-L61)), independent native Codex `code_review`, protected-gate attestations, exact-source Jenkins `checks`, guarded `merge`, and `post_merge_verifications` execute identically to a reviewer-approved plan.
+4. **Full downstream gates preserved**: Because `approved_plan` matches the exact 3-key schema validated by `validate_target()` ([work_external_review_context.py](../../deploy/mission-control/agent-runner/work_external_review_context.py#L57-L61)), independent native Codex `code_review`, protected-gate attestations, exact-source Jenkins `checks`, guarded `merge`, and `post_merge_verifications` execute identically to a reviewer-approved plan.
 
 ---
 

@@ -5,7 +5,7 @@ description: Wire a character's authored clips to the physics simulation so the 
 
 # Bridge animation and physics
 
-Start from the [physics design](../../../docs/architecture/proposals/forge-game-physics.md)
+Start from the [physics design](../../../docs/proposals/forge-game-physics.md)
 and an approved recipe made with
 [build-pixel-character-base](../build-pixel-character-base/SKILL.md).
 The bridge has one rule: **physics owns world position; animation
@@ -201,9 +201,9 @@ visible double-motion or a silent hitbox mismatch.
 
 ## Cross-references
 
-- Physics design: [forge-game-physics.md](../../../docs/architecture/proposals/forge-game-physics.md)
+- Physics design: [forge-game-physics.md](../../../docs/proposals/forge-game-physics.md)
   (ownership table, units/spaces, contact identity, phase mapping)
-- Entity model: [forge-game-entity-model.md](../../../docs/architecture/proposals/forge-game-entity-model.md)
+- Entity model: [forge-game-entity-model.md](../../../docs/proposals/forge-game-entity-model.md)
   (phase names, generation tags)
 - Gregory study notes (study-notes repo): chapter 11 §§11.4, 11.7,
   11.11 and chapter 12 §§12.3, 12.5

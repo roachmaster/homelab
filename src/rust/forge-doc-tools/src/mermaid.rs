@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 /// Pinned `mermaid-rs-renderer` version string checked before rendering.
 pub const EXPECTED_RENDERER: &str = "mmdr 0.3.1";
 
-/// All 48 registered Mermaid diagram stems under `docs/architecture/diagrams/mermaid/`.
+/// All 48 registered Mermaid diagram stems under `docs/diagrams/mermaid/`.
 pub const MERMAID_SOURCES: [&str; 48] = [
     "m01-contracts",
     "m02-bootstrap",

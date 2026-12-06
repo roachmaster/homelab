@@ -6,9 +6,9 @@
 relays, provider adapters, collector and storage now exist. Optional configuration
 still governs enablement. The live Homelab profiles were verified through real
 tasks, stored results and truthful provider metadata; see the
-[deployment checkpoint](../../design/implementation-status.md#observed-deployment-checkpoint).
+[deployment checkpoint](../design/implementation-status.md#observed-deployment-checkpoint).
 
-See [Coding-agent workflow](../coding-admission.md) for execution, role fences,
+See [Coding-agent workflow](../architecture/coding-admission.md) for execution, role fences,
 result paging and explicit review/resume. The original diagram stereotypes below
 are retained design history; the implementation mapping here is authoritative.
 
@@ -113,7 +113,7 @@ Migration `0010` implements:
 This replaces the original four proposed historical sample-table names. There
 is no general historical usage import or arbitrary cumulative-session importer.
 Worker/reconciler execute-only role fences and runner/GPU separation are defined
-in the [current workflow](../coding-admission.md#database-fences).
+in the [current workflow](../architecture/coding-admission.md#database-fences).
 
 ## 5. Exact accounting, ordering and failure behavior
 

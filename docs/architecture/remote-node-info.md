@@ -183,5 +183,5 @@ Primary API references (facts about protocols/libraries, not endorsements of our
 
 [Typed contract](../../src/rust/forge-remote/README.md) ·
 [Adapter API and usage](../../src/rust/forge-remote-https/README.md) ·
-[Mermaid source](diagrams/mermaid/m12-remote-node-info.mmd) ·
-[Rendered SVG](diagrams/mermaid/images/m12-remote-node-info.svg).
+[Mermaid source](../diagrams/mermaid/m12-remote-node-info.mmd) ·
+[Rendered SVG](../diagrams/mermaid/images/m12-remote-node-info.svg).

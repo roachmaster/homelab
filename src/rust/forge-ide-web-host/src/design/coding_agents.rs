@@ -66,7 +66,7 @@ pub(super) const DISPATCH: &[Node] = &[
         element!(P; text("Each root assignment has one compact task row. Its reader shows the full immutable task correlation, actual reviewer/source links and typed workflow phase. M21 generates every event UUID and derives its correlation from the owning task; client request IDs and idempotency keys keep their separate meanings.")),
         element!(P; text("Rust retains one 50-event page, a 256KiB summary budget and 64 cursor bookmarks. First, Previous and Next reach older history without growing an in-memory log. Exact event identity/time and provenance live in keyboard/touch disclosures whose open state survives refresh. Native current-attempt milestones keep their separate 21-entry limit.")),
         element!(P; text("Native attempt summaries, Muse assignment/generation summaries and Forge coordinator workflow summaries are separate typed DTOs. The DAO checks actual task/assignment/workflow membership before projecting a summary or linked task. Arbitrary payloads and foreign identities never become process proof or review authority.")),
-        element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-task-event-envelope.md"]; text("Trace identity, paging and migration contract →")),
+        element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-task-event-envelope.md"]; text("Trace identity, paging and migration contract →")),
     ),
     element!(Section [Id = "flow", Class = "design-section", AriaLabelledby = "flow-title"];
         element!(H2 [Id = "flow-title"]; text("Retained native and manual execution path")),
@@ -524,7 +524,7 @@ pub(super) const DISPATCH: &[Node] = &[
         element!(Nav [Class = "section-nav", AriaLabel = "Related coding-agent design references"];
             element!(A [Href = "/design/agent-usage"]; text("Agent usage and token limits")),
             element!(A [Href = "/design/forge-providers"]; text("Forge plug-and-play")),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-coding-agent-dispatch.md"]; text("Full coding-agent dispatch Markdown")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-coding-agent-dispatch.md"]; text("Full coding-agent dispatch Markdown")),
         ),
     ),
 ];
@@ -853,7 +853,7 @@ pub(super) const USAGE: &[Node] = &[
         element!(Nav [Class = "section-nav", AriaLabel = "Related agent usage design references"];
             element!(A [Href = "/design/coding-agents"]; text("Coding-agent dispatch")),
             element!(A [Href = "/design/forge-providers"]; text("Forge plug-and-play")),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-agent-usage.md"]; text("Full agent usage Markdown")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-agent-usage.md"]; text("Full agent usage Markdown")),
         ),
     ),
 ];

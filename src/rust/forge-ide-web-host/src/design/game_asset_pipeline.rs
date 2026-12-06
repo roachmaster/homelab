@@ -86,7 +86,7 @@ pub(super) const BODY: &[Node] = &[
         element!(P; text("Implemented checks cover reproducible cooking, host path/hash admission, stale request generations, required-asset rejection, optional-art fallback, level replacement and replay across both levels. A deployment must separately configure any alternate source or retained replay archive it intends to use.")),
         element!(P; text("Load the atlas using its manifest and logical pivot. Physics consumes validated tile geometry, body collider mappings, and surface IDs. The 4× atlas scale changes the rendered artwork while collision stays in logical units.")),
         element!(Nav [Class = "section-nav", AriaLabel = "Related game designs"];
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-game-asset-pipeline.md"]; text("Full asset pipeline implementation reference")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-game-asset-pipeline.md"]; text("Full asset pipeline implementation reference")),
             element!(A [Href = "/design/game-studio"]; text("Game engine design")),
             element!(A [Href = "/design/game-physics"]; text("Game physics design")),
             element!(A [Href = "/design/forge-workers/playtest"]; text("Playtest worker flow")),

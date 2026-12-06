@@ -122,9 +122,8 @@ review reports through the scoped database contract. The catalog supplies its
 advertised readiness/capabilities, and New task offers it only when available.
 This does not imply a Mission Control Muse CLI/email runner or reported account
 allowance. The typed declaration lives in
-`src/generate/application/external_agents.rs`. The separate
-[Muse email proposal](../../../docs/architecture/muse-email-transport.md)
-does not describe the current active integration.
+`src/generate/application/external_agents.rs`. The live external integration is the
+[Muse database provider](../../../docs/architecture/muse-agent.md).
 
 Browsers that support the native leave warning can show it when a draft,
 conversation or Workbench context is open. The browser supplies the wording.

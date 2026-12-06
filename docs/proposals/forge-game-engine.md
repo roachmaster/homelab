@@ -86,8 +86,8 @@ Source: [runtime API](https://github.com/roachmaster/homelab/blob/main/src/rust/
 | Art and animation | The 4x illustrated Scout atlas is cooked; runtime selects idle/walk/rise/fall/landing frames. | Combat, climbing, rope, ladder, ledge and barrel artwork is not proof of playable mechanics. |
 | Audio / 3D / networking | Not implemented by this game slice. | Separate audio lifecycle, 3D importer/rendering and multiplayer protocols remain future work. |
 
-The [physics reference](https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-game-physics.md)
-and [asset reference](https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-game-asset-pipeline.md)
+The [physics reference](https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-game-physics.md)
+and [asset reference](https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-game-asset-pipeline.md)
 record the actual current contracts and limits.
 
 ## Forge project and build APIs
