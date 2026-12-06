@@ -1,4 +1,4 @@
-use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
+use crate::provider::{Factory, InstanceProvider, Singleton, Transient};
 use std::{cell::Cell, convert::Infallible, rc::Rc};
 
 #[test]
