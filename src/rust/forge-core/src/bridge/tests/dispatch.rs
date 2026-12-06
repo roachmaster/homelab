@@ -1,5 +1,5 @@
-use forge_core::bridge::{Bridge, DispatchError, DuplicateRoute, RegistryBuilder};
-use forge_core::ingress::{AdmissionDenied, Envelope, Header, Payload, RouteKey};
+use crate::bridge::{Bridge, DispatchError, DuplicateRoute, RegistryBuilder};
+use crate::ingress::{AdmissionDenied, Envelope, Header, Payload, RouteKey};
 use std::{cell::Cell, error::Error, fmt};
 
 #[derive(Debug)]
