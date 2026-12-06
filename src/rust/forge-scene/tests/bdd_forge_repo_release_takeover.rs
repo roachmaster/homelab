@@ -42,7 +42,7 @@ fn valid_checkpoint(http_status: u16, grace_seconds: u64) -> DeliveryCheckpoint 
         expected_main: "b".repeat(40),
         cleanup_branches: vec!["forge/cleanup-bdd".into()],
         deploy: DeployChecklistInput {
-            generated_config_path: "deploy/mission-control/portal.env".into(),
+            generated_config_path: "src/resources/deploy/mission-control/portal.env".into(),
             verify_config_path_exists: true,
             expected_unauth_http_status: http_status,
             restart_services: vec![
@@ -83,7 +83,7 @@ fn steps() -> Steps<World> {
                 "/repo/checkpoint.json",
                 serde_json::to_vec(&valid_checkpoint(401, 15)).unwrap(),
             );
-            fs.seed("/repo/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
+            fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
             let reg = Registry::new()
                 .register(
                     register_repo_tools_with(
@@ -133,7 +133,7 @@ fn steps() -> Steps<World> {
                     "/repo/bad-cp.json",
                     serde_json::to_vec(&valid_checkpoint(403, 0)).unwrap(),
                 );
-                fs.seed("/repo/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
+                fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
                 w.validation_err = run_release_procedure(
                     &fs,
                     &proc,

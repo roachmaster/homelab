@@ -27,8 +27,8 @@ use crate::verifier_parity::VerifierAstPort;
 
 pub const OLD_HELPER: &str = "80d0edca103852fca1474245516f2cc56894ebe94857bd5af6d9dd70bd92927d";
 pub const M38_PATHS: [&str; 2] = [
-    "deploy/mission-control/agent-runner/work_external_plan_override.py",
-    "deploy/mission-control/sql/migrations/0038_external_plan_approve_override.sql",
+    "src/resources/deploy/mission-control/agent-runner/work_external_plan_override.py",
+    "src/resources/deploy/mission-control/sql/migrations/0038_external_plan_approve_override.sql",
 ];
 pub(super) const NATIVE_VERSION: &str = "forge-native-jenkins-v3";
 
@@ -577,7 +577,7 @@ impl ActivePublicationSelector {
             || ancestors[5].parent() != Some(Path::new("/opt/homelab-forge/releases"))
             || module
                 != ancestors[5]
-                    .join("source/deploy/mission-control/agent-runner/work_publication.py")
+                    .join("source/src/resources/deploy/mission-control/agent-runner/work_publication.py")
         {
             return Err(store("Publication runtime is not immutable"));
         }

@@ -96,13 +96,13 @@ fn helper_policy_enforces_profile_path_sets_and_common_gate_files() {
         ("src/rust/forge-core/tests/contracts.rs", true, true, true),
         ("src/rust/forge-core/Cargo.toml", true, true, true),
         (
-            "deploy/mission-control/agent-runner/work_delivery_ops.py",
+            "src/resources/deploy/mission-control/agent-runner/work_delivery_ops.py",
             false,
             true,
             true,
         ),
         (
-            "deploy/mission-control/sql/migrations/0041_branch.sql",
+            "src/resources/deploy/mission-control/sql/migrations/0041_branch.sql",
             false,
             false,
             true,

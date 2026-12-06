@@ -265,7 +265,7 @@ CREATE FUNCTION forge_agent.delivery_main_receipt_valid(p_request jsonb,p_receip
  AND p_receipt->>'provider'='jenkins' AND p_receipt->>'result'='SUCCESS' AND p_receipt->'result_version'='2'::jsonb AND p_receipt->'cleanup_confirmed'='true'::jsonb
  AND p_receipt->>'bundle_sha256'~'^[0-9a-f]{64}$' AND p_receipt->>'check_receipt_sha256'~'^[0-9a-f]{64}$' AND p_receipt->>'log_sha256'~'^[0-9a-f]{64}$'
  AND p_receipt->'coverage'='{"scope":"main","browser":"required","database":"required_zero_skips","backend_suites":"all_four"}'::jsonb
- AND p_receipt->'checks'='[{"index":0,"argv":["/usr/bin/make","ci-verified"],"returncode":0},{"index":1,"argv":["/usr/bin/make","ui-qa"],"returncode":0},{"index":2,"argv":["/usr/bin/python3","-B","deploy/mission-control/backend-suites.py","--scope","main"],"returncode":0}]'::jsonb) IS TRUE
+ AND p_receipt->'checks'='[{"index":0,"argv":["/usr/bin/make","ci-verified"],"returncode":0},{"index":1,"argv":["/usr/bin/make","ui-qa"],"returncode":0},{"index":2,"argv":["/usr/bin/python3","-B","src/resources/deploy/mission-control/backend-suites.py","--scope","main"],"returncode":0}]'::jsonb) IS TRUE
 $fn$;
 CREATE FUNCTION forge_agent.delivery_own_cleanup(p_id uuid,p_request jsonb,p_receipt jsonb,p_commit text) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $fn$
  SELECT(CASE WHEN p_request IS NULL THEN p_receipt->'process_started'='false'::jsonb ELSE

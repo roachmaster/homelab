@@ -219,7 +219,7 @@ number of test runs — cutting combinations saves little warm time.
 
 At that measured checkpoint, both CI systems violated the spec:
 
-- **Jenkins** (`deploy/mission-control/jenkins/verify-candidate.py`):
+- **Jenkins** (`src/resources/deploy/mission-control/jenkins/verify-candidate.py`):
   CHECKS is exactly three, all run pre-merge on candidates: `make ci`,
   `make ui-qa` (headless Chrome — out of memory), and the agent-runner
   Python unittests.
@@ -339,8 +339,8 @@ together against actual supervisor request/result records.
 | Profile/scope | Exact execution rows, in order | Logical hosted checks |
 |---|---|---|
 | v1, every scope | `make ci`; `make ui-qa`; agent-runner unittest discovery | `check`, `real-browser`, `pr-fast-gate` |
-| v2 branch/detached | `make ci-preflight`; `make ci`; `python3 -B deploy/mission-control/backend-suites.py --scope branch` | `source-preflight`, `check`, `in-memory-backend` |
-| v2 main | `make ci-verified`; `make ui-qa`; `python3 -B deploy/mission-control/backend-suites.py --scope main` | `check`, `real-browser`, `backend-suites` |
+| v2 branch/detached | `make ci-preflight`; `make ci`; `python3 -B src/resources/deploy/mission-control/backend-suites.py --scope branch` | `source-preflight`, `check`, `in-memory-backend` |
+| v2 main | `make ci-verified`; `make ui-qa`; `python3 -B src/resources/deploy/mission-control/backend-suites.py --scope main` | `check`, `real-browser`, `backend-suites` |
 
 The executable paths in protected records are `/usr/bin/make` and
 `/usr/bin/python3`. Each scope produces three real command records. This keeps

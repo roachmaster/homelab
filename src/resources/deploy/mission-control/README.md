@@ -47,9 +47,9 @@ migrations. Run setup again to apply newly registered migrations and verify the
 installation. The cluster starts after the data mount becomes available.
 
 ```bash
-sudo deploy/mission-control/setup-postgres.sh
-sudo deploy/mission-control/setup-postgres.sh --check
-sudo deploy/mission-control/backup-postgres.sh
+sudo src/resources/deploy/mission-control/setup-postgres.sh
+sudo src/resources/deploy/mission-control/setup-postgres.sh --check
+sudo src/resources/deploy/mission-control/backup-postgres.sh
 ```
 
 The data directory is `/mnt/data/forge-homelab/postgres`. Mission Control uses

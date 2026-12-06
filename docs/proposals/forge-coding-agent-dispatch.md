@@ -336,7 +336,7 @@ Still outside this slice: automatic account rotation, purchased-credit fallback,
 automatic Git merge/push, arbitrary user commands/paths and general worktree
 retention/garbage collection. Uncertain or reserved workspaces must not be removed
 by a generic cleanup. See [usage visibility](forge-agent-usage.md),
-[runner operations](../../deploy/mission-control/agent-runner/README.md) and
+[runner operations](../../src/resources/deploy/mission-control/agent-runner/README.md) and
 [current source status](../design/implementation-status.md).
 
 ### Structured defect filing

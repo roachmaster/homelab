@@ -131,7 +131,7 @@ remain bounded delivery observations, and no retry budget is reset.
 
 ## Jenkins execution and recovery
 
-`deploy/mission-control/jenkins/setup-ci.py --execute` provisions the fixed
+`src/resources/deploy/mission-control/jenkins/setup-ci.py --execute` provisions the fixed
 `forge-exact-candidate` job and a single WebSocket agent. The controller retains
 zero executors. The Jenkins account supervises the agent; candidate checks run
 as the separate `forge_ci` account with no supplementary groups, credential

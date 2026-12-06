@@ -10,7 +10,7 @@ use serde_json::json;
 pub(super) const ACTION: &str = "1a000000-0000-4000-8000-000000000001";
 
 pub(super) fn image() -> String {
-    include_str!("../../../../../deploy/k8s/environments/mission-control/forge-ci.yaml")
+    include_str!("../../../../../src/resources/deploy/k8s/environments/mission-control/forge-ci.yaml")
         .lines()
         .find_map(|line| line.strip_prefix("image: "))
         .unwrap()
@@ -94,20 +94,20 @@ pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> S
     for (name, bytes) in [
         (
             "Chart.yaml",
-            include_bytes!("../../../../../deploy/k8s/charts/forge-runtime-smoke/Chart.yaml")
+            include_bytes!("../../../../../src/resources/deploy/k8s/charts/forge-runtime-smoke/Chart.yaml")
                 .as_slice(),
         ),
         (
             "templates/ci.yaml",
             include_bytes!(
-                "../../../../../deploy/k8s/charts/forge-runtime-smoke/templates/ci.yaml"
+                "../../../../../src/resources/deploy/k8s/charts/forge-runtime-smoke/templates/ci.yaml"
             )
             .as_slice(),
         ),
         (
             "templates/ci-build.yaml",
             include_bytes!(
-                "../../../../../deploy/k8s/charts/forge-runtime-smoke/templates/ci-build.yaml"
+                "../../../../../src/resources/deploy/k8s/charts/forge-runtime-smoke/templates/ci-build.yaml"
             )
             .as_slice(),
         ),

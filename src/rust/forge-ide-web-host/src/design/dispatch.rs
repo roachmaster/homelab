@@ -218,7 +218,7 @@ pub(super) const BODY: &[Node] = &[
             text(" · "),
             element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-host/src/bin/forge-gpu-worker.rs"]; text("Forge worker")),
             text(" · "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/sql/migrations/0005_inference_dispatch.sql"]; text("leased worker SQL API")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/sql/migrations/0005_inference_dispatch.sql"]; text("leased worker SQL API")),
         ),
     ),
 ];

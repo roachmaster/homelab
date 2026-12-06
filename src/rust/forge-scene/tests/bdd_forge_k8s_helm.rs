@@ -385,7 +385,7 @@ fn steps() -> Steps<K8sWorld> {
                 let repo = std::fs::canonicalize(&raw_repo)
                     .map_err(|e| format!("canonicalize repo root: {e}"))?;
                 w.config = K8sConfig::default();
-                w.config.helm.chart_root = repo.join("deploy/k8s/charts");
+                w.config.helm.chart_root = repo.join("src/resources/deploy/k8s/charts");
                 w.recorded_cluster = RecordedLiveSmokeCluster::new();
                 w.recorded_report = None;
                 Ok(())

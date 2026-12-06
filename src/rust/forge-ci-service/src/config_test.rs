@@ -54,7 +54,7 @@ fn validates_loopback_token_paths_and_bounds_purely() {
 #[test]
 fn shipped_example_config_validates_through_binary_loader_and_avoids_portal_port() {
     let example_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../deploy/mission-control/ci-service/ci-service.example.json");
+        .join("../../../src/resources/deploy/mission-control/ci-service/ci-service.example.json");
     let raw = std::fs::read(&example_path).expect("shipped ci-service.example.json readable");
 
     let mem = MemoryFsClient::new();

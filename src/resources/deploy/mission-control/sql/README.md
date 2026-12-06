@@ -53,9 +53,9 @@ migrations as `forge_agent_owner`. Connect as the `forge_agent` operating
 system account to inspect run status through peer authentication.
 
 ```bash
-sudo deploy/mission-control/setup-postgres.sh --check
+sudo src/resources/deploy/mission-control/setup-postgres.sh --check
 sudo -u forge_agent psql -X --host=/var/run/postgresql --dbname=forge_agent \
-  --file=deploy/mission-control/sql/management/run-status.sql
+  --file=src/resources/deploy/mission-control/sql/management/run-status.sql
 ```
 
 Run `apply.sql` with the database role that owns the schema. It takes a transaction-scoped lock, applies pending migrations, and commits their version records with the schema changes. For the next schema change, add the next numbered file and register it in `apply.sql` and `management/verify.sql`. Once a migration has been applied, write a new migration for any correction.
@@ -84,7 +84,7 @@ fails closed and requires review, even when its author intended an equivalent
 expression.
 
 The existing runner integration fixture exercises these checks on a disposable,
-socket-only PostgreSQL 16 cluster. From `deploy/mission-control/agent-runner`, run:
+socket-only PostgreSQL 16 cluster. From `src/resources/deploy/mission-control/agent-runner`, run:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest -v test_workspace_store
@@ -107,8 +107,8 @@ The runner will claim tool calls, enforce sandbox limits, and decide how an inte
 To exercise the constraints on a disposable database:
 
 ```bash
-psql -X --dbname=forge_agent_test --file=deploy/mission-control/sql/apply.sql
-psql -X --dbname=forge_agent_test --file=deploy/mission-control/sql/tests/schema.sql
+psql -X --dbname=forge_agent_test --file=src/resources/deploy/mission-control/sql/apply.sql
+psql -X --dbname=forge_agent_test --file=src/resources/deploy/mission-control/sql/tests/schema.sql
 ```
 
 ## Optional Muse read access
@@ -147,7 +147,7 @@ explicit management command is:
 
 ```bash
 sudo -u postgres psql -X --dbname=forge_agent \
-  --file=deploy/mission-control/sql/management/grant-muse-read-access.sql
+  --file=src/resources/deploy/mission-control/sql/management/grant-muse-read-access.sql
 ```
 
 This command is transactional and repeatable. It refuses an absent account and

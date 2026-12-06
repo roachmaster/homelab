@@ -4,7 +4,7 @@ use serde_json::json;
 
 fn valid_checklist() -> DeployChecklistInput {
     DeployChecklistInput {
-        generated_config_path: "deploy/mission-control/portal.env".into(),
+        generated_config_path: "src/resources/deploy/mission-control/portal.env".into(),
         verify_config_path_exists: false,
         expected_unauth_http_status: 401,
         restart_services: vec!["forge-api".into(), "forge-web".into()],
@@ -96,7 +96,7 @@ fn pre_ci_gate_plans_focused_tests_and_fails_on_missing_config_or_test_error() {
     assert!(!report.checklist.as_ref().unwrap().passed);
 
     // Case 2: seed config file, include AST graph with 1-hop dependent, run focused tests -> Pass.
-    fs.seed("/repo/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
+    fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
     let graph = json!({
         "format_version": 1,
         "complete": true,

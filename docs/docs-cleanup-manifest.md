@@ -27,3 +27,17 @@ Files that were only doubtful — including the Rust Jenkins client reference, t
 `docs/architecture/templates/` stays under architecture. It is the module starter scaffold, linked from the architecture catalog.
 
 Root entry files `README.md`, `AGENTS.md`, `GEMINI.md`, `AGENT_WORK.md`, and `AGENT_WORK_HISTORY.md` stay at the repository root. `.agents/` skills were not reorganized. Six skill files only had links retargeted onto the paths above so those links still resolve.
+
+## Follow-up: root `deploy/` and `tools/`
+
+The repository root is for entry files. Operational trees move under `src/resources/`.
+
+### Moved
+
+| From | To | Why |
+| --- | --- | --- |
+| `deploy/` | `src/resources/deploy/` | Kubernetes charts, environment values, and mission-control material are operational assets, not a root entry and not a language source set. The internal layout (`k8s/`, `mission-control/`, including the preserved task queue) stays intact. |
+
+`src/rust/forge-ide-web-host/deploy/` is the host's own deployment note and stays there.
+
+`AGENT_WORK.md` stays byte-identical, so it still names the pre-move chart paths. Those citations are the frozen operator log, not live paths.

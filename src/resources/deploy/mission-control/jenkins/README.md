@@ -174,8 +174,8 @@ V2 runs three real argv vectors per scope:
 
 | Scope | Stage 1 | Stage 2 | Stage 3 |
 |---|---|---|---|
-| Branch/detached | `/usr/bin/make ci-preflight` | `/usr/bin/make ci` | `/usr/bin/python3 -B deploy/mission-control/backend-suites.py --scope branch` |
-| Main | `/usr/bin/make ci-verified` | `/usr/bin/make ui-qa` | `/usr/bin/python3 -B deploy/mission-control/backend-suites.py --scope main` |
+| Branch/detached | `/usr/bin/make ci-preflight` | `/usr/bin/make ci` | `/usr/bin/python3 -B src/resources/deploy/mission-control/backend-suites.py --scope branch` |
+| Main | `/usr/bin/make ci-verified` | `/usr/bin/make ui-qa` | `/usr/bin/python3 -B src/resources/deploy/mission-control/backend-suites.py --scope main` |
 
 `ci-verified` runs the cheap qualification preflight before the Rust matrix.
 Main then runs real browser QA and the complete services, agent-driver,
@@ -195,7 +195,7 @@ exact checks and hosted tuples. For example, branch configuration adds:
   "checks": [
     ["/usr/bin/make", "ci-preflight"],
     ["/usr/bin/make", "ci"],
-    ["/usr/bin/python3", "-B", "deploy/mission-control/backend-suites.py", "--scope", "branch"]
+    ["/usr/bin/python3", "-B", "src/resources/deploy/mission-control/backend-suites.py", "--scope", "branch"]
   ],
   "required_hosted_checks": [
     ["jenkins/branch", "Forge branch CI v2", "source-preflight"],

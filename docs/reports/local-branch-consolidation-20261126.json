@@ -38,7 +38,7 @@
       "location": "local",
       "unmerged_commits": 3,
       "worktree": "/mnt/data/homelab-build/native-content-identity-20261125",
-      "worktree_status": "?? deploy/mission-control/agent-runner/work_identity_contract.py\n"
+      "worktree_status": "?? src/resources/deploy/mission-control/agent-runner/work_identity_contract.py\n"
     },
     {
       "branch": "fix/agent-handoff-catalog-20261126",

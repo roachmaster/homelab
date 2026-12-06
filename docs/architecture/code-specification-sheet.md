@@ -23,7 +23,7 @@ A behavior is specified only when a scenario names it; the bindings in
 | forge-template | Bounded, typed, schema-checked Mustache-like rendering. Renderers are registered at startup and rendered on demand. |
 | forge-jobs | Durable jobs that plug into any host: front desk and worker share one store; the store opens on first job; tests swap only the store. |
 
-### Work capability (the deploy/ Python migration, in Rust)
+### Work capability (the src/resources/deploy/ Python migration, in Rust)
 
 | Crate | Contract |
 |---|---|
@@ -233,7 +233,7 @@ baseline (86,248 / 161,084) taken before the mantra/BDD pass.
 | forge-postgres | 7.9% | 7.9% (live-DB-gated) |
 
 Pre-existing crates remain 68.8–97.7%. Since `33bac6c7`, `main` has added
-`forge-ci-verifier`, deleted all `deploy/` Python sources (`b3ab834d`), and
+`forge-ci-verifier`, deleted all `src/resources/deploy/` Python sources (`b3ab834d`), and
 added the `mcp_db_task_reads` and `post_merge_recovery` BDD features; rerun
 `cargo llvm-cov --workspace` on a host with `cargo-llvm-cov` installed to
 refresh post-cutover percentages.

@@ -21,7 +21,7 @@ fn root() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .unwrap()
-        .join("deploy/k8s")
+        .join("src/resources/deploy/k8s")
 }
 fn yaml(path: PathBuf) -> Result<Value, String> {
     serde_yaml_ng::from_slice(&fs::read(path).map_err(err)?).map_err(err)

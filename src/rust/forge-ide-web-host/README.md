@@ -102,7 +102,7 @@ Configure the optional `studio` block with the private Studio API `endpoint`,
 its `token_file`, and the separate HTTPS `preview_origin`. The web host checks
 the browser session, CSRF token, and configured project grants before dispatch.
 Open **Forge Studio** from the Game Engine design page or go to `/studio`.
-[Studio service setup](../../../deploy/mission-control/studio/README.md)
+[Studio service setup](../../../src/resources/deploy/mission-control/studio/README.md)
 
 The last qualified live `95651a5` host had no `studio` block. A launcher or static
 Studio page does not establish that its build service is enabled.
@@ -194,7 +194,7 @@ explicitly unsupported in headless mode. The API never exposes account identifie
 Work and Usage remain disabled when their respective configuration is absent.
 
 See [the complete contracts and worker setup](../../../docs/architecture/coding-admission.md)
-and [the runner guide](../../../deploy/mission-control/agent-runner/README.md).
+and [the runner guide](../../../src/resources/deploy/mission-control/agent-runner/README.md).
 The host validates browser ABI15; deploy the matching generated bundle atomically.
 
 Work requests are at most 16 KiB on the wire, with an8 KiB UTF-8 prompt and2 KiB

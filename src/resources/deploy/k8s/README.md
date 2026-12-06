@@ -7,7 +7,7 @@ This directory contains deployment artifacts for Forge's `forge-k8s` capability 
 All cluster bootstrap (`k3s.install`, `helm.install_cli`, `k3s.kubeconfig`, `k3s.namespaces`, `k3s.status`, `k3s.resources`), Helm release management (`helm.template`, `helm.upgrade_install`, `helm.uninstall`, `helm.status`), static contract checks (`helm.contract_check`), and gated smoke verification (`k3s.service_health`, `k3s.live_smoke`) live inside [`src/rust/forge-k8s`](../../src/rust/forge-k8s) as synchronous `Task` implementations orchestrated over typed `IoClient` ports:
 
 - `CliK3sClient` and `CliHelmClient` build explicit `argv` vectors and execute bounded subprocesses through `forge_clients::process::ProcessOps` (`TimeoutPolicy::Bounded`, no `sh -c`, no shell pipes).
-- `PreparedGroup` bootstrap registration stages `K3sConfig` and `HelmConfig` (`deploy/k8s/examples/k8s-config.example.yaml`) with zero I/O before `Registry::freeze()`.
+- `PreparedGroup` bootstrap registration stages `K3sConfig` and `HelmConfig` (`src/resources/deploy/k8s/examples/k8s-config.example.yaml`) with zero I/O before `Registry::freeze()`.
 - Header-routed `Bridge` admission (`K8sAdmissionPolicy`) enforces caller authentication, namespace allowlists, and mutation authority prior to calling any `IoClient`.
 - Kubernetes and Helm remain completely outside `forge-core`, `forge-services`, `forge-terminal` (default features), and `forge-ide`.
 
@@ -48,7 +48,7 @@ version's archive. It dry-runs the upstream defaults locally, checks the values
 exposed by that archive, generates the site overrides when missing, and renders
 the chart with those overrides.
 
-Review and track the outputs in `deploy/k8s/charts/postgres-release/`.
+Review and track the outputs in `src/resources/deploy/k8s/charts/postgres-release/`.
 
 - `data.yaml` contains the editable database, storage and service overrides.
 - `chart.lock.yaml` records the chart and PostgreSQL versions and the SHA-256
@@ -81,7 +81,7 @@ owned that socket has been stopped and masked. Use the archive pinned in
 
 ```sh
 sudo forge-k8s helm-apply --release postgres16-guard --namespace database --chart postgres16-guard --config /etc/rancher/k3s/forge-k8s.yaml
-sudo forge-k8s helm-apply --release postgres16 --namespace database --chart postgres-release/postgres-0.22.1.tgz --values deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-apply --release postgres16 --namespace database --chart postgres-release/postgres-0.22.1.tgz --values src/resources/deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
 Forge took a private snapshot of the quiesced source and restored the
@@ -105,8 +105,8 @@ After a change to the PostgreSQL values, apply the Helm release first using
 the command above. Plan and apply the host route from the same declaration.
 
 ```sh
-sudo forge-k8s postgres-tcp-forward plan --file deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
-sudo forge-k8s postgres-tcp-forward apply --file deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s postgres-tcp-forward plan --file src/resources/deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s postgres-tcp-forward apply --file src/resources/deploy/k8s/environments/mission-control/postgres16.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
 The socket is enabled at boot. Reapply the route if the Service is replaced
@@ -127,7 +127,7 @@ role. Then apply the PostgreSQL 16 Helm values using the command above to
 activate TLS and its manager-only rule.
 
 ```sh
-sudo forge-k8s helm-apply --release postgres-manager --namespace database --chart postgres-manager --values deploy/k8s/environments/mission-control/postgres-manager.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-apply --release postgres-manager --namespace database --chart postgres-manager --values src/resources/deploy/k8s/environments/mission-control/postgres-manager.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
 `forge-k8s postgres-manager-credentials` reads the manager password and public
@@ -221,8 +221,8 @@ load-balancer command use this file. Plan locally or add `--check-cluster`
 to check the Service CIDRs and address allocation on the live cluster.
 
 ```sh
-forge-k8s load-balancer plan --file deploy/k8s/environments/mission-control/mcp-postgres.yaml
-sudo forge-k8s load-balancer plan --check-cluster --file deploy/k8s/environments/mission-control/mcp-postgres.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+forge-k8s load-balancer plan --file src/resources/deploy/k8s/environments/mission-control/mcp-postgres.yaml
+sudo forge-k8s load-balancer plan --check-cluster --file src/resources/deploy/k8s/environments/mission-control/mcp-postgres.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
 To stage a gateway, set the reviewed image digest and explicit subject and
@@ -233,7 +233,7 @@ Secret. Projected Secret updates propagate to running pods.
 
 ```sh
 sudo forge-k8s mcp-verifier-secret --namespace database --name forge-mcp-verifiers --file /etc/homelab-forge/mcp/tokens.json --config /etc/rancher/k3s/forge-k8s.yaml
-sudo forge-k8s helm-apply --release forge-mcp-postgres --namespace database --chart forge-mcp-postgres --values deploy/k8s/environments/mission-control/mcp-postgres.yaml --values mcp-postgres-values.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-apply --release forge-mcp-postgres --namespace database --chart forge-mcp-postgres --values src/resources/deploy/k8s/environments/mission-control/mcp-postgres.yaml --values mcp-postgres-values.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 sudo forge-k8s helm-status --release forge-mcp-postgres --namespace database --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
@@ -262,7 +262,7 @@ Use a release built with origin verification for the protected cutover.
 Forge requires the application audience on both the dispatch route and the MCP/OAuth fallback. It refuses a conflicting application policy and detects edits between reads before publication. Rollback retains connector-side Access verification on the fallback.
 
 ```sh
-sudo forge-k8s load-balancer apply --file deploy/k8s/environments/mission-control/mcp-postgres.yaml --provider-file /etc/homelab-forge/k8s/cloudflare-tunnel.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s load-balancer apply --file src/resources/deploy/k8s/environments/mission-control/mcp-postgres.yaml --provider-file /etc/homelab-forge/k8s/cloudflare-tunnel.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
 Rollback removes the exact staged route using its declared origin, including
@@ -271,7 +271,7 @@ The uninstall Job disables the release-owned logins and preserves the
 PostgreSQL schema and data.
 
 ```sh
-sudo forge-k8s load-balancer rollback --file deploy/k8s/environments/mission-control/mcp-postgres.yaml --provider-file /etc/homelab-forge/k8s/cloudflare-tunnel.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s load-balancer rollback --file src/resources/deploy/k8s/environments/mission-control/mcp-postgres.yaml --provider-file /etc/homelab-forge/k8s/cloudflare-tunnel.yaml --api-token-file /run/secrets/forge-cloudflare-api --config /etc/rancher/k3s/forge-k8s.yaml
 sudo forge-k8s helm-remove --release forge-mcp-postgres --namespace database --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
@@ -283,12 +283,12 @@ the smoke workload commands. Forge renders the build instructions, builds with
 Buildah, saves the OCI archive, and imports it into the local K3s node.
 
 ```sh
-forge-k8s base-image plan --file deploy/k8s/environments/mission-control/forge-base.yaml
-sudo forge-k8s base-image build --file deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar
+forge-k8s base-image plan --file src/resources/deploy/k8s/environments/mission-control/forge-base.yaml
+sudo forge-k8s base-image build --file src/resources/deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar
 ```
 
 Builds run on the K3s node. To reuse an existing archive, run
-`sudo forge-k8s base-image import --file deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar`.
+`sudo forge-k8s base-image import --file src/resources/deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar`.
 Forge checks the archive's image name and manifest against the declaration
 before importing it and verifies the local digest reference afterward. The
 smoke workload uses that reference. For a new recipe, choose a new image name
@@ -296,7 +296,7 @@ and archive, omit `baseImage.digest` for the first build, and then record the
 reported digest before installing the smoke workload.
 
 ```sh
-sudo forge-k8s helm-apply --release forge-base-smoke --namespace cicd --chart forge-base-smoke --values deploy/k8s/environments/mission-control/forge-base.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-apply --release forge-base-smoke --namespace cicd --chart forge-base-smoke --values src/resources/deploy/k8s/environments/mission-control/forge-base.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 sudo forge-k8s workload-logs --release forge-base-smoke --namespace cicd --container hello --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
@@ -555,8 +555,8 @@ consumption, plus a separate account and inbox for each workspace coordinator. F
 through its Kubernetes I/O client.
 
 ```sh
-sudo forge-k8s helm-apply --release forge-jetstream --namespace cicd --chart forge-jetstream --values deploy/k8s/environments/mission-control/forge-jetstream.yaml --config /etc/rancher/k3s/forge-k8s.yaml
-sudo forge-k8s jetstream-configure --file deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s helm-apply --release forge-jetstream --namespace cicd --chart forge-jetstream --values src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+sudo forge-k8s jetstream-configure --file src/resources/deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml --config /etc/rancher/k3s/forge-k8s.yaml
 ```
 
 The second command verifies the task work-queue, release and declared workspace replay
@@ -590,8 +590,8 @@ and broker outages.
 
 ## Hello-World Proof Loop
 
-1. Build container image from `deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).
-2. Pin the immutable image `@sha256:...` digest in `deploy/k8s/charts/forge-hello/values.yaml`.
+1. Build container image from `src/resources/deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).
+2. Pin the immutable image `@sha256:...` digest in `src/resources/deploy/k8s/charts/forge-hello/values.yaml`.
 3. Verify the four test tiers:
    - Tier 1 (`unit_contracts`): validators, argv builders, parsers, `DescribeCommand`, bootstrap & admission rejections.
    - Tier 2 (`component_workflows`): `MemoryProcessClient` + `MemoryFsClient` + `MemoryHttpProbeClient` driving every `forge-k8s` Task.

@@ -20,7 +20,7 @@ fn installed_origins_load_the_declared_public_policy_readonly_and_rotate_on_chan
         .canonicalize()
         .unwrap();
     let mut helm = K8sConfig::default().helm;
-    helm.chart_root = root.join("deploy/k8s/charts");
+    helm.chart_root = root.join("src/resources/deploy/k8s/charts");
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         Config::default(),
     )));
@@ -50,10 +50,10 @@ fn installed_origins_load_the_declared_public_policy_readonly_and_rotate_on_chan
         }
         for inline in [false, true] {
             let mut inputs = vec![root.join(format!(
-                "deploy/k8s/environments/mission-control/{values}.yaml"
+                "src/resources/deploy/k8s/environments/mission-control/{values}.yaml"
             ))];
             if gateway {
-                inputs.push(root.join("deploy/k8s/examples/mcp-postgres-values.example.yaml"));
+                inputs.push(root.join("src/resources/deploy/k8s/examples/mcp-postgres-values.example.yaml"));
             }
             let overlay = std::env::temp_dir()
                 .join(format!("forge-access-values-{}.json", std::process::id()));

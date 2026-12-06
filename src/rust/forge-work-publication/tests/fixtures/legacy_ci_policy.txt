@@ -5,7 +5,7 @@ CHECKS = (
     ('/usr/bin/make', 'ci'),
     ('/usr/bin/make', 'ui-qa'),
     ('/usr/bin/python3', '-B', '-m', 'unittest', 'discover', '-s',
-     'deploy/mission-control/agent-runner', '-p', 'test_*.py', '-v'),
+     'src/resources/deploy/mission-control/agent-runner', '-p', 'test_*.py', '-v'),
 )
 
 LEGACY_PROFILE = 'forge-sdlc-jenkins-v1'
@@ -15,51 +15,51 @@ SCOPED_PROFILE = 'forge-sdlc-jenkins-v2'
 SCOPED_BRANCH_CHECKS = (
     ('/usr/bin/make', 'ci-preflight'),
     ('/usr/bin/make', 'ci'),
-    ('/usr/bin/python3', '-B', 'deploy/mission-control/backend-suites.py', '--scope', 'branch'),
+    ('/usr/bin/python3', '-B', 'src/resources/deploy/mission-control/backend-suites.py', '--scope', 'branch'),
 )
 
 SCOPED_MAIN_CHECKS = (
     ('/usr/bin/make', 'ci-verified'),
     ('/usr/bin/make', 'ui-qa'),
-    ('/usr/bin/python3', '-B', 'deploy/mission-control/backend-suites.py', '--scope', 'main'),
+    ('/usr/bin/python3', '-B', 'src/resources/deploy/mission-control/backend-suites.py', '--scope', 'main'),
 )
 
 V2_PROTECTED_PATHS = frozenset({
-    'deploy/mission-control/agent-runner/work_delivery_ops.py',
-    'deploy/mission-control/agent-runner/work_delivery_worker.py',
-    'deploy/mission-control/agent-runner/work_delivery_repair.py',
-    'deploy/mission-control/portal_release_actor.py',
-    'deploy/mission-control/agent-runner/work_api.py',
-    'deploy/mission-control/agent-runner/work_defect.py',
-    'deploy/mission-control/agent-runner/work_grok_acp.py',
-    'deploy/mission-control/agent-runner/work_config.py',
-    'deploy/mission-control/agent-runner/work_store.py',
-    'deploy/mission-control/agent-runner/work_workflow.py',
-    'deploy/mission-control/sql/migrations/0029_delivery_automation.sql',
-    'deploy/mission-control/sql/management/verify-delivery.sql',
-    'deploy/mission-control/backend-suites.py',
-    'deploy/mission-control/agent-runner/work_ci_contract.py',
-    'deploy/mission-control/agent-runner/work_post_merge.py',
-    'deploy/mission-control/agent-runner/work_post_merge_provider.py',
-    'deploy/mission-control/agent-runner/work_publication.py',
-    'deploy/mission-control/agent-runner/work_worker_store.py',
-    'deploy/mission-control/sql/migrations/0028_post_merge_verification.sql',
-    'deploy/mission-control/sql/management/verify-post-merge.sql',
-    'deploy/mission-control/sql/apply.sql',
-    'deploy/mission-control/sql/management/grant-runner.sql',
-    'deploy/mission-control/sql/management/verify.sql',
-    'deploy/mission-control/sql/management/verify-runner-privileges.sql',
-    'deploy/mission-control/sql/management/grant-muse-read-access.sql',
-    'deploy/mission-control/sql/management/verify-muse-read-access.sql',
-    'deploy/mission-control/sql/management/verify-autonomy.sql',
-    'deploy/mission-control/sql/management/verify-external-workflows.sql',
-    'deploy/mission-control/agent-runner/work_native_jenkins.py',
-    'deploy/mission-control/agent-runner/work_publication_config.py',
-    'deploy/mission-control/agent-runner/work_native_repair.py',
-    'deploy/mission-control/agent-runner/work_review.py',
-    'deploy/mission-control/agent-runner/work_external_delivery.py',
-    'deploy/mission-control/jenkins/verify-candidate.py',
-    'deploy/mission-control/jenkins/setup-ci.py',
+    'src/resources/deploy/mission-control/agent-runner/work_delivery_ops.py',
+    'src/resources/deploy/mission-control/agent-runner/work_delivery_worker.py',
+    'src/resources/deploy/mission-control/agent-runner/work_delivery_repair.py',
+    'src/resources/deploy/mission-control/portal_release_actor.py',
+    'src/resources/deploy/mission-control/agent-runner/work_api.py',
+    'src/resources/deploy/mission-control/agent-runner/work_defect.py',
+    'src/resources/deploy/mission-control/agent-runner/work_grok_acp.py',
+    'src/resources/deploy/mission-control/agent-runner/work_config.py',
+    'src/resources/deploy/mission-control/agent-runner/work_store.py',
+    'src/resources/deploy/mission-control/agent-runner/work_workflow.py',
+    'src/resources/deploy/mission-control/sql/migrations/0029_delivery_automation.sql',
+    'src/resources/deploy/mission-control/sql/management/verify-delivery.sql',
+    'src/resources/deploy/mission-control/backend-suites.py',
+    'src/resources/deploy/mission-control/agent-runner/work_ci_contract.py',
+    'src/resources/deploy/mission-control/agent-runner/work_post_merge.py',
+    'src/resources/deploy/mission-control/agent-runner/work_post_merge_provider.py',
+    'src/resources/deploy/mission-control/agent-runner/work_publication.py',
+    'src/resources/deploy/mission-control/agent-runner/work_worker_store.py',
+    'src/resources/deploy/mission-control/sql/migrations/0028_post_merge_verification.sql',
+    'src/resources/deploy/mission-control/sql/management/verify-post-merge.sql',
+    'src/resources/deploy/mission-control/sql/apply.sql',
+    'src/resources/deploy/mission-control/sql/management/grant-runner.sql',
+    'src/resources/deploy/mission-control/sql/management/verify.sql',
+    'src/resources/deploy/mission-control/sql/management/verify-runner-privileges.sql',
+    'src/resources/deploy/mission-control/sql/management/grant-muse-read-access.sql',
+    'src/resources/deploy/mission-control/sql/management/verify-muse-read-access.sql',
+    'src/resources/deploy/mission-control/sql/management/verify-autonomy.sql',
+    'src/resources/deploy/mission-control/sql/management/verify-external-workflows.sql',
+    'src/resources/deploy/mission-control/agent-runner/work_native_jenkins.py',
+    'src/resources/deploy/mission-control/agent-runner/work_publication_config.py',
+    'src/resources/deploy/mission-control/agent-runner/work_native_repair.py',
+    'src/resources/deploy/mission-control/agent-runner/work_review.py',
+    'src/resources/deploy/mission-control/agent-runner/work_external_delivery.py',
+    'src/resources/deploy/mission-control/jenkins/verify-candidate.py',
+    'src/resources/deploy/mission-control/jenkins/setup-ci.py',
 })
 
 EVENT_PROFILE = 'forge-sdlc-jenkins-v3'
@@ -117,11 +117,11 @@ def event_phases_for_scope(branch_scope: str) -> tuple[CiPhase, ...]:
     if branch_scope == 'main':
         phases.extend((
             CiPhase('browser-journeys','browser',('/usr/bin/make','ui-qa'),'real-browser'),
-            CiPhase('backend-main','tests',('/usr/bin/python3','-B','deploy/mission-control/backend-suites.py','--scope','main'),'backend-suites'),
+            CiPhase('backend-main','tests',('/usr/bin/python3','-B','src/resources/deploy/mission-control/backend-suites.py','--scope','main'),'backend-suites'),
         ))
     else:
         phases.append(CiPhase('backend-memory','tests',('/usr/bin/python3','-B',
-            'deploy/mission-control/backend-suites.py','--scope','branch'),'in-memory-backend'))
+            'src/resources/deploy/mission-control/backend-suites.py','--scope','branch'),'in-memory-backend'))
     return tuple(phases)
 
 def checks_for_scope(branch_scope, profile=LEGACY_PROFILE):
@@ -142,7 +142,7 @@ def protected_gate_path(path):
     return (path.startswith('.github/') or path.startswith('.cargo/') or '/.cargo/' in path
         or path.startswith('src/rust/scripts/') or path.startswith('tests/') or '/tests/' in path
         or path.startswith('.config/') or '/.config/' in path
-        or path.startswith('deploy/mission-control/jenkins/') or name.startswith('test_')
+        or path.startswith('src/resources/deploy/mission-control/jenkins/') or name.startswith('test_')
         or name in {'Makefile', 'makefile', 'GNUmakefile', 'Cargo.toml', 'Cargo.lock', 'build.rs',
             'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml',
             '.rustfmt.toml', 'deny.toml', 'work_publication_checks.py', 'work_verification.py',
@@ -150,41 +150,41 @@ def protected_gate_path(path):
 
 def profile_protected_gate_path(path, profile):
     return (protected_gate_path(path)
-        or path == 'deploy/mission-control/agent-runner/work_ci_contract.py'
+        or path == 'src/resources/deploy/mission-control/agent-runner/work_ci_contract.py'
         or profile == EVENT_PROFILE and (path in {
-            'deploy/mission-control/agent-runner/work_ci_phases.py',
-            'deploy/mission-control/agent-runner/work_retry_policy.py',
-            'deploy/mission-control/agent-runner/work_retry_events.py',
-            'deploy/mission-control/agent-runner/work_reviewer_correction.py',
-            'deploy/mission-control/agent-runner/work_superseding_review.py',
-            'deploy/mission-control/agent-runner/work_retry_continuation.py',
-            'deploy/mission-control/agent-runner/work_context_recovery.py',
-            'deploy/mission-control/agent-runner/work_peer_feedback_recovery.py',
-            'deploy/mission-control/agent-runner/work_cli_transport.py',
-            'deploy/mission-control/agent-runner/work_executor.py',
-            'deploy/mission-control/agent-runner/work_worker.py',
-            'deploy/mission-control/agent-runner/work_provider_model_route.py',
-            'deploy/mission-control/agent-runner/work_provider_cooldown.py',
-            'deploy/mission-control/agent-runner/work_quota_diagnostics.py',
-            'deploy/mission-control/agent-runner/work_agent_handoff.py',
-            'deploy/mission-control/agent-runner/work_author_handoff_context.py',
-            'deploy/mission-control/agent-runner/work_peer_context.py',
-            'deploy/mission-control/agent-runner/work_review_context.py',
-            'deploy/mission-control/agent-runner/work_external_recovery.py',
-            'deploy/mission-control/agent-runner/work_external_plan_override.py',
-            'deploy/mission-control/agent-runner/work_external_workflow.py',
-            'deploy/mission-control/sql/migrations/0038_external_plan_approve_override.sql',
-            'deploy/mission-control/sql/management/verify-retry-events.sql',
-            'deploy/mission-control/sql/management/verify-delivery-lineage.sql',
-            'deploy/mission-control/sql/management/verify-superseding-reviews.sql',
-            'deploy/mission-control/sql/management/verify-author-handoff.sql',
-        } or path.startswith('deploy/mission-control/sql/migrations/0031_')
-            or path.startswith('deploy/mission-control/sql/fragments/0031_')
-            or path.startswith('deploy/mission-control/sql/migrations/0032_')
-            or path.startswith('deploy/mission-control/sql/fragments/0032_')
-            or path.startswith('deploy/mission-control/sql/migrations/0033_')
-            or path.startswith('deploy/mission-control/sql/fragments/0033_')
-            or path.startswith('deploy/mission-control/sql/migrations/0040_')
-            or path.startswith('deploy/mission-control/sql/fragments/0040_')
-            or path.startswith('deploy/mission-control/sql/migrations/0041_'))
+            'src/resources/deploy/mission-control/agent-runner/work_ci_phases.py',
+            'src/resources/deploy/mission-control/agent-runner/work_retry_policy.py',
+            'src/resources/deploy/mission-control/agent-runner/work_retry_events.py',
+            'src/resources/deploy/mission-control/agent-runner/work_reviewer_correction.py',
+            'src/resources/deploy/mission-control/agent-runner/work_superseding_review.py',
+            'src/resources/deploy/mission-control/agent-runner/work_retry_continuation.py',
+            'src/resources/deploy/mission-control/agent-runner/work_context_recovery.py',
+            'src/resources/deploy/mission-control/agent-runner/work_peer_feedback_recovery.py',
+            'src/resources/deploy/mission-control/agent-runner/work_cli_transport.py',
+            'src/resources/deploy/mission-control/agent-runner/work_executor.py',
+            'src/resources/deploy/mission-control/agent-runner/work_worker.py',
+            'src/resources/deploy/mission-control/agent-runner/work_provider_model_route.py',
+            'src/resources/deploy/mission-control/agent-runner/work_provider_cooldown.py',
+            'src/resources/deploy/mission-control/agent-runner/work_quota_diagnostics.py',
+            'src/resources/deploy/mission-control/agent-runner/work_agent_handoff.py',
+            'src/resources/deploy/mission-control/agent-runner/work_author_handoff_context.py',
+            'src/resources/deploy/mission-control/agent-runner/work_peer_context.py',
+            'src/resources/deploy/mission-control/agent-runner/work_review_context.py',
+            'src/resources/deploy/mission-control/agent-runner/work_external_recovery.py',
+            'src/resources/deploy/mission-control/agent-runner/work_external_plan_override.py',
+            'src/resources/deploy/mission-control/agent-runner/work_external_workflow.py',
+            'src/resources/deploy/mission-control/sql/migrations/0038_external_plan_approve_override.sql',
+            'src/resources/deploy/mission-control/sql/management/verify-retry-events.sql',
+            'src/resources/deploy/mission-control/sql/management/verify-delivery-lineage.sql',
+            'src/resources/deploy/mission-control/sql/management/verify-superseding-reviews.sql',
+            'src/resources/deploy/mission-control/sql/management/verify-author-handoff.sql',
+        } or path.startswith('src/resources/deploy/mission-control/sql/migrations/0031_')
+            or path.startswith('src/resources/deploy/mission-control/sql/fragments/0031_')
+            or path.startswith('src/resources/deploy/mission-control/sql/migrations/0032_')
+            or path.startswith('src/resources/deploy/mission-control/sql/fragments/0032_')
+            or path.startswith('src/resources/deploy/mission-control/sql/migrations/0033_')
+            or path.startswith('src/resources/deploy/mission-control/sql/fragments/0033_')
+            or path.startswith('src/resources/deploy/mission-control/sql/migrations/0040_')
+            or path.startswith('src/resources/deploy/mission-control/sql/fragments/0040_')
+            or path.startswith('src/resources/deploy/mission-control/sql/migrations/0041_'))
         or profile in {SCOPED_PROFILE,EVENT_PROFILE} and path in V2_PROTECTED_PATHS)

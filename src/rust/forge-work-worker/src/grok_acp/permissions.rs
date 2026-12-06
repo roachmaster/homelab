@@ -307,7 +307,7 @@ impl Permissions {
                     &[
                         "discover",
                         "-s",
-                        "deploy/mission-control/agent-runner",
+                        "src/resources/deploy/mission-control/agent-runner",
                         "-p",
                     ],
                 )
@@ -326,7 +326,7 @@ impl Permissions {
             return tail_eq(
                 &args[2..],
                 &[
-                    "deploy/mission-control/backend-suites.py",
+                    "src/resources/deploy/mission-control/backend-suites.py",
                     "--scope",
                     "branch",
                 ],

@@ -46,7 +46,7 @@ pub fn check_id(command: &[String], index: usize) -> String {
     }
     if command
         .iter()
-        .any(|part| part == "deploy/mission-control/agent-runner")
+        .any(|part| part == "src/resources/deploy/mission-control/agent-runner")
     {
         return "agent-runner-tests".to_string();
     }

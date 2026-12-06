@@ -14,7 +14,7 @@ Preserve frozen receipts; this documentation grants no new permissions.
 **Runtime checkpoint, November 28, 2026.** Main runs the Rust binaries (`forge-runner`,
 `forge-coding-worker`, `forge-publication-worker`, `forge-external-delivery`,
 `forge-gpu-worker`, `forge-pg-proxy`, `forge-ci-verifier`, `forge-mcp-db`) after the
-`deploy/` Python cutover (`b3ab834d`). Workspace
+`src/resources/deploy/` Python cutover (`b3ab834d`). Workspace
 tabs persist in PostgreSQL through the Rust runner. In dispatch mode it accepts
 standalone GPU submissions at `/v1/runs`, reads their status and events, and
 serves the bounded synchronous `/v1/chat/completions` relay for standalone
@@ -61,8 +61,8 @@ release actor, and attempt helpers. First-install provisioning validates the
 release files and PostgreSQL grants, and reuses the existing runner token.
 
 ```bash
-sudo deploy/mission-control/agent-runner/setup-runner.sh --check
-sudo deploy/mission-control/agent-runner/setup-runner.sh
+sudo src/resources/deploy/mission-control/agent-runner/setup-runner.sh --check
+sudo src/resources/deploy/mission-control/agent-runner/setup-runner.sh
 sudo journalctl -u forge-agent-runner.service
 ```
 
@@ -283,7 +283,7 @@ KV cache; saved text is replayed instead.
 ### Monitor the Mail model on Forge
 
 The legacy Python `monitor-forge-mail.py` cron sampler was retired with the
-`deploy/` Python cutover (`b3ab834d`). Telemetry previously sampled GPU DRM,
+`src/resources/deploy/` Python cutover (`b3ab834d`). Telemetry previously sampled GPU DRM,
 disk, and loopback health without accessing Mail contents, PostgreSQL, or bearer tokens.
 
 ## Event and recovery behavior
@@ -933,7 +933,7 @@ make backend-suites SCOPE=branch
 
 ### Muse email transport (retired Python helper)
 
-The legacy `muse_email_tool.py` CLI was retired with the `deploy/` Python cutover
+The legacy `muse_email_tool.py` CLI was retired with the `src/resources/deploy/` Python cutover
 (`b3ab834d`), and its writeup was removed with that helper. The live contract is the
 [Muse database provider](../../../docs/architecture/muse-agent.md).
 

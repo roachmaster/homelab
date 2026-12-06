@@ -204,7 +204,7 @@ and [provider wiring](https://github.com/roachmaster/homelab/blob/main/.agents/s
 describe the surrounding boundaries.
 
 Implementation sources:
-[pure identity values](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/work_artifact_identity.py),
-[source factories and adapters](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/work_artifact_source.py),
-[native snapshot provider](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/work_native_identity.py),
-and [external candidate provider](https://github.com/roachmaster/homelab/blob/main/deploy/mission-control/agent-runner/work_external_identity.py).
+[pure identity values](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/agent-runner/work_artifact_identity.py),
+[source factories and adapters](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/agent-runner/work_artifact_source.py),
+[native snapshot provider](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/agent-runner/work_native_identity.py),
+and [external candidate provider](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/agent-runner/work_external_identity.py).

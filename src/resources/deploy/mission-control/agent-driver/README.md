@@ -7,7 +7,7 @@ stopped state when the run finishes. Model switches briefly interrupt Forge IDE 
 From the Homelab checkout on Mission Control, run:
 
 ```bash
-sudo deploy/mission-control/agent-driver/setup-user.sh
+sudo src/resources/deploy/mission-control/agent-driver/setup-user.sh
 sudo forge-agent-driver --check
 sudo forge-agent-driver
 ```

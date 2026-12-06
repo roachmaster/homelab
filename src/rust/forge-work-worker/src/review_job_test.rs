@@ -86,19 +86,19 @@ fn protected_gate_paths() {
     assert!(protected_gate_path("src/lib/Makefile", LEGACY_PROFILE));
     assert!(protected_gate_path("tests/test_app.py", LEGACY_PROFILE));
     assert!(protected_gate_path(
-        "deploy/mission-control/agent-runner/work_ci_contract.py",
+        "src/resources/deploy/mission-control/agent-runner/work_ci_contract.py",
         LEGACY_PROFILE
     ));
     assert!(!protected_gate_path(
-        "deploy/mission-control/agent-runner/work_store.py",
+        "src/resources/deploy/mission-control/agent-runner/work_store.py",
         LEGACY_PROFILE
     ));
     assert!(protected_gate_path(
-        "deploy/mission-control/agent-runner/work_store.py",
+        "src/resources/deploy/mission-control/agent-runner/work_store.py",
         SCOPED_PROFILE
     ));
     assert!(protected_gate_path(
-        "deploy/mission-control/agent-runner/work_worker.py",
+        "src/resources/deploy/mission-control/agent-runner/work_worker.py",
         EVENT_PROFILE
     ));
     assert!(!protected_gate_path(

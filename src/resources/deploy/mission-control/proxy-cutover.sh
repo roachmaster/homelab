@@ -30,7 +30,7 @@
 #      HBA installed, verifiers pass at the post-cutover stage, and
 #      the proxy + caller services are restarted.
 #
-# Usage: sudo deploy/mission-control/proxy-cutover.sh [--check]
+# Usage: sudo src/resources/deploy/mission-control/proxy-cutover.sh [--check]
 #   --check  report whether cutover may proceed; change nothing.
 # The new muse_events SCRAM password is written to a root-only file
 # (never printed); the operator must give it to Muse, whose direct

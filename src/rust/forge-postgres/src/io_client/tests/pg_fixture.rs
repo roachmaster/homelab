@@ -4,7 +4,7 @@
 //!
 //! Branch-scope CI sets FORGE_DISABLE_DISPOSABLE_POSTGRES=1: database
 //! tests run only on the main pipeline build. The SQL directory
-//! resolves to deploy/mission-control/sql relative to the repository
+//! resolves to src/resources/deploy/mission-control/sql relative to the repository
 //! root (FORGE_SQL_DIR overrides it), mirroring the Python module's
 //! location-relative lookup.
 
@@ -29,7 +29,7 @@ pub fn sql_dir() -> PathBuf {
             return PathBuf::from(override_dir);
         }
     }
-    repo_root().join("deploy/mission-control/sql")
+    repo_root().join("src/resources/deploy/mission-control/sql")
 }
 
 /// Check disposable PostgreSQL 16 availability, panicking fail-closed if

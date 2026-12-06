@@ -119,11 +119,11 @@ fn cli_validates_explicit_deployment_yaml() {
     let files = OwnedFiles::new();
     let config = files.write(
         "config.yaml",
-        "k3s:\n  node_name: branch-fixture\nhelm:\n  chart_root: deploy/k8s/charts\n",
+        "k3s:\n  node_name: branch-fixture\nhelm:\n  chart_root: src/resources/deploy/k8s/charts\n",
     );
     assert_eq!(
         success(&["validate-config", config.to_str().unwrap()]).trim(),
-        "valid config: node=branch-fixture chart_root=deploy/k8s/charts"
+        "valid config: node=branch-fixture chart_root=src/resources/deploy/k8s/charts"
     );
     let invalid = files.write("invalid.yaml", "k3s: {}\nhelm:\n  chart_root: ../charts\n");
     rejected(
@@ -138,7 +138,7 @@ fn cli_plans_the_base_image_without_provisioning() {
         "base-image",
         "plan",
         "--file",
-        "deploy/k8s/environments/mission-control/forge-base.yaml",
+        "src/resources/deploy/k8s/environments/mission-control/forge-base.yaml",
     ]))
     .unwrap();
     let plan = &output["BaseImage"];

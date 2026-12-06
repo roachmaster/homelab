@@ -18,9 +18,9 @@
     "test_only_followup_commit": "51c35693525390f1e2f773755630a232bc31c896",
     "approval": "unapproved_context",
     "files": {
-      "deploy/mission-control/agent-runner/test_ci_supervision.py": "f6f7fe8242f2626a6ef2a34d4671e3aba41062830d7a274512a9e515c56c27c2",
-      "deploy/mission-control/jenkins/README.md": "0534bd65549acc683e74454c476b631fba8b476b92aa176d9427808b2e350dd4",
-      "deploy/mission-control/jenkins/verify-candidate.py": "04709f1e3aa948b5c35ba0423ce480186bba5e57207d97125e9ffd7602ddde68"
+      "src/resources/deploy/mission-control/agent-runner/test_ci_supervision.py": "f6f7fe8242f2626a6ef2a34d4671e3aba41062830d7a274512a9e515c56c27c2",
+      "src/resources/deploy/mission-control/jenkins/README.md": "0534bd65549acc683e74454c476b631fba8b476b92aa176d9427808b2e350dd4",
+      "src/resources/deploy/mission-control/jenkins/verify-candidate.py": "04709f1e3aa948b5c35ba0423ce480186bba5e57207d97125e9ffd7602ddde68"
     }
   },
   "implementation": {

@@ -120,7 +120,7 @@ pub(crate) fn containerfile(
                 && image.starts_with("localhost/forge-native-ci:") =>
         {
             let shared: Values = serde_yaml_ng::from_str(include_str!(
-                "../../../../deploy/k8s/environments/mission-control/forge-base.yaml"
+                "../../../../src/resources/deploy/k8s/environments/mission-control/forge-base.yaml"
             ))
             .map_err(|_| invalid("invalid shared Rust builder declaration"))?;
             validate_image(
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn checked_in_declaration_builds_a_pinned_containerfile_without_a_shell() {
         let values: Values = serde_yaml_ng::from_str(include_str!(
-            "../../../../deploy/k8s/environments/mission-control/forge-base.yaml"
+            "../../../../src/resources/deploy/k8s/environments/mission-control/forge-base.yaml"
         ))
         .unwrap();
         let image = values.base_image;
@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn native_ci_image_recipe_uses_an_immutable_noble_base_and_argv_steps() {
         let declaration: Values = serde_yaml_ng::from_str(include_str!(
-            "../../../../deploy/k8s/environments/mission-control/forge-native-ci-image.yaml"
+            "../../../../src/resources/deploy/k8s/environments/mission-control/forge-native-ci-image.yaml"
         ))
         .unwrap();
         let image = declaration.base_image;
@@ -514,7 +514,7 @@ mod tests {
         assert!(result.contains("RUN [\"apt-get\", \"install\""));
         assert!(result.contains("\"sudo\""));
         let base: Values = serde_yaml_ng::from_str(include_str!(
-            "../../../../deploy/k8s/environments/mission-control/forge-base.yaml"
+            "../../../../src/resources/deploy/k8s/environments/mission-control/forge-base.yaml"
         ))
         .unwrap();
         assert!(result.starts_with(&format!(
@@ -526,7 +526,7 @@ mod tests {
         assert!(result.contains("COPY --from=coverage-tools --chmod=0555"));
         assert!(result.contains("RUN [\"/usr/local/libexec/forge-ci-tools/cargo-llvm-cov\", \"llvm-cov\", \"--version\"]"));
         let broker: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
-            "../../../../deploy/k8s/environments/mission-control/forge-jetstream.yaml"
+            "../../../../src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml"
         ))
         .unwrap();
         let (_, digest) = broker["image"].as_str().unwrap().split_once('@').unwrap();

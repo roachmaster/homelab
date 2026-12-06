@@ -3,7 +3,7 @@ name = "forge-studio"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Forge Studio: private game-project build control, signed preview listener and build worker over the forge_game schema (Rust port of deploy/mission-control/studio)."
+description = "Forge Studio: private game-project build control, signed preview listener and build worker over the forge_game schema (Rust port of src/resources/deploy/mission-control/studio)."
 
 [features]
 test-doubles = []

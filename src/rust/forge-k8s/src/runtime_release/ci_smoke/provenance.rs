@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 const SUBMISSIONS: &str = "/mnt/data/forge-homelab/external-delivery/submissions";
 const APPROVED_RUNTIME: &str =
-    include_str!("../../../../../../deploy/k8s/environments/mission-control/forge-ci.yaml");
+    include_str!("../../../../../../src/resources/deploy/k8s/environments/mission-control/forge-ci.yaml");
 
 pub(super) fn digest(value: &str) -> bool {
     crate::base_image::sha256_digest(&format!("sha256:{value}"))

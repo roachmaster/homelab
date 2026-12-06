@@ -27,16 +27,16 @@ use issued_job::IssuedJob;
 const CHART_FILES: [(&str, &[u8]); 3] = [
     (
         "Chart.yaml",
-        include_bytes!("../../../../../deploy/k8s/charts/forge-runtime-smoke/Chart.yaml"),
+        include_bytes!("../../../../../src/resources/deploy/k8s/charts/forge-runtime-smoke/Chart.yaml"),
     ),
     (
         "templates/ci.yaml",
-        include_bytes!("../../../../../deploy/k8s/charts/forge-runtime-smoke/templates/ci.yaml"),
+        include_bytes!("../../../../../src/resources/deploy/k8s/charts/forge-runtime-smoke/templates/ci.yaml"),
     ),
     (
         "templates/ci-build.yaml",
         include_bytes!(
-            "../../../../../deploy/k8s/charts/forge-runtime-smoke/templates/ci-build.yaml"
+            "../../../../../src/resources/deploy/k8s/charts/forge-runtime-smoke/templates/ci-build.yaml"
         ),
     ),
 ];

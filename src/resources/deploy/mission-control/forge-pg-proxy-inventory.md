@@ -1,6 +1,6 @@
 # forge-pg-proxy inventory (required artifact)
 
-Generated from the `deploy/mission-control/agent-runner` sources at base
+Generated from the `src/resources/deploy/mission-control/agent-runner` sources at base
 57a0aca plus the SQL migrations and `grant-runner.sql`. Every data access
 below gets exactly one proxy operation. The native implementation now uses
 [`forge-postgres::proxy`](../../src/rust/forge-postgres/README.md) and its neutral,
@@ -252,7 +252,7 @@ write-capable roles are rotated at cutover. Non-proxy sessions are
 terminated at cutover.
 
 Files: the post-cutover HBA template is
-`deploy/mission-control/postgres-worker-hba-proxy.conf`
+`src/resources/deploy/mission-control/postgres-worker-hba-proxy.conf`
 (installed as `forge-worker-hba.conf` by `setup-postgres.sh`
 `install_auth_files()` when the cutover migration (version 41)
 exists; pre-cutover the original `postgres-worker-hba.conf` is
@@ -265,7 +265,7 @@ user is refused and the distribution local-peer fallback cannot
 admit them), then the retained `host forge_agent muse_events
 127.0.0.1/32 scram-sha-256`, `host all all reject`, and `host
 replication all reject`. The ident map lives in
-`deploy/mission-control/postgres-worker-ident.conf` (map
+`src/resources/deploy/mission-control/postgres-worker-ident.conf` (map
 `forge-pg-proxy`: OS user `forge-pg-proxy` maps to each of the
 six DB roles) and is appended once to the cluster `pg_ident.conf`
 (the cluster file keeps operator additions).

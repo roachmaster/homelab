@@ -275,8 +275,8 @@ fn implementation_tools_do_not_enable_publish() {
         "make ci-preflight",
         "python3 -B -m unittest test_example -q",
         "cargo check --offline",
-        "python3 -B -m unittest discover -s deploy/mission-control/agent-runner -p test_example.py -q",
-        "python3 -B deploy/mission-control/backend-suites.py --scope branch",
+        "python3 -B -m unittest discover -s src/resources/deploy/mission-control/agent-runner -p test_example.py -q",
+        "python3 -B src/resources/deploy/mission-control/backend-suites.py --scope branch",
     ] {
         assert!(implement.terminal(Some(&json!(command)), None), "{command}");
         assert!(!plan.terminal(Some(&json!(command)), None), "{command}");

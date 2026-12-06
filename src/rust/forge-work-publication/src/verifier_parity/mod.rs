@@ -475,7 +475,7 @@ pub fn verify_source_policy_parity(
         Ok(())
     } else {
         Err(format!(
-            "Runner/verifier policy skew for {}: {}. Re-run deploy/mission-control/jenkins/setup-ci.py --native-only --execute --verification-profile {}.",
+            "Runner/verifier policy skew for {}: {}. Re-run src/resources/deploy/mission-control/jenkins/setup-ci.py --native-only --execute --verification-profile {}.",
             contract.profile,
             mismatches.join("; "),
             contract.profile

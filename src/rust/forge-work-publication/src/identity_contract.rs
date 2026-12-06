@@ -27,7 +27,7 @@ const AUTHORITY_NAMES: [&str; 16] = [
 pub fn content_authority_paths() -> Vec<String> {
     AUTHORITY_NAMES
         .iter()
-        .map(|name| format!("deploy/mission-control/agent-runner/{name}"))
+        .map(|name| format!("src/resources/deploy/mission-control/agent-runner/{name}"))
         .collect()
 }
 

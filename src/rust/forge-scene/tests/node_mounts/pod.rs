@@ -46,7 +46,7 @@ fn render(
     overrides: std::collections::BTreeMap<String, String>,
 ) -> (Value, Value) {
     let mut helm = K8sConfig::default().helm;
-    helm.chart_root = checkout().join("deploy/k8s/charts");
+    helm.chart_root = checkout().join("src/resources/deploy/k8s/charts");
     helm.kubeconfig_path = None;
     let rendered = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process.clone()))
         .run(HelmTemplateInput {
@@ -54,7 +54,7 @@ fn render(
             namespace: namespace.into(),
             chart_dir: "forge-runtime".into(),
             values_files: vec![checkout().join(format!(
-                "deploy/k8s/environments/mission-control/{release}.yaml"
+                "src/resources/deploy/k8s/environments/mission-control/{release}.yaml"
             ))],
             set_string_values: overrides,
             set_values: Default::default(),

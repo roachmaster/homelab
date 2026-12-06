@@ -40,7 +40,7 @@ The [first Rust core](src/rust/README.md) now implements typed contracts, a sync
 
 ## Forge GPU inference
 
-The [Mission Control runner](deploy/mission-control/agent-runner/README.md) retains native Chat/Mail APIs, PostgreSQL history and queued inference contracts. The current portal sends no Chat/Mail inference requests. See the dated [service inventory](docs/architecture/forge-ide-system-inventory.yaml) for earlier GPU endpoints; the Web-only deployment does not requalify GPU/model availability.
+The [Mission Control runner](src/resources/deploy/mission-control/agent-runner/README.md) retains native Chat/Mail APIs, PostgreSQL history and queued inference contracts. The current portal sends no Chat/Mail inference requests. See the dated [service inventory](docs/architecture/forge-ide-system-inventory.yaml) for earlier GPU endpoints; the Web-only deployment does not requalify GPU/model availability.
 
 ## Forge IDE read-only workbench
 

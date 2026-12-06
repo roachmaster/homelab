@@ -69,7 +69,7 @@ fn kubernetes_listener_and_writer_require_explicit_private_configuration() {
 fn task_submission_requires_static_scope_and_a_private_dispatch_transport() {
     assert!(load("{}").unwrap().task_submit.is_none());
     let mut config: Value = serde_json::from_str(include_str!(
-        "../../../../deploy/mission-control/mcp-postgres/server.task-submit.example.json"
+        "../../../../src/resources/deploy/mission-control/mcp-postgres/server.task-submit.example.json"
     ))
     .unwrap();
     assert!(load(&config.to_string()).unwrap().task_submit.is_some());

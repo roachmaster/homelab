@@ -69,7 +69,7 @@ impl IoClient for Helm {
             } => {
                 let role = values["role"].clone();
                 let chart = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../deploy/k8s/charts/forge-runtime-smoke")
+                    .join("../../../src/resources/deploy/k8s/charts/forge-runtime-smoke")
                     .canonicalize()
                     .unwrap();
                 let config = HelmConfig {

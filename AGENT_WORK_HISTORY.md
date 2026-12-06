@@ -2,7 +2,7 @@
 
 The active deployment is still reviewed main `6fa2e13d`, database schema 54
 and portal ABI 19. The source candidate on Codex's feature branch removes the
-367 Python files formerly under `deploy/` and replaces the Jenkins verifier
+367 Python files formerly under `src/resources/deploy/` and replaces the Jenkins verifier
 with Rust. The three services the operator asked to retain have native binaries.
 
 | Service | Native entry point | Qualification |
@@ -131,7 +131,7 @@ reviewed main 6fa2e13d, including the four Python files added after their common
 base. Of the 367 tracked deployment Python files on main, 366 are removed. The
 Jenkins verifier moves byte-for-byte to src/rust/scripts/jenkins/verify-candidate.py
 inside the protected tooling path. The source audit rejects future Python files
-under deploy/. Non-Python deployment assets include applied SQL and existing
+under src/resources/deploy/. Non-Python deployment assets include applied SQL and existing
 service definitions.
 
 Repository preflight now executes the Rust delivery, worker, Jenkins and release
@@ -3162,7 +3162,7 @@ External evidence is under /mnt/data/homelab-build/cleanup-conflicts-20261121/re
   binding and actual restart persistence passed. Two initial job failures and
   their corrections are retained in private provisioning evidence. Final local
   job `forge-jenkins-verify-20261120.service` succeeded at23:59:39UTC onNov20.
-- **handoff:** See `deploy/mission-control/jenkins/README.md` for access, reviewed
+- **handoff:** See `src/resources/deploy/mission-control/jenkins/README.md` for access, reviewed
   source and evidence paths. Jenkins build agents/pipelines and replacement Forge
   verification/publication adapters have not been assigned or configured. Do not
   resume the stopped Grok/GitHub work without a new user instruction.

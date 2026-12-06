@@ -212,7 +212,7 @@ pub fn event_phases_for_scope(branch_scope: &str) -> Vec<CiPhase> {
             &[
                 "/usr/bin/python3",
                 "-B",
-                "deploy/mission-control/backend-suites.py",
+                "src/resources/deploy/mission-control/backend-suites.py",
                 "--scope",
                 "main",
             ],
@@ -225,7 +225,7 @@ pub fn event_phases_for_scope(branch_scope: &str) -> Vec<CiPhase> {
             &[
                 "/usr/bin/python3",
                 "-B",
-                "deploy/mission-control/backend-suites.py",
+                "src/resources/deploy/mission-control/backend-suites.py",
                 "--scope",
                 "branch",
             ],

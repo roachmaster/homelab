@@ -19,7 +19,7 @@ fn native_scopes_and_backend_coverage_are_closed() {
         assert!(!p.iter().any(|x| x
             .argv
             .iter()
-            .any(|a| a.starts_with("deploy/") && a.ends_with(".py"))));
+            .any(|a| a.starts_with("src/resources/deploy/") && a.ends_with(".py"))));
     }
     for bad in [
         "",
@@ -50,7 +50,7 @@ fn stage_evidence_cannot_substitute_legacy_backend_or_skip_checks() {
     altered.last_mut().unwrap()["argv"] = json!([
         "/usr/bin/python3",
         "-B",
-        "deploy/mission-control/backend-suites.py",
+        "src/resources/deploy/mission-control/backend-suites.py",
         "--scope",
         "main"
     ]);
@@ -158,7 +158,7 @@ fn all_common_build_and_ci_protection_conventions_are_retained() {
         "src/example/Cargo.toml",
         "src/example/build.rs",
         "src/example/test_security.rs",
-        "deploy/mission-control/jenkins/unit.service",
+        "src/resources/deploy/mission-control/jenkins/unit.service",
     ] {
         assert!(native_protects(path), "unprotected {path}");
     }

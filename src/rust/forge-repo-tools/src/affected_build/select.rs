@@ -276,7 +276,7 @@ fn select(
                 return false;
             }
             !embedded_inputs.contains_key(path.as_str())
-                && !(matches!(path.as_str(), "README.md" | "deploy/k8s/README.md")
+                && !(matches!(path.as_str(), "README.md" | "src/resources/deploy/k8s/README.md")
                     || (path.starts_with("docs/") && path.ends_with(".md")))
         });
     }
@@ -511,11 +511,11 @@ fn select(
 fn main_verification_input(path: &str) -> bool {
     let extension = Path::new(path).extension().and_then(|value| value.to_str());
     match extension {
-        Some("sql") => path.starts_with("deploy/mission-control/sql/"),
+        Some("sql") => path.starts_with("src/resources/deploy/mission-control/sql/"),
         Some("yaml" | "yml") => {
-            path.starts_with("deploy/k8s/") || path.starts_with(".github/workflows/")
+            path.starts_with("src/resources/deploy/k8s/") || path.starts_with(".github/workflows/")
         }
-        Some("tpl") => path.starts_with("deploy/k8s/charts/"),
+        Some("tpl") => path.starts_with("src/resources/deploy/k8s/charts/"),
         _ => false,
     }
 }

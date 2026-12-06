@@ -1,5 +1,5 @@
 # Sanitized forge-k8s example configuration (no real kubeconfigs, cluster IPs, or secrets).
-# Validate via: forge-k8s validate-config deploy/k8s/examples/k8s-config.example.yaml
+# Validate via: forge-k8s validate-config src/resources/deploy/k8s/examples/k8s-config.example.yaml
 
 k3s:
   kubeconfig_path: /etc/rancher/k3s/k3s.yaml
@@ -23,7 +23,7 @@ k3s:
     - ingress
 
 helm:
-  chart_root: deploy/k8s/charts
+  chart_root: src/resources/deploy/k8s/charts
   kubeconfig_path: /etc/rancher/k3s/k3s.yaml
   kube_context: null
   command_timeout_secs: 60

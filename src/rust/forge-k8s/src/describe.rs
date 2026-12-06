@@ -380,7 +380,7 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
             help: "Root directory containing the declared Mission Control SQL files.",
             data_type: DataType::Path,
             presence: Presence::Optional {
-                default: Some("deploy/mission-control/sql"),
+                default: Some("src/resources/deploy/mission-control/sql"),
             },
         }],
     },
@@ -399,7 +399,7 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
                 help: "Root directory containing the declared Mission Control SQL files.",
                 data_type: DataType::Path,
                 presence: Presence::Optional {
-                    default: Some("deploy/mission-control/sql"),
+                    default: Some("src/resources/deploy/mission-control/sql"),
                 },
             },
         ],

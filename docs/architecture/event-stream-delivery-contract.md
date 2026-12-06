@@ -26,7 +26,7 @@ build on the same assumption. It changes no mechanism.
   may treat a notification as carrying data.
 - **The 5-second DB scan is the delivery mechanism, with the 5 seconds as
   the IDLE polling timeout** — the wait applied when the worker has nothing
-  to do. `PublicationWorker.run_forever` (`deploy/mission-control/
+  to do. `PublicationWorker.run_forever` (`src/resources/deploy/mission-control/
   agent-runner/work_publication.py`) calls `self.store.wait(committed, 5)`
   only after `run_once()` returns False, and loops back to `run_once()` (the
   scan) when the wait returns. A busy worker defers the next scan for the
@@ -93,7 +93,7 @@ Host or disk failures require recovery on the single-node cluster.
 
 ## Verification
 
-`deploy/mission-control/agent-runner/test_work_delivery_contract.py`
+`src/resources/deploy/mission-control/agent-runner/test_work_delivery_contract.py`
 asserts the three testable guarantees: every `pg_notify` payload in the
 migration tree is empty, the idle scan timeout is 5 seconds, and a missed
 notification still converges to current state via the scan. It asserts no

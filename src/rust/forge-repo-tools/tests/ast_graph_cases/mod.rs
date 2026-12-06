@@ -308,9 +308,9 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
         (MANIFEST, "[workspace]\n"),
         ("/forge-repo-tools-graph-fixture/docs/design/implementation-status.md", "Implementation status"),
         ("/forge-repo-tools-graph-fixture/src/rust/forge-ide-web/ui/theme.yaml", "theme: dark"),
-        ("/forge-repo-tools-graph-fixture/deploy/mission-control/service/helpers.py", "import helpers\nVALUE = 1\n"),
-        ("/forge-repo-tools-graph-fixture/deploy/mission-control/service/tests/test_tasks.py", "import helpers as task_helpers\nfrom ..helpers import VALUE\nimport external\n"),
-        ("/forge-repo-tools-graph-fixture/deploy/mission-control/service/tests/__pycache__/ignored.py", "import helpers\n"),
+        ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/helpers.py", "import helpers\nVALUE = 1\n"),
+        ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/tests/test_tasks.py", "import helpers as task_helpers\nfrom ..helpers import VALUE\nimport external\n"),
+        ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/tests/__pycache__/ignored.py", "import helpers\n"),
         ("/forge-repo-tools-graph-fixture/src/python/game-assets/runtime.py", "VALUE = 1\n"),
         ("/forge-repo-tools-graph-fixture/src/rust/scripts/tool.py", "VALUE = 1\n"),
     ]);
@@ -363,22 +363,22 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
         false
     );
 
-    let test_module = module(&graph, "py:deploy/mission-control/service/tests/test_tasks");
+    let test_module = module(&graph, "py:src/resources/deploy/mission-control/service/tests/test_tasks");
     assert_eq!(test_module["targets"], json!(["test"]));
     assert_eq!(test_module["portal_member"], true);
     assert_eq!(test_module["files"][0]["lines"], 3);
     assert_eq!(
         test_module["direct_dependencies"],
         json!([
-            {"id": "py:deploy/mission-control/service/helpers", "edge_kinds": ["import"]},
+            {"id": "py:src/resources/deploy/mission-control/service/helpers", "edge_kinds": ["import"]},
         ])
     );
-    let helper = module(&graph, "py:deploy/mission-control/service/helpers");
+    let helper = module(&graph, "py:src/resources/deploy/mission-control/service/helpers");
     assert_eq!(helper["direct_dependencies"], json!([]));
     assert_eq!(
         helper["direct_dependents"],
         json!([
-            {"id": "py:deploy/mission-control/service/tests/test_tasks", "edge_kinds": ["import"]},
+            {"id": "py:src/resources/deploy/mission-control/service/tests/test_tasks", "edge_kinds": ["import"]},
         ])
     );
     assert_eq!(

@@ -180,7 +180,7 @@ Known limits:
 ## First installation on Mission Control
 
 The Rust crate is under `src/rust/forge-mcp-db`. Run these first-install steps from a checkout of the reviewed commit. An upgrade reuses the provisioned account, configuration, credentials and database grants. Steps 2 and 3 change the
-live database, so take a backup first (`sudo deploy/mission-control/backup-postgres.sh`).
+live database, so take a backup first (`sudo src/resources/deploy/mission-control/backup-postgres.sh`).
 
 1. Create the service user and install the release:
 
@@ -192,7 +192,7 @@ live database, so take a backup first (`sudo deploy/mission-control/backup-postg
    sudo install -m 0755 "${CARGO_TARGET_DIR:-src/rust/target}"/release/{forge-mcp-db,forge-mcp-tokens,forge-mcp-oauth,forge-services} "$release"/
    sudo ln -sfn "$release" /opt/homelab-forge/mcp/current
    sudo install -d -m 0750 -o root -g homelab_mcp /etc/homelab-forge/mcp
-   sudo install -m 0640 -o root -g homelab_mcp deploy/mission-control/mcp-postgres/server.example.json /etc/homelab-forge/mcp/server.json
+   sudo install -m 0640 -o root -g homelab_mcp src/resources/deploy/mission-control/mcp-postgres/server.example.json /etc/homelab-forge/mcp/server.json
    ```
 
 2. Create the database role. Peer authentication over the Unix socket maps OS user `homelab_mcp` to the role of the same name, so no password and no HBA change are needed:
@@ -207,7 +207,7 @@ live database, so take a backup first (`sudo deploy/mission-control/backup-postg
 3. Grant read access and verify it. The script ends by running `verify-mcp-readonly.sql`:
 
    ```bash
-   sudo -u postgres psql -X -d forge_agent -f deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql
+   sudo -u postgres psql -X -d forge_agent -f src/resources/deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql
    ```
 
 4. Create the first token. It is printed once, so copy it into the agent's secret store:
@@ -219,7 +219,7 @@ live database, so take a backup first (`sudo deploy/mission-control/backup-postg
 5. Install and start the unit. Register it with the lifecycle script, using the inventory id `homelab-mcp`:
 
    ```bash
-   mkdir -p /tmp/mcp-bundle && cp deploy/mission-control/mcp-postgres/homelab-mcp.service /tmp/mcp-bundle/
+   mkdir -p /tmp/mcp-bundle && cp src/resources/deploy/mission-control/mcp-postgres/homelab-mcp.service /tmp/mcp-bundle/
    sudo /opt/homelab-forge/mcp/current/forge-services install homelab-mcp /tmp/mcp-bundle
    curl -s -H 'Host: 127.0.0.1:8791' http://127.0.0.1:8791/healthz          # {"status": "ok"}
    curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: 127.0.0.1:8791' -X POST http://127.0.0.1:8791/mcp   # 403 when Access is enabled
@@ -339,7 +339,7 @@ After the reviewed release activates the binary with
 host.
 
 ```bash
-sudo install -m 0644 deploy/mission-control/mcp-postgres/homelab-mcp-credential-admin.service /etc/systemd/system/
+sudo install -m 0644 src/resources/deploy/mission-control/mcp-postgres/homelab-mcp-credential-admin.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now homelab-mcp-credential-admin.service
 sudo curl --fail-with-body --unix-socket /run/homelab-mcp-admin/api.sock \

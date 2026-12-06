@@ -608,7 +608,7 @@
   "argv": [
    "/usr/bin/python3",
    "-B",
-   "deploy/mission-control/backend-suites.py",
+   "src/resources/deploy/mission-control/backend-suites.py",
    "--scope",
    "main"
   ],

@@ -27,11 +27,11 @@ fn detects_v3_protected_path_skew() {
     let text = String::from_utf8(source).unwrap();
     let skewed = text
         .replace(
-            "            'deploy/mission-control/agent-runner/work_external_plan_override.py',\n",
+            "            'src/resources/deploy/mission-control/agent-runner/work_external_plan_override.py',\n",
             "",
         )
         .replace(
-            "            'deploy/mission-control/sql/migrations/0038_external_plan_approve_override.sql',\n",
+            "            'src/resources/deploy/mission-control/sql/migrations/0038_external_plan_approve_override.sql',\n",
             "",
         );
     assert_ne!(skewed, text);

@@ -202,7 +202,7 @@ impl K3sConfig {
 impl Default for HelmConfig {
     fn default() -> Self {
         Self {
-            chart_root: PathBuf::from("deploy/k8s/charts"),
+            chart_root: PathBuf::from("src/resources/deploy/k8s/charts"),
             kubeconfig_path: Some(PathBuf::from("/etc/rancher/k3s/k3s.yaml")),
             kube_context: None,
             command_timeout_secs: default_command_timeout_secs(),

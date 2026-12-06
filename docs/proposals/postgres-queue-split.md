@@ -134,7 +134,7 @@ audit log alone.
 ### 4.3 Orchestration microservice: `forge-orchestrator`
 
 A new systemd service on Mission Control. Python, in
-`deploy/mission-control/agent-runner/`, because it shares the store/DAO code
+`src/resources/deploy/mission-control/agent-runner/`, because it shares the store/DAO code
 and the lease logic with `work_worker.py` — a Rust service would reimplement
 both. Configuration under `/etc/homelab-forge/orchestrator/`, following the
 existing service layout.

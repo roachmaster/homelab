@@ -2,7 +2,7 @@
 -- single entry point for cutover: apply.sql deliberately stops at
 -- migration 54 (preparation), so an ordinary upgrade can never
 -- revoke direct writes or rewrite admission on its own. Run this
--- only from deploy/mission-control/proxy-cutover.sh, after the
+-- only from src/resources/deploy/mission-control/proxy-cutover.sh, after the
 -- quiescence checks pass. It refuses to run unless the preparation
 -- migration (54) is applied, and it is a no-op once 55 is recorded.
 \set ON_ERROR_STOP on

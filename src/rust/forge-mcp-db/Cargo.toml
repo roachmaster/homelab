@@ -3,7 +3,7 @@ name = "forge-mcp-db"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Homelab MCP server: read-only PostgreSQL tools over MCP Streamable HTTP, with static bearer tokens, a built-in OAuth 2.1 authorization server and connection presence (Rust port of deploy/mission-control/mcp-postgres)."
+description = "Homelab MCP server: read-only PostgreSQL tools over MCP Streamable HTTP, with static bearer tokens, a built-in OAuth 2.1 authorization server and connection presence (Rust port of src/resources/deploy/mission-control/mcp-postgres)."
 
 [features]
 test-doubles = ["forge-postgres/test-doubles"]

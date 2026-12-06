@@ -26,7 +26,7 @@ fn installed_portal_has_no_writable_path_to_verifier_evidence() {
     let steps = Steps::<World>::new()
         .given("Protected CI receipts can restrict write permissions exclusively to the Forge CI verifier", |w,_| {
             let pod = Pod::portal();
-            let conf: Value = serde_yaml_ng::from_str(include_str!("../../../../../deploy/k8s/environments/mission-control/forge-ci-native.yaml")).unwrap();
+            let conf: Value = serde_yaml_ng::from_str(include_str!("../../../../../src/resources/deploy/k8s/environments/mission-control/forge-ci-native.yaml")).unwrap();
             let results = Path::new(conf["native"]["results_root"].as_str().ok_or("missing verifier result location")?);
             let receipt = results.join("00000000-0000-4000-8000-000000000001.json");
             let host_path = pod.root.join("host").join(receipt.strip_prefix("/").map_err(|e|e.to_string())?);

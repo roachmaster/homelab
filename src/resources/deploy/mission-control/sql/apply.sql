@@ -435,7 +435,7 @@ INSERT INTO forge_agent.schema_migrations(version,name) VALUES(54,'pg_proxy_prep
 -- explicitly gated operator step (rollout step 4): it revokes direct
 -- writes and rewrites admission, so an ordinary upgrade must never
 -- perform it. Apply it only via sql/apply-cutover.sql from
--- deploy/mission-control/proxy-cutover.sh, after quiescence
+-- src/resources/deploy/mission-control/proxy-cutover.sh, after quiescence
 -- verification, credential rotation, and session termination.
 SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=56) AS apply_0056
 \gset

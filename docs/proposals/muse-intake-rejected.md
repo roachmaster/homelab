@@ -23,7 +23,7 @@ outside executable migrations.
 
 The operator-managed `muse_events` account retains its authorized read access to
 thirteen coding lifecycle tables, schema `USAGE` and database `CONNECT`. The
-[read-access contract](../../deploy/mission-control/sql/README.md#optional-muse-read-access)
+[read-access contract](../../src/resources/deploy/mission-control/sql/README.md#optional-muse-read-access)
 checks that exact capability without changing account credentials or granting
 writes, function execution, task ownership or approval authority. The localhost
 SCRAM HBA rule remains in place. The pre-existing default for future tables

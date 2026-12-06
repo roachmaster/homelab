@@ -54,7 +54,7 @@ impl Harness {
             ))
             .unwrap();
         let grant = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql");
+            .join("../../../src/resources/deploy/mission-control/mcp-postgres/sql/grant-mcp-readonly.sql");
         let (code, _out, error) = cluster.run_sql_script(&grant, "postgres").unwrap();
         assert_eq!(code, 0, "protected read-grant verification: {error}");
         let Connected {

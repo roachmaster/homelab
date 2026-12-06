@@ -120,8 +120,8 @@ attempt may leave an unreferenced artifact, but cannot attach it to a job.
 Artifact retention/reclamation and general project compilation remain future.
 
 [Implemented Studio sequence](../diagrams/mermaid/images/forge-studio-worker-lease.svg) ·
-[service/setup](../../deploy/mission-control/studio/README.md) ·
-[Store](../../deploy/mission-control/studio/studio_store.py)
+[service/setup](../../src/resources/deploy/mission-control/studio/README.md) ·
+[Store](../../src/resources/deploy/mission-control/studio/studio_store.py)
 
 ## Remaining authoring gap and verification
 

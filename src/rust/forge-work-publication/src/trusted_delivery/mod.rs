@@ -437,7 +437,7 @@ pub fn protected_delivery_gate_for(path: &str, contract: &CiGateContract) -> boo
     let profile = contract.profile.clone();
     contract.protects(path, |candidate| {
         forge_work_worker::review_job::protected_gate_path(candidate, &profile)
-    }) || path.starts_with("deploy/mission-control/jenkins/")
+    }) || path.starts_with("src/resources/deploy/mission-control/jenkins/")
         || path.rsplit('/').next().unwrap_or(path) == "work_external_delivery.py"
 }
 
