@@ -238,5 +238,5 @@ operations until the workspace is taken offline and its journal is archived.
   shutdown behavior; they do not by themselves establish every managed-write
   filesystem invariant or a live cross-host deployment.
 
-The [original remote-IDE proposal](../../../docs/architecture/proposals/remote-ide.md)
+The [original remote-IDE proposal](../../../docs/proposals/remote-ide.md)
 is a dated design record. Use this guide and source for the implemented scope.

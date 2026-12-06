@@ -13,9 +13,9 @@ pub(super) const BODY: &[Node] = &[
     Node::GameEngineReport,
 ];
 
-pub const SOURCE_PATH: &str = "../../../docs/architecture/proposals/forge-game-engine.md";
+pub const SOURCE_PATH: &str = "../../../docs/proposals/forge-game-engine.md";
 const REPORT: &str =
-    include_str!("../../../../../docs/architecture/proposals/forge-game-engine.md");
+    include_str!("../../../../../docs/proposals/forge-game-engine.md");
 
 // Regenerate the SVGs from the report's Mermaid fences using the repository's
 // pinned mmdr and config. These hashes cover each fence body without its final newline.

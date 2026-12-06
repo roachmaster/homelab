@@ -48,7 +48,7 @@ pub(super) const OWNERSHIP: &[Node] = &[
         element!(P; text("The current Studio page is an explicit authoring-boundary exception: its MAIN/WORKER JavaScript strings still own client orchestration, polling and presentation state. Moving Studio intent into a typed Rust/WASM model remains future work. Do not describe a Browser Rust controller as implemented for Studio.")),
         element!(Nav [Class = "section-nav", AriaLabel = "Related design references"];
             element!(A [Href = "/design/game-studio"]; text("Game engine design")),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-worker-ownership.md"]; text("Full worker implementation reference")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-worker-ownership.md"]; text("Full worker implementation reference")),
         ),
     ),
 ];

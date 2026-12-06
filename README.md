@@ -27,11 +27,11 @@ portal's Design reader reflects its installed release until a separate rollout.
 Start Forge capability and adapter work with [Wire Forge Providers](.agents/skills/wire-forge-providers/SKILL.md).
 
 - [Documentation index](docs/README.md): observed repository findings versus proposed architecture.
-- [16 repository reviews](docs/reviews/forge/README.md): reusable ideas, risks, and boundaries.
+- [16 repository reviews](docs/reviews/README.md): reusable ideas, risks, and boundaries.
 - [Framework blueprint and assembly model](docs/architecture/forge-framework-blueprint.md).
-- [C4 and supporting diagrams](docs/architecture/diagrams/README.md).
-- [Forge IDE UI proposal](docs/architecture/proposals/forge-ide-ui.md) · [earlier PDF snapshot](docs/architecture/proposals/forge-ide-ui.pdf) · [six Mermaid/SVG views](docs/architecture/diagrams/mermaid/README.md#forge-ide-ui-proposal) — original proposal, now followed by the [generated inspection UI](src/rust/forge-ide-web/README.md).
-- [Remote Forge IDE: implementation and original proposal](docs/architecture/proposals/remote-ide.md) · [visual PDF](docs/architecture/proposals/remote-ide-proposal.pdf) · [five Mermaid/SVG views](docs/architecture/diagrams/mermaid/README.md#remote-ide-proposal).
+- [C4 and supporting diagrams](docs/diagrams/README.md).
+- [Forge IDE UI proposal](docs/proposals/forge-ide-ui.md) · [earlier PDF snapshot](docs/proposals/forge-ide-ui.pdf) · [six Mermaid/SVG views](docs/diagrams/mermaid/README.md#forge-ide-ui-proposal) — original proposal, now followed by the [generated inspection UI](src/rust/forge-ide-web/README.md).
+- [Remote Forge IDE: implementation and original proposal](docs/proposals/remote-ide.md) · [visual PDF](docs/proposals/remote-ide-proposal.pdf) · [five Mermaid/SVG views](docs/diagrams/mermaid/README.md#remote-ide-proposal).
 - [Detailed future jobs, access and remote interfaces](docs/architecture/foundation-interfaces.md) — proposed modules, typed contracts and ownership/state diagrams.
 - [Implementation roadmap](docs/roadmap/forge-framework.md).
 - [Hosted system research and phased plan](docs/architecture/forge-system-plan.md): implemented local node/status and bounded jobs, plus a narrow authenticated network proof; remote deployment remains future.
@@ -52,9 +52,9 @@ The [generated workbench](src/rust/forge-ide-web/WORKBENCH.md) opens a single al
 
 ## Forge IDE generated browser boundary
 
-[![Generated UI build and runtime ownership](docs/architecture/diagrams/mermaid/images/m25-ui-implementation.svg)](src/rust/forge-ide-web/README.md)
+[![Generated UI build and runtime ownership](docs/diagrams/mermaid/images/m25-ui-implementation.svg)](src/rust/forge-ide-web/README.md)
 
-The [earlier UI report snapshot](docs/architecture/proposals/forge-ide-ui.pdf) uses Mission Control as a guide, not a source of truth: Rust-owned state, thin worker/DOM adapters, and an explicitly secured host bridge to the existing agent. The [new implementation](src/rust/forge-ide-web/README.md) adds a generated inspection UI and loopback-bound host. Explicit HTTPS-origin configuration supports an access-controlled proxy with Secure cookies and optional automatic sessions using the proxy's existing sign-in; see [deployment and rollback](src/rust/forge-ide-web-host/deploy/README.md). It remains single-operator; source is read-only by default and managed writes require explicit opt-in. The [current UI skill](.agents/skills/design-forge-ui/SKILL.md) and [updated proposal](docs/architecture/proposals/forge-ide-ui.md) supersede its manual-asset authoring advice: application HTML/CSS/JS must be generated from declarations.
+The [earlier UI report snapshot](docs/proposals/forge-ide-ui.pdf) uses Mission Control as a guide, not a source of truth: Rust-owned state, thin worker/DOM adapters, and an explicitly secured host bridge to the existing agent. The [new implementation](src/rust/forge-ide-web/README.md) adds a generated inspection UI and loopback-bound host. Explicit HTTPS-origin configuration supports an access-controlled proxy with Secure cookies and optional automatic sessions using the proxy's existing sign-in; see [deployment and rollback](src/rust/forge-ide-web-host/deploy/README.md). It remains single-operator; source is read-only by default and managed writes require explicit opt-in. The [current UI skill](.agents/skills/design-forge-ui/SKILL.md) and [updated proposal](docs/proposals/forge-ide-ui.md) supersede its manual-asset authoring advice: application HTML/CSS/JS must be generated from declarations.
 
 ## Run the local Forge system
 
@@ -114,8 +114,8 @@ make remote   # ephemeral in-memory demo identities; one read, then exit
 HTTP/TLS/JSON and the private runtime stay outside core contracts. The client port,
 task and typed results remain replaceable; gRPC or Bitwave is not required.
 [Public adapter API and limits](src/rust/forge-remote-https/README.md) ·
-[Mermaid source](docs/architecture/diagrams/mermaid/m12-remote-node-info.mmd) ·
-[SVG](docs/architecture/diagrams/mermaid/images/m12-remote-node-info.svg).
+[Mermaid source](docs/diagrams/mermaid/m12-remote-node-info.mmd) ·
+[SVG](docs/diagrams/mermaid/images/m12-remote-node-info.svg).
 
 ## Configured remote Forge IDE
 
@@ -131,12 +131,12 @@ make agent ARGS='node.info --config /path/to/client.json --node lab'
 make agent ARGS='inspect --config /path/to/client.json --node lab --project workspace'
 ```
 
-![Implemented configured agent layout](docs/architecture/diagrams/mermaid/images/m18-agent-implementation.svg)
+![Implemented configured agent layout](docs/diagrams/mermaid/images/m18-agent-implementation.svg)
 
 [Configuration, security boundaries and limits](src/rust/forge-agent/README.md) ·
-[Original visual proposal PDF](docs/architecture/proposals/remote-ide-proposal.pdf) ·
-[Milestone status](docs/architecture/proposals/remote-ide.md) ·
-[Mermaid source](docs/architecture/diagrams/mermaid/m18-agent-implementation.mmd).
+[Original visual proposal PDF](docs/proposals/remote-ide-proposal.pdf) ·
+[Milestone status](docs/proposals/remote-ide.md) ·
+[Mermaid source](docs/diagrams/mermaid/m18-agent-implementation.mmd).
 Two real processes are tested on localhost with ephemeral credentials. The [service inventory](docs/architecture/forge-ide-system-inventory.yaml) records the separately configured operating setup. The original localhost proof does not qualify production credential rotation or broader remote execution.
 
 ## Optional template rendering
@@ -165,11 +165,11 @@ example. The separate opt-in CLI now consumes the same public assembly API; its
 [execution and ownership flow](src/rust/forge-template/CLI.md#execution-and-ownership)
 is documented alongside usage.
 
-![Implemented optional template renderer architecture](docs/architecture/diagrams/mermaid/images/m09-template-architecture.svg)
+![Implemented optional template renderer architecture](docs/diagrams/mermaid/images/m09-template-architecture.svg)
 
-- [Architecture SVG](docs/architecture/diagrams/mermaid/images/m09-template-architecture.svg) · [Mermaid source](docs/architecture/diagrams/mermaid/m09-template-architecture.mmd)
-- [Method-enabled render sequence SVG](docs/architecture/diagrams/mermaid/images/m10-template-render.svg) · [Mermaid source](docs/architecture/diagrams/mermaid/m10-template-render.mmd)
-- [Detailed captions](docs/architecture/diagrams/mermaid/README.md#implemented-template-renderer) distinguish library behavior, trusted callbacks and example-only composition.
+- [Architecture SVG](docs/diagrams/mermaid/images/m09-template-architecture.svg) · [Mermaid source](docs/diagrams/mermaid/m09-template-architecture.mmd)
+- [Method-enabled render sequence SVG](docs/diagrams/mermaid/images/m10-template-render.svg) · [Mermaid source](docs/diagrams/mermaid/m10-template-render.mmd)
+- [Detailed captions](docs/diagrams/mermaid/README.md#implemented-template-renderer) distinguish library behavior, trusted callbacks and example-only composition.
 
 ## Forge IDE — project inspection
 
@@ -183,31 +183,31 @@ cargo fetch --manifest-path src/rust/Cargo.toml --locked # first dependency setu
 make ide ARGS='inspect src/rust/forge-core'
 ```
 
-![Implemented Forge IDE inspection flow](docs/architecture/diagrams/mermaid/images/m11-ide-inspection.svg)
+![Implemented Forge IDE inspection flow](docs/diagrams/mermaid/images/m11-ide-inspection.svg)
 
-[Mermaid source](docs/architecture/diagrams/mermaid/m11-ide-inspection.mmd) ·
+[Mermaid source](docs/diagrams/mermaid/m11-ide-inspection.mmd) ·
 [Scope, output, limits and public integration](src/rust/forge-ide/README.md).
 
 ## Framework diagrams
 
 **Implemented contracts**, shown as UML-like Mermaid (Rust type parameters and lifetimes are explained in the captions):
 
-![Implemented Forge contracts and disk examples](docs/architecture/diagrams/mermaid/images/m01-contracts.svg)
+![Implemented Forge contracts and disk examples](docs/diagrams/mermaid/images/m01-contracts.svg)
 
-- [Contracts: SVG](docs/architecture/diagrams/mermaid/images/m01-contracts.svg) · [Mermaid source](docs/architecture/diagrams/mermaid/m01-contracts.mmd)
-- [Bootstrap sequence: SVG](docs/architecture/diagrams/mermaid/images/m02-bootstrap.svg) · [Mermaid source](docs/architecture/diagrams/mermaid/m02-bootstrap.mmd)
-- [Typed disk request: SVG](docs/architecture/diagrams/mermaid/images/m03-disk-request.svg) · [Mermaid source](docs/architecture/diagrams/mermaid/m03-disk-request.mmd)
-- [Local checkpoint and planned phases: SVG](docs/architecture/diagrams/mermaid/images/m04-system-phases.svg) · [Mermaid source](docs/architecture/diagrams/mermaid/m04-system-phases.mmd)
+- [Contracts: SVG](docs/diagrams/mermaid/images/m01-contracts.svg) · [Mermaid source](docs/diagrams/mermaid/m01-contracts.mmd)
+- [Bootstrap sequence: SVG](docs/diagrams/mermaid/images/m02-bootstrap.svg) · [Mermaid source](docs/diagrams/mermaid/m02-bootstrap.mmd)
+- [Typed disk request: SVG](docs/diagrams/mermaid/images/m03-disk-request.svg) · [Mermaid source](docs/diagrams/mermaid/m03-disk-request.mmd)
+- [Local checkpoint and planned phases: SVG](docs/diagrams/mermaid/images/m04-system-phases.svg) · [Mermaid source](docs/diagrams/mermaid/m04-system-phases.mmd)
 
 The **broader foundation** has a proposed module/interface set, with the narrow local counter lifecycle now implemented:
 
-- [Module boundaries](docs/architecture/diagrams/mermaid/images/m05-foundation-modules.svg) · [Typed ports](docs/architecture/diagrams/mermaid/images/m06-foundation-interfaces.svg)
-- [Job lifecycle](docs/architecture/diagrams/mermaid/images/m07-job-lifecycle.svg) · [Remote admission sequence](docs/architecture/diagrams/mermaid/images/m08-remote-admission.svg)
+- [Module boundaries](docs/diagrams/mermaid/images/m05-foundation-modules.svg) · [Typed ports](docs/diagrams/mermaid/images/m06-foundation-interfaces.svg)
+- [Job lifecycle](docs/diagrams/mermaid/images/m07-job-lifecycle.svg) · [Remote admission sequence](docs/diagrams/mermaid/images/m08-remote-admission.svg)
 - [Design and stability decisions](docs/architecture/foundation-interfaces.md) · [Rust interface sketches](docs/architecture/foundation-contracts.md)
 
 M07 describes the implemented local counter lifecycle. The generic module/interface model and remote/authentication flows remain design artifacts, not completed services.
 
-[Diagram captions and reproducible local rendering](docs/architecture/diagrams/mermaid/README.md) distinguish implemented code from the [system plan](docs/architecture/forge-system-plan.md). No remote transport or bootable OS is implemented by these diagrams.
+[Diagram captions and reproducible local rendering](docs/diagrams/mermaid/README.md) distinguish implemented code from the [system plan](docs/architecture/forge-system-plan.md). No remote transport or bootable OS is implemented by these diagrams.
 
 ## Source sets
 

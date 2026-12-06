@@ -38,7 +38,7 @@ pub(super) const BODY: &[Node] = &[
         element!(P; element!(A [Href = "/design/coding-agents#external-workflow"]; text("Muse database workflow, factories and task history →"))),
         element!(A [Href = "/design/agent-feedback-loop"]; text("Review the underlying feedback and repair boundaries →")),
         element!(P;
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-autonomous-agent-workflow.md"]; text("Sequence and component diagram source →")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-autonomous-agent-workflow.md"]; text("Sequence and component diagram source →")),
             text(" The Markdown source includes the diagrams; no rendered diagram asset is implied."),
         ),
     ),

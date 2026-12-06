@@ -29,4 +29,4 @@ Source is read-only by default. The actual application also has a bounded textar
 
 ## Evidence
 
-[28-group browser guide](../../../src/rust/forge-ide-web/tests/browser/README.md) · [Workbench](../../../src/rust/forge-ide-web/WORKBENCH.md) · [UI boundary](../../architecture/proposals/forge-ide-ui.md) · [Editable diagram gallery](../../architecture/diagrams/mermaid/README.md).
+[28-group browser guide](../../../src/rust/forge-ide-web/tests/browser/README.md) · [Workbench](../../../src/rust/forge-ide-web/WORKBENCH.md) · [UI boundary](../../proposals/forge-ide-ui.md) · [Editable diagram gallery](../../diagrams/mermaid/README.md).

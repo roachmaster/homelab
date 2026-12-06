@@ -11,7 +11,7 @@ Start with [Wire Forge Providers](../wire-forge-providers/SKILL.md) and the
 Use `muse-db-primary` with resource `forge-external-db-v2`, explicit enablement,
 model metadata `external-runner` and portal transport `external_db`. Native
 `muse-primary` remains disabled under frozen P10. Do not enable the old
-[external intake prototype](../../../docs/architecture/proposals/muse-intake-rejected.md).
+[external intake prototype](../../../docs/proposals/muse-intake-rejected.md).
 Preserve historical v1 recipes. For automatic SDLC use the scoped
 [external workflow contract](../../../docs/architecture/external-agent-workflow.md):
 Muse authors, an independently configured native agent reviews, bounded author

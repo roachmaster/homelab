@@ -51,7 +51,7 @@ build on the same assumption. It changes no mechanism.
 
 ## What replaces this contract
 
-The queue-split design (`docs/architecture/proposals/postgres-queue-split.md`)
+The queue-split design (`docs/proposals/postgres-queue-split.md`)
 replaces the scan with true delivery (outbox relay + durable queue). Until
 it lands, this contract is the whole delivery story, and any delivery work
 that assumes more than it is building on a falsehood.

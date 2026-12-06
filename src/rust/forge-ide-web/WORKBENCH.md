@@ -175,7 +175,7 @@ convention. A successful save refreshes the verified source and offers Undo in
 a managed workspace. Conflicts keep the draft open for review or copying. An
 unknown outcome offers **Check status** for the existing operation.
 
-The [earlier inline-edit design](../../../docs/architecture/proposals/forge-ide-inline-edit.md)
+The [earlier inline-edit design](../../../docs/proposals/forge-ide-inline-edit.md)
 records the historical contextual prompt and model-generated diff. Those controls
 are inactive; current direct editing is documented above and in the
 [Rust editor model](../forge-ide-ui/src/model/edit.rs).

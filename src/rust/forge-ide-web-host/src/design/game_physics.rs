@@ -93,7 +93,7 @@ pub(super) const BODY: &[Node] = &[
         element!(P; text("Implemented tests cover swept contacts, step-up bounds, room ray and phantom filtering, contact-edge events, same-tick pose identity and replay. The actual-WASM playtest checks the 29-tick jump and Traversal Yard completion. A fresh test run is recorded by the repository's QA gate.")),
         element!(P; text("A later milestone can evaluate a physics middleware adapter when the game needs joints, stacking or non-tile shapes. The step, event and snapshot contracts define that seam.")),
         element!(Nav [Class = "section-nav", AriaLabel = "Related game designs"];
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/architecture/proposals/forge-game-physics.md"]; text("Full physics implementation reference")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-game-physics.md"]; text("Full physics implementation reference")),
             element!(A [Href = "/design/game-studio"]; text("Game engine design")),
             element!(A [Href = "/design/game-asset-pipeline"]; text("Game asset pipeline design")),
             element!(A [Href = "/playtest"]; text("Open Room One playtest")),

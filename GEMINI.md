@@ -16,7 +16,7 @@ the actual workspace/branch when using a linked worktree. Before work read:
 2. This repository's `AGENTS.md` and `.agents/skills/wire-forge-providers/SKILL.md`.
 3. `README.md`, `docs/design/implementation-status.md`, then task-relevant source,
    crate README files and contracts. Read nested instructions before editing there.
-4. For execution ownership, `docs/architecture/proposals/forge-worker-ownership.md`.
+4. For execution ownership, `docs/proposals/forge-worker-ownership.md`.
 
 Check `git status --short --branch` before edits. Preserve unrelated changes and
 linked worktrees. Use an isolated worktree for implementation when appropriate.

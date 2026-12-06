@@ -13,7 +13,7 @@ authoring and execution rules.
 
 **Application authors do not hand-write HTML, CSS or JavaScript.** This is the
 user's Forge authoring constraint, not a universal web-development rule. Read the
-[current UI proposal](../../../docs/architecture/proposals/forge-ide-ui.md#5-build-output-is-not-runtime-behavior)
+[current UI proposal](../../../docs/proposals/forge-ide-ui.md#5-build-output-is-not-runtime-behavior)
 for context. Its older PDF/diagram snapshot does not override this rule. The [initial implementation](../../../src/rust/forge-ide-web/README.md) now supplies
 `component!`, strict YAML tokens and generated assets, with a portable Rust model
 and native host. The [workbench](../../../src/rust/forge-ide-web/WORKBENCH.md) also

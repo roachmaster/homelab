@@ -41,7 +41,7 @@ fn run() -> Result<(), String> {
             let mut check_only = false;
             let mut renderer = std::env::var("MMDR").unwrap_or_else(|_| "mmdr".to_string());
             let mut png_dir: Option<PathBuf> = None;
-            let mut root = PathBuf::from("docs/architecture/diagrams/mermaid");
+            let mut root = PathBuf::from("docs/diagrams/mermaid");
             let mut i = 0;
             while i < args.len() {
                 match args[i].as_str() {

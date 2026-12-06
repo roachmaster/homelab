@@ -125,7 +125,7 @@ separate delivery requirements.
 The recovered Jenkins event capability uses the same authenticated loopback
 `POST /v1/dispatch` front door. Its source and migration are review material;
 live activation is a separate operator step after independent review and CI.
-See [the event contract](../../../docs/architecture/jenkins-events.md).
+See [the event contract](../../../src/rust/forge-jenkins/README.md).
 
 An explicit `FORGE_RUNNER_JENKINS_CONFIG` absolute JSON path selects the frozen
 project, instance, job and consumer catalog. With the setting absent, startup
@@ -672,7 +672,7 @@ scope continues to mount source and Git metadata read-only. Existing custom
 publication units need the same narrow grant during the matching rollout.
 
 Focused implementation tests are not a deployment or a real-agent repair pilot.
-See [the complete flow and rollout status](../../../docs/architecture/proposals/forge-agent-feedback-loop.md)
+See [the complete flow and rollout status](../../../docs/proposals/forge-agent-feedback-loop.md)
 and [the implementation checkpoint](../../../docs/design/implementation-status.md#agent-feedback-loop-source-checkpoint--20-november-2026).
 
 ### Database roles, WorkerDB, and UsageStore
@@ -934,8 +934,8 @@ make backend-suites SCOPE=branch
 ### Muse email transport (retired Python helper)
 
 The legacy `muse_email_tool.py` CLI was retired with the `deploy/` Python cutover
-(`b3ab834d`). The design record remains in
-[Muse email transport](../../../docs/architecture/muse-email-transport.md).
+(`b3ab834d`), and its writeup was removed with that helper. The live contract is the
+[Muse database provider](../../../docs/architecture/muse-agent.md).
 
 ### Grok opt-in provider (policy9 / migration0018)
 

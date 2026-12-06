@@ -33,4 +33,4 @@ The three `forge-ide-workbench-{desktop,partial,narrow}.svg` files, their origin
 
 The separate inline-edit schematic is also an earlier design reference; current editing behavior is defined by the implemented revision/fence/journal contracts. Rebuilding those historical schematics reproduces history and does not update the current generated application.
 
-[Documentation index](../../README.md) · [UI architecture](../../architecture/proposals/forge-ide-ui.md) · [Current transitions](../forge-ide-components/transitions.md)
+[Documentation index](../../README.md) · [UI architecture](../../proposals/forge-ide-ui.md) · [Current transitions](../forge-ide-components/transitions.md)

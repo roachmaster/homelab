@@ -24,7 +24,7 @@ Mail uses full-width inbox rows, model identity, supplied timestamp/preview and 
 
 File source is verified against the inspected digest, bounded to one accepted document and projected into local line windows. Selecting a symbol may request its source once; local line paging does not reread the file. Raw/Display and Wrap are reusable main-thread presentation features over accepted data.
 
-Direct Edit file is a bounded textarea workflow. The Rust model owns editor instance, base identity and dirty draft. Save, Apply, Undo and Check status use the native managed-write boundary and operation journal. Their availability is configuration-dependent. The [inline-edit design](../../architecture/proposals/forge-ide-inline-edit.md) records limits and reconciliation.
+Direct Edit file is a bounded textarea workflow. The Rust model owns editor instance, base identity and dirty draft. Save, Apply, Undo and Check status use the native managed-write boundary and operation journal. Their availability is configuration-dependent. The [inline-edit design](../../proposals/forge-ide-inline-edit.md) records limits and reconciliation.
 
 ## Accessibility and verification
 

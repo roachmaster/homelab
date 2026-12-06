@@ -200,7 +200,7 @@ portal approval capability.
 
 The private `work_external_plan_override.py` operator command implements the
 single narrow `escalated -> implement` transition defined in
-[external-plan-approve-override.md](proposals/external-plan-approve-override.md).
+[external-plan-approve-override.md](../proposals/external-plan-approve-override.md).
 It applies only to an external `muse-db` workflow stranded in plan-revision
 exhaustion (M31 20-attempt `planning` exhaustion or pre-M31 legacy plan-budget
 exhaustion, with `code_revisions = 0`, no prior `approved_plan`/`candidate`/

@@ -23,7 +23,7 @@ pause. Main promotion, main qualification and runtime activation are distinct.
 No fleet scheduler, broker, container runtime or Kubernetes rollout is selected
 by this sequence.
 
-The [preserved task inventory](../../resubmission-queue/README.md) records further
+The [preserved task inventory](../../deploy/mission-control/preserved-task-queue/README.md) records further
 requests for defect/backlog flows, proxy boundaries and a verified-main Drive
 snapshot stage. Re-triage them against the consolidated source and exact saved
 acceptance criteria; their collection-time flags are not current execution orders.
@@ -190,11 +190,11 @@ Original bootstrap checkpoint: 75 all-feature integration tests plus five doctes
 
 **Implemented:** optional `forge-kernel::disk` using native hosted Rust APIs, typed request/result enums, a config-driven registrar and factory. Operations are list, pwd, client-local cd and permission inspection. There is no shell invocation, process cwd mutation or create/delete/chmod API. The `disk` consumer feature proves explicit assembly, injected-task substitution and the unchanged header/admission/variant gate. Pure and message-only consumers do not import the kernel package.
 
-Native temporary-fixture tests cover deterministic listings, state isolation, failed cd, typed OS errors, registration before filesystem validation, provider scopes and permission metadata. Unix fixtures additionally cover symlinks and non-UTF8 names. See the [current executed check counts](../../src/rust/README.md) and [disk contract/limits](../../src/rust/forge-kernel/README.md). These checks are not proof of sandboxing, Windows behavior, effective access or Raspberry Pi/bare-metal readiness. Filesystem mutations and additional kernel-like clients require separate scoped work.
+Native temporary-fixture tests cover deterministic listings, state isolation, failed cd, typed OS errors, registration before filesystem validation, provider scopes and permission metadata. Unix fixtures additionally cover symlinks and non-UTF8 names. See the [current executed check counts](../../src/rust/README.md) and [disk contract/limits](../../src/rust/forge-system/README.md). These checks are not proof of sandboxing, Windows behavior, effective access or Raspberry Pi/bare-metal readiness. Filesystem mutations and additional kernel-like clients require separate scoped work.
 
 ## Kernel planning sequence
 
-The [researched hosted-kernel plan](../architecture/forge-kernel-plan.md) now records the narrow implemented **local node/status/discovery and terminal checkpoint**, reusing typed bootstrap/bridge/provider contracts. The bounded local counter, optional authenticated HTTPS node/IDE agent and generated UI prototype now exist. The HTTPS adapter privately owns its runtime; synchronous core traits are unchanged. The durable sum-job store/worker, configured web host and explicitly granted managed writes are implemented. Generic job hosting, automatic peer discovery and a bootable Pi kernel remain deferred. UI browser acceptance is tracked separately from native/WASM tests.
+The [researched hosted-kernel plan](../architecture/forge-system-plan.md) now records the narrow implemented **local node/status/discovery and terminal checkpoint**, reusing typed bootstrap/bridge/provider contracts. The bounded local counter, optional authenticated HTTPS node/IDE agent and generated UI prototype now exist. The HTTPS adapter privately owns its runtime; synchronous core traits are unchanged. The durable sum-job store/worker, configured web host and explicitly granted managed writes are implemented. Generic job hosting, automatic peer discovery and a bootable Pi kernel remain deferred. UI browser acceptance is tracked separately from native/WASM tests.
 
 The small volatile job proof in that plan precedes—not satisfies—the durable acceptance gate below. The existing durable jobs example remains a separate later consumer, not a requirement to turn every local command into a stored job.
 
@@ -244,15 +244,19 @@ The next typed registration index is not a runtime provider lookup catalog. Do n
 
 No source-repository test result is automatically a pass for the assembled framework. Preserve exact commands, environments, failures, and not-run checks when implementation begins.
 
-Before executing any existing aggregate verifier, inspect it and its called helpers. A command named “verify” may restore tracked files, pull changes, install tools, regenerate sibling repositories, or commit/push. Select explicit non-mutating check commands for the first baseline; isolate intentional generation in a disposable workspace with reviewed output boundaries. Do not run a broad script merely because it appears in a README. These are concrete concerns in the [codegen review](../reviews/forge/forge-codegen.md), not hypothetical permission to alter source.
+Before executing any existing aggregate verifier, inspect it and its called helpers. A command named “verify” may restore tracked files, pull changes, install tools, regenerate sibling repositories, or commit/push. Select explicit non-mutating check commands for the first baseline; isolate intentional generation in a disposable workspace with reviewed output boundaries. Do not run a broad script merely because it appears in a README. These are concrete concerns in the [codegen review](../reviews/forge-codegen.md), not hypothetical permission to alter source.
 
 ## Portfolio organization
 
 Keep the public portfolio legible:
 
 ```text
-docs/reviews/forge/       # one sanitized report per reviewed repository
-docs/architecture/       # synthesis, decisions, module contract, editable diagrams
+docs/architecture/       # current system architecture and the module scaffold
+docs/proposals/          # implementation proposals
+docs/diagrams/           # C4/DOT views, Mermaid gallery, mission-control sagas
+docs/design/             # implementation status, UI contracts, wireframes
+docs/reports/            # dated evidence
+docs/reviews/            # one sanitized report per reviewed repository
 docs/roadmap/            # sequenced evidence-based implementation plan
 src/rust/                # actual Rust implementations only when built
 src/python/              # actual Python projects, not framework kernel dependencies

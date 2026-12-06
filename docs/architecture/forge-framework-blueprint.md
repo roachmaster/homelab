@@ -98,13 +98,13 @@ C4 offers system context, container, component, and code views at different leve
 
 ### System context: who uses the assembled application?
 
-![C4 system context of the proposed reference application](diagrams/01-context.svg)
+![C4 system context of the proposed reference application](../diagrams/01-context.svg)
 
 The downstream action is optional. Neither the framework nor its crates appear as independently deployed systems.
 
 ### Containers: what runs and stores state?
 
-![C4 containers of the proposed reference application](diagrams/02-containers.svg)
+![C4 containers of the proposed reference application](../diagrams/02-containers.svg)
 
 The original generic container view leaves its store and input technology open.
 Current concrete consumers have made narrower choices: `forge-jobs` uses a local
@@ -114,7 +114,7 @@ in core. Replicas and deployment topology are outside this proposed container vi
 
 ### Components: where does responsibility live?
 
-![C4 components inside the application host](diagrams/03-components.svg)
+![C4 components inside the application host](../diagrams/03-components.svg)
 
 Dashed arrows show construction/lifecycle control; solid arrows show runtime
 interactions. Registry and bridge are conceptual components and may be private
@@ -126,7 +126,7 @@ This component view focuses on admission and durable job state. The optional dow
 
 ### Packages: what may import what?
 
-![Proposed compile-time package dependency DAG](diagrams/04-package-dependencies.svg)
+![Proposed compile-time package dependency DAG](../diagrams/04-package-dependencies.svg)
 
 The application is the composition boundary. Handler bindings and small feature-specific adapters can start as its boundary modules, depending on both ingress contracts and the `jobs` capability. Extract a reusable adapter crate when another real consumer or an enforceable dependency need justifies it. Never move feature-owned ports into a universal framework `ports` crate.
 
@@ -170,7 +170,7 @@ Keep construction and lifecycle management distinct from business workflows. Ext
 
 Start with a host-owned store provider, not a universal DI container or every possible scope. A factory creates an instance; a provider may reuse one host-owned instance, construct a transient per acquisition, or grant an explicitly scoped lease. Inject a provider only for a real per-operation acquisition need; otherwise inject the ready port. A transient is not automatically request scope, and an OS thread is not an async request.
 
-Lease return, retained-state/reset policy, capacity, cancellation and shutdown are explicit. HPVS’s synchronous `RefCell` pool cannot be copied into an async shared host as-is, and returning its lease does not reset the value. `Drop` is not awaited cleanup; any required async reset/flush/close needs an explicit lifecycle contract. See the [provider assembly diagram](diagrams/06-provider-assembly.svg).
+Lease return, retained-state/reset policy, capacity, cancellation and shutdown are explicit. HPVS’s synchronous `RefCell` pool cannot be copied into an async shared host as-is, and returning its lease does not reset the value. `Drop` is not awaited cleanup; any required async reset/flush/close needs an explicit lifecycle contract. See the [provider assembly diagram](../diagrams/06-provider-assembly.svg).
 
 **Health must report the injected implementation, not a separate memory double.** Liveness means the process can make progress; readiness means its validated configuration and required resources can serve the promised operations. Optional capability degradation is reported separately. Beginning shutdown removes readiness before draining. A database outage should not automatically turn a meaningful liveness probe into a restart loop; an uninitialized required store must never produce false readiness.
 
@@ -209,7 +209,7 @@ A deadline is not reset on retry. Canceling a caller's wait after durable accept
 
 ### Submission sequence
 
-![Submission sequence through the shared bridge to durable acceptance](diagrams/05-submit-sequence.svg)
+![Submission sequence through the shared bridge to durable acceptance](../diagrams/05-submit-sequence.svg)
 
 This is the new-key success path. Admission rejection stops before handler effects. Store failure produces no accepted receipt unless durable commit is confirmed or recovered. Replay returns the existing receipt without another job/effect. Any protocol-specific response or acknowledgment remains adapter-owned.
 
