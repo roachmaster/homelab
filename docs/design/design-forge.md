@@ -9,10 +9,8 @@ context instead of guessing.
 
 ## Pieces
 
-- `design/` — the design store. One small JSON card per class (summary,
-  responsibilities, collaborators, invariants, exact public signature),
-  plus `glossary.json` (domain language) and `rules.json` (house rules).
-  Ten files, ~5.5 KB total.
+- [`src/resources/tools/design-forge/design/`](../../src/resources/tools/design-forge/design) — the animal example store. One small JSON card per class (summary, responsibilities, collaborators, invariants, exact public signature), plus `glossary.json` (domain language) and `rules.json` (house rules). Ten files, ~5.5 KB total. The CLI defaults `--store` to this directory.
+- [`src/resources/tools/design-forge/stores/`](../../src/resources/tools/design-forge/stores) — additional stores (`forge-postgres`, `forge-work`) for the same CLI. Pass one with `--store`.
 - `forge-design-forge` (`src/rust/forge-design-forge`) — Rust CLI replacing
   the original `assemble.py`, `generate.py`, `llm.py`, and `repair.py` scripts:
   - `assemble <target> [--store DIR]` — builds the compact context packet
@@ -21,8 +19,7 @@ context instead of guessing.
     `llama-server` with the NEED protocol and timed clear-once-and-retry policy.
   - `repair [--store DIR] [--out DIR] <target> <errors_file>` — runs one lean
     compiler-error repair round with expanded token cap.
-- `out/` — the generated crate (`house-animals`) and the exact packets
-  the model saw (`out/packets/`).
+- `src/resources/tools/design-forge/out/` — the generated crate (`house-animals`) and the exact packets the model saw (`out/packets/`). This directory is the CLI's default `--out` and is not checked in.
 
 ## Result on the animal example (2026-11-26)
 

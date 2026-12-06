@@ -3178,10 +3178,10 @@ External evidence is under /mnt/data/homelab-build/cleanup-conflicts-20261121/re
 ## forge-postgres adapter build (Muse, feature/muse) — 2026-11-26
 
 Design-driven generation: the design store lives at
-tools/design-forge/stores/forge-postgres (cards derived from
+src/resources/tools/design-forge/stores/forge-postgres (cards derived from
 ~/workspace/deploy-design/forge-postgres-design.yaml, three review rounds);
 the local Qwen2.5-Coder-7B agent on forge-gpu generates each file from its
-packet via tools/design-forge (generate.py/repair.py, timed llm.py policy),
+packet via src/resources/tools/design-forge (generate.py/repair.py, timed llm.py policy),
 Muse reviews against the card, compiler/test failures loop back through
 repair.py. Increment 1 landed: error.rs + config.rs, 3 unit tests green,
 fmt clean. Remaining in build order: client, worker, reconciler, factory,

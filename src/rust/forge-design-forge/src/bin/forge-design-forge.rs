@@ -34,9 +34,13 @@ fn run() -> Result<(), String> {
     let store_dir = parse_flag(
         &mut args,
         "--store",
-        PathBuf::from("tools/design-forge/design"),
+        PathBuf::from("src/resources/tools/design-forge/design"),
     )?;
-    let out_dir = parse_flag(&mut args, "--out", PathBuf::from("tools/design-forge/out"))?;
+    let out_dir = parse_flag(
+        &mut args,
+        "--out",
+        PathBuf::from("src/resources/tools/design-forge/out"),
+    )?;
 
     let mut config = DesignForgeConfig::default();
     if let Ok(raw) = std::env::var("DF_MAX_TOKENS") {
