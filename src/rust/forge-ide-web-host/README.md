@@ -251,7 +251,7 @@ inside this trust boundary. This remains one shared operator session, not isolat
 multi-user identities or delegated authorization. An active session is preserved
 when another admitted browser connects; expired credentials and epochs rotate.
 The agent still checks its separate mTLS and project grants.
-See [deployment and rollback](deploy/README.md) for service configuration.
+See [deployment and rollback](./deploy/README.md) for service configuration.
 
 ### Request contract
 
