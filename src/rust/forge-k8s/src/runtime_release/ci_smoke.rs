@@ -722,3 +722,7 @@ where
 #[cfg(test)]
 #[path = "tests/ci_smoke.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/ci_smoke_offline_tests.rs"]
+mod offline_tests;
