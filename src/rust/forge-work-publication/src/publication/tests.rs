@@ -94,5 +94,5 @@ fn validate_job_requires_authorization() {
     assert!(validate_job(&config(), &value).is_ok());
 }
 
-#[path = "orchestration_tests.rs"]
+#[path = "orchestration_tests/mod.rs"]
 mod orchestration;
