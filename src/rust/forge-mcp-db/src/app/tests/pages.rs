@@ -1,11 +1,13 @@
 //! Cursor binding and result budgets over a local MCP application.
 
-use super::*;
-use crate::app::Authenticator;
-use crate::auth::FailureLimiter;
-use crate::backend::Backend;
+use super::super::protocol::ResultView;
+use super::super::{Authenticator, McpApp};
+use crate::auth::{FailureLimiter, Principal};
+use crate::backend::{Backend, Cell};
 use crate::config::{Config, OAuthConfig, RateLimit};
 use crate::presence::PresenceConfig;
+use crate::util::hmac_sha256;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 struct NoAuth;
