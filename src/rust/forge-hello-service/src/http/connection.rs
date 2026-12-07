@@ -1,15 +1,12 @@
-//! Bounded synchronous HTTP/1.1 server exposing `/hello`, `/healthz`, and `/readyz`.
+//! HTTP/1.1 header read and route dispatch for one accepted socket.
 
 use crate::config::HelloConfig;
 use serde::Serialize;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::net::TcpStream;
 use std::time::Duration;
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
-const ACCEPT_POLL_MS: u64 = 50;
 
 #[derive(Serialize)]
 struct HelloPayload<'a> {
@@ -23,81 +20,6 @@ struct HelloPayload<'a> {
 struct ProbePayload<'a> {
     status: &'a str,
     service: &'a str,
-}
-
-/// Thread-safe control handle for an active [`HelloServer`].
-#[derive(Clone)]
-pub struct HelloServer {
-    config: Arc<HelloConfig>,
-    addr: SocketAddr,
-    listener: Arc<TcpListener>,
-    ready: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-}
-
-impl HelloServer {
-    /// Validate configuration and bind the TCP listener.
-    pub fn bind(config: HelloConfig) -> Result<Self, String> {
-        config.validate()?;
-        let listener = TcpListener::bind(config.bind_addr)
-            .map_err(|e| format!("bind {}: {e}", config.bind_addr))?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| format!("set_nonblocking: {e}"))?;
-        let addr = listener
-            .local_addr()
-            .map_err(|e| format!("local_addr: {e}"))?;
-        Ok(Self {
-            config: Arc::new(config),
-            addr,
-            listener: Arc::new(listener),
-            ready: Arc::new(AtomicBool::new(true)),
-            stop: Arc::new(AtomicBool::new(false)),
-        })
-    }
-
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
-    }
-
-    pub fn set_ready(&self, ready: bool) {
-        self.ready.store(ready, Ordering::SeqCst);
-    }
-
-    pub fn shutdown(&self) {
-        self.ready.store(false, Ordering::SeqCst);
-        self.stop.store(true, Ordering::SeqCst);
-    }
-
-    pub fn stop_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.stop)
-    }
-
-    pub fn ready_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.ready)
-    }
-
-    /// Run the synchronous accept loop until [`Self::shutdown`] is invoked.
-    pub fn serve_until_shutdown(&self) -> Result<(), String> {
-        while !self.stop.load(Ordering::SeqCst) {
-            match self.listener.accept() {
-                Ok((mut stream, _)) => {
-                    let _ = handle_connection(
-                        &mut stream,
-                        &self.config,
-                        self.ready.load(Ordering::SeqCst),
-                    );
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(ACCEPT_POLL_MS));
-                }
-                Err(err) => {
-                    return Err(format!("accept error: {err}"));
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -115,7 +37,7 @@ fn write_json(stream: &mut TcpStream, status: &str, body: &impl Serialize) -> st
     stream.flush()
 }
 
-fn handle_connection(
+pub(super) fn handle_connection(
     stream: &mut TcpStream,
     config: &HelloConfig,
     ready: bool,
