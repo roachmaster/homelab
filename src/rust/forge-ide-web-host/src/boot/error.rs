@@ -43,6 +43,15 @@ impl From<forge_web_host::http::ServeError> for HostError {
     }
 }
 
+impl From<forge_web_host::session::SessionError> for HostError {
+    fn from(e: forge_web_host::session::SessionError) -> Self {
+        match e {
+            forge_web_host::session::SessionError::Entropy => Self::Entropy,
+            forge_web_host::session::SessionError::Configuration(msg) => Self::Configuration(msg),
+        }
+    }
+}
+
 /// Typed startup failure preserving configuration, registration, and construction causes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootError {

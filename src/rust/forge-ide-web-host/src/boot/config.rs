@@ -47,15 +47,7 @@ impl NodeConfig {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionAuth {
-    #[default]
-    Pairing,
-    /// The operator trusts an access-controlled HTTPS proxy as the browser
-    /// admission boundary. No request header selects or asserts this mode.
-    TrustedProxy,
-}
+pub use forge_web_host::session::SessionAuth;
 #[derive(Clone, Debug)]
 pub struct HostConfig {
     pub access: Option<forge_clients::access::AccessVerifier>,
@@ -251,48 +243,7 @@ fn absolute_asset_path(path: &Path) -> bool {
 /// A deliberately narrow canonical HTTPS origin: ASCII DNS name, optionally a
 /// non-default port. No URL normalization, userinfo, path or forwarded metadata.
 pub(crate) fn https_authority(origin: &str) -> Result<&str, HostError> {
-    let invalid = || HostError::Configuration("canonical HTTPS public origin required");
-    let authority = origin.strip_prefix("https://").ok_or_else(invalid)?;
-    if origin.len() > 256 {
-        return Err(invalid());
-    }
-    let name = match authority.split_once(':') {
-        Some((name, port)) => {
-            let number = port.parse::<u16>().map_err(|_| invalid())?;
-            if number == 0 || number == 443 || number.to_string() != port {
-                return Err(invalid());
-            }
-            name
-        }
-        None => authority,
-    };
-    // Browsers parse numeric final labels as IPv4, including legacy decimal,
-    // octal and hexadecimal forms that std::net::IpAddr does not recognize.
-    // Match WHATWG's ends-in-a-number check without normalizing trusted input:
-    // https://url.spec.whatwg.org/#ends-in-a-number-checker
-    // Empty/trailing labels and uppercase spelling are rejected separately below.
-    let last_label = name.rsplit('.').next().unwrap_or_default();
-    let numeric_last_label = !last_label.is_empty()
-        && (last_label.bytes().all(|b| b.is_ascii_digit())
-            || last_label
-                .strip_prefix("0x")
-                .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit())));
-    if name.is_empty()
-        || name.len() > 253
-        || numeric_last_label
-        || !name.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-    {
-        return Err(invalid());
-    }
-    Ok(authority)
+    forge_web_host::session::https_authority(origin).map_err(HostError::from)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

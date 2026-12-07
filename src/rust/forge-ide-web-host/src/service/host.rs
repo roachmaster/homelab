@@ -155,7 +155,11 @@ impl Host {
         {
             return relay.workspace(request, deadline);
         }
-        self.state.session.borrow_mut().workspaces.handle(request)
+        self.state
+            .session
+            .borrow_mut()
+            .workspaces_mut()
+            .handle(request)
     }
 
     pub(crate) fn context(

@@ -7,9 +7,12 @@ use crate::{
     Host, HostError,
 };
 use forge_core::ingress::{Header, RouteKey};
-use forge_web_host::http::{
-    complete_request, Incoming, LimitedBytes, Request, Response, RouteDecision, ServeOutcome,
-    ServerConfig,
+use forge_web_host::{
+    http::{
+        complete_request, Incoming, LimitedBytes, Request, Response, RouteDecision, ServeOutcome,
+        ServerConfig,
+    },
+    session::{DEFAULT_COOKIE_NAME, DEFAULT_CSRF_HEADER},
 };
 use std::{
     net::TcpStream,
@@ -30,7 +33,10 @@ fn authorize_workspace(host: &Host, r: &Request) -> Result<(), Rejection> {
     {
         return Err(Rejection::Invalid);
     }
-    if !host.workspace_authorized(r.cookie("forge_ui")?, r.header("forge-csrf")) {
+    if !host.workspace_authorized(
+        r.cookie(DEFAULT_COOKIE_NAME)?,
+        r.header(DEFAULT_CSRF_HEADER),
+    ) {
         return Err(Rejection::Denied);
     }
     Ok(())
@@ -81,8 +87,8 @@ fn command(
         (None, None)
     };
     let context = host.context(
-        r.cookie("forge_ui")?,
-        r.header("forge-csrf"),
+        r.cookie(DEFAULT_COOKIE_NAME)?,
+        r.header(DEFAULT_CSRF_HEADER),
         request_id.into(),
         target,
         expiry,
