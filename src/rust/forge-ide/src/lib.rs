@@ -10,9 +10,6 @@ pub mod task;
 pub mod yaml;
 
 #[cfg(feature = "remote")]
-pub mod remote;
-
-#[cfg(feature = "remote")]
 pub mod remote_source;
 
 #[cfg(feature = "write-contract")]
@@ -22,4 +19,6 @@ pub use boot as assembly;
 pub use io_client as filesystem;
 #[cfg(feature = "cli")]
 pub use task::cli;
+#[cfg(feature = "remote")]
+pub use task::remote;
 pub use task::source;
