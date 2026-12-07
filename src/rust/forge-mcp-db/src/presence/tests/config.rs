@@ -1,4 +1,4 @@
-use super::*;
+use super::super::{validate_config, PresenceConfig};
 
 #[test]
 fn defaults_and_validation() {
