@@ -148,7 +148,7 @@ impl Default for World {
 impl World {
     fn assemble(
         &mut self,
-        delivery: Option<forge_work_worker::worker::WorkDeliveryFactory>,
+        delivery: Option<forge_work::worker::worker::WorkDeliveryFactory>,
     ) -> Result<(), String> {
         let root = SafeTempDir::new("saga-native-exec")?;
         let frozen = Registry::new()
@@ -424,7 +424,7 @@ fn saga_native_execution_feature() {
 /// leave the completed attempt and its original event lineage alone.
 #[test]
 fn a_missing_task_hint_still_drives_the_durable_plan_once() {
-    use forge_work_worker::{error::WorkerError, lease::Lease, ports_store::WorkDeliveryPort};
+    use forge_work::worker::{error::WorkerError, lease::Lease, ports_store::WorkDeliveryPort};
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct EmptyBroker(Arc<AtomicUsize>);
     impl WorkDeliveryPort for EmptyBroker {

@@ -430,7 +430,7 @@ fn installed_interfaces_describe_but_never_admit_private_flags_or_unstaged_execu
 #[test]
 fn normal_producer_wire_envelopes_are_accepted_and_db_inputs_are_not_spool_requests() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../forge-work-publication/tests/fixtures/native_v4_wire.json"
+        "../../runtime/forge-work/publication/tests/fixtures/native_v4_wire.json"
     ))
     .unwrap();
     let cases = fixture["cases"].as_array().unwrap();

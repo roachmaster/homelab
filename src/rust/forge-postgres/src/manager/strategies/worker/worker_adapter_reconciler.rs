@@ -1,4 +1,4 @@
-//! forge-work-worker's reconciler and branch ports, implemented
+//! forge_work::worker's reconciler and branch ports, implemented
 //! over the typed ReconcilerApi surface (see worker_adapter for the
 //! conversion discipline).
 
@@ -6,10 +6,10 @@ use crate::branch::{AgentBranch as PgBranch, AgentBranchUpsert as PgUpsert};
 use crate::reconciler::{ReconcilerApi, RecoveryLease as PgRecovery};
 use crate::worker::StopProof as PgProof;
 use crate::worker_adapter::{map_err, parse_uuid};
-use forge_work_worker::branch::{AgentBranch, AgentBranchUpsert};
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::ports_store::{BranchPort, ReconcilerPort};
-use forge_work_worker::types::{RecoveryLease, StopProof};
+use forge_work::worker::branch::{AgentBranch, AgentBranchUpsert};
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::ports_store::{BranchPort, ReconcilerPort};
+use forge_work::worker::types::{RecoveryLease, StopProof};
 use serde_json::Value;
 use uuid::Uuid;
 

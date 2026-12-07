@@ -56,7 +56,7 @@ fn steps() -> Steps<World> {
                 let fs = MemoryRepoFs::new();
                 fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"PORT=8788");
                 let proc = MemoryRepoProcess::default();
-                proc.push_response(0, b"10\t2\tsrc/rust/forge-work/src/queue.rs\n", b"");
+                proc.push_response(0, b"10\t2\tsrc/rust/runtime/forge-work/src/queue.rs\n", b"");
                 let reg = Registry::new()
                     .register(
                         register_repo_tools_with(
@@ -93,7 +93,7 @@ fn steps() -> Steps<World> {
                 let mut stats = Vec::new();
                 for i in 0..25 {
                     stats.push(DiffFileStat {
-                        path: format!("src/rust/forge-work/src/f{i}.rs"),
+                        path: format!("src/rust/runtime/forge-work/src/f{i}.rs"),
                         added: 12,
                         deleted: 3,
                     });
@@ -128,7 +128,7 @@ fn steps() -> Steps<World> {
             |w, _| {
                 let fs = MemoryRepoFs::new();
                 let proc = MemoryRepoProcess::default();
-                proc.push_response(0, b"4\t1\tsrc/rust/forge-work/src/lib.rs\n", b"");
+                proc.push_response(0, b"4\t1\tsrc/rust/runtime/forge-work/src/lib.rs\n", b"");
                 let report = run_pre_ci_gate(
                     &fs,
                     &proc,

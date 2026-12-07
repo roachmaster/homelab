@@ -21,7 +21,7 @@ pub(super) use forge_postgres::{
     io_client::workspace_fixture::{SupervisorWire, WorkspaceDatabase},
     PgConfig,
 };
-pub(super) use forge_work_worker::workspace_sync::{
+pub(super) use forge_work::worker::workspace_sync::{
     Assignment, Settlement, SyncOutcome, Target, Turn,
 };
 pub(super) use serde_json::{json, Value};

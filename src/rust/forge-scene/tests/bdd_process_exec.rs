@@ -1,15 +1,15 @@
 //! Step bindings for features/process_exec.feature, over the real
-//! process_exec IoClient, registrar, and ProcessGitRunner in forge-work-worker.
+//! process_exec IoClient, registrar, and ProcessGitRunner in forge_work::worker.
 
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::ports_runtime::{GitRunner, ProcessGitRunner};
-use forge_work_worker::process_exec::{
+use forge_work::worker::ports_runtime::{GitRunner, ProcessGitRunner};
+use forge_work::worker::process_exec::{
     register_process_exec, ProcessOutput, ProcessRequest, SystemProcessExec,
 };
-use forge_work_worker::WorkerError;
+use forge_work::worker::WorkerError;
 use std::path::Path;
 
 #[derive(Default)]

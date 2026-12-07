@@ -11,11 +11,11 @@
 use std::path::Path;
 
 use forge_work::external_review::{validate_target, EXTERNAL_DIFF_FLAGS};
-use forge_work_worker::contexts::{sha256_hex, ExternalReviewContext};
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_worker::ExternalContextPort;
-use forge_work_worker::workspace::WorkspaceLease;
+use forge_work::worker::contexts::{sha256_hex, ExternalReviewContext};
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_worker::ExternalContextPort;
+use forge_work::worker::workspace::WorkspaceLease;
 
 use crate::worker::WorkerApi;
 use crate::worker_adapter::{lease_to_claim, map_err};

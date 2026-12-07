@@ -1,0 +1,119 @@
+[package]
+name = "forge-work"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+description = "Work admission, native worker execution, and publication for Forge."
+
+[features]
+test-doubles = []
+worker = ["dep:forge-ci-common", "dep:forge-clients", "dep:forge-usage", "dep:nix", "dep:serde", "uuid/serde"]
+publication = ["worker", "dep:base64", "dep:rustpython-parser"]
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-core.workspace = true
+forge-macros.workspace = true
+serde_json = "1"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4", "v5"] }
+forge-ci-common = { workspace = true, optional = true }
+forge-clients = { path = "../../forge-clients", features = ["process", "process-streaming", "git", "fs"], optional = true }
+forge-usage = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+base64 = { version = "0.22", optional = true }
+rustpython-parser = { version = "=0.4.0", default-features = false, features = ["num-bigint"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["dir", "fs", "process", "signal", "user"], optional = true }
+
+[dev-dependencies]
+forge-clients = { path = "../../forge-clients", features = ["process", "test-doubles"] }
+
+[[bin]]
+name = "forge-attempt-checks"
+path = "worker/src/bin/forge-attempt-checks.rs"
+required-features = ["worker"]
+
+[[bin]]
+name = "forge-build-info"
+path = "worker/src/bin/forge-build-info.rs"
+required-features = ["worker"]
+
+[[bin]]
+name = "forge-report-progress"
+path = "worker/src/bin/forge-report-progress.rs"
+required-features = ["worker"]
+
+[[bin]]
+name = "forge-workspace-job"
+path = "worker/src/bin/forge-workspace-job.rs"
+required-features = ["worker"]
+
+[[test]]
+name = "offline_batch7c_worker_public"
+path = "worker/tests/offline_batch7c_worker_public.rs"
+required-features = ["worker"]
+
+[[test]]
+name = "offline_batch7d_usage_composition"
+path = "worker/tests/offline_batch7d_usage_composition.rs"
+required-features = ["worker"]
+
+[[test]]
+name = "workspace_job_cli_offline"
+path = "worker/tests/workspace_job_cli_offline.rs"
+required-features = ["worker"]
+
+[[test]]
+name = "delivery_repair_flow"
+path = "publication/tests/delivery_repair_flow.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "exact_tree_merge"
+path = "publication/tests/exact_tree_merge.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "native_pass_proof"
+path = "publication/tests/native_pass_proof.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "native_v4_wire"
+path = "publication/tests/native_v4_wire.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "offline_batch6b_delivery_and_jenkins"
+path = "publication/tests/offline_batch6b_delivery_and_jenkins.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "offline_batch6b_public"
+path = "publication/tests/offline_batch6b_public.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "offline_batch7c_pure_modules"
+path = "publication/tests/offline_batch7c_pure_modules.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "post_merge_flow"
+path = "publication/tests/post_merge_flow.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "post_merge_receipt_unit"
+path = "publication/tests/post_merge_receipt_unit.rs"
+required-features = ["publication"]
+
+[[test]]
+name = "post_merge_recovery"
+path = "publication/tests/post_merge_recovery.rs"
+required-features = ["publication"]

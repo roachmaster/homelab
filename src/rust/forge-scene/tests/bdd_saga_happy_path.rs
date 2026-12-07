@@ -4,7 +4,7 @@
 //!   WorkApiService (submit) -> CodingWorker (native plan) -> plan_decide(Resume)
 //!   -> CodingWorker (native implement) -> peer review approval ->
 //!   PublicationWorker (CI via forge-ci-common::boot::memory, merge & post-merge
-//!   verification via forge-work-publication::boot::memory) -> completed.
+//!   verification via forge_work::publication::boot::memory) -> completed.
 
 #[path = "saga_worker_harness.rs"]
 mod saga_worker_harness;
@@ -12,14 +12,14 @@ mod saga_worker_harness;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use forge_core::bootstrap::Registry;
-use forge_core::io_client::IoClient;
-use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_ci_common::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
 use forge_ci_common::boot::{
     register_with as register_jenkins_with, Config as JenkinsBootConfig, DispatchIoRequest,
 };
 use forge_ci_common::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
+use forge_core::bootstrap::Registry;
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::boot::memory::{
     register as register_work_memory, FakeCatalog, MemorySeed as WorkMemorySeed, StubPorts,
@@ -27,6 +27,12 @@ use forge_work::boot::memory::{
 use forge_work::boot::{register as register_work_boot, Config as WorkBootConfig};
 use forge_work::execution_policy::sha256_canonical;
 use forge_work::port_admission::WorkAdmissionPort;
+use forge_work::publication::boot::memory::{FakeStore, MemoryPublicationFs, StubExec};
+use forge_work::publication::boot::{
+    register_with as register_pub_with, Config as PubBootConfig, PublicationFsRequest,
+    PublicationFsResponse,
+};
+use forge_work::publication::jenkins_observer::ObserverExecute;
 use forge_work::work_actors::{Actor, ActorKind};
 use forge_work::work_api::{
     decode, NoPolicyIdentity, WorkApiService, WorkCatalogPort, WorkDestination,
@@ -37,12 +43,6 @@ use forge_work::work_requests::{AcceptRequest, CancelRequest, ResumeRequest, Sub
 use forge_work::work_types::{ControlOutcome, PolicyIdentity};
 use forge_work::workflow_tx::WorkflowTxFactory;
 use forge_work::WorkCatalog;
-use forge_work_publication::boot::memory::{FakeStore, MemoryPublicationFs, StubExec};
-use forge_work_publication::boot::{
-    register_with as register_pub_with, Config as PubBootConfig, PublicationFsRequest,
-    PublicationFsResponse,
-};
-use forge_work_publication::jenkins_observer::ObserverExecute;
 use saga_worker_harness::saga_harness::{
     lock_db, record_event, shared_db, submit_task, SagaTxFactory, SharedDb,
 };
@@ -453,7 +453,7 @@ fn saga_happy_path_feature() {
             let observed_clone = observed.clone();
             w.script.push(Box::new(move |lease, _ws, _stop, ctx| {
                 *observed_clone.lock().unwrap() = ctx.plan.clone();
-                Ok(forge_work_worker::types::CliOutcome {
+                Ok(forge_work::worker::types::CliOutcome {
                     status: "awaiting_review".to_string(),
                     text: format!("Implemented feature at candidate commit {CANDIDATE_COMMIT}."),
                     conversation_id: None,
@@ -517,7 +517,7 @@ fn saga_happy_path_feature() {
                 let wf_id = w.workflow_id.ok_or("workflow_id missing")?;
 
                 // 1. Trigger & observe green CI through real forge-ci-common::boot::memory
-                //    and forge-work-publication::boot::memory doubles.
+                //    and forge_work::publication::boot::memory doubles.
                 let j_cfg = JenkinsBootConfig::new(
                     JenkinsClientConfig::new("http://127.0.0.1:18084")
                         .map_err(|e| e.to_string())?,

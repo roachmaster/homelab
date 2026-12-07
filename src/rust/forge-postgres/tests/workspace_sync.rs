@@ -8,7 +8,7 @@ use forge_postgres::{
     pg_fixture::{pg16_available, DisposablePostgresCluster},
     PgConfig,
 };
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     Acquire, Assignment, RepairStore, SyncScope, SyncStoreRequest, SyncStoreResponse,
 };
 use std::sync::Barrier;
@@ -142,8 +142,8 @@ fn database_serializes_writers_on_an_assigned_claim() {
     for _ in 0..2 {
         assert_eq!(
             proxy.run(()).unwrap(),
-            forge_work_worker::workspace_sync::Turn::Sync(
-                forge_work_worker::workspace_sync::SyncOutcome::Pending
+            forge_work::worker::workspace_sync::Turn::Sync(
+                forge_work::worker::workspace_sync::SyncOutcome::Pending
             )
         );
     }
@@ -212,7 +212,7 @@ fn database_serializes_writers_on_an_assigned_claim() {
         Uuid::new_v4(),
     )
     .unwrap();
-    use forge_work_worker::workspace_sync::{Settlement, SyncOutcome, Turn};
+    use forge_work::worker::workspace_sync::{Settlement, SyncOutcome, Turn};
     assert_eq!(
         recovery_proxy.run(()).unwrap(),
         Turn::Sync(SyncOutcome::Pending)

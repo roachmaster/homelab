@@ -14,10 +14,10 @@ use forge_postgres::worker_composition::{
     coding_external_contexts, coding_peer_contexts, coding_review_contexts, coding_store_handles,
     coding_usage_poll_store,
 };
-use forge_work_worker::config::parse_config;
-use forge_work_worker::cooldown::ProviderCooldownFactory;
-use forge_work_worker::usage_composition::usage_collector_factory;
-use forge_work_worker::worker::CodingWorkerFactory;
+use forge_work::worker::config::parse_config;
+use forge_work::worker::cooldown::ProviderCooldownFactory;
+use forge_work::worker::usage_composition::usage_collector_factory;
+use forge_work::worker::worker::CodingWorkerFactory;
 
 const CONFIG_ENV: &str = "FORGE_CODING_WORKER_CONFIG";
 

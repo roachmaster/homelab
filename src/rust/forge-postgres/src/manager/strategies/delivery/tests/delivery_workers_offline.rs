@@ -244,7 +244,7 @@ fn delivery_and_post_merge_ports_cover_claim_checkpoints_release_refs_and_eviden
         )
         .is_ok());
 
-    let obs = forge_work_publication::delivery_stores::ObservedReleaseCandidate {
+    let obs = forge_work::publication::delivery_stores::ObservedReleaseCandidate {
         project: "homelab",
         repository: "homelab",
         verification: Uuid::new_v4(),

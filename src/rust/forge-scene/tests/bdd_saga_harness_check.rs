@@ -428,7 +428,7 @@ fn coding_worker_run_once_executes_and_releases_workspace() {
 
 #[test]
 fn saga_worker_store_rejects_mismatched_attempt_token() {
-    use forge_work_worker::ports_store::WorkerStorePort;
+    use forge_work::worker::ports_store::WorkerStorePort;
     let root = saga_worker_harness::SafeTempDir::new("saga-check-token").expect("temp root");
     let db = shared_db();
     let cfg = saga_worker_harness::saga_worker_config(

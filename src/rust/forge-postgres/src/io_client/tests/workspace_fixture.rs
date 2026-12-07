@@ -5,7 +5,7 @@ use crate::io_client::{
     TransactionBody, TransactionClient, TransactionMode,
 };
 use crate::{AdapterError, Tx};
-use forge_work_worker::workspace_sync::{Assignment, SyncScope, Target};
+use forge_work::worker::workspace_sync::{Assignment, SyncScope, Target};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Mutex;

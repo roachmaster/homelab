@@ -1,9 +1,9 @@
 //! Boot the publication worker with an owned canonical worktree and local state.
-use forge_work_publication::publication_config::{
+use forge_work::publication::publication_config::{
     parse_config as parse_pub_config, PublicationConfig,
 };
-use forge_work_worker::config::WorkerConfig;
-use forge_work_worker::config_profile::{AccountConfig, DatabaseConfig};
+use forge_work::worker::config::WorkerConfig;
+use forge_work::worker::config_profile::{AccountConfig, DatabaseConfig};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 

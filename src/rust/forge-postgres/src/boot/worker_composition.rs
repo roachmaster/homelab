@@ -14,11 +14,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use forge_usage::collector::UsagePollStore;
-use forge_work_worker::config::WorkerConfig;
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::ports_runtime::CommandGitRunner;
-use forge_work_worker::ports_worker::{ExternalContextPort, PeerContextPort, ReviewContextPort};
-use forge_work_worker::worker::StoreHandles;
+use forge_work::worker::config::WorkerConfig;
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::ports_runtime::CommandGitRunner;
+use forge_work::worker::ports_worker::{ExternalContextPort, PeerContextPort, ReviewContextPort};
+use forge_work::worker::worker::StoreHandles;
 
 use crate::config::PgConfig;
 use crate::context_providers::{BuildContextProvider, PeerContextProvider, ReviewContextProvider};

@@ -126,6 +126,7 @@ protected_prefixes:
   - src/rust/forge-work-publication/
   - src/rust/forge-work-worker/
   - src/rust/forge-work/
+  - src/rust/runtime/forge-work/
   - src/rust/forge-postgres/
   - src/rust/forge-portal-release-actor/
   - src/resources/deploy/mission-control/sql/

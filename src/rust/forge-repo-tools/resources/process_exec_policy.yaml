@@ -20,7 +20,7 @@ site_tables:
     doc:
       - "Streaming launchers (Gen 3 targets) and permanent OS/PID-1/example outliers."
     entries:
-      - path: forge-work-worker/src/bin/forge-attempt-checks.rs
+      - path: runtime/forge-work/worker/src/bin/forge-attempt-checks.rs
         max_count: 1
         reason: "permanent outlier: unprivileged PID-1 SignalFd subreaper"
       - path: forge-ci-verifier/src/child.rs

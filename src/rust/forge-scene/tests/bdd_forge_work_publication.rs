@@ -1,28 +1,28 @@
 //! Step bindings for features/forge_work_publication.feature, driving the real
-//! `forge_work_publication::boot` module, 2-stage recipes, `PublicationFsRequest`
+//! `forge_work::publication::boot` module, 2-stage recipes, `PublicationFsRequest`
 //! `IoClient`, and `boot::memory` in-memory doubles.
 
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_publication::boot::memory::{
+use forge_work::publication::boot::memory::{
     register as register_memory, FakeStore, MemoryPublicationFs, MemorySeed, StubExec,
 };
-use forge_work_publication::boot::{
+use forge_work::publication::boot::{
     register, register_with, BootError, Config, PublicationFsRequest, PublicationFsResponse,
 };
-use forge_work_publication::jenkins_observer::ObserverExecute;
-use forge_work_publication::publication_clients::{
+use forge_work::publication::jenkins_observer::ObserverExecute;
+use forge_work::publication::publication_clients::{
     CommandExecutor, PublicationError, PublicationResult,
 };
-use forge_work_publication::publication_config::parse_config as parse_publication_config;
-use forge_work_publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
-use forge_work_publication::trusted_delivery_provider::TrustedDeliveryPort;
-use forge_work_publication::verifier_parity::VerifierAstPort;
-use forge_work_worker::config::WorkerConfig;
-use forge_work_worker::config_profile::{AccountConfig, DatabaseConfig, WorkerProfile};
-use forge_work_worker::WorkerError;
+use forge_work::publication::publication_config::parse_config as parse_publication_config;
+use forge_work::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use forge_work::publication::trusted_delivery_provider::TrustedDeliveryPort;
+use forge_work::publication::verifier_parity::VerifierAstPort;
+use forge_work::worker::config::WorkerConfig;
+use forge_work::worker::config_profile::{AccountConfig, DatabaseConfig, WorkerProfile};
+use forge_work::worker::WorkerError;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

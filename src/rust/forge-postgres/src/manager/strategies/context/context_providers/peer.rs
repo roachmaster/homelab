@@ -2,12 +2,12 @@
 
 use forge_work::handoff_context::{parse_author_handoff, AuthorHandoffContext};
 use forge_work::peer_review::{parse_review_target, parse_review_verdict};
-use forge_work_worker::contexts::{PeerReviewContext, ReviewContext, WorkflowFeedbackContext};
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_runtime::GitRunner;
-use forge_work_worker::ports_worker::PeerContextPort;
-use forge_work_worker::workspace::WorkspaceLease;
+use forge_work::worker::contexts::{PeerReviewContext, ReviewContext, WorkflowFeedbackContext};
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_runtime::GitRunner;
+use forge_work::worker::ports_worker::PeerContextPort;
+use forge_work::worker::workspace::WorkspaceLease;
 use serde_json::{json, Value};
 
 use super::lease::lease_as_value;

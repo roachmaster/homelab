@@ -2,7 +2,7 @@
 //! durable state"; all authorization, writer identities and targets come from the store.
 use forge_host::workspace_wake::{CoordinatorHealth, Request, SOCKET};
 use forge_postgres::{boot::installed_workspace_proxy, PgConfig};
-use forge_work_worker::workspace_sync::{Assignment, SyncScope};
+use forge_work::worker::workspace_sync::{Assignment, SyncScope};
 use std::{
     env, fs,
     os::unix::{

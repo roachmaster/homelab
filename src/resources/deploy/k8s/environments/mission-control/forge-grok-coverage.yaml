@@ -3,7 +3,7 @@ phase: baseline
 image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
 cliSha256: add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
 assignment: >-
-  Implement one small coverage batch for src/rust/forge-work-publication on feature/grok.
+  Implement one small coverage batch for src/rust/runtime/forge-work/publication on feature/grok.
   Read AGENTS.md and .agents/skills/improve-forge-coverage/SKILL.md.
   Use the existing native_jenkins/source_publication_tests.rs fixture and lifecycle store to
   exercise a currently uncovered real publish_source branch.

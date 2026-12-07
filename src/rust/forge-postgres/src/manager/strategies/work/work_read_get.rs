@@ -185,7 +185,7 @@ pub(crate) fn get(
 }
 
 fn public_attempt_summary(summary: &str) -> String {
-    if let Some(diagnostic) = forge_work_worker::quota::parse_quota_summary(summary) {
+    if let Some(diagnostic) = forge_work::worker::quota::parse_quota_summary(summary) {
         if let Some(seconds) = diagnostic["retry_after_seconds"].as_i64() {
             format!("Provider quota exhausted; reset reported in {seconds} seconds.")
         } else {

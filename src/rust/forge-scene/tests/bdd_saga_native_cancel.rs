@@ -14,12 +14,12 @@ use forge_work::execution_policy::sha256_canonical;
 use forge_work::pinned_recipe::PinnedRecipe;
 use forge_work::work_actors::{Actor, ActorKind, Cause};
 use forge_work::work_events::EventKind;
+use forge_work::worker::ports_runtime::{ProcessCommandPort, SupervisorPort};
+use forge_work::worker::ports_store::WorkerStorePort;
+use forge_work::worker::supervisor::SystemdSupervisor;
+use forge_work::worker::types::CliOutcome;
 use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
-use forge_work_worker::ports_runtime::{ProcessCommandPort, SupervisorPort};
-use forge_work_worker::ports_store::WorkerStorePort;
-use forge_work_worker::supervisor::SystemdSupervisor;
-use forge_work_worker::types::CliOutcome;
 use saga_worker_harness::saga_harness::{
     lock_db, record_event, shared_db, SagaTxFactory, SharedDb,
 };
@@ -276,7 +276,7 @@ fn saga_native_cancel_feature() {
                     // Simulate live scope, then owner submits cancel_requested with Cause::OperatorRequest.
                     sup_exec
                         .set_unit_live(&lease.unit_name, 7777)
-                        .map_err(forge_work_worker::error::WorkerError::Protocol)?;
+                        .map_err(forge_work::worker::error::WorkerError::Protocol)?;
                     {
                         let mut db = lock_db(&db_for_run);
                         let now = db.now_iso();
@@ -306,7 +306,7 @@ fn saga_native_cancel_feature() {
                     let mut store = SagaWorkerStore::new(db_for_run.clone(), cfg_for_run.clone());
                     let requested = store.cancellation_requested(lease)?;
                     if !requested {
-                        return Err(forge_work_worker::error::WorkerError::Protocol(
+                        return Err(forge_work::worker::error::WorkerError::Protocol(
                             "expected cancellation_requested() to return true".into(),
                         ));
                     }

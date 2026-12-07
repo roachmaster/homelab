@@ -6,7 +6,7 @@ use forge_work::event_delivery::{
     consumer::{ClaimDisposition, ClaimTask},
     DeliveryError,
 };
-use forge_work_worker::lease::Lease;
+use forge_work::worker::lease::Lease;
 use serde_json::Value;
 use std::cell::RefCell;
 use uuid::Uuid;
@@ -426,7 +426,7 @@ fn decode_claim(tx: &mut crate::tx::Tx<'_, '_>, payload: Value) -> Result<Claim,
                 .filter(|value| !value.is_null());
         }
     }
-    forge_work_worker::worker::validate_lease(&crate::worker_adapter::claim_to_lease(
+    forge_work::worker::worker::validate_lease(&crate::worker_adapter::claim_to_lease(
         claim.clone(),
     ))
     .map_err(|_| AdapterError::Protocol("Invalid claimed coding lease".into()))?;

@@ -2,7 +2,7 @@
 
 use forge_core::{io_client::IoClient, task::Task};
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     Acquire, Conflict, JobError, JobOutcome, Settlement, SyncAttempt, SyncError, SyncOutcome,
     SyncResult, SyncScope, SyncStoreRequest, SyncStoreResponse, WorkspaceSync,
 };
@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::VecDeque};
 use uuid::Uuid;
 
 const FEATURE: &str =
-    include_str!("../../forge-work-worker/features/workspace_sync_execution.feature");
+    include_str!("../../runtime/forge-work/worker/features/workspace_sync_execution.feature");
 const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FEATURE_TIP: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 

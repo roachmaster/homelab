@@ -178,7 +178,7 @@ backend-suites:
 		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --features driver "$$@"; \
 	}; \
 	{ cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
-		-p forge-host -p forge-work -p forge-work-worker -p forge-work-publication -p forge-postgres \
+		-p forge-host -p forge-work --features forge-work/publication -p forge-postgres \
 		-p forge-portal-release-actor -p forge-ci-common -p forge-usage \
 		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier && \
 	  driver_test "$$@" --lib -- driver:: && \
@@ -223,7 +223,7 @@ backend-suites:
 
 ci-preflight:
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
-		-p forge-work-publication -p forge-work-worker -p forge-ci-common -p forge-portal-release-actor -p forge-ci-verifier
+		-p forge-work --features forge-work/publication -p forge-ci-common -p forge-portal-release-actor -p forge-ci-verifier
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --bin forge-k8s -- \
 		postgres-schema-check --sql-root "$(ROOT)/src/resources/deploy/mission-control/sql"
 

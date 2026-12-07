@@ -1,15 +1,15 @@
 //! Step bindings for features/worker_supervisor.feature, driving the real
-//! SystemdSupervisor in forge-work-worker over ProcessCommandPort and an
+//! SystemdSupervisor in forge_work::worker over ProcessCommandPort and an
 //! in-memory ScriptedExec IoClient.
 
 use forge_core::io_client::IoClient;
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::config::{parse_config, WorkerConfig};
-use forge_work_worker::ports_runtime::{ProcessCommandPort, SupervisorPort};
-use forge_work_worker::process_exec::{ProcessOutput, ProcessRequest};
-use forge_work_worker::supervisor::SystemdSupervisor;
-use forge_work_worker::types::StopProof;
-use forge_work_worker::WorkerError;
+use forge_work::worker::config::{parse_config, WorkerConfig};
+use forge_work::worker::ports_runtime::{ProcessCommandPort, SupervisorPort};
+use forge_work::worker::process_exec::{ProcessOutput, ProcessRequest};
+use forge_work::worker::supervisor::SystemdSupervisor;
+use forge_work::worker::types::StopProof;
+use forge_work::worker::WorkerError;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::fs;

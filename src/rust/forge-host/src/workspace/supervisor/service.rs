@@ -9,7 +9,7 @@ use forge_postgres::{
     boot::{register_workspace_supervisor, DatabaseSessionFactory},
     PgConfig,
 };
-use forge_work_worker::workspace_sync::GrantTurn;
+use forge_work::worker::workspace_sync::GrantTurn;
 use std::{
     fs::File,
     io::Read,

@@ -7,9 +7,9 @@ use forge_core::provider::Factory;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use forge_work_publication::native_jenkins::NativeCiStorePort;
-use forge_work_publication::publication::PublicationClaimPort;
-use forge_work_publication::publication_clients::{ProviderError, PublicationError};
+use forge_work::publication::native_jenkins::NativeCiStorePort;
+use forge_work::publication::publication::PublicationClaimPort;
+use forge_work::publication::publication_clients::{ProviderError, PublicationError};
 
 use crate::boot::{wake_provider, DatabaseSessionFactory};
 use crate::config::PgConfig;
@@ -424,7 +424,7 @@ impl PgPublicationListener {
     }
 }
 
-impl forge_work_publication::publication::PublicationListenerPort for PgPublicationListener {
+impl forge_work::publication::publication::PublicationListenerPort for PgPublicationListener {
     fn wait(&mut self, seconds: f64) -> bool {
         let timeout = std::time::Duration::from_secs_f64(seconds.max(0.0));
         !timeout.is_zero() && self.subscription.wait(timeout) == Wake::Signal
@@ -464,7 +464,7 @@ impl RetryingPublicationListener {
     }
 }
 
-impl forge_work_publication::publication::PublicationListenerPort for RetryingPublicationListener {
+impl forge_work::publication::publication::PublicationListenerPort for RetryingPublicationListener {
     fn wait(&mut self, seconds: f64) -> bool {
         if self.inner.is_none() {
             match PgPublicationListener::subscribe(self.provider.as_ref()) {

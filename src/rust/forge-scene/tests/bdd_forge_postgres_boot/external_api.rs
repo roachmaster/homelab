@@ -11,10 +11,10 @@ use forge_postgres::io_client::TransactionMode;
 use forge_postgres::PgConfig;
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::external_tx::ExternalTxFactory;
-use forge_work::WorkError;
-use forge_work_publication::external_delivery::{
+use forge_work::publication::external_delivery::{
     DeliveryStoreError, ExternalDeliveryLease, ExternalDeliveryStorePort,
 };
+use forge_work::WorkError;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;

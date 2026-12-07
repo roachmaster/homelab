@@ -2,7 +2,7 @@
 //! and return ownership evidence from the server before releasing a writer grant.
 use super::api::{ApiReply, ApiRequest};
 use forge_core::io_client::IoClient;
-use forge_work_worker::workspace_sync::{GrantClusterRequest, GrantClusterResult, WriterIntent};
+use forge_work::worker::workspace_sync::{GrantClusterRequest, GrantClusterResult, WriterIntent};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -183,7 +183,7 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> IoC
                 length,
             } => {
                 intent.action()?;
-                forge_work_worker::workspace_sync::read_writer_attachment(
+                forge_work::worker::workspace_sync::read_writer_attachment(
                     &self.reports.join(&intent.assignment.scope.agent),
                     pod,
                     length,

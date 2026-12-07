@@ -323,7 +323,7 @@ fn saga_merge_pin_tooling_feature() {
         .given(
             "a pull candidate can conflict with a manual human edit on main",
             |w, _| {
-                let path = "src/rust/forge-work/src/policy.rs";
+                let path = "src/rust/runtime/forge-work/src/policy.rs";
                 w.scan_target_path = Some(path.to_string());
                 w.repo_proc
                     .push_response(0, format!("{MERGE_BASE}\n").as_bytes(), b"");

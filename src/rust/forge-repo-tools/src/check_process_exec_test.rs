@@ -58,10 +58,10 @@ fn universal_adapters_holds_only_forge_process_and_tables_are_disjoint() {
 
 #[test]
 fn guarded_paths_include_src_examples_and_build_rs() {
-    assert!(is_guarded_rust_file("forge-demo/src/lib.rs"));
-    assert!(is_guarded_rust_file("forge-demo/examples/run.rs"));
-    assert!(is_guarded_rust_file("forge-demo/build.rs"));
-    assert!(!is_guarded_rust_file("forge-demo/tests/it.rs"));
+    assert!(is_guarded_rust_file(Path::new("src/lib.rs")));
+    assert!(is_guarded_rust_file(Path::new("examples/run.rs")));
+    assert!(is_guarded_rust_file(Path::new("build.rs")));
+    assert!(!is_guarded_rust_file(Path::new("tests/it.rs")));
 }
 
 #[test]
@@ -128,4 +128,40 @@ fn rejects_non_cfg_test_file_even_with_test_filename() {
         .errors
         .iter()
         .any(|e| e.contains("forge-demo/src/gated_test.rs")));
+}
+
+#[test]
+fn follows_explicit_component_targets_and_preserves_test_ownership() {
+    let fs = crate::boot::memory::MemoryRepoFs::new();
+    fs.seed(
+        "/ws/runtime/forge-demo/Cargo.toml",
+        r#"
+[package]
+name = "forge-demo"
+[[bin]]
+name = "worker"
+path = "worker/entry.rs"
+[[test]]
+name = "exercise"
+path = "worker/src/exercise.rs"
+"#,
+    );
+    let spawn = r#"fn main() { let _ = std::process::Command::new("example"); }"#;
+    for file in [
+        "worker/entry.rs",
+        "worker/src/exercise.rs",
+        "worker/src/orphan.rs",
+        "fixtures/demo/src/input.rs",
+    ] {
+        fs.seed(format!("/ws/runtime/forge-demo/{file}"), spawn);
+    }
+    let report = check_process_exec(&fs, Path::new("/ws")).unwrap();
+    let paths: Vec<_> = report.seen.keys().map(String::as_str).collect();
+    assert_eq!(
+        paths,
+        [
+            "runtime/forge-demo/worker/entry.rs",
+            "runtime/forge-demo/worker/src/orphan.rs"
+        ]
+    );
 }

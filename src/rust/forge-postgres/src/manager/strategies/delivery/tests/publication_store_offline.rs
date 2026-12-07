@@ -5,7 +5,7 @@ use super::*;
 use crate::boot::memory::{
     test_pg_config, FixtureRow, ScriptedError, ScriptedReply, ScriptedSessionProvider,
 };
-use forge_work_publication::publication::PublicationListenerPort;
+use forge_work::publication::publication::PublicationListenerPort;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 

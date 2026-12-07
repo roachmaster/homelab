@@ -9,27 +9,27 @@ use crate::boot::publication_composition::{
 use crate::boot::task_delivery::WorkerDelivery;
 use crate::dao::workspace_jobs::{RepairOrders, SyncOrders, WorkspaceOrders};
 use crate::io_client::task_notification::{DeliveryReply, TaskNotification, TaskPull};
+use forge_ci_common::config::parse_jenkins_config;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_ci_common::config::parse_jenkins_config;
 use forge_work::event_delivery::{DeliveryError, DeliveryEvent, DeliveryKind};
-use forge_work_publication::artifact_source::GitArtifactGitPort;
-use forge_work_publication::jenkins_observer::JenkinsObserverError;
-use forge_work_publication::publication::PublicationListenerPort;
-use forge_work_publication::publication_clients::{CommandExecutor, PublicationResult};
-use forge_work_publication::publication_config::{
+use forge_work::publication::artifact_source::GitArtifactGitPort;
+use forge_work::publication::jenkins_observer::JenkinsObserverError;
+use forge_work::publication::publication::PublicationListenerPort;
+use forge_work::publication::publication_clients::{CommandExecutor, PublicationResult};
+use forge_work::publication::publication_config::{
     parse_config as parse_publication_config, JenkinsDatabaseConfig, JenkinsEventsConfig,
     PublicationConfig,
 };
-use forge_work_publication::trusted_delivery::JenkinsObserverPort;
-use forge_work_worker::config::WorkerConfig;
-use forge_work_worker::config_profile::{AccountConfig, DatabaseConfig};
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_runtime::SupervisorPort;
-use forge_work_worker::ports_store::WorkDeliveryPort;
-use forge_work_worker::types::{Invocation, StopProof};
-use forge_work_worker::workspace_sync::{
+use forge_work::publication::trusted_delivery::JenkinsObserverPort;
+use forge_work::worker::config::WorkerConfig;
+use forge_work::worker::config_profile::{AccountConfig, DatabaseConfig};
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_runtime::SupervisorPort;
+use forge_work::worker::ports_store::WorkDeliveryPort;
+use forge_work::worker::types::{Invocation, StopProof};
+use forge_work::worker::workspace_sync::{
     Assignment, CheckoutReceipt, Conflict, JobError, JobOutcome, Repair, RepairLease,
     RepairObservation, RepairStage, RepairStop, SyncAttempt, SyncScope, WorkspaceJobResult,
     WriterMessage,
@@ -228,7 +228,7 @@ fn publication_composition_and_ci_event_delivery_run_offline() {
     let delivery_cfg_path = tmp.0.join("jenkins-delivery.json");
     let jenkins_bin = tmp.0.join("jenkins-bin");
     write_priv(&jenkins_bin, b"abc");
-    let params: Vec<serde_json::Value> = forge_work_publication::trusted_delivery::PARAMETERS
+    let params: Vec<serde_json::Value> = forge_work::publication::trusted_delivery::PARAMETERS
         .iter()
         .map(|s| json!(s))
         .collect();

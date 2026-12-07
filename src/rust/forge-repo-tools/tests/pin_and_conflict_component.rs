@@ -216,7 +216,7 @@ fn pin_check_and_conflict_scan_run_over_boot_registered_doubles() {
     proc.push_ok(0, &format!("{mb}\n"), ""); // merge-base
     proc.push_ok(
         1,
-        "deadbeef\nsrc/rust/forge-ide-web/assets/app.js\nsrc/rust/forge-work/src/policy.rs\nsrc/rust/forge-work/src/owned.rs\n",
+        "deadbeef\nsrc/rust/forge-ide-web/assets/app.js\nsrc/rust/runtime/forge-work/src/policy.rs\nsrc/rust/runtime/forge-work/src/owned.rs\n",
         "",
     ); // merge-tree
        // git log per conflicted path (sorted):
@@ -244,7 +244,7 @@ fn pin_check_and_conflict_scan_run_over_boot_registered_doubles() {
 
     let mut scan_in = ConflictScanInput::new("main", "feature/task-7").unwrap();
     scan_in.task_id = Some("task-7".into());
-    scan_in.task_owned_paths = vec!["src/rust/forge-work/src/owned.rs".into()];
+    scan_in.task_owned_paths = vec!["src/rust/runtime/forge-work/src/owned.rs".into()];
     let ctx = svc.conflict_scan(&scan_in).unwrap();
     assert_eq!(ctx.verdict, ScanVerdict::MechanicallyResolvable);
     assert_eq!(ctx.conflicts.len(), 3);

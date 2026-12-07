@@ -3,7 +3,7 @@
 //! `object_pairs_hook` / `parse_constant` guards in jenkins_config.py and
 //! jenkins_codec.py. Parse failures collapse into two kinds so each
 //! caller can raise its own module's error message. (Mirror of the
-//! forge-work-publication strict_json module; sibling crates cannot
+//! forge_work::publication strict_json module; sibling crates cannot
 //! import each other.)
 
 use serde::de::{self, Deserializer as _, MapAccess, SeqAccess, Visitor};

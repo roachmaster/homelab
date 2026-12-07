@@ -3,12 +3,12 @@
 use forge_work::feedback::validate_feedback;
 use forge_work::handoff_context::{parse_author_handoff, AuthorHandoffContext};
 use forge_work::recovery_contract::validate_recovery_note;
-use forge_work_worker::contexts::ReviewContext;
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_runtime::GitRunner;
-use forge_work_worker::ports_worker::{ReviewContextFailure, ReviewContextPort};
-use forge_work_worker::workspace::WorkspaceLease;
+use forge_work::worker::contexts::ReviewContext;
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_runtime::GitRunner;
+use forge_work::worker::ports_worker::{ReviewContextFailure, ReviewContextPort};
+use forge_work::worker::workspace::WorkspaceLease;
 use serde_json::{json, Value};
 
 use super::build::{BuildContextProvider, BuildFailure};
@@ -259,7 +259,7 @@ pub(super) fn validate_review_context(
                             &lease_as_value(lease),
                             &typed,
                             &|resource, backend, digest| {
-                                forge_work_worker::policy::native_policy_digest(
+                                forge_work::worker::policy::native_policy_digest(
                                     resource.unwrap_or_default(),
                                     backend.unwrap_or_default(),
                                 )

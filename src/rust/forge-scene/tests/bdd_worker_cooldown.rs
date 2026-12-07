@@ -1,11 +1,11 @@
 //! Step bindings for features/worker_cooldown.feature, driving the real
-//! ProviderCooldown admission cache in forge-work-worker with a deterministic clock.
+//! ProviderCooldown admission cache in forge_work::worker with a deterministic clock.
 
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::config::{parse_config, WorkerConfig};
-use forge_work_worker::cooldown::{CooldownClock, ProviderCooldown};
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_worker::CooldownPort;
+use forge_work::worker::config::{parse_config, WorkerConfig};
+use forge_work::worker::cooldown::{CooldownClock, ProviderCooldown};
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_worker::CooldownPort;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

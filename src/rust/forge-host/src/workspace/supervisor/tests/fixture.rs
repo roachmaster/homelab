@@ -1,5 +1,5 @@
 //! Shared supervisor test identities, grant template, and terminal container status.
-use forge_work_worker::workspace_sync::Assignment;
+use forge_work::worker::workspace_sync::Assignment;
 use serde_json::{json, Value};
 
 pub(crate) const JOB: &str = "3b09a1e3-e5cc-449e-abc2-4b72e0d9e5d0";

@@ -10,7 +10,7 @@ use forge_clients::{
 use forge_core::{bootstrap::Registry, provider::Factory};
 use forge_postgres::boot::register_workspace_store_with;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     write_termination, WorkspaceJobOrder, WorkspaceWriterTask,
 };
 use std::{
@@ -130,7 +130,7 @@ impl IoClient for Node {
             // The pod dies after Git restored the checkpoint but before it can attest completion.
             if matches!(
                 &outcome,
-                forge_work_worker::workspace_sync::WriterMessage::Aborted { .. }
+                forge_work::worker::workspace_sync::WriterMessage::Aborted { .. }
             ) && self.interrupt_abort.swap(false, Ordering::SeqCst)
             {
                 let mut killed = done("writer", None);

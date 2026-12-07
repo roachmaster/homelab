@@ -15,7 +15,7 @@ use forge_postgres::{
 };
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
 use forge_work::event_delivery::{DeliveryError, DeliveryEvent, DeliveryKind};
-use forge_work_worker::{config::WorkerConfig, ports_store::WorkerStorePort};
+use forge_work::worker::{config::WorkerConfig, ports_store::WorkerStorePort};
 use serde_json::json;
 use std::{
     sync::{Arc, Mutex},

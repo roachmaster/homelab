@@ -3,7 +3,7 @@
 use forge_clients::git::{GitClient, GitOps};
 use forge_core::io_client::IoClient;
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     Assignment, CheckoutError, CheckoutReceipt, SyncAttempt, SyncScope, WorkspaceCheckout,
 };
 use std::{

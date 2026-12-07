@@ -12,7 +12,7 @@ use forge_postgres::{
 };
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
 use forge_work::event_delivery::WORKSPACE_SUBJECT;
-use forge_work_worker::workspace_sync::Target;
+use forge_work::worker::workspace_sync::Target;
 use serde_json::{json, Value};
 use std::{
     os::unix::{fs::DirBuilderExt, net::UnixListener},
@@ -22,8 +22,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BROKER: &str = include_str!("../../../../../forge-work/features/workspace_sync.feature");
-const WORKER: &str = include_str!("../../../../../forge-work-worker/features/workspace_sync.feature");
+const BROKER: &str =
+    include_str!("../../../../../runtime/forge-work/features/workspace_sync.feature");
+const WORKER: &str =
+    include_str!("../../../../../runtime/forge-work/worker/features/workspace_sync.feature");
 const NEW_TARGET: &str = "WS-02 Newer merge overtakes delayed wakeups";
 const BUSY: &str = "WS-03 Feature work checkpoints before sync";
 const RETRY: &str = "WS-07 Infrastructure failures retry";

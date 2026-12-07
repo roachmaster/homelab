@@ -1,6 +1,6 @@
 //! The inference worker's five database operations over the configured proxy.
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::gpu::{GpuJob, GpuStorePort};
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::gpu::{GpuJob, GpuStorePort};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 

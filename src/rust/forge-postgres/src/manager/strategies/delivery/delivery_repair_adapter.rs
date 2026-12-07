@@ -14,8 +14,8 @@ use crate::boot::open_session;
 use crate::config::PgConfig;
 use crate::dao::DatabaseSession;
 use crate::error::AdapterError;
+use forge_work::publication::delivery_repair::{bounded, DeliveryRepairStorePort};
 use forge_work::WorkError;
-use forge_work_publication::delivery_repair::{bounded, DeliveryRepairStorePort};
 use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
@@ -47,7 +47,7 @@ fn lease(job: &Value) -> Result<(Uuid, i32, Uuid), WorkError> {
     let generation = job
         .get("generation")
         .and_then(Value::as_i64)
-        .and_then(forge_work_publication::delivery_stores::lease_generation)
+        .and_then(forge_work::publication::delivery_stores::lease_generation)
         .ok_or_else(|| WorkError::store("Invalid repair lease generation"))?;
     Ok((parse("operation_id")?, generation, parse("lease_token")?))
 }

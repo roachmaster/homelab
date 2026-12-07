@@ -1,8 +1,8 @@
 //! Publication observer wiring and shared access behavior.
 
 use super::*;
-use forge_work_publication::jenkins_observer::JenkinsObserverError;
-use forge_work_worker::config_profile::{AccountConfig, DatabaseConfig};
+use forge_work::publication::jenkins_observer::JenkinsObserverError;
+use forge_work::worker::config_profile::{AccountConfig, DatabaseConfig};
 
 struct Observer(Arc<Mutex<Vec<String>>>);
 impl JenkinsObserverPort for Observer {
@@ -126,7 +126,7 @@ fn publication_assembly_rejects_invalid_delivery_selection_before_startup() {
         "github_config_dir": worker.account.home.join(".config/gh"),
     });
     let mut config =
-        forge_work_publication::publication_config::parse_config(&raw, &worker, None).unwrap();
+        forge_work::publication::publication_config::parse_config(&raw, &worker, None).unwrap();
     let rejected = |config: &PublicationConfig, observer, expected: &str| {
         let error = create_publication_worker(config, Arc::new(AtomicBool::new(false)), observer)
             .err()

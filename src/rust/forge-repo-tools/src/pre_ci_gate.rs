@@ -161,8 +161,10 @@ pub fn parse_git_numstat(output: &str) -> Result<Vec<DiffFileStat>, RepoToolErro
 pub fn area_for_path(path: &str) -> String {
     let normalized = path.trim().replace('\\', "/");
     if let Some(rest) = normalized.strip_prefix("src/rust/") {
-        if let Some(crate_name) = rest.split('/').next().filter(|s| !s.is_empty()) {
-            return format!("crate:{crate_name}");
+        let mut components = rest.split('/');
+        if let Some(first) = components.next().filter(|s| !s.is_empty()) {
+            let package = components.next().filter(|s| s.starts_with("forge-"));
+            return format!("crate:{}", package.unwrap_or(first));
         }
     }
     let mut comps = normalized.split('/').filter(|s| !s.is_empty());

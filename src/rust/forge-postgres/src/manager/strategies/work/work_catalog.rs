@@ -548,7 +548,7 @@ impl PgWorkCatalog {
                     result.push(existing.clone());
                 } else {
                     let scope =
-                        forge_work_worker::agent_branch::branch_scope_for_branch(&profile.branch)
+                        forge_work::worker::agent_branch::branch_scope_for_branch(&profile.branch)
                             .map_err(|error| WorkError::store(error.to_string()))?;
                     result.push(json!({
                         "project_alias": project_alias,

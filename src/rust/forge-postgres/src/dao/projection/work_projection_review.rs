@@ -186,7 +186,7 @@ fn pipeline(
     project: &str,
     review: Option<&Value>,
 ) -> Result<Value, WorkError> {
-    use forge_work_publication::pipeline_projection::{
+    use forge_work::publication::pipeline_projection::{
         self, ProjectStagesParams, NATIVE_JENKINS_JOB,
     };
     let Some(review) = review.filter(|review| review["candidate_commit"].is_string()) else {

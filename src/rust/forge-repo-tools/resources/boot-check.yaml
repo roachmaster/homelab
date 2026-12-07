@@ -17,8 +17,6 @@ unit_packages:
   - forge-studio
   - forge-usage
   - forge-work
-  - forge-work-publication
-  - forge-work-worker
 external_boot_packages:
   - forge-ci-service
   - forge-clients
@@ -53,4 +51,4 @@ integration_suites:
   - { package: forge-scene, target: bdd_forge_workspace_proxy_handoff }
   - { package: forge-services, target: bdd_boot }
   - { package: forge-studio, target: bdd_boot }
-  - { package: forge-work-publication, target: native_pass_proof }
+  - { package: forge-work, target: native_pass_proof }

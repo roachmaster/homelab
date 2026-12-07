@@ -1,6 +1,6 @@
 //! Real PostMergeWorker decisions over shared test-only in-memory ports. No live
 //! Jenkins, model, PostgreSQL or deployment receipt is exercised here.
-#[path = "../../forge-work-publication/tests/support/post_merge.rs"]
+#[path = "../../runtime/forge-work/publication/tests/support/post_merge.rs"]
 mod fixture;
 use fixture::{EffectCounts, Reply, World as PostMergeWorld};
 use forge_scene::bdd::{ensure, verify, Steps};

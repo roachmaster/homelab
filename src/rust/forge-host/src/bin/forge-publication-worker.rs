@@ -9,15 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use forge_postgres::publication_composition::{create_publication_worker, load_publication_config};
-use forge_work_publication::jenkins_observer::{
+use forge_work::publication::jenkins_observer::{
     configured_read_observer, ImmutableReader, ProcessObserverExecute, StdMonotonicClock,
     CONFIG_ENV,
 };
-use forge_work_publication::trusted_delivery::JenkinsObserverPort;
+use forge_work::publication::trusted_delivery::JenkinsObserverPort;
 
 fn main() -> ExitCode {
     let Some(config_path) =
-        std::env::var_os(forge_work_publication::publication_config::CONFIG_ENV)
+        std::env::var_os(forge_work::publication::publication_config::CONFIG_ENV)
     else {
         eprintln!("Unable to load publication configuration");
         return ExitCode::FAILURE;

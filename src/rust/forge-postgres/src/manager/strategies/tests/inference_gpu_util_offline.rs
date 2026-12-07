@@ -23,7 +23,7 @@ use crate::util::workspace_snapshot::{ascii_size, hex, valid, valid_transcript};
 use forge_core::io_client::IoClient;
 use forge_core::task::Task;
 use forge_work::native_ci_postfix::PostfixLedgerPort;
-use forge_work_worker::gpu::GpuStorePort;
+use forge_work::worker::gpu::GpuStorePort;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};

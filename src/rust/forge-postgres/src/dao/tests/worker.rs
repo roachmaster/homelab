@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::worker_adapter::{claim_to_lease, lease_to_claim, map_err};
-use forge_work_worker::error::WorkerError;
+use forge_work::worker::error::WorkerError;
 use serde_json::json;
 
 fn full_payload() -> Value {

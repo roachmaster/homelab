@@ -21,13 +21,13 @@ use forge_work::canonical::{canonical_json, loose_json, sha256_hex};
 use forge_work::execution_policy::{BinaryPinRecovery, ModelRoute};
 use forge_work::model_route::{BinaryProofPort, QuotaProofPort};
 use forge_work::pinned_recipe::PinnedRecipe;
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_runtime::GitRunner;
+use forge_work::worker::ports_worker::{ExternalContextPort, PeerContextPort, ReviewContextPort};
+use forge_work::worker::workspace::WorkspaceLease;
 use forge_work::workflow_policy::{CatalogProfile, WorkflowCatalog};
 use forge_work::WorkError;
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_runtime::GitRunner;
-use forge_work_worker::ports_worker::{ExternalContextPort, PeerContextPort, ReviewContextPort};
-use forge_work_worker::workspace::WorkspaceLease;
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -96,7 +96,7 @@ impl ExternalArtifactPort for FakeArtifact {
 }
 
 fn base_lease(uid: Uuid, aid: Uuid, dir: &Path) -> (Lease, WorkspaceLease) {
-    let unit = forge_work_worker::supervisor::unit_name(&aid.to_string()).unwrap();
+    let unit = forge_work::worker::supervisor::unit_name(&aid.to_string()).unwrap();
     let lease = Lease {
         task_id: uid.to_string(),
         project_alias: "homelab".into(),
@@ -634,7 +634,7 @@ fn quota_audit_pinned_binary_and_build_context_succeed_offline() {
         idempotency_key: "k-pin".into(),
         note: "pin".into(),
     };
-    let parsed_wcfg = forge_work_worker::config::parse_config(&worker_cfg_doc).unwrap();
+    let parsed_wcfg = forge_work::worker::config::parse_config(&worker_cfg_doc).unwrap();
     let task_doc = json!({
         "owner_id": "codex",
         "recipe_digest": recipe_digest,
@@ -819,7 +819,7 @@ fn quota_audit_pinned_binary_and_build_context_succeed_offline() {
         workflow_feedback_review_id: None,
         workflow_feedback_sha256: None,
     };
-    let fb_ctx = forge_work_worker::contexts::ReviewContext {
+    let fb_ctx = forge_work::worker::contexts::ReviewContext {
         content: fb_bytes,
         feedback_id: Some(fb_id.to_string()),
         sha256: fb_sha,
@@ -841,8 +841,8 @@ fn quota_audit_pinned_binary_and_build_context_succeed_offline() {
     assert!(!built.log.is_empty());
 
     // 4. boot::worker_contexts factories
-    let wcfg: forge_work_worker::config::WorkerConfig =
-        forge_work_worker::config::parse_config(&worker_cfg_doc).unwrap();
+    let wcfg: forge_work::worker::config::WorkerConfig =
+        forge_work::worker::config::parse_config(&worker_cfg_doc).unwrap();
     let sessions_arc = sessions.clone();
     let connect: crate::boot::worker_contexts::ConnectFn = Arc::new(move || Ok(api(&sessions_arc)));
     assert!(crate::boot::worker_contexts::peer_context_factory(connect.clone())(&wcfg).is_some());

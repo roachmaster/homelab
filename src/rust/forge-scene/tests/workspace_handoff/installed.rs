@@ -72,7 +72,7 @@ fn installed_proxy_keeps_the_same_job_fenced_until_its_bound_pod_stops() {
 
 #[test]
 fn restart_recovers_the_single_retry_and_abort_job_requires_a_clean_checkpoint_receipt() {
-    use forge_work_worker::workspace_sync::RepairDisposition;
+    use forge_work::worker::workspace_sync::RepairDisposition;
     let db = Arc::new(Database::default());
     db.desire(target(1, "a"));
     let holder = assignment().coordinator_id().unwrap();

@@ -8,12 +8,12 @@ use forge_postgres::{
     PgConfig,
 };
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_publication::delivery_stores::{DeliveryStorePort, ObservedReleaseCandidate};
-use forge_work_publication::external_delivery::ExternalDeliveryStorePort;
+use forge_work::publication::delivery_stores::{DeliveryStorePort, ObservedReleaseCandidate};
+use forge_work::publication::external_delivery::ExternalDeliveryStorePort;
 use serde_json::{json, Value};
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
 #[allow(dead_code)]
-#[path = "../../../forge-work-publication/tests/support/post_merge.rs"]
+#[path = "../../../runtime/forge-work/publication/tests/support/post_merge.rs"]
 mod transport;
 use transport::{ProviderFactory, Reply, State};
 

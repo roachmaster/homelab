@@ -13,15 +13,16 @@ use forge_work::event_delivery::consumer::{
 use forge_work::event_delivery::{
     DeliveryError, DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION,
 };
-use forge_work_worker::lease::Lease;
+use forge_work::worker::lease::Lease;
 use scripted_db::{jsonb_row, BoundParam, ExpectedStatement, ScriptedDatabase, TransactionOutcome};
 use serde_json::json;
 use std::{cell::RefCell, sync::Arc};
 use uuid::Uuid;
 
-const BROKER_FEATURE: &str = include_str!("../../forge-work/features/task_dispatch_claim.feature");
+const BROKER_FEATURE: &str =
+    include_str!("../../runtime/forge-work/features/task_dispatch_claim.feature");
 const PROXY_FEATURE: &str =
-    include_str!("../../forge-work-worker/features/task_dispatch_claim.feature");
+    include_str!("../../runtime/forge-work/worker/features/task_dispatch_claim.feature");
 const POSTGRES_FEATURE: &str =
     include_str!("../../forge-postgres/features/task_dispatch_claim.feature");
 const SQL: &str = "SELECT forge_coding_worker_api.claim_dispatch($1,$2,$3,$4,$5)";

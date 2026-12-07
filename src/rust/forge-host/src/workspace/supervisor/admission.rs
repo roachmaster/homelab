@@ -4,7 +4,7 @@ use super::{
     cluster::{workspace_volume_index, Cluster},
 };
 use forge_core::io_client::IoClient;
-use forge_work_worker::workspace_sync::{Assignment, SyncScope, WriterIntent};
+use forge_work::worker::workspace_sync::{Assignment, SyncScope, WriterIntent};
 use serde_json::json;
 
 const DRY_RUN: &str = "/apis/batch/v1/namespaces/cicd/jobs?dryRun=All";

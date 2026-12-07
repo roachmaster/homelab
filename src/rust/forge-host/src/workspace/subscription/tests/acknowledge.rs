@@ -38,7 +38,7 @@ fn broker_redelivery_reaches_the_installed_coordinator_and_settles_after_job_adm
         boot::installed_workspace_proxy_with,
         io_client::workspace_fixture::{assignment, WorkspaceDatabase},
     };
-    use forge_work_worker::workspace_sync::Target;
+    use forge_work::worker::workspace_sync::Target;
     use std::{os::unix::net::UnixListener, sync::Arc, thread};
 
     use std::os::unix::fs::DirBuilderExt;

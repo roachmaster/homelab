@@ -1,7 +1,7 @@
 //! Run a genuine pending sync order against a misconfigured mounted template.
 use super::*;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_worker::workspace_sync::GrantTurn;
+use forge_work::worker::workspace_sync::GrantTurn;
 
 #[derive(Default)]
 struct World {

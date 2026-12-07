@@ -6,24 +6,54 @@ use forge_core::io_client::IoClient;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-fn read_crate_name(manifest_text: &str) -> Option<String> {
-    let mut in_package = false;
-    for raw_line in manifest_text.lines() {
-        let line = raw_line.trim();
-        if line.starts_with('[') {
-            in_package = line == "[package]";
-            continue;
+#[derive(serde::Deserialize)]
+struct Manifest {
+    package: Option<Package>,
+    lib: Option<Target>,
+    #[serde(default)]
+    bin: Vec<Target>,
+    #[serde(default)]
+    test: Vec<Target>,
+    #[serde(default)]
+    bench: Vec<Target>,
+    #[serde(default)]
+    example: Vec<Target>,
+}
+
+#[derive(serde::Deserialize)]
+struct Package {
+    name: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Target {
+    name: Option<String>,
+    path: Option<PathBuf>,
+}
+
+impl Manifest {
+    fn explicit_roots(&self, crate_name: &str, dir: &Path) -> Vec<(String, PathBuf)> {
+        let mut roots = Vec::new();
+        if let Some(path) = self.lib.as_ref().and_then(|lib| lib.path.as_ref()) {
+            roots.push((crate_name.to_owned(), normalize_path(&dir.join(path))));
         }
-        if in_package && line.starts_with("name") {
-            if let Some((_, rhs)) = line.split_once('=') {
-                let trimmed = rhs.trim();
-                if let Some(quoted) = trimmed.strip_prefix('"').and_then(|s| s.split('"').next()) {
-                    return Some(quoted.replace('-', "_"));
+        for (kind, targets) in [
+            ("bin", &self.bin),
+            ("tests", &self.test),
+            ("examples", &self.example),
+            ("benches", &self.bench),
+        ] {
+            for target in targets {
+                if let (Some(name), Some(path)) = (&target.name, &target.path) {
+                    roots.push((
+                        format!("{crate_name}::{kind}::{name}"),
+                        normalize_path(&dir.join(path)),
+                    ));
                 }
             }
         }
+        roots
     }
-    None
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
@@ -104,15 +134,22 @@ where
     let all_normalized_files: BTreeSet<PathBuf> =
         all_files.iter().map(|p| normalize_path(p)).collect();
     let mut crate_dirs: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut explicit_roots = BTreeMap::new();
     let mut all_rs_files: BTreeSet<PathBuf> = BTreeSet::new();
     for path in &all_files {
         let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
         if name == "Cargo.toml" {
             let text = read_text(fs, path)?;
-            if let Some(crate_name) = read_crate_name(&text) {
-                if let Some(parent) = path.parent() {
-                    crate_dirs.insert(crate_name, parent.to_path_buf());
-                }
+            let manifest: Manifest = toml::from_str(&text).map_err(|err| {
+                RepoToolError::Parse(format!("invalid manifest {}: {err}", path.display()))
+            })?;
+            if let (Some(package), Some(parent)) = (manifest.package.as_ref(), path.parent()) {
+                let crate_name = package.name.replace('-', "_");
+                explicit_roots.insert(
+                    crate_name.clone(),
+                    manifest.explicit_roots(&crate_name, parent),
+                );
+                crate_dirs.insert(crate_name, parent.to_path_buf());
             }
         } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
             all_rs_files.insert(normalize_path(path));
@@ -121,6 +158,10 @@ where
 
     let mut graph = WorkspaceGraph {
         crates: crate_dirs.keys().cloned().collect(),
+        package_dirs: crate_dirs
+            .iter()
+            .map(|(name, dir)| (dir.clone(), name.clone()))
+            .collect(),
         ..WorkspaceGraph::default()
     };
     let mut visited_files: BTreeSet<PathBuf> = BTreeSet::new();
@@ -162,6 +203,14 @@ where
             }
         }
 
+        for (name, path) in explicit_roots.remove(crate_name).unwrap_or_default() {
+            // Explicit targets can name a conventional entry point or relocate it.
+            if roots.iter().any(|(_, old_path)| old_path == &path) {
+                continue;
+            }
+            roots.retain(|(old_name, _)| old_name != &name);
+            roots.push((name, path));
+        }
         for (root_mod, root_file) in roots {
             visit_file_module(
                 fs,

@@ -1,7 +1,7 @@
 //! Select the controller credential and connect the registered cluster I/O to its durable grant store.
 use crate::{boot::DatabaseSessionFactory, dao::workspace_pod_grants::PgWriterGrants};
 use forge_core::{bootstrap::PreparedGroup, provider::Factory};
-use forge_work_worker::workspace_sync::WorkspaceGrantTask;
+use forge_work::worker::workspace_sync::WorkspaceGrantTask;
 
 pub struct GrantFactory<K> {
     sessions: DatabaseSessionFactory,

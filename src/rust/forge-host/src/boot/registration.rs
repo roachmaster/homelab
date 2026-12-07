@@ -4,10 +4,10 @@
 #[path = "memory.rs"]
 pub mod memory;
 
-use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
-use forge_core::provider::{Factory, Singleton, Transient};
 use forge_ci_common::boot as jenkins_boot;
 use forge_ci_common::boot::{TcpDispatchIoClient, CLIENT_BINDING as JENKINS_CLIENT_BINDING};
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use forge_core::provider::{Factory, Singleton, Transient};
 use forge_postgres::boot as postgres_boot;
 use forge_postgres::boot::{
     DeliveryStoreFactory, GpuStoreFactory, PublicationStoreFactory, SessionFactory,
@@ -19,19 +19,19 @@ use forge_usage::boot as usage_boot;
 use forge_usage::boot::{SystemUsageFs, COLLECTOR_BINDING as USAGE_COLLECTOR_BINDING};
 use forge_work::boot as work_boot;
 use forge_work::boot::SERVICE_BINDING as WORK_SERVICE_BINDING;
-use forge_work::WorkCatalog;
-use forge_work_publication::boot as publication_boot;
-use forge_work_publication::boot::{
+use forge_work::publication::boot as publication_boot;
+use forge_work::publication::boot::{
     AstPortFactory, SystemPublicationFs, DELIVERY_BINDING as PUBLICATION_DELIVERY_BINDING,
     MERGE_BINDING as PUBLICATION_MERGE_BINDING,
 };
-use forge_work_publication::jenkins_observer::IoClientObserverExecute;
-use forge_work_worker::boot as worker_boot;
-use forge_work_worker::boot::{
+use forge_work::publication::jenkins_observer::IoClientObserverExecute;
+use forge_work::worker::boot as worker_boot;
+use forge_work::worker::boot::{
     SystemWorkspaceFs, GPU_HTTP_BINDING as WORKER_GPU_HTTP_BINDING,
     WORKER_BINDING as WORKER_HANDLE_BINDING,
 };
-use forge_work_worker::process_exec::SystemProcessExec;
+use forge_work::worker::process_exec::SystemProcessExec;
+use forge_work::WorkCatalog;
 use std::error::Error;
 use std::fmt;
 

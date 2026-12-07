@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
 
-use forge_work_worker::error::WorkerError;
+use forge_work::worker::error::WorkerError;
 
 use super::DatabaseSessionFactory;
 use crate::config::PgConfig;

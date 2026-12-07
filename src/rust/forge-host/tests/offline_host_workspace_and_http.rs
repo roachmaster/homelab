@@ -1,16 +1,16 @@
 //! Offline integration coverage for `forge-host` `DaemonKind`, `BootError`, `boot::Config`
 //! validation, and `runner_http` dispatch routing & error guards.
 
-use forge_host::boot::{BootError, Config, DaemonKind};
-use forge_host::runner_http::{serve_with_credentials, Services};
 use forge_ci_common::boot as jenkins_boot;
 use forge_ci_common::{Config as JenkinsClientConfig, Credentials};
+use forge_host::boot::{BootError, Config, DaemonKind};
+use forge_host::runner_http::{serve_with_credentials, Services};
 use forge_postgres::boot as postgres_boot;
 use forge_postgres::PgConfig;
 use forge_usage::boot as usage_boot;
 use forge_work::boot as work_boot;
-use forge_work_publication::boot as publication_boot;
-use forge_work_worker::boot as worker_boot;
+use forge_work::publication::boot as publication_boot;
+use forge_work::worker::boot as worker_boot;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};

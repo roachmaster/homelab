@@ -193,7 +193,7 @@ fn jetstream_claim_leases_only_the_task_addressed_by_the_event() {
         )
         .unwrap();
     let policy_digest =
-        forge_work_worker::policy::policy_digest(forge_work_worker::policy::POLICY_ID).unwrap();
+        forge_work::worker::policy::policy_digest(forge_work::worker::policy::POLICY_ID).unwrap();
     let recipe = json!({
         "version": 2, "backend": "codex", "model": "gpt-5",
         "resource_profile": "forge-coding-v10", "mode": "plan",

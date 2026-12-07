@@ -1,9 +1,9 @@
 //! Run the separately deployed Forge-local inference worker.
 use forge_host::gpu_proxy::GpuProxyStore;
 use forge_postgres::gpu_adapter::DirectGpuStore;
-use forge_work_publication::durable_files::read_private;
-use forge_work_worker::gpu::{ForgeGpuWorker, GpuStorePort, HttpModelAdapter};
-use forge_work_worker::runner::StopFlag;
+use forge_work::publication::durable_files::read_private;
+use forge_work::worker::gpu::{ForgeGpuWorker, GpuStorePort, HttpModelAdapter};
+use forge_work::worker::runner::StopFlag;
 use std::{
     env,
     ffi::OsString,

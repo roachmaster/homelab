@@ -1,10 +1,10 @@
 //! Run the separately leased external Git/Jenkins delivery service.
-use forge_work_publication::durable_files::{effective_uid, read_private};
-use forge_work_publication::jenkins_observer::{
+use forge_work::publication::durable_files::{effective_uid, read_private};
+use forge_work::publication::jenkins_observer::{
     configured_read_observer, ImmutableReader, ProcessObserverExecute, StdMonotonicClock,
     CONFIG_ENV,
 };
-use forge_work_publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
+use forge_work::publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{

@@ -42,7 +42,7 @@ Make every consumer testable without spawning real binaries:
 - Run the guards:
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml -p forge-work-worker -p forge-work-publication
+cargo test --manifest-path src/rust/Cargo.toml -p forge-work --features publication
 cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec
 cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers
 ```
@@ -55,4 +55,4 @@ cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forg
 
 ## Current References
 
-Inspect [process_exec.rs](../../../src/rust/forge-work-worker/src/process_exec.rs), [injected process/Git ports](../../../src/rust/forge-work-worker/src/ports_runtime.rs), [publication CommandExecutor](../../../src/rust/forge-work-publication/src/publication_clients.rs), [group termination/reaping](../../../src/rust/forge-work-worker/src/process.rs), the [process-exec BDD binding](../../../src/rust/forge-scene/tests/bdd_process_exec.rs), and the [manual guard](../../../src/rust/forge-repo-tools/src/check_process_exec.rs). Run `make check-imports` and `make check-deps` for changed boundaries. Preserve nonzero-exit handling: ProcessOutput with a nonzero exit_code is not automatically an Err.
+Inspect [process_exec.rs](../../../src/rust/runtime/forge-work/worker/src/process_exec.rs), [injected process/Git ports](../../../src/rust/runtime/forge-work/worker/src/ports_runtime.rs), [publication CommandExecutor](../../../src/rust/runtime/forge-work/publication/src/publication_clients/mod.rs), [group termination/reaping](../../../src/rust/runtime/forge-work/worker/src/process.rs), the [process-exec BDD binding](../../../src/rust/forge-scene/tests/bdd_process_exec.rs), and the [manual guard](../../../src/rust/forge-repo-tools/src/check_process_exec.rs). Run `make check-imports` and `make check-deps` for changed boundaries. Preserve nonzero-exit handling: ProcessOutput with a nonzero exit_code is not automatically an Err.

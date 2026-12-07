@@ -1,11 +1,11 @@
 //! The PeerReviewValidatorPort implementation (work_peer_review):
 //! a pure forge-work validation composed here because forge-postgres
 //! is the crate that sees both forge-work's contracts and
-//! forge-work-worker's port trait. No database access - the worker
+//! forge_work::worker's port trait. No database access - the worker
 //! hands in the admitted target bytes and the verdict text.
 
 use forge_work::peer_review::{parse_review_target, validate_live_review_verdict};
-use forge_work_worker::ports_worker::{PeerReviewValidatorPort, VerdictCheckFailure};
+use forge_work::worker::ports_worker::{PeerReviewValidatorPort, VerdictCheckFailure};
 
 #[derive(Debug, Default)]
 pub struct PeerReviewValidator;

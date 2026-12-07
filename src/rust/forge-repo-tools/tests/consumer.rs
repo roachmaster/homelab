@@ -258,6 +258,10 @@ fn core_layers_allows_valid_dag_and_rejects_forbidden_edge_and_root_glob() {
 fn process_exec_and_style_check_run_through_injected_ports() {
     let fs = MemFs::with_files(&[
         (
+            "/repo/src/rust/forge-demo/Cargo.toml",
+            "[package]\nname=\"forge-demo\"\n",
+        ),
+        (
             "/repo/src/rust/forge-demo/src/bad.rs",
             "fn run() { std::process::Command::new(\"sh\"); }\n",
         ),

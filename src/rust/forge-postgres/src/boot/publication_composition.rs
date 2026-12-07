@@ -22,51 +22,51 @@ use forge_core::provider::Factory;
 use serde_json::{json, Value};
 
 use forge_ci_common::config::load_jenkins_config;
-use forge_work_worker::agent_branch::{AgentBranchProvider, PERSISTENT_BRANCH_POLICY};
-use forge_work_worker::config::WorkerConfig;
-use forge_work_worker::consumer_cache::configured_consumer_caches;
-use forge_work_worker::native_identity::NativeIdentityConfig;
-use forge_work_worker::ports_runtime::{SupervisorPort, SystemCommandPort};
-use forge_work_worker::review_candidate::ReviewedCandidateProvider;
-use forge_work_worker::review_ports::{
+use forge_work::worker::agent_branch::{AgentBranchProvider, PERSISTENT_BRANCH_POLICY};
+use forge_work::worker::config::WorkerConfig;
+use forge_work::worker::consumer_cache::configured_consumer_caches;
+use forge_work::worker::native_identity::NativeIdentityConfig;
+use forge_work::worker::ports_runtime::{SupervisorPort, SystemCommandPort};
+use forge_work::worker::review_candidate::ReviewedCandidateProvider;
+use forge_work::worker::review_ports::{
     ChecksPort, ContentIdentityPort, HostedChecksPort, NativeCiPort, RepairSourcesPort,
 };
-use forge_work_worker::review_worker::{ReviewConfig, ReviewWorker};
-use forge_work_worker::supervisor::SystemdSupervisor;
+use forge_work::worker::review_worker::{ReviewConfig, ReviewWorker};
+use forge_work::worker::supervisor::SystemdSupervisor;
 
-use forge_work_publication::artifact_source::{
+use forge_work::publication::artifact_source::{
     CallableGitExecutor, GitArtifactGitPort, SourceLimits,
 };
-use forge_work_publication::delivery_ops::{
+use forge_work::publication::delivery_ops::{
     create_release_provider, RootActorPort, SourceObserver,
 };
-use forge_work_publication::delivery_stores::{DeliveryStorePort, MergeStorePort};
-use forge_work_publication::delivery_worker::ReleaseWorker;
-use forge_work_publication::durable_files::{effective_uid, read_private};
-use forge_work_publication::external_identity::GitArtifactsProvider;
-use forge_work_publication::hosted_checks::GitHubHostedChecksProvider;
-use forge_work_publication::jenkins_lifecycle::IntentDrain;
-use forge_work_publication::merge::{GitHubExactTreeMergeProvider, MergeBranchPort, MergeWorker};
-use forge_work_publication::native_identity_provider::{
+use forge_work::publication::delivery_stores::{DeliveryStorePort, MergeStorePort};
+use forge_work::publication::delivery_worker::ReleaseWorker;
+use forge_work::publication::durable_files::{effective_uid, read_private};
+use forge_work::publication::external_identity::GitArtifactsProvider;
+use forge_work::publication::hosted_checks::GitHubHostedChecksProvider;
+use forge_work::publication::jenkins_lifecycle::IntentDrain;
+use forge_work::publication::merge::{GitHubExactTreeMergeProvider, MergeBranchPort, MergeWorker};
+use forge_work::publication::native_identity_provider::{
     NativeVerificationIdentityFactory, NativeVerificationIdentityProvider,
 };
-use forge_work_publication::native_jenkins::{
+use forge_work::publication::native_jenkins::{
     create_native_jenkins, BranchProviderObject, NativeJenkinsOptions, SharedNativeCi,
 };
-use forge_work_publication::native_repair::BranchFirstRepairProvider;
-use forge_work_publication::post_merge::StageEvidenceContext;
-use forge_work_publication::post_merge_provider::PostMergeProviderFactory;
-use forge_work_publication::publication::PublicationWorker;
-use forge_work_publication::publication_checks::IsolatedCheckRunner;
-use forge_work_publication::publication_clients::ProviderError;
-use forge_work_publication::publication_clients::{
+use forge_work::publication::native_repair::BranchFirstRepairProvider;
+use forge_work::publication::post_merge::StageEvidenceContext;
+use forge_work::publication::post_merge_provider::PostMergeProviderFactory;
+use forge_work::publication::publication::PublicationWorker;
+use forge_work::publication::publication_checks::IsolatedCheckRunner;
+use forge_work::publication::publication_clients::ProviderError;
+use forge_work::publication::publication_clients::{
     CodingWorkspacesAdapter, CommandExecutor, GitHubPullRequestClient, GitRepositoryProvider,
     ProcessCommandExecutor, PublicationBranchPort, SharedSnapshots, WorkspaceSnapshotProvider,
 };
-use forge_work_publication::publication_config::PublicationConfig;
-use forge_work_publication::source_revision::VerifiedSourceSyncProvider;
-use forge_work_publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
-use forge_work_publication::trusted_delivery_provider::DeliveryProviderFactory;
+use forge_work::publication::publication_config::PublicationConfig;
+use forge_work::publication::source_revision::VerifiedSourceSyncProvider;
+use forge_work::publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
+use forge_work::publication::trusted_delivery_provider::DeliveryProviderFactory;
 
 use crate::boot::{compose_ci_events_with, DatabaseSessionFactory, SharedCiObserver};
 use crate::config::PgConfig;
@@ -83,7 +83,7 @@ pub type ExecutorFactory = Arc<dyn Fn() -> Box<dyn CommandExecutor> + Send + Syn
 pub type SupervisorFactory =
     Arc<dyn Fn(&WorkerConfig) -> FactoryResult<Box<dyn SupervisorPort + Send>> + Send + Sync>;
 pub type ListenerFactory = Arc<
-    dyn Fn(&PgConfig) -> Box<dyn forge_work_publication::publication::PublicationListenerPort>
+    dyn Fn(&PgConfig) -> Box<dyn forge_work::publication::publication::PublicationListenerPort>
         + Send
         + Sync,
 >;
@@ -139,9 +139,9 @@ impl SupervisorPort for SharedSupervisor {
 
     fn argv(
         &mut self,
-        lease: &forge_work_worker::Lease,
-        invocation: &forge_work_worker::types::Invocation,
-    ) -> Result<Vec<String>, forge_work_worker::error::WorkerError> {
+        lease: &forge_work::worker::Lease,
+        invocation: &forge_work::worker::types::Invocation,
+    ) -> Result<Vec<String>, forge_work::worker::error::WorkerError> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -151,7 +151,7 @@ impl SupervisorPort for SharedSupervisor {
     fn proof(
         &mut self,
         unit_name: &str,
-    ) -> Result<forge_work_worker::types::StopProof, forge_work_worker::error::WorkerError> {
+    ) -> Result<forge_work::worker::types::StopProof, forge_work::worker::error::WorkerError> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -161,7 +161,7 @@ impl SupervisorPort for SharedSupervisor {
     fn stop(
         &mut self,
         unit_name: &str,
-    ) -> Result<forge_work_worker::types::StopProof, forge_work_worker::error::WorkerError> {
+    ) -> Result<forge_work::worker::types::StopProof, forge_work::worker::error::WorkerError> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -457,7 +457,7 @@ pub fn create_publication_worker_with(
     let mut native_shared: Option<SharedNativeCi> = None;
     let mut jenkins_drain: Option<IntentDrain> = None;
     let mut repair_for_review: Option<Box<dyn RepairSourcesPort>> = None;
-    let mut repair_for_merge: Option<Box<dyn forge_work_publication::merge::MergeRepairPort>> =
+    let mut repair_for_merge: Option<Box<dyn forge_work::publication::merge::MergeRepairPort>> =
         None;
     let reviewer_checks: Box<dyn ChecksPort>;
     let worker_checks: Box<dyn ChecksPort>;
@@ -579,7 +579,7 @@ pub fn create_publication_worker_with(
         reviewer_native,
         repair_for_review,
         make_branch_provider(config, &deps.sessions)?.map(|provider| {
-            Box::new(provider) as Box<dyn forge_work_worker::review_ports::ReviewBranchPort>
+            Box::new(provider) as Box<dyn forge_work::worker::review_ports::ReviewBranchPort>
         }),
         Arc::clone(&stop),
     );
@@ -596,7 +596,7 @@ pub fn create_publication_worker_with(
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|duration| duration.as_secs_f64())
                     .unwrap_or(0.0);
-                forge_work_publication::jenkins_lifecycle::iso_from_epoch(epoch)
+                forge_work::publication::jenkins_lifecycle::iso_from_epoch(epoch)
             }),
         };
         let merge_store: Arc<dyn MergeStorePort> = delivery_store.clone();
@@ -611,7 +611,7 @@ pub fn create_publication_worker_with(
             stop: Arc::clone(&stop),
             native_ci: native_shared.as_ref().map(|shared| {
                 Box::new(shared.clone())
-                    as Box<dyn forge_work_publication::merge::MergeNativeCiPort>
+                    as Box<dyn forge_work::publication::merge::MergeNativeCiPort>
             }),
             repair_sources: repair_for_merge,
             branch_provider: make_branch_provider(config, &deps.sessions)?
@@ -731,10 +731,10 @@ pub fn load_publication_config(path: &Path) -> FactoryResult<PublicationConfig> 
         .map_err(|_| "Unable to load publication configuration".to_string())?;
     let worker_value: Value = serde_json::from_str(&worker_raw)
         .map_err(|_| "Unable to load publication configuration".to_string())?;
-    let mut worker = forge_work_worker::config::parse_config(&worker_value)
+    let mut worker = forge_work::worker::config::parse_config(&worker_value)
         .map_err(|_| "Unable to load publication configuration".to_string())?;
     worker.source_path = Some(PathBuf::from(worker_path));
-    forge_work_publication::publication_config::parse_config(
+    forge_work::publication::publication_config::parse_config(
         &value,
         &worker,
         Some(path.to_path_buf()),
@@ -747,7 +747,7 @@ pub fn external_delivery_worker(
     config: DeliveryConfig,
     observer: Option<Box<dyn JenkinsObserverPort>>,
     stop: Arc<AtomicBool>,
-) -> Result<forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker, String> {
+) -> Result<forge_work::publication::trusted_delivery_provider::ExternalDeliveryWorker, String> {
     let pg = PgConfig {
         host: config.database["host"]
             .as_str()
@@ -790,12 +790,12 @@ pub fn external_delivery_worker_with<F>(
     sessions: DatabaseSessionFactory,
     make_executor: F,
     git_port: Arc<dyn GitArtifactGitPort + Send + Sync>,
-) -> Result<forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker, String>
+) -> Result<forge_work::publication::trusted_delivery_provider::ExternalDeliveryWorker, String>
 where
     F: Fn() -> Box<dyn CommandExecutor>,
 {
     use crate::external_delivery_adapter::PgExternalDeliveryStore;
-    use forge_work_publication::trusted_delivery_provider::ExternalDeliveryWorker;
+    use forge_work::publication::trusted_delivery_provider::ExternalDeliveryWorker;
     let dao = PgExternalDeliveryStore::with_sessions(sessions, &config.owner)
         .map_err(|e| e.to_string())?;
     let worker_id = config.worker_id.clone();

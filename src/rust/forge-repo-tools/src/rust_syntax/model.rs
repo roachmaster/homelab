@@ -132,6 +132,8 @@ pub struct ModuleInfo {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct WorkspaceGraph {
     pub crates: Vec<String>,
+    #[serde(skip)]
+    pub(crate) package_dirs: BTreeMap<std::path::PathBuf, String>,
     pub modules: BTreeMap<String, ModuleInfo>,
     pub file_lines: BTreeMap<String, usize>,
     pub missing_modules: Vec<MissingModuleInfo>,

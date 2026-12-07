@@ -3,7 +3,7 @@
 use crate::io_client::{execute_transaction, TransactionClient, TransactionMode};
 use crate::AdapterError;
 use forge_core::io_client::IoClient;
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     Assignment, RepairDisposition, RepairLease, RepairStop, RepairStore, SyncStoreRequest,
     SyncStoreResponse, Target, WorkspaceLedger,
 };

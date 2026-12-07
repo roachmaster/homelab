@@ -3,7 +3,7 @@
 //! lease/target progression, and Git bundle -> receipt -> push handoffs.
 
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     Assignment, SyncScope, WriterFence, WriterIdentity, WriterRole,
 };
 use std::collections::BTreeMap;

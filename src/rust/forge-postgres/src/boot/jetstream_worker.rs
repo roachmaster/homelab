@@ -11,7 +11,7 @@ use forge_clients::jetstream::{
 };
 use forge_core::io_client::IoClient;
 use forge_work::event_delivery::{delivery_advice::Advice, DeliveryError};
-use forge_work_worker::{config::WorkerConfig, error::WorkerError};
+use forge_work::worker::{config::WorkerConfig, error::WorkerError};
 use std::{fs, path::Path, time::Duration};
 
 pub use super::task_delivery::WorkerDelivery;

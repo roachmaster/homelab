@@ -1,13 +1,13 @@
 //! Installed supervisor flow: pending jobs, writer exits, and the scenarios they drive.
+use super::super::{cluster::Cluster, service::compose};
 use super::fixture::{done, grok_assignment, template, JOB, OTHER, POD};
 use super::kube_wire::Wire;
-use super::super::{cluster::Cluster, service::compose};
 use forge_postgres::{
     boot::{installed_workspace_proxy_with, DatabaseSessionFactory},
     io_client::workspace_fixture::{SupervisorWire, WorkspaceDatabase},
     PgConfig,
 };
-use forge_work_worker::workspace_sync::{Assignment, Settlement, SyncOutcome, Target, Turn};
+use forge_work::worker::workspace_sync::{Assignment, Settlement, SyncOutcome, Target, Turn};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -199,8 +199,12 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
     if wide {
         let mut termination = Vec::new();
         let message = serde_json::from_value(changes.clone()).unwrap();
-        forge_work_worker::workspace_sync::write_termination(&message, &mut body, &mut termination)
-            .unwrap();
+        forge_work::worker::workspace_sync::write_termination(
+            &message,
+            &mut body,
+            &mut termination,
+        )
+        .unwrap();
         receipt = serde_json::from_slice(&termination).unwrap();
         assert!(receipt["conflict_bytes"].as_u64().unwrap() > 4096);
     }
@@ -223,7 +227,7 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
         json!([done("verify-writer", None)]);
     if wide {
         let bytes = body.strip_suffix(b"\n").unwrap();
-        forge_work_worker::workspace_sync::persist_writer_attachment(
+        forge_work::worker::workspace_sync::persist_writer_attachment(
             &directory,
             OTHER.parse().unwrap(),
             bytes,
@@ -233,14 +237,14 @@ fn installed_flow(exit: WriterExit) -> GrantEvidence {
         let mut corrupt = bytes.to_vec();
         let index = corrupt.windows(8).position(|s| s == b"item-000").unwrap();
         corrupt[index] = b'x';
-        forge_work_worker::workspace_sync::persist_writer_attachment(
+        forge_work::worker::workspace_sync::persist_writer_attachment(
             &directory,
             POD.parse().unwrap(),
             &corrupt,
         )
         .unwrap();
         assert_eq!(supervisor.run(()).unwrap().refused, 1);
-        forge_work_worker::workspace_sync::persist_writer_attachment(
+        forge_work::worker::workspace_sync::persist_writer_attachment(
             &directory,
             POD.parse().unwrap(),
             bytes,
@@ -325,7 +329,7 @@ fn a_finished_checkout_keeps_the_lease_until_independent_verification() {
 
 #[test]
 fn a_stale_controller_cannot_recreate_a_bound_job_or_replace_a_newer_projection() {
-    use forge_work_worker::workspace_sync::{GrantClusterRequest, WriterIntent};
+    use forge_work::worker::workspace_sync::{GrantClusterRequest, WriterIntent};
     let api = Wire::default();
     let cluster = Cluster {
         api: api.clone(),
@@ -336,7 +340,7 @@ fn a_stale_controller_cannot_recreate_a_bound_job_or_replace_a_newer_projection(
         "kind":"Sync","lease":OTHER,"main":"a".repeat(40),"repair":null})).unwrap();
     assert!(matches!(cluster.execute(GrantClusterRequest::EnsureJob {
         intent:intent.clone(),bound:Some(JOB.parse().unwrap())
-    }),Ok(forge_work_worker::workspace_sync::GrantClusterResult::ObserveOnly(uid)) if uid.to_string()==JOB));
+    }),Ok(forge_work::worker::workspace_sync::GrantClusterResult::ObserveOnly(uid)) if uid.to_string()==JOB));
     api.0.lock().unwrap().map = json!({"kind":"ConfigMap","metadata":{"namespace":"cicd","name":"forge-grok-writer-grant","resourceVersion":"20"},
         "data":{"order.json":json!({"generation":45}).to_string()}});
     assert!(cluster
@@ -379,7 +383,7 @@ fn installed_proxies_report_only_the_lease_that_reached_the_pod() {
                 && r.projected["pod_uid"]==POD && r.projected["job_uid"]==JOB && owner,"competing writer altered the granted checkout or reported another lease")
         });
     verify_scenarios(
-        include_str!("../../../../../forge-work-worker/features/workspace_sync.feature"),
+        include_str!("../../../../../runtime/forge-work/worker/features/workspace_sync.feature"),
         &steps,
         &["WS-04 Concurrent proxy attempts and late results"],
     )

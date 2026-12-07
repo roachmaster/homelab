@@ -17,14 +17,14 @@
 #[path = "saga_harness.rs"]
 mod saga_harness;
 
-use forge_core::bootstrap::Registry;
-use forge_core::io_client::IoClient;
-use forge_core::provider::Factory;
 use forge_ci_common::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
 use forge_ci_common::boot::{
     register_with as register_jenkins_with, Config as JenkinsBootConfig, DispatchIoRequest,
 };
 use forge_ci_common::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
+use forge_core::bootstrap::Registry;
+use forge_core::io_client::IoClient;
+use forge_core::provider::Factory;
 use forge_repo_tools::boot::memory::{MemoryQaDriver, MemoryRepoFs, MemoryRepoProcess};
 use forge_repo_tools::boot::{register_with as register_repo_with, Config as RepoBootConfig};
 use forge_repo_tools::{
@@ -211,7 +211,7 @@ fn saga_merge_pin_gen2_feature() {
         .given(
             "a pull can conflict with a manual human edit while Jenkins reports reconciliation needed",
             |w, _| {
-                let path = "src/rust/forge-work/src/policy.rs";
+                let path = "src/rust/runtime/forge-work/src/policy.rs";
                 w.target_path = Some(path.to_string());
                 ensure(
                     w.jenkins_signal == Some(CiReconciliationSignal::ReconciliationNeeded),
@@ -261,7 +261,7 @@ fn saga_merge_pin_gen2_feature() {
         .given(
             "a pull can hit a shared semantic conflict on core logic",
             |w, _| {
-                let path = "src/rust/forge-work/src/router.rs";
+                let path = "src/rust/runtime/forge-work/src/router.rs";
                 w.target_path = Some(path.to_string());
                 // Read-only conflict-scan ONLY (bot edit on shared unowned file -> SharedSemantic).
                 w.repo_proc

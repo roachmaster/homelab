@@ -5,7 +5,7 @@ use crate::dao::workspace_sync::PgWorkspaceStore;
 use crate::io_client::TransactionClient;
 use crate::PgConfig;
 use forge_core::{bootstrap::PreparedGroup, provider::Factory};
-use forge_work_worker::workspace_sync::Assignment;
+use forge_work::worker::workspace_sync::Assignment;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -55,7 +55,7 @@ pub fn register_workspace_store_with(
     }
     PreparedGroup::new(
         "forge.pg.workspace_sync",
-        &[forge_work_worker::boot::WORKSPACE_STORE_BINDING],
+        &[forge_work::worker::boot::WORKSPACE_STORE_BINDING],
         &[],
         WorkspaceStoreFactory {
             assignment,
@@ -76,12 +76,12 @@ pub fn create_workspace_proxy<J: Clone, R: Clone>(
 ) -> Result<
     (
         PgWorkspaceStore,
-        forge_work_worker::workspace_sync::Proxy<PgWorkspaceStore, J, R>,
+        forge_work::worker::workspace_sync::Proxy<PgWorkspaceStore, J, R>,
     ),
     String,
 > {
     let proxy =
-        forge_work_worker::boot::register_workspace_proxy(assignment.clone(), sync, repair)?;
+        forge_work::worker::boot::register_workspace_proxy(assignment.clone(), sync, repair)?;
     let frozen = forge_core::bootstrap::Registry::new()
         .register(store)
         .map_err(|error| error.to_string())?
@@ -107,8 +107,8 @@ pub fn installed_workspace_proxy(
 ) -> Result<
     impl forge_core::task::Task<
         Input = (),
-        Output = forge_work_worker::workspace_sync::Turn,
-        Error = forge_work_worker::workspace_sync::SyncError,
+        Output = forge_work::worker::workspace_sync::Turn,
+        Error = forge_work::worker::workspace_sync::SyncError,
     >,
     String,
 > {
@@ -123,8 +123,8 @@ pub fn installed_workspace_proxy_with(
 ) -> Result<
     impl forge_core::task::Task<
         Input = (),
-        Output = forge_work_worker::workspace_sync::Turn,
-        Error = forge_work_worker::workspace_sync::SyncError,
+        Output = forge_work::worker::workspace_sync::Turn,
+        Error = forge_work::worker::workspace_sync::SyncError,
     >,
     String,
 > {

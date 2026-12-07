@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use forge_work::diagnostic::diagnostic_text;
-use forge_work_worker::contexts::{BuildContext, ReviewContext};
-use forge_work_worker::lease::Lease;
+use forge_work::worker::contexts::{BuildContext, ReviewContext};
+use forge_work::worker::lease::Lease;
 use serde_json::{json, Value};
 
 use crate::candidate_source::read_regular;

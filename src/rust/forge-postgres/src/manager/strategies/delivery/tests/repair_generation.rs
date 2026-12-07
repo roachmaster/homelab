@@ -33,7 +33,7 @@ fn parse_retains_both_uuids_and_refuses_counters_outside_the_ledger_type() {
 fn pg_delivery_repair_store_claim_renew_checkpoint_finish_work_offline() {
     use super::PgDeliveryRepairStore;
     use crate::boot::memory::{test_pg_config, FixtureRow, ScriptedReply, ScriptedSessionProvider};
-    use forge_work_publication::delivery_repair::DeliveryRepairStorePort;
+    use forge_work::publication::delivery_repair::DeliveryRepairStorePort;
 
     let sessions = ScriptedSessionProvider::new();
     let mut store =

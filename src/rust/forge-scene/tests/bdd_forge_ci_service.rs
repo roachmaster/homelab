@@ -1,5 +1,6 @@
 //! Layer 3 voice-checked BDD scenarios for `forge-ci-service`.
 
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 use forge_ci_service::boot::{register, RunningCiService, GROUP_ID, SERVICE_BINDING};
 use forge_ci_service::bridge::{
     build_bridge, CiServicePayload, CiServiceResponse, SubmitArgs, VerifiedCallerContext,
@@ -21,11 +22,12 @@ use forge_clients::process::{
 use forge_core::bootstrap::Registry;
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::Factory;
-use forge_ci_common::native_policy::NATIVE_PROFILE;
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_publication::jenkins_lifecycle::LifecycleTracker;
-use forge_work_publication::publication_clients::{CommandExecutor, PublicationError};
-use forge_work_publication::trusted_delivery::{CiServiceConfig, DeliveryConfig, ForgeJenkinsPort};
+use forge_work::publication::jenkins_lifecycle::LifecycleTracker;
+use forge_work::publication::publication_clients::{CommandExecutor, PublicationError};
+use forge_work::publication::trusted_delivery::{
+    CiServiceConfig, DeliveryConfig, ForgeJenkinsPort,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

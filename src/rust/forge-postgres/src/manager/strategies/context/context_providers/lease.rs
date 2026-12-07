@@ -1,6 +1,6 @@
 //! Projects lease fields used to bind handoff evidence.
 
-use forge_work_worker::lease::Lease;
+use forge_work::worker::lease::Lease;
 use serde_json::{json, Value};
 
 /// The lease as the JSON document the handoff validator binds

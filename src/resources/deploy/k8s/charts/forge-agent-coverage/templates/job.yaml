@@ -48,6 +48,8 @@
 {{- $common = concat $common (list "-p" (include "forge-agent-coverage.package" $crate)) -}}
 {{- end -}}
 {{- $workspaceFeatures := dict
+    "forge-work-publication" "publication"
+    "forge-work-worker" "worker"
     "forge-agent-driver" "driver"
     "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
     "forge-mcp" "test-doubles"

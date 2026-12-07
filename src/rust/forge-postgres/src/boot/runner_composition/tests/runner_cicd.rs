@@ -46,9 +46,9 @@ async fn stage(client: &tokio_postgres::Client, scope: &ReadFixture<'_>, stage: 
     let branch_scope = if pipeline == "main" {
         "main".into()
     } else {
-        forge_work_worker::agent_branch::branch_scope_for_branch(branch).unwrap()
+        forge_work::worker::agent_branch::branch_scope_for_branch(branch).unwrap()
     };
-    client.execute("INSERT INTO forge_agent.jenkins_stage_results(owner_id,project_alias,action_id,stage_index,correlation_id,task_id,job_name,build_number,commit_sha,branch_name,branch_scope,pipeline_scope,logical_stage_id,phase_id,phase_kind,label,status,returncode,tests_passed,tests_failed,tests_skipped,test_summary,error_excerpt,log_sha256,log_byte_count,log_chunk_count,receipt_sha256) VALUES($1,'homelab',$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'check',$11,'build','Owned fixture phase','passed',0,7,0,0,$12,'Owned fixture excerpt',$13,$14,$15,$16)",&[&scope.pg.owner,&action,&index,&correlation,&scope.task,&forge_work_publication::pipeline_projection::NATIVE_JENKINS_JOB,&commit,&branch,&branch_scope,&pipeline,&phase,&json!({"cases":[{"name":"owned fixture","status":"passed"}]}),&sha,&length,&count,&"a".repeat(64)]).await.unwrap();
+    client.execute("INSERT INTO forge_agent.jenkins_stage_results(owner_id,project_alias,action_id,stage_index,correlation_id,task_id,job_name,build_number,commit_sha,branch_name,branch_scope,pipeline_scope,logical_stage_id,phase_id,phase_kind,label,status,returncode,tests_passed,tests_failed,tests_skipped,test_summary,error_excerpt,log_sha256,log_byte_count,log_chunk_count,receipt_sha256) VALUES($1,'homelab',$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'check',$11,'build','Owned fixture phase','passed',0,7,0,0,$12,'Owned fixture excerpt',$13,$14,$15,$16)",&[&scope.pg.owner,&action,&index,&correlation,&scope.task,&forge_work::publication::pipeline_projection::NATIVE_JENKINS_JOB,&commit,&branch,&branch_scope,&pipeline,&phase,&json!({"cases":[{"name":"owned fixture","status":"passed"}]}),&sha,&length,&count,&"a".repeat(64)]).await.unwrap();
     for (i, chunk) in bytes.chunks(16384).enumerate() {
         let hash = if bad_chunk {
             "0".repeat(64)
@@ -88,14 +88,14 @@ fn log(
 /// The real publication store writes the bounded stage through the reconciler role.
 fn store_coverage(scope: &ReadFixture<'_>, correlation: Uuid, action: Uuid) {
     use crate::publication_store_adapter::PgNativeCiStore;
-    use forge_work_publication::native_jenkins::NativeCiStorePort;
+    use forge_work::publication::native_jenkins::NativeCiStorePort;
     let mut config = scope.pg.clone();
     config.user = "forge_coding_reconciler".into();
     let mut store = PgNativeCiStore::new(config);
     let mut evidence = json!({"project_alias":"homelab","action_id":action,"stage_index":7,"correlation_id":correlation,
-        "task_id":scope.task,"job_name":forge_work_publication::pipeline_projection::NATIVE_JENKINS_JOB,
+        "task_id":scope.task,"job_name":forge_work::publication::pipeline_projection::NATIVE_JENKINS_JOB,
         "build_number":1,"commit_sha":"a".repeat(40),"branch_name":"feature/codex",
-        "branch_scope":forge_work_worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap(),
+        "branch_scope":forge_work::worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap(),
         "pipeline_scope":"branch","logical_stage_id":"workspace-line-coverage","phase_id":"workspace-line-coverage",
         "phase_kind":"coverage","label":"Workspace line coverage (85 of 100 lines)","status":"failed",
         "error_excerpt":"Workspace line coverage must exceed 85%.",
@@ -137,7 +137,7 @@ pub(super) fn exercise(scope: ReadFixture<'_>) {
     let long = format!("é{}", "x".repeat(149998));
     scope.runtime.block_on(async {
         let admin=scope.cluster.connect("postgres").await.unwrap();
-        admin.execute("INSERT INTO forge_agent.agent_branch_state(owner_id,project_alias,agent_profile,branch_name,branch_scope,reservation_status,active_scope_kind,active_scope_id,active_root_task_id,active_task_id,reserved_at,reservation_epoch) VALUES($1,'homelab','codex-author','feature/codex',$2,'active','native_workflow',$3,$4,$4,clock_timestamp(),1)",&[&scope.pg.owner,&forge_work_worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap(),&scope.workflow,&scope.task]).await.unwrap();
+        admin.execute("INSERT INTO forge_agent.agent_branch_state(owner_id,project_alias,agent_profile,branch_name,branch_scope,reservation_status,active_scope_kind,active_scope_id,active_root_task_id,active_task_id,reserved_at,reservation_epoch) VALUES($1,'homelab','codex-author','feature/codex',$2,'active','native_workflow',$3,$4,$4,clock_timestamp(),1)",&[&scope.pg.owner,&forge_work::worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap(),&scope.workflow,&scope.task]).await.unwrap();
         stage(&admin,&scope,StageFixture{action:branch_action,correlation,index:0,commit:&"a".repeat(40),pipeline:"branch",phase:"fixture_0",bytes:long.as_bytes(),bad_chunk:false}).await;
         stage(&admin,&scope,StageFixture{action:branch_action,correlation,index:1,commit:&"a".repeat(40),pipeline:"branch",phase:"fixture_1",bytes:long.as_bytes(),bad_chunk:false}).await;
         stage(&admin,&scope,StageFixture{action:foreign_action,correlation:Uuid::new_v4(),index:0,commit:&"a".repeat(40),pipeline:"branch",phase:"foreign",bytes:b"Never cross task ownership",bad_chunk:false}).await;
@@ -152,11 +152,11 @@ pub(super) fn exercise(scope: ReadFixture<'_>) {
         for (sequence,action,kind,corr,commit,branch,branch_scope) in [
             (1_i64,main_action,"stage_started",Uuid::new_v4().to_string(),"c".repeat(40),"main","main".to_string()),
             (2,foreign_action,"build_started",Uuid::new_v4().to_string(),"c".repeat(40),"main","main".to_string()),
-            (3,candidate_event_action,"build_started",Uuid::new_v4().to_string(),"c".repeat(40),"feature/codex",forge_work_worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap()),
-            (4,live_action,"stage_started",correlation.to_string(),"a".repeat(40),"feature/codex",forge_work_worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap()),
+            (3,candidate_event_action,"build_started",Uuid::new_v4().to_string(),"c".repeat(40),"feature/codex",forge_work::worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap()),
+            (4,live_action,"stage_started",correlation.to_string(),"a".repeat(40),"feature/codex",forge_work::worker::agent_branch::branch_scope_for_branch("feature/codex").unwrap()),
         ] {
             let stage=(kind=="stage_started").then_some("check");
-            admin.execute("INSERT INTO forge_agent.jenkins_events(owner_id,project_alias,sequence,jenkins_instance,job_name,delivery_id,event_kind,build_number,commit_sha,branch,summary,correlation_id,occurred_at,payload_sha256,action_id,branch_scope,stage_name) VALUES($1,'homelab',$2,'owned-fixture',$3,$4,$5,1,$6,$7,'Owned pending event fixture',$8,clock_timestamp(),$9,$10,$11,$12)",&[&scope.pg.owner,&sequence,&forge_work_publication::pipeline_projection::NATIVE_JENKINS_JOB,&format!("fixture.{action}.{sequence}"),&kind,&commit,&branch,&corr,&"b".repeat(64),&action,&branch_scope,&stage]).await.unwrap();
+            admin.execute("INSERT INTO forge_agent.jenkins_events(owner_id,project_alias,sequence,jenkins_instance,job_name,delivery_id,event_kind,build_number,commit_sha,branch,summary,correlation_id,occurred_at,payload_sha256,action_id,branch_scope,stage_name) VALUES($1,'homelab',$2,'owned-fixture',$3,$4,$5,1,$6,$7,'Owned pending event fixture',$8,clock_timestamp(),$9,$10,$11,$12)",&[&scope.pg.owner,&sequence,&forge_work::publication::pipeline_projection::NATIVE_JENKINS_JOB,&format!("fixture.{action}.{sequence}"),&kind,&commit,&branch,&corr,&"b".repeat(64),&action,&branch_scope,&stage]).await.unwrap();
         }
 
     });

@@ -6,19 +6,19 @@
 //! PostgreSQL, Jenkins, disk, or subprocess I/O.
 
 use crate::boot::{register, BootError, Config, DaemonPlan};
-use forge_core::bootstrap::Registry;
-use forge_core::provider::{Factory, Singleton};
 use forge_ci_common::boot as jenkins_boot;
 use forge_ci_common::{Config as JenkinsClientConfig, Credentials};
+use forge_core::bootstrap::Registry;
+use forge_core::provider::{Factory, Singleton};
 use forge_postgres::boot::memory::{
     register as register_pg_memory, MemoryProofFs, MemorySeed as PgMemorySeed,
 };
 use forge_usage::boot as usage_boot;
 use forge_work::boot as work_boot;
 use forge_work::boot::memory::FakeCatalog;
+use forge_work::publication::boot as publication_boot;
+use forge_work::worker::boot as worker_boot;
 use forge_work::WorkCatalog;
-use forge_work_publication::boot as publication_boot;
-use forge_work_worker::boot as worker_boot;
 
 /// Construct a valid pure `Config` suitable for in-memory L4 composition tests.
 pub fn sample_config(owner: &str) -> Config {

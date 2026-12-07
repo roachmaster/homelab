@@ -6,10 +6,10 @@ mod retry;
 use super::fixture::Fixture;
 use forge_postgres::{runner_composition::create_work_service, PgConfig};
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work::work_config::parse_work_config;
-use forge_work_publication::external_delivery::{
+use forge_work::publication::external_delivery::{
     DeliveryStoreError, ExternalDeliveryLease, ExternalDeliveryStorePort,
 };
+use forge_work::work_config::parse_work_config;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
