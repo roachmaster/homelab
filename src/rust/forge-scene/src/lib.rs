@@ -17,9 +17,8 @@
 //! Forge host, and no host reads YAML or templates at runtime.
 
 pub mod bdd;
-pub mod context;
-pub mod render;
-pub mod scene;
+mod codegen;
 mod util;
 
+pub use codegen::{context, render, scene};
 pub use util::json_schema;

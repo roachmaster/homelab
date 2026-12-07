@@ -1,19 +1,23 @@
 //! Scene data + template -> Rust source, through `forge-template`.
 
-use crate::{context, json_schema, scene::Scene};
+use super::{
+    context,
+    scene::{Scene, SceneError},
+};
+use crate::util::json_schema;
 use forge_template::{Field, Limits, Schema, Template, Value};
 use std::{collections::BTreeMap, fmt};
 
 /// The scene template, embedded so rendering never depends on the caller's cwd.
-pub const SCENE_TEMPLATE: &str = include_str!("../templates/scene.rs.forge");
+pub const SCENE_TEMPLATE: &str = include_str!("../../templates/scene.rs.forge");
 /// The JSON Schema every scene file must satisfy.
-pub const SCENE_SCHEMA: &str = include_str!("../schemas/scene.schema.json");
+pub const SCENE_SCHEMA: &str = include_str!("../../schemas/scene.schema.json");
 
 #[derive(Debug)]
 pub enum RenderError {
     Yaml(String),
     Schema(String),
-    Scene(crate::scene::SceneError),
+    Scene(SceneError),
     Template(forge_template::TemplateError),
 }
 

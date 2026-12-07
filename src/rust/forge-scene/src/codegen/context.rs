@@ -4,7 +4,7 @@
 //! decision the template needs (which lifecycle, which slot is defaulted, which
 //! environment is complete) is computed here as a boolean or a list.
 
-use crate::scene::{pascal, snake, Instance, Lifecycle, Scene, SceneError, Stereotype};
+use super::scene::{pascal, snake, Instance, Lifecycle, Scene, SceneError, Stereotype};
 use forge_template::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
