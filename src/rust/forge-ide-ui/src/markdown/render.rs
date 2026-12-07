@@ -28,7 +28,7 @@
 /// Maximum rendered HTML bytes for one message. Replies are already bounded
 /// to 4 KiB of source text; this cap bounds the expansion of escaping and tags.
 pub(crate) const MAX_RENDERED_HTML_BYTES: usize = 32_768;
-const MAX_MARKDOWN_FILE_BYTES: usize = 64 * 1024;
+pub(super) const MAX_MARKDOWN_FILE_BYTES: usize = 64 * 1024;
 const MAX_MARKDOWN_FILE_HTML_BYTES: usize = 128 * 1024;
 const MAX_INLINE_FILE_WORK: u64 = 4 * 1024 * 1024;
 
@@ -686,7 +686,3 @@ fn parse_autolink(chars: &[char], i: usize, out: &mut String) -> Option<usize> {
     out.push_str("</a>");
     Some(end + 1 - i)
 }
-
-#[cfg(test)]
-#[path = "markdown_test.rs"]
-mod tests;

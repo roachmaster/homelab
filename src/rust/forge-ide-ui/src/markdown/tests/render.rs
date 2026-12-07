@@ -1,4 +1,6 @@
-use super::*;
+use super::super::render::{
+    render_markdown, render_markdown_file, MAX_MARKDOWN_FILE_BYTES, MAX_RENDERED_HTML_BYTES,
+};
 
 #[test]
 fn blank_input_renders_nothing() {
