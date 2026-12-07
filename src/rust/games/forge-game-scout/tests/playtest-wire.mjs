@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 const path = process.argv[2];
-assert.ok(path, 'supply the built forge_ide_web.wasm path');
+assert.ok(path, 'supply the built forge_game_scout.wasm path');
 const module = await WebAssembly.compile(await readFile(path));
 const game = () => new WebAssembly.Instance(module, {}).exports;
 const w = game();
@@ -42,7 +42,7 @@ function tap(exports, action) {
   exports.forge_playtest_input(action, 0);
 }
 
-assert.equal(w.abi_version(), 19, 'the current atomic UI bundle ABI is used');
+assert.equal(w.abi_version(), 19, 'the standalone Scout module preserves the playtest ABI version');
 const initial = snapshot();
 const snapshotAddress = initial.byteOffset;
 const traceAddress = trace().byteOffset;
@@ -164,7 +164,7 @@ console.log('Playtest WASM: bounded binary snapshots and trace, step, restart, l
 const levelSnapshot = (exports) => wire(exports, 'level_snapshot', 48, 'FGL1', false);
 const poseSnapshot = (exports) => wire(exports, 'pose_snapshot', 32, 'FGP1', false);
 const loadFixture = async (file) =>
-  JSON.parse(await readFile(new URL(`../../../python/${file}`, import.meta.url), 'utf8'));
+  JSON.parse(await readFile(new URL(`../../../../python/${file}`, import.meta.url), 'utf8'));
 const scout = await loadFixture('pixel-art/examples/room-one-scout.json');
 const timing = Object.fromEntries(['idle', 'walk', 'jump', 'crouch'].map(name =>
   [name, scout.clips[name].map(frame => frame.duration_ms)]));

@@ -4,67 +4,54 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Ord, PartialOrd)]
-#[serde(rename_all = "kebab-case")]
-#[repr(u32)]
-pub(super) enum Asset {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct AssetSlotId(pub u16);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AssetRole {
     Manifest,
-    RoomOne,
-    TraversalYard,
-    ScoutAtlas,
-    ScoutAtlasImage,
+    Level,
+    Atlas,
+    Image,
 }
 
-impl Asset {
-    pub(super) fn from_wire(value: u32) -> Option<Self> {
-        Some(match value {
-            0 => Self::Manifest,
-            1 => Self::RoomOne,
-            2 => Self::TraversalYard,
-            3 => Self::ScoutAtlas,
-            4 => Self::ScoutAtlasImage,
-            _ => return None,
-        })
-    }
+pub struct AssetBinding {
+    pub name: &'static str,
+    pub role: AssetRole,
+    pub path: &'static str,
+    pub dependencies: &'static [&'static str],
+    pub optional_dependencies: &'static [&'static str],
+    pub limit: usize,
+}
 
-    pub(super) fn slot(self) -> Option<u32> {
-        match self {
-            Self::RoomOne => Some(1),
-            Self::TraversalYard => Some(2),
-            _ => None,
-        }
+impl AssetSlotId {
+    pub(super) fn from_wire(value: u32, catalog: &[AssetBinding]) -> Option<Self> {
+        let slot = u16::try_from(value).ok()?;
+        catalog.get(usize::from(slot)).map(|_| Self(slot))
     }
-
+    pub(super) fn for_role(role: AssetRole, catalog: &[AssetBinding]) -> Option<Self> {
+        let index = catalog.iter().position(|entry| entry.role == role)?;
+        Some(Self(u16::try_from(index).ok()?))
+    }
+    pub(super) fn id(self) -> u32 {
+        u32::from(self.0)
+    }
     pub(super) fn read_code(self) -> u32 {
-        self as u32 + 1
+        self.id() + 1
     }
+    pub(super) fn slot(self, catalog: &[AssetBinding]) -> Option<u32> {
+        (catalog.get(usize::from(self.0))?.role == AssetRole::Level).then_some(self.id())
+    }
+}
 
-    fn limit(self) -> usize {
+impl AssetRole {
+    fn kind(self) -> Option<&'static str> {
         match self {
-            Self::Manifest | Self::RoomOne | Self::TraversalYard => 16 * 1024,
-            Self::ScoutAtlas => 256 * 1024,
-            Self::ScoutAtlasImage => 8 * 1024 * 1024,
+            Self::Manifest => None,
+            Self::Level => Some("level"),
+            Self::Atlas => Some("atlas"),
+            Self::Image => Some("image"),
         }
-    }
-
-    fn binding(self) -> Option<(&'static str, &'static str, &'static [Self], &'static [Self])> {
-        Some(match self {
-            Self::Manifest => return None,
-            Self::RoomOne => ("levels/room-one.json", "level", &[], &[Self::ScoutAtlas]),
-            Self::TraversalYard => (
-                "levels/traversal-yard.json",
-                "level",
-                &[],
-                &[Self::ScoutAtlas],
-            ),
-            Self::ScoutAtlas => (
-                "atlas/manifest.json",
-                "atlas",
-                &[Self::ScoutAtlasImage],
-                &[],
-            ),
-            Self::ScoutAtlasImage => ("atlas/sheet.png", "image", &[], &[]),
-        })
     }
 }
 
@@ -72,7 +59,7 @@ impl Asset {
 #[serde(deny_unknown_fields)]
 struct Manifest {
     version: u16,
-    entries: BTreeMap<Asset, Entry>,
+    entries: BTreeMap<String, Entry>,
 }
 
 #[derive(Deserialize)]
@@ -81,28 +68,42 @@ struct Entry {
     kind: String,
     path: String,
     sha256: String,
-    dependencies: Vec<Asset>,
-    optional_dependencies: Vec<Asset>,
+    dependencies: Vec<String>,
+    optional_dependencies: Vec<String>,
 }
 
 pub(super) struct VerifiedManifest {
     digest: [u8; 32],
-    entries: BTreeMap<Asset, [u8; 32]>,
+    entries: BTreeMap<AssetSlotId, [u8; 32]>,
 }
 
 impl VerifiedManifest {
-    pub(super) fn decode(data: &[u8]) -> Option<Self> {
+    pub(super) fn decode(data: &[u8], catalog: &[AssetBinding]) -> Option<Self> {
         let manifest: Manifest = serde_json::from_slice(data).ok()?;
         if manifest.version != 1 || manifest.entries.is_empty() {
             return None;
         }
         let mut entries = BTreeMap::new();
-        for (asset, entry) in manifest.entries {
-            let (path, kind, required, optional) = asset.binding()?;
+        for (name, entry) in manifest.entries {
+            let index = catalog.iter().position(|binding| binding.name == name)?;
+            let asset = AssetSlotId(u16::try_from(index).ok()?);
+            let binding = &catalog[index];
+            let path = binding.path;
+            let kind = binding.role.kind()?;
+            let required = binding.dependencies;
+            let optional = binding.optional_dependencies;
             if entry.path != path
                 || entry.kind != kind
-                || entry.dependencies != required
-                || entry.optional_dependencies != optional
+                || !entry
+                    .dependencies
+                    .iter()
+                    .map(String::as_str)
+                    .eq(required.iter().copied())
+                || !entry
+                    .optional_dependencies
+                    .iter()
+                    .map(String::as_str)
+                    .eq(optional.iter().copied())
             {
                 return None;
             }
@@ -114,7 +115,7 @@ impl VerifiedManifest {
         })
     }
 
-    pub(super) fn contains(&self, asset: Asset, data: &[u8]) -> bool {
+    pub(super) fn contains(&self, asset: AssetSlotId, data: &[u8]) -> bool {
         self.entries
             .get(&asset)
             .is_some_and(|expected| *expected == <[u8; 32]>::from(Sha256::digest(data)))
@@ -175,7 +176,7 @@ struct AtlasView {
 }
 
 impl Atlas {
-    fn view(self, image: &[u8]) -> Option<AtlasView> {
+    fn view(self, image: &[u8], clips_required: &'static [&'static str]) -> Option<AtlasView> {
         let dimensions = png_dimensions(image)?;
         if self.version != 2
             || self.image != "sheet.png"
@@ -189,7 +190,7 @@ impl Atlas {
             return None;
         }
         let mut clips = BTreeMap::new();
-        for name in ["idle", "walk", "jump", "crouch"] {
+        for &name in clips_required {
             let frames = self.clips.get(name)?;
             if !(1..=512).contains(&frames.len())
                 || frames.iter().any(|frame| {
@@ -221,38 +222,49 @@ fn png_dimensions(data: &[u8]) -> Option<[u32; 2]> {
     ((1..=4096).contains(&width) && (1..=4096).contains(&height)).then_some([width, height])
 }
 
-#[derive(Default)]
 pub(super) struct Assets {
-    upload: Option<(Asset, Vec<u8>)>,
+    catalog: &'static [AssetBinding],
+    clips: &'static [&'static str],
+    upload: Option<(AssetSlotId, Vec<u8>)>,
     manifest: Option<VerifiedManifest>,
     atlas: Option<Atlas>,
     atlas_view: Vec<u8>,
 }
 
 impl Assets {
-    pub(super) fn level_read(&self, slot: u32) -> Option<Asset> {
+    pub(super) fn new(catalog: &'static [AssetBinding], clips: &'static [&'static str]) -> Self {
+        Self {
+            catalog,
+            clips,
+            upload: None,
+            manifest: None,
+            atlas: None,
+            atlas_view: Vec::new(),
+        }
+    }
+    pub(super) fn level_read(&self, slot: u32) -> Option<AssetSlotId> {
         Some(if self.manifest.is_none() {
-            Asset::Manifest
+            AssetSlotId::for_role(AssetRole::Manifest, self.catalog)?
         } else {
-            Asset::from_wire(slot)?
+            AssetSlotId::from_wire(slot, self.catalog)?
         })
     }
 
-    pub(super) fn atlas_read(&self) -> Option<Asset> {
+    pub(super) fn atlas_read(&self) -> Option<AssetSlotId> {
         if self.manifest.is_none() {
-            Some(Asset::Manifest)
+            AssetSlotId::for_role(AssetRole::Manifest, self.catalog)
         } else if !self.atlas_view.is_empty() {
             None
         } else if self.atlas.is_some() {
-            Some(Asset::ScoutAtlasImage)
+            AssetSlotId::for_role(AssetRole::Image, self.catalog)
         } else {
-            Some(Asset::ScoutAtlas)
+            AssetSlotId::for_role(AssetRole::Atlas, self.catalog)
         }
     }
 
-    pub(super) fn reserve(&mut self, asset: Asset, length: usize) -> u32 {
+    pub(super) fn reserve(&mut self, asset: AssetSlotId, length: usize) -> u32 {
         self.upload = None;
-        if !(1..=asset.limit()).contains(&length) {
+        if !(1..=self.catalog[usize::from(asset.0)].limit).contains(&length) {
             return 0;
         }
         let mut data = vec![0; length];
@@ -261,13 +273,13 @@ impl Assets {
         offset
     }
 
-    pub(super) fn take(&mut self, asset: Asset) -> Option<Vec<u8>> {
+    pub(super) fn take(&mut self, asset: AssetSlotId) -> Option<Vec<u8>> {
         let (uploaded, bytes) = self.upload.take()?;
         (uploaded == asset).then_some(bytes)
     }
 
     pub(super) fn install_manifest(&mut self, bytes: &[u8]) -> bool {
-        let Some(candidate) = VerifiedManifest::decode(bytes) else {
+        let Some(candidate) = VerifiedManifest::decode(bytes, self.catalog) else {
             return false;
         };
         if let Some(active) = &self.manifest {
@@ -277,7 +289,7 @@ impl Assets {
         true
     }
 
-    pub(super) fn verify(&self, asset: Asset, bytes: &[u8]) -> Option<[u32; 8]> {
+    pub(super) fn verify(&self, asset: AssetSlotId, bytes: &[u8]) -> Option<[u32; 8]> {
         let manifest = self.manifest.as_ref()?;
         manifest.contains(asset, bytes).then(|| manifest.words())
     }
@@ -289,7 +301,11 @@ impl Assets {
     }
 
     pub(super) fn finish_atlas(&mut self, bytes: &[u8]) -> bool {
-        let Some(view) = self.atlas.take().and_then(|atlas| atlas.view(bytes)) else {
+        let Some(view) = self
+            .atlas
+            .take()
+            .and_then(|atlas| atlas.view(bytes, self.clips))
+        else {
             return false;
         };
         let Ok(encoded) = serde_json::to_vec(&view) else {
