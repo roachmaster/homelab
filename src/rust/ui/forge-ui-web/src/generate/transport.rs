@@ -59,9 +59,28 @@ pub struct TimerBinding {
     pub argument_field: String,
     pub delay_ms: u32,
 }
+/// Opt-in workspace checkpointing configuration for the generated worker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WorkspaceCheckpoint {
+    /// Same-origin endpoint accepting workspace restore/save requests.
+    pub endpoint: String,
+}
+
+impl WorkspaceCheckpoint {
+    pub fn new(endpoint: impl Into<String>) -> Self {
+        Self {
+            endpoint: endpoint.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Transport {
     pub initial_event: String,
+    /// Opt-in workspace checkpointing endpoint. When `None`, the worker performs
+    /// no workspace checkpoint requests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_checkpoint: Option<WorkspaceCheckpoint>,
     /// Preserve dormant snapshot fields without requesting optional hydration.
     pub preserve_workspace_chat: bool,
     /// Bounded URL fragments mapped to existing typed application events.
@@ -71,9 +90,26 @@ pub struct Transport {
     pub timers: Vec<TimerBinding>,
 }
 impl Transport {
+    /// Construct a minimal transport without workspace checkpointing, timers, or entry actions.
+    pub fn minimal(initial_event: impl Into<String>, bindings: Vec<RequestBinding>) -> Self {
+        Self {
+            initial_event: initial_event.into(),
+            workspace_checkpoint: None,
+            preserve_workspace_chat: false,
+            entry_actions: BTreeMap::new(),
+            bindings,
+            timers: Vec::new(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         fn path(s: &str) -> bool {
             s.len() <= 128 && s.split('.').count() <= 6 && s.split('.').all(component::key)
+        }
+        if let Some(checkpoint) = &self.workspace_checkpoint {
+            if !component::is_valid_route(&checkpoint.endpoint) {
+                return Err("invalid workspace checkpoint endpoint");
+            }
         }
         if !component::key(&self.initial_event)
             || self.bindings.is_empty()

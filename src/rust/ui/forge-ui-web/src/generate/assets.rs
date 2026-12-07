@@ -108,6 +108,7 @@ impl Factory<AssetBundle> for AssetFactory {
                 "brand_context",
                 "header_actions",
                 "content",
+                "leave_dialog",
             ]
             .into_iter()
             .map(|k| {
@@ -126,11 +127,13 @@ impl Factory<AssetBundle> for AssetFactory {
         let mut brand_context = String::new();
         let mut header_actions = String::new();
         let mut content = String::new();
+        let mut leave_dialog = String::new();
         for c in &self.config.document.children {
             let target = match c {
                 Component::BrandLink { .. } => &mut brand,
                 Component::BrandContext { .. } => &mut brand_context,
                 Component::HeaderActions { .. } => &mut header_actions,
+                Component::LeaveDialog { .. } => &mut leave_dialog,
                 _ => &mut content,
             };
             html::emit(c, target);
@@ -156,6 +159,7 @@ impl Factory<AssetBundle> for AssetFactory {
             ("brand_context".into(), Value::Text(brand_context)),
             ("header_actions".into(), Value::Text(header_actions)),
             ("content".into(), Value::Text(content)),
+            ("leave_dialog".into(), Value::Text(leave_dialog)),
         ]));
         let html = render_asset("web.document", html::SHELL, schema, &context)?;
         let stylesheet = css::render(&self.theme)?;

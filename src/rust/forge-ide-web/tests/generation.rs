@@ -307,6 +307,7 @@ fn unrelated_widget_fixture_exercises_real_macro_and_public_registrar() {
     // A distinct consumer supplies its own typed transport declarations too.
     c.transport = Transport {
         initial_event: "mount_collection".into(),
+        workspace_checkpoint: None,
         preserve_workspace_chat: false,
         entry_actions: Default::default(),
         bindings: vec![RequestBinding {
@@ -980,6 +981,7 @@ fn external_muse_directory_has_no_native_actions_or_fabricated_usage() {
 fn minimal_transport() -> Transport {
     Transport {
         initial_event: "mount".into(),
+        workspace_checkpoint: None,
         preserve_workspace_chat: false,
         entry_actions: Default::default(),
         bindings: vec![RequestBinding {

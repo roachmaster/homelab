@@ -10,4 +10,3 @@ mod render;
 mod tests;
 
 pub use format::name_label;
-pub(super) use paging::RowPage;

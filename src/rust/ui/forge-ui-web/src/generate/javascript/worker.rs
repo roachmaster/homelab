@@ -6,6 +6,7 @@ const NAVIGATION_CACHE_MAX=256*1024;
 const encoder=new TextEncoder();const decoder=new TextDecoder('utf-8',{fatal:true});
 let wasm=null;let csrf=null;let closed=false;
 const workspaceTab=typeof name==='string'&&/^[0-9a-f]{32}$/.test(name)?name:null;
+const workspaceEndpoint=typeof CONFIG.workspace_checkpoint?.endpoint==='string'?CONFIG.workspace_checkpoint.endpoint:null;
 let workspaceLease=null;
 let workspaceRevision=0;
 let workspaceJSON=null;
@@ -44,13 +45,13 @@ function field(value,path){
 function safeJson(text){let depth=0,quoted=false,escape=false;for(const c of text){if(quoted){if(escape)escape=false;else if(c==='\\')escape=true;else if(c==='"')quoted=false;}else if(c==='"')quoted=true;else if(c==='{'||c==='['){if(++depth>64)throw new Error('Nesting limit');}else if(c==='}'||c===']')depth--;}return JSON.parse(text);}
 async function bounded(response,limit){const reader=response.body?.getReader();if(!reader)throw new Error('Missing response body');const chunks=[];let total=0;try{for(;;){const {value,done}=await reader.read();if(done)break;total+=value.length;if(total>limit){await reader.cancel();throw new Error('Byte limit');}chunks.push(value);}}finally{reader.releaseLock();}const bytes=new Uint8Array(total);let at=0;for(const c of chunks){bytes.set(c,at);at+=c.length;}return bytes;}
 async function workspaceRequest(body,keepalive,signal){
-  return fetch('/forge/v1/dispatch/workspace',{
+  return fetch(workspaceEndpoint,{
     method:'POST',headers:{'Content-Type':'application/json','Forge-CSRF':csrf},
     body,keepalive,signal,credentials:'same-origin',redirect:'error',cache:'no-store'
   });
 }
 async function restoreWorkspace(){
-  if(!workspaceTab||!csrf)return {snapshot:null,unavailable:false};
+  if(!workspaceEndpoint||!workspaceTab||!csrf)return {snapshot:null,unavailable:false};
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),2500);
   try{
@@ -82,7 +83,7 @@ async function saveCheckpoint(checkpoint){
 }
 function checkpointWorkspace(snapshot){
   latestWorkspace=snapshot;
-  if(!workspaceLease||!csrf||!snapshot)return;
+  if(!workspaceEndpoint||!workspaceLease||!csrf||!snapshot)return;
   const json=JSON.stringify(snapshot);
   if(json===workspaceJSON)return;
   const body=JSON.stringify({operation:'save',tab:workspaceTab,lease:workspaceLease,revision:++workspaceRevision,snapshot,...(CONFIG.preserve_workspace_chat?{preserve_chat:true}:{})});
@@ -105,6 +106,10 @@ async function flushWorkspace(notify){
   if(notify)postMessage({kind:'workspace_flushed'});
 }
 async function flushNavigation(id){
+  if(!workspaceEndpoint){
+    postMessage({kind:'workspace_navigation_flushed',id,saved:true,requires_cache:false,cache:null});
+    return;
+  }
   const snapshot=latestWorkspace;
   const json=JSON.stringify(snapshot);
   const checkpoint=latestCheckpoint;

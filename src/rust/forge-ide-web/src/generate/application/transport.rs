@@ -1,5 +1,7 @@
 //! Typed transport bindings and timers for the Forge IDE worker.
-use crate::generate::{HeaderBinding, RequestBinding, RequestPolicy, TimerBinding, Transport};
+use crate::generate::{
+    HeaderBinding, RequestBinding, RequestPolicy, TimerBinding, Transport, WorkspaceCheckpoint,
+};
 
 pub fn ide_transport() -> Transport {
     let common = vec![
@@ -239,6 +241,7 @@ pub fn ide_transport() -> Transport {
     }
     Transport {
         initial_event: "resume".into(),
+        workspace_checkpoint: Some(WorkspaceCheckpoint::new("/forge/v1/dispatch/workspace")),
         preserve_workspace_chat: true,
         entry_actions: [
             ("chat".into(), "open_agents".into()),

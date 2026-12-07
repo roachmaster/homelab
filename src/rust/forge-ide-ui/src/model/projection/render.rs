@@ -23,7 +23,7 @@ impl UiModel {
         let key = self.accepted_report.as_ref();
         let entry = self.current_entry();
         let file_open = entry.is_some_and(|entry| entry.kind == EntryKind::File);
-        let searching = !self.explorer_filter && !self.project_query.0.trim().is_empty();
+        let searching = !self.explorer_filter && !self.project_query.as_str().trim().is_empty();
         let tree = self.tree_page();
         let search = self.search_page();
         let outline = self.outline_page();
@@ -389,9 +389,9 @@ impl UiModel {
                 InputBinding {
                     id: "project-query",
                     value: if self.explorer_filter {
-                        self.file_filter.0.clone()
+                        self.file_filter.as_str().to_owned()
                     } else {
-                        self.project_query.0.clone()
+                        self.project_query.as_str().to_owned()
                     },
                     disabled: key.is_none(),
                     max_bytes: MAX_FILTER_BYTES,
@@ -402,7 +402,7 @@ impl UiModel {
                 },
                 InputBinding {
                     id: "symbol-filter",
-                    value: self.symbol_filter.0.clone(),
+                    value: self.symbol_filter.as_str().to_owned(),
                     disabled: entry.is_none(),
                     max_bytes: MAX_FILTER_BYTES,
                     action: key.zip(entry).map(|(k, e)| FilterAction::SetSymbolFilter {

@@ -1,4 +1,4 @@
-//! Sanitized Markdown rendering for Forge chat and verified source previews.
+//! Sanitized Markdown rendering for bounded UI text and verified source previews.
 //!
 //! Model replies arrive as plain Markdown text. This module renders a bounded
 //! subset of Markdown to an HTML string for the generated presentation adapter.
@@ -27,7 +27,7 @@
 
 /// Maximum rendered HTML bytes for one message. Replies are already bounded
 /// to 4 KiB of source text; this cap bounds the expansion of escaping and tags.
-pub(crate) const MAX_RENDERED_HTML_BYTES: usize = 32_768;
+pub(super) const MAX_RENDERED_HTML_BYTES: usize = 32_768;
 pub(super) const MAX_MARKDOWN_FILE_BYTES: usize = 64 * 1024;
 const MAX_MARKDOWN_FILE_HTML_BYTES: usize = 128 * 1024;
 const MAX_INLINE_FILE_WORK: u64 = 4 * 1024 * 1024;

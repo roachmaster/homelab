@@ -8,16 +8,17 @@ use super::work::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u16 = 1;
-pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+pub use forge_ui::frame::{
+    FailureKind, MAX_FILTER_BYTES, MAX_MESSAGE_BYTES, MAX_TEXT_BYTES, PROTOCOL_VERSION,
+};
+pub use forge_ui::view::{Position, SourceSpan};
+
 pub const MAX_ENTRIES: usize = 4096;
 pub const MAX_DECLARATIONS: usize = 16384;
-pub const MAX_TEXT_BYTES: usize = 4096;
 pub const MAX_TOTAL_TEXT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_NODES: usize = 32;
 pub const MAX_PROJECTS: usize = 128;
 pub const MAX_DEPTH: usize = 64;
-pub const MAX_FILTER_BYTES: usize = 256;
 pub const MAX_PROBLEMS: usize = MAX_ENTRIES * 16;
 pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 const MAX_WORKBENCH_ENTRY_BOOKMARK_BYTES: usize = 4 * 1024;
@@ -356,12 +357,7 @@ pub enum UiEffect {
     #[serde(untagged)]
     Usage(UsageRequest),
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Input {
-    pub now_ms: u64,
-    pub event: UiEvent,
-}
+pub type Input = forge_ui::InputFrame<UiEvent>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiEvent {
@@ -718,16 +714,6 @@ pub enum Outcome {
         message: String,
     },
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FailureKind {
-    Denied,
-    Unavailable,
-    Timeout,
-    InvalidResponse,
-    Limit,
-    Cancelled,
-}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportView {
@@ -809,18 +795,6 @@ pub struct DeclarationView {
     pub span: SourceSpan,
     pub module_inline: Option<bool>,
     pub implementation: Option<Implementation>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Position {
-    pub line: u32,
-    pub column: u32,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SourceSpan {
-    pub start: Position,
-    pub end: Position,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

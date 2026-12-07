@@ -1,7 +1,7 @@
 pub(super) const PART: &str = r#"function apply(view,acknowledgedSequence,hasWorkspaceWork){
   if(!view||typeof view!=='object')throw new Error('Invalid view');
   const focus=document.activeElement;
-  const enteringEditor=focus?.id==='open-document'&&activeEditor?.disabled;
+  const enteringEditor=Boolean(focus?.hasAttribute?.('data-enter-editor')&&activeEditor?.disabled);
   const focusKey=focusKeyByElement.get(focus);
   const priorTree=focus?.closest?.('[role="tree"]');
   const priorPane=focus?.closest?.('[data-pane]');
@@ -356,8 +356,8 @@ for(const n of document.querySelectorAll('[data-reload]'))n.addEventListener('cl
   if(hasWork()&&leaveDialog)leaveDialog.showModal();
   else reloadPage();
 });
-element('leave-stay')?.addEventListener('click',()=>leaveDialog.close());
-element('leave-confirm')?.addEventListener('click',()=>{leaveDialog.close();reloadPage();});
+leaveDialog?.querySelector('[data-leave-stay]')?.addEventListener('click',()=>leaveDialog.close());
+leaveDialog?.querySelector('[data-leave-confirm]')?.addEventListener('click',()=>{leaveDialog.close();reloadPage();});
 for(const n of document.querySelectorAll('[data-compact-toolbar]'))n.addEventListener('click',()=>{
   n.setAttribute('aria-expanded',String(n.getAttribute('aria-expanded')!=='true'));
 });
