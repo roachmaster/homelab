@@ -8,8 +8,8 @@ use super::VerificationHost;
 use crate::filesystem::digest;
 use crate::{ActionRequest, ExecutionRequest, ExecutionResult};
 use forge_core::io_client::IoClient;
-use forge_jenkins::strict_json::strict_parse;
-use forge_jenkins::workspace_coverage::{
+use forge_ci_common::strict_json::strict_parse;
+use forge_ci_common::workspace_coverage::{
     WorkspaceCoverage, BUILD_AND_TEST, PREBUILD_RUNNER, RAW_PROFILE, REPORT,
 };
 use serde_json::Value;
@@ -140,12 +140,12 @@ fn collect(
         action_id: request.action_id.clone(),
         candidate_commit: request.candidate_commit.clone(),
         candidate_tree: request.candidate_tree.clone(),
-        required_exclusive_percent: forge_jenkins::pipeline_policy::branch_line_threshold()
+        required_exclusive_percent: forge_ci_common::pipeline_policy::branch_line_threshold()
             .exclusive_percent(),
         covered_lines,
         measured_lines,
         report_sha256,
-        policy_manifest_sha256: forge_jenkins::native_policy::native_manifest_sha256(
+        policy_manifest_sha256: forge_ci_common::native_policy::native_manifest_sha256(
             &request.branch_scope,
         )?,
     })

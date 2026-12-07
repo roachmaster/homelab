@@ -1,12 +1,12 @@
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
-use forge_jenkins::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
-use forge_jenkins::boot::{
+use forge_ci_common::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
+use forge_ci_common::boot::{
     register, register_with, BootError, Config, DispatchIoRequest, JenkinsFsRequest,
     JenkinsFsResponse,
 };
-use forge_jenkins::{Config as ClientConfig, Credentials, Request, Response};
+use forge_ci_common::{Config as ClientConfig, Credentials, Request, Response};
 use forge_scene::bdd::{ensure, verify, Steps};
 use std::path::PathBuf;
 

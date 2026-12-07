@@ -21,7 +21,7 @@ use forge_clients::process::{
 use forge_core::bootstrap::Registry;
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::Factory;
-use forge_jenkins::native_policy::NATIVE_PROFILE;
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work_publication::jenkins_lifecycle::LifecycleTracker;
 use forge_work_publication::publication_clients::{CommandExecutor, PublicationError};

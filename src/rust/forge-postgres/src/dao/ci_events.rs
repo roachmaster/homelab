@@ -1,7 +1,7 @@
 //! Binds Jenkins event, delivery, and notification statements in the caller's transaction.
 
 use chrono::{DateTime, Utc};
-use forge_jenkins::{
+use forge_ci_common::{
     events::JenkinsEventEmit,
     store::{JenkinsStoreError, NOTIFY_CHANNEL},
 };

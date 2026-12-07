@@ -43,7 +43,7 @@ pub const FEATURE_VARIANTS: [(&str, &str, &str, bool); 10] = [
     ("local-minimal", "forge-local", "", false),
     ("terminal-jobs", "forge-terminal", "jobs", true),
     ("terminal-disk", "forge-terminal", "disk", true),
-    ("system-node", "forge-system", "node", false),
+    ("system-node", "forge-clients", "node", false),
     ("web-minimal", "forge-ide-web", "", true),
 ];
 
@@ -238,13 +238,13 @@ pub fn event_phases_for_scope(branch_scope: &str) -> Vec<CiPhase> {
 pub fn is_event_profile(profile: &str) -> bool {
     matches!(
         profile,
-        EVENT_PROFILE | forge_jenkins::native_policy::NATIVE_PROFILE
+        EVENT_PROFILE | forge_ci_common::native_policy::NATIVE_PROFILE
     )
 }
 /// Select v4's native backend plan without altering historical v3 commands.
 pub fn event_phases_for_profile(profile: &str, scope: &str) -> Vec<CiPhase> {
-    if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
-        forge_jenkins::native_policy::native_phases_for_scope(scope)
+    if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
+        forge_ci_common::native_policy::native_phases_for_scope(scope)
             .unwrap_or_default()
             .into_iter()
             .map(|p| CiPhase {
@@ -264,8 +264,8 @@ pub fn event_stage_evidence_for_profile(
     checks: &Value,
     failure: Option<&str>,
 ) -> Result<Value, String> {
-    if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
-        forge_jenkins::native_policy::native_stage_evidence(scope, checks, failure)
+    if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
+        forge_ci_common::native_policy::native_stage_evidence(scope, checks, failure)
     } else {
         event_stage_evidence(scope, checks, failure)
     }

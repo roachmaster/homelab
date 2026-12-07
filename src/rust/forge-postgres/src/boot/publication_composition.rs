@@ -21,7 +21,7 @@ use std::time::Duration;
 use forge_core::provider::Factory;
 use serde_json::{json, Value};
 
-use forge_jenkins::config::load_jenkins_config;
+use forge_ci_common::config::load_jenkins_config;
 use forge_work_worker::agent_branch::{AgentBranchProvider, PERSISTENT_BRANCH_POLICY};
 use forge_work_worker::config::WorkerConfig;
 use forge_work_worker::consumer_cache::configured_consumer_caches;

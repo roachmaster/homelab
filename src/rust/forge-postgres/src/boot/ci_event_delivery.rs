@@ -3,11 +3,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use forge_jenkins::api::{create_jenkins_service, JenkinsEventsList, JenkinsService};
-use forge_jenkins::config::JenkinsConfig;
-use forge_jenkins::emitter::InProcessJenkinsEmitter;
-use forge_jenkins::events::JenkinsEventEmit;
-use forge_jenkins::store::JenkinsStorePort;
+use forge_ci_common::api::{create_jenkins_service, JenkinsEventsList, JenkinsService};
+use forge_ci_common::config::JenkinsConfig;
+use forge_ci_common::emitter::InProcessJenkinsEmitter;
+use forge_ci_common::events::JenkinsEventEmit;
+use forge_ci_common::store::JenkinsStorePort;
 use forge_work_publication::durable_files::{effective_uid, read_private};
 use forge_work_publication::jenkins_lifecycle::JenkinsEventEmitter;
 use forge_work_publication::native_jenkins::SharedEventLookup;
@@ -96,7 +96,7 @@ pub(crate) fn compose_ci_events_with(
     };
     let store_config = selected.clone();
     let store_sessions = sessions_override.unwrap_or_else(|| DatabaseSessionFactory::new(pg));
-    let store_factory: forge_jenkins::consumer::StoreFactory = Arc::new(move || {
+    let store_factory: forge_ci_common::consumer::StoreFactory = Arc::new(move || {
         Box::new(PgCiEventStore::with_sessions(
             store_config.clone(),
             store_sessions.clone(),

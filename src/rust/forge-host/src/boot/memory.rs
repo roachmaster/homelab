@@ -8,8 +8,8 @@
 use crate::boot::{register, BootError, Config, DaemonPlan};
 use forge_core::bootstrap::Registry;
 use forge_core::provider::{Factory, Singleton};
-use forge_jenkins::boot as jenkins_boot;
-use forge_jenkins::{Config as JenkinsClientConfig, Credentials};
+use forge_ci_common::boot as jenkins_boot;
+use forge_ci_common::{Config as JenkinsClientConfig, Credentials};
 use forge_postgres::boot::memory::{
     register as register_pg_memory, MemoryProofFs, MemorySeed as PgMemorySeed,
 };

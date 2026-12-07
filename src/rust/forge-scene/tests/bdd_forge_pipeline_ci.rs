@@ -10,7 +10,7 @@ use forge_clients::boot::{register as register_clients, FacadeConfig};
 use forge_core::bootstrap::Registry;
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::Factory;
-use forge_jenkins::pipeline_policy::{
+use forge_ci_common::pipeline_policy::{
     AffectedMainBuild, PipelineGate, PipelinePlan, PipelineScope, PIPELINE_PROFILE,
 };
 use forge_scene::bdd::{ensure, verify, Steps};

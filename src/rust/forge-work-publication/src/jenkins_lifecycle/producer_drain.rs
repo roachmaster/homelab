@@ -1,10 +1,10 @@
 use serde_json::{json, Value};
 
-use forge_jenkins::events::{JenkinsEventEmit, JenkinsEventEmitParams};
+use forge_ci_common::events::{JenkinsEventEmit, JenkinsEventEmitParams};
 
 use std::path::Path;
 
-use forge_jenkins::store::JenkinsStoreError;
+use forge_ci_common::store::JenkinsStoreError;
 
 use super::producer_history::*;
 use super::producer_progress::ProgressState;

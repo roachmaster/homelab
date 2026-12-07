@@ -1,7 +1,7 @@
 //! The ordinary observation loop projects one authenticated coverage stage from the actual protected spool.
 use super::*;
 use crate::native_jenkins::accounting::binding_version;
-use forge_jenkins::{native_policy, workspace_coverage::WorkspaceCoverage};
+use forge_ci_common::{native_policy, workspace_coverage::WorkspaceCoverage};
 
 /// Use the normal reader under namespace root. Ordinary branch tests own only their disposable spool.
 struct OwnedResult(std::path::PathBuf);

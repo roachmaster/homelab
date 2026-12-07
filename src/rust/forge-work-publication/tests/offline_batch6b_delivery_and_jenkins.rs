@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use forge_jenkins::native_policy::{native_manifest_sha256, NATIVE_PROFILE};
+use forge_ci_common::native_policy::{native_manifest_sha256, NATIVE_PROFILE};
 use forge_work_worker::config::parse_config as parse_worker_config;
 use forge_work_worker::review_candidate::ReviewedCandidateProvider;
 use forge_work_worker::review_ports::{

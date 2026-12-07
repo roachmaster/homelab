@@ -297,7 +297,7 @@ fn release_fixture(version: i64, abi: i64) -> ReleaseFixture {
     if version >= 3 {
         let profile = format!("forge-sdlc-jenkins-v{version}");
         let phases = if version == 4 {
-            forge_jenkins::native_policy::native_phases_for_scope("main").unwrap().into_iter().enumerate().map(|(index,p)|json!({"index":index,"phase_id":p.phase_id,"kind":p.kind,"argv":p.argv,"returncode":0})).collect::<Vec<_>>()
+            forge_ci_common::native_policy::native_phases_for_scope("main").unwrap().into_iter().enumerate().map(|(index,p)|json!({"index":index,"phase_id":p.phase_id,"kind":p.kind,"argv":p.argv,"returncode":0})).collect::<Vec<_>>()
         } else {
             v3_main_phases()
         };
@@ -321,9 +321,9 @@ fn release_fixture(version: i64, abi: i64) -> ReleaseFixture {
             "verification"
         ]);
         if version == 4 {
-            result["coverage"] = forge_jenkins::native_policy::native_coverage("main").unwrap();
+            result["coverage"] = forge_ci_common::native_policy::native_coverage("main").unwrap();
             result["gate_manifest_sha256"] =
-                json!(forge_jenkins::native_policy::native_gate_contract("main").unwrap());
+                json!(forge_ci_common::native_policy::native_gate_contract("main").unwrap());
             result["failure"] = Value::Null;
         }
     }

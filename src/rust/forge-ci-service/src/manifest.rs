@@ -4,7 +4,7 @@
 //! coverage rules, and pinned policy digest while retaining `gate_profile_ref`
 //! (`<profile>:<scope>`) for unmodified `forge-native-ci-check` interop.
 
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_coverage, native_gate_contract, native_manifest_sha256, native_phases_for_scope,
     native_policy_sha256, NATIVE_PROFILE,
 };

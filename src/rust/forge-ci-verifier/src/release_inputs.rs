@@ -6,7 +6,7 @@ use crate::artifacts::{
 };
 use crate::cargo_cache::CacheKey;
 use crate::filesystem::{canonical, digest, publish_immutable, read_owned};
-use forge_jenkins::release_inputs::{build_arguments, roles};
+use forge_ci_common::release_inputs::{build_arguments, roles};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -161,7 +161,7 @@ fn capture(
     if digest(&raw) != portal.manifest_sha256 {
         return Err("release_portal_export_changed".into());
     }
-    let manifest = forge_jenkins::strict_json::strict_parse(&raw)
+    let manifest = forge_ci_common::strict_json::strict_parse(&raw)
         .map_err(|_| "release_portal_manifest_invalid")?;
     let files = manifest["files"]
         .as_array()
@@ -194,7 +194,7 @@ fn capture(
     )?);
     Ok(
         json!({"schema_version":1,"source_commit":portal.source_commit,"source_tree":portal.source_tree,
-        "action_id":portal.action_id,"policy_sha256":forge_jenkins::native_policy::native_policy_sha256(),
+        "action_id":portal.action_id,"policy_sha256":forge_ci_common::native_policy::native_policy_sha256(),
         "cargo_lock_sha256":lock,"toolchain_sha256":digest(&canonical(&inputs["toolchain"])),"compiler_env":inputs["compiler_and_feature_env"],
         "host_platform":inputs["host_platform"],"build_config":inputs["repo_build_config"],
         "portal_manifest_sha256":portal.manifest_sha256,"roles":inventory}),

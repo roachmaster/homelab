@@ -15,11 +15,11 @@ use std::sync::Arc;
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
-use forge_jenkins::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
-use forge_jenkins::boot::{
+use forge_ci_common::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
+use forge_ci_common::boot::{
     register_with as register_jenkins_with, Config as JenkinsBootConfig, DispatchIoRequest,
 };
-use forge_jenkins::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
+use forge_ci_common::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::boot::memory::{
     register as register_work_memory, FakeCatalog, MemorySeed as WorkMemorySeed, StubPorts,

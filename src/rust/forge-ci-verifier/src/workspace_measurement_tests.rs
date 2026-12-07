@@ -26,7 +26,7 @@ fn request() -> ActionRequest {
         expected_main: "c".repeat(40),
         gate_manifest_sha256: "e".repeat(64),
         bundle_sha256: "f".repeat(64),
-        verification_profile: forge_jenkins::native_policy::NATIVE_PROFILE.into(),
+        verification_profile: forge_ci_common::native_policy::NATIVE_PROFILE.into(),
         correlation_id: "c956b658-7a82-40d1-bc02-f80203ecf817".into(),
         branch_scope: "branch/feature-codex".into(),
     }
@@ -112,7 +112,7 @@ fn branch_measurement_records_the_exact_shortfall_and_prevents_merge_eligibility
             for (proof,_) in &w.results {
                 let receipt=json!({"action_id":action.action_id,"candidate_commit":action.candidate_commit,
                     "candidate_tree":action.candidate_tree,"branch_scope":action.branch_scope,"workspace_line_coverage":proof});
-                ensure(!forge_jenkins::workspace_coverage::qualifying_receipt(&receipt),"publication accepted an insufficient ratio")?;
+                ensure(!forge_ci_common::workspace_coverage::qualifying_receipt(&receipt),"publication accepted an insufficient ratio")?;
             }
             Ok(())
         });

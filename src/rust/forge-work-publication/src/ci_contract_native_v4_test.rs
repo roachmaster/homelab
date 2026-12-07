@@ -28,7 +28,7 @@ fn native_v4_plan_preserves_old_graphs_and_protects_rust_authority() {
     );
     assert_eq!(&plan.checks[2..45], &old.checks[2..45]);
     assert_ne!(plan.checks[45], old.checks[45]);
-    for prefix in forge_jenkins::native_policy::NATIVE_PROTECTED_PREFIXES {
+    for prefix in forge_ci_common::native_policy::NATIVE_PROTECTED_PREFIXES {
         let path = format!("{prefix}authority.rs");
         assert!(native.protects(&path, |_| false));
         assert!(forge_work_worker::review_job::protected_gate_path(
@@ -41,19 +41,19 @@ fn native_v4_plan_preserves_old_graphs_and_protects_rust_authority() {
 
 #[test]
 fn native_branch_and_detached_plans_retain_their_required_in_memory_coverage_scope() {
-    let factory = CiGateContractFactory::new(forge_jenkins::native_policy::NATIVE_PROFILE)
+    let factory = CiGateContractFactory::new(forge_ci_common::native_policy::NATIVE_PROFILE)
         .unwrap()
         .create();
     for scope in ["branch/feature-codex", "detached", "main"] {
         let plan = factory.plan(scope).unwrap();
         assert_eq!(
             plan.coverage(),
-            Some(forge_jenkins::native_policy::native_coverage(scope).unwrap())
+            Some(forge_ci_common::native_policy::native_coverage(scope).unwrap())
         );
         assert_eq!(
-            forge_jenkins::native_policy::requires_workspace_line_coverage(scope).unwrap(),
+            forge_ci_common::native_policy::requires_workspace_line_coverage(scope).unwrap(),
             scope != "main"
         );
     }
-    assert!(forge_jenkins::native_policy::requires_workspace_line_coverage("branch").is_err());
+    assert!(forge_ci_common::native_policy::requires_workspace_line_coverage("branch").is_err());
 }

@@ -36,7 +36,7 @@ fn run() -> Result<(), String> {
         Some(effective_uid()),
     )?;
     let doc =
-        forge_jenkins::strict_json::strict_parse(&bytes).map_err(|_| "Invalid delivery JSON")?;
+        forge_ci_common::strict_json::strict_parse(&bytes).map_err(|_| "Invalid delivery JSON")?;
     let cfg = DeliveryConfig::parse(&doc).map_err(|e| e.to_string())?;
     let observer_path = observer_path.or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from));
     let home = cfg

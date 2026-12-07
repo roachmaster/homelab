@@ -32,7 +32,7 @@ forge-postgres = { workspace = true, features = ["test-doubles", "pg-fixture"] }
 forge-core.workspace = true
 forge-foundation.workspace = true
 forge-jobs = { path = "../forge-jobs", features = ["test-doubles"] }
-forge-jenkins = { path = "../forge-jenkins", features = ["test-doubles"] }
+forge-ci-common = { path = "../forge-ci-common", features = ["test-doubles"] }
 forge-local = { path = "../forge-local" }
 forge-work-worker = { path = "../forge-work-worker", features = ["test-doubles"] }
 forge-work = { path = "../forge-work", features = ["test-doubles"] }

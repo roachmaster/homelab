@@ -2,9 +2,9 @@
 
 use crate::ci_event_store::PgCiEventStore;
 use crate::config::PgConfig;
-use forge_jenkins::config::{parse_jenkins_config, JenkinsConfig};
-use forge_jenkins::events::{JenkinsEventEmit, JenkinsEventEmitParams};
-use forge_jenkins::store::{JenkinsStoreError, JenkinsStorePort};
+use forge_ci_common::config::{parse_jenkins_config, JenkinsConfig};
+use forge_ci_common::events::{JenkinsEventEmit, JenkinsEventEmitParams};
+use forge_ci_common::store::{JenkinsStoreError, JenkinsStorePort};
 use serde_json::json;
 
 const PROJECT: &str = "homelab";

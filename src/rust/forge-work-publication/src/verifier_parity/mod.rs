@@ -426,10 +426,10 @@ pub fn verify_source_policy_parity(
     port: &dyn VerifierAstPort,
 ) -> Result<(), String> {
     let contract = CiGateContractFactory::new(profile)?.create();
-    if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+    if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
         return verify_native_policy_descriptor(
             source,
-            &forge_jenkins::native_policy::native_policy_sha256(),
+            &forge_ci_common::native_policy::native_policy_sha256(),
         );
     }
     let policy = extract_verifier_policy(source, port)?;

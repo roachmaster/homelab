@@ -31,7 +31,7 @@ Choose defaults/replacements before factory calls; group failure is atomic. Futu
 
 ## Hosted system package (implemented first module)
 
-Keep native system clients in optional `forge-system`, beginning with `disk`, separate from the six core contracts. Use hosted Rust filesystem APIs, no shell wrappers or process cwd mutation. Client-local cwd is a session, not a sandbox; permission metadata is not effective access. File mutation, bare-metal/Raspberry Pi boot and additional system modules remain deferred. [Exact boundary](../../src/rust/forge-system/README.md)
+Keep native system clients in optional `forge-clients` modules (`disk`, then `node`), separate from the six core contracts. Use hosted Rust filesystem APIs, no shell wrappers or process cwd mutation. Client-local cwd is a session, not a sandbox; permission metadata is not effective access. File mutation, bare-metal/Raspberry Pi boot and additional system modules remain deferred. [Exact boundary](../../src/rust/forge-clients/README.md)
 
 ## What is deliberately not included
 

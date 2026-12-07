@@ -1,7 +1,7 @@
 //! Prepared reads and sequence-fenced writes of Jenkins observations.
 
 use chrono::{DateTime, Utc};
-use forge_jenkins::{events::JenkinsEventRecord, store::JenkinsStoreError};
+use forge_ci_common::{events::JenkinsEventRecord, store::JenkinsStoreError};
 use serde_json::Value;
 use uuid::Uuid;
 

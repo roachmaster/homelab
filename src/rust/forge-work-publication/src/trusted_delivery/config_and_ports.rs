@@ -206,7 +206,7 @@ impl DeliveryConfig {
         )
         .map(|factory| factory.create().profile)
         .map_err(DeliveryError::value)?;
-        let native = profile == forge_jenkins::native_policy::NATIVE_PROFILE;
+        let native = profile == forge_ci_common::native_policy::NATIVE_PROFILE;
         let binding_keys = ["policy_path", "policy_sha256", "verifier_sha256"];
         if native != binding_keys.iter().all(|k| raw.get(*k).is_some())
             || (!native && binding_keys.iter().any(|k| raw.get(*k).is_some()))
@@ -562,7 +562,7 @@ pub fn owner_uid() -> u32 {
 
 /// Native executables have a separate bounded limit from legacy script sources.
 pub fn verifier_maximum(profile: &str) -> usize {
-    if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+    if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
         64 * 1024 * 1024
     } else {
         1024 * 1024

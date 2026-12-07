@@ -232,7 +232,7 @@
   "argv": [
    "/usr/bin/make",
    "test-compile",
-   "PACKAGE=forge-system",
+   "PACKAGE=forge-clients",
    "FEATURES=node",
    "ALL_FEATURES=0",
    "NO_DEFAULT_FEATURES=1"
@@ -536,7 +536,7 @@
   "argv": [
    "/usr/bin/make",
    "test",
-   "PACKAGE=forge-system",
+   "PACKAGE=forge-clients",
    "FEATURES=node",
    "ALL_FEATURES=0",
    "NO_DEFAULT_FEATURES=1"

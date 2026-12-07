@@ -7,8 +7,8 @@ use crate::boot::memory::{
 };
 use chrono::Utc;
 use forge_core::io_client::IoClient;
-use forge_jenkins::config::{JenkinsConfig, JenkinsConsumerConfig, JenkinsInstanceConfig};
-use forge_jenkins::events::{JenkinsEventEmitParams, JenkinsEventKind};
+use forge_ci_common::config::{JenkinsConfig, JenkinsConsumerConfig, JenkinsInstanceConfig};
+use forge_ci_common::events::{JenkinsEventEmitParams, JenkinsEventKind};
 use forge_work::event_delivery::max_delivery::{DeliveryDiagnostic, MaxDelivery};
 use forge_work::event_delivery::{DeliveryKind, OutboxRequest, OutboxResponse, PublishReceipt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -299,7 +299,7 @@ fn pg_ci_event_store_emit_dedup_list_get_claim_complete_and_fail() {
     );
 
     // Observations upsert & get
-    let event_rec = forge_jenkins::store::row_to_event(&stored_event_json).unwrap();
+    let event_rec = forge_ci_common::store::row_to_event(&stored_event_json).unwrap();
     sessions.on_sql(
         "INSERT INTO forge_agent.jenkins_observations",
         ScriptedReply::Rows(vec![FixtureRow::new().bool("ok", true)]),

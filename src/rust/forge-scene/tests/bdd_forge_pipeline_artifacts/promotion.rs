@@ -13,7 +13,7 @@ use forge_core::{
     ingress::{Envelope, Header, RouteKey},
     provider::Factory,
 };
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_coverage, native_gate_contract, native_phases_for_scope,
 };
 use forge_k8s::{
@@ -73,7 +73,7 @@ impl World {
             "checks": checks,
         });
         if pass {
-            let phases = forge_jenkins::native_policy::native_stage_evidence(
+            let phases = forge_ci_common::native_policy::native_stage_evidence(
                 "main",
                 &receipt["checks"],
                 None,

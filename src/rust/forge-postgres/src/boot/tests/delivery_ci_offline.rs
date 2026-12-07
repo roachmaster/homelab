@@ -11,7 +11,7 @@ use crate::dao::workspace_jobs::{RepairOrders, SyncOrders, WorkspaceOrders};
 use crate::io_client::task_notification::{DeliveryReply, TaskNotification, TaskPull};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::config::parse_jenkins_config;
+use forge_ci_common::config::parse_jenkins_config;
 use forge_work::event_delivery::{DeliveryError, DeliveryEvent, DeliveryKind};
 use forge_work_publication::artifact_source::GitArtifactGitPort;
 use forge_work_publication::jenkins_observer::JenkinsObserverError;
@@ -191,7 +191,7 @@ fn valid_jenkins_cfg(
     owner: &str,
     project: &str,
     job: &str,
-) -> forge_jenkins::config::JenkinsConfig {
+) -> forge_ci_common::config::JenkinsConfig {
     parse_jenkins_config(&json!({
         "owner": owner,
         "allowed_projects": [project],
@@ -336,8 +336,8 @@ fn publication_composition_and_ci_event_delivery_run_offline() {
         .unwrap()
         .is_empty());
 
-    let event = forge_jenkins::events::JenkinsEventEmit::create(
-        forge_jenkins::events::JenkinsEventEmitParams {
+    let event = forge_ci_common::events::JenkinsEventEmit::create(
+        forge_ci_common::events::JenkinsEventEmitParams {
             project_alias: "homelab".into(),
             jenkins_instance: "primary".into(),
             job_name: "forge-native-candidate".into(),

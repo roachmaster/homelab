@@ -1,8 +1,8 @@
 # Forge local application
 
 A runnable **synchronous local application**, separate from the execution/description
-contracts and from its terminal adapter. It composes `forge-system::node` and an
-optional `forge-system::disk` through typed configuration and package registrars.
+contracts and from its terminal adapter. It composes `forge-clients::node` and an
+optional `forge-clients::disk` through typed configuration and package registrars.
 The application owns its finite `Command`/`Output` enums; core has no business enum.
 
 ## Bounded local jobs (optional)

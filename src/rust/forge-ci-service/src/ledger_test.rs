@@ -1,6 +1,6 @@
 use super::*;
 use forge_clients::fs::{FsService, MemoryFsClient};
-use forge_jenkins::native_policy::NATIVE_PROFILE;
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 
 fn req(id: &str, scope: &str, ts: u64) -> EnqueueRequest {
     EnqueueRequest {

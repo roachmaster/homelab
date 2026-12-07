@@ -56,7 +56,7 @@ no ceremonial registrar.
 | Remote boundary, `forge-remote` candidate | `address`, `call`, `outcome`; small `peer` resolution contract | Existing ingress and I/O-client contracts. Target-node identity is distinct from operation routing. No jobs policy, concrete protocol or credential provider |
 | Selected network/credential implementation, name chosen later | Private framing/codec/connection/verification modules; public typed config and cohesive registrar | Imports the contracts it implements plus its chosen libraries. Never imported by the existing core or by jobs |
 | Application, existing `forge-local` or a separately justified host | `composition`, finite `commands`, private `verified_ingress`, `job_pump`, capability-owned codecs | Owns selected implementations, result sum and route bindings. Keeps dependency wiring separate from job/business policy |
-| Native systems, existing `forge-system` | Related `disk`/`node` modules; later low-level clients only when needed | Remains hosted native I/O. Jobs, credential verification and transport do not become system catch-all modules |
+| Native systems, existing `forge-clients` | Related `disk`/`node` modules; later low-level clients only when needed | Remains hosted native I/O. Jobs, credential verification and transport do not become system catch-all modules |
 
 The proposed normal-import direction is application → capabilities/contracts and
 selected adapters → their consumed contracts. Jobs may depend on access; access

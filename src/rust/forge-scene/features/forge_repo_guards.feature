@@ -31,7 +31,7 @@ Feature: Forge repository architecture and syntax guards
     Then the style report flags both the duplicate key and the CRLF violation
 
   Scenario: Dependency guard rejects cyclic and leaked dependencies
-    Given a caller can supply workspace metadata containing a core to system dependency
+    Given a caller can supply workspace metadata containing a core to forge-clients dependency
     When the caller validates the package dependency graph
     Then the dependency validator refuses the forbidden edge
 

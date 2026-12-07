@@ -253,7 +253,7 @@ impl NativeJenkinsVerification {
             LEGACY_PROFILE
                 | SCOPED_PROFILE
                 | EVENT_PROFILE
-                | forge_jenkins::native_policy::NATIVE_PROFILE
+                | forge_ci_common::native_policy::NATIVE_PROFILE
         ) {
             return Some(false);
         }
@@ -378,7 +378,7 @@ impl NativeJenkinsVerification {
         {
             return Some(false);
         }
-        if plan.profile == forge_jenkins::native_policy::NATIVE_PROFILE
+        if plan.profile == forge_ci_common::native_policy::NATIVE_PROFILE
             && plan.scope == "branch"
             && observed["status"] == "passed"
             && (!plan.accepts_branch_pass(&root)

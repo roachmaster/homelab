@@ -49,7 +49,7 @@ fn offline_cargo_profile_and_verification_host_cover_non_root_and_validation() {
         version: 1,
         result_version: 4,
         child_sha256: "a".repeat(64),
-        verification_profile: forge_jenkins::native_policy::NATIVE_PROFILE.into(),
+        verification_profile: forge_ci_common::native_policy::NATIVE_PROFILE.into(),
         verifier_sha256: "b".repeat(64),
         policy_sha256: "c".repeat(64),
         policy_path: canon.join("opt-forge-ci/policy.json"),
@@ -84,7 +84,7 @@ fn offline_cargo_profile_and_verification_host_cover_non_root_and_validation() {
         expected_main: "f".repeat(40),
         gate_manifest_sha256: "0".repeat(64),
         bundle_sha256: "1".repeat(64),
-        verification_profile: forge_jenkins::native_policy::NATIVE_PROFILE.into(),
+        verification_profile: forge_ci_common::native_policy::NATIVE_PROFILE.into(),
         correlation_id: "33333333-3333-4333-8333-333333333333".into(),
         branch_scope: "main".into(),
     };

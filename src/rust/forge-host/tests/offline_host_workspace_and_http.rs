@@ -3,8 +3,8 @@
 
 use forge_host::boot::{BootError, Config, DaemonKind};
 use forge_host::runner_http::{serve_with_credentials, Services};
-use forge_jenkins::boot as jenkins_boot;
-use forge_jenkins::{Config as JenkinsClientConfig, Credentials};
+use forge_ci_common::boot as jenkins_boot;
+use forge_ci_common::{Config as JenkinsClientConfig, Credentials};
 use forge_postgres::boot as postgres_boot;
 use forge_postgres::PgConfig;
 use forge_usage::boot as usage_boot;

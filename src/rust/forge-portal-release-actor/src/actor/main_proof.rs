@@ -11,7 +11,7 @@ pub(super) fn verify(
     profile: &str,
 ) -> Result<(), String> {
     if profile == "forge-sdlc-jenkins-v4" {
-        forge_jenkins::native_policy::verify_main_release_receipt(
+        forge_ci_common::native_policy::verify_main_release_receipt(
             result,
             ci_action,
             get_str(job, "commit_sha").unwrap_or(""),

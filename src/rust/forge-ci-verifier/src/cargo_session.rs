@@ -17,7 +17,7 @@ const MARKER: &str = "native-format.json";
 const PENDING: &str = "pending-publication.json";
 fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     serde_json::from_value(
-        forge_jenkins::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
+        forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
     )
     .map_err(|_| "invalid_cache_metadata".into())
 }
@@ -42,7 +42,7 @@ fn component(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 fn scope_directory(scope: &str) -> Result<Option<String>, String> {
-    forge_jenkins::native_policy::native_gate_contract(scope)?;
+    forge_ci_common::native_policy::native_gate_contract(scope)?;
     Ok(if scope == "main" {
         Some("main".into())
     } else if scope == "detached" {
@@ -137,7 +137,7 @@ impl CacheLease {
                     let suffix = scope_name
                         .strip_prefix("branch--")
                         .ok_or("invalid_cache_scope")?;
-                    forge_jenkins::native_policy::native_gate_contract(&format!(
+                    forge_ci_common::native_policy::native_gate_contract(&format!(
                         "branch/{suffix}"
                     ))?;
                 }

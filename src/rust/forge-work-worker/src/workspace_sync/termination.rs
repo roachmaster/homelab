@@ -80,7 +80,7 @@ pub fn pod_stopped(pod: &Value, namespace: &str, job_uid: Uuid, pod_uid: Uuid) -
                     v.ends_with('Z')
                         && v.contains('T')
                         && !v.starts_with("0001-")
-                        && forge_jenkins::events::parse_utc_timestamp(v).is_ok()
+                        && forge_ci_common::events::parse_utc_timestamp(v).is_ok()
                 })
                 && s["name"].as_str().is_some_and(|n| names.remove(n))
         });

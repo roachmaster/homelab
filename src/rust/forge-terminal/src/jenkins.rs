@@ -6,7 +6,7 @@ use crate::parser::safe_text;
 use forge_core::bootstrap::{PreparedGroup, Registry};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::{Config, Credentials, Error, HttpClient, Request, Response};
+use forge_ci_common::{Config, Credentials, Error, HttpClient, Request, Response};
 use forge_local::{jenkins::JenkinsCommand, Command, CommandKind};
 use serde::Deserialize;
 use std::{
@@ -162,7 +162,7 @@ impl ConfiguredClient {
         // Configuration is now available through this admitted I/O boundary.
         // Explicit construction preserves the fixed native implementation; no
         // runtime/global registry or request-selected provider is consulted.
-        let client = forge_jenkins::http::factory(config, credentials)?.create()?;
+        let client = forge_ci_common::http::factory(config, credentials)?.create()?;
         self.ready.set(client).map_err(|_| Error::Configuration)?;
         self.ready.get().ok_or(Error::Configuration)
     }
@@ -287,7 +287,7 @@ pub(crate) fn decode(kind: CommandKind, args: &[OsString]) -> Result<Command, St
             } else {
                 50
             };
-            if offset > forge_jenkins::MAX_BUILD_PAGE_OFFSET || !(1..=50).contains(&limit) {
+            if offset > forge_ci_common::MAX_BUILD_PAGE_OFFSET || !(1..=50).contains(&limit) {
                 return Err("build offset must be 0 through 100000 and limit 1 through 50".into());
             }
             JenkinsCommand::BuildPage {

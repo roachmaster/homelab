@@ -304,7 +304,7 @@ impl NativeJenkinsVerification {
             identity["verification_profile"] = json!(self.contract.profile);
             identity["verification_scope"] = json!(self.config.jenkins_verification_scope);
         }
-        if self.contract.profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+        if self.contract.profile == forge_ci_common::native_policy::NATIVE_PROFILE {
             identity["policy_path"] = json!(selected.policy_path);
             identity["policy_sha256"] = json!(selected.policy_sha256);
             identity["verifier_sha256"] = json!(selected.verifier_sha256);

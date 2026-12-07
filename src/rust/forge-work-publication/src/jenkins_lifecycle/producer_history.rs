@@ -8,9 +8,9 @@ use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use forge_jenkins::config::JenkinsConfig;
-use forge_jenkins::events::{validate_build_url, validate_origin};
-use forge_jenkins::store::JenkinsStorePort;
+use forge_ci_common::config::JenkinsConfig;
+use forge_ci_common::events::{validate_build_url, validate_origin};
+use forge_ci_common::store::JenkinsStorePort;
 
 use crate::trusted_delivery::DeliveryConfig;
 

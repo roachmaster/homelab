@@ -126,7 +126,7 @@ fn protected_observation_binds_to_stage_evidence() {
 
 #[test]
 fn native_retry_binds_the_exact_source_even_when_two_branches_have_identical_gates() {
-    use forge_jenkins::native_policy;
+    use forge_ci_common::native_policy;
     let scope = "branch/feature-codex";
     let checks = native_policy::native_phases_for_scope(scope)
         .unwrap()

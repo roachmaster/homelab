@@ -1,13 +1,13 @@
 //! Forge CI event admission, replay, delivery, and observation policy.
 
 use crate::io_client::DatabaseRow;
-use forge_jenkins::config::JenkinsConfig;
-use forge_jenkins::events::{
+use forge_ci_common::config::JenkinsConfig;
+use forge_ci_common::events::{
     parse_utc_timestamp, validate_build_url, validate_commit_sha, validate_identifier,
     validate_int_range, validate_job_name, validate_sha256, JenkinsDeliveryRecord,
     JenkinsEventEmit, JenkinsEventKind, JenkinsEventRecord, VALID_DELIVERY_STATUSES,
 };
-use forge_jenkins::store::{
+use forge_ci_common::store::{
     delivery_scope, row_to_delivery, row_to_event, same_semantic_event, JenkinsListener,
     JenkinsStoreError, JenkinsStorePort, SqlBuilder, SqlValue, DELIVERIES_MAX_LIMIT,
     EVENTS_MAX_LIMIT,
@@ -203,7 +203,7 @@ impl JenkinsStorePort for PgCiEventStore {
         validate_int_range(
             after_sequence,
             0,
-            forge_jenkins::events::MAX_SEQUENCE,
+            forge_ci_common::events::MAX_SEQUENCE,
             "after_sequence",
         )?;
         validate_int_range(limit, 1, EVENTS_MAX_LIMIT, "limit")?;
@@ -315,7 +315,7 @@ impl JenkinsStorePort for PgCiEventStore {
         validate_int_range(
             after_sequence,
             0,
-            forge_jenkins::events::MAX_SEQUENCE,
+            forge_ci_common::events::MAX_SEQUENCE,
             "after_sequence",
         )?;
         if let Some(after_consumer) = after_consumer {
@@ -585,7 +585,7 @@ impl JenkinsStorePort for PgCiEventStore {
         backoff_seconds: Option<i64>,
         max_backoff_seconds: Option<i64>,
     ) -> Result<Option<String>, JenkinsStoreError> {
-        let sanitized = forge_jenkins::events::sanitize_error_message(error_message);
+        let sanitized = forge_ci_common::events::sanitize_error_message(error_message);
         let base_backoff = backoff_seconds.unwrap_or(self.config.backoff_seconds);
         let cap_backoff = max_backoff_seconds.unwrap_or(self.config.max_backoff_seconds);
         let row_uuid = Uuid::parse_str(delivery_row_id)

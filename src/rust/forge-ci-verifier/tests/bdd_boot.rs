@@ -22,7 +22,7 @@ fn sample_config(work_root: PathBuf) -> Config {
         version: 1,
         result_version: 4,
         child_sha256: digest.clone(),
-        verification_profile: forge_jenkins::native_policy::NATIVE_PROFILE.into(),
+        verification_profile: forge_ci_common::native_policy::NATIVE_PROFILE.into(),
         verifier_sha256: digest.clone(),
         policy_sha256: digest.clone(),
         policy_path: PathBuf::from(format!(

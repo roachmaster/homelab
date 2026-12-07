@@ -11,7 +11,7 @@ use forge_clients::fs::{FsError, FsOps};
 use forge_clients::process::{
     EnvPolicy, ExitStatus, ProcessHandle, ProcessSessionOps, StreamEvent, StreamSpawnRequest,
 };
-use forge_jenkins::strict_json::strict_parse;
+use forge_ci_common::strict_json::strict_parse;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};

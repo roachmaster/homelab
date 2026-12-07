@@ -4,8 +4,8 @@
 use crate::filesystem::{canonical, digest, read_owned};
 use crate::{ActionRequest, Config};
 use forge_core::io_client::IoClient;
-use forge_jenkins::events::{JenkinsEventEmit, JenkinsEventEmitParams};
-use forge_jenkins::native_policy::native_phases_for_scope;
+use forge_ci_common::events::{JenkinsEventEmit, JenkinsEventEmitParams};
+use forge_ci_common::native_policy::native_phases_for_scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -130,7 +130,7 @@ fn dispatch(request: StageRequest, secret: &str, address: SocketAddr) -> Result<
     if code != 202 {
         return Err("emit_rejected".into());
     }
-    let body = forge_jenkins::strict_json::strict_parse(&raw[at + 4..])
+    let body = forge_ci_common::strict_json::strict_parse(&raw[at + 4..])
         .map_err(|_| "invalid_runner_response")?;
     if body["protocol_version"] != 1
         || body["event"]["kind"] != "jenkins_event_emitted"

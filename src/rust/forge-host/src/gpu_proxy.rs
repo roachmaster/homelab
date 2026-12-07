@@ -69,7 +69,7 @@ impl GpuProxyStore {
             .limit(4 * 1024 * 1024)
             .read_to_vec()
             .map_err(|_| transport())?;
-        forge_jenkins::strict_json::strict_parse(&bytes).map_err(|_| invalid())
+        forge_ci_common::strict_json::strict_parse(&bytes).map_err(|_| invalid())
     }
 
     fn operation(&self, name: &'static str, args: Value) -> Result<Value, WorkerError> {

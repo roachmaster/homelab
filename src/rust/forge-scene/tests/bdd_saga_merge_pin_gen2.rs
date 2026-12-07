@@ -1,6 +1,6 @@
 //! Saga E2E bindings for features/saga_merge_pin_gen2.feature (Generation 2):
 //! composes `forge_repo_tools::boot::register_with` (over `boot::memory` doubles),
-//! `forge_jenkins::boot::register_with` (over `boot::memory` doubles), and the
+//! `forge_ci_common::boot::register_with` (over `boot::memory` doubles), and the
 //! shared `saga_harness::SagaDb` for all four lived-incident scenarios:
 //!   1. M27 pin-duplication incident: `pin-refresh` replaces pins 1:1, caller
 //!      appends the emitted JSON audit record to `SagaDb.events` under the task's
@@ -20,11 +20,11 @@ mod saga_harness;
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
-use forge_jenkins::boot::{
+use forge_ci_common::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
+use forge_ci_common::boot::{
     register_with as register_jenkins_with, Config as JenkinsBootConfig, DispatchIoRequest,
 };
-use forge_jenkins::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
+use forge_ci_common::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
 use forge_repo_tools::boot::memory::{MemoryQaDriver, MemoryRepoFs, MemoryRepoProcess};
 use forge_repo_tools::boot::{register_with as register_repo_with, Config as RepoBootConfig};
 use forge_repo_tools::{

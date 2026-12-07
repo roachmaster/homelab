@@ -23,7 +23,7 @@ impl IoClient for ResultFile {
 
 #[test]
 fn current_native_merges_require_a_passing_immutable_measurement_before_any_push() {
-    let native = forge_jenkins::native_policy::NATIVE_PROFILE;
+    let native = forge_ci_common::native_policy::NATIVE_PROFILE;
     let mut valid = valid_merge();
     valid["verification"]["action_id"] = json!(CORRELATION);
     valid["verification"]["branch_scope"] = json!("branch/feature-codex");
@@ -32,10 +32,10 @@ fn current_native_merges_require_a_passing_immutable_measurement_before_any_push
         "expected_main":BASE,"branch_scope":"branch/feature-codex","verification_profile":native,
         "gate_manifest_sha256":valid["gate_manifest_sha256"],"workspace_line_coverage":{
         "action_id":CORRELATION,"candidate_commit":CANDIDATE,"candidate_tree":TREE,
-        "policy_manifest_sha256":forge_jenkins::native_policy::native_manifest_sha256("branch/feature-codex").unwrap(),
+        "policy_manifest_sha256":forge_ci_common::native_policy::native_manifest_sha256("branch/feature-codex").unwrap(),
         "required_exclusive_percent":85,"covered_lines":85001,"measured_lines":100000,"report_sha256":"a".repeat(64)}});
     let scope = "branch/feature-codex";
-    let phases = forge_jenkins::native_policy::native_phases_for_scope(scope).unwrap();
+    let phases = forge_ci_common::native_policy::native_phases_for_scope(scope).unwrap();
     baseline["checks"] = json!(phases
         .iter()
         .enumerate()
@@ -43,7 +43,7 @@ fn current_native_merges_require_a_passing_immutable_measurement_before_any_push
         .collect::<Vec<_>>());
     baseline["failure"] = Value::Null;
     let witness =
-        forge_jenkins::native_policy::native_stage_evidence(scope, &baseline["checks"], None)
+        forge_ci_common::native_policy::native_stage_evidence(scope, &baseline["checks"], None)
             .unwrap();
     for key in ["phase_results", "passed_kinds", "failure_kind"] {
         baseline[key] = witness[key].clone();
@@ -152,7 +152,7 @@ fn historical_ambiguous_native_writes_can_be_observed_without_new_coverage_or_an
     for (current, status) in [(CANDIDATE, "merged"), (BASE, "pending")] {
         let mut fixture = DeliveryFixture::new();
         fixture.port.config.verification_profile =
-            forge_jenkins::native_policy::NATIVE_PROFILE.into();
+            forge_ci_common::native_policy::NATIVE_PROFILE.into();
         let mut request = valid_merge();
         request["observation_only"] = true.into();
         request["observation_generation"] = 3.into();

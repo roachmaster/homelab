@@ -6,7 +6,7 @@
 pub mod assembly;
 pub mod port;
 
-// Omit `bridge` for L2 capability-only crates (e.g., `forge-template`, `forge-system`).
+// Omit `bridge` for L2 capability-only crates (e.g., `forge-template`, `forge-clients`).
 pub mod bridge;
 
 pub use assembly::{

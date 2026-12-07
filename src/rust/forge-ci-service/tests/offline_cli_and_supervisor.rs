@@ -148,7 +148,7 @@ fn ci_service_supervisor_and_http_serve_dispatch_history_and_errors_offline() {
     let submit_body = json!({
         "action_id": action_uuid,
         "branch_scope": "main",
-        "verification_profile": forge_jenkins::native_policy::NATIVE_PROFILE,
+        "verification_profile": forge_ci_common::native_policy::NATIVE_PROFILE,
         "gate_manifest_sha256": null
     })
     .to_string();

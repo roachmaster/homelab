@@ -63,7 +63,7 @@ pub(crate) fn run_cargo_helper_asm_validates_metadata_and_outputs() {
     let fs = MemoryRepoFs::new();
     let proc = MemoryRepoProcess::default();
     let root = Path::new("/repo/src/rust");
-    let meta = r#"{"packages":[{"name":"forge-system","targets":[{"name":"forge_system","kind":["lib"]},{"name":"helper","kind":["bin"]}]}]}"#;
+    let meta = r#"{"packages":[{"name":"forge-clients","targets":[{"name":"forge_clients","kind":["lib"]},{"name":"helper","kind":["bin"]}]}]}"#;
 
     // Unknown package
     proc.push_response(0, meta.as_bytes(), b"");
@@ -76,7 +76,7 @@ pub(crate) fn run_cargo_helper_asm_validates_metadata_and_outputs() {
     // Invalid ASM_TARGET
     proc.push_response(0, meta.as_bytes(), b"");
     let bad_tgt = CargoHelperOptions {
-        package: "forge-system".into(),
+        package: "forge-clients".into(),
         asm_target: "invalid".into(),
         ..CargoHelperOptions::default()
     };
@@ -86,11 +86,11 @@ pub(crate) fn run_cargo_helper_asm_validates_metadata_and_outputs() {
     proc.push_response(0, meta.as_bytes(), b"");
     proc.push_response(0, b"", b"");
     fs.seed(
-        "/repo/src/rust/target/asm/forge-system-forge_system-/forge_system.s",
+        "/repo/src/rust/target/asm/forge-clients-forge_clients-/forge_clients.s",
         b"ret\n",
     );
     let ok_opts = CargoHelperOptions {
-        package: "forge-system".into(),
+        package: "forge-clients".into(),
         asm_target: "lib".into(),
         native: true,
         ..CargoHelperOptions::default()
@@ -103,7 +103,7 @@ pub(crate) fn run_cargo_helper_asm_validates_metadata_and_outputs() {
     proc.push_response(0, meta.as_bytes(), b"");
     proc.push_response(0, b"", b"");
     let bin_opts = CargoHelperOptions {
-        package: "forge-system".into(),
+        package: "forge-clients".into(),
         asm_target: "bin:helper".into(),
         ..CargoHelperOptions::default()
     };

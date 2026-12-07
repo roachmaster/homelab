@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
 
-use forge_jenkins::events::{
+use forge_ci_common::events::{
     sha256_canonical, utc_now_iso, JenkinsBuildResult, JenkinsEventEmit, JenkinsEventEmitParams,
     JenkinsEventKind,
 };

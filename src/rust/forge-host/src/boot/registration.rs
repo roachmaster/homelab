@@ -6,8 +6,8 @@ pub mod memory;
 
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{Factory, Singleton, Transient};
-use forge_jenkins::boot as jenkins_boot;
-use forge_jenkins::boot::{TcpDispatchIoClient, CLIENT_BINDING as JENKINS_CLIENT_BINDING};
+use forge_ci_common::boot as jenkins_boot;
+use forge_ci_common::boot::{TcpDispatchIoClient, CLIENT_BINDING as JENKINS_CLIENT_BINDING};
 use forge_postgres::boot as postgres_boot;
 use forge_postgres::boot::{
     DeliveryStoreFactory, GpuStoreFactory, PublicationStoreFactory, SessionFactory,

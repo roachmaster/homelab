@@ -21,7 +21,7 @@ use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::config::JenkinsConfig;
+use forge_ci_common::config::JenkinsConfig;
 use std::error::Error;
 use std::fmt;
 use std::path::{Component, PathBuf};
@@ -37,7 +37,7 @@ pub const WORK_STORE_BINDING: &str = forge_work::boot::STORE_BINDING;
 pub const WORK_EXTERNAL_BINDING: &str = forge_work::boot::EXTERNAL_BINDING;
 pub const WORKER_STORE_BINDING: &str = forge_work_worker::boot::STORE_BINDING;
 pub const PUBLICATION_STORE_BINDING: &str = forge_work_publication::boot::STORE_BINDING;
-pub const CI_EVENT_STORE_BINDING: &str = forge_jenkins::boot::STORE_BINDING;
+pub const CI_EVENT_STORE_BINDING: &str = forge_ci_common::boot::STORE_BINDING;
 pub const USAGE_STORE_BINDING: &str = forge_usage::boot::STORE_BINDING;
 
 /// Prepared filesystem read/write request for `candidate_source` and `model_route_proofs`.
