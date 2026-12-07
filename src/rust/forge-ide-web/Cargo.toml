@@ -11,6 +11,8 @@ crate-type = ["rlib", "cdylib"]
 default = []
 build-assets = [
     "forge-ui-web/build-assets",
+    "dep:forge-portal-web",
+    "forge-portal-web/build-assets",
     "dep:forge-core",
     "dep:forge-template",
     "dep:serde_yaml_ng",
@@ -20,6 +22,7 @@ build-assets = [
 [dependencies]
 forge-ide-ui = { path = "../forge-ide-ui" }
 forge-ui-web.workspace = true
+forge-portal-web = { workspace = true, optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 forge-core = { path = "../forge-core", optional = true }
