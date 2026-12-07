@@ -1,4 +1,7 @@
-use crate::{parser::identifier, TemplateError, Value};
+use crate::{
+    util::{identifier, method_name},
+    TemplateError, Value,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Expression {
@@ -18,9 +21,6 @@ pub(crate) enum Argument {
 
 fn syntax(offset: usize, reason: &'static str) -> TemplateError {
     TemplateError::Syntax { offset, reason }
-}
-pub(crate) fn method_name(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 fn path(s: &str, offset: usize) -> Result<String, TemplateError> {
     let s = s.trim();

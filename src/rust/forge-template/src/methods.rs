@@ -1,4 +1,4 @@
-use crate::{builtins, expression::method_name, schema, Limits, TemplateError, Value};
+use crate::{builtins, schema, util::method_name, Limits, TemplateError, Value};
 use std::{
     collections::{btree_map::Entry, BTreeMap},
     sync::Arc,

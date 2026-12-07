@@ -18,6 +18,7 @@ mod render;
 mod schema;
 mod template;
 mod typing;
+mod util;
 
 pub use template::{
     render, render_with_methods, Field, Limits, Schema, Template, TemplateError, Value,

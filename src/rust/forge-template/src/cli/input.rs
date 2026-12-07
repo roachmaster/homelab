@@ -219,12 +219,6 @@ fn parse_render(mut args: std::vec::IntoIter<OsString>) -> Result<Invocation, Cl
     })
 }
 
-fn valid_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
 pub(super) fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Result<(), CliError> {
     if bindings.len() == MAX_BINDINGS {
         return Err(usage("at most 128 named bindings are accepted"));
@@ -236,7 +230,7 @@ pub(super) fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &
             .split_once('=')
             .ok_or_else(|| usage("typed bindings require NAME=VALUE"))?
     };
-    if !valid_name(name) {
+    if !crate::util::identifier(name) {
         return Err(usage("binding names must match [A-Za-z_][A-Za-z0-9_]*"));
     }
     if bindings.iter().any(|binding| binding.name == name) {
