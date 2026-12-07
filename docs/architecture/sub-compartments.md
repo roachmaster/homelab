@@ -1,42 +1,47 @@
 # Rust sub-compartment status
 
-PR #108 merged into `main` on 7 December 2026 at `1e37983e`. That revision has
-43 workspace packages. This Wave 2B change consolidates two pairs under
-`authoring/`, bringing the proposed workspace to 41. Five mergers require a
-verification or release-policy transition. The master plan's 31-package target
-also depends on the game extraction and retirement of compatibility packages.
-[Reviewed main tree](https://github.com/roachmaster/homelab/tree/1e37983ee54ad0616e15476de0956ac3fbb14f8a/src/rust)
+PR #108 completed the Studio persistence move. PR #109 then merged the two
+authoring pairs into `main` at `8fb995df`, leaving 41 workspace packages.
+This Wave 2B branch consolidates the remaining five groups into Work, CI,
+Local, MCP and Host. Together the seven mergers are present in the proposed
+tree, with 32 workspace packages. The game extraction and retirement of the
+UI and portal compatibility packages account for the last net reduction
+to the plan's target of 31.
+[Main after PR #109](https://github.com/roachmaster/homelab/tree/8fb995df78c281830f44ed1dd3a5931d2717f745/src/rust)
+· [PR #109](https://github.com/roachmaster/homelab/pull/109)
 · [Master plan](https://docs.google.com/document/d/1zBJfKS6j4k4ojddw8qufLsuYXlNMA5WfQFZ-NM1JV08/edit?usp=drivesdk)
 · [Target dependency policy](https://drive.google.com/file/d/1Mf7Mva6Y4tU0HX1AyfpqzyKtHA7OHsIz/view?usp=drivesdk)
 
 ## Workspace inventory
 
-All directories below are relative to `src/rust/`. A dash means the directory
-contains only a placeholder on the reviewed main revision. The last column
-lists the packages the plan assigns to each directory.
+Paths are relative to `src/rust/`. The main column records PR #109's merge
+revision. A dash indicates an empty or placeholder compartment.
 
-| Directory | On main after #108 | This Wave 2B branch | Target membership |
+| Compartment | Packages on reviewed main | Changes in this PR | Work remaining for the planned layout |
 | --- | --- | --- | --- |
-| `kernel/` | — | Pending | `forge-core`, `forge-foundation`, `forge-template`, `forge-macros`, `forge-clients` |
-| `runtime/` | — | Work merger deferred | `forge-jobs`, `forge-usage`, `forge-ci-common`, `forge-work`, `forge-postgres` |
-| `ui/` | `forge-ui`, `forge-ui-web`, `forge-web-host` | Same three members | All three current members |
-| `game/` | — | Pending | `forge-game-engine`, `forge-asset-pipeline`, `forge-playtest-web` |
-| `games/` | — | Pending | `forge-game-scout` |
-| `studio/` | `forge-studio` | Same member | `forge-studio` |
-| `portal/` | `forge-remote`, `forge-remote-https`, `forge-ide`, `forge-portal-web`, `forge-ide-web-host` | Same five members | The first four packages. Portal hosting moves behind the proposed `forge-portal-web/host` feature. |
-| `control-plane/` | — | Four mergers deferred | `forge-ci`, `forge-k8s`, `forge-local`, `forge-mcp`, `forge-host` |
-| `authoring/` | — | `forge-doc-tools` and `forge-agent` | These two packages plus `forge-scene` and `forge-repo-tools` |
+| `kernel/` | — | — | Move `forge-core`, `forge-foundation`, `forge-template`, `forge-macros`, `forge-clients` |
+| `runtime/` | — | Add consolidated `forge-work` | Move `forge-jobs`, `forge-usage`, `forge-ci-common`, `forge-postgres` |
+| `ui/` | `forge-ui`, `forge-ui-web`, `forge-web-host` | — | Directory membership complete |
+| `game/` | — | — | Extract `forge-game-engine`, `forge-asset-pipeline`, `forge-playtest-web` |
+| `games/` | — | — | Extract `forge-game-scout` |
+| `studio/` | `forge-studio` | — | Wire the compiled Studio WASM artifact |
+| `portal/` | `forge-remote`, `forge-remote-https`, `forge-ide`, `forge-portal-web`, `forge-ide-web-host` | — | Fold the separate host into `forge-portal-web/host` and switch release consumers |
+| `control-plane/` | — | Add consolidated `forge-ci`, `forge-local`, `forge-mcp`, `forge-host` | Move `forge-k8s` |
+| `authoring/` | `forge-doc-tools`, `forge-agent` | — | Move `forge-scene`, `forge-repo-tools` |
 
 | Source graph | Workspace packages | Distinct internal normal/build edges | Deepest level, roots at L0 |
 | --- | ---: | ---: | ---: |
 | Plan baseline `293f0178` (plan figures) | 39 | 110 | L8 |
 | Main after #108 | 43 | 126 | L9 |
-| With the two authoring mergers | 41 | 123 | L9 |
+| Main after #109 (two authoring mergers) | 41 | 123 | L9 |
+| This branch (all seven mergers) | 32 | 95 | L8 |
 | Plan target | 31 | 99 | L7 |
 
-The two measured rows include optional and target-specific manifest edges,
-count each ordered package pair once and exclude dev dependencies. Both package
-graphs are acyclic. A separate direct dev-dependency check finds no overlap
+The measured rows include optional and target-specific manifest edges,
+count each ordered package pair once and exclude dev dependencies. The measured package
+graphs are acyclic. Cargo metadata lists 47 binary targets with their original
+names, 281 integration targets and eight examples on both #109 and this branch.
+Four Host test targets gained component prefixes to resolve duplicate names. A separate direct dev-dependency check finds no overlap
 between the packages Forge Scene uses in its tests and those that use Forge
 Scene in theirs. [Workspace manifest](../../src/rust/Cargo.toml)
 
@@ -79,68 +84,77 @@ Scene in theirs. [Workspace manifest](../../src/rust/Cargo.toml)
   awaiting bindings and execution receipts. [Wave 1C record](../../FORGE_WAVE1C_DONE.md)
   · [Twelve scenario receipt criteria](forge-bdd-saga-receipts.md)
 
-## Wave 2B merger decisions
+## Wave 2B mergers
 
-| Order and destination | Disposition | Evidence or prerequisite |
-| --- | --- | --- |
-| 1. `runtime/forge-work` | Deferred | `forge-work`, `forge-work-worker` and `forge-work-publication` are three literal protected source prefixes. The installed verifier hashes those prefixes into its policy. A move alone would leave the new files outside those path checks. |
-| 2. `control-plane/forge-ci` | Deferred | Protected capture invokes Cargo directly with `-p forge-ci-service --bin forge-ci-service`. The installed verifier also protects the old `forge-ci-verifier/` path. Both the trusted builder and the path policy need a transition. |
-| 3. `control-plane/forge-local` | Deferred | The protected terminal and local recipes select separate packages. Terminal-only Clippy currently treats the local library as a dependency. The same package-scoped `cargo clippy --all-targets -- -D warnings` invocation would lint the local library as a primary target after the merge, changing what the receipt proves. The operator CLI's Jenkins HTTP feature also has a wider dependency set than the local Jenkins contract. |
-| 4. `control-plane/forge-mcp` | Deferred | The installed capture and independent rebuild select `-p forge-mcp-db --bin forge-mcp-db`. Keeping the executable name alone cannot satisfy that package selector. The hosted, database and portable consumers also need distinct feature profiles. |
-| 5. `control-plane/forge-host` | Deferred | The release actor has its own digest-bound protected prefix. Its new module needs equivalent protection while older verifier and actor policy generations can still validate existing receipts. This affects the proposed four-way merger with `forge-services` and `forge-hello-service`. |
-| 6. `authoring/forge-doc-tools` | Implemented on this branch | Design Forge is available as `forge_doc_tools::design_forge`. Both CLI names remain, with `forge-design-forge` gated by `http`. The ten integration-test targets are retained. |
-| 7. `authoring/forge-agent` | Implemented on this branch | The source agent remains the default executable. The Unix benchmark is available as `forge_agent::driver` and the `forge-agent-driver` binary behind `driver`. The protected source-agent role keeps its package and binary names. |
+| Order | Surviving package | Source and caller changes | First included |
+| --- | --- | --- | --- |
+| 1 | [`runtime/forge-work`](../../src/rust/runtime/forge-work/Cargo.toml) | Admission remains at the crate root. `forge_work::worker` owns execution and its four binaries. `forge_work::publication` owns publishing. Cargo enables those components with `worker` and `publication`. | This PR |
+| 2 | [`control-plane/forge-ci`](../../src/rust/control-plane/forge-ci/Cargo.toml) | `service` and `verifier` share one package. The service, native verifier, verifier CLI and build-child keep their binary names. Two CI BDD targets live with CI so Forge Scene can remain a dev dependency in one direction. | This PR |
+| 3 | [`control-plane/forge-local`](../../src/rust/control-plane/forge-local/Cargo.toml) | The library, terminal parser and `forge` CLI share one package. The library Jenkins API, terminal Jenkins HTTP support and durable jobs retain separate feature selections. | This PR |
+| 4 | [`control-plane/forge-mcp`](../../src/rust/control-plane/forge-mcp/Cargo.toml) | The default library exposes the portable contract. `db` adds the database gateway, token and OAuth binaries. `host` adds the stdio/HTTP server. Protected capture selects package `forge-mcp`, binary `forge-mcp-db`, feature `db`. | This PR |
+| 5 | [`control-plane/forge-host`](../../src/rust/control-plane/forge-host/Cargo.toml) | Host processes, the portal release actor, service management and the hello service share one package. Four features preserve focused builds. The package retains ten binaries and sixteen integration targets. | This PR |
+| 6 | [`authoring/forge-doc-tools`](../../src/rust/authoring/forge-doc-tools/Cargo.toml) | `forge_doc_tools::design_forge` hosts Design Forge. Both CLI names remain, with `forge-design-forge` gated by `http`. | Main, #109 |
+| 7 | [`authoring/forge-agent`](../../src/rust/authoring/forge-agent/Cargo.toml) | The source agent remains the default binary. Feature `driver` exposes `forge_agent::driver` and the Unix benchmark CLI. | Main, #109 |
 
-The role list feeds both Cargo build arguments and the native policy digest.
-The verifier checks its installed descriptor against its configured and
-compiled digests. Changes to paths, role selectors or the meaning of a
-verification phase therefore need an explicit compatibility and rollout plan.
-[Protected paths and terminal variants](../../src/rust/forge-ci-common/resources/native_policy.yaml)
+The verified release descriptor binds the protected paths, role definitions
+and phase recipes. The source now names the consolidated packages for CI and
+MCP, covers the moved Work, verifier and release-actor sources, and identifies
+the Local and terminal verification scopes. The changed descriptor has a new
+digest. Historical receipts belong to the verifier, actor and policy version
+that produced them. Matching trusted installations and an N-to-N+1 archive
+receipt remain operator work.
+[Protected paths and variants](../../src/rust/forge-ci-common/resources/native_policy.yaml)
 · [Release roles](../../src/resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json)
-· [Build selectors](../../src/rust/forge-ci-common/src/release_inputs.rs)
+· [Capture arguments](../../src/rust/forge-ci-common/src/release_inputs.rs)
 · [Policy descriptor](../../src/rust/forge-ci-common/src/native_policy.rs)
-· [Installed pin checks](../../src/rust/forge-ci-verifier/src/host/lifecycle.rs)
+· [Installed pin checks](../../src/rust/control-plane/forge-ci/src/verifier/host/lifecycle.rs)
 
 ## Dependency policy reconciliation
 
 The master document calls for **28** consumer profiles. Its companion YAML
-contains **29 distinct** `(package, extra_args)` entries. Main has **18**
-active entries. Ten identities occur in both files, of which four have the
-same check kinds and crate sets. Nineteen target identities are absent from
-the active list and eight active identities are outside the target list.
-A separate metadata comparison on the reviewed main revision resolved 13
-target profiles with the requested crate sets. Five differed across the reusable host, Studio server, and
-the default, WASM and asset-builder portal profiles. Two portal profiles request missing host features, and nine
-target profiles require the four future game packages. This comparison used
-Cargo's normal edges with proc macros excluded and did not execute the guard.
-For example, the live portal profiles include the flat `forge-ide-ui` facade,
-and the Studio server still pulls the separate Work worker and publication
-crates. The web-host target also requires `hyper` and `tokio`, which are
-absent from the current reusable host's normal tree.
+contains **29 distinct** `(package, extra_args)` entries. The unchanged live policy has **18** active entries. Ten
+identities occur in both files and four have identical check kinds and crate
+sets. Nineteen target identities are absent from the active list and eight
+active identities are outside the target list.
+
+An offline Cargo dependency-tree comparison on this branch evaluated each
+entry's package, features and target with normal edges and proc macros
+excluded. Thirteen profiles match. Five resolve with different crate sets.
+Nine profiles require the four future game packages, and two require the
+future Portal host or playtest-mount features.
+
+| Resolved profile with a difference | Observed difference from the companion YAML |
+| --- | --- |
+| `forge-web-host` | The target requires `forge-ui`, `forge-ui-web`, `hyper` and `tokio`. All four are absent. |
+| `forge-studio/server` | The target requires `forge-web-host`. The two absorbed Work package names have dropped out as intended. |
+| `forge-portal-web` default, WASM and asset-builder | All three retain the extra `forge-ide-ui` facade. |
 
 The master plan places the asset pipeline in `game/`.
 The live policy's staged comments still refer to an authoring cooker, place
 the reusable web host under `runtime/`, and describe both that host and
 `forge-portal-web` as absent. The actual crates live in `ui/` and `portal/`. The policy membership list
-has 41 entries and omits both from the 43-package main workspace.
+had 41 entries against the 43-package #108 workspace. The policy still names
+absorbed packages. Membership, dependency edges and consumer selectors need
+the separate Wave 2C sync against this 32-package tree.
 The separate WASM expansion rule already names the portal web package.
 [Live policy](../../src/rust/forge-repo-tools/resources/dep_policy.yaml)
 · [WASM rules](../../src/rust/forge-repo-tools/src/check_dependencies/check.rs)
 
 ## Remaining work in dependency order
 
-1. **Qualify the existing release boundary.** Record the protected verifier
-   and release actor versions, confirm the exact `release-assets` command in
-   both, and capture a sealed release followed by a successful N-to-N+1
-   archive. Review the two authoring mergers and their package, binary,
-   feature, boot and component-coverage selections before merging this PR.
-2. **Prepare the protected-policy transition.** Specify the old and new
-   protected Work, verifier and release-actor paths, the old/new CI and MCP
-   package selectors, and the replacement terminal/local evidence scopes.
-   Version the descriptor and role recipes, retain validation of historical
-   receipts under their original identity, and exercise the current and next
-   candidate with the matching verifier, actor and independent rebuild. Roll
-   out compatible protected tooling before removing the old selectors.
+1. **Review the five source mergers and prepare the policy sync.** Compare
+   the merged targets, feature sets, source ownership and package selectors
+   with their old definitions. Apply a separate dependency-policy update for
+   the 32-package layout so the package inventory and mandatory gates can
+   resolve the survivors. Record build, test and lint results on the integrated
+   source before issuing release evidence.
+2. **Qualify the protected transition.** Keep the previous trusted verifier,
+   actor and descriptor available for historical receipts. Install a matching
+   new verifier and actor, update their expected descriptor digest, and exercise
+   their fixed CI, MCP and portal build recipes and the revised terminal phases.
+   Independently rebuild the selected binaries and compare them with protected
+   capture. Record a sealed `release-assets` bundle and a successful N-to-N+1
+   archive before the next protected promotion.
 3. **Complete Wave 1B in order.** Extract a native/WASM dependency-free
    `forge-game-engine` with deterministic 60 Hz Q16 stepping, configurable
    motion, entities and clips. Extract the string-ID manifest cooker into
@@ -156,16 +170,13 @@ The separate WASM expansion rule already names the portal web package.
    serve it, and run the standalone and browser journeys. Retire the flat
    `forge-ide-ui` and `forge-ide-web` shims and the separate portal host
    package only after their callers, release role and artifacts have moved.
-5. **Resume the five deferred mergers in assignment order.** Move Work, CI,
-   Local, MCP and Host after step 2. Preserve operator commands, boot
-   registrars, per-role features, narrowly writable agent assignments and
-   independently measured scopes. For Local, retain the lean Jenkins contract
-   and the opt-in terminal HTTP and durable-jobs profiles. Move the remaining flat members to the
-   target directories in the inventory table, including `forge-k8s`, the
-   five kernel crates and the remaining runtime and authoring tools.
-   Reconcile thin binary entry points with the plan's 5–15 line convention
-   by delegating through injected `IoClient` entry points.
-6. **Apply Wave 2C as a separate policy change.** Reconcile the 28/29
+5. **Move the remaining flat packages.** Move the five kernel members,
+   `forge-jobs`, `forge-usage`, `forge-ci-common`, `forge-postgres`,
+   `forge-k8s`, `forge-scene` and `forge-repo-tools` to the inventory's
+   target directories. Update source-path ownership, boot inventory, policy
+   paths and build consumers in the same changes. Review binary entry points
+   against the plan's thin-wrapper convention.
+6. **Complete Wave 2C for the final feature and package set.** Reconcile the 28/29
    discrepancy against the companion YAML, including all five portal
    configurations. Decide which legacy profiles must continue protecting
    existing consumers. Sync package membership, local and external edges,
