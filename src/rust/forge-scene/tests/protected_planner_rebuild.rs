@@ -12,7 +12,7 @@ use forge_core::{
     ingress::{Envelope, Header, RouteKey},
     io_client::IoClient,
 };
-use forge_jenkins::pipeline_policy::{plan_pipeline, PipelineScope};
+use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use forge_k8s::{
     bridge::{CONTRACT_VERSION, ROUTE_RUNTIME_RELEASE_VERIFY_CI},
     build_bridge,

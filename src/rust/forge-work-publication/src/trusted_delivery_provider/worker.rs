@@ -70,7 +70,7 @@ impl DeliveryProviderFactory {
                 .symlink_metadata()
                 .map(|meta| meta.file_type().is_symlink())
                 .unwrap_or(false);
-        if contract.profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+        if contract.profile == forge_ci_common::native_policy::NATIVE_PROFILE {
             let descriptor = read_private(
                 self.config
                     .policy_path

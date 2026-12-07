@@ -1,5 +1,5 @@
 use super::*;
-use forge_jenkins::{BuildInfo, QueueItem, QueueReceipt};
+use forge_ci_common::{BuildInfo, QueueItem, QueueReceipt};
 #[test]
 fn unknown_states_and_unassigned_queue_ids_are_not_reported_as_real_values() {
     let queue = format_output(Response::Queue(QueueItem {

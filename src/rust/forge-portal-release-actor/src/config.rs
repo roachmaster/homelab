@@ -585,7 +585,7 @@ pub fn is_gate_ref(value: &str) -> bool {
 /// V4 export records the native host's actual fixed Make invocation.
 pub fn artifact_commands_for_profile(profile: &str) -> Vec<Value> {
     let mut commands = artifact_commands();
-    if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+    if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
         commands[1] = serde_json::json!({"argv":["/usr/bin/make","ui-check"],"returncode":0});
     }
     commands

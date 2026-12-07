@@ -220,7 +220,7 @@ fn portal_actor_config_validators_and_cli_cover_edge_cases() {
     assert!(!v3_main_checks().is_empty());
     assert_eq!(artifact_commands_for_profile("unknown").len(), 2);
     assert_eq!(
-        artifact_commands_for_profile(forge_jenkins::native_policy::NATIVE_PROFILE)[1]["argv"][0],
+        artifact_commands_for_profile(forge_ci_common::native_policy::NATIVE_PROFILE)[1]["argv"][0],
         json!("/usr/bin/make")
     );
     assert!(is_sha40(&"0".repeat(40)));

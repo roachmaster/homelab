@@ -26,7 +26,7 @@ pub fn binding_version(profile: &str) -> Result<String, String> {
     CiGateContractFactory::new(profile)?;
     Ok(if profile == LEGACY_PROFILE {
         VERSION.to_string()
-    } else if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+    } else if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
         "forge-native-jenkins-v4".to_string()
     } else if profile == EVENT_PROFILE {
         "forge-native-jenkins-v3".to_string()

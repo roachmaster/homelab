@@ -55,7 +55,7 @@ pub fn passed(request: &Value) -> Value {
         .collect::<Vec<_>>());
     receipt["failure"] = Value::Null;
     let witness =
-        forge_jenkins::native_policy::native_stage_evidence("main", &receipt["checks"], None)
+        forge_ci_common::native_policy::native_stage_evidence("main", &receipt["checks"], None)
             .unwrap();
     receipt
         .as_object_mut()

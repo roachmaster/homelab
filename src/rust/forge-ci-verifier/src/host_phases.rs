@@ -2,7 +2,7 @@
 //! from required checks that were never launched.
 #[path = "failed_test_evidence.rs"]
 mod test_evidence;
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_phases_for_scope, requires_workspace_line_coverage, NativeCiPhase,
 };
 use serde_json::{json, Value};

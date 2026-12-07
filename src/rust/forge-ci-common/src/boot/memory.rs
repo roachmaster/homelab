@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 pub const MEMORY_GROUP_ID: &str = "forge.jenkins.memory";
 
-/// In-memory HTTP transport `IoClient` double for `forge_jenkins::Client`.
+/// In-memory HTTP transport `IoClient` double for `forge_ci_common::Client`.
 #[derive(Clone, Debug)]
 pub struct StubTransport {
     status: u16,

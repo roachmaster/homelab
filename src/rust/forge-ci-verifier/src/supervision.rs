@@ -45,7 +45,7 @@ pub(crate) fn cleanup_recorded_temporary_in(
     if !record.symlink_metadata().is_ok() {
         return Ok(());
     }
-    let value = forge_jenkins::strict_json::strict_parse(&read_owned(&record, owner, 4096)?)
+    let value = forge_ci_common::strict_json::strict_parse(&read_owned(&record, owner, 4096)?)
         .map_err(|_| "invalid_temporary_record")?;
     let body: TemporaryRecord =
         serde_json::from_value(value).map_err(|_| "invalid_temporary_record")?;

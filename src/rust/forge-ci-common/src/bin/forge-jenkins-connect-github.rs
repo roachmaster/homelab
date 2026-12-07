@@ -15,7 +15,7 @@ use forge_clients::process::{
     SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
 };
 use forge_core::io_client::IoClient;
-use forge_jenkins::provisioning::{jenkins_cleared_request, run, run_cleared_with, sha256_hex};
+use forge_ci_common::provisioning::{jenkins_cleared_request, run, run_cleared_with, sha256_hex};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 
@@ -37,7 +37,7 @@ fn source_secret(path: &Path, owner: u32) -> Result<Vec<u8>, String> {
     let mut options = std::fs::OpenOptions::new();
     options
         .read(true)
-        .custom_flags(forge_jenkins::provisioning::o_nofollow());
+        .custom_flags(forge_ci_common::provisioning::o_nofollow());
     let mut file = options
         .open(path)
         .map_err(|_| "Missing or unsafe operator GitHub source".to_string())?;
@@ -75,7 +75,7 @@ fn install_file_as(path: &Path, content: &[u8], mode: u32) -> Result<(), String>
     options
         .write(true)
         .create_new(true)
-        .custom_flags(forge_jenkins::provisioning::o_nofollow())
+        .custom_flags(forge_ci_common::provisioning::o_nofollow())
         .mode(mode);
     let mut file = options
         .open(&temporary)

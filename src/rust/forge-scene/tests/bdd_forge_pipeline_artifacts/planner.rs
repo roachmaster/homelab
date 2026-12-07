@@ -1,7 +1,7 @@
 //! External protected evidence and cluster responses consumed by the node staging bridge.
 use super::fixtures::{BINARY, MAIN};
 use forge_clients::fs::MemoryFsClient;
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_coverage, native_gate_contract, native_phases_for_scope,
 };
 use forge_work::canonical::sha256_hex;
@@ -61,14 +61,14 @@ pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> S
         "expected_main":MAIN,"verification_profile":"forge-sdlc-jenkins-v4","gate_manifest_sha256":native_gate_contract("main").unwrap(),
         "status":"passed","failure":null,"cleanup_confirmed":true,"coverage":native_coverage("main").unwrap(),"checks":checks,"request_sha256":request});
     let phases =
-        forge_jenkins::native_policy::native_stage_evidence("main", &receipt["checks"], None)
+        forge_ci_common::native_policy::native_stage_evidence("main", &receipt["checks"], None)
             .unwrap();
     receipt
         .as_object_mut()
         .unwrap()
         .extend(phases.as_object().unwrap().clone());
     let mut roles = serde_json::Map::new();
-    for role in forge_jenkins::release_inputs::roles() {
+    for role in forge_ci_common::release_inputs::roles() {
         roles.insert(
             role.name.clone(),
             json!({"binary":format!("bin/{}",role.binary),
@@ -78,7 +78,7 @@ pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> S
     }
     let portal = "7".repeat(64);
     let inventory=json!({"schema_version":1,"source_commit":MAIN,"source_tree":tree,"action_id":action,
-        "policy_sha256":forge_jenkins::native_policy::native_policy_sha256(),"cargo_lock_sha256":"c".repeat(64),
+        "policy_sha256":forge_ci_common::native_policy::native_policy_sha256(),"cargo_lock_sha256":"c".repeat(64),
         "toolchain_sha256":"d".repeat(64),"host_platform":"fixture","compiler_env":{},"build_config":{},
         "portal_manifest_sha256":portal,"roles":roles}).to_string();
     receipt["artifact_export"] = json!({"manifest_sha256":portal});

@@ -1,6 +1,6 @@
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
-use forge_jenkins::{
+use forge_ci_common::{
     register, Config, Credentials, Error, HttpRequest, HttpResponse, Request, Response,
     TransportError,
 };

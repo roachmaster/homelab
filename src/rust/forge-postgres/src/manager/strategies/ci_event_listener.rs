@@ -1,6 +1,6 @@
 //! Forge CI wakeup policy and cooperative cancellation.
 
-use forge_jenkins::store::{JenkinsListener, JenkinsStoreError};
+use forge_ci_common::store::{JenkinsListener, JenkinsStoreError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 

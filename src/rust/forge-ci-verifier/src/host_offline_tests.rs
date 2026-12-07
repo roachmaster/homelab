@@ -7,7 +7,7 @@ use crate::host_env::memory::MemoryHostEnv;
 use crate::host_env::{HostEnvRequest, HostEnvResponse};
 use crate::process::{ChildSpec, ChildState, ChildStatus};
 use crate::ProcessAuthority;
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_gate_contract, native_phases_for_scope, native_policy_descriptor, native_policy_sha256,
     NATIVE_PROFILE,
 };

@@ -12,8 +12,8 @@ use crate::port::{
 };
 use forge_clients::fs::{FsOps, FsRequest, FsResponse};
 use forge_core::io_client::IoClient;
-use forge_jenkins::native_policy::verify_main_release_receipt;
-use forge_jenkins::pipeline_policy::{plan_pipeline, PipelineScope};
+use forge_ci_common::native_policy::verify_main_release_receipt;
+use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

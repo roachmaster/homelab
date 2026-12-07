@@ -1,9 +1,9 @@
 use super::*;
 #[test]
 fn descriptor_requires_exact_native_policy_and_pin_without_ast_execution() {
-    let value = forge_jenkins::native_policy::native_policy_descriptor();
+    let value = forge_ci_common::native_policy::native_policy_descriptor();
     let bytes = serde_json::to_vec(&value).unwrap();
-    let pin = forge_jenkins::native_policy::native_policy_sha256();
+    let pin = forge_ci_common::native_policy::native_policy_sha256();
     verify_native_policy_descriptor(&bytes, &pin).unwrap();
     struct NoAst;
     impl VerifierAstPort for NoAst {
@@ -11,7 +11,7 @@ fn descriptor_requires_exact_native_policy_and_pin_without_ast_execution() {
             panic!("Native parity must not invoke a Python parser");
         }
     }
-    let contract = CiGateContractFactory::new(forge_jenkins::native_policy::NATIVE_PROFILE)
+    let contract = CiGateContractFactory::new(forge_ci_common::native_policy::NATIVE_PROFILE)
         .unwrap()
         .create();
     verify_verifier_policy_parity_contract(&contract, &bytes, &NoAst).unwrap();

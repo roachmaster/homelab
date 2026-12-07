@@ -106,7 +106,7 @@ impl Config {
         if self.version != 1
             || self.result_version != 4
             || !hex(&self.child_sha256, 64)
-            || self.verification_profile != forge_jenkins::native_policy::NATIVE_PROFILE
+            || self.verification_profile != forge_ci_common::native_policy::NATIVE_PROFILE
             || !hex(&self.verifier_sha256, 64)
             || !hex(&self.policy_sha256, 64)
             || self.build_user != "forge_ci"
@@ -200,7 +200,7 @@ impl ActionRequest {
         {
             return Err("invalid_native_request".into());
         }
-        let expected = forge_jenkins::native_policy::native_gate_contract(&self.branch_scope)?;
+        let expected = forge_ci_common::native_policy::native_gate_contract(&self.branch_scope)?;
         if self.gate_manifest_sha256 != expected {
             return Err("native_gate_contract_mismatch".into());
         }

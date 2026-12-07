@@ -36,7 +36,7 @@ pub struct Services {
     pub workspace: forge_postgres::PgConfig,
     pub inference_model: Option<String>,
     pub work: Option<Arc<WorkApiService>>,
-    pub jenkins: Option<Arc<Mutex<forge_jenkins::api::JenkinsService>>>,
+    pub jenkins: Option<Arc<Mutex<forge_ci_common::api::JenkinsService>>>,
     pub usage: Option<Arc<forge_usage::api::UsageService>>,
 }
 
@@ -112,7 +112,7 @@ fn select_api(headers: &Headers) -> Api {
     let destinations = header_values(headers, "Forge-Destination");
     if destinations
         .iter()
-        .any(|value| forge_jenkins::api::handles(value))
+        .any(|value| forge_ci_common::api::handles(value))
     {
         Api::Jenkins
     } else if work_api::handles(headers) {
@@ -155,9 +155,9 @@ fn history_failed(correlation: Option<&str>, status: u16, code: &str) -> (u16, V
 fn failed(api: Api, correlation: Option<&str>, status: u16, code: &str) -> (u16, Value) {
     match api {
         Api::Work => work_api::failed(correlation, &WorkError::rejected(status, code.to_string())),
-        Api::Jenkins => forge_jenkins::api::failed(
+        Api::Jenkins => forge_ci_common::api::failed(
             correlation,
-            &forge_jenkins::store::JenkinsStoreError::Rejected {
+            &forge_ci_common::store::JenkinsStoreError::Rejected {
                 status,
                 code: code.to_string(),
             },
@@ -202,7 +202,7 @@ pub(crate) fn parse_body(raw: &[u8], limit: usize) -> Result<Value, ()> {
     if raw.is_empty() || raw.len() > limit {
         return Err(());
     }
-    let value = forge_jenkins::strict_json::strict_parse(raw).map_err(|_| ())?;
+    let value = forge_ci_common::strict_json::strict_parse(raw).map_err(|_| ())?;
     let reencoded = serde_json::to_string(&value).map_err(|_| ())?;
     if reencoded.len() > limit || contains_nul(&value) {
         return Err(());
@@ -366,19 +366,19 @@ fn dispatch(
                 Ok(destination) => destination,
                 Err(()) => return failed(api, Some(correlation), 400, "invalid_request"),
             };
-            let Some(route) = forge_jenkins::api::JenkinsDestination::parse(&destination) else {
+            let Some(route) = forge_ci_common::api::JenkinsDestination::parse(&destination) else {
                 return failed(api, Some(correlation), 404, "not_found");
             };
             if !body_headers_ok {
                 return failed(api, Some(correlation), 400, "invalid_request");
             }
-            let body = match parse_body(raw_body, forge_jenkins::api::MAX_REQUEST_BYTES) {
+            let body = match parse_body(raw_body, forge_ci_common::api::MAX_REQUEST_BYTES) {
                 Ok(body) => body,
                 Err(()) => return failed(api, Some(correlation), 400, "invalid_request"),
             };
-            let command = match forge_jenkins::api::decode(route, &body) {
+            let command = match forge_ci_common::api::decode(route, &body) {
                 Ok(command) => command,
-                Err(error) => return forge_jenkins::api::failed(Some(correlation), &error),
+                Err(error) => return forge_ci_common::api::failed(Some(correlation), &error),
             };
             let Some(service) = &services.jenkins else {
                 return failed(api, Some(correlation), 503, "unavailable");
@@ -387,9 +387,9 @@ fn dispatch(
                 Ok(service) => service,
                 Err(_) => return failed(api, Some(correlation), 503, "unavailable"),
             };
-            match forge_jenkins::api::dispatch(route, correlation, command, Some(&mut service)) {
+            match forge_ci_common::api::dispatch(route, correlation, command, Some(&mut service)) {
                 Ok(response) => response,
-                Err(error) => forge_jenkins::api::failed(Some(correlation), &error),
+                Err(error) => forge_ci_common::api::failed(Some(correlation), &error),
             }
         }
         Api::Work => {
@@ -773,7 +773,7 @@ pub fn load_work_config(path: &str) -> Result<forge_work::work_config::WorkApiCo
     if raw.len() > forge_work::work_config::MAX_CONFIG_BYTES {
         return Err("Work configuration is too large".to_string());
     }
-    let value = forge_jenkins::strict_json::strict_parse(&raw)
+    let value = forge_ci_common::strict_json::strict_parse(&raw)
         .map_err(|_| "Invalid work configuration".to_string())?;
     forge_work::work_config::parse_work_config(&value)
 }

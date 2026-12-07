@@ -74,10 +74,10 @@ fn config_parse_rejects_scope_drift() {
     let config = DeliveryConfig::parse(&raw).unwrap();
     assert_eq!(config.verification_profile, LEGACY_PROFILE);
     let mut native = raw.clone();
-    native["verification_profile"] = json!(forge_jenkins::native_policy::NATIVE_PROFILE);
+    native["verification_profile"] = json!(forge_ci_common::native_policy::NATIVE_PROFILE);
     assert!(DeliveryConfig::parse(&native).is_err());
     native["policy_path"] = json!("/srv/native/policy.json");
-    native["policy_sha256"] = json!(forge_jenkins::native_policy::native_policy_sha256());
+    native["policy_sha256"] = json!(forge_ci_common::native_policy::native_policy_sha256());
     native["verifier_sha256"] = json!("b".repeat(64));
     let selected = DeliveryConfig::parse(&native).unwrap();
     assert_eq!(

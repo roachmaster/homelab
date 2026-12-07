@@ -418,9 +418,9 @@ impl TrustedDeliveryPort {
             && result["cleanup_confirmed"] == Value::Bool(true)
             && complete
         {
-            if plan.profile == forge_jenkins::native_policy::NATIVE_PROFILE && plan.scope == "main"
+            if plan.profile == forge_ci_common::native_policy::NATIVE_PROFILE && plan.scope == "main"
             {
-                forge_jenkins::native_policy::verify_main_release_receipt(
+                forge_ci_common::native_policy::verify_main_release_receipt(
                     &result,
                     record["action_id"].as_str().unwrap_or_default(),
                     record["candidate_commit"].as_str().unwrap_or_default(),

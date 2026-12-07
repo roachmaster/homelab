@@ -81,10 +81,10 @@ pub fn verify_contract_policy_parity(
     source: &[u8],
     port: &dyn VerifierAstPort,
 ) -> Result<(), String> {
-    if contract.profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+    if contract.profile == forge_ci_common::native_policy::NATIVE_PROFILE {
         return verify_native_policy_descriptor(
             source,
-            &forge_jenkins::native_policy::native_policy_sha256(),
+            &forge_ci_common::native_policy::native_policy_sha256(),
         );
     }
     if std::str::from_utf8(source).is_err() {
@@ -231,8 +231,8 @@ pub fn verify_native_policy_descriptor(raw: &[u8], expected_sha256: &str) -> Res
     let parsed = crate::strict_json::strict_parse(raw).map_err(|_| MISMATCH.to_string())?;
     if raw.len() > 262144
         || format!("{:x}", Sha256::digest(raw)) != expected_sha256
-        || expected_sha256 != forge_jenkins::native_policy::native_policy_sha256()
-        || parsed != forge_jenkins::native_policy::native_policy_descriptor()
+        || expected_sha256 != forge_ci_common::native_policy::native_policy_sha256()
+        || parsed != forge_ci_common::native_policy::native_policy_descriptor()
     {
         return Err(MISMATCH.into());
     }

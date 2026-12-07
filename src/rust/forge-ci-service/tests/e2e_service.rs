@@ -9,7 +9,7 @@ use forge_clients::fs::FsConfig;
 use forge_clients::process::ProcessSessionConfig;
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
 use forge_core::provider::Factory;
-use forge_jenkins::native_policy::NATIVE_PROFILE;
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use forge_jenkins::provisioning::{run_env, sha256_hex, utc_now_string, write_new, JenkinsHttp};
+use forge_ci_common::provisioning::{run_env, sha256_hex, utc_now_string, write_new, JenkinsHttp};
 use serde_json::{json, Map, Value};
 
 const STATE: &str = "/var/lib/forge-provisioning/jenkins";

@@ -222,7 +222,7 @@ impl IoClient for MainResult {
 
 #[test]
 fn native_main_observation_requires_the_original_verifiers_explicit_success() {
-    use forge_jenkins::native_policy::{
+    use forge_ci_common::native_policy::{
         native_gate_contract, native_stage_evidence, NATIVE_PROFILE,
     };
 

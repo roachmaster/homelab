@@ -3,11 +3,11 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_policy_descriptor, native_policy_sha256, NATIVE_PROFILE,
 };
-use forge_jenkins::provisioning::{directory, install_file, read_owned, run, sha256_hex};
-use forge_jenkins::strict_json::strict_parse;
+use forge_ci_common::provisioning::{directory, install_file, read_owned, run, sha256_hex};
+use forge_ci_common::strict_json::strict_parse;
 use serde_json::{json, Value};
 
 const MAX_BINARY_BYTES: usize = 64 * 1024 * 1024;

@@ -1,7 +1,7 @@
 #![cfg(feature = "jenkins")]
 use forge_core::ingress::RouteKey;
 use forge_core::io_client::IoClient;
-use forge_jenkins::{ControllerInfo, Error, QueueReceipt, Request, Response};
+use forge_ci_common::{ControllerInfo, Error, QueueReceipt, Request, Response};
 use forge_local::{jenkins::JenkinsCommand, Application, Command, LocalConfig, Output};
 use std::{
     cell::{Cell, RefCell},
@@ -23,20 +23,20 @@ impl IoClient for Selected {
         Ok(match request {
             Request::Jobs if !self.wrong_response => Response::Jobs(vec![]),
             Request::QueueList if !self.wrong_response => {
-                Response::QueueList(forge_jenkins::QueueListing {
+                Response::QueueList(forge_ci_common::QueueListing {
                     items: vec![],
                     truncated: false,
                 })
             }
             Request::RecentBuilds { job, .. } if !self.wrong_response => {
-                Response::RecentBuilds(forge_jenkins::RecentBuildListing {
+                Response::RecentBuilds(forge_ci_common::RecentBuildListing {
                     job,
                     builds: vec![],
                     truncated: false,
                 })
             }
             Request::BuildPage { job, offset, .. } if !self.wrong_response => {
-                Response::BuildPage(forge_jenkins::BuildPageListing {
+                Response::BuildPage(forge_ci_common::BuildPageListing {
                     job,
                     offset,
                     builds: vec![],
@@ -170,7 +170,7 @@ fn selected_shared_port_runs_only_after_admitted_matching_validated_command() {
             Command::Jenkins(JenkinsCommand::QueueList)
         )
         .unwrap(),
-        Output::Jenkins(Response::QueueList(forge_jenkins::QueueListing {
+        Output::Jenkins(Response::QueueList(forge_ci_common::QueueListing {
             items: vec![],
             truncated: false
         }))
@@ -184,7 +184,7 @@ fn selected_shared_port_runs_only_after_admitted_matching_validated_command() {
             })
         )
         .unwrap(),
-        Output::Jenkins(Response::RecentBuilds(forge_jenkins::RecentBuildListing {
+        Output::Jenkins(Response::RecentBuilds(forge_ci_common::RecentBuildListing {
             job: "team/pipeline".into(),
             builds: vec![],
             truncated: false
@@ -315,7 +315,7 @@ fn paged_observation_uses_selected_scoped_port_and_keeps_header_variant_admissio
     assert_eq!(
         app.invoke(route("jenkins.build-page"), Command::Jenkins(command))
             .unwrap(),
-        Output::Jenkins(Response::BuildPage(forge_jenkins::BuildPageListing {
+        Output::Jenkins(Response::BuildPage(forge_ci_common::BuildPageListing {
             job: "folder/suite".into(),
             offset: 50,
             builds: vec![],

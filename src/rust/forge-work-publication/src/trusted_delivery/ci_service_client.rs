@@ -7,8 +7,8 @@ use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use forge_jenkins::native_policy::{native_manifest_sha256, NATIVE_PROFILE};
-use forge_jenkins::strict_json::strict_parse;
+use forge_ci_common::native_policy::{native_manifest_sha256, NATIVE_PROFILE};
+use forge_ci_common::strict_json::strict_parse;
 use serde_json::{json, Value};
 
 use crate::durable_files::read_private;

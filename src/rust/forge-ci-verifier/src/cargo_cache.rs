@@ -185,7 +185,7 @@ fn set_time(file: &File, ns: u64) -> Result<(), String> {
 }
 fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     serde_json::from_value(
-        forge_jenkins::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
+        forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
     )
     .map_err(|_| "invalid_cache_metadata".into())
 }
@@ -521,7 +521,7 @@ fn validate_snapshot_cancelled(
     owner: u32,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
-    forge_jenkins::native_policy::native_gate_contract(&metadata.branch_scope)?;
+    forge_ci_common::native_policy::native_gate_contract(&metadata.branch_scope)?;
     if metadata.version != 1
         || metadata.native_format != 1
         || !crate::admission::hex(&metadata.compat_key, 64)
@@ -690,7 +690,7 @@ impl NativeCargoCache {
         {
             return Err("invalid_cache_source_inventory".into());
         }
-        forge_jenkins::native_policy::native_gate_contract(&key.branch_scope)?;
+        forge_ci_common::native_policy::native_gate_contract(&key.branch_scope)?;
         let path = self
             .config
             .root

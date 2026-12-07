@@ -223,7 +223,7 @@ fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted
     assert_eq!(rows[0].get::<_, String>(4), "e".repeat(64));
     assert_eq!(
         rows[0].get::<_, String>(5),
-        forge_jenkins::native_policy::native_gate_contract("main").unwrap()
+        forge_ci_common::native_policy::native_gate_contract("main").unwrap()
     );
     assert_eq!(observe()["release_build_due"], false);
     assert_eq!(merges.claim("worker").unwrap().unwrap().generation, 1);

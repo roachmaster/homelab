@@ -2,7 +2,7 @@
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::{register_http, Config, Credentials, Error, Request, Response};
+use forge_ci_common::{register_http, Config, Credentials, Error, Request, Response};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -59,7 +59,7 @@ fn wire(status: &str, headers: &str, body: &str) -> Vec<u8> {
     )
     .into_bytes()
 }
-fn client(endpoint: String, timeout: Duration, max: usize) -> forge_jenkins::HttpClient {
+fn client(endpoint: String, timeout: Duration, max: usize) -> forge_ci_common::HttpClient {
     let ((), factory) = Registry::new()
         .register(
             register_http(
@@ -193,10 +193,10 @@ fn injected_native_factory_cannot_extend_typed_client_request_budget() {
         .with_limits(Duration::from_millis(60), 1024)
         .unwrap();
     let transport =
-        forge_jenkins::http::HttpFactory::new(forge_jenkins::Limits::default()).unwrap();
+        forge_ci_common::http::HttpFactory::new(forge_ci_common::Limits::default()).unwrap();
     let ((), factory) = Registry::new()
         .register(
-            forge_jenkins::register(
+            forge_ci_common::register(
                 config,
                 Credentials::new("operator", "fixture-token").unwrap(),
                 transport,
@@ -222,14 +222,14 @@ fn typed_request_cannot_extend_selected_native_factory_budgets() {
         Duration::from_millis(250),
     );
     let config = Config::new(endpoint).unwrap();
-    let transport = forge_jenkins::http::HttpFactory::new(forge_jenkins::Limits {
+    let transport = forge_ci_common::http::HttpFactory::new(forge_ci_common::Limits {
         timeout: Duration::from_millis(60),
         max_response_bytes: 256,
     })
     .unwrap();
     let ((), factory) = Registry::new()
         .register(
-            forge_jenkins::register(
+            forge_ci_common::register(
                 config,
                 Credentials::new("operator", "fixture-token").unwrap(),
                 transport,
@@ -248,14 +248,14 @@ fn typed_request_cannot_extend_selected_native_factory_budgets() {
     server.join().unwrap();
     let (endpoint, request, server) = fixture(wire("200 OK", "", &"x".repeat(300)), Duration::ZERO);
     let config = Config::new(endpoint).unwrap();
-    let transport = forge_jenkins::http::HttpFactory::new(forge_jenkins::Limits {
+    let transport = forge_ci_common::http::HttpFactory::new(forge_ci_common::Limits {
         timeout: Duration::from_secs(2),
         max_response_bytes: 256,
     })
     .unwrap();
     let ((), factory) = Registry::new()
         .register(
-            forge_jenkins::register(
+            forge_ci_common::register(
                 config,
                 Credentials::new("operator", "fixture-token").unwrap(),
                 transport,
@@ -297,7 +297,7 @@ fn native_build_submission_returns_only_owned_queue_receipt() {
             job: "folder/suite".into(),
             parameters: std::collections::BTreeMap::from([("NAME".into(), "a&b".into())])
         }),
-        Ok(Response::Queued(forge_jenkins::QueueReceipt { id: 11 }))
+        Ok(Response::Queued(forge_ci_common::QueueReceipt { id: 11 }))
     );
     let captured = String::from_utf8(request.recv().unwrap()).unwrap();
     assert!(captured.starts_with("POST /job/folder/job/suite/buildWithParameters HTTP/1.1\r\n"));

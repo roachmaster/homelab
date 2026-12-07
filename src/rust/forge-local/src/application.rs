@@ -90,7 +90,7 @@ pub enum Output {
     Commands(Vec<CommandInfo>),
     Node(NodeResponse),
     #[cfg(feature = "jenkins")]
-    Jenkins(forge_jenkins::Response),
+    Jenkins(forge_ci_common::Response),
     #[cfg(feature = "jobs")]
     Jobs(crate::jobs::JobOutput),
     #[cfg(feature = "disk")]
@@ -101,7 +101,7 @@ pub enum Output {
 pub enum RunError {
     Node(NodeError),
     #[cfg(feature = "jenkins")]
-    Jenkins(forge_jenkins::Error),
+    Jenkins(forge_ci_common::Error),
     #[cfg(feature = "jobs")]
     Jobs(crate::jobs::JobError),
     #[cfg(feature = "disk")]
@@ -462,9 +462,9 @@ impl Application {
     pub fn bootstrap_with_jenkins<C>(config: LocalConfig, client: C) -> Result<Self, BootstrapError>
     where
         C: IoClient<
-                Request = forge_jenkins::Request,
-                Response = forge_jenkins::Response,
-                Error = forge_jenkins::Error,
+                Request = forge_ci_common::Request,
+                Response = forge_ci_common::Response,
+                Error = forge_ci_common::Error,
             > + 'static,
     {
         Self::bootstrap_facade(
@@ -484,9 +484,9 @@ impl Application {
     ) -> Result<Self, BootstrapError>
     where
         C: IoClient<
-                Request = forge_jenkins::Request,
-                Response = forge_jenkins::Response,
-                Error = forge_jenkins::Error,
+                Request = forge_ci_common::Request,
+                Response = forge_ci_common::Response,
+                Error = forge_ci_common::Error,
             > + 'static,
     {
         Self::bootstrap_facade(

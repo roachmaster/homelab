@@ -343,7 +343,7 @@ pub(super) fn require_role_input(
     else {
         return Err(invalid("protected release inventory is unavailable"));
     };
-    forge_jenkins::release_inputs::verify_role(
+    forge_ci_common::release_inputs::verify_role(
         &verified.receipt,
         &raw,
         input.role.name(),

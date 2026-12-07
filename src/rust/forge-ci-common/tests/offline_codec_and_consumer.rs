@@ -1,16 +1,16 @@
 //! Offline integration coverage for `forge-jenkins` codec HMAC/webhook translation,
 //! config validation, and `JenkinsEventConsumer` delivery loop.
 
-use forge_jenkins::codec::{compute_hmac_sha256, translate_jenkins_webhook, verify_hmac_sha256};
-use forge_jenkins::config::parse_jenkins_config;
-use forge_jenkins::consumer::{
+use forge_ci_common::codec::{compute_hmac_sha256, translate_jenkins_webhook, verify_hmac_sha256};
+use forge_ci_common::config::parse_jenkins_config;
+use forge_ci_common::consumer::{
     HandlerError, JenkinsEventConsumer, JenkinsEventHandler, ObservationJenkinsHandler,
 };
-use forge_jenkins::events::{
+use forge_ci_common::events::{
     ConsumptionReceipt, JenkinsDeliveryRecord, JenkinsEventEmit, JenkinsEventEmitParams,
     JenkinsEventKind, JenkinsEventRecord,
 };
-use forge_jenkins::store::{JenkinsListener, JenkinsStoreError, JenkinsStorePort};
+use forge_ci_common::store::{JenkinsListener, JenkinsStoreError, JenkinsStorePort};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::AtomicBool;

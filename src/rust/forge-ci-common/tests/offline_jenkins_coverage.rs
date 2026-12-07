@@ -1,17 +1,17 @@
 //! Offline integration coverage for `forge-jenkins` public surface (`codec`, `config`,
 //! `emitter` over loopback TCP + in-process, `emit_tool`, `api::decode`).
 
-use forge_jenkins::api::{decode, dispatch, handles, JenkinsDestination, MAX_REQUEST_BYTES};
-use forge_jenkins::codec::{compute_hmac_sha256, translate_jenkins_webhook, verify_hmac_sha256};
-use forge_jenkins::config::{load_jenkins_config, parse_jenkins_config};
-use forge_jenkins::emit_tool;
-use forge_jenkins::emitter::{
+use forge_ci_common::api::{decode, dispatch, handles, JenkinsDestination, MAX_REQUEST_BYTES};
+use forge_ci_common::codec::{compute_hmac_sha256, translate_jenkins_webhook, verify_hmac_sha256};
+use forge_ci_common::config::{load_jenkins_config, parse_jenkins_config};
+use forge_ci_common::emit_tool;
+use forge_ci_common::emitter::{
     request_id_valid, HttpDispatchJenkinsEmitter, InProcessJenkinsEmitter, JenkinsEmitService,
 };
-use forge_jenkins::events::{
+use forge_ci_common::events::{
     coerce_event_kind, JenkinsEventEmit, JenkinsEventEmitParams, JenkinsEventKind,
 };
-use forge_jenkins::store::JenkinsStoreError;
+use forge_ci_common::store::JenkinsStoreError;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;

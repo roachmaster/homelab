@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use forge_jenkins::store::JenkinsListener;
+use forge_ci_common::store::JenkinsListener;
 
 use crate::error::AdapterError;
 use crate::io_client::{Wake, WakeProvider, WakeSubscription};

@@ -49,7 +49,7 @@ pub const MERGE_BINDING: &str = "forge.work_publication.merge";
 pub const STORE_BINDING: &str = "forge.work_publication.store";
 
 /// Upstream Jenkins client binding required by publication delivery/observer wiring.
-pub const JENKINS_CLIENT_BINDING: &str = forge_jenkins::boot::CLIENT_BINDING;
+pub const JENKINS_CLIENT_BINDING: &str = forge_ci_common::boot::CLIENT_BINDING;
 
 /// Pure startup configuration for `forge-work-publication`.
 ///

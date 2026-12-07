@@ -6,7 +6,7 @@ use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::boot::CLIENT_BINDING as JENKINS_CLIENT_BINDING;
+use forge_ci_common::boot::CLIENT_BINDING as JENKINS_CLIENT_BINDING;
 use serde_json::{Map, Value};
 use std::error::Error;
 use std::fmt;

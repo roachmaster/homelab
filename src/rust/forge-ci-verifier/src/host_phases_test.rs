@@ -1,6 +1,6 @@
 //! Branch refusals from the actual host scheduler with only external commands substituted.
 use super::run;
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_phases_for_scope, native_stage_evidence, verify_passing_phases,
 };
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};

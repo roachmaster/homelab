@@ -4,7 +4,7 @@ use forge_clients::fs::{FsConfig, MemoryFsClient};
 use forge_clients::process::{MemoryProcessSession, SessionSpyRecorder, StreamKind};
 use forge_core::bootstrap::Registry;
 use forge_core::provider::Factory;
-use forge_jenkins::native_policy::NATIVE_PROFILE;
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;

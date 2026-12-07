@@ -2,7 +2,7 @@
 use super::*;
 use crate::cicd_artifacts::StageEvidenceParams;
 use crate::native_ci_proofs::PassProofRead;
-use forge_jenkins::{
+use forge_ci_common::{
     native_policy, pipeline_policy::branch_line_threshold, workspace_coverage::measured_receipt,
 };
 
@@ -37,7 +37,7 @@ impl NativeJenkinsVerification {
                     .ok()
                     .filter(|bytes| sha256_hex(bytes) == digest)
             })
-            .and_then(|bytes| forge_jenkins::strict_json::strict_parse(&bytes).ok())
+            .and_then(|bytes| forge_ci_common::strict_json::strict_parse(&bytes).ok())
             .filter(Value::is_object);
         let full_receipt = protected.as_ref().unwrap_or(receipt);
         let log_bytes = full_receipt["log_sha256"].as_str().and_then(|digest| {

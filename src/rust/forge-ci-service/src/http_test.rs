@@ -7,7 +7,7 @@ use forge_clients::fs::MemoryFsClient;
 use forge_clients::process::MemoryProcessSession;
 use forge_core::bootstrap::Registry;
 use forge_core::provider::Factory;
-use forge_jenkins::pipeline_policy::PipelineScope;
+use forge_ci_common::pipeline_policy::PipelineScope;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 fn raw_http(addr: SocketAddr, req: &str) -> (u16, String, String) {

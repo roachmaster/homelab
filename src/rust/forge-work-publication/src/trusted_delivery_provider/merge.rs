@@ -111,7 +111,7 @@ impl TrustedDeliveryPort {
             return Ok(json!({"status":"pending","receipt":observed,
                 "summary":"Main still matches the verified base. The same merge awaits fresh write admission."}));
         }
-        if self.config.verification_profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+        if self.config.verification_profile == forge_ci_common::native_policy::NATIVE_PROFILE {
             let action = validate_uid(verification["action_id"].as_str().unwrap_or_default())?;
             let bytes = self
                 .pass_files
@@ -120,7 +120,7 @@ impl TrustedDeliveryPort {
                     maximum_bytes: 262144,
                 })
                 .map_err(|error| DeliveryError::Unavailable(error.to_string()))?;
-            let protected = forge_jenkins::strict_json::strict_parse(&bytes).map_err(|_| {
+            let protected = forge_ci_common::strict_json::strict_parse(&bytes).map_err(|_| {
                 DeliveryError::value("Invalid protected workspace coverage receipt")
             })?;
             if sha256_hex(&bytes)
@@ -134,19 +134,19 @@ impl TrustedDeliveryPort {
                 || protected["expected_main"] != expected
                 || protected["branch_scope"] != verification["branch_scope"]
                 || !protected["branch_scope"].as_str().is_some_and(|scope| {
-                    forge_jenkins::native_policy::requires_workspace_line_coverage(scope)
+                    forge_ci_common::native_policy::requires_workspace_line_coverage(scope)
                         == Ok(true)
                 })
                 || protected["verification_profile"] != self.config.verification_profile
                 || protected["gate_manifest_sha256"] != request["gate_manifest_sha256"]
                 || protected["cleanup_confirmed"] != true
                 || protected["status"] != "passed"
-                || forge_jenkins::native_policy::verify_passing_phases(
+                || forge_ci_common::native_policy::verify_passing_phases(
                     protected["branch_scope"].as_str().unwrap_or_default(),
                     &protected,
                 )
                 .is_err()
-                || !forge_jenkins::workspace_coverage::qualifying_receipt(&protected)
+                || !forge_ci_common::workspace_coverage::qualifying_receipt(&protected)
             {
                 return value_error(
                     "Native merge requires passing candidate-bound workspace line coverage",

@@ -98,7 +98,7 @@ pub fn private_child_main() -> Result<(), String> {
         return Err("private_helper_arguments".into());
     }
     let raw = read_owned(Path::new(&args[0]), 0, 65536)?;
-    let value = forge_jenkins::strict_json::strict_parse(&raw).map_err(|_| "invalid_child_spec")?;
+    let value = forge_ci_common::strict_json::strict_parse(&raw).map_err(|_| "invalid_child_spec")?;
     let spec: ChildSpec = serde_json::from_value(value).map_err(|_| "invalid_child_spec")?;
     if spec.version != 2
         || spec.supervisor_pid <= 1

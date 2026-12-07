@@ -126,11 +126,11 @@ pub(crate) fn compatibility<
         }
     }
     let branch: Vec<_> =
-        forge_jenkins::native_policy::native_phases_for_scope("branch/compatibility")?
+        forge_ci_common::native_policy::native_phases_for_scope("branch/compatibility")?
             .into_iter()
             .map(|p| p.argv)
             .collect();
-    let main: Vec<_> = forge_jenkins::native_policy::native_phases_for_scope("main")?
+    let main: Vec<_> = forge_ci_common::native_policy::native_phases_for_scope("main")?
         .into_iter()
         .map(|p| p.argv)
         .collect();

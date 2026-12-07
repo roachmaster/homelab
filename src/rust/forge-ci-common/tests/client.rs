@@ -1,7 +1,7 @@
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::{
+use forge_ci_common::{
     register, Client, Config, Credentials, Error, HttpRequest, HttpResponse, Method, Request,
     Response, TransportError,
 };
@@ -182,7 +182,7 @@ fn folder_segments_and_form_are_encoded_without_changing_meaning() {
         .unwrap();
     assert_eq!(
         result,
-        Response::Queued(forge_jenkins::QueueReceipt { id: 7 })
+        Response::Queued(forge_ci_common::QueueReceipt { id: 7 })
     );
     let calls = calls.borrow();
     let wire = &calls[0];
@@ -900,7 +900,7 @@ fn build_page_bounds_reject_before_any_transport_and_keep_recent_api_unchanged()
         },
         Request::BuildPage {
             job: "suite".into(),
-            offset: forge_jenkins::MAX_BUILD_PAGE_OFFSET + 1,
+            offset: forge_ci_common::MAX_BUILD_PAGE_OFFSET + 1,
             limit: 50,
         },
         Request::BuildPage {
@@ -916,7 +916,7 @@ fn build_page_bounds_reject_before_any_transport_and_keep_recent_api_unchanged()
         assert_eq!(client.execute(request), Err(Error::InvalidRequest));
     }
     assert!(calls.borrow().is_empty());
-    for offset in [0, 50, forge_jenkins::MAX_BUILD_PAGE_OFFSET] {
+    for offset in [0, 50, forge_ci_common::MAX_BUILD_PAGE_OFFSET] {
         assert_eq!(
             Request::BuildPage {
                 job: "suite".into(),

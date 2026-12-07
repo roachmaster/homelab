@@ -47,7 +47,7 @@ impl Drop for Temp {
     }
 }
 fn config() -> Config {
-    serde_json::from_value(json!({"version":1,"result_version":4,"child_sha256":"b".repeat(64),"verification_profile":"forge-sdlc-jenkins-v4","verifier_sha256":"a".repeat(64),"policy_sha256":forge_jenkins::native_policy::native_policy_sha256(),"policy_path":"/opt/forge-ci/native-verifier-aaaaaaaaaaaaaaaa/policy.json","projects":["homelab"],"build_user":"forge_ci","submitter_user":"jenkins","spool_root":"/uncreated/ci-spool","results_root":"/uncreated/ci-results","work_root":"/uncreated/ci-work","toolchain":"/uncreated/toolchain","cargo_registry":"/uncreated/registry","node_modules":"/uncreated/node_modules","timeout_seconds":60,"require_main_ancestor":true,"cargo_cache":{"enabled":false}})).unwrap()
+    serde_json::from_value(json!({"version":1,"result_version":4,"child_sha256":"b".repeat(64),"verification_profile":"forge-sdlc-jenkins-v4","verifier_sha256":"a".repeat(64),"policy_sha256":forge_ci_common::native_policy::native_policy_sha256(),"policy_path":"/opt/forge-ci/native-verifier-aaaaaaaaaaaaaaaa/policy.json","projects":["homelab"],"build_user":"forge_ci","submitter_user":"jenkins","spool_root":"/uncreated/ci-spool","results_root":"/uncreated/ci-results","work_root":"/uncreated/ci-work","toolchain":"/uncreated/toolchain","cargo_registry":"/uncreated/registry","node_modules":"/uncreated/node_modules","timeout_seconds":60,"require_main_ancestor":true,"cargo_cache":{"enabled":false}})).unwrap()
 }
 fn request() -> ActionRequest {
     serde_json::from_value(json!({"version":4,"action_id":"00000000-0000-0000-0000-000000000001","workflow_id":"00000000-0000-0000-0000-000000000002","project_alias":"homelab","candidate_commit":"a".repeat(40),"candidate_tree":"b".repeat(40),"expected_main":"c".repeat(40),"gate_manifest_sha256":"forge-sdlc-jenkins-v4:branch/feature-codex-abc","bundle_sha256":"d".repeat(64),"verification_profile":"forge-sdlc-jenkins-v4","correlation_id":"00000000-0000-0000-0000-000000000003","branch_scope":"branch/feature-codex-abc"})).unwrap()
@@ -77,10 +77,10 @@ fn a_synchronized_named_branch_at_main_keeps_its_branch_gates_and_cache_scope() 
     spool.candidate_commit = spool.expected_main.clone();
     let branch = spool.branch_scope.clone();
     spool.validate(&spool.action_id, &config()).unwrap();
-    let policy = &forge_jenkins::native_policy::native_phases_for_scope(&branch).unwrap();
+    let policy = &forge_ci_common::native_policy::native_phases_for_scope(&branch).unwrap();
     assert!(policy.iter().any(|p| p.phase_id == "backend-memory"));
     assert!(!policy.iter().any(|p| p.phase_id == "browser-journeys"));
-    assert!(forge_jenkins::native_policy::requires_workspace_line_coverage(&branch).unwrap());
+    assert!(forge_ci_common::native_policy::requires_workspace_line_coverage(&branch).unwrap());
 
     spool.branch_scope = "main".into();
     assert_eq!(
@@ -88,7 +88,7 @@ fn a_synchronized_named_branch_at_main_keeps_its_branch_gates_and_cache_scope() 
         "native_gate_contract_mismatch"
     );
     spool.gate_manifest_sha256 =
-        forge_jenkins::native_policy::native_gate_contract("main").unwrap();
+        forge_ci_common::native_policy::native_gate_contract("main").unwrap();
     spool.candidate_commit = source.candidate_commit;
     assert_eq!(
         spool.validate(&spool.action_id, &config()).unwrap_err(),
@@ -111,7 +111,7 @@ fn admission_rejects_scope_identity_cache_and_unpinned_helpers() {
     bad.candidate_commit = bad.expected_main.clone();
     bad.branch_scope = "detached".into();
     bad.gate_manifest_sha256 =
-        forge_jenkins::native_policy::native_gate_contract("detached").unwrap();
+        forge_ci_common::native_policy::native_gate_contract("detached").unwrap();
     assert_eq!(
         bad.validate(&r.action_id, &c).unwrap_err(),
         "invalid_branch_scope"
@@ -360,7 +360,7 @@ fn installed_interfaces_describe_but_never_admit_private_flags_or_unstaged_execu
         let actual: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(
             actual,
-            forge_jenkins::native_policy::native_policy_descriptor()
+            forge_ci_common::native_policy::native_policy_descriptor()
         );
         for args in [
             vec!["--child", "/tmp/forged-spec"],
@@ -541,8 +541,8 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
     }
     let main = json!({"action_id":id.action_id,"candidate_commit":id.source_commit,"candidate_tree":id.source_tree,
         "artifact_export":portal,"release_build_inputs":receipt});
-    for role in forge_jenkins::release_inputs::roles() {
-        forge_jenkins::release_inputs::verify_role(
+    for role in forge_ci_common::release_inputs::roles() {
+        forge_ci_common::release_inputs::verify_role(
             &main,
             &raw,
             &role.name,
@@ -552,7 +552,7 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
     }
     let mut different = main.clone();
     different["candidate_tree"] = json!("d".repeat(40));
-    assert!(forge_jenkins::release_inputs::verify_role(
+    assert!(forge_ci_common::release_inputs::verify_role(
         &different,
         &raw,
         "ci",

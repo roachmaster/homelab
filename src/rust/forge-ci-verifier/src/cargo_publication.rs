@@ -55,7 +55,7 @@ struct Journal {
 }
 fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     serde_json::from_value(
-        forge_jenkins::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
+        forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
     )
     .map_err(|_| "invalid_cache_journal".into())
 }
@@ -218,11 +218,11 @@ pub fn recover(entry: &Path, owner: u32, group: u32) -> Result<(), String> {
         result["cache"]["publish_status"] = json!("rolled_back");
         result["cache"]["published_bytes"] = json!(0);
         result["cache"]["published_files"] = json!(0);
-        if result["verification_profile"] == forge_jenkins::native_policy::NATIVE_PROFILE {
+        if result["verification_profile"] == forge_ci_common::native_policy::NATIVE_PROFILE {
             let scope = result["branch_scope"]
                 .as_str()
                 .ok_or("cache_result_scope_missing")?;
-            let evidence = forge_jenkins::native_policy::native_stage_evidence(
+            let evidence = forge_ci_common::native_policy::native_stage_evidence(
                 scope,
                 &result["checks"],
                 Some("cancelled_or_timed_out"),

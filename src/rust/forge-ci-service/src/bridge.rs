@@ -4,8 +4,8 @@ use crate::ledger::{JenkinsShadowVerdict, LedgerError, RunRecord, RunStatus};
 use crate::supervisor::SupervisorEngine;
 use forge_core::bridge::{Bridge, DuplicateRoute, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header, Payload, RouteKey};
-use forge_jenkins::native_policy::NATIVE_PROFILE;
-use forge_jenkins::pipeline_policy::{
+use forge_ci_common::native_policy::NATIVE_PROFILE;
+use forge_ci_common::pipeline_policy::{
     plan_pipeline, PipelinePlan, PipelineScope, PIPELINE_PROFILE,
 };
 use serde::{Deserialize, Serialize};

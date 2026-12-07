@@ -9,8 +9,8 @@ use crate::runtime_release::{CompletedBuild, Input, RuntimeRole, SMOKE_RESULTS_R
 use forge_clients::fs::{FsService, MemoryFsClient};
 use forge_clients::process::{StdinPolicy, TimeoutPolicy};
 use forge_core::io_client::IoClient;
-use forge_jenkins::native_policy::{native_coverage, native_phases_for_scope};
-use forge_jenkins::pipeline_policy::{plan_pipeline, PipelineScope};
+use forge_ci_common::native_policy::{native_coverage, native_phases_for_scope};
+use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -87,7 +87,7 @@ fn receipt() -> Value {
         "checks": checks,
     });
     let phases =
-        forge_jenkins::native_policy::native_stage_evidence("main", &receipt["checks"], None)
+        forge_ci_common::native_policy::native_stage_evidence("main", &receipt["checks"], None)
             .unwrap();
     receipt
         .as_object_mut()

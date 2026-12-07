@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use tokio_postgres::types::ToSql;
 
 use forge_core::provider::Factory;
-use forge_jenkins::store::{JenkinsStoreError, SqlValue, ADVISORY_LOCK_SALT};
+use forge_ci_common::store::{JenkinsStoreError, SqlValue, ADVISORY_LOCK_SALT};
 
 use crate::boot::DatabaseSessionFactory;
 use crate::error::AdapterError;

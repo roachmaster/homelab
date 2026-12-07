@@ -1,6 +1,6 @@
 //! Native Jenkins ingress through the actual restricted PostgreSQL store.
 #![cfg(feature = "test-support")]
-use forge_jenkins::{
+use forge_ci_common::{
     config::parse_jenkins_config,
     events::{JenkinsEventEmit, JenkinsEventEmitParams},
     store::{JenkinsStoreError, JenkinsStorePort},
@@ -120,7 +120,7 @@ fn delivery_pages_keep_all_consumers_at_the_same_event_sequence() {
             0,
             10,
             Some("forge-native-candidate"),
-            Some(forge_jenkins::events::JenkinsEventKind::StageCompleted),
+            Some(forge_ci_common::events::JenkinsEventKind::StageCompleted),
             next.commit_sha.as_deref(),
         )
         .unwrap();

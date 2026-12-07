@@ -14,7 +14,7 @@ mod registry;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use forge_jenkins::provisioning::{
+use forge_ci_common::provisioning::{
     directory, install_file, read_owned, run, sha256_hex, JenkinsHttp,
 };
 use serde_json::{json, Map, Value};
@@ -85,7 +85,7 @@ fn pipeline_config(
         config_path
     };
     let config = match baseline.symlink_metadata() {
-        Ok(_) => forge_jenkins::strict_json::strict_parse(&read_owned(baseline, 0, 65536, 0o022)?)
+        Ok(_) => forge_ci_common::strict_json::strict_parse(&read_owned(baseline, 0, 65536, 0o022)?)
             .map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({
             "version":1, "build_user":"forge_ci", "submitter_user":operator,
@@ -618,7 +618,7 @@ fn execute_native(
     bundle.activate(Path::new(NATIVE_CONFIG), config)?;
     let receipt = json!({
         "status": "provisioned",
-        "profile": forge_jenkins::native_policy::NATIVE_PROFILE,
+        "profile": forge_ci_common::native_policy::NATIVE_PROFILE,
         "verifier_sha256": digest,
         "stage_token_source": token_source,
         "agent_restart_deferral": deferral,

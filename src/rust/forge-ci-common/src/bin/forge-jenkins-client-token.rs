@@ -12,7 +12,7 @@ use forge_clients::process::{
     SystemProcessClient, TeardownPolicy, TimeoutPolicy, UnixCredentials,
 };
 use forge_core::io_client::IoClient;
-use forge_jenkins::provisioning::{read_owned, utc_now_string, JenkinsHttp};
+use forge_ci_common::provisioning::{read_owned, utc_now_string, JenkinsHttp};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 
@@ -71,7 +71,7 @@ fn private_file(path: &Path, content: &[u8]) -> Result<(), String> {
     options
         .write(true)
         .create_new(true)
-        .custom_flags(forge_jenkins::provisioning::o_nofollow())
+        .custom_flags(forge_ci_common::provisioning::o_nofollow())
         .mode(0o600);
     let mut file = options.open(path).map_err(|error| error.to_string())?;
     file.write_all(content).map_err(|error| error.to_string())?;
@@ -102,7 +102,7 @@ fn install_file_as(path: &Path, content: &[u8], mode: u32) -> Result<(), String>
     options
         .write(true)
         .create_new(true)
-        .custom_flags(forge_jenkins::provisioning::o_nofollow())
+        .custom_flags(forge_ci_common::provisioning::o_nofollow())
         .mode(mode);
     let mut file = options
         .open(&temporary)
@@ -319,7 +319,7 @@ fn main_inner() -> Result<Map<String, Value>, String> {
         options
             .write(true)
             .create_new(true)
-            .custom_flags(forge_jenkins::provisioning::o_nofollow())
+            .custom_flags(forge_ci_common::provisioning::o_nofollow())
             .mode(0o600);
         let mut file = options.open(&staging).map_err(|error| error.to_string())?;
         file.write_all(

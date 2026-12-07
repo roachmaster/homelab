@@ -1,7 +1,7 @@
 //! Pure startup configuration and validation for `forge-ci-service`.
 
 use forge_clients::fs::FsOps;
-use forge_jenkins::strict_json::strict_parse;
+use forge_ci_common::strict_json::strict_parse;
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt;

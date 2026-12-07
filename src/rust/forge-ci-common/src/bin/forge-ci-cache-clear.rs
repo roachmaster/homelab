@@ -7,7 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use forge_jenkins::provisioning::read_owned;
+use forge_ci_common::provisioning::read_owned;
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{json, Map, Value};
 

@@ -53,7 +53,7 @@ fn binding_versions_follow_the_profile() {
         "forge-native-jenkins-v3"
     );
     assert_eq!(
-        binding_version(forge_jenkins::native_policy::NATIVE_PROFILE).unwrap(),
+        binding_version(forge_ci_common::native_policy::NATIVE_PROFILE).unwrap(),
         "forge-native-jenkins-v4"
     );
     assert!(binding_version("forge-sdlc-jenkins-unknown").is_err());

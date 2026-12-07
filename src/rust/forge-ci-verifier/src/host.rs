@@ -16,7 +16,7 @@ use crate::{ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, 
 use execution::{progress, BuildCommand};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_jenkins::native_policy::{
+use forge_ci_common::native_policy::{
     native_coverage, native_phases_for_scope, native_policy_descriptor, native_policy_sha256,
     native_stage_evidence,
 };
@@ -71,7 +71,7 @@ impl<P, E> VerificationHost<P, E> {
     }
 }
 fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
-    let value = forge_jenkins::strict_json::strict_parse(raw).map_err(|_| "invalid_json")?;
+    let value = forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_json")?;
     serde_json::from_value(value).map_err(|_| "invalid_closed_schema".into())
 }
 fn mark_cancelled(result: &mut Value, scope: &str) -> Result<(), String> {
@@ -462,7 +462,7 @@ impl<
                 },
             )?;
             if failure.is_none()
-                && forge_jenkins::native_policy::requires_workspace_line_coverage(
+                && forge_ci_common::native_policy::requires_workspace_line_coverage(
                     &request.branch_scope,
                 )?
             {

@@ -93,9 +93,9 @@ fn main() {
     };
 
     // Jenkins service + its event consumer.
-    let jenkins_config = match forge_jenkins::config::load_jenkins_config(
+    let jenkins_config = match forge_ci_common::config::load_jenkins_config(
         environ
-            .get(forge_jenkins::config::CONFIG_ENV_VAR)
+            .get(forge_ci_common::config::CONFIG_ENV_VAR)
             .map(String::as_str),
     ) {
         Ok(config) => config,
@@ -105,15 +105,15 @@ fn main() {
     let jenkins_service = match jenkins_config {
         Some(config) => {
             let store_config = config.clone();
-            let store_factory: forge_jenkins::consumer::StoreFactory = Arc::new(move || {
+            let store_factory: forge_ci_common::consumer::StoreFactory = Arc::new(move || {
                 let pg =
                     runner_pg_config(&store_config.owner).expect("runner database configuration");
                 Box::new(forge_postgres::ci_event_store::PgCiEventStore::new(
                     store_config.clone(),
                     pg,
-                )) as Box<dyn forge_jenkins::store::JenkinsStorePort>
+                )) as Box<dyn forge_ci_common::store::JenkinsStorePort>
             });
-            match forge_jenkins::api::create_jenkins_service(
+            match forge_ci_common::api::create_jenkins_service(
                 Some(config),
                 store_factory,
                 None,

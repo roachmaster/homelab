@@ -59,10 +59,10 @@ fn validate_main_evidence(
     {
         return Err("Protected main evidence changed".into());
     }
-    if request["verification_profile"] == forge_jenkins::native_policy::NATIVE_PROFILE
+    if request["verification_profile"] == forge_ci_common::native_policy::NATIVE_PROFILE
         && receipt["result"] == "SUCCESS"
     {
-        forge_jenkins::native_policy::verify_main_release_receipt(
+        forge_ci_common::native_policy::verify_main_release_receipt(
             &full,
             request["action_id"].as_str().unwrap_or_default(),
             request["candidate_commit"].as_str().unwrap_or_default(),
@@ -238,8 +238,8 @@ pub fn validate_request(job: &Value, request: &Value) -> Result<(), String> {
         }
     }
     let gate = request["gate_manifest_sha256"].as_str().unwrap_or_default();
-    if profile == forge_jenkins::native_policy::NATIVE_PROFILE
-        && gate != forge_jenkins::native_policy::native_gate_contract("main")?
+    if profile == forge_ci_common::native_policy::NATIVE_PROFILE
+        && gate != forge_ci_common::native_policy::native_gate_contract("main")?
     {
         return Err("Post-merge verification requires the native main gate".into());
     }
@@ -288,9 +288,9 @@ pub fn passed_receipt(request: &Value, receipt: &Value) -> bool {
             return false;
         }
     }
-    if profile == forge_jenkins::native_policy::NATIVE_PROFILE
-        && (forge_jenkins::native_policy::verify_passing_main_phases(receipt).is_err()
-            || !forge_jenkins::native_policy::native_gate_contract("main")
+    if profile == forge_ci_common::native_policy::NATIVE_PROFILE
+        && (forge_ci_common::native_policy::verify_passing_main_phases(receipt).is_err()
+            || !forge_ci_common::native_policy::native_gate_contract("main")
                 .is_ok_and(|contract| receipt["gate_manifest_sha256"] == contract))
     {
         return false;
@@ -352,7 +352,7 @@ pub fn stopped_receipt(request: &Value, receipt: &Value) -> bool {
         "branch_scope": "main",
         "correlation_id": request["correlation_id"],
     });
-    let version: i64 = if profile == forge_jenkins::native_policy::NATIVE_PROFILE {
+    let version: i64 = if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
         4
     } else if profile == EVENT_PROFILE {
         3
