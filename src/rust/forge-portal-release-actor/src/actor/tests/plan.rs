@@ -223,6 +223,314 @@ fn native_proof_rejects_legacy_ui_check_artifact_command() {
         "Artifact provenance mismatch"
     );
 }
+
+struct NativeReleaseSpec<'a> {
+    abi: i64,
+    release_id: &'a str,
+    verification_id: &'a str,
+    action_id: &'a str,
+    commit: &'a str,
+    tree: &'a str,
+    room_payload: &'a [u8],
+    yard_payload: &'a [u8],
+}
+
+fn write_native_v4_release_packet(ci: &Path, spec: &NativeReleaseSpec<'_>) -> (Value, Vec<u8>) {
+    let packet = ci.join(format!("{}.artifacts", spec.action_id));
+    std::fs::create_dir_all(packet.join("assets/game-assets/levels")).unwrap();
+    std::fs::create_dir_all(packet.join("bin")).unwrap();
+
+    let binary = format!("binary-{}", spec.commit).into_bytes();
+    std::fs::write(packet.join("bin/forge-ide-web-host"), &binary).unwrap();
+    let mut asset_files = Vec::new();
+    let mut packet_files: Vec<Value> = vec![json!({
+        "path": "bin/forge-ide-web-host",
+        "sha256": sha(&binary),
+        "byte_count": binary.len(),
+        "executable": true,
+    })];
+    let mut total: i64 = binary.len() as i64;
+    for name in CORE {
+        let content = format!("content-{}-{name}", spec.commit).into_bytes();
+        std::fs::write(packet.join("assets").join(name), &content).unwrap();
+        asset_files.push(json!({"path": name, "sha256": sha(&content)}));
+        packet_files.push(json!({
+            "path": format!("assets/{name}"),
+            "sha256": sha(&content),
+            "byte_count": content.len(),
+            "executable": false,
+        }));
+        total += content.len() as i64;
+    }
+
+    let assets_manifest = json!({
+        "format_version": 1,
+        "abi_version": spec.abi,
+        "files": asset_files,
+    });
+    let assets_raw = canonical(&assets_manifest);
+    std::fs::write(packet.join("assets/manifest.json"), &assets_raw).unwrap();
+    packet_files.push(json!({
+        "path": "assets/manifest.json",
+        "sha256": sha(&assets_raw),
+        "byte_count": assets_raw.len(),
+        "executable": false,
+    }));
+    total += assets_raw.len() as i64;
+
+    let game_manifest = json!({
+        "entries": {
+            "room-one": {
+                "path": "levels/room-one.json",
+                "sha256": sha(spec.room_payload),
+            },
+            "traversal-yard": {
+                "path": "levels/traversal-yard.json",
+                "sha256": sha(spec.yard_payload),
+            },
+        }
+    });
+    let game_manifest_raw = canonical(&game_manifest);
+    for (rel, bytes) in [
+        ("assets/game-assets/manifest.json", game_manifest_raw.as_slice()),
+        ("assets/game-assets/levels/room-one.json", spec.room_payload),
+        ("assets/game-assets/levels/traversal-yard.json", spec.yard_payload),
+    ] {
+        std::fs::write(packet.join(rel), bytes).unwrap();
+        packet_files.push(json!({
+            "path": rel,
+            "sha256": sha(bytes),
+            "byte_count": bytes.len(),
+            "executable": false,
+        }));
+        total += bytes.len() as i64;
+    }
+
+    let commands = artifact_commands_for_profile(forge_ci_common::native_policy::NATIVE_PROFILE);
+    assert_eq!(
+        commands[1],
+        json!({"argv": ["/usr/bin/make", "release-assets"], "returncode": 0})
+    );
+    let manifest = json!({
+        "version": 1,
+        "policy": "forge-portal-artifact-v1",
+        "action_id": spec.action_id,
+        "source_commit": spec.commit,
+        "source_tree": spec.tree,
+        "request_sha256": "c".repeat(64),
+        "commands": commands,
+        "files": packet_files,
+    });
+    let manifest_raw = canonical(&manifest);
+    std::fs::write(packet.join("manifest.json"), &manifest_raw).unwrap();
+
+    let phases: Vec<Value> = forge_ci_common::native_policy::native_phases_for_scope("main")
+        .unwrap()
+        .into_iter()
+        .enumerate()
+        .map(|(index, phase)| {
+            json!({
+                "index": index,
+                "phase_id": phase.phase_id,
+                "kind": phase.kind,
+                "argv": phase.argv,
+                "returncode": 0,
+            })
+        })
+        .collect();
+    let checks: Vec<Value> = phases
+        .iter()
+        .map(|phase| json!({"index": phase["index"], "argv": phase["argv"], "returncode": 0}))
+        .collect();
+    let gate_manifest = forge_ci_common::native_policy::native_gate_contract("main").unwrap();
+    let result = json!({
+        "action_id": spec.action_id,
+        "candidate_commit": spec.commit,
+        "candidate_tree": spec.tree,
+        "expected_main": spec.commit,
+        "gate_manifest_sha256": gate_manifest,
+        "branch_scope": "main",
+        "verification_profile": forge_ci_common::native_policy::NATIVE_PROFILE,
+        "status": "passed",
+        "version": 4,
+        "result_version": 4,
+        "cleanup_confirmed": true,
+        "checks": checks,
+        "phase_results": phases,
+        "failure": Value::Null,
+        "failure_kind": Value::Null,
+        "passed_kinds": [
+            "browser",
+            "compilation",
+            "formatting",
+            "lint",
+            "tests",
+            "verification"
+        ],
+        "coverage": forge_ci_common::native_policy::native_coverage("main").unwrap(),
+        "request_sha256": "c".repeat(64),
+        "artifact_export": {
+            "version": 1,
+            "policy": "forge-portal-artifact-v1",
+            "action_id": spec.action_id,
+            "source_commit": spec.commit,
+            "source_tree": spec.tree,
+            "manifest_sha256": sha(&manifest_raw),
+            "file_count": manifest["files"].as_array().unwrap().len(),
+            "total_bytes": total,
+        },
+    });
+    let result_raw = canonical(&result);
+    std::fs::write(ci.join(format!("{}.json", spec.action_id)), &result_raw).unwrap();
+
+    let job = json!({
+        "release_id": spec.release_id,
+        "verification_id": spec.verification_id,
+        "owner_id": "lrocha",
+        "project_alias": "homelab",
+        "commit_sha": spec.commit,
+        "tree_sha": spec.tree,
+        "ci_action_id": spec.action_id,
+        "ci_receipt_sha256": sha(&result_raw),
+        "gate_manifest_sha256": result["gate_manifest_sha256"],
+    });
+    (job, game_manifest_raw)
+}
+
+#[test]
+fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_assets() {
+    let mut fixture = release_fixture(4, 18);
+    let ci = fixture.actor.config.ci_results_root.clone();
+
+    let commit_n = "1".repeat(40);
+    let tree_n = "3".repeat(40);
+    let room_n: &[u8] = br#"{"level":"room-one","release":"n"}"#;
+    let yard_n: &[u8] = br#"{"level":"traversal-yard","release":"n"}"#;
+    let (job_n, game_manifest_n_raw) = write_native_v4_release_packet(
+        &ci,
+        &NativeReleaseSpec {
+            abi: 18,
+            release_id: "123e4567-e89b-12d3-a456-426614174100",
+            verification_id: "123e4567-e89b-12d3-a456-426614174102",
+            action_id: "123e4567-e89b-12d3-a456-426614174101",
+            commit: &commit_n,
+            tree: &tree_n,
+            room_payload: room_n,
+            yard_payload: yard_n,
+        },
+    );
+
+    let initial_current = fixture.actor.system.current().unwrap();
+    fixture.actor.system = Box::new(FakeSystem {
+        current: initial_current,
+        commit: commit_n,
+    });
+
+    let (_root_n, _manifest_sha_n, inventory_n) = fixture
+        .actor
+        .proof(&job_n)
+        .expect("Release N proof succeeds with make release-assets");
+    assert_eq!(inventory_n.len(), 10);
+    for required in [
+        "assets/game-assets/manifest.json",
+        "assets/game-assets/levels/room-one.json",
+        "assets/game-assets/levels/traversal-yard.json",
+    ] {
+        assert!(
+            inventory_n.contains_key(required),
+            "Release N inventory missing {required}"
+        );
+    }
+
+    let outcome_n = fixture
+        .actor
+        .invoke("plan", &job_n, None, Some(&fixture.authority))
+        .expect("Release N plan succeeds");
+    assert_eq!(outcome_n["status"], "planned");
+
+    let (state_dir_n, release_n) = fixture.actor.paths(&job_n);
+    let state_n = decode(&std::fs::read(state_dir_n.join("state.json")).unwrap()).unwrap();
+    assert_eq!(state_n["phase"], "prepared");
+    assert_eq!(
+        std::fs::read(release_n.join("assets/game-assets/manifest.json")).unwrap(),
+        game_manifest_n_raw
+    );
+    assert_eq!(
+        std::fs::read(release_n.join("assets/game-assets/levels/room-one.json")).unwrap(),
+        room_n
+    );
+    assert_eq!(
+        std::fs::read(release_n.join("assets/game-assets/levels/traversal-yard.json")).unwrap(),
+        yard_n
+    );
+
+    // Promote Release N to the live portal observation before planning Release N+1.
+    let mut live_n = Map::new();
+    let binary_n = release_n
+        .join("bin/forge-ide-web-host")
+        .to_string_lossy()
+        .into_owned();
+    live_n.insert("binary".to_string(), Value::String(binary_n.clone()));
+    live_n.insert("config".to_string(), state_n["live_config"].clone());
+    live_n.insert("pid".to_string(), json!(101));
+    live_n.insert("process_binary".to_string(), Value::String(binary_n));
+    live_n.insert("service_type".to_string(), Value::String("simple".into()));
+    live_n.insert("active_state".to_string(), Value::String("active".into()));
+    live_n.insert("sub_state".to_string(), Value::String("running".into()));
+    live_n.insert("startup_job".to_string(), json!(false));
+
+    let commit_n1 = "2".repeat(40);
+    let tree_n1 = "4".repeat(40);
+    let room_n1: &[u8] = br#"{"level":"room-one","release":"n+1"}"#;
+    let yard_n1: &[u8] = br#"{"level":"traversal-yard","release":"n+1"}"#;
+    let (job_n1, game_manifest_n1_raw) = write_native_v4_release_packet(
+        &ci,
+        &NativeReleaseSpec {
+            abi: 18,
+            release_id: "123e4567-e89b-12d3-a456-426614174200",
+            verification_id: "123e4567-e89b-12d3-a456-426614174202",
+            action_id: "123e4567-e89b-12d3-a456-426614174201",
+            commit: &commit_n1,
+            tree: &tree_n1,
+            room_payload: room_n1,
+            yard_payload: yard_n1,
+        },
+    );
+
+    fixture.actor.system = Box::new(FakeSystem {
+        current: live_n,
+        commit: commit_n1,
+    });
+
+    let (_root_n1, _manifest_sha_n1, inventory_n1) = fixture
+        .actor
+        .proof(&job_n1)
+        .expect("Release N+1 proof succeeds with make release-assets");
+    assert_eq!(inventory_n1.len(), 10);
+
+    let outcome_n1 = fixture
+        .actor
+        .invoke("plan", &job_n1, None, Some(&fixture.authority))
+        .expect("Release N+1 plan archives Release N cooked game-assets");
+    assert_eq!(outcome_n1["status"], "planned");
+
+    let (state_dir_n1, release_n1) = fixture.actor.paths(&job_n1);
+    let state_n1 = decode(&std::fs::read(state_dir_n1.join("state.json")).unwrap()).unwrap();
+    assert_eq!(state_n1["phase"], "prepared");
+    assert_eq!(
+        std::fs::read(release_n1.join("assets/game-assets/manifest.json")).unwrap(),
+        game_manifest_n1_raw
+    );
+
+    let archived_n = fixture.actor.config.replay_archive_root.join(sha(&game_manifest_n_raw));
+    assert_eq!(std::fs::read(archived_n.join("manifest.json")).unwrap(), game_manifest_n_raw);
+    assert_eq!(std::fs::read(archived_n.join("levels/room-one.json")).unwrap(), room_n);
+    assert_eq!(std::fs::read(archived_n.join("levels/traversal-yard.json")).unwrap(), yard_n);
+
+    // Direct archive replay against live Release N stays idempotent.
+    let current_n = fixture.actor.current().unwrap();
+    fixture.actor.archive(&current_n).unwrap();
+}
 fn plan_fixture(version: i64, abi: i64) {
     release_fixture(version, abi).prepare();
 }

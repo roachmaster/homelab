@@ -43,6 +43,18 @@ fn forge_repo_cli_offline_subcommands_cover_help_checks_and_delivery_errors() {
         .unwrap()
         .status
         .success());
+    assert!(bin()
+        .args(["release-assets", "--help"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!bin()
+        .args(["release-assets", "extra"])
+        .output()
+        .unwrap()
+        .status
+        .success());
     let ui_qa_bad = bin().args(["ui-qa", "extra"]).output().unwrap();
     assert_eq!(ui_qa_bad.status.code(), Some(2));
 

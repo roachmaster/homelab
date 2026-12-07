@@ -314,6 +314,46 @@ fn artifact_capture_rejects_escape_symlink_missing_and_unexplained_links() {
     );
 }
 #[test]
+fn seal_portal_artifacts_requires_all_three_cooked_game_assets() {
+    let required_game_assets = [
+        "game-assets/manifest.json",
+        "game-assets/levels/room-one.json",
+        "game-assets/levels/traversal-yard.json",
+    ];
+    let (_t, target, assets, results, id) = fixture();
+    let export = seal(&id, &target, &assets, &results).unwrap();
+    assert_eq!(export.file_count, 10);
+    let sealed = results.join(format!("{}.artifacts", id.action_id));
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(sealed.join("manifest.json")).unwrap()).unwrap();
+    let manifest_files = manifest["files"].as_array().unwrap();
+    for rel in required_game_assets {
+        assert_eq!(
+            fs::read(sealed.join("assets").join(rel)).unwrap(),
+            fs::read(assets.join(rel)).unwrap(),
+            "sealed game asset bytes mismatch for {rel}"
+        );
+        let expected_path = format!("assets/{rel}");
+        assert!(
+            manifest_files
+                .iter()
+                .any(|row| row["path"] == expected_path && row["executable"] == false),
+            "sealed manifest missing {expected_path}"
+        );
+    }
+
+    for omitted in required_game_assets {
+        let (_t, target, assets, results, id) = fixture();
+        fs::remove_file(assets.join(omitted)).unwrap();
+        assert_eq!(
+            seal(&id, &target, &assets, &results).unwrap_err(),
+            "artifact_assets_incomplete",
+            "omitting {omitted} must fail with artifact_assets_incomplete"
+        );
+        assert!(!results.join(format!("{}.artifacts", id.action_id)).exists());
+    }
+}
+#[test]
 fn cargo_host_accepts_only_exact_owned_alias_and_cancel_never_publishes() {
     let (_t, target, assets, results, id) = fixture();
     let host = target.join("release/forge-ide-web-host");
