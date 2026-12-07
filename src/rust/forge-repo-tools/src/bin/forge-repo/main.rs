@@ -300,7 +300,7 @@ fn run() -> Result<i32, CliError> {
             let crate_dir = if target.file_name().and_then(|n| n.to_str()) == Some("forge-core") {
                 target.to_path_buf()
             } else {
-                target.join("forge-core")
+                target.join("kernel/forge-core")
             };
             let findings = svc
                 .check_core_layers(Some(&crate_dir))

@@ -62,7 +62,7 @@ fn forge_repo_cli_offline_subcommands_cover_help_checks_and_delivery_errors() {
     let rust = root.join("src/rust");
 
     // Offline guard subcommands against a small crate subset (avoid full-tree scans inside unit tests)
-    let small_root = rust.join("forge-core");
+    let small_root = rust.join("kernel/forge-core");
     let _ = bin()
         .args(["check-imports", "--root", small_root.to_str().unwrap()])
         .output()

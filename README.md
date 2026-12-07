@@ -36,7 +36,7 @@ Start Forge capability and adapter work with [Wire Forge Providers](.agents/skil
 - [Implementation roadmap](docs/roadmap/forge-framework.md).
 - [Hosted system research and phased plan](docs/architecture/forge-system-plan.md): implemented local node/status and bounded jobs, plus a narrow authenticated network proof; remote deployment remains future.
 
-The [first Rust core](src/rust/README.md) now implements typed contracts, a synchronous shared bridge, factory/provider/lease primitives, independent I/O-client/task contracts, and atomic typed bootstrap registration with runnable optional-package consumers and focused tests. Optional [`forge-clients` disk and node modules](src/rust/forge-clients/README.md) add native filesystem inspection, client-local navigation and local node observation without shell commands. They are hosted system clients, not a bootable OS. Broader federation and framework automation remain proposals; authenticated durable jobs and managed writes now have separate concrete implementations; earlier repository reviews are not fresh build/test certifications.
+The [first Rust core](src/rust/README.md) now implements typed contracts, a synchronous shared bridge, factory/provider/lease primitives, independent I/O-client/task contracts, and atomic typed bootstrap registration with runnable optional-package consumers and focused tests. Optional [`forge-clients` disk and node modules](src/rust/kernel/forge-clients/README.md) add native filesystem inspection, client-local navigation and local node observation without shell commands. They are hosted system clients, not a bootable OS. Broader federation and framework automation remain proposals; authenticated durable jobs and managed writes now have separate concrete implementations; earlier repository reviews are not fresh build/test certifications.
 
 ## Forge GPU inference
 
@@ -95,7 +95,7 @@ browser prerequisites first; `make ui-qa` does not install or weaken browser sec
 Native/unit checks and injected faults remain distinct from actual browser-to-agent
 acceptance. Each run gets fresh ignored output rather than reusing stale evidence.
 
-The terminal discovers its selected registered commands and sends typed requests through the shared bridge. The [`forge_core::command` contract](src/rust/forge-core/src/command.rs) supplies names, help, named argument types and required/optional/default declarations; [`forge_core::task`](src/rust/forge-core/src/task.rs) remains an independent execution stereotype. `help COMMAND` or `COMMAND --help` describes an admitted catalog entry without running the business task/client. In a session, use `disk.pwd`, `disk.list`, `disk.cd PATH`, `disk.permissions PATH`, `node.info`, `node.status`, `help`, then `exit`. Directory changes persist only in that session, not the process or your parent shell. Paths in session input are literal remaining text—not shell quoting or expansion. [Usage, feature selection and exit codes](src/rust/control-plane/forge-local/TERMINAL.md) · [Application assembly](src/rust/control-plane/forge-local/README.md).
+The terminal discovers its selected registered commands and sends typed requests through the shared bridge. The [`forge_core::command` contract](src/rust/kernel/forge-core/src/command.rs) supplies names, help, named argument types and required/optional/default declarations; [`forge_core::task`](src/rust/kernel/forge-core/src/task.rs) remains an independent execution stereotype. `help COMMAND` or `COMMAND --help` describes an admitted catalog entry without running the business task/client. In a session, use `disk.pwd`, `disk.list`, `disk.cd PATH`, `disk.permissions PATH`, `node.info`, `node.status`, `help`, then `exit`. Directory changes persist only in that session, not the process or your parent shell. Paths in session input are literal remaining text—not shell quoting or expansion. [Usage, feature selection and exit codes](src/rust/control-plane/forge-local/TERMINAL.md) · [Application assembly](src/rust/control-plane/forge-local/README.md).
 
 **Implemented:** local node observations, command discovery, optional native disk navigation and [bounded local counter jobs](src/rust/control-plane/forge-local/JOBS.md). In one session use `jobs.submit KEY TOTAL`, copy its ID, then `jobs.inspect ID`, `jobs.step ID`, `jobs.cancel ID` and `jobs.list`. Only explicit stepping runs work; receipts are volatile and local owner labels are not authentication. Node status reports client-instance uptime/responding, not machine health. **Separate implemented slice:** authenticated durable jobs in `forge-jobs`. **Later:** generic remote execution and Raspberry Pi deployment.
 
@@ -141,9 +141,9 @@ Two real processes are tested on localhost with ephemeral credentials. The [serv
 
 ## Optional template rendering
 
-[`forge-template`](src/rust/forge-template/README.md) is a schema-checked,
+[`forge-template`](src/rust/kernel/forge-template/README.md) is a schema-checked,
 bounded Mustache-like renderer with method chains and 38 builtins, plus an opt-in
-[single-shot template CLI](src/rust/forge-template/CLI.md). It is not a project
+[single-shot template CLI](src/rust/kernel/forge-template/CLI.md). It is not a project
 generator or a command added to the separate Forge terminal.
 Default builtins are pure; custom methods are explicit trusted callbacks.
 It accepts capability-local typed values, returns a complete string or typed error,
@@ -162,7 +162,7 @@ cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-templa
 
 These Mermaid views cover the optional renderer library and its development
 example. The separate opt-in CLI now consumes the same public assembly API; its
-[execution and ownership flow](src/rust/forge-template/CLI.md#execution-and-ownership)
+[execution and ownership flow](src/rust/kernel/forge-template/CLI.md#execution-and-ownership)
 is documented alongside usage.
 
 ![Implemented optional template renderer architecture](docs/diagrams/mermaid/images/m09-template-architecture.svg)
@@ -180,7 +180,7 @@ this is not type checking or a full expression AST.
 
 ```bash
 cargo fetch --manifest-path src/rust/Cargo.toml --locked # first dependency setup
-make ide ARGS='inspect src/rust/forge-core'
+make ide ARGS='inspect src/rust/kernel/forge-core'
 ```
 
 ![Implemented Forge IDE inspection flow](docs/diagrams/mermaid/images/m11-ide-inspection.svg)

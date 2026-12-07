@@ -24,7 +24,7 @@ required-features = ["jetstream"]
 forge-core.workspace = true
 forge-ci-common.workspace = true
 forge-macros.workspace = true
-forge-clients = { path = "../forge-clients", features = ["process", "git"] }
+forge-clients = { path = "../kernel/forge-clients", features = ["process", "git"] }
 forge-work = { workspace = true, features = ["publication"] }
 forge-usage.workspace = true
 bytes = "1"
@@ -41,7 +41,7 @@ uuid = { version = "1", features = ["v4", "v5"] }
 nix = { version = "0.31", features = ["fs", "user", "signal"] }
 
 [dev-dependencies]
-forge-clients = { path = "../forge-clients", features = ["process", "git", "test-doubles"] }
+forge-clients = { path = "../kernel/forge-clients", features = ["process", "git", "test-doubles"] }
 
 [[bin]]
 name = "forge-pg-proxy"

@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 pub const CONSUMER_TARGETS: [&str; 3] = [
     "src/rust/portal/forge-remote-https/target",
     "src/rust/portal/forge-ide/target",
-    "src/rust/forge-template/target",
+    "src/rust/kernel/forge-template/target",
 ];
 
 fn cache_error(message: &str) -> WorkerError {

@@ -67,15 +67,15 @@ fn dead_code_profiles_and_synthetic_workspace_guards_run_offline() {
     // Synthetic minimal Rust workspace to cover check_imports, check_core_layers, affected_build
     let root = std::env::temp_dir().join(format!("frepo-syn-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let crate_src = root.join("src/rust/forge-core/src");
+    let crate_src = root.join("src/rust/kernel/forge-core/src");
     std::fs::create_dir_all(&crate_src).unwrap();
     std::fs::write(
         root.join("src/rust/Cargo.toml"),
-        "[workspace]\nmembers = [\"forge-core\"]\n",
+        "[workspace]\nmembers = [\"kernel/forge-core\"]\n",
     )
     .unwrap();
     std::fs::write(
-        root.join("src/rust/forge-core/Cargo.toml"),
+        root.join("src/rust/kernel/forge-core/Cargo.toml"),
         "[package]\nname = \"forge-core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .unwrap();
@@ -110,7 +110,7 @@ fn dead_code_profiles_and_synthetic_workspace_guards_run_offline() {
             ast_out: Some(root.join("ast.yaml")),
             ast_baseline: None,
             plan_out: Some(root.join("plan.yaml")),
-            explicit_files: vec!["src/rust/forge-core/src/alpha.rs".into()],
+            explicit_files: vec!["src/rust/kernel/forge-core/src/alpha.rs".into()],
         },
     );
     let _ = std::fs::remove_dir_all(&root);

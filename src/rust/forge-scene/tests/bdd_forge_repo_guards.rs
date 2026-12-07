@@ -215,11 +215,11 @@ fn steps() -> Steps<World> {
             "a caller can supply an in-memory forge-core tree where provider imports task",
             |w, _| {
                 w.fs.insert(
-                    "/repo/src/rust/forge-core/Cargo.toml",
+                    "/repo/src/rust/kernel/forge-core/Cargo.toml",
                     "[package]\nname = \"forge-core\"\nversion = \"0.1.0\"\n",
                 );
                 w.fs.insert(
-                    "/repo/src/rust/forge-core/src/lib.rs",
+                    "/repo/src/rust/kernel/forge-core/src/lib.rs",
                     "pub mod access;\npub mod bootstrap;\npub mod bridge;\npub mod command;\npub mod ingress;\npub mod io_client;\npub mod provider;\npub mod task;\n",
                 );
                 for m in [
@@ -230,11 +230,11 @@ fn steps() -> Steps<World> {
                     "ingress",
                     "io_client",
                 ] {
-                    w.fs.insert(&format!("/repo/src/rust/forge-core/src/{m}.rs"), "");
+                    w.fs.insert(&format!("/repo/src/rust/kernel/forge-core/src/{m}.rs"), "");
                 }
-                w.fs.insert("/repo/src/rust/forge-core/src/task.rs", "pub struct Job;\n");
+                w.fs.insert("/repo/src/rust/kernel/forge-core/src/task.rs", "pub struct Job;\n");
                 w.fs.insert(
-                    "/repo/src/rust/forge-core/src/provider.rs",
+                    "/repo/src/rust/kernel/forge-core/src/provider.rs",
                     "use crate::task::Job;\n",
                 );
                 Ok(())
@@ -373,7 +373,7 @@ fn steps() -> Steps<World> {
                         "dependencies": [{
                             "name": "forge-clients",
                             "kind": null,
-                            "path": "/repo/src/rust/forge-clients",
+                            "path": "/repo/src/rust/kernel/forge-clients",
                             "optional": false
                         }]
                     }),

@@ -31,7 +31,7 @@ Do not require copying a large example application, editing bridge internals, re
 
 Contract-only crates need not expose a registrar. An optional implementation crate should expose a reusable registrar when it participates in application assembly; it can own several cohesive factories rather than one crate per factory. A module need not be a separately published crate. A starter earns its dependency cost by making a real infrastructure integration easier to install and verify. Optional dependencies stay optional when the starter is absent.
 
-The optional [forge-clients disk module](../../src/rust/forge-clients/README.md) is a concrete example. Related low-level system clients share that crate as feature-gated modules, with focused modules/config/factories rather than a crate per operation. It is not a universal catch-all; `disk` and `node` are the hosted system modules.
+The optional [forge-clients disk module](../../src/rust/kernel/forge-clients/README.md) is a concrete example. Related low-level system clients share that crate as feature-gated modules, with focused modules/config/factories rather than a crate per operation. It is not a universal catch-all; `disk` and `node` are the hosted system modules.
 
 ## A module declaration should be inspectable
 
@@ -106,5 +106,5 @@ Task inputs and routing may remain in the consumer; the reusable startup recipe
 must not require copying its example. A separate Cargo consumer must import the
 public API, stage/freeze/create/use it and demonstrate dependency omission.
 See [Expose Forge Capability](../../.agents/skills/expose-forge-capability/SKILL.md)
-and the [template assembly reference](../../src/rust/forge-template/README.md#public-forge-integration).
+and the [template assembly reference](../../src/rust/kernel/forge-template/README.md#public-forge-integration).
 Contract-only and standalone utility packages do not need empty registrars.

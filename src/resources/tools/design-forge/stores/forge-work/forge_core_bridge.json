@@ -2,7 +2,7 @@
  "collaborators": [
   "forge_core_ingress"
  ],
- "file": "forge-core/src/bridge.rs (external - do not implement)",
+ "file": "kernel/forge-core/src/bridge.rs (external - do not implement)",
  "glossary": [
   "destination",
   "route"

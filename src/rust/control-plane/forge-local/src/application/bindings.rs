@@ -10,8 +10,8 @@ use std::cell::Cell;
 
 forge_macros::render_template!(
     "control-plane/forge-local/resources/discover_commands.yaml",
-    "forge-core/templates/command_catalog.tmpl",
-    "forge-core/resources/command_catalog.schema.yaml",
+    "kernel/forge-core/templates/command_catalog.tmpl",
+    "kernel/forge-core/resources/command_catalog.schema.yaml",
 );
 
 pub(crate) fn descriptor_for(

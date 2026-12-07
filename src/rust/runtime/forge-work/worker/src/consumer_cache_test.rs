@@ -18,7 +18,7 @@ const CACHED_TARGETS: [(&str, &str); 3] = [
         "consumer-target-forge-ide",
     ),
     (
-        "src/rust/forge-template/target",
+        "src/rust/kernel/forge-template/target",
         "consumer-target-forge-template",
     ),
 ];

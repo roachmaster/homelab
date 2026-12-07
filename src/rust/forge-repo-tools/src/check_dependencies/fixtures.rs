@@ -18,7 +18,7 @@ pub(super) fn verify_negative_fixtures(
             .push(json!({
                 "name": "forge-clients",
                 "kind": null,
-                "path": rust_root.join("forge-clients").to_string_lossy(),
+                "path": rust_root.join("kernel/forge-clients").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("core-to-implementation edge", bad));
@@ -52,7 +52,7 @@ pub(super) fn verify_negative_fixtures(
             .push(json!({
                 "name": "forge-clients",
                 "kind": null,
-                "path": rust_root.join("forge-clients").to_string_lossy(),
+                "path": rust_root.join("kernel/forge-clients").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("renderer runtime dependency", bad));

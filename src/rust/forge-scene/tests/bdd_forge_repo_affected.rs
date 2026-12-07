@@ -288,11 +288,11 @@ fn steps() -> Steps<World> {
                     "modules": [{
                         "id": "crate:forge-core",
                         "kind": "rust_crate",
-                        "path": "src/rust/forge-core",
+                        "path": "src/rust/kernel/forge-core",
                         "portal_member": false,
-                        "target_src_paths": ["src/rust/forge-core/src/lib.rs"],
+                        "target_src_paths": ["src/rust/kernel/forge-core/src/lib.rs"],
                         "files": [{
-                            "path": "src/rust/forge-core/src/lib.rs",
+                            "path": "src/rust/kernel/forge-core/src/lib.rs",
                             "status": "parse_error",
                             "modules": [],
                             "includes": [],
@@ -394,8 +394,8 @@ fn main_build_includes_transitive_dependents_and_declared_root_expands_workspace
     let mut graph = chain_graph(true);
     graph["modules"].as_array_mut().unwrap().extend([
         json!({
-            "id": "crate:forge-core", "kind": "rust_crate", "path": "src/rust/forge-core",
-            "portal_member": false, "files": [{"path": "src/rust/forge-core/src/lib.rs"}],
+            "id": "crate:forge-core", "kind": "rust_crate", "path": "src/rust/kernel/forge-core",
+            "portal_member": false, "files": [{"path": "src/rust/kernel/forge-core/src/lib.rs"}],
         }),
         json!({
             "id": "crate:unrelated", "kind": "rust_crate", "path": "src/rust/unrelated",
@@ -412,7 +412,7 @@ fn main_build_includes_transitive_dependents_and_declared_root_expands_workspace
         leaf["commands"][0]["argv"].as_array().unwrap().last(),
         Some(&json!("--all-features"))
     );
-    let root = plan("src/rust/forge-core/src/lib.rs");
+    let root = plan("src/rust/kernel/forge-core/src/lib.rs");
     assert_eq!(root["root_crate_changes"], json!(["crate:forge-core"]));
     assert_eq!(
         root["selected_rust_crates"],

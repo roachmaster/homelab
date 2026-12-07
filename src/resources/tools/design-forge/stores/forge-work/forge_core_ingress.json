@@ -1,6 +1,6 @@
 {
  "collaborators": [],
- "file": "forge-core/src/ingress.rs (external - do not implement)",
+ "file": "kernel/forge-core/src/ingress.rs (external - do not implement)",
  "glossary": [
   "destination",
   "route"

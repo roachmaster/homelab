@@ -951,11 +951,11 @@ mod tests {
             "modules": [{
                 "id": "crate:forge-core",
                 "kind": "rust_crate",
-                "path": "src/rust/forge-core",
+                "path": "src/rust/kernel/forge-core",
                 "portal_member": false,
-                "target_src_paths": ["src/rust/forge-core/src/lib.rs"],
+                "target_src_paths": ["src/rust/kernel/forge-core/src/lib.rs"],
                 "files": [{
-                    "path": "src/rust/forge-core/src/lib.rs",
+                    "path": "src/rust/kernel/forge-core/src/lib.rs",
                     "sha256": "aaa",
                     "status": "parsed",
                     "modules": [],

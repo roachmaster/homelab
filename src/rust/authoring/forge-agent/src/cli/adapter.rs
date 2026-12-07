@@ -13,8 +13,8 @@ use std::{
 
 forge_macros::render_template!(
     "authoring/forge-agent/resources/cli_commands.yaml",
-    "forge-core/templates/command_catalog.tmpl",
-    "forge-core/resources/command_catalog.schema.yaml",
+    "kernel/forge-core/templates/command_catalog.tmpl",
+    "kernel/forge-core/resources/command_catalog.schema.yaml",
 );
 pub(crate) fn help_text() -> String {
     let mut s=String::from("Forge agent — configured read-only remote inspection\n\nUsage:\n  forge-agent serve --config FILE [--max-connections N]\n  forge-agent node.info --config FILE --node NAME\n  forge-agent inspect --config FILE --node NAME --project ALIAS\n  forge-agent --help\n\n");

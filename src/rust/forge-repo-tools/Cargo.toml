@@ -11,7 +11,7 @@ test-doubles = []
 [dependencies]
 forge-core.workspace = true
 forge-macros.workspace = true
-forge-clients = { path = "../forge-clients", features = ["process"] }
+forge-clients = { path = "../kernel/forge-clients", features = ["process"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 serde = { version = "1", features = ["derive"] }
@@ -22,7 +22,7 @@ toml = { version = "1.2.3", default-features = false, features = ["std", "serde"
 syn = { version = "2", features = ["full", "visit"] }
 
 [dev-dependencies]
-forge-clients = { path = "../forge-clients", features = ["process", "test-doubles"] }
+forge-clients = { path = "../kernel/forge-clients", features = ["process", "test-doubles"] }
 
 [lints]
 workspace = true

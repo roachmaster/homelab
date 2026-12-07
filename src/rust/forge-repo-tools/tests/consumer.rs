@@ -209,24 +209,24 @@ fn import_checker_enforces_r1_through_r8_over_memfs() {
 fn core_layers_allows_valid_dag_and_rejects_forbidden_edge_and_root_glob() {
     let fs = MemFs::with_files(&[
         (
-            "/ws/forge-core/Cargo.toml",
+            "/ws/kernel/forge-core/Cargo.toml",
             "[package]\nname = \"forge-core\"\nversion = \"0.1.0\"\n",
         ),
         (
-            "/ws/forge-core/src/lib.rs",
+            "/ws/kernel/forge-core/src/lib.rs",
             "pub mod access;\npub mod bootstrap;\npub mod bridge;\npub mod command;\npub mod ingress;\npub mod io_client;\npub mod provider;\npub mod task;\n",
         ),
-        ("/ws/forge-core/src/access.rs", "use crate::ingress::Req;\n"),
-        ("/ws/forge-core/src/bootstrap.rs", "pub struct Reg;\n"),
-        ("/ws/forge-core/src/bridge.rs", "use crate::task::Work;\n"),
-        ("/ws/forge-core/src/command.rs", "pub struct Cmd;\n"),
-        ("/ws/forge-core/src/ingress.rs", "pub struct Req;\n"),
-        ("/ws/forge-core/src/io_client.rs", "pub trait Io {}\n"),
+        ("/ws/kernel/forge-core/src/access.rs", "use crate::ingress::Req;\n"),
+        ("/ws/kernel/forge-core/src/bootstrap.rs", "pub struct Reg;\n"),
+        ("/ws/kernel/forge-core/src/bridge.rs", "use crate::task::Work;\n"),
+        ("/ws/kernel/forge-core/src/command.rs", "pub struct Cmd;\n"),
+        ("/ws/kernel/forge-core/src/ingress.rs", "pub struct Req;\n"),
+        ("/ws/kernel/forge-core/src/io_client.rs", "pub trait Io {}\n"),
         (
-            "/ws/forge-core/src/provider.rs",
+            "/ws/kernel/forge-core/src/provider.rs",
             "use crate::task::Work;\nfn bad() { let _ = crate::bootstrap::Reg; }\n",
         ),
-        ("/ws/forge-core/src/task.rs", "use crate::*;\npub struct Work;\n"),
+        ("/ws/kernel/forge-core/src/task.rs", "use crate::*;\npub struct Work;\n"),
     ]);
     let svc = build_service(
         RepoToolsConfig::for_rust_root("/ws"),

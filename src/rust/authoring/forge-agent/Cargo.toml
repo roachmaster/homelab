@@ -13,7 +13,7 @@ test-doubles = ["driver", "forge-clients/test-doubles"]
 [dependencies]
 forge-core.workspace = true
 forge-macros.workspace = true
-forge-clients = { path = "../../forge-clients", features = ["node"] }
+forge-clients = { path = "../../kernel/forge-clients", features = ["node"] }
 forge-ide = { path = "../../portal/forge-ide", default-features = false, features = ["remote", "yaml"] }
 forge-remote = { path = "../../portal/forge-remote" }
 forge-remote-https = { path = "../../portal/forge-remote-https", features = ["ide", "managed-writes"] }
@@ -27,7 +27,7 @@ driver-nix = { package = "nix", version = "0.30", features = ["fs", "user", "hos
 forge-ide = { path = "../../portal/forge-ide", default-features = false, features = ["managed-writes"] }
 
 [dev-dependencies]
-forge-clients = { path = "../../forge-clients", features = ["test-doubles"] }
+forge-clients = { path = "../../kernel/forge-clients", features = ["test-doubles"] }
 forge-ide-web-host = { path = "../../portal/forge-ide-web-host" }
 forge-scene = { path = "../../forge-scene" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }

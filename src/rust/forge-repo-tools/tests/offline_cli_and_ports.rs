@@ -32,12 +32,12 @@ fn forge_repo_cli_subcommands_cover_parsing_validation_and_static_checks_offline
     let tmp = temp_dir("forge-repo-cli");
     let rust_root = tmp.join("src/rust");
     let demo_src = rust_root.join("forge-demo/src");
-    let core_src = rust_root.join("forge-core/src");
+    let core_src = rust_root.join("kernel/forge-core/src");
     std::fs::create_dir_all(&demo_src).unwrap();
     std::fs::create_dir_all(&core_src).unwrap();
     std::fs::write(
         rust_root.join("Cargo.toml"),
-        "[workspace]\nmembers = [\"forge-core\", \"forge-demo\"]\n",
+        "[workspace]\nmembers = [\"kernel/forge-core\", \"forge-demo\"]\n",
     )
     .unwrap();
     std::fs::write(
@@ -325,19 +325,19 @@ fn system_repo_fs_and_static_checkers_exercise_all_variants() {
 
     // Also run direct static checks on tmp workspace
     let ws = tmp.join("ws");
-    std::fs::create_dir_all(ws.join("src/rust/forge-core/src")).unwrap();
+    std::fs::create_dir_all(ws.join("src/rust/kernel/forge-core/src")).unwrap();
     std::fs::write(
         ws.join("src/rust/Cargo.toml"),
-        "[workspace]\nmembers = [\"forge-core\"]\n",
+        "[workspace]\nmembers = [\"kernel/forge-core\"]\n",
     )
     .unwrap();
     std::fs::write(
-        ws.join("src/rust/forge-core/src/lib.rs"),
+        ws.join("src/rust/kernel/forge-core/src/lib.rs"),
         "pub fn ok() {}\n",
     )
     .unwrap();
     let _ = check_workspace_imports(&fs, &ws);
-    let _ = check_core_layers(&fs, &ws.join("src/rust/forge-core"));
+    let _ = check_core_layers(&fs, &ws.join("src/rust/kernel/forge-core"));
     let _ = audit_postgres_connections(&fs, &ws);
     let sum_file = tmp.join("sum.txt");
     std::fs::write(

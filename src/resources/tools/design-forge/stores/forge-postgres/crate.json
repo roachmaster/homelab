@@ -2,7 +2,7 @@
  "package": "forge-postgres",
  "edition": "2021",
  "dependencies": [
-  "forge-core = { path = \"../forge-core\" }",
+  "forge-core = { path = \"../kernel/forge-core\" }",
   "forge-work = { path = \"../runtime/forge-work\" }",
   "chrono = \"0.4\"",
   "serde_json = \"1\"",

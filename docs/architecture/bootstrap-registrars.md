@@ -1,7 +1,7 @@
 # Bootstrap and cohesive factory registrars
 
 **Status: typed bootstrap is implemented and used by concrete hosts.** Reviewed
-against the repository on 18 November 2026. [`forge-core`](../../src/rust/forge-core/README.md)
+against the repository on 18 November 2026. [`forge-core`](../../src/rust/kernel/forge-core/README.md)
 provides atomic typed group registration, consuming validation/freeze and explicit
 assembly. Native disk, the HTTPS agent, generated browser host and
 durable jobs now consume the pattern. Automatic
@@ -16,7 +16,7 @@ The application chooses optional capability/implementation crates and supplies t
 
 A reusable implementation crate owns its concrete client, implementation dependencies, typed configuration (an enum when selecting supported modes), factories and registrar. It depends on the narrow contracts it implements; core never imports it. A caller needing another I/O mechanism selects another crate, not an extra dependency hidden in core. Pure computations need no I/O crate. Contract-only crates do not need meaningless registrars, and small coherent internals can remain modules.
 
-The goal is a simple application front door to installed capabilities, including tools that may eventually be remote—not merely argument parsing. CLI, HTTP, IPC and filesystem access are examples, not required integrations. The subsequently added [forge-clients disk module](../../src/rust/forge-clients/README.md) is a selected native filesystem client, not a mandatory integration.
+The goal is a simple application front door to installed capabilities, including tools that may eventually be remote—not merely argument parsing. CLI, HTTP, IPC and filesystem access are examples, not required integrations. The subsequently added [forge-clients disk module](../../src/rust/kernel/forge-clients/README.md) is a selected native filesystem client, not a mandatory integration.
 
 ## Configuration is not a command payload
 
@@ -36,7 +36,7 @@ A configuration enum can select only compatible implementations: fixed request/r
 
 ### Actual implemented composition
 
-The [local application](../../src/rust/control-plane/forge-local/src/application.rs) calls two reusable registrars: the [node client](../../src/rust/forge-clients/src/node/mod.rs) and the optional [disk client](../../src/rust/forge-clients/src/disk/mod.rs). Reduced from that executable path (error mapping and the jobs group omitted):
+The [local application](../../src/rust/control-plane/forge-local/src/application.rs) calls two reusable registrars: the [node client](../../src/rust/kernel/forge-clients/src/node/mod.rs) and the optional [disk client](../../src/rust/kernel/forge-clients/src/disk/mod.rs). Reduced from that executable path (error mapping and the jobs group omitted):
 
 ```rust,ignore
 let node = node::register(NodeConfig::Local { id: config.node_id })?;

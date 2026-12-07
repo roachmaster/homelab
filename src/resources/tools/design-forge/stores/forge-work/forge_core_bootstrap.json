@@ -1,6 +1,6 @@
 {
  "collaborators": [],
- "file": "forge-core/src/bootstrap.rs (external - do not implement)",
+ "file": "kernel/forge-core/src/bootstrap.rs (external - do not implement)",
  "glossary": [],
  "id": "forge_core_bootstrap",
  "invariants": [

@@ -686,7 +686,7 @@ fn is_double_colon(trees: &[TokenTree], idx: usize) -> bool {
 
 /// Check `forge-core`'s internal module DAG through the filesystem `IoClient` port.
 ///
-/// Accepts either `src/rust/forge-core` directly or `src/rust` (resolving `forge-core` beneath it).
+/// Accepts either `src/rust/kernel/forge-core` directly or `src/rust` (resolving `forge-core` beneath it).
 pub fn check_core_layers<F>(fs: &F, root: &Path) -> Result<Vec<CoreLayerFinding>, RepoToolError>
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
@@ -694,7 +694,7 @@ where
     let crate_dir = if root.file_name().and_then(|n| n.to_str()) == Some("forge-core") {
         root.to_path_buf()
     } else {
-        root.join("forge-core")
+        root.join("kernel/forge-core")
     };
     LayersChecker::new(fs, &crate_dir)?.run()
 }

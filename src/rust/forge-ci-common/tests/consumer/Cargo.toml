@@ -8,4 +8,4 @@ publish = false
 
 [dependencies]
 forge-ci-common = { path = "../.." }
-forge-core = { path = "../../../forge-core" }
+forge-core = { path = "../../../kernel/forge-core" }
