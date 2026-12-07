@@ -2,6 +2,8 @@
 
 #[cfg(feature = "server")]
 use forge_core::io_client::IoClient;
+#[cfg(feature = "server")]
+use forge_postgres::boot::DatabaseSessionFactory;
 
 #[cfg(feature = "server")]
 use super::error::StoreError;
@@ -61,6 +63,12 @@ impl PgStudioStoreClient {
     pub fn new(dsn: String) -> Self {
         Self {
             store: Store::new(dsn),
+        }
+    }
+
+    pub fn with_sessions(sessions: DatabaseSessionFactory) -> Self {
+        Self {
+            store: Store::with_sessions(sessions),
         }
     }
 

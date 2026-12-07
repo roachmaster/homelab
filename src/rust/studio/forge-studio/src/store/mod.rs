@@ -1,8 +1,10 @@
 //! PostgreSQL admission, event history and attempt fencing for
-//! Forge Studio (studio_store.py). A synchronous facade over
-//! tokio-postgres: one connection per transaction, like the Python
-//! store. The DSN names Studio's own forge_game roles — this store
-//! deliberately does not use the forge_agent adapter.
+//! Forge Studio (`forge_game.builds` and `forge_game.build_events`).
+//!
+//! Under the `server` feature, persistence routes through `forge-postgres`'s
+//! `DatabaseSessionFactory` / `TransactionClient` / `Tx` / `DatabaseRow`
+//! surface using Studio's own `forge_game` roles (`forge_studio_api` and
+//! `forge_studio_worker`), keeping one short-lived transaction per operation.
 
 #[cfg(feature = "server")]
 mod admission;
@@ -19,6 +21,8 @@ mod rows;
 mod session;
 #[cfg(feature = "server")]
 mod strategies;
+#[cfg(all(test, feature = "server"))]
+mod tests;
 
 #[cfg(feature = "server")]
 pub use client::PgStudioStoreClient;
