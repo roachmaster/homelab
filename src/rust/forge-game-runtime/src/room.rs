@@ -7,7 +7,7 @@ use crate::level::{Level, LevelMode};
 use crate::physics::{
     Character, Contact, Horizontal, MotionFrame, MotionInput, TileGrid, Vector, TILE,
 };
-use crate::ring::Ring;
+use crate::util::Ring;
 use std::sync::Arc;
 
 #[cfg(test)]

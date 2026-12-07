@@ -1,4 +1,4 @@
-pub(super) struct Ring<T, const CAPACITY: usize> {
+pub(crate) struct Ring<T, const CAPACITY: usize> {
     records: [Option<T>; CAPACITY],
     first: usize,
     len: usize,
@@ -7,7 +7,7 @@ pub(super) struct Ring<T, const CAPACITY: usize> {
 }
 
 impl<T: Copy, const CAPACITY: usize> Ring<T, CAPACITY> {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             records: [None; CAPACITY],
             first: 0,
@@ -17,7 +17,7 @@ impl<T: Copy, const CAPACITY: usize> Ring<T, CAPACITY> {
         }
     }
 
-    pub(super) fn push(&mut self, record: impl FnOnce(u32) -> T) {
+    pub(crate) fn push(&mut self, record: impl FnOnce(u32) -> T) {
         let Some(sequence) = self.latest.checked_add(1) else {
             self.dropped = self.dropped.saturating_add(1);
             return;
@@ -32,19 +32,15 @@ impl<T: Copy, const CAPACITY: usize> Ring<T, CAPACITY> {
         }
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = T> + '_ {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = T> + '_ {
         (0..self.len).filter_map(|offset| self.records[(self.first + offset) % CAPACITY])
     }
 
-    pub(super) fn latest(&self) -> u32 {
+    pub(crate) fn latest(&self) -> u32 {
         self.latest
     }
 
-    pub(super) fn dropped(&self) -> u32 {
+    pub(crate) fn dropped(&self) -> u32 {
         self.dropped
     }
 }
-
-#[cfg(test)]
-#[path = "ring_test.rs"]
-mod tests;
