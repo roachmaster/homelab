@@ -1,4 +1,8 @@
-use super::*;
+use crate::physics::character::RUN_SPEED;
+use crate::physics::{
+    cast_ray, sweep_tiles, Character, Collider, Horizontal, MotionInput, MotionPhase, Normal,
+    TileGrid, Vector, TILE,
+};
 
 struct Grid {
     added: &'static [(u32, u32)],
