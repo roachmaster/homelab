@@ -4,9 +4,8 @@ mod boot;
 mod cli;
 mod dispatch;
 mod error;
-mod host;
 
-pub(crate) use boot::config;
+pub(crate) use boot::{config, host};
 pub use cli::run;
 pub(crate) use error::assembly;
 pub use error::AppError;

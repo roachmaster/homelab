@@ -87,7 +87,7 @@ An empty project list supports node-only serving with the same registry type.
   a whole runtime-length alias catalog and stages **one `ProjectFactories` group**.
   It does not loop a type-growing `Registry<G>` at runtime, read roots or construct
   instances. `register_ide` is unchanged for individual consumers.
-- [`host`](src/host.rs) registers node, project, Unix managed writer, and gateway
+- [`host`](src/boot/host.rs) registers node, project, Unix managed writer, and gateway
   factory groups in one registry. After freeze, it constructs instances, retains
   each writable project's writer in a `Singleton`, and wires policy and bridge
   routes before publishing the listener. A startup failure drops previously
@@ -228,7 +228,7 @@ operations until the workspace is taken offline and its journal is archived.
 ## Implementation and evidence map
 
 - [Configuration](src/boot/config.rs) validates the project/peer write-grant agreement.
-- [Host assembly](src/host.rs) stages managed-writer recipes with node, project and
+- [Host assembly](src/boot/host.rs) stages managed-writer recipes with node, project and
   gateway groups, freezes, then creates and retains per-project writers.
 - [Dispatch](src/dispatch.rs) owns typed request/result sums and independent
   route/project checks; its focused tests reject a write missing either grant.
