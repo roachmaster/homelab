@@ -1,6 +1,15 @@
-use super::*;
+use super::super::{
+    capture_intent, cleanup_recorded_temporary_in, preserve_abandoned, record_temporary,
+    DeadlineGuard,
+};
+use crate::filesystem::write_new;
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::time::Duration;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::{Duration, Instant};
 #[test]
 fn deadline_cancels_without_polling_and_drop_joins_promptly() {
     let flag = Arc::new(AtomicBool::new(false));
