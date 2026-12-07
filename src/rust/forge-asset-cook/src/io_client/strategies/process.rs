@@ -1,8 +1,8 @@
 //! Bounded subprocess `IoClient` adapter for `forge-asset-cook`, delegating
 //! execution to `forge-clients`.
 
-use crate::error::CookError;
-use crate::ports::{RasterProcRequest, RasterProcResponse};
+use crate::io_client::error::CookError;
+use crate::io_client::ports::{RasterProcRequest, RasterProcResponse};
 use forge_clients::boot::FacadeProvider;
 use forge_clients::process::{
     EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, StdioPolicy,
@@ -98,7 +98,3 @@ impl IoClient for SystemRasterProcess {
         execute_with(&SystemProcessClient::allowing_unbounded(), request)
     }
 }
-
-#[cfg(test)]
-#[path = "process_test.rs"]
-mod tests;

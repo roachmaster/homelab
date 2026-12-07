@@ -1,44 +1,13 @@
-//! Driven `IoClient` ports and native filesystem adapter for `forge-asset-cook`.
+//! Native filesystem `IoClient` adapter for `forge-asset-cook`.
 
-use crate::error::CookError;
+use crate::io_client::error::CookError;
+use crate::io_client::ports::{AssetFsRequest, AssetFsResponse};
 use forge_core::io_client::IoClient;
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// Filesystem operations required by `forge-asset-cook`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AssetFsRequest {
-    ReadBytes(PathBuf),
-    WriteBytes { path: PathBuf, bytes: Vec<u8> },
-    CopyFile { from: PathBuf, to: PathBuf },
-    CreateDirAll(PathBuf),
-    ListDir(PathBuf),
-    IsDir(PathBuf),
-    IsSymlink(PathBuf),
-    Exists(PathBuf),
-    ReadLink(PathBuf),
-    SymlinkDir { target: PathBuf, link: PathBuf },
-    Rename { from: PathBuf, to: PathBuf },
-    RemoveDir(PathBuf),
-    RemoveDirAll(PathBuf),
-    CreateTempDir { parent: PathBuf, prefix: String },
-    ResolveExecutable(String),
-}
-
-/// Typed responses returned by the `forge-asset-cook` filesystem `IoClient`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AssetFsResponse {
-    Bytes(Vec<u8>),
-    Entries(Vec<String>),
-    Bool(bool),
-    Path(PathBuf),
-    OptionalPath(Option<PathBuf>),
-    Unit,
-}
 
 /// Production filesystem adapter implementing `IoClient`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -188,20 +157,4 @@ fn is_executable(path: &Path) -> bool {
     {
         true
     }
-}
-
-/// Bounded external rasterizer subprocess request (`gdk-pixbuf-thumbnailer`, `magick`/`convert`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RasterProcRequest {
-    pub program: String,
-    pub args: Vec<String>,
-    pub env_overrides: BTreeMap<String, String>,
-}
-
-/// Captured stdout/stderr/exit status from external rasterizer subprocesses.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RasterProcResponse {
-    pub exit_code: i32,
-    pub stdout: String,
-    pub stderr: String,
 }
