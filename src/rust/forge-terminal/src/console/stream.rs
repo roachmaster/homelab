@@ -1,33 +1,10 @@
-//! Synchronous terminal I/O boundary. Requests contain already prepared text.
-use forge_core::bootstrap::PreparedGroup;
+//! Owns injected streams. No global input/output, retries, threads or shell.
+use super::request::{ConsoleRequest, ConsoleResponse, InputLine, MAX_LINE_BYTES};
 use forge_core::io_client::IoClient;
-use forge_core::provider::Factory;
 use std::{
     cell::RefCell,
-    convert::Infallible,
     io::{self, BufRead, Write},
 };
-
-/// Maximum session input bytes, excluding a trailing LF or CRLF.
-pub const MAX_LINE_BYTES: usize = 4096;
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ConsoleRequest {
-    ReadLine,
-    WriteOut(String),
-    WriteErr(String),
-}
-#[derive(Debug, PartialEq, Eq)]
-pub enum InputLine {
-    Line(String),
-    End,
-    Rejected(&'static str),
-}
-#[derive(Debug, PartialEq, Eq)]
-pub enum ConsoleResponse {
-    Input(InputLine),
-    Written,
-}
 
 struct Streams<R, W, E> {
     input: R,
@@ -43,27 +20,6 @@ pub struct StreamConsole<R, W, E> {
     streams: RefCell<Streams<R, W, E>>,
 }
 
-pub type StdioConsole =
-    StreamConsole<io::StdinLock<'static>, io::StdoutLock<'static>, io::StderrLock<'static>>;
-
-pub struct StdioFactory;
-
-impl Factory<StdioConsole> for StdioFactory {
-    type Error = Infallible;
-
-    fn create(&self) -> Result<StdioConsole, Self::Error> {
-        Ok(StreamConsole::new(
-            io::stdin().lock(),
-            io::stdout().lock(),
-            io::stderr().lock(),
-        ))
-    }
-}
-
-pub fn register_stdio(
-) -> Result<PreparedGroup<StdioFactory>, forge_core::bootstrap::RegistrationError> {
-    PreparedGroup::new("terminal.stdio", &["terminal.console"], &[], StdioFactory)
-}
 impl<R, W, E> StreamConsole<R, W, E> {
     pub fn new(input: R, output: W, errors: E) -> Self {
         Self {
