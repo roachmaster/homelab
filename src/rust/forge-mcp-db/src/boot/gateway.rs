@@ -81,7 +81,3 @@ pub fn assemble_gateway(
     }
     Ok(Arc::new(app))
 }
-
-#[cfg(test)]
-#[path = "tests/gateway.rs"]
-mod tests;

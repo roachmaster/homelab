@@ -1,9 +1,9 @@
 //! The gateway uses the selected query client for bound and paged reads.
 
-use super::*;
 use crate::backend::{Cell, Param, QueryOutcome, SqlQueryRequest, ToolError};
+use crate::boot::assemble_backend_with;
 use forge_core::io_client::IoClient;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct QueryDouble(Mutex<Vec<SqlQueryRequest>>);

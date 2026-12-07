@@ -1,14 +1,20 @@
 //! Boot registry and factory conformance tests for `forge-mcp-db`.
 
-use super::*;
-use crate::backend::Cell;
+use crate::backend::{Cell, QueryOutcome};
 use crate::boot::memory::{
     MemoryOAuthStore, MemorySeed, MemorySqlClient, MemoryTasks, MemoryTokenStore,
 };
+use crate::boot::{
+    memory, register, register_with, BootError, Config, OAuthStoreRequest, OAuthStoreResponse,
+    SqlQueryRequest, TokenStoreRequest, TokenStoreResponse, GROUP_ID, PG_SESSION_BINDING,
+    TASK_READ_BINDING,
+};
 use crate::task_read::TaskSection;
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton, Transient};
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 use serde_json::json;
+use std::sync::Arc;
 use uuid::Uuid;
 
 // Conformance Test 1: register() performs zero I/O (bad paths pass register, fail at create)
