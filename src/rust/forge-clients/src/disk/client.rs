@@ -19,6 +19,8 @@ use std::{
     sync::Mutex,
 };
 
+/// Binding identifier published when the `disk` client is enabled in `FacadeConfig`.
+pub const DISK_BINDING: &str = "forge.clients.disk";
 pub const CLIENT_BINDING: &str = "system.disk.client";
 
 /// Startup values supplied by composition, never read from the environment here.
