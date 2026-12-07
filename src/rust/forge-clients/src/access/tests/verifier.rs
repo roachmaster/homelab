@@ -1,9 +1,9 @@
 //! Signed synthetic assertions, with only their public key stored in the repository.
-use super::*;
+use crate::access::{AccessPrincipal, AccessVerifier};
 use serde_json::{json, Value};
 fn fixtures() -> Value {
     serde_json::from_str(include_str!(
-        "../../../tests/fixtures/cloudflare-access.json"
+        "../../../../tests/fixtures/cloudflare-access.json"
     ))
     .unwrap()
 }

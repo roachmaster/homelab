@@ -201,6 +201,3 @@ impl AccessVerifier {
 fn identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= 256 && s.bytes().all(|b| b.is_ascii_graphic())
 }
-
-#[cfg(test)]
-mod tests;
