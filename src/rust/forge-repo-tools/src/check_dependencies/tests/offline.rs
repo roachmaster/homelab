@@ -1,5 +1,9 @@
 //! Offline dependency-check tests over scripted process responses.
 
+use super::super::check::{
+    playtest_wasm_rule, verify_wasm_expansion_rule, verify_zero_wasm_expansion_rules,
+    ZERO_WASM_EXPANSION_RULES,
+};
 use super::super::policy::{
     ProfileCheckKind, CONSUMER_PROFILES, LOCAL_FEATURE_PROFILES, WASM_PLAYTEST_PROFILE,
     WORKSPACE_MEMBERS,
@@ -265,4 +269,103 @@ pub(crate) fn validate_packages_resolves_nested_sub_compartment_manifest_paths()
     // An invalid empty manifest_path fails closed.
     nested.get_mut("forge-core").unwrap()["manifest_path"] = json!("");
     assert!(validate_packages(&nested, root).is_err());
+}
+
+#[test]
+pub(crate) fn zero_wasm_expansion_rules_skip_absent_and_native_and_enforce_present_web_crates() {
+    let root = Path::new("/repo/src/rust");
+
+    // Current workspace metadata: forge-ui-web/forge-portal-web/forge-studio-web absent,
+    // forge-studio is a native lib (not cdylib) -> zero cargo tree calls.
+    let base = valid_packages(root);
+    let proc_skip = MemoryRepoProcess::default();
+    verify_zero_wasm_expansion_rules(&proc_skip, root, &base, ZERO_WASM_EXPANSION_RULES).unwrap();
+    assert_eq!(proc_skip.call_count(), 0);
+
+    // When forge-ui-web, forge-portal-web, and cdylib forge-studio are present,
+    // identical native and wasm32 trees pass.
+    let mut with_web = base.clone();
+    for pkg in ["forge-ui-web", "forge-portal-web"] {
+        with_web.insert(
+            pkg.into(),
+            json!({
+                "name": pkg,
+                "targets": [{ "name": pkg, "kind": ["cdylib"], "crate_types": ["rlib", "cdylib"] }],
+            }),
+        );
+    }
+    with_web.insert(
+        "forge-studio".into(),
+        json!({
+            "name": "forge-studio",
+            "targets": [{ "name": "forge-studio", "kind": ["cdylib"], "crate_types": ["rlib", "cdylib"] }],
+        }),
+    );
+
+    let proc_ok = MemoryRepoProcess::default();
+    for pkg in ["forge-ui-web", "forge-portal-web", "forge-studio"] {
+        let tree = format!("{pkg}\nserde\n");
+        proc_ok.push_response(0, tree.as_bytes(), b"");
+        proc_ok.push_response(0, tree.as_bytes(), b"");
+    }
+    verify_zero_wasm_expansion_rules(&proc_ok, root, &with_web, ZERO_WASM_EXPANSION_RULES).unwrap();
+    assert_eq!(proc_ok.call_count(), 6);
+
+    // Any extra crate in the wasm32 tree is rejected.
+    let proc_bad = MemoryRepoProcess::default();
+    proc_bad.push_response(0, b"forge-ui-web\nserde\n", b"");
+    proc_bad.push_response(0, b"forge-ui-web\nserde\nsha2\n", b"");
+    let err =
+        verify_zero_wasm_expansion_rules(&proc_bad, root, &with_web, ZERO_WASM_EXPANSION_RULES)
+            .unwrap_err();
+    assert!(err.to_string().contains("forge-ui-web"), "got: {err}");
+}
+
+#[test]
+pub(crate) fn playtest_wasm_delta_rule_prefers_forge_playtest_web_and_enforces_exact_delta() {
+    let root = Path::new("/repo/src/rust");
+
+    // Before Wave 1 extraction, falls back to forge-ide-web.
+    let base = valid_packages(root);
+    let legacy = playtest_wasm_rule(&base).expect("legacy fallback rule");
+    assert_eq!(legacy.package, "forge-ide-web");
+
+    // Once forge-playtest-web exists, the delta check moves onto forge-playtest-web.
+    let mut with_playtest = base.clone();
+    with_playtest.insert(
+        "forge-playtest-web".into(),
+        json!({
+            "name": "forge-playtest-web",
+            "targets": [{ "name": "forge-playtest-web", "kind": ["cdylib"], "crate_types": ["rlib", "cdylib"] }],
+        }),
+    );
+    let rule = playtest_wasm_rule(&with_playtest).expect("playtest rule");
+    assert_eq!(rule.package, "forge-playtest-web");
+
+    // Exact WASM_PLAYTEST_PROFILE delta passes.
+    let proc_ok = MemoryRepoProcess::default();
+    proc_ok.push_response(0, b"forge-playtest-web\n", b"");
+    let mut wasm_tree = vec!["forge-playtest-web"];
+    wasm_tree.extend_from_slice(WASM_PLAYTEST_PROFILE);
+    proc_ok.push_response(0, wasm_tree.join("\n").as_bytes(), b"");
+    verify_wasm_expansion_rule(&proc_ok, root, &with_playtest, rule).unwrap();
+
+    // Native leak of forge-game-runtime fails.
+    let proc_leak = MemoryRepoProcess::default();
+    proc_leak.push_response(0, b"forge-playtest-web\nforge-game-runtime\n", b"");
+    proc_leak.push_response(0, wasm_tree.join("\n").as_bytes(), b"");
+    assert!(verify_wasm_expansion_rule(&proc_leak, root, &with_playtest, rule).is_err());
+
+    // Unexpected extra WASM crate fails.
+    let proc_extra = MemoryRepoProcess::default();
+    proc_extra.push_response(0, b"forge-playtest-web\n", b"");
+    let mut extra_wasm = wasm_tree;
+    extra_wasm.push("unexpected-crate");
+    proc_extra.push_response(0, extra_wasm.join("\n").as_bytes(), b"");
+    assert!(verify_wasm_expansion_rule(&proc_extra, root, &with_playtest, rule).is_err());
+
+    // Neither crate present skips gracefully.
+    let mut neither = base;
+    neither.remove("forge-ide-web");
+    assert!(playtest_wasm_rule(&neither).is_none());
 }

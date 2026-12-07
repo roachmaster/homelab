@@ -92,6 +92,132 @@ fn forge_subset(tree: &BTreeSet<String>) -> BTreeSet<String> {
         .collect()
 }
 
+/// Declarative rule governing `--target wasm32-unknown-unknown` dependency
+/// expansion for a workspace crate when present in workspace metadata.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WasmExpansionRule<'a> {
+    pub package: &'a str,
+    pub allowed_delta: &'a [&'a str],
+    pub forbidden_native: &'a [&'a str],
+    pub require_cdylib: bool,
+    pub violation_message: &'a str,
+}
+
+/// Crates that must have zero WASM dependency expansion (`wasm_tree == native_tree`)
+/// whenever present as WASM web crates in the active workspace policy.
+///
+/// `forge-studio` currently exists as a native server crate (`crate_types = ["lib"]`,
+/// no `cdylib`), so `require_cdylib: true` skips the native service cleanly while
+/// enforcing zero WASM expansion if a `cdylib` `forge-studio` (or `forge-studio-web`)
+/// crate is introduced in Wave 1.
+pub(super) const ZERO_WASM_EXPANSION_RULES: &[WasmExpansionRule<'static>] = &[
+    WasmExpansionRule {
+        package: "forge-ui-web",
+        allowed_delta: &[],
+        forbidden_native: &[],
+        require_cdylib: false,
+        violation_message: "forge-ui-web must have zero WASM dependency expansion",
+    },
+    WasmExpansionRule {
+        package: "forge-portal-web",
+        allowed_delta: &[],
+        forbidden_native: &[],
+        require_cdylib: false,
+        violation_message: "forge-portal-web must have zero WASM dependency expansion",
+    },
+    WasmExpansionRule {
+        package: "forge-studio-web",
+        allowed_delta: &[],
+        forbidden_native: &[],
+        require_cdylib: false,
+        violation_message: "forge-studio-web must have zero WASM dependency expansion",
+    },
+    WasmExpansionRule {
+        package: "forge-studio",
+        allowed_delta: &[],
+        forbidden_native: &[],
+        require_cdylib: true,
+        violation_message: "forge-studio must have zero WASM dependency expansion",
+    },
+];
+
+fn package_has_cdylib(pkg: &Value) -> bool {
+    pkg.get("targets")
+        .and_then(Value::as_array)
+        .is_some_and(|targets| {
+            targets.iter().any(|t| {
+                t.get("crate_types")
+                    .and_then(Value::as_array)
+                    .is_some_and(|types| types.iter().any(|ct| ct.as_str() == Some("cdylib")))
+            })
+        })
+}
+
+pub(super) fn playtest_wasm_rule(
+    packages: &BTreeMap<String, Value>,
+) -> Option<WasmExpansionRule<'static>> {
+    let package = if packages.contains_key("forge-playtest-web") {
+        "forge-playtest-web"
+    } else if packages.contains_key("forge-ide-web") {
+        "forge-ide-web"
+    } else {
+        return None;
+    };
+    Some(WasmExpansionRule {
+        package,
+        allowed_delta: WASM_PLAYTEST_PROFILE,
+        forbidden_native: &["forge-game-runtime", "sha2"],
+        require_cdylib: false,
+        violation_message:
+            "Only the playtest runtime and digest verifier may expand the default WASM profile",
+    })
+}
+
+pub(super) fn verify_wasm_expansion_rule<P>(
+    proc: &P,
+    rust_root: &Path,
+    packages: &BTreeMap<String, Value>,
+    rule: WasmExpansionRule<'_>,
+) -> Result<Option<(BTreeSet<String>, BTreeSet<String>)>, RepoToolError>
+where
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let Some(pkg) = packages.get(rule.package) else {
+        return Ok(None);
+    };
+    if rule.require_cdylib && !package_has_cdylib(pkg) {
+        return Ok(None);
+    }
+    let native = consumer_tree(proc, rust_root, rule.package, &[])?;
+    let wasm = consumer_tree(
+        proc,
+        rust_root,
+        rule.package,
+        &["--target", "wasm32-unknown-unknown"],
+    )?;
+    let mut expected_wasm = native.clone();
+    expected_wasm.extend(rule.allowed_delta.iter().map(|s| (*s).to_string()));
+    if intersects(&native, rule.forbidden_native) || wasm != expected_wasm {
+        return Err(RepoToolError::Violation(rule.violation_message.into()));
+    }
+    Ok(Some((native, wasm)))
+}
+
+pub(super) fn verify_zero_wasm_expansion_rules<P>(
+    proc: &P,
+    rust_root: &Path,
+    packages: &BTreeMap<String, Value>,
+    rules: &[WasmExpansionRule<'_>],
+) -> Result<(), RepoToolError>
+where
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    for &rule in rules {
+        verify_wasm_expansion_rule(proc, rust_root, packages, rule)?;
+    }
+    Ok(())
+}
+
 /// Run the full workspace dependency, negative-fixture, and consumer-profile guard.
 pub fn check_dependencies<P>(
     proc: &P,
@@ -151,35 +277,41 @@ where
         ));
     }
 
-    let portable = consumer_tree(proc, rust_root, "forge-ide-ui", &[])?;
-    let web_native = consumer_tree(proc, rust_root, "forge-ide-web", &[])?;
-    let wasm = consumer_tree(
-        proc,
-        rust_root,
-        "forge-ide-web",
-        &["--target", "wasm32-unknown-unknown"],
-    )?;
-    let mut expected_wasm = web_native.clone();
-    expected_wasm.extend(WASM_PLAYTEST_PROFILE.iter().map(|s| (*s).to_string()));
-    if intersects(&web_native, &["forge-game-runtime", "sha2"]) || wasm != expected_wasm {
-        return Err(RepoToolError::Violation(
-            "Only the playtest runtime and digest verifier may expand the default WASM profile"
-                .into(),
-        ));
-    }
-    let portable_and_web: BTreeSet<String> = portable.union(&web_native).cloned().collect();
-    let portable_and_wasm: BTreeSet<String> = portable.union(&wasm).cloned().collect();
-    if portable_and_web
-        .iter()
-        .any(|n| n.starts_with("forge-") && n != "forge-ide-ui" && n != "forge-ide-web")
-        || intersects(
-            &portable_and_wasm,
-            &["cap-std", "tokio", "rustls", "serde_yaml_ng"],
-        )
-    {
-        return Err(RepoToolError::Violation(
-            "Portable UI/WASM includes native/parser/generator dependencies".into(),
-        ));
+    verify_zero_wasm_expansion_rules(proc, rust_root, &packages, ZERO_WASM_EXPANSION_RULES)?;
+
+    if let Some(playtest_rule) = playtest_wasm_rule(&packages) {
+        let portable = if playtest_rule.package == "forge-ide-web"
+            && packages.contains_key("forge-ide-ui")
+        {
+            Some(consumer_tree(proc, rust_root, "forge-ide-ui", &[])?)
+        } else {
+            None
+        };
+        let Some((web_native, wasm)) =
+            verify_wasm_expansion_rule(proc, rust_root, &packages, playtest_rule)?
+        else {
+            unreachable!("playtest_wasm_rule only selects a present non-cdylib-gated package");
+        };
+        if let Some(portable) = portable {
+            let portable_and_web: BTreeSet<String> = portable.union(&web_native).cloned().collect();
+            let portable_and_wasm: BTreeSet<String> = portable.union(&wasm).cloned().collect();
+            if portable_and_web
+                .iter()
+                .any(|n| n.starts_with("forge-") && n != "forge-ide-ui" && n != "forge-ide-web")
+                || intersects(
+                    &portable_and_wasm,
+                    &["cap-std", "tokio", "rustls", "serde_yaml_ng"],
+                )
+            {
+                return Err(RepoToolError::Violation(
+                    "Portable UI/WASM includes native/parser/generator dependencies".into(),
+                ));
+            }
+        } else if intersects(&wasm, &["cap-std", "tokio", "rustls", "serde_yaml_ng"]) {
+            return Err(RepoToolError::Violation(
+                "Portable UI/WASM includes native/parser/generator dependencies".into(),
+            ));
+        }
     }
 
     let features = run_cargo(
