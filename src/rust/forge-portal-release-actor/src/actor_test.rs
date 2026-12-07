@@ -1,6 +1,10 @@
 use super::*;
+use crate::config::{
+    artifact_commands_for_profile, canonical, decode, main_checks, sha, v3_main_phases, CORE,
+};
 use crate::system::Probe;
-use std::os::unix::fs::DirBuilderExt;
+use serde_json::json;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "actor_lifecycle_test.rs"]
