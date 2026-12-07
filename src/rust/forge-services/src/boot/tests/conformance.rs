@@ -1,9 +1,15 @@
 //! Boot registry and factory conformance tests for `forge-services`.
 
-use super::*;
+use super::super::{
+    memory, register, register_with, register_with_facade, BootError, Config, ServiceRequest,
+    ServiceResponse, GROUP_ID, MANAGER_BINDING,
+};
 use crate::boot::memory::{MemorySeed, MemoryServiceClient};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
+use forge_clients::boot::FACADE_BINDING;
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{InstanceProvider, Singleton};
+use std::collections::BTreeMap;
 
 // Conformance Test 1: register() performs zero I/O (bad paths pass register, fail at create)
 #[test]
