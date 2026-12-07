@@ -1,7 +1,7 @@
 //! Conservative expression shapes. Custom methods and map lookups have dynamic
 //! results; those values are checked after execution, never treated as typed input.
+use super::expression::{Argument, Expression};
 use crate::{
-    expression::{Argument, Expression},
     methods::{error, MethodBudget},
     MethodRegistry, Schema, TemplateError, Value,
 };

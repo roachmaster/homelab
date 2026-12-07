@@ -6,7 +6,7 @@ use crate::{
 /// Immutable parsed syntax, reusable with different validated contexts/schemas.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Template {
-    nodes: Vec<crate::parser::Node>,
+    nodes: Vec<super::parser::Node>,
     limits: Limits,
 }
 impl Template {
@@ -19,7 +19,7 @@ impl Template {
             return Err(TemplateError::Limit("source bytes"));
         }
         Ok(Self {
-            nodes: crate::parser::parse(source, limits)?,
+            nodes: super::parser::parse(source, limits)?,
             limits,
         })
     }
@@ -39,7 +39,7 @@ impl Template {
         methods: &MethodRegistry,
     ) -> Result<String, TemplateError> {
         let work = model::validate(schema, context, self.limits)?;
-        crate::render::render(&self.nodes, context, schema, self.limits, work, methods)
+        super::render::render(&self.nodes, context, schema, self.limits, work, methods)
     }
     pub fn limits(&self) -> Limits {
         self.limits

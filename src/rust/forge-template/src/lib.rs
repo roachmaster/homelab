@@ -9,15 +9,11 @@
 pub mod assembly;
 #[cfg(feature = "cli")]
 pub mod cli;
-mod expression;
+mod engine;
 mod methods;
 mod model;
-mod parser;
-mod render;
-mod template;
-mod typing;
 mod util;
 
+pub use engine::{render, render_with_methods, Template};
 pub use methods::MethodRegistry;
 pub use model::{Field, Limits, Schema, TemplateError, Value};
-pub use template::{render, render_with_methods, Template};

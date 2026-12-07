@@ -1,7 +1,5 @@
-use crate::{
-    expression::{tag_end, Expression},
-    Limits, TemplateError,
-};
+use super::expression::{tag_end, Expression};
+use crate::{Limits, TemplateError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Node {
