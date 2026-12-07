@@ -40,14 +40,14 @@ fn sheet_start(id: &str, title: &str, initial_focus: &str, out: &mut String) {
     let title = escape(title);
     let _ = write!(out, "<dialog id=\"{id}\" class=\"fg-sheet\" data-sheet data-initial-focus=\"{}\" aria-labelledby=\"{id}-title\"><header class=\"fg-sheet-header\"><h2 id=\"{id}-title\">{title}</h2><button id=\"{id}-close\" class=\"fg-sheet-close\" type=\"button\" data-sheet-close=\"{id}\" aria-label=\"Close {title}\">×</button></header><div class=\"fg-sheet-body\">", escape(initial_focus));
 }
-pub(crate) fn emit(c: &Component, out: &mut String) {
+pub fn emit(c: &Component, out: &mut String) {
     match c {
         Component::BrandLink {
             id,
             label,
             document,
         } => {
-            let _ = write!(out, "<a id=\"{}\" class=\"fg-brand-link\" href=\"{}\" aria-label=\"{}\" data-workspace-navigation><span class=\"fg-mark\" aria-hidden=\"true\">F</span><h1>{}</h1></a>", escape(id), document.href(), escape(label), escape(label));
+            let _ = write!(out, "<a id=\"{}\" class=\"fg-brand-link\" href=\"{}\" aria-label=\"{}\" data-workspace-navigation><span class=\"fg-mark\" aria-hidden=\"true\">F</span><h1>{}</h1></a>", escape(id), escape(document.href()), escape(label), escape(label));
         }
         Component::BrandContext { id } => {
             let _ = write!(out, "<span id=\"{}\" class=\"fg-brand-context\" data-bind-text data-protected hidden></span>", escape(id));
@@ -63,6 +63,32 @@ pub(crate) fn emit(c: &Component, out: &mut String) {
             );
             children(items, out);
             out.push_str("</div>");
+        }
+        Component::LeaveDialog {
+            id,
+            title,
+            description,
+            stay_label,
+            confirm_label,
+        } => {
+            let id = escape(id);
+            let _ = write!(
+                out,
+                concat!(
+                    "<dialog id=\"{id}\" class=\"fg-leave-dialog\" data-leave-dialog aria-labelledby=\"{id}-heading\" aria-describedby=\"{id}-description\">",
+                    "<h2 id=\"{id}-heading\">{}</h2>",
+                    "<p id=\"{id}-description\">{}</p>",
+                    "<div class=\"fg-row\">",
+                    "<button id=\"{id}-stay\" class=\"fg-button-primary\" type=\"button\" data-leave-stay autofocus>{}</button>",
+                    "<button id=\"{id}-confirm\" type=\"button\" data-leave-confirm>{}</button>",
+                    "</div></dialog>",
+                ),
+                escape(title),
+                escape(description),
+                escape(stay_label),
+                escape(confirm_label),
+                id = id,
+            );
         }
         Component::Screen {
             id,
@@ -384,6 +410,7 @@ pub(crate) fn emit(c: &Component, out: &mut String) {
             check_input,
             controls,
             uuid_field,
+            enter_editor,
         } => {
             let class = match emphasis {
                 ButtonEmphasis::Standard => "fg-button",
@@ -402,9 +429,14 @@ pub(crate) fn emit(c: &Component, out: &mut String) {
             let uuid = uuid_field.as_ref().map_or_else(String::new, |field| {
                 format!(" data-uuid-field=\"{}\"", escape(field))
             });
+            let enter = if *enter_editor {
+                " data-enter-editor"
+            } else {
+                ""
+            };
             let _ = write!(
                 out,
-                "<button type=\"button\" class=\"{class}\" id=\"{}\" data-action=\"{}\"{check}{controls}{uuid} disabled>{}</button>",
+                "<button type=\"button\" class=\"{class}\" id=\"{}\" data-action=\"{}\"{check}{controls}{uuid}{enter} disabled>{}</button>",
                 escape(id),
                 escape(action),
                 escape(label)
@@ -468,7 +500,7 @@ pub(crate) fn emit(c: &Component, out: &mut String) {
                 out,
                 "<a id=\"{}\" class=\"fg-navigation-link\" href=\"{}\" data-workspace-navigation>{}</a>",
                 escape(id),
-                document.href(),
+                escape(document.href()),
                 escape(label),
             );
         }
@@ -511,12 +543,18 @@ pub(crate) fn emit(c: &Component, out: &mut String) {
             label,
             action,
             placeholder,
+            active_editor,
         } => {
             let id = escape(id);
             let placeholder = placeholder.as_ref().map_or_else(String::new, |text| {
                 format!(" placeholder=\"{}\"", escape(text))
             });
-            let _ = write!(out, "<label class=\"fg-field fg-textarea\" for=\"{id}\"><span>{}</span><textarea id=\"{id}\" rows=\"3\" data-action=\"{}\" data-dynamic-action autocomplete=\"off\"{placeholder} disabled></textarea></label>", escape(label), escape(action));
+            let editor = if *active_editor {
+                " data-active-editor"
+            } else {
+                ""
+            };
+            let _ = write!(out, "<label class=\"fg-field fg-textarea\" for=\"{id}\"><span>{}</span><textarea id=\"{id}\" rows=\"3\" data-action=\"{}\" data-dynamic-action{editor} autocomplete=\"off\"{placeholder} disabled></textarea></label>", escape(label), escape(action));
         }
         Component::DateInput { id, label, action } => {
             let id = escape(id);

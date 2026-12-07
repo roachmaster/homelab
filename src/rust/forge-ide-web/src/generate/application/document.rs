@@ -309,7 +309,7 @@ pub fn ide_document() -> Document {
                         ]),
                         component!(caption "workspace-summary", "Find a file or symbol in Explorer."),
                         component!(panel "source-panel", "Source"; [
-                            component!(button "open-document", "Edit file", "open_document"),
+                            component!(editor_trigger "open-document", "Edit file", "open_document"),
                             component!(source_wrap "source-wrap", "Wrap", "source-view"),
                             component!(status "source-status", ""),
                             component!(region "workbench-source-content"; [
@@ -324,7 +324,7 @@ pub fn ide_document() -> Document {
                             ]),
                             component!(region "workbench-editor"; [
                                 component!(status "document-status", ""),
-                                component!(textarea "document-text", "File contents", "set_document"),
+                                component!(editor_textarea "document-text", "File contents", "set_document"),
                                 component!(row [
                                     component!(checked_button "save-document", "Save file", "save_document", "document-text"),
                                     component!(button "close-document", "Discard draft", "close_document"),
@@ -377,6 +377,13 @@ pub fn ide_document() -> Document {
                     component!(caption "inspection-limits", "Read-only source and declarations. Find searches names in this loaded report, not source contents. Source is checked against the inspected version. Cancel stops only this browser wait."),
                 ]),
             ]),
+            component!(
+                leave_dialog "leave-confirmation",
+                "Leave this page?",
+                "Forge will reload and try to restore your workspace. Any work that hasn’t been saved may be lost.",
+                "Stay",
+                "Leave"
+            ),
         ],
     }
 }
