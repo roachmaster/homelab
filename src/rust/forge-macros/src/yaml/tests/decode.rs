@@ -1,4 +1,6 @@
-use super::*;
+use crate::yaml::{parse_schema, parse_value};
+use forge_template::{Field, Schema, Value};
+use std::collections::BTreeMap;
 
 #[test]
 fn parses_all_value_variants() {
