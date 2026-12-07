@@ -1,7 +1,6 @@
 //! Verifies the store selected by the Studio API and worker boot path.
 
-use super::*;
-use crate::boot::StudioStoreRequest;
+use crate::boot::{assemble_store, BootError, StudioStoreRequest};
 use crate::store::StoreError;
 use forge_core::io_client::IoClient;
 

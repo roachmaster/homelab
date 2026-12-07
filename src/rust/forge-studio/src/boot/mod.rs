@@ -8,6 +8,9 @@
 mod registration;
 mod store;
 
+#[cfg(test)]
+mod tests;
+
 pub use store::assemble_store;
 
 #[cfg(any(test, feature = "test-doubles"))]

@@ -22,7 +22,3 @@ pub fn assemble_store(dsn: String) -> Result<Store, BootError> {
     let ((), factory) = frozen.into_factories();
     Ok(factory.create()?.into_store())
 }
-
-#[cfg(test)]
-#[path = "tests/store.rs"]
-mod tests;

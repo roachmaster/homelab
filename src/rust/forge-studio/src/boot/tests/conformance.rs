@@ -1,8 +1,15 @@
 //! Boot registry and factory conformance tests for `forge-studio`.
 
-use super::*;
-use crate::boot::memory::{MemorySeed, MemoryStudioArtifacts, MemoryStudioStore};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
+use crate::boot::memory::{self, MemorySeed, MemoryStudioArtifacts, MemoryStudioStore};
+use crate::boot::{
+    register, register_with, register_with_facade, BootError, Config, StudioArtifactRequest,
+    StudioArtifactResponse, StudioStoreRequest, StudioStoreResponse, ARTIFACT_BINDING, GROUP_ID,
+    STORE_BINDING,
+};
+use crate::store::BuildRow;
+use forge_clients::boot::FACADE_BINDING;
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{InstanceProvider, Singleton, Transient};
 
 fn sample_build(id: &str) -> BuildRow {
