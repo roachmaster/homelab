@@ -1,5 +1,4 @@
-use super::*;
-use crate::bdd::parse;
+use crate::bdd::{check_voice, parse, VoiceError};
 
 fn voice(steps: &str) -> Vec<VoiceError> {
     check_voice(&parse(&format!("Feature: f\nScenario: s\n{steps}")).unwrap())

@@ -79,7 +79,3 @@ pub fn check_voice(feature: &Feature) -> Vec<VoiceError> {
     }
     errors
 }
-
-#[cfg(test)]
-#[path = "voice_test.rs"]
-mod tests;

@@ -1,4 +1,4 @@
-use super::*;
+use crate::bdd::parse;
 
 #[test]
 fn steps_parse_into_capability_state_and_behavior_nodes() {
