@@ -1,5 +1,6 @@
 //! Public startup facade for the stateless hello service.
 
+pub mod config;
 mod registration;
 mod run;
 
