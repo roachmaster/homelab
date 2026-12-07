@@ -1,12 +1,12 @@
-//! Portable browser conversation. Serialization belongs to the WASM/host codecs.
-//! IDs address a bounded view, never a native path or executable name.
+//! Core portable browser conversation contracts, events, effects, and report views.
+//! Serialization belongs to the WASM/host codecs; IDs address bounded views only.
+use super::legacy::{valid_chat_snapshot, ChatSnapshot, LegacyIgnored, MailNavigationSnapshot};
+use super::usage::{UsageRequest, UsageResponse};
+use super::work::{
+    valid_work_name, WorkCicdStageView, WorkMode, WorkPlanDecision, WorkRequest, WorkResponse,
+    WorkReviewDecision, MAX_WORK_CRITERIA_BYTES, MAX_WORK_PROMPT_BYTES,
+};
 use serde::{Deserialize, Serialize};
-mod legacy;
-pub use legacy::*;
-mod work;
-pub use work::*;
-mod usage;
-pub use usage::*;
 
 pub const PROTOCOL_VERSION: u16 = 1;
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;

@@ -4,12 +4,12 @@
 use super::{valid_chat_id, valid_chat_text, ChatRole};
 use serde::{de::IgnoredAny, Deserialize, Deserializer, Serialize};
 
-const MAX_CHAT_PROMPT_BYTES: usize = 2048;
+pub(super) const MAX_CHAT_PROMPT_BYTES: usize = 2048;
 const MAX_CHAT_REPLY_BYTES: usize = 4096;
-const MAX_CONVERSATIONS: usize = 16;
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const MAX_MAIL_SUBJECT_BYTES: usize = 120;
-const MAX_MAIL_DRAFT_BYTES: usize = 4096;
+pub(super) const MAX_CONVERSATIONS: usize = 16;
+pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+pub(super) const MAX_MAIL_SUBJECT_BYTES: usize = 120;
+pub(super) const MAX_MAIL_DRAFT_BYTES: usize = 4096;
 
 /// Accepts any valid JSON value on deserialization and discards it so legacy
 /// snapshot keys (such as a top-level `mail` field) never crash restore.
@@ -175,7 +175,3 @@ fn valid_chat_messages(messages: &[ChatMessage]) -> bool {
             }
         })
 }
-
-#[cfg(test)]
-#[path = "legacy_test.rs"]
-mod tests;

@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 #[test]
 fn counters_keep_precision_and_percentages_are_finite() {
     assert!(valid_usage_counter(

@@ -1,4 +1,8 @@
-use super::*;
+use super::super::legacy::{
+    valid_chat_snapshot, MAX_CHAT_PROMPT_BYTES, MAX_CONVERSATIONS, MAX_MAIL_DRAFT_BYTES,
+    MAX_MAIL_SUBJECT_BYTES, MAX_SAFE_INTEGER,
+};
+use super::super::*;
 
 const CHAT_ID: &str = "11111111-1111-4111-8111-111111111111";
 const OTHER_ID: &str = "22222222-2222-4222-8222-222222222222";

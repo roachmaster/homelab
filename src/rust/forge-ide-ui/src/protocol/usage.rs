@@ -403,6 +403,3 @@ impl UsageResponse {
         }
     }
 }
-#[cfg(test)]
-#[path = "usage_test.rs"]
-mod tests;
