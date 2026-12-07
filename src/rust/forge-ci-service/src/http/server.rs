@@ -699,5 +699,5 @@ pub fn serve(
 }
 
 #[cfg(test)]
-#[path = "http_test.rs"]
+#[path = "server_test.rs"]
 mod tests;
