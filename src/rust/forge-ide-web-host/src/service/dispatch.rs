@@ -1,10 +1,15 @@
-//! Header-routed IDE command, reply, rejection, admission, and bridge types.
+//! Portal-specific `/forge/v1/dispatch` command sum and admission shim over
+//! `forge_web_host::dispatch`.
 
-use forge_core::bridge::Bridge;
 use forge_core::ingress::{AdmissionDenied, Header, Payload};
 use forge_ide_ui::protocol::{PreparedEditWrite, PreparedInspection, PreparedSource, UiEvent};
-use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use serde::Deserialize;
+
+pub(crate) use forge_web_host::dispatch::{
+    admit_with, Bridge, BridgeBuilder, DispatchContext as Context, DispatchReply,
+    SESSION_OPEN_DESTINATION, SESSION_RESUME_DESTINATION,
+};
+pub(crate) use forge_web_host::http::Rejection;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -38,77 +43,14 @@ impl Payload for Command {
     }
 }
 
-#[derive(Serialize)]
-pub(crate) struct Reply {
-    pub protocol_version: u16,
-    pub event: UiEvent,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub csrf: Option<String>,
-    #[serde(skip)]
-    pub cookie: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Rejection {
-    Invalid,
-    Denied,
-    Limit,
-    Unavailable,
-}
-
-impl Rejection {
-    pub fn status(self) -> u16 {
-        match self {
-            Self::Invalid => 400,
-            Self::Denied => 401,
-            Self::Limit => 413,
-            Self::Unavailable => 503,
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Invalid => "invalid_request",
-            Self::Denied => "denied",
-            Self::Limit => "limit",
-            Self::Unavailable => "unavailable",
-        }
-    }
-}
-
-pub(crate) struct Context {
-    pub authenticated: bool,
-    pub trusted_proxy: bool,
-    pub csrf_valid: bool,
-    pub request_id: String,
-    pub target: Option<(String, String)>,
-    pub expiry: Option<u64>,
-    pub deadline: Instant,
-}
+pub(crate) type Reply = DispatchReply<UiEvent>;
 
 pub(super) fn admit(header: &Header, c: &Context) -> Result<(), AdmissionDenied> {
-    match header.route().destination() {
-        "ui.session.open" if !c.trusted_proxy => Ok(()),
-        "ui.session.resume" if c.authenticated || c.trusted_proxy => Ok(()),
-        "ide.inspect" | "ide.source" | "ide.edit_write" if c.authenticated && c.csrf_valid => {
-            Ok(())
-        }
-        destination
-            if (crate::relays::work::handles(destination)
-                || crate::relays::usage::handles(destination))
-                && c.authenticated
-                && c.csrf_valid =>
-        {
-            Ok(())
-        }
-        _ => Err(AdmissionDenied),
-    }
+    admit_with(header, c, |destination| {
+        matches!(destination, "ide.inspect" | "ide.source" | "ide.edit_write")
+            || crate::relays::work::handles(destination)
+            || crate::relays::usage::handles(destination)
+    })
 }
 
-pub(super) type AppBridge = Bridge<
-    'static,
-    Command,
-    Context,
-    Reply,
-    Rejection,
-    fn(&Header, &Context) -> Result<(), AdmissionDenied>,
->;
+pub(super) type AppBridge = Bridge<Command, UiEvent>;

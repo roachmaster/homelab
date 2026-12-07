@@ -1,6 +1,9 @@
 //! Synchronous single-owner IDE web host runtime and dispatch entry points.
 
-use super::dispatch::{admit, AppBridge, Command, Context, Kind, Rejection, Reply};
+use super::dispatch::{
+    admit, AppBridge, BridgeBuilder, Command, Context, Kind, Rejection, Reply,
+    SESSION_OPEN_DESTINATION, SESSION_RESUME_DESTINATION,
+};
 use super::edit_write::Writes;
 use super::inspection::InspectionPort;
 use super::state::State;
@@ -11,8 +14,7 @@ use crate::relays::usage::UsageRelay;
 use crate::relays::work::WorkRelay;
 use crate::session::workspace::{WorkspaceReply, WorkspaceRequest};
 use crate::{http, session::Session, HostConfig, HostError, SessionAuth};
-use forge_core::bridge::{Bridge, RegistryBuilder};
-use forge_core::ingress::{AdmissionDenied, Envelope, Header, RouteKey};
+use forge_core::ingress::Header;
 use forge_core::provider::{InstanceProvider, Singleton};
 use forge_ide_ui::protocol::UsageFailure;
 use std::cell::RefCell;
@@ -56,33 +58,24 @@ impl Host {
             config: config.clone(),
             ports,
         });
-        let mut registry = RegistryBuilder::new();
+        let mut builder = BridgeBuilder::new();
         for (name, kind) in [
-            ("ui.session.open", Kind::Pair),
-            ("ui.session.resume", Kind::Resume),
+            (SESSION_OPEN_DESTINATION, Kind::Pair),
+            (SESSION_RESUME_DESTINATION, Kind::Resume),
             ("ide.inspect", Kind::Inspect),
             ("ide.source", Kind::Source),
             ("ide.edit_write", Kind::EditWrite),
         ] {
             let s = Rc::clone(&state);
-            registry
-                .register(
-                    RouteKey::new(name, 1).map_err(|_| HostError::Assembly)?,
-                    kind,
-                    move |p, c| match name {
-                        "ui.session.open" => s.pair(p, c),
-                        "ui.session.resume" => s.resume(p, c),
-                        "ide.source" => s.source(p, c),
-                        "ide.edit_write" => s.edit_write(p, c),
-                        _ => s.inspect(p, c),
-                    },
-                )
-                .map_err(|_| HostError::Assembly)?;
+            builder.register_route(name, kind, move |p, c| match name {
+                SESSION_OPEN_DESTINATION => s.pair(p, c),
+                SESSION_RESUME_DESTINATION => s.resume(p, c),
+                "ide.source" => s.source(p, c),
+                "ide.edit_write" => s.edit_write(p, c),
+                _ => s.inspect(p, c),
+            })?;
         }
-        let bridge = Bridge::new(
-            registry.freeze(),
-            admit as fn(&Header, &Context) -> Result<(), AdmissionDenied>,
-        );
+        let bridge = builder.build(admit);
         let listener = TcpListener::bind(config.bind)?;
         listener.set_nonblocking(true)?;
         let (authority, origin) = match &config.public_origin {
@@ -155,7 +148,11 @@ impl Host {
         {
             return relay.workspace(request, deadline);
         }
-        self.state.session.borrow_mut().workspaces.handle(request)
+        self.state
+            .session
+            .borrow_mut()
+            .workspaces_mut()
+            .handle(request)
     }
 
     pub(crate) fn context(
@@ -185,14 +182,7 @@ impl Host {
         payload: Command,
         context: &Context,
     ) -> Result<Reply, Rejection> {
-        self.bridge
-            .dispatch(Envelope::new(header, payload), context)
-            .map(|r| r.payload)
-            .map_err(|e| match e {
-                forge_core::bridge::DispatchError::Admission(_) => Rejection::Denied,
-                forge_core::bridge::DispatchError::Handler(e) => e,
-                _ => Rejection::Invalid,
-            })
+        self.bridge.dispatch(header, payload, context)
     }
 
     pub(crate) fn studio_dispatch(
