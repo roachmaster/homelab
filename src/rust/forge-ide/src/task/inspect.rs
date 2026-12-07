@@ -1,96 +1,25 @@
-//! Traversal policy and syntax orchestration. Filesystem calls remain injected.
+use super::{
+    command::{InspectError, InspectRequest, Limits},
+    source::digest,
+};
 use crate::{
-    filesystem::{EntryKind, FsError, FsRequest, FsResponse},
+    io_client::{EntryKind, FsError, FsRequest, FsResponse},
     model::{Entry, FileContent, Name, ProjectReport, TreeNode},
     syntax,
 };
 use forge_core::io_client::IoClient;
 use forge_core::task::Task;
 use std::{
-    error::Error,
     ffi::OsString,
-    fmt,
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Limits {
-    pub max_entries: usize,
-    pub max_depth: usize,
-    pub max_file_bytes: usize,
-    pub max_total_bytes: usize,
-    pub max_declarations_per_file: usize,
-    pub max_syntax_depth: usize,
-}
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            max_entries: 10_000,
-            max_depth: 32,
-            max_file_bytes: 1024 * 1024,
-            max_total_bytes: 32 * 1024 * 1024,
-            max_declarations_per_file: 20_000,
-            max_syntax_depth: 32,
-        }
-    }
-}
-impl Limits {
-    pub fn validate(&self) -> Result<(), InspectError> {
-        if self.max_entries == 0
-            || self.max_entries > 100_000
-            || self.max_depth == 0
-            || self.max_depth > 64
-            || self.max_file_bytes == 0
-            || self.max_file_bytes > 4 * 1024 * 1024
-            || self.max_total_bytes == 0
-            || self.max_total_bytes > 256 * 1024 * 1024
-            || self.max_declarations_per_file == 0
-            || self.max_declarations_per_file > 100_000
-            || self.max_syntax_depth == 0
-            || self.max_syntax_depth > 64
-        {
-            return Err(InspectError::Configuration(
-                "limits must be positive and within documented hard ceilings",
-            ));
-        }
-        Ok(())
-    }
-}
-#[derive(Debug)]
-pub enum InspectError {
-    Configuration(&'static str),
-    Limit(&'static str),
-    Protocol(&'static str),
-    Filesystem(FsError),
-}
-impl fmt::Display for InspectError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(s) => write!(f, "configuration: {s}"),
-            Self::Limit(s) => write!(f, "inspection limit: {s}"),
-            Self::Protocol(s) => write!(f, "filesystem protocol: {s}"),
-            Self::Filesystem(e) => e.fmt(f),
-        }
-    }
-}
-impl Error for InspectError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Filesystem(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-/// Inspect the configured root; filesystem authority is not supplied by headers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InspectRequest {
-    Project,
-}
 pub struct InspectTask<C> {
     client: C,
     limits: Limits,
     excluded: Vec<OsString>,
 }
+
 impl<C> InspectTask<C> {
     pub fn new(client: C, limits: Limits, excluded: Vec<OsString>) -> Result<Self, InspectError> {
         limits.validate()?;
@@ -115,6 +44,7 @@ impl<C> InspectTask<C> {
         })
     }
 }
+
 struct State {
     entries: usize,
     files: usize,
@@ -122,12 +52,14 @@ struct State {
     charged: usize,
     complete: bool,
 }
+
 impl<C: IoClient<Request = FsRequest, Response = FsResponse, Error = FsError>> Task
     for InspectTask<C>
 {
     type Input = InspectRequest;
     type Output = ProjectReport;
     type Error = InspectError;
+
     fn run(&self, _: InspectRequest) -> Result<ProjectReport, InspectError> {
         let mut state = State {
             entries: 1,
@@ -147,6 +79,7 @@ impl<C: IoClient<Request = FsRequest, Response = FsResponse, Error = FsError>> T
         })
     }
 }
+
 impl<C: IoClient<Request = FsRequest, Response = FsResponse, Error = FsError>> InspectTask<C> {
     fn directory(
         &self,
@@ -226,6 +159,7 @@ impl<C: IoClient<Request = FsRequest, Response = FsResponse, Error = FsError>> I
             detail: Entry::Directory { children },
         })
     }
+
     fn file(&self, path: &Path, size: u64, state: &mut State) -> Result<FileContent, InspectError> {
         if size > self.limits.max_file_bytes as u64 {
             state.complete = false;
@@ -272,7 +206,7 @@ impl<C: IoClient<Request = FsRequest, Response = FsResponse, Error = FsError>> I
             }
         };
         let lines = text.lines().count();
-        let sha256 = crate::source::digest(&bytes);
+        let sha256 = digest(&bytes);
         if path.extension() != Some(std::ffi::OsStr::new("rs")) {
             return Ok(FileContent::Text {
                 lines,

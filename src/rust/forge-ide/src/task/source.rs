@@ -1,5 +1,5 @@
 //! Bounded, revision-checked source reads using the same rooted I/O capability.
-use crate::filesystem::{FsError, FsRequest, FsResponse};
+use crate::io_client::{FsError, FsRequest, FsResponse, WRITE_JOURNAL};
 use forge_core::io_client::IoClient;
 use forge_core::task::Task;
 use sha2::{Digest, Sha256};
@@ -9,6 +9,7 @@ use std::{
 };
 
 pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
+
 pub fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
@@ -18,11 +19,13 @@ pub struct SourceRequest {
     pub path: PathBuf,
     pub sha256: [u8; 32],
 }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceDocument {
     pub text: String,
     pub sha256: [u8; 32],
 }
+
 #[derive(Debug)]
 pub enum SourceError {
     InvalidPath,
@@ -32,6 +35,7 @@ pub enum SourceError {
     Filesystem(FsError),
     Protocol,
 }
+
 impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -44,28 +48,32 @@ impl std::fmt::Display for SourceError {
         })
     }
 }
+
 impl std::error::Error for SourceError {}
+
 pub struct SourceTask<C> {
     client: C,
     excluded: Vec<OsString>,
 }
+
 impl<C> SourceTask<C> {
     pub fn new(client: C, excluded: Vec<OsString>) -> Self {
         Self { client, excluded }
     }
 }
+
 impl<C: IoClient<Request = FsRequest, Response = FsResponse, Error = FsError>> Task
     for SourceTask<C>
 {
     type Input = SourceRequest;
     type Output = SourceDocument;
     type Error = SourceError;
+
     fn run(&self, input: SourceRequest) -> Result<SourceDocument, SourceError> {
         if input.path.as_os_str().is_empty()
             || input.path.components().any(|c| match c {
                 Component::Normal(name) => {
-                    name == crate::filesystem::WRITE_JOURNAL
-                        || self.excluded.iter().any(|e| e == name)
+                    name == WRITE_JOURNAL || self.excluded.iter().any(|e| e == name)
                 }
                 _ => true,
             })

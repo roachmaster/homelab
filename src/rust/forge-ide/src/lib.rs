@@ -6,7 +6,6 @@ pub mod boot;
 pub mod cli;
 pub mod io_client;
 pub mod model;
-pub mod source;
 pub mod syntax;
 pub mod task;
 #[cfg(feature = "yaml")]
@@ -23,3 +22,4 @@ pub mod managed_edit;
 
 pub use boot as assembly;
 pub use io_client as filesystem;
+pub use task::source;
