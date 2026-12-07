@@ -1,10 +1,12 @@
 //! Standard `boot` module for `forge-ci-verifier`.
 //!
-//! Exports `GROUP_ID` and `*_BINDING` constants, pure `Config`, typed
-//! `BootError`, `IoClient` ports for process execution (`NativeProcess`),
-//! stage emission, and verifier filesystem operations, effect-free `register`
-//! and `register_with`, and `boot::memory` doubles.
+//! Owns the legacy host `assembly` registrar, `GROUP_ID` and `*_BINDING`
+//! constants, pure `Config`, typed `BootError`, `IoClient` ports for process
+//! execution (`NativeProcess`), stage emission, and verifier filesystem
+//! operations, effect-free `register` and `register_with`, and `boot::memory`
+//! doubles.
 
+pub mod assembly;
 mod config;
 mod registration;
 
