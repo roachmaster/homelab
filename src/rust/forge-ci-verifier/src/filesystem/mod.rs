@@ -6,6 +6,9 @@
 
 mod protected;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) use protected::{
     atomic_bytes, atomic_json, canonical, digest, directory, identity, new_file,
     no_symlink_components, publish_immutable, read_owned, sync_dir, write_new,
