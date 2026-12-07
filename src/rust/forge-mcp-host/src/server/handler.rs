@@ -234,7 +234,3 @@ impl ServerHandler for McpServer {
 pub fn _unused(_: Value) {
     let _ = json!({});
 }
-
-#[cfg(test)]
-#[path = "server_test.rs"]
-mod tests;

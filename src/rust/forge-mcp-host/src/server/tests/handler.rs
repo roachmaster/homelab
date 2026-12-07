@@ -1,9 +1,8 @@
-use super::*;
 use crate::fake::FakePort;
-use forge_mcp::{Decide, McResponse, WorkSubmit};
-
-#[path = "protocol_test.rs"]
-mod protocol;
+use crate::{Backend, McpServer};
+use forge_mcp::{Decide, McRequest, McResponse, WorkSubmit};
+use rmcp::ServerHandler;
+use serde_json::json;
 
 fn server() -> McpServer {
     McpServer::new(Backend::Fake(FakePort))

@@ -1,10 +1,15 @@
 //! MCP protocol behavior over the same stream transport used by the stdio host.
 
-use super::*;
-use crate::LivePort;
+use crate::{Backend, FakePort, LivePort, McpServer};
+use forge_mcp::{TASK_AUTHORING_PROMPT, TOOLS};
 use rmcp::ServiceExt;
+use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
+
+fn server() -> McpServer {
+    McpServer::new(Backend::Fake(FakePort))
+}
 
 struct Wire {
     read: BufReader<ReadHalf<DuplexStream>>,
