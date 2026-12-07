@@ -1,7 +1,7 @@
 //! Staged IDE inspect client. Registration validates shape only; the factory
 //! builds the retained mTLS transport and the typed `IoClient`.
 
-use super::{IdeCodec, Payload, Request};
+use super::codec::{IdeCodec, Payload, Request};
 use crate::{assembly, gateway::RequestMetadata, wire, AssemblyError, ClientConfig, HttpsClient};
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
