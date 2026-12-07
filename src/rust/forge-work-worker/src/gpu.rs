@@ -651,5 +651,5 @@ fn generate_outcome(adapter: &dyn ModelAdapterPort, job: &GpuJob, stop: &StopFla
 mod tests;
 
 #[cfg(test)]
-#[path = "gpu_workflow_test.rs"]
+#[path = "gpu_workflow_test/mod.rs"]
 mod workflow_tests;
