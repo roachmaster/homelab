@@ -3,7 +3,6 @@ unit_packages:
   - forge-asset-cook
   - forge-ci-common
   - forge-ci-verifier
-  - forge-design-forge
   - forge-doc-tools
   - forge-host
   - forge-ide-web-host
@@ -30,8 +29,8 @@ integration_suites:
   - { package: forge-ci-verifier, target: bdd_boot }
   - { package: forge-clients, target: boot_conformance }
   - { package: forge-clients, target: tool_families_conformance }
-  - { package: forge-design-forge, target: bdd_boot }
   - { package: forge-doc-tools, target: bdd_boot }
+  - { package: forge-doc-tools, target: design_forge_bdd_boot }
   - { package: forge-hello-service, target: http_contract }
   - { package: forge-host, target: bdd_boot }
   - { package: forge-ide-web-host, target: bdd_boot }

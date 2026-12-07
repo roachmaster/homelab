@@ -14,6 +14,16 @@
 {{- $crate -}}
 {{- end -}}
 
+{{- define "forge-agent-coverage.package" -}}
+{{- $packages := dict "forge-design-forge" "forge-doc-tools" -}}
+{{- default . (get $packages .) -}}
+{{- end -}}
+
+{{- define "forge-agent-coverage.sourceDir" -}}
+{{- $directories := dict "forge-design-forge" "authoring/forge-doc-tools/src/design_forge" -}}
+{{- default . (get $directories .) -}}
+{{- end -}}
+
 {{- define "forge-agent-coverage.startDelay" -}}
 {{- $seconds := "0" -}}
 {{- if hasKey .Values "startDelaySeconds" -}}

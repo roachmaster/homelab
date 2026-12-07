@@ -15,8 +15,12 @@
 {{- fail "sourceRevision belongs to the workspace coverage phase" -}}
 {{- end -}}
 {{- $crate := "" -}}
+{{- $measuredSource := "" -}}
 {{- if not $workspace -}}
 {{- $crate = include "forge-agent-coverage.crate" . -}}
+{{- if ne $crate (include "forge-agent-coverage.package" $crate) -}}
+{{- $measuredSource = printf "/workspace/homelab/src/rust/%s" (include "forge-agent-coverage.sourceDir" $crate) -}}
+{{- end -}}
 {{- end -}}
 {{- $delay := int (include "forge-agent-coverage.startDelay" .) -}}
 {{- if or (not (has $phase (list "baseline" "verify"))) (ne .Release.Namespace "cicd") -}}
@@ -41,7 +45,7 @@
 {{- if $workspace -}}
 {{- $common = concat $common (list "--workspace" "--no-fail-fast") -}}
 {{- else -}}
-{{- $common = concat $common (list "-p" $crate) -}}
+{{- $common = concat $common (list "-p" (include "forge-agent-coverage.package" $crate)) -}}
 {{- end -}}
 {{- $workspaceFeatures := dict
     "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
@@ -75,6 +79,9 @@
     (dict "name" "changes" "command" (list "/usr/bin/git" "--no-optional-locks" "status" "--porcelain=v1" "--untracked-files=all"))
     (dict "name" "diff-check" "command" (list "/usr/bin/git" "--no-optional-locks" "diff" "--check"))
 ) -}}
+{{- end -}}
+{{- if $measuredSource -}}
+{{- $steps = append $steps (dict "name" "require-component-source" "command" (list "/usr/bin/test" "-d" $measuredSource)) -}}
 {{- end -}}
 {{- if not $workspace -}}
 {{- $steps = concat $steps (list
@@ -161,6 +168,9 @@ spec:
             - {name: FORGE_PUBLIC_CONSUMER_TARGET_DIR, value: {{ printf "%s/public-consumer" $root | quote }}}
             {{- end }}
             - {name: LLVM_COV, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov}
+            {{- if and $measuredSource (eq .name "coverage") }}
+            - {name: LLVM_COV_FLAGS, value: {{ printf "-sources %s" $measuredSource | quote }}}
+            {{- end }}
             - {name: LLVM_PROFDATA, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata}
             - {name: PATH, value: "/workspace/coverage/tools/bin:/forge-rust/bin:/usr/local/bin:/usr/bin:/bin"}
           resources:
