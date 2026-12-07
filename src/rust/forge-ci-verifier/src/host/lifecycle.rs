@@ -783,7 +783,3 @@ pub fn public_main() -> Result<i32, String> {
     );
     Ok(if result["status"] == "passed" { 0 } else { 1 })
 }
-
-#[cfg(test)]
-#[path = "tests/offline.rs"]
-mod offline_tests;

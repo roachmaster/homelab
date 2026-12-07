@@ -222,7 +222,3 @@ pub(crate) fn publish_immutable(
     }
     sync_dir(parent)
 }
-
-#[cfg(test)]
-#[path = "tests/protected.rs"]
-mod tests;

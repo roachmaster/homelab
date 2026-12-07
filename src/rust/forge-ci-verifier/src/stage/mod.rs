@@ -6,5 +6,8 @@
 
 mod emit;
 
+#[cfg(test)]
+mod tests;
+
 pub use emit::StageRequest;
 pub(crate) use emit::{StageEmitter, StageTransport};

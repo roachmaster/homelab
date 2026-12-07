@@ -1,4 +1,6 @@
-use super::*;
+use super::super::protected::*;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 #[test]
 fn private_input_rejects_links_wrong_owner_and_size_before_content_use() {
     let root = std::env::temp_dir().join(format!("verifier-read-{}", uuid::Uuid::new_v4()));

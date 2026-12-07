@@ -1,5 +1,5 @@
 //! The installed command order and portal output boundary on success and refusal.
-use super::build;
+use super::super::capture::build;
 use serde_json::json;
 use std::{fs, io::Write, os::unix::fs::PermissionsExt, path::Path};
 #[test]

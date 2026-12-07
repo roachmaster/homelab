@@ -49,7 +49,7 @@ impl IoClient for StageTransport {
         dispatch(request, &secret, SocketAddr::from(([127, 0, 0, 1], 18083)))
     }
 }
-fn dispatch(request: StageRequest, secret: &str, address: SocketAddr) -> Result<(), String> {
+pub(super) fn dispatch(request: StageRequest, secret: &str, address: SocketAddr) -> Result<(), String> {
     let body = canonical(&request.event.to_wire_dict(&request.request_id));
     let mut socket = TcpStream::connect_timeout(&address, remaining(request.deadline)?)
         .map_err(|_| "runner_unavailable")?;
@@ -152,7 +152,7 @@ pub(crate) struct StageEmitter<P> {
     terminal: BTreeSet<String>,
     failed: bool,
     spent: Duration,
-    budget: Duration,
+    pub(super) budget: Duration,
     max_attempts: usize,
     timeout: Duration,
 }
@@ -170,7 +170,7 @@ impl<P: IoClient<Request = StageRequest, Response = (), Error = String>> StageEm
             std::env::var("JOB_NAME").ok().as_deref(),
         )
     }
-    fn from_identity(
+    pub(super) fn from_identity(
         request: &ActionRequest,
         config: &Config,
         port: P,
@@ -361,7 +361,3 @@ fn utc_now() -> String {
         seconds % 60
     )
 }
-
-#[cfg(test)]
-#[path = "tests/emit.rs"]
-mod tests;

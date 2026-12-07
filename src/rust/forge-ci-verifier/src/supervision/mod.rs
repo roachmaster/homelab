@@ -6,6 +6,9 @@
 
 mod guard;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) use guard::{
     capture_intent, cleanup_recorded_temporary_in, preserve_abandoned, record_temporary,
     DeadlineGuard,

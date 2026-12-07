@@ -402,7 +402,3 @@ pub(crate) fn check_clean<
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "tests/prepare.rs"]
-mod tests;
