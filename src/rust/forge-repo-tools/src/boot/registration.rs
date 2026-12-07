@@ -1,6 +1,6 @@
 //! Repository service filesystem, process, and QA registration.
 
-use crate::assembly::{RepoToolsConfig, RepoToolsFactory, RepoToolsService};
+use crate::assembly::{RepoToolsFactory, RepoToolsService};
 use crate::error::RepoToolError;
 use crate::ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
@@ -10,48 +10,18 @@ use crate::process::{FacadeRepoProcess, SystemRepoProcess};
 use crate::qa_driver::{FacadeQaDriver, SystemQaDriver};
 use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
-use forge_core::bootstrap::{PreparedGroup, RegistrationError};
+use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use std::error::Error;
-use std::fmt;
 use std::path::PathBuf;
+
+pub use super::config::{BootError, Config};
 
 pub const GROUP_ID: &str = "forge.repo_tools";
 pub const FS_BINDING: &str = "forge.repo_tools.fs";
 pub const PROCESS_BINDING: &str = "forge.repo_tools.process";
 pub const QA_DRIVER_BINDING: &str = "forge.repo_tools.qa_driver";
 pub const SERVICE_BINDING: &str = "forge.repo_tools.service";
-
-/// Pure startup configuration for `forge-repo-tools`.
-pub type Config = RepoToolsConfig;
-
-/// Typed startup failure preserving configuration, registration, and construction causes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootError {
-    Configuration(String),
-    Registration(RegistrationError),
-    Construction(String),
-}
-
-impl fmt::Display for BootError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(msg) => write!(f, "repo-tools configuration error: {msg}"),
-            Self::Registration(err) => write!(f, "repo-tools registration error: {err}"),
-            Self::Construction(msg) => write!(f, "repo-tools construction error: {msg}"),
-        }
-    }
-}
-
-impl Error for BootError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Registration(err) => Some(err),
-            Self::Configuration(_) | Self::Construction(_) => None,
-        }
-    }
-}
 
 /// Repeatable `Factory` for `SystemRepoFs`.
 ///
@@ -303,7 +273,3 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactor
 #[cfg(any(test, feature = "test-doubles"))]
 #[path = "memory.rs"]
 pub mod memory;
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

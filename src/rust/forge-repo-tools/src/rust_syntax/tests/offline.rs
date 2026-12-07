@@ -1,4 +1,6 @@
-use super::*;
+//! Offline parser tests for Rust source spans.
+
+use super::super::*;
 
 #[test]
 fn parse_rust_source_captures_end_lines_impl_method_spans_and_line_count() {
