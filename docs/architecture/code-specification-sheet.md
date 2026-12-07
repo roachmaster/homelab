@@ -5,9 +5,9 @@
 `check_core_layers.py`, `check_process_exec.py` all pass (see §4).
 **How to read this sheet:** §1 specifies what each crate is contracted to do.
 §2 is the behavioral specification: every BDD feature in
-`src/rust/forge-scene/features/`, with the scenarios that pin the behavior.
+`src/rust/authoring/forge-scene/features/`, with the scenarios that pin the behavior.
 A behavior is specified only when a scenario names it; the bindings in
-`src/rust/forge-scene/tests/bdd_*.rs` drive the real crates, never copies.
+`src/rust/authoring/forge-scene/tests/bdd_*.rs` drive the real crates, never copies.
 
 ---
 

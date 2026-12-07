@@ -409,6 +409,6 @@ fn a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_o
           let r=w.receipt.as_ref().unwrap();ensure(r.alerts==[("grok".to_owned(),r.lease.clone())],
             "durable escalation acknowledgment did not produce exactly one lease-scoped alert")
       });
-    verify_scenarios(include_str!("../../../../../../../forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
+    verify_scenarios(include_str!("../../../../../../../authoring/forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
       &["Prolonged unknown Pod state on an unreachable node triggers bounded operator escalation"]).unwrap();
 }

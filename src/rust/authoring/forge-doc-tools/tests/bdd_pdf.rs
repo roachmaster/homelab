@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-const FEATURE: &str = include_str!("../../../forge-scene/features/forge_doc_pdf.feature");
+const FEATURE: &str = include_str!("../../forge-scene/features/forge_doc_pdf.feature");
 
 #[derive(Clone, Default)]
 struct MemFs {

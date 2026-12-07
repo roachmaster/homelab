@@ -161,7 +161,9 @@ fn connector_portal_browser_session_admission() {
         );
     assert_eq!(
         verify(
-            include_str!("../../../../forge-scene/features/forge_edge_connector_portal.feature"),
+            include_str!(
+                "../../../../authoring/forge-scene/features/forge_edge_connector_portal.feature"
+            ),
             &steps
         )
         .unwrap()

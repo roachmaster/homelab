@@ -162,7 +162,7 @@ fn authenticated_manager_commits_only_the_permitted_row_and_reports_a_deferred_c
     assert_eq!(
         verify_scenarios(
             include_str!(
-                "../../../../../forge-scene/features/forge_edge_postgres_manager_database.feature"
+                "../../../../../authoring/forge-scene/features/forge_edge_postgres_manager_database.feature"
             ),
             &steps,
             &[

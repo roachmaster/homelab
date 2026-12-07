@@ -4,7 +4,8 @@ use forge_host::boot::memory::{assemble_in_memory, sample_config, MemorySeed};
 use forge_host::boot::{register, DaemonKind};
 use forge_scene::bdd::{ensure, verify, Steps};
 
-const FEATURE: &str = include_str!("../../../../../forge-scene/features/forge_host_boot.feature");
+const FEATURE: &str =
+    include_str!("../../../../../authoring/forge-scene/features/forge_host_boot.feature");
 
 #[derive(Default)]
 struct World {

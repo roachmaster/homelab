@@ -22,7 +22,7 @@ used; test doubles are just another implementation bound in the test
 environment, so the wiring DSL is unchanged.
 
 `forge-scene` renders complete scenes against this crate; see
-[`../forge-scene/README.md`](../../forge-scene/README.md).
+[`../forge-scene/README.md`](../../authoring/forge-scene/README.md).
 
 ## Why a new crate and not forge-core
 

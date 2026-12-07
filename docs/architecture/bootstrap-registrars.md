@@ -62,7 +62,7 @@ Run `forge-repo boot-check` to verify the workspace boot assemblies with
 in-memory dependencies and owned loopback fixtures. The command builds the
 declared test harnesses once, checks that every crate with a root boot facade
 has a fixture, and requires a passing receipt from each selected harness.
-The [boot suite declarations](../../src/rust/forge-repo-tools/resources/boot-check.yaml)
+The [boot suite declarations](../../src/rust/authoring/forge-repo-tools/resources/boot-check.yaml)
 identify the owning crate and test target. Boot checks use the branch-local
 fixture scope. Main database qualification runs in its own suite.
 

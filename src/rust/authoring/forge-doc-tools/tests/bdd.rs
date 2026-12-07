@@ -351,7 +351,7 @@ fn steps() -> Steps<World> {
 #[test]
 fn bdd_forge_doc_tools() {
     let report = verify(
-        include_str!("../../../forge-scene/features/forge_doc_tools.feature"),
+        include_str!("../../forge-scene/features/forge_doc_tools.feature"),
         &steps(),
     )
     .expect("forge_doc_tools.feature must pass");

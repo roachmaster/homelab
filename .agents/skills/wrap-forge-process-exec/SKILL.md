@@ -13,7 +13,7 @@ Start with [Wire Forge Providers](../wire-forge-providers/SKILL.md) and the assi
 - Adding any new bounded subprocess invocation in a Forge Rust crate
 - Refactoring raw `std::process::Command::new` calls out of policy or adapter modules
 - Injecting fake process executors (`FakeProcessExec` / `ScriptedExec`) into git runners, supervisor ports, observers, or AST parsers
-- Reviewing or updating `src/rust/forge-repo-tools/src/check_process_exec.rs`
+- Reviewing or updating `src/rust/authoring/forge-repo-tools/src/check_process_exec.rs`
 
 ## Steps
 
@@ -55,4 +55,4 @@ cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forg
 
 ## Current References
 
-Inspect [process_exec.rs](../../../src/rust/runtime/forge-work/worker/src/process_exec.rs), [injected process/Git ports](../../../src/rust/runtime/forge-work/worker/src/ports_runtime.rs), [publication CommandExecutor](../../../src/rust/runtime/forge-work/publication/src/publication_clients/mod.rs), [group termination/reaping](../../../src/rust/runtime/forge-work/worker/src/process.rs), the [process-exec BDD binding](../../../src/rust/forge-scene/tests/bdd_process_exec.rs), and the [manual guard](../../../src/rust/forge-repo-tools/src/check_process_exec.rs). Run `make check-imports` and `make check-deps` for changed boundaries. Preserve nonzero-exit handling: ProcessOutput with a nonzero exit_code is not automatically an Err.
+Inspect [process_exec.rs](../../../src/rust/runtime/forge-work/worker/src/process_exec.rs), [injected process/Git ports](../../../src/rust/runtime/forge-work/worker/src/ports_runtime.rs), [publication CommandExecutor](../../../src/rust/runtime/forge-work/publication/src/publication_clients/mod.rs), [group termination/reaping](../../../src/rust/runtime/forge-work/worker/src/process.rs), the [process-exec BDD binding](../../../src/rust/authoring/forge-scene/tests/bdd_process_exec.rs), and the [manual guard](../../../src/rust/authoring/forge-repo-tools/src/check_process_exec.rs). Run `make check-imports` and `make check-deps` for changed boundaries. Preserve nonzero-exit handling: ProcessOutput with a nonzero exit_code is not automatically an Err.

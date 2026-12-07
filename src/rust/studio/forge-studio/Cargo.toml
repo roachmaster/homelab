@@ -31,7 +31,7 @@ uuid = { version = "1", features = ["v4"], optional = true }
 
 [dev-dependencies]
 forge-clients = { path = "../../kernel/forge-clients", features = ["process", "test-doubles"] }
-forge-scene = { path = "../../forge-scene" }
+forge-scene = { path = "../../authoring/forge-scene" }
 
 [[test]]
 name = "bdd_boot"

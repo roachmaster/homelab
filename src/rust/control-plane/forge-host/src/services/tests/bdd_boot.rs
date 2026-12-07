@@ -9,7 +9,7 @@ use forge_scene::bdd::{ensure, verify, Steps};
 use std::collections::BTreeMap;
 
 const FEATURE: &str =
-    include_str!("../../../../../forge-scene/features/forge_services_boot.feature");
+    include_str!("../../../../../authoring/forge-scene/features/forge_services_boot.feature");
 
 #[derive(Default)]
 struct World {

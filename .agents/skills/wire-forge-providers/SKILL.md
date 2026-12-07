@@ -65,7 +65,7 @@ pooling, request scope, lease constraints, and failure recovery. The
 
 Run `forge-repo boot-check` for workspace bring-up verification. Add each new
 crate boot facade and its typed construction test to the boot suite
-declarations in `forge-repo-tools/resources/boot-check.yaml`.
+declarations in `authoring/forge-repo-tools/resources/boot-check.yaml`.
 
 Follow the normal entry point through registration, freeze, creation, and use.
 Prove the selected instance is used and that rejection occurs before the

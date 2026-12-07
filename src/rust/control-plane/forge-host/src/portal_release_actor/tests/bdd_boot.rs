@@ -7,8 +7,9 @@ use forge_host::portal_release_actor::boot::{
 };
 use forge_scene::bdd::{ensure, verify, Steps};
 
-const FEATURE: &str =
-    include_str!("../../../../../forge-scene/features/forge_portal_release_actor_boot.feature");
+const FEATURE: &str = include_str!(
+    "../../../../../authoring/forge-scene/features/forge_portal_release_actor_boot.feature"
+);
 
 #[derive(Default)]
 struct World {

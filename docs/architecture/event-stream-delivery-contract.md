@@ -89,7 +89,7 @@ dedicated PVC, subject permissions for each service identity, and one
 replica on Mission Control. A full task stream rejects new publications
 and leaves them pending in PostgreSQL. The PVC survives a pod restart.
 Host or disk failures require recovery on the single-node cluster.
-[Forge deployment specification](../../src/rust/forge-scene/features/forge_jetstream_k3s.feature)
+[Forge deployment specification](../../src/rust/authoring/forge-scene/features/forge_jetstream_k3s.feature)
 
 ## Verification
 

@@ -21,7 +21,7 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], op
 
 [dev-dependencies]
 forge-clients = { path = "../../kernel/forge-clients", features = ["process", "test-doubles"] }
-forge-scene = { path = "../../forge-scene" }
+forge-scene = { path = "../forge-scene" }
 
 [[test]]
 name = "bdd_boot"

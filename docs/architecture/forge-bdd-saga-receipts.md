@@ -12,12 +12,12 @@ name) and `assertions` (the declared outcome text). Retain the run's commit
 and feature path alongside the receipts so reviewers can locate the binding
 and the exact scenario. A run using `verify_scenarios` covers only the
 selected titles. The bindings must assert the values below against the system
-under test and its doubles. [Receipt emitter](../../src/rust/forge-scene/src/bdd/execution.rs)
+under test and its doubles. [Receipt emitter](../../src/rust/authoring/forge-scene/src/bdd/execution.rs)
 
 ## Standalone web dispatch
 
 A standalone page uses the reusable UI and in-memory dispatch double to
-complete a typed request without an IDE session. [Feature specification](../../src/rust/forge-scene/features/saga_standalone_web_dispatch.feature)
+complete a typed request without an IDE session. [Feature specification](../../src/rust/authoring/forge-scene/features/saga_standalone_web_dispatch.feature)
 
 | Scenario | Evidence the binding must assert |
 | --- | --- |
@@ -29,7 +29,7 @@ complete a typed request without an IDE session. [Feature specification](../../s
 ## Second game replay
 
 A minimal second 2D game uses its own entities and clips with the shared engine,
-in-memory cooker and FGR1 replay reader. [Feature specification](../../src/rust/forge-scene/features/saga_second_game_replay.feature)
+in-memory cooker and FGR1 replay reader. [Feature specification](../../src/rust/authoring/forge-scene/features/saga_second_game_replay.feature)
 
 | Scenario | Evidence the binding must assert |
 | --- | --- |
@@ -41,7 +41,7 @@ in-memory cooker and FGR1 replay reader. [Feature specification](../../src/rust/
 ## Studio signed preview
 
 A typed Studio project declaration produces a build and an expiring, signed
-preview using the store and artifact doubles wired at boot. [Feature specification](../../src/rust/forge-scene/features/saga_studio_signed_preview.feature)
+preview using the store and artifact doubles wired at boot. [Feature specification](../../src/rust/authoring/forge-scene/features/saga_studio_signed_preview.feature)
 
 | Scenario | Evidence the binding must assert |
 | --- | --- |

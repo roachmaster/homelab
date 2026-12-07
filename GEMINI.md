@@ -91,7 +91,7 @@ landed member and pending move.
   cover existing packages, including `forge-ui` and `forge-ui-web`. The
   commented `STAGED / PENDING` section holds future profiles. It still lists
   two crates that have since landed, `forge-web-host` and `forge-portal-web`.
-  Their YAML consumer profiles remain staged. [Dependency policy](src/rust/forge-repo-tools/resources/dep_policy.yaml)
+  Their YAML consumer profiles remain staged. [Dependency policy](src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml)
 
 The three Wave 1C saga files specify future bound scenarios. See the
 [FORGE_BDD receipt criteria](docs/architecture/forge-bdd-saga-receipts.md)

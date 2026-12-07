@@ -46,7 +46,7 @@ forge-mcp = { workspace = true, features = ["db", "test-doubles"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 forge-postgres = { path = "../../runtime/forge-postgres", features = ["test-doubles", "pg-fixture"] }
 forge-work = { workspace = true, features = ["publication", "test-doubles"] }
-forge-scene = { path = "../../forge-scene" }
+forge-scene = { path = "../../authoring/forge-scene" }
 
 [lints]
 workspace = true

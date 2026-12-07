@@ -9,7 +9,8 @@ use forge_studio::boot::{
 };
 use forge_studio::store::BuildRow;
 
-const FEATURE: &str = include_str!("../../../forge-scene/features/forge_studio_boot.feature");
+const FEATURE: &str =
+    include_str!("../../../authoring/forge-scene/features/forge_studio_boot.feature");
 
 #[derive(Default)]
 struct World {

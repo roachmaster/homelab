@@ -6,7 +6,7 @@ use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::json;
 
 const FEATURE: &str =
-    include_str!("../../../../forge-scene/features/forge_ide_ui_state_and_host.feature");
+    include_str!("../../../../authoring/forge-scene/features/forge_ide_ui_state_and_host.feature");
 
 #[derive(Default)]
 struct World {

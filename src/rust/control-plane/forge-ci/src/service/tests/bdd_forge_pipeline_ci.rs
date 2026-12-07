@@ -16,8 +16,9 @@ use forge_core::provider::Factory;
 use forge_scene::bdd::{ensure, verify, Steps};
 use std::sync::Arc;
 
-const FEATURE: &str =
-    include_str!("../../../../../forge-scene/features/forge_pipeline_ci_execution.feature");
+const FEATURE: &str = include_str!(
+    "../../../../../authoring/forge-scene/features/forge_pipeline_ci_execution.feature"
+);
 
 #[derive(Default)]
 struct World {

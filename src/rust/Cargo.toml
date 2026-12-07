@@ -32,13 +32,13 @@ members = [
 
     "authoring/forge-agent",
     "authoring/forge-doc-tools",
+    "authoring/forge-repo-tools",
+    "authoring/forge-scene",
 
     "forge-asset-cook",
     "forge-game-runtime",
     "forge-ide-ui",
     "forge-ide-web",
-    "forge-repo-tools",
-    "forge-scene",
 ]
 resolver = "2"
 
