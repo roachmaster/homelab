@@ -287,5 +287,5 @@ impl<
 }
 
 #[cfg(test)]
-#[path = "workspace_measurement_tests.rs"]
+#[path = "tests/workspace.rs"]
 mod tests;

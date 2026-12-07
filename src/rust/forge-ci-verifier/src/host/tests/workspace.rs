@@ -119,7 +119,7 @@ fn branch_measurement_records_the_exact_shortfall_and_prevents_merge_eligibility
     let title = "Coverage must be strictly greater than 85 percent";
     assert_eq!(
         verify_scenarios(
-            include_str!("../../forge-scene/features/forge_pipeline_branch_verification.feature"),
+            include_str!("../../../../forge-scene/features/forge_pipeline_branch_verification.feature"),
             &steps,
             &[title]
         )
@@ -225,7 +225,7 @@ fn stopped_collection_report_failure_and_failed_retention_issue_no_proof() {
 /// normalized. Run the same check on the full retained export when supplied.
 #[test]
 fn retained_real_workspace_report_preserves_its_exact_line_denominator() {
-    let fixture = include_bytes!("../tests/fixtures/retained-llvm-summary.json");
+    let fixture = include_bytes!("../../../tests/fixtures/retained-llvm-summary.json");
     let inventory = [
         "src/rust/src/lib.rs".to_owned(),
         "src/rust/src/second.rs".to_owned(),
