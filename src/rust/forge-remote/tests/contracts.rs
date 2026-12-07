@@ -1,12 +1,7 @@
-use forge_core::ingress::{Envelope, Header, Response, ResponseHeader, RouteKey};
+use forge_core::ingress::{Envelope, Header, ResponseHeader, RouteKey};
 use forge_core::io_client::IoClient;
-use forge_core::task::Task;
 use forge_remote::*;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, rc::Rc, time::Duration};
 fn target() -> Target {
     Target::new("node-a", "boot-1").unwrap()
 }
@@ -142,57 +137,6 @@ fn source_failure_and_invalid_or_wrong_node_projection_are_not_success() {
         assert_eq!(calls.get(), 1);
     }
 }
-struct FakeClient(Rc<RefCell<Vec<NodeCall>>>, Result<NodeInfo, RemoteError>);
-impl IoClient for FakeClient {
-    type Request = NodeCall;
-    type Response = NodeReply;
-    type Error = RemoteError;
-    fn execute(&self, request: NodeCall) -> Result<NodeReply, RemoteError> {
-        self.0.borrow_mut().push(request.clone());
-        let response = Response {
-            header: ResponseHeader::from(&request.request.header),
-            payload: self.1.clone()?,
-        };
-        Ok(NodeReply {
-            responder: request.target,
-            response,
-        })
-    }
-}
-#[test]
-fn task_builds_typed_call_and_substitutes_clients_without_io() {
-    for result in [Ok(info()), Err(RemoteError::Unavailable)] {
-        let calls = Rc::new(RefCell::new(Vec::new()));
-        let task = ReadNodeTask::new(FakeClient(calls.clone(), result.clone()));
-        let request = call(NODE_INFO);
-        let output = task.run(ReadNodeInput {
-            target: request.target.clone(),
-            request_id: "request-1".into(),
-            correlation_id: Some("parent-1".into()),
-            expires_unix_ms: request.expires_unix_ms,
-        });
-        assert_eq!(calls.borrow().len(), 1);
-        assert_eq!(&calls.borrow()[0], &request);
-        if let Err(error) = result {
-            assert_eq!(output, Err(error));
-        }
-    }
-}
-#[test]
-fn invalid_task_metadata_never_calls_client() {
-    let calls = Rc::new(RefCell::new(Vec::new()));
-    let task = ReadNodeTask::new(FakeClient(calls.clone(), Ok(info())));
-    assert_eq!(
-        task.run(ReadNodeInput {
-            target: target(),
-            request_id: "bad id".into(),
-            correlation_id: None,
-            expires_unix_ms: 1
-        }),
-        Err(RemoteError::InvalidRequest)
-    );
-    assert!(calls.borrow().is_empty());
-}
 #[test]
 fn bounded_address_and_projection_tokens() {
     for id in ["", "has space", "a/b", &"a".repeat(129)] {
@@ -221,38 +165,6 @@ fn completed_observation_after_expiry_has_unknown_to_caller_outcome() {
         Err(RemoteError::Deadline {
             may_have_executed: true
         })
-    );
-}
-#[test]
-fn exact_reply_identity_header_and_projection_are_required() {
-    let request = call(NODE_INFO);
-    let reply = NodeReply {
-        responder: target(),
-        response: Response {
-            header: ResponseHeader::from(&request.request.header),
-            payload: info(),
-        },
-    };
-    assert_eq!(validate_reply(&request, &reply), Ok(()));
-    let mut wrong = reply.clone();
-    wrong.responder = Target::new("node-a", "different-boot").unwrap();
-    assert_eq!(
-        validate_reply(&request, &wrong),
-        Err(RemoteError::InvalidResponse)
-    );
-    let mut wrong = reply.clone();
-    wrong.response.header = ResponseHeader::from(
-        &Header::new(RouteKey::new(NODE_INFO, 1).unwrap(), "different-request").unwrap(),
-    );
-    assert_eq!(
-        validate_reply(&request, &wrong),
-        Err(RemoteError::InvalidResponse)
-    );
-    let mut wrong = reply;
-    wrong.response.payload.node = "different-node".into();
-    assert_eq!(
-        validate_reply(&request, &wrong),
-        Err(RemoteError::InvalidResponse)
     );
 }
 #[test]

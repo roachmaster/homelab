@@ -46,9 +46,10 @@ acceptance, generic remote execution or remote jobs are implemented.
 ## Proof and extension
 
 `tests/contracts.rs` covers denied/unknown/wrong-target/expired requests before
-source calls, post-policy and post-observation timing, preserved headers, invalid
-projections, and substituted clients with the unchanged task. Fake-client checks
-are not TLS conformance; real endpoints are tested in the HTTPS package.
+source calls, post-policy and post-observation timing, preserved headers, and
+invalid projections. Substituted clients and reply checks sit beside the client
+module. Fake-client checks are not TLS conformance; real endpoints are tested in
+the HTTPS package.
 
 A second adapter implements this same port and owns its own wire codec/security
 boundary. It must preserve these behavioral guarantees, not just compile against

@@ -7,3 +7,6 @@ mod task;
 pub use call::{validate_reply, NodeCall, NodeReply, RemoteNodeClient};
 pub use command::{NodeCommand, CONTRACT_VERSION, NODE_INFO};
 pub use task::{ReadNodeInput, ReadNodeTask};
+
+#[cfg(test)]
+mod tests;
