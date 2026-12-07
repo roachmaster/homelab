@@ -6,7 +6,7 @@ use crate::ports::{
     QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
     RepoProcResponse,
 };
-use crate::ui_tools::build_ui_assets;
+use crate::ui_tools::{build_ui_assets, cook_game_assets};
 use forge_core::io_client::IoClient;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -430,10 +430,16 @@ where
 
         let stage_res: Result<(), (Option<&'static str>, RepoToolError)> = match stage_id.as_str() {
             "prerequisites" => check_prerequisites(fs, &browser_dir).map_err(|e| (None, e)),
-            "generated-assets" => match build_ui_assets(fs, proc, &rust_root, None) {
+            "generated-assets" => match build_ui_assets(fs, proc, &rust_root) {
                 Ok((a, _)) => {
-                    assets = Some(a);
-                    Ok(())
+                    match cook_game_assets(fs, proc, &rust_root, Some(&a.join("game-assets")), None)
+                    {
+                        Ok(_) => {
+                            assets = Some(a);
+                            Ok(())
+                        }
+                        Err(e) => Err((None, e)),
+                    }
                 }
                 Err(e) => Err((None, e)),
             },

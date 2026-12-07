@@ -38,13 +38,15 @@ where
     Ok(())
 }
 
-/// Build the WASM bundle, generated HTML/CSS/JS assets, and cooked game assets into a fresh
-/// directory under `src/rust/target/ui-assets/build-*`, returning `(assets_dir, wasm_path)`.
+/// Build the WASM bundle and generated HTML/CSS/JS UI assets into a fresh directory under
+/// `src/rust/target/ui-assets/build-*`, returning `(assets_dir, wasm_path)`.
+///
+/// Game asset cooking is an explicit separate step ([`cook_game_assets`]); `build_ui_assets`
+/// never invokes `forge-asset-cook`.
 pub fn build_ui_assets<F, P>(
     fs: &F,
     proc: &P,
     rust_root: &Path,
-    archive: Option<&str>,
 ) -> Result<(PathBuf, PathBuf), RepoToolError>
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
@@ -113,6 +115,35 @@ where
         ),
     )?;
 
+    Ok((output, wasm))
+}
+
+/// Cook game assets via `forge-asset-cook` and copy the resolved output (excluding
+/// `cook-state.json`) to `out_dir` or a fresh directory under
+/// `src/rust/target/game-assets/cook-*/game-assets`.
+pub fn cook_game_assets<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    out_dir: Option<&Path>,
+    archive: Option<&str>,
+) -> Result<PathBuf, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let parent = rust_root.join("target/game-assets");
+    let workspace = match fs.execute(RepoFsRequest::CreateTempDir {
+        parent,
+        prefix: "cook-".into(),
+    })? {
+        RepoFsResponse::Path(p) => p,
+        _ => {
+            return Err(RepoToolError::Io(
+                "unexpected CreateTempDir response".into(),
+            ))
+        }
+    };
     let cooked = workspace.join("cooked-game");
     let mut cook_extra = vec![
         "-p".into(),
@@ -130,13 +161,16 @@ where
     }
     run_checked(proc, "cargo", cargo_cmd(rust_root, "run", cook_extra))?;
 
+    let dest = out_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| workspace.join("game-assets"));
     fs.execute(RepoFsRequest::CopyTreeFollowRoot {
         from: cooked,
-        to: output.join("game-assets"),
+        to: dest.clone(),
         skip_names: vec!["cook-state.json".into()],
     })?;
 
-    Ok((output, wasm))
+    Ok(dest)
 }
 
 /// Compute a deterministic relative-path -> SHA-256 inventory of all files under `root`.
@@ -173,8 +207,8 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
-    let (assets, wasm) = build_ui_assets(fs, proc, rust_root, None)?;
-    let (second, _) = build_ui_assets(fs, proc, rust_root, None)?;
+    let (assets, wasm) = build_ui_assets(fs, proc, rust_root)?;
+    let (second, _) = build_ui_assets(fs, proc, rust_root)?;
     if asset_inventory(fs, &assets)? != asset_inventory(fs, &second)? {
         return Err(RepoToolError::Violation(
             "generated assets are not reproducible".into(),
@@ -243,3 +277,7 @@ where
         1
     })
 }
+
+#[cfg(test)]
+#[path = "ui_tools_test.rs"]
+mod tests;

@@ -32,7 +32,7 @@ use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
 use crate::takeover::{record_takeover_in_checkpoint, TakeoverRecord, TakeoverRequest};
 use crate::ui_qa::{run_qa, QaRunOutcome};
-use crate::ui_tools::{build_ui_assets, check_ui_assets, serve_ui};
+use crate::ui_tools::{build_ui_assets, check_ui_assets, cook_game_assets, serve_ui};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, Singleton, Transient};
@@ -278,11 +278,16 @@ where
         check_boot(&self.fs, &self.proc, root.unwrap_or(&self.rust_root))
     }
 
-    pub fn build_ui_assets(
+    pub fn build_ui_assets(&self) -> Result<(PathBuf, PathBuf), RepoToolError> {
+        build_ui_assets(&self.fs, &self.proc, &self.rust_root)
+    }
+
+    pub fn cook_game_assets(
         &self,
+        out_dir: Option<&Path>,
         archive: Option<&str>,
-    ) -> Result<(PathBuf, PathBuf), RepoToolError> {
-        build_ui_assets(&self.fs, &self.proc, &self.rust_root, archive)
+    ) -> Result<PathBuf, RepoToolError> {
+        cook_game_assets(&self.fs, &self.proc, &self.rust_root, out_dir, archive)
     }
 
     pub fn check_ui_assets(&self) -> Result<PathBuf, RepoToolError> {
