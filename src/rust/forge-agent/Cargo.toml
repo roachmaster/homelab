@@ -9,8 +9,8 @@ forge-core.workspace = true
 forge-macros.workspace = true
 forge-clients = { path = "../forge-clients", features = ["node"] }
 forge-ide = { path = "../forge-ide", default-features = false, features = ["remote", "yaml"] }
-forge-remote = { path = "../forge-remote" }
-forge-remote-https = { path = "../forge-remote-https", features = ["ide", "managed-writes"] }
+forge-remote = { path = "../portal/forge-remote" }
+forge-remote-https = { path = "../portal/forge-remote-https", features = ["ide", "managed-writes"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ctrlc = { version = "=3.5.2", features = ["termination"] }

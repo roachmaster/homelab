@@ -12,4 +12,4 @@ inspection = ["dep:forge-ide", "dep:forge-core"]
 forge-ide = { path = "../..", optional = true }
 forge-core = { path = "../../../forge-core", optional = true }
 
-forge-remote = { path = "../../../forge-remote", optional = true }
+forge-remote = { path = "../../../portal/forge-remote", optional = true }
