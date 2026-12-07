@@ -151,7 +151,3 @@ impl<'a> GitRepo<'a> {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "ops_test.rs"]
-mod tests;

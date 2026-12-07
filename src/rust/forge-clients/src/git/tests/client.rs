@@ -1,5 +1,14 @@
-use super::*;
+use crate::git::{
+    GitClient, GitError, GitPolicy, DEFAULT_GIT_MAX_STDERR, DEFAULT_GIT_MAX_STDOUT,
+    MAX_WORKSPACE_BUNDLE_BYTES,
+};
 use crate::process::boot::memory::MemoryProcessClient;
+use crate::process::{
+    EnvPolicy, ExitStatus, ProcessError, ProcessResponse, StdinPolicy, StdioPolicy,
+    TeardownPolicy, TimeoutPolicy,
+};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[test]
 fn build_request_pins_studio_git_hygiene_and_bounds() {

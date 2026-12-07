@@ -15,6 +15,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Binding identifier published when the `git` client is enabled in `FacadeConfig`.
+pub const GIT_BINDING: &str = "forge.clients.git";
 pub const DEFAULT_GIT_PROGRAM: &str = "/usr/bin/git";
 pub const DEFAULT_GIT_PATH: &str = "/usr/bin";
 pub const DEFAULT_GIT_MAX_STDOUT: usize = 16 * 1024 * 1024;
@@ -293,7 +295,3 @@ where
         Ok(response.stdout)
     }
 }
-
-#[cfg(test)]
-#[path = "client_test.rs"]
-mod tests;

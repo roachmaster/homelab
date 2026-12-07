@@ -1,5 +1,7 @@
-use super::*;
+use crate::git::{GitClient, GitOps, GitPolicy};
 use crate::process::boot::memory::MemoryProcessClient;
+use std::path::Path;
+use std::time::Duration;
 
 #[test]
 fn fluent_git_repo_builds_byte_identical_request_to_raw_git_client() {
