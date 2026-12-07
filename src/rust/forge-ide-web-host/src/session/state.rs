@@ -1,4 +1,5 @@
-use crate::{workspace::Workspaces, HostConfig, HostError, SessionAuth};
+use super::workspace::Workspaces;
+use crate::{HostConfig, HostError, SessionAuth};
 use forge_ide_ui::protocol::*;
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;

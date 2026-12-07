@@ -1,4 +1,4 @@
-use crate::{service::Rejection, workspace, HostError};
+use crate::{service::Rejection, session::workspace, HostError};
 use forge_core::provider::Factory;
 use forge_ide_ui::protocol::FailureKind;
 use http_body_util::{BodyExt, Full, Limited};

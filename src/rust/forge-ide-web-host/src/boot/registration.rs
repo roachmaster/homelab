@@ -1,21 +1,15 @@
 //! IDE web host configuration and runtime registration.
 
-#[cfg(any(test, feature = "test-doubles"))]
-#[path = "memory.rs"]
-pub mod memory;
-
-use crate::config::HostConfig;
-use crate::host::HostError;
+use super::config::{Config, HostConfig};
+use super::error::BootError;
 use crate::service::{Host, HostFactory, InspectionPort};
-use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry};
+use forge_core::bootstrap::{PreparedGroup, Registry};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, Singleton};
 use forge_ide::remote::{InspectReply, RemoteInspectInput};
 use forge_ide::remote_source::{RemoteSourceInput, SourceReply};
 use forge_remote::RemoteError;
 use forge_remote_https::managed_write::{ManagedCall, ManagedReply};
-use std::error::Error;
-use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -119,63 +113,6 @@ pub struct AssetReadRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetReadResponse {
     pub bytes: Vec<u8>,
-}
-
-/// Pure startup configuration for `forge-ide-web-host`.
-#[derive(Clone, Debug)]
-pub struct Config {
-    pub host: HostConfig,
-    pub require_upstream: bool,
-}
-
-impl Config {
-    pub fn new(host: HostConfig) -> Self {
-        Self {
-            host,
-            require_upstream: true,
-        }
-    }
-
-    pub fn standalone(host: HostConfig) -> Self {
-        Self {
-            host,
-            require_upstream: false,
-        }
-    }
-
-    /// Pure configuration validation without filesystem or network I/O.
-    pub fn validate(&self) -> Result<(), BootError> {
-        self.host
-            .validate()
-            .map_err(|err| BootError::Configuration(err.to_string()))
-    }
-}
-
-/// Typed startup failure preserving configuration, registration, and construction causes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootError {
-    Configuration(String),
-    Registration(RegistrationError),
-    Construction(String),
-}
-
-impl fmt::Display for BootError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(msg) => write!(f, "ide-web-host configuration error: {msg}"),
-            Self::Registration(err) => write!(f, "ide-web-host registration error: {err}"),
-            Self::Construction(msg) => write!(f, "ide-web-host construction error: {msg}"),
-        }
-    }
-}
-
-impl Error for BootError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Registration(err) => Some(err),
-            Self::Configuration(_) | Self::Construction(_) => None,
-        }
-    }
 }
 
 /// Repeatable `Factory` verifying the configured static asset root on `create()`.
@@ -320,15 +257,3 @@ pub fn assemble(config: HostConfig) -> Result<Singleton<Host>, BootError> {
     let host = factories.service.create()?;
     Ok(Singleton::new(host))
 }
-
-/// Backward-compatible wrapper preserving `register_host`.
-pub fn register_host_legacy(
-    id: impl Into<String>,
-    config: HostConfig,
-) -> Result<PreparedGroup<HostFactory>, HostError> {
-    crate::register_host(id, config)
-}
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

@@ -1,9 +1,7 @@
 //! Admitted coding-task transport. Agent execution remains in the native worker.
-use crate::{
-    chat::{ChatRelay, ChatRelayFactory},
-    service::Rejection,
-    ChatConfig, HostError,
-};
+use super::chat::{ChatRelay, ChatRelayFactory};
+use super::presence::{PresenceReader, PresenceReaderFactory};
+use crate::{service::Rejection, ChatConfig, HostError};
 use forge_core::ingress::Header;
 use forge_core::provider::Factory;
 use forge_ide_ui::protocol::{valid_work_name, WorkReply, WorkRequest};
@@ -126,7 +124,7 @@ impl Factory<WorkRelay> for WorkRelayFactory {
                 .0
                 .mcp_presence
                 .as_ref()
-                .map(crate::presence::PresenceReaderFactory::new)
+                .map(PresenceReaderFactory::new)
                 .map(|f| f.create())
                 .transpose()?,
         })
@@ -135,7 +133,7 @@ impl Factory<WorkRelay> for WorkRelayFactory {
 pub(crate) struct WorkRelay {
     relay: ChatRelay,
     grants: WorkConfig,
-    presence: Option<Box<dyn crate::presence::PresenceReader>>,
+    presence: Option<Box<dyn PresenceReader>>,
 }
 pub(crate) fn handles(destination: &str) -> bool {
     destination.starts_with("ide.work.")

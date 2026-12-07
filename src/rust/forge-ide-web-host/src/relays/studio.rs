@@ -1,8 +1,6 @@
+use super::chat::{ChatRelay, ChatRelayFactory};
 use crate::{
-    chat::{ChatRelay, ChatRelayFactory},
-    config::https_authority,
-    service::Rejection,
-    ChatConfig, HostError, NodeConfig,
+    boot::config::https_authority, service::Rejection, ChatConfig, HostError, NodeConfig,
 };
 use forge_core::ingress::Header;
 use forge_core::provider::Factory;

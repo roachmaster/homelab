@@ -1,5 +1,6 @@
 //! Optional host-owned, read-only MCP connection observation port.
-use crate::{chat::ChatRelay, work::transport, HostError};
+use super::{chat::ChatRelay, work::transport};
+use crate::HostError;
 use forge_core::provider::Factory;
 use forge_ide_ui::protocol::{McpPresence, McpPresenceReport};
 use serde::Deserialize;
@@ -62,7 +63,3 @@ impl PresenceReader for HttpPresenceReader {
             })
     }
 }
-
-#[cfg(test)]
-#[path = "presence_test.rs"]
-mod tests;

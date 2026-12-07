@@ -1,0 +1,62 @@
+//! Typed startup and host errors for `forge-ide-web-host`.
+
+use forge_core::bootstrap::RegistrationError;
+use std::{error::Error, fmt, io};
+
+#[derive(Debug)]
+pub enum HostError {
+    Configuration(&'static str),
+    Io(io::ErrorKind),
+    Assembly,
+    Limit,
+    InvalidReport,
+    Entropy,
+}
+
+impl fmt::Display for HostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Configuration(s) => write!(f, "invalid UI host configuration: {s}"),
+            Self::Io(k) => write!(f, "UI host I/O failed: {k:?}"),
+            Self::Assembly => f.write_str("UI host dependency construction failed"),
+            Self::Limit => f.write_str("UI host limit exceeded"),
+            Self::InvalidReport => f.write_str("invalid report projection"),
+            Self::Entropy => f.write_str("operating-system randomness unavailable"),
+        }
+    }
+}
+
+impl Error for HostError {}
+
+impl From<io::Error> for HostError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e.kind())
+    }
+}
+
+/// Typed startup failure preserving configuration, registration, and construction causes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BootError {
+    Configuration(String),
+    Registration(RegistrationError),
+    Construction(String),
+}
+
+impl fmt::Display for BootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Configuration(msg) => write!(f, "ide-web-host configuration error: {msg}"),
+            Self::Registration(err) => write!(f, "ide-web-host registration error: {err}"),
+            Self::Construction(msg) => write!(f, "ide-web-host construction error: {msg}"),
+        }
+    }
+}
+
+impl Error for BootError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Registration(err) => Some(err),
+            Self::Configuration(_) | Self::Construction(_) => None,
+        }
+    }
+}

@@ -1,4 +1,5 @@
-use super::*;
+use crate::relays::presence::{McpPresenceConfig, PresenceReaderFactory};
+use forge_core::provider::Factory;
 #[test]
 fn recipe_selection_is_effect_free_and_rejects_external_destinations() {
     let valid = McpPresenceConfig {

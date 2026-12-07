@@ -1,10 +1,10 @@
 //! Static workers hold only immutable assets and the loopback listener.
 //! The bounded handoff retains one owner for browser sessions and remote calls.
-use super::{
-    asset_response, complete_request, read_head, serve_incoming, workspace, write_response, Host,
-    HostError, Incoming, Rejection, Response,
+use super::adapter::{
+    asset_response, browser_admitted, complete_request, read_head, serve_incoming, write_response,
+    Incoming, Response,
 };
-use crate::assets::Assets;
+use crate::{assets::Assets, service::Rejection, session::workspace, Host, HostError};
 use std::{
     io,
     net::{TcpListener, TcpStream},
@@ -60,7 +60,7 @@ impl Reader<'_> {
                 {
                     Response::error(400, "invalid_host")
                 }
-                Ok(head) if !super::browser_admitted(self.access, &head.request) => {
+                Ok(head) if !browser_admitted(self.access, &head.request) => {
                     Response::error(403, "ingress_identity_required")
                 }
                 Ok(head)
@@ -166,7 +166,7 @@ pub(crate) fn serve(host: &Host, stop: &AtomicBool) -> Result<(), HostError> {
 }
 
 /// Only the fixed refusal gets a fresh write budget. Expired work never reaches dispatch.
-fn refuse_expired(socket: &mut TcpStream, deadline: Instant) -> bool {
+pub(super) fn refuse_expired(socket: &mut TcpStream, deadline: Instant) -> bool {
     if Instant::now() < deadline {
         return false;
     }
@@ -176,29 +176,4 @@ fn refuse_expired(socket: &mut TcpStream, deadline: Instant) -> bool {
         Instant::now() + Duration::from_millis(100),
     );
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Read;
-    #[test]
-    fn expired_queue_item_receives_a_complete_refusal_without_extending_its_work_deadline() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (mut peer, _) = listener.accept().unwrap();
-        assert!(!refuse_expired(
-            &mut peer,
-            Instant::now() + Duration::from_secs(10)
-        ));
-        assert!(refuse_expired(
-            &mut peer,
-            Instant::now() - Duration::from_secs(1)
-        ));
-        drop(peer);
-        let mut body = String::new();
-        browser.read_to_string(&mut body).unwrap();
-        assert!(body.starts_with("HTTP/1.1 503") && body.ends_with(r#"{"error":"unavailable"}"#));
-        assert_eq!(body.matches("HTTP/1.1").count(), 1);
-    }
 }
