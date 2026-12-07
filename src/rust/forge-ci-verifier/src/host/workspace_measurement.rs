@@ -1,8 +1,7 @@
 //! Collect the branch metric from a fresh instrumented target and a distinct reporter invocation.
 //! Both commands run through the verified privilege-dropping child. The parent never executes
 //! candidate programs or opens a candidate-supplied summary file.
-#[path = "coverage_inputs.rs"]
-pub(super) mod inputs;
+pub(super) use super::coverage_inputs as inputs;
 use super::execution::BuildCommand;
 use super::VerificationHost;
 use crate::filesystem::digest;
