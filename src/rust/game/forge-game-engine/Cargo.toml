@@ -1,0 +1,9 @@
+[package]
+name = "forge-game-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Deterministic fixed-step simulation, entities and Q16 tile physics."
+
+[lints]
+workspace = true

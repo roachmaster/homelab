@@ -1,0 +1,79 @@
+//! Fixed-step player pose state machine driven by resolved motion frames.
+
+use crate::animation::{AnimationTiming, PlayerPose};
+use crate::physics::{MotionFrame, MotionPhase};
+use forge_game_engine::animation::{ClipCursor, ClipTable};
+
+pub(crate) struct Animator {
+    phase: MotionPhase,
+    cursor: ClipCursor,
+}
+
+impl Animator {
+    pub(crate) fn new() -> Self {
+        Self {
+            phase: MotionPhase::Idle,
+            cursor: ClipCursor::default(),
+        }
+    }
+
+    pub(crate) fn advance(&mut self, motion: MotionFrame, timing: AnimationTiming) {
+        let phase = if self.phase == MotionPhase::Land
+            && self.cursor.frame() < 3
+            && motion.phase == MotionPhase::Idle
+        {
+            MotionPhase::Land
+        } else {
+            motion.phase
+        };
+        self.update(phase, timing);
+    }
+
+    pub(crate) fn advance_tile(&mut self, walking: bool, timing: AnimationTiming) {
+        self.update(
+            if walking {
+                MotionPhase::Walk
+            } else {
+                MotionPhase::Idle
+            },
+            timing,
+        );
+    }
+
+    fn update(&mut self, phase: MotionPhase, timing: AnimationTiming) {
+        let (start, end, durations, looping): (usize, usize, &[u32], bool) = match phase {
+            MotionPhase::Idle => (0, 0, &timing.idle, true),
+            MotionPhase::Walk => (0, 3, &timing.walk, true),
+            MotionPhase::Rise => (1, 5, &timing.jump, false),
+            MotionPhase::Fall => (5, 8, &timing.jump, false),
+            MotionPhase::Land => (1, 3, &timing.crouch, false),
+        };
+        let clip = ClipTable::new(durations, start, end, looping).expect("validated Scout clip");
+        if self.phase != phase {
+            self.phase = phase;
+            self.cursor = clip.start();
+        } else {
+            clip.advance(&mut self.cursor);
+        }
+    }
+
+    pub(crate) fn view(
+        &self,
+        entity_id: u16,
+        left: bool,
+        motion: Option<MotionFrame>,
+    ) -> PlayerPose {
+        PlayerPose {
+            entity_id,
+            phase: self.phase,
+            frame: self.cursor.frame() as u32,
+            left,
+            grounded: motion.is_none_or(|state| state.grounded),
+            contacts: motion.map_or(0, |state| {
+                u8::from(state.landed.is_some())
+                    | (u8::from(state.head_bump.is_some()) << 1)
+                    | (u8::from(state.wall_contact.is_some()) << 2)
+            }),
+        }
+    }
+}
