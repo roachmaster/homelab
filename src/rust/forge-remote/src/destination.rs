@@ -163,3 +163,6 @@ pub fn now_unix_ms() -> Result<u64, RemoteError> {
         .and_then(|d| d.as_millis().try_into().ok())
         .ok_or(RemoteError::Unavailable)
 }
+
+#[cfg(test)]
+mod tests;
