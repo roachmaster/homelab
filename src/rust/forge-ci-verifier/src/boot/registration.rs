@@ -304,7 +304,3 @@ where
     )
     .map_err(BootError::Registration)
 }
-
-#[cfg(test)]
-#[path = "tests/registration.rs"]
-mod tests;

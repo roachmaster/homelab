@@ -8,6 +8,9 @@
 mod config;
 mod registration;
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(any(test, feature = "test-doubles"))]
 pub use registration::memory;
 
