@@ -1,4 +1,4 @@
-//! Offline integration coverage for `forge-jenkins` public surface (`codec`, `config`,
+//! Offline integration coverage for `forge-ci-common` public surface (`codec`, `config`,
 //! `emitter` over loopback TCP + in-process, `emit_tool`, `api::decode`).
 
 use forge_ci_common::api::{decode, dispatch, handles, JenkinsDestination, MAX_REQUEST_BYTES};

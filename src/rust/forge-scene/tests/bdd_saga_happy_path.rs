@@ -3,7 +3,7 @@
 //! `Registry` of `boot::memory` doubles:
 //!   WorkApiService (submit) -> CodingWorker (native plan) -> plan_decide(Resume)
 //!   -> CodingWorker (native implement) -> peer review approval ->
-//!   PublicationWorker (CI via forge-jenkins::boot::memory, merge & post-merge
+//!   PublicationWorker (CI via forge-ci-common::boot::memory, merge & post-merge
 //!   verification via forge-work-publication::boot::memory) -> completed.
 
 #[path = "saga_worker_harness.rs"]
@@ -516,7 +516,7 @@ fn saga_happy_path_feature() {
                 let task_id = w.task_id.ok_or("task_id missing")?;
                 let wf_id = w.workflow_id.ok_or("workflow_id missing")?;
 
-                // 1. Trigger & observe green CI through real forge-jenkins::boot::memory
+                // 1. Trigger & observe green CI through real forge-ci-common::boot::memory
                 //    and forge-work-publication::boot::memory doubles.
                 let j_cfg = JenkinsBootConfig::new(
                     JenkinsClientConfig::new("http://127.0.0.1:18084")

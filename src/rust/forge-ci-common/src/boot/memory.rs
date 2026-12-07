@@ -1,4 +1,4 @@
-//! In-memory test doubles for `forge-jenkins::boot`.
+//! In-memory test doubles for `forge-ci-common::boot`.
 
 use crate::boot::{
     BootError, DispatchIoRequest, DispatchIoResponse, JenkinsFsRequest, JenkinsFsResponse,
@@ -331,7 +331,7 @@ impl JenkinsStorePort for FakeStore {
     }
 }
 
-/// Seed data for `forge-jenkins` in-memory store double.
+/// Seed data for `forge-ci-common` in-memory store double.
 #[derive(Clone, Debug, Default)]
 pub struct MemorySeed {
     pub store: FakeStore,

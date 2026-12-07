@@ -42,9 +42,9 @@ fn make_phase(phase_id: &str, kind: &str, target: &str, flags: &[String]) -> Nat
 }
 
 forge_macros::render_template!(
-    "forge-jenkins/resources/native_policy.yaml",
-    "forge-jenkins/templates/native_policy.tmpl",
-    "forge-jenkins/resources/native_policy.schema.yaml",
+    "forge-ci-common/resources/native_policy.yaml",
+    "forge-ci-common/templates/native_policy.tmpl",
+    "forge-ci-common/resources/native_policy.schema.yaml",
 );
 
 fn is_int(value: &Value) -> bool {

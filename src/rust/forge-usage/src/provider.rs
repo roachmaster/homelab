@@ -546,7 +546,7 @@ fn activity_value(raw: Option<&Value>) -> UsageResult<Value> {
     Ok(value)
 }
 
-/// HMAC-SHA256 (hand-rolled over sha2, as in forge-jenkins).
+/// HMAC-SHA256 (hand-rolled over sha2, as in forge-ci-common).
 fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
     let mut key_block = [0u8; 64];
     if key.len() > 64 {

@@ -126,7 +126,7 @@ impl World {
         self.repo_svc = Some(repo_f.service.create().map_err(|e| e.to_string())?);
 
         // Query the Jenkins memory double to prove signal crosses the caller boundary
-        // cleanly without forge-repo-tools depending on forge-jenkins.
+        // cleanly without forge-repo-tools depending on forge-ci-common.
         let emitter = jenkins_f.emitter.create().map_err(|e| e.to_string())?;
         let resp = emitter
             .execute(DispatchIoRequest {

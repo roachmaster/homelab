@@ -1,26 +1,26 @@
 allowed_edges:
   - { source: forge-ci-verifier, target: forge-core, kind: normal }
-  - { source: forge-ci-verifier, target: forge-jenkins, kind: normal }
+  - { source: forge-ci-verifier, target: forge-ci-common, kind: normal }
   - { source: forge-ci-verifier, target: forge-scene, kind: dev }
   - { source: forge-ci-service, target: forge-core, kind: normal }
   - { source: forge-mcp-db, target: forge-clients, kind: normal }
   - { source: forge-ide-web-host, target: forge-clients, kind: normal }
   - { source: forge-ci-service, target: forge-clients, kind: normal }
   - { source: forge-ci-service, target: forge-clients, kind: dev }
-  - { source: forge-ci-service, target: forge-jenkins, kind: normal }
+  - { source: forge-ci-service, target: forge-ci-common, kind: normal }
   - { source: forge-ci-service, target: forge-scene, kind: dev }
   - { source: forge-k8s, target: forge-core, kind: normal }
   - { source: forge-k8s, target: forge-macros, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: normal }
-  - { source: forge-k8s, target: forge-jenkins, kind: normal }
+  - { source: forge-k8s, target: forge-ci-common, kind: normal }
   - { source: forge-k8s, target: forge-clients, kind: dev }
-  - { source: forge-jenkins, target: forge-core, kind: normal }
-  - { source: forge-jenkins, target: forge-macros, kind: normal }
-  - { source: forge-jenkins, target: forge-clients, kind: normal }
-  - { source: forge-jenkins, target: forge-clients, kind: dev }
+  - { source: forge-ci-common, target: forge-core, kind: normal }
+  - { source: forge-ci-common, target: forge-macros, kind: normal }
+  - { source: forge-ci-common, target: forge-clients, kind: normal }
+  - { source: forge-ci-common, target: forge-clients, kind: dev }
   - { source: forge-usage, target: forge-core, kind: normal }
   - { source: forge-portal-release-actor, target: forge-core, kind: normal }
-  - { source: forge-portal-release-actor, target: forge-jenkins, kind: normal }
+  - { source: forge-portal-release-actor, target: forge-ci-common, kind: normal }
   - { source: forge-portal-release-actor, target: forge-clients, kind: normal }
   - { source: forge-portal-release-actor, target: forge-clients, kind: dev }
   - { source: forge-portal-release-actor, target: forge-scene, kind: dev }
@@ -67,7 +67,7 @@ allowed_edges:
   - { source: forge-scene, target: forge-core, kind: dev }
   - { source: forge-scene, target: forge-foundation, kind: dev }
   - { source: forge-scene, target: forge-jobs, kind: dev }
-  - { source: forge-scene, target: forge-jenkins, kind: dev }
+  - { source: forge-scene, target: forge-ci-common, kind: dev }
   - { source: forge-scene, target: forge-local, kind: dev }
   - { source: forge-scene, target: forge-mcp, kind: dev }
   - { source: forge-scene, target: forge-mcp-host, kind: dev }
@@ -97,11 +97,11 @@ allowed_edges:
   - { source: forge-template, target: forge-core, kind: normal }
   - { source: forge-template, target: forge-core, kind: dev }
   - { source: forge-macros, target: forge-template, kind: normal }
-  - { source: forge-local, target: forge-jenkins, kind: normal }
+  - { source: forge-local, target: forge-ci-common, kind: normal }
   - { source: forge-local, target: forge-core, kind: normal }
   - { source: forge-local, target: forge-macros, kind: normal }
   - { source: forge-local, target: forge-clients, kind: normal }
-  - { source: forge-terminal, target: forge-jenkins, kind: normal }
+  - { source: forge-terminal, target: forge-ci-common, kind: normal }
   - { source: forge-terminal, target: forge-local, kind: normal }
   - { source: forge-terminal, target: forge-core, kind: normal }
   - { source: forge-terminal, target: forge-jobs, kind: normal }
@@ -116,7 +116,7 @@ allowed_edges:
   - { source: forge-postgres, target: forge-work, kind: normal }
   - { source: forge-postgres, target: forge-work-worker, kind: normal }
   - { source: forge-postgres, target: forge-work-publication, kind: normal }
-  - { source: forge-postgres, target: forge-jenkins, kind: normal }
+  - { source: forge-postgres, target: forge-ci-common, kind: normal }
   - { source: forge-postgres, target: forge-usage, kind: normal }
   - { source: forge-work, target: forge-core, kind: normal }
   - { source: forge-work, target: forge-macros, kind: normal }
@@ -125,20 +125,20 @@ allowed_edges:
   - { source: forge-work-worker, target: forge-clients, kind: normal }
   - { source: forge-work-worker, target: forge-clients, kind: dev }
   - { source: forge-work-worker, target: forge-usage, kind: normal }
-  - { source: forge-work-worker, target: forge-jenkins, kind: normal }
+  - { source: forge-work-worker, target: forge-ci-common, kind: normal }
   - { source: forge-work-publication, target: forge-core, kind: normal }
   - { source: forge-work-publication, target: forge-macros, kind: normal }
   - { source: forge-work-publication, target: forge-clients, kind: normal }
   - { source: forge-work-publication, target: forge-clients, kind: dev }
   - { source: forge-work-publication, target: forge-work, kind: normal }
   - { source: forge-work-publication, target: forge-work-worker, kind: normal }
-  - { source: forge-work-publication, target: forge-jenkins, kind: normal }
+  - { source: forge-work-publication, target: forge-ci-common, kind: normal }
   - { source: forge-host, target: forge-clients, kind: normal }
   - { source: forge-host, target: forge-core, kind: normal }
   - { source: forge-host, target: forge-work, kind: normal }
   - { source: forge-host, target: forge-work-worker, kind: normal }
   - { source: forge-host, target: forge-work-publication, kind: normal }
-  - { source: forge-host, target: forge-jenkins, kind: normal }
+  - { source: forge-host, target: forge-ci-common, kind: normal }
   - { source: forge-host, target: forge-usage, kind: normal }
   - { source: forge-host, target: forge-postgres, kind: normal }
   - { source: forge-host, target: forge-postgres, kind: dev }
@@ -166,7 +166,7 @@ workspace_members:
   - forge-ci-service
   - forge-k8s
   - forge-hello-service
-  - forge-jenkins
+  - forge-ci-common
   - forge-usage
   - forge-agent-driver
   - forge-services
@@ -216,7 +216,7 @@ external_allowed:
     package: forge-hello-service
     crates: [serde, serde_json, ctrlc]
   - kind: normal
-    package: forge-jenkins
+    package: forge-ci-common
     crates: [serde, serde_json, sha2, url, base64, ureq, nix, serde_yaml_ng]
   - kind: normal
     package: forge-usage
@@ -429,12 +429,12 @@ consumer_profiles:
     extra_args: [--all-features]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs, forge-jenkins]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs, forge-ci-common]
         message: Durable jobs terminal consumer has unexpected Forge dependencies
       - kind: RequireAll
         crates: [ctrlc, nix]
         message: Durable terminal must select native operator and worker shutdown adapters
-  - package: forge-jenkins
+  - package: forge-ci-common
     extra_args: []
     checks:
       - kind: ForbidAny
@@ -444,10 +444,10 @@ consumer_profiles:
     extra_args: [--features, jenkins]
     checks:
       - kind: RequireAll
-        crates: [forge-jenkins, ureq]
+        crates: [forge-ci-common, ureq]
         message: Selected Jenkins terminal must include its chosen HTTP adapter
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jenkins]
+        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-ci-common]
         message: Jenkins terminal changed unrelated Forge dependency edges
 
 local_feature_profiles:

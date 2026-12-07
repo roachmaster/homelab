@@ -1,6 +1,6 @@
 # Forge Jenkins I/O client
 
-`forge_jenkins` is an optional synchronous `forge_core::io_client::IoClient` capability.
+`forge_ci_common` is an optional synchronous `forge_core::io_client::IoClient` capability.
 It requires Rust1.89 or newer, matching existing optional workspace capabilities.
 Use an installed supported toolchain explicitly, for example `cargo +1.97.1`.
 Its default features contain no native HTTP runtime. Feature `http` adds the
@@ -13,7 +13,7 @@ Public integration: `Config`, `Credentials`, `Client<T>`, `ClientFactory<F,T>`,
 `register_http`, `HttpClient`, `HttpClientFactory`. Register stages a validated,
 effect-free group; freeze the assembly before calling `Factory::create` and
 acquiring the selected provider. HTTP construction performs no network calls.
-Custom transport factories implement `Factory<T, Error=forge_jenkins::Error>`;
+Custom transport factories implement `Factory<T, Error=forge_ci_common::Error>`;
 their transport implements the typed `IoClient<HttpRequest,HttpResponse,...>`
 associated-type contract with `TransportError`. No global lookup or runtime
 dependency registry is used.
@@ -24,7 +24,7 @@ dependency registry is used.
 use forge_core::bootstrap::Registry;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_core::io_client::IoClient;
-use forge_jenkins::{register_http, Config, Credentials, Request};
+use forge_ci_common::{register_http, Config, Credentials, Request};
 let group = register_http(
     Config::new("http://127.0.0.1:18084/")?,
     Credentials::new("mission-control", "injected-api-token")?,
@@ -128,7 +128,7 @@ and [official tree-range parser](https://github.com/jenkinsci/stapler/blob/maste
 
 ### Native v4 policy
 
-`forge_jenkins::native_policy` is a pure shared contract for the native verifier,
+`forge_ci_common::native_policy` is a pure shared contract for the native verifier,
 publication producer, review worker and release actor. `native_phases_for_scope`,
 `native_gate_contract`, `native_coverage`, `native_stage_evidence`,
 `native_policy_descriptor`, `native_policy_sha256` and `native_protects` perform

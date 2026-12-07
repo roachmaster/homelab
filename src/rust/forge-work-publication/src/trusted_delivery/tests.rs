@@ -66,7 +66,7 @@ fn config_parse_rejects_scope_drift() {
         "spool_root": "/srv/spool",
         "results_root": "/srv/results",
         "github_config_dir": "/srv/gh",
-        "jenkins_binary": "/srv/bin/forge-jenkins",
+        "jenkins_binary": "/srv/bin/forge-ci-common",
         "jenkins_binary_sha256": "a".repeat(64),
         "jenkins_config": "/srv/jenkins.json",
         "verifier": "/srv/verify.py",

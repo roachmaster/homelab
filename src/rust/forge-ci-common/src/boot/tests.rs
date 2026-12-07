@@ -1,4 +1,4 @@
-//! Boot registry and factory conformance tests for `forge-jenkins`.
+//! Boot registry and factory conformance tests for `forge-ci-common`.
 
 use super::*;
 use crate::boot::memory::{MemoryJenkinsFs, MemorySeed, StubConnection, StubTransport};
@@ -23,7 +23,7 @@ fn conformance_register_performs_zero_io() {
         Err(BootError::Configuration(_))
     ));
 
-    let cfg = sample_config().with_config_path("/nonexistent/forge-jenkins-config.json");
+    let cfg = sample_config().with_config_path("/nonexistent/forge-ci-common-config.json");
     let group = register(cfg).expect("register succeeds without touching disk");
     let frozen = Registry::new().register(group).unwrap().freeze().unwrap();
     let ((), factories) = frozen.into_factories();

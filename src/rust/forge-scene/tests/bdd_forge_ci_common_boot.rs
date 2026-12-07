@@ -10,7 +10,7 @@ use forge_ci_common::{Config as ClientConfig, Credentials, Request, Response};
 use forge_scene::bdd::{ensure, verify, Steps};
 use std::path::PathBuf;
 
-const FEATURE: &str = include_str!("../features/forge_jenkins_boot.feature");
+const FEATURE: &str = include_str!("../features/forge_ci_common_boot.feature");
 
 #[derive(Default)]
 struct World {
@@ -150,8 +150,8 @@ fn steps() -> Steps<World> {
 }
 
 #[test]
-fn forge_jenkins_boot_feature() {
+fn forge_ci_common_boot_feature() {
     let report = verify(FEATURE, &steps())
-        .unwrap_or_else(|errors| panic!("forge_jenkins_boot.feature failed:\n{errors}"));
+        .unwrap_or_else(|errors| panic!("forge_ci_common_boot.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 3);
 }

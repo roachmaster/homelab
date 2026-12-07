@@ -27,7 +27,7 @@ constitutes a merge receipt.
 Profiles express roles, not hardcoded model names. Muse now has a separate
 [external database workflow](../architecture/external-agent-workflow.md); it does not borrow
 native attempts or stopped-process evidence. Native Gemini's current
-[Jenkins provider and sequence](../architecture/forge-jenkins.md#native-gemini-workflow)
+[Jenkins provider and sequence](../architecture/forge-ci-common.md#native-gemini-workflow)
 retain this author/reviewer separation and the existing frozen gate identities.
 
 ## Ownership and factory/provider composition
@@ -190,7 +190,7 @@ the real conflict markers and nonconflicting main changes. Each correction
 returns through push/event/build and independent review. M25 records those
 transitions without resetting budgets; the existing owner-scoped CLI exposes
 only that repair's build metadata and sanitized log pages. See the
-[current delivery sequence](../architecture/forge-jenkins.md#native-gemini-workflow).
+[current delivery sequence](../architecture/forge-ci-common.md#native-gemini-workflow).
 
 The merge commit's tree is the reviewed and checked candidate tree. Its parents
 are the observed main head and the approved PR head. The provider first proves

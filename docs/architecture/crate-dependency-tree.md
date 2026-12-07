@@ -5,6 +5,7 @@
 22/22 (section 7); the `forge-core` merge is done (section 8);
 `forge-llama` and the demo crates were removed from the workspace
 (section 9); `forge-kernel` was renamed to `forge-system` (section 10). That separate crate was later removed; `disk` and `node` live in `forge-clients`.
+`forge-jenkins` was later renamed to `forge-ci-common`.
 Only the CI-matrix decision below is still open.**
 
 ## Todo
@@ -193,7 +194,8 @@ and it is the natural home if more system clients arrive.
   is the core library, `forge-ide-web-host` is the server. These splits are
   target and architecture boundaries, not accidents. Keep all four.
 - **`forge-agent`, `forge-jenkins`, `forge-terminal`.** Application tops and a
-  coherent Jenkins client. Keep.
+  coherent Jenkins client. Keep. That client crate was later renamed to
+  `forge-ci-common`.
 
 ## 5. What this means for the CI revision
 
