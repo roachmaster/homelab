@@ -1,4 +1,9 @@
-use super::*;
+//! Packet parsing and hallucination-tripwire checks for `forge-design-forge`.
+
+use crate::assemble::{
+    approx_tokens, find_invented_modules, find_loop_line, split_needs, strip_fences,
+};
+use std::collections::BTreeSet;
 
 #[test]
 fn strip_fences_handles_rust_and_bare_fences() {

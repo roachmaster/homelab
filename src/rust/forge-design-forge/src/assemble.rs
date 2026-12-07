@@ -266,5 +266,4 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-#[path = "assemble_test.rs"]
 mod tests;
