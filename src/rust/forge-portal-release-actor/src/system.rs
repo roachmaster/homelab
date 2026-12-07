@@ -921,5 +921,4 @@ impl Probe for PortalProbe {
 const _ENTRY_PORT_ANCHOR: u32 = ENTRY_PORT;
 
 #[cfg(test)]
-#[path = "system_test.rs"]
 mod tests;

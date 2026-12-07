@@ -1,4 +1,6 @@
-use super::*;
+//! System command tests: process request bounds for `run_command_with`.
+
+use super::super::*;
 use forge_clients::process::boot::memory::MemoryProcessClient;
 
 #[test]
