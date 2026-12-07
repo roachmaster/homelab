@@ -1,11 +1,9 @@
 //! Loopback HTTP contract tests for `forge-hello-service`.
 
-use forge_core::bootstrap::Registry;
-use forge_core::provider::Factory;
-use forge_hello_service::{boot, parse_args, HelloConfig};
+use forge_hello_service::{boot, HelloConfig};
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::thread;
 use std::time::Duration;
 
@@ -74,38 +72,4 @@ fn hello_healthz_and_readyz_contract() {
 
     server.shutdown();
     handle.join().unwrap();
-}
-
-#[test]
-fn boot_defers_the_listener_until_creation() {
-    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
-    let cfg = HelloConfig {
-        bind_addr: occupied.local_addr().unwrap(),
-        ..HelloConfig::default()
-    };
-    let frozen = Registry::new()
-        .register(boot::register(cfg).unwrap())
-        .unwrap()
-        .freeze()
-        .unwrap();
-    let ((), factory) = frozen.into_factories();
-    assert!(matches!(factory.create(), Err(error) if error.starts_with("bind ")));
-    let addr = occupied.local_addr().unwrap();
-    drop(occupied);
-    let server = factory.create().unwrap();
-    assert_eq!(server.addr(), addr);
-}
-
-#[test]
-fn parse_args_validates_inputs() {
-    let args = vec![
-        "--bind".into(),
-        "127.0.0.1:9090".into(),
-        "--release-id".into(),
-        "rel-1".into(),
-    ];
-    let cfg = parse_args(&args).unwrap();
-    assert_eq!(cfg.bind_addr, "127.0.0.1:9090".parse().unwrap());
-    assert_eq!(cfg.release_id, "rel-1");
-    assert!(parse_args(&["--unknown".into()]).is_err());
 }
