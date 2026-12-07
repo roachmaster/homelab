@@ -9,6 +9,9 @@ mod javascript;
 mod theme;
 mod transport;
 
+#[cfg(test)]
+mod tests;
+
 pub use assets::{register_assets, AssetBundle, AssetConfig, AssetError, AssetFactory};
 pub use component::{
     ButtonEmphasis, Component, Document, ListDetailNavigation, PanePosition, PortalDocument,

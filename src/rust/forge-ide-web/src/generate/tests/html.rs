@@ -1,5 +1,4 @@
-use super::*;
-use crate::generate::{application::ide_document, Document};
+use crate::generate::{application::ide_document, html::emit, Component, Document};
 
 #[test]
 fn header_controls_cannot_escape_the_single_document_header() {
