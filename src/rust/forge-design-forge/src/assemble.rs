@@ -1,5 +1,7 @@
-//! Pure packet assembly, output parsing, and mechanical hallucination tripwires.
+//! Pure packet assembly, output parsing, mechanical hallucination tripwires,
+//! and Cargo.toml rendering.
 
+mod manifest;
 mod packet;
 mod parsing;
 mod tripwire;
@@ -7,17 +9,10 @@ mod tripwire;
 #[cfg(test)]
 mod tests;
 
+pub use manifest::{cargo_toml_content, CARGO_TOML_DEFAULT};
 pub use packet::{build_lean_repair_packet, build_packet, ANSWER, SYSTEM_PROMPT};
 pub use parsing::{split_needs, strip_fences};
 pub use tripwire::{find_invented_modules, find_loop_line};
-
-use crate::model::CrateSpec;
-
-/// Default `Cargo.toml` emitted when no `crate.json` exists in the design store.
-pub const CARGO_TOML_DEFAULT: &str = "[package]\n\
-name = \"house-animals\"\n\
-version = \"0.1.0\"\n\
-edition = \"2021\"\n";
 
 /// Approximate token count matching Python `round(len(text) / 4)` (round-half-to-even).
 pub fn approx_tokens(text: &str) -> usize {
@@ -34,27 +29,6 @@ pub fn approx_tokens(text: &str) -> usize {
             }
         }
         _ => q + 1,
-    }
-}
-
-/// Render `Cargo.toml` for the generated output crate.
-pub fn cargo_toml_content(spec: Option<&CrateSpec>) -> String {
-    match spec {
-        None => CARGO_TOML_DEFAULT.to_string(),
-        Some(spec) => {
-            let mut lines = vec![
-                "[package]".to_string(),
-                format!("name = \"{}\"", spec.package),
-                "version = \"0.1.0\"".to_string(),
-                format!("edition = \"{}\"", spec.edition),
-                String::new(),
-                "[dependencies]".to_string(),
-            ];
-            lines.extend(spec.dependencies.iter().cloned());
-            let mut out = lines.join("\n");
-            out.push('\n');
-            out
-        }
     }
 }
 
