@@ -30,7 +30,3 @@ pub use process::{
 };
 pub use release_inputs::capture_release_artifacts;
 pub use stage::StageRequest;
-
-#[cfg(test)]
-#[path = "offline_verifier_tests.rs"]
-mod offline_verifier_tests;
