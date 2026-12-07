@@ -1,6 +1,10 @@
 //! Kubernetes HTTP storage for component tests. Retain prior Jobs by name and Pods by controller UID.
-use super::*;
+use super::fixture::{JOB, JOBS, MAP, POD};
+use super::super::api::{ApiReply, ApiRequest};
+use forge_core::io_client::IoClient;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 pub(super) struct Objects {
@@ -14,7 +18,7 @@ pub(super) struct Objects {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Wire(pub(super) Arc<Mutex<Objects>>);
+pub(crate) struct Wire(pub(super) Arc<Mutex<Objects>>);
 
 impl Objects {
     fn list_pods(&self, path: &str) -> Value {

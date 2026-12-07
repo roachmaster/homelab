@@ -1,10 +1,7 @@
-//! Run the installed supervisor and proxy over one database and a Kubernetes API wire double.
-use super::{
-    api::{ApiReply, ApiRequest},
-    cluster::Cluster,
-    service::compose,
-};
-use forge_core::{io_client::IoClient, task::Task};
+//! Installed supervisor flow: pending jobs, writer exits, and the scenarios they drive.
+use super::fixture::{done, grok_assignment, template, JOB, OTHER, POD};
+use super::kube_wire::Wire;
+use super::super::{cluster::Cluster, service::compose};
 use forge_postgres::{
     boot::{installed_workspace_proxy_with, DatabaseSessionFactory},
     io_client::workspace_fixture::{SupervisorWire, WorkspaceDatabase},
@@ -13,28 +10,6 @@ use forge_postgres::{
 use forge_work_worker::workspace_sync::{Assignment, Settlement, SyncOutcome, Target, Turn};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-
-const JOB: &str = "3b09a1e3-e5cc-449e-abc2-4b72e0d9e5d0";
-const POD: &str = "44d4fac6-0c9d-47b1-9153-f94d365624e6";
-const OTHER: &str = "191bea99-50a1-4716-a21d-91a651252970";
-const MAP: &str = "/api/v1/namespaces/cicd/configmaps/forge-grok-writer-grant";
-const JOBS: &str = "/apis/batch/v1/namespaces/cicd/jobs";
-mod kube_wire;
-use kube_wire::Wire;
-fn template() -> Value {
-    let metadata = json!({"labels":{"forge.thedevex.com/workspace-agent":"grok","forge.thedevex.com/workspace-lease":"@lease"},"annotations":{"forge.thedevex.com/workspace-action":"@action"}});
-    json!({"grok":{"kind":"Job","apiVersion":"batch/v1","metadata":{"namespace":"cicd","name":"@job"},"spec":{"template":{"metadata":metadata,"spec":{
-        "automountServiceAccountToken":false,"initContainers":[{"name":"verify-writer"}],"containers":[{"name":"writer"}],
-        "volumes":[{"name":"workspace","persistentVolumeClaim":{"claimName":"@claim"}}]
-    }}}}})
-}
-pub(crate) fn grok_assignment() -> Assignment {
-    serde_json::from_value(json!({
-        "scope":{"owner":"mission-control","project":"homelab","agent":"grok"},
-        "namespace":"cicd","claim":"forge-grok-proxy-smoke-workspace","branch":"feature/grok"
-    }))
-    .unwrap()
-}
 
 /// Drive the installed supervisor using only pending database rows. It discovers
 /// the order itself and retains the simulated Kubernetes objects across polls.
@@ -74,13 +49,6 @@ impl PendingJobs {
     }
 }
 
-fn done(container: &str, message: Option<&Value>) -> Value {
-    let mut result = json!({"name":container,"state":{"terminated":{"exitCode":0,"finishedAt":"2026-12-05T07:00:00Z"}}});
-    if let Some(m) = message {
-        result["state"]["terminated"]["message"] = json!(m.to_string());
-    }
-    result
-}
 #[derive(Debug)]
 struct GrantEvidence {
     denied: Turn,
@@ -411,7 +379,7 @@ fn installed_proxies_report_only_the_lease_that_reached_the_pod() {
                 && r.projected["pod_uid"]==POD && r.projected["job_uid"]==JOB && owner,"competing writer altered the granted checkout or reported another lease")
         });
     verify_scenarios(
-        include_str!("../../../../forge-work-worker/features/workspace_sync.feature"),
+        include_str!("../../../../../forge-work-worker/features/workspace_sync.feature"),
         &steps,
         &["WS-04 Concurrent proxy attempts and late results"],
     )
@@ -435,11 +403,6 @@ fn a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_o
           let r=w.receipt.as_ref().unwrap();ensure(r.alerts==[("grok".to_owned(),r.lease.clone())],
             "durable escalation acknowledgment did not produce exactly one lease-scoped alert")
       });
-    verify_scenarios(include_str!("../../../../forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
+    verify_scenarios(include_str!("../../../../../forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
       &["Prolonged unknown Pod state on an unreachable node triggers bounded operator escalation"]).unwrap();
 }
-
-#[path = "tests/conflicted_git.rs"]
-mod conflicted_git;
-
-mod claim_scope;
