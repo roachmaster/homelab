@@ -1,6 +1,6 @@
 //! Bounded row-page cost accounting and hierarchy inclusion helpers.
 
-use crate::model::{RowWindow, PAGE_ROWS};
+use crate::model::state::{RowWindow, PAGE_ROWS};
 use crate::view::RowView;
 
 // Five lists total at most 0.9375 MiB. JSON-escaped catalog choices occupy < 4 MiB

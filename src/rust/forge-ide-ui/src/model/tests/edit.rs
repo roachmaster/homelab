@@ -1,4 +1,5 @@
-use super::*;
+use super::super::edit::Editor;
+use crate::protocol::{ChatFileContext, RequestToken, MAX_EDITOR_BYTES};
 
 fn editor(original: &str, text: &str, crlf: bool) -> Editor {
     Editor {

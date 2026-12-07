@@ -1,5 +1,6 @@
 //! Bookmarks select fresh admitted report entries. They never supply source.
-use super::*;
+use super::state::{Phase, UiModel, MAX_JS_INTEGER};
+use crate::protocol::*;
 
 impl UiModel {
     pub(super) fn workspace_snapshot(&self) -> Option<WorkspaceSnapshot> {

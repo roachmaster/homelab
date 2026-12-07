@@ -1,4 +1,5 @@
-use super::*;
+use super::super::source::{SourceState, WINDOW_BYTES};
+use crate::protocol::{Position, SourceDocument};
 #[test]
 fn exact_windows_cover_unicode_long_lines_empty_lines_and_highlights() {
     let text = format!("{}\n{}tail", "界".repeat(WINDOW_BYTES), "\n".repeat(600));
