@@ -1,67 +1,13 @@
-use forge_template::{Field, Schema, Value};
+use super::helpers::{mapping_to_btree, reject_extra_keys, yaml_kind};
+use forge_template::{Field, Schema};
 use serde_yaml_ng::{Mapping, Value as YamlValue};
 use std::collections::BTreeMap;
-
-/// Parse YAML data source into `forge_template::Value`.
-pub(crate) fn parse_value(source: &str, file: &str) -> Result<Value, String> {
-    let raw: YamlValue =
-        serde_yaml_ng::from_str(source).map_err(|e| format!("{file}: YAML parse error: {e}"))?;
-    convert_value(raw, file, "$")
-}
 
 /// Parse YAML schema source into `forge_template::Schema`.
 pub(crate) fn parse_schema(source: &str, file: &str) -> Result<Schema, String> {
     let raw: YamlValue = serde_yaml_ng::from_str(source)
         .map_err(|e| format!("{file}: schema YAML parse error: {e}"))?;
     convert_schema(raw, file, "$")
-}
-
-fn convert_value(raw: YamlValue, file: &str, at: &str) -> Result<Value, String> {
-    match raw {
-        YamlValue::Null => Ok(Value::Null),
-        YamlValue::Bool(b) => Ok(Value::Bool(b)),
-        YamlValue::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Ok(Value::Int(i))
-            } else if let Some(u) = n.as_u64() {
-                i64::try_from(u)
-                    .map(Value::Int)
-                    .map_err(|_| format!("{file}: integer out of i64 range at `{at}`: {u}"))
-            } else if let Some(f) = n.as_f64() {
-                if f.is_finite() {
-                    Ok(Value::Float(f))
-                } else {
-                    Err(format!("{file}: non-finite float at `{at}`"))
-                }
-            } else {
-                Err(format!("{file}: unsupported numeric value at `{at}`"))
-            }
-        }
-        YamlValue::String(s) => Ok(Value::Text(s)),
-        YamlValue::Sequence(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for (idx, item) in items.into_iter().enumerate() {
-                out.push(convert_value(item, file, &format!("{at}[{idx}]"))?);
-            }
-            Ok(Value::List(out))
-        }
-        YamlValue::Mapping(map) => {
-            let mut out = BTreeMap::new();
-            for (k, v) in map {
-                let key = expect_string_key(k, file, at)?;
-                if out.contains_key(&key) {
-                    return Err(format!("{file}: duplicate key `{key}` at `{at}`"));
-                }
-                let child = convert_value(v, file, &format!("{at}.{key}"))?;
-                out.insert(key, child);
-            }
-            Ok(Value::Object(out))
-        }
-        YamlValue::Tagged(tagged) => Err(format!(
-            "{file}: unsupported YAML tag `{}` at `{at}`",
-            tagged.tag
-        )),
-    }
 }
 
 fn convert_schema(raw: YamlValue, file: &str, at: &str) -> Result<Schema, String> {
@@ -178,56 +124,3 @@ fn convert_field(raw: YamlValue, file: &str, at: &str) -> Result<Field, String> 
     let schema = convert_schema(schema_val, file, &format!("{at}.schema"))?;
     Ok(Field { schema, required })
 }
-
-fn mapping_to_btree(
-    map: Mapping,
-    file: &str,
-    at: &str,
-) -> Result<BTreeMap<String, YamlValue>, String> {
-    let mut out = BTreeMap::new();
-    for (k, v) in map {
-        let key = expect_string_key(k, file, at)?;
-        if out.contains_key(&key) {
-            return Err(format!("{file}: duplicate key `{key}` at `{at}`"));
-        }
-        out.insert(key, v);
-    }
-    Ok(out)
-}
-
-fn expect_string_key(key: YamlValue, file: &str, at: &str) -> Result<String, String> {
-    match key {
-        YamlValue::String(s) => Ok(s),
-        other => Err(format!(
-            "{file}: expected string mapping key at `{at}`, found {}",
-            yaml_kind(&other)
-        )),
-    }
-}
-
-fn reject_extra_keys(
-    remaining: &BTreeMap<String, YamlValue>,
-    file: &str,
-    at: &str,
-) -> Result<(), String> {
-    if let Some(first) = remaining.keys().next() {
-        return Err(format!("{file}: unknown schema key `{first}` at `{at}`"));
-    }
-    Ok(())
-}
-
-fn yaml_kind(v: &YamlValue) -> &'static str {
-    match v {
-        YamlValue::Null => "null",
-        YamlValue::Bool(_) => "bool",
-        YamlValue::Number(_) => "number",
-        YamlValue::String(_) => "string",
-        YamlValue::Sequence(_) => "sequence",
-        YamlValue::Mapping(_) => "mapping",
-        YamlValue::Tagged(_) => "tagged value",
-    }
-}
-
-#[cfg(test)]
-#[path = "yaml_test.rs"]
-mod tests;
