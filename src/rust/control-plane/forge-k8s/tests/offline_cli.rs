@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn repo_root() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.."))
 }
 
 fn run(args: &[&str]) -> ProcessResponse {

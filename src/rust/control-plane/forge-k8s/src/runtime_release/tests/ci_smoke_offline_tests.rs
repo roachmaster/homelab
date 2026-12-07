@@ -41,7 +41,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn image_ref() -> String {
     let values: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
-        "../../../../../../src/resources/deploy/k8s/environments/mission-control/forge-ci.yaml"
+        "../../../../../../resources/deploy/k8s/environments/mission-control/forge-ci.yaml"
     ))
     .unwrap();
     values["image"].as_str().unwrap().to_owned()

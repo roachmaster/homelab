@@ -29,10 +29,7 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let raw_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..");
+    let raw_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     let repo = std::fs::canonicalize(&raw_repo).expect("canonicalize repo root");
     let mut cfg = K8sConfig::default();
     cfg.helm.chart_root = repo.join("src/resources/deploy/k8s/charts");
@@ -128,10 +125,7 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
 }
 
 fn canonical_chart_config() -> K8sConfig {
-    let raw_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..");
+    let raw_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     let repo = std::fs::canonicalize(&raw_repo).expect("canonicalize repo root");
     let mut cfg = K8sConfig::default();
     cfg.helm.chart_root = repo.join("src/resources/deploy/k8s/charts");

@@ -16,7 +16,7 @@ use std::{io::Write, path::Path, sync::Arc};
 #[ignore = "requires the installed Helm client"]
 fn installed_origins_load_the_declared_public_policy_readonly_and_rotate_on_change() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
+        .join("../../../..")
         .canonicalize()
         .unwrap();
     let mut helm = K8sConfig::default().helm;
@@ -25,8 +25,10 @@ fn installed_origins_load_the_declared_public_policy_readonly_and_rotate_on_chan
         Config::default(),
     )));
     let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
-    let fixture: Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/cloudflare-access.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/cloudflare-access.json"
+    ))
+    .unwrap();
     for (chart, release, values, ns) in [
         (
             "forge-runtime",

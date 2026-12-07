@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 const ROUTE_FILE: &str = "/config/postgres16.yaml";
 const DECLARATION: &str =
-    include_str!("../../../../src/resources/deploy/k8s/environments/mission-control/postgres16.yaml");
+    include_str!("../../../../resources/deploy/k8s/environments/mission-control/postgres16.yaml");
 const STAGE: &str = "/etc/systemd/system/forge-postgres-tcp-1";
 
 enum Expected {

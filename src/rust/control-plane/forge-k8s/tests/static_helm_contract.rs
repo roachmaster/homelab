@@ -17,10 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 fn repo_root() -> PathBuf {
-    let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..");
+    let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     std::fs::canonicalize(&raw).expect("canonicalize repo root")
 }
 
@@ -230,9 +227,7 @@ fn canonical_chart_root_passes_validation_and_parent_dir_fails_closed() {
     );
 
     let uncanonicalized_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..")
+        .join("../../../..")
         .join("src/resources/deploy/k8s/charts");
     let err = forge_k8s::validation::validate_chart_path(
         &uncanonicalized_root,
@@ -626,7 +621,7 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
             chart_dir: "forge-agent-coverage".into(),
             values_files: vec![
                 root.join("src/resources/deploy/k8s/environments/mission-control/forge-grok-coverage.yaml"),
-                root.join("src/rust/forge-k8s/tests/fixtures/grok-coverage-job.yaml"),
+                root.join("src/rust/control-plane/forge-k8s/tests/fixtures/grok-coverage-job.yaml"),
             ],
             set_string_values: Default::default(),
             set_values: Default::default(),
@@ -713,7 +708,7 @@ fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers
         .as_sequence()
         .unwrap();
     let agents: Vec<String> = serde_json::from_str(include_str!(
-        "../../../../src/resources/deploy/k8s/charts/forge-jetstream/files/workspace-agents.json"
+        "../../../../resources/deploy/k8s/charts/forge-jetstream/files/workspace-agents.json"
     ))
     .unwrap();
     for agent in agents {

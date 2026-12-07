@@ -19,9 +19,9 @@ struct Phase {
 }
 
 forge_macros::render_template!(
-    "forge-k8s/resources/mission_control_schema.yaml",
-    "forge-k8s/templates/mission_control_schema.tmpl",
-    "forge-k8s/resources/mission_control_schema.schema.yaml",
+    "control-plane/forge-k8s/resources/mission_control_schema.yaml",
+    "control-plane/forge-k8s/templates/mission_control_schema.tmpl",
+    "control-plane/forge-k8s/resources/mission_control_schema.schema.yaml",
 );
 
 #[derive(Clone, Debug, PartialEq, Eq)]

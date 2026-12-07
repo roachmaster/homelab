@@ -272,7 +272,7 @@ mod tests {
 
     fn checked_in_values() -> Values {
         serde_yaml_ng::from_str(include_str!(
-            "../../../../src/resources/deploy/k8s/environments/mission-control/mcp-postgres.yaml"
+            "../../../../resources/deploy/k8s/environments/mission-control/mcp-postgres.yaml"
         ))
         .unwrap()
     }

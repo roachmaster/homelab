@@ -25,7 +25,7 @@ protected-jetstream-postgres = ["forge-postgres/jetstream", "forge-clients/jetst
 [dev-dependencies]
 base64 = "0.22"
 rusqlite = { version = "0.32", features = ["bundled"] }
-forge-k8s = { path = "../forge-k8s", features = ["test-doubles"] }
+forge-k8s = { path = "../control-plane/forge-k8s", features = ["test-doubles"] }
 forge-postgres = { workspace = true, features = ["test-doubles", "pg-fixture"] }
 forge-core.workspace = true
 forge-foundation.workspace = true

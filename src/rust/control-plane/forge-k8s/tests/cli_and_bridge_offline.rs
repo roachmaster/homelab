@@ -21,7 +21,7 @@ fn bin() -> Command {
 
 fn chart_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../src/resources/deploy/k8s/charts/forge-hello")
+        .join("../../../../src/resources/deploy/k8s/charts/forge-hello")
         .canonicalize()
         .unwrap()
 }
@@ -242,7 +242,7 @@ fn recorded_cluster_and_bridge_dispatch_cover_fault_toggles_and_routes() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("001.sql"), "SELECT 1;\n").unwrap();
     let sql_repo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../src/resources/deploy/mission-control/sql")
+        .join("../../../../src/resources/deploy/mission-control/sql")
         .canonicalize()
         .unwrap();
     let schema = bridge

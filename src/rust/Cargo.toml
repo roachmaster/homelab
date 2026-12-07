@@ -26,6 +26,7 @@ members = [
 
     "control-plane/forge-ci",
     "control-plane/forge-host",
+    "control-plane/forge-k8s",
     "control-plane/forge-local",
     "control-plane/forge-mcp",
 
@@ -36,7 +37,6 @@ members = [
     "forge-game-runtime",
     "forge-ide-ui",
     "forge-ide-web",
-    "forge-k8s",
     "forge-repo-tools",
     "forge-scene",
 ]
@@ -52,7 +52,7 @@ unsafe_code = "forbid"
 
 [workspace.dependencies]
 forge-ci = { path = "control-plane/forge-ci" }
-forge-k8s = { path = "forge-k8s" }
+forge-k8s = { path = "control-plane/forge-k8s" }
 forge-ci-common = { path = "runtime/forge-ci-common", default-features = false }
 forge-core = { path = "kernel/forge-core" }
 forge-clients = { path = "kernel/forge-clients", default-features = false }

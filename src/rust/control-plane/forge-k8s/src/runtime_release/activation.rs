@@ -7,7 +7,7 @@ use std::{path::Path, sync::LazyLock};
 fn declared_health_probe(probe: &Value, role: &str) -> bool {
     static COMMANDS: LazyLock<Option<Value>> = LazyLock::new(|| {
         serde_yaml_ng::from_str(include_str!(
-            "../../../../../src/resources/deploy/k8s/charts/forge-runtime/files/role-readiness.yaml"
+            "../../../../../resources/deploy/k8s/charts/forge-runtime/files/role-readiness.yaml"
         ))
         .ok()
     });

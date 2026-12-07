@@ -87,10 +87,7 @@ fn workload_logs_selects_a_job_or_deployment_without_shell_arguments() {
 }
 
 fn repo_root() -> PathBuf {
-    let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..");
+    let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     std::fs::canonicalize(&raw).expect("canonicalize repo root")
 }
 

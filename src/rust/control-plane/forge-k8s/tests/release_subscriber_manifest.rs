@@ -1,5 +1,5 @@
 //! Verify role credentials and the narrow broker network paths without contacting a cluster.
-#[path = "../../tests/support/jetstream_chart.rs"]
+#[path = "../../../tests/support/jetstream_chart.rs"]
 mod chart;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};

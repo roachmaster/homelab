@@ -16,7 +16,7 @@ use std::{path::Path, sync::Arc};
 #[ignore = "requires the installed Helm client"]
 fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
+        .join("../../../..")
         .canonicalize()
         .unwrap();
     let mut helm = K8sConfig::default().helm;

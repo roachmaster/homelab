@@ -6,7 +6,7 @@ use forge_clients::jetstream::{
 };
 use forge_core::io_client::IoClient;
 use std::time::Duration;
-#[path = "../../tests/support/jetstream_server.rs"]
+#[path = "../../../tests/support/jetstream_server.rs"]
 mod jetstream_server;
 use jetstream_server::Broker;
 

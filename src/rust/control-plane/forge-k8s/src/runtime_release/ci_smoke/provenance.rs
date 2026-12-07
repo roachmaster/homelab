@@ -14,8 +14,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const SUBMISSIONS: &str = "/mnt/data/forge-homelab/external-delivery/submissions";
-const APPROVED_RUNTIME: &str =
-    include_str!("../../../../../../src/resources/deploy/k8s/environments/mission-control/forge-ci.yaml");
+const APPROVED_RUNTIME: &str = include_str!(
+    "../../../../../../resources/deploy/k8s/environments/mission-control/forge-ci.yaml"
+);
 
 pub(super) fn digest(value: &str) -> bool {
     crate::base_image::sha256_digest(&format!("sha256:{value}"))

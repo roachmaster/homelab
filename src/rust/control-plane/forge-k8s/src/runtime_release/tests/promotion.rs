@@ -1,7 +1,7 @@
 //! Validation and non-rewriting release command contracts.
 
 use super::*;
-#[path = "../../../../tests/support/runtime_artifact_pod.rs"]
+#[path = "../../../../../tests/support/runtime_artifact_pod.rs"]
 mod observation;
 
 const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
