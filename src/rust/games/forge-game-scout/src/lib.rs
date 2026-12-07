@@ -4,6 +4,11 @@
 //! reads the complete room after advancing it. The simulation owns no clock,
 //! display, input device, or platform resources.
 
+#![cfg_attr(
+    not(all(target_arch = "wasm32", feature = "playtest-wasm")),
+    forbid(unsafe_code)
+)]
+
 mod animation;
 mod entity;
 mod input;

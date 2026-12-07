@@ -1,7 +1,7 @@
 //! Validated level board and admission checks.
 
 use crate::entity::{Descriptor, EntityId, Kind, Patrol, Position};
-use crate::level::spec::{LevelError, LevelId, LevelMode, LevelSpec, SurfaceSpec};
+use crate::level::spec::{LevelError, LevelId, LevelMode, LevelSpec, SpawnKind, SurfaceSpec};
 use crate::physics::{Character, Collider, TileGrid, Vector, TILE};
 use crate::AnimationTiming;
 
@@ -100,7 +100,12 @@ impl Level {
             {
                 return Err(LevelError::Spawn);
             }
-            let kind = row.kind;
+            let kind = match row.kind {
+                SpawnKind::Player => Kind::Player,
+                SpawnKind::Key => Kind::Key,
+                SpawnKind::Exit => Kind::Exit,
+                SpawnKind::Guard => Kind::Guard,
+            };
             let slot = &mut descriptors[kind as usize - 1];
             if slot.is_some() || matches!(kind, Kind::Guard) != row.patrol.is_some() {
                 return Err(LevelError::Spawn);

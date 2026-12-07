@@ -15,7 +15,13 @@ pub enum LevelMode {
     Platform,
 }
 
-pub use crate::ScoutKind as SpawnKind;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpawnKind {
+    Player,
+    Key,
+    Exit,
+    Guard,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct PatrolSpec {
