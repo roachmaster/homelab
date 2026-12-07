@@ -5,13 +5,14 @@
 pub mod boot;
 pub mod bridge;
 pub mod http;
-pub mod ledger;
 mod log_retention;
 mod pipeline;
+mod queue;
 pub mod supervisor;
 
 pub use boot::config;
 pub use pipeline::manifest;
+pub use queue::ledger;
 pub use boot::{
     register, BootError, CiServiceFactory, CiServiceRecipe, RunningCiService, GROUP_ID,
     SERVICE_BINDING,
