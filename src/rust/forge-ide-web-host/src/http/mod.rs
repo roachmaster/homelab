@@ -1,11 +1,6 @@
-//! Deliberately narrow HTTP/1.1 adapter. No chunking, upgrades, keepalive or CORS.
+//! Portal HTTP/1.1 adapter backed by the reusable `forge-web-host` loopback server core.
 
 mod adapter;
-mod pool;
 
-#[cfg(test)]
-mod tests;
-
-pub use adapter::ServeOutcome;
-pub(crate) use adapter::serve_next;
-pub(crate) use pool::serve;
+pub use forge_web_host::http::ServeOutcome;
+pub(crate) use adapter::{serve, serve_next};

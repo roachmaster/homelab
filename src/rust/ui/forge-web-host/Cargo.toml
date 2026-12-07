@@ -1,0 +1,12 @@
+[package]
+name = "forge-web-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+forge-clients = { workspace = true, features = ["cloudflare-access"] }
+httparse = "1"
+
+[lints]
+workspace = true

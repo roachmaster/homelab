@@ -48,32 +48,7 @@ pub(crate) struct Reply {
     pub cookie: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Rejection {
-    Invalid,
-    Denied,
-    Limit,
-    Unavailable,
-}
-
-impl Rejection {
-    pub fn status(self) -> u16 {
-        match self {
-            Self::Invalid => 400,
-            Self::Denied => 401,
-            Self::Limit => 413,
-            Self::Unavailable => 503,
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Invalid => "invalid_request",
-            Self::Denied => "denied",
-            Self::Limit => "limit",
-            Self::Unavailable => "unavailable",
-        }
-    }
-}
+pub(crate) use forge_web_host::http::Rejection;
 
 pub(crate) struct Context {
     pub authenticated: bool,

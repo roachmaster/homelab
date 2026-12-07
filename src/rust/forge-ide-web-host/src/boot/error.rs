@@ -34,6 +34,15 @@ impl From<io::Error> for HostError {
     }
 }
 
+impl From<forge_web_host::http::ServeError> for HostError {
+    fn from(e: forge_web_host::http::ServeError) -> Self {
+        match e {
+            forge_web_host::http::ServeError::Io(kind) => Self::Io(kind),
+            forge_web_host::http::ServeError::WorkerPanicked => Self::Assembly,
+        }
+    }
+}
+
 /// Typed startup failure preserving configuration, registration, and construction causes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootError {
