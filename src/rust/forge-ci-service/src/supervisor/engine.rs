@@ -549,7 +549,7 @@ impl Drop for SupervisorEngine {
 }
 
 fn maintain_run_logs(fs: &dyn FsOps, config: &ServiceConfig) {
-    if let Err(error) = crate::log_retention::prune_run_logs(fs, config) {
+    if let Err(error) = super::log_retention::prune_run_logs(fs, config) {
         eprintln!("forge-ci-service: could not enforce run log retention: {error}");
     }
 }
@@ -700,5 +700,5 @@ fn verify_result_receipt(
 }
 
 #[cfg(test)]
-#[path = "supervisor_test.rs"]
+#[path = "engine_test.rs"]
 mod tests;

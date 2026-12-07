@@ -4,7 +4,6 @@
 
 pub mod boot;
 pub mod http;
-mod log_retention;
 mod pipeline;
 mod publisher;
 mod queue;
