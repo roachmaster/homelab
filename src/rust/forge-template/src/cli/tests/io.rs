@@ -1,4 +1,6 @@
-use super::*;
+use super::super::io::{read_bounded, SourceError};
+use std::io::{self, Read};
+
 #[test]
 fn bounded_reads_reject_before_storing_extra_bytes_and_preserve_utf8() {
     assert_eq!(read_bounded(&mut "é".as_bytes(), 2).unwrap(), "é");

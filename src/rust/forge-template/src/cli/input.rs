@@ -91,7 +91,7 @@ fn is_help(argument: &str) -> bool {
     matches!(argument, "-h" | "--help")
 }
 
-fn help_invocation(target: Option<HelpTarget>) -> Invocation {
+pub(super) fn help_invocation(target: Option<HelpTarget>) -> Invocation {
     Invocation {
         route: HELP_ROUTE,
         command: Command::Help(target),
@@ -225,7 +225,7 @@ fn valid_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Result<(), CliError> {
+pub(super) fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Result<(), CliError> {
     if bindings.len() == MAX_BINDINGS {
         return Err(usage("at most 128 named bindings are accepted"));
     }
@@ -274,7 +274,3 @@ fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Res
     });
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "input_test.rs"]
-mod tests;

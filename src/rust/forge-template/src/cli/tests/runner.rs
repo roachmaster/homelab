@@ -1,4 +1,4 @@
-use super::{
+use super::super::{
     application, catalog, input,
     io::{ConsoleRequest, ReadSource, SourceError},
     runner::run_with,
@@ -6,6 +6,7 @@ use super::{
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::io_client::IoClient;
 use std::{cell::RefCell, ffi::OsString, rc::Rc};
+
 #[derive(Clone)]
 struct SourceProbe(Rc<RefCell<Vec<ReadSource>>>);
 impl IoClient for SourceProbe {

@@ -1,8 +1,19 @@
-use super::*;
-use crate::{assembly::register_renderer, MethodRegistry};
+use super::super::{
+    error::CliError,
+    input::{Binding, RenderRequest, Scalar, Source},
+    io::{ReadSource, SourceError},
+    task::{RenderTask, RendererFactory},
+};
+use crate::{
+    assembly::{register_renderer, RenderConfig, Renderer},
+    MethodRegistry, Value,
+};
 use forge_core::bootstrap::Registry;
+use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use std::cell::RefCell;
+use forge_core::task::Task;
+use std::{cell::RefCell, rc::Rc};
+
 struct SourceProbe {
     order: Rc<RefCell<Vec<&'static str>>>,
     fail: bool,
@@ -55,7 +66,7 @@ impl RendererFactory for FactoryProbe {
 fn request(name: &str) -> RenderRequest {
     RenderRequest {
         source: Source::File("fake.forge".into()),
-        bindings: vec![super::super::input::Binding {
+        bindings: vec![Binding {
             name: name.into(),
             value: Scalar::Text("Forge".into()),
         }],

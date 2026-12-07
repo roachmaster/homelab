@@ -1,5 +1,11 @@
-use super::*;
-use forge_core::command::validate_descriptors;
+use super::super::{
+    catalog::{
+        descriptors, help, presence, HELP_OPTION, HELP_ROUTE, METHODS, METHODS_ROUTE, RENDER,
+        RENDER_ROUTE,
+    },
+    input::HelpTarget,
+};
+use forge_core::command::{validate_descriptors, DataType};
 
 #[test]
 fn descriptors_are_valid_and_are_the_exact_binding_catalog() {

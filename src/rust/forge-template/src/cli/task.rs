@@ -81,7 +81,3 @@ where
         renderer.render(&context).map_err(CliError::Template)
     }
 }
-
-#[cfg(test)]
-#[path = "task_test.rs"]
-mod tests;
