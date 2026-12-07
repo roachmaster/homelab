@@ -12,10 +12,10 @@ use std::{
 #[derive(Debug, PartialEq, Eq)]
 struct FileIdentity(u64, u64, i64, i64, u64);
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct ObjectInventory(BTreeMap<PathBuf, FileIdentity>);
+pub(in super::super) struct ObjectInventory(BTreeMap<PathBuf, FileIdentity>);
 
 impl ObjectInventory {
-    pub(super) fn capture(target: &Path) -> Result<Self, String> {
+    pub(in super::super) fn capture(target: &Path) -> Result<Self, String> {
         let mut files = BTreeMap::new();
         let mut directories = vec![target.to_owned()];
         let mut entries = 0usize;
@@ -69,7 +69,7 @@ impl ObjectInventory {
 
 /// The reporter merges all top-level raw profiles or falls back to a prior indexed
 /// profile. Remove prebuild profiles and refuse any precomputed index before reporting.
-pub(super) fn profiles(target: &Path, uid: u32, discard: bool) -> Result<(), String> {
+pub(in super::super) fn profiles(target: &Path, uid: u32, discard: bool) -> Result<(), String> {
     let mut count = 0usize;
     let mut bytes = 0u64;
     for entry in fs::read_dir(target).map_err(|_| "coverage_profiles_unavailable")? {
@@ -125,14 +125,10 @@ pub(super) fn profiles(target: &Path, uid: u32, discard: bool) -> Result<(), Str
 
 /// Keep the Cargo registry paths stable between compilation and execution while
 /// giving the next child a fresh home. No candidate-authored configuration survives.
-pub(super) fn retire(path: &Path) -> Result<(), String> {
+pub(in super::super) fn retire(path: &Path) -> Result<(), String> {
     match fs::rename(path, path.with_extension("spent")) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err("coverage_scratch_rotation_failed".into()),
     }
 }
-
-#[cfg(test)]
-#[path = "tests/coverage.rs"]
-mod tests;

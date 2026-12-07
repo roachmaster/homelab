@@ -2,7 +2,7 @@
 //! Both commands run through the verified privilege-dropping child. The parent never executes
 //! candidate programs or opens a candidate-supplied summary file.
 #[path = "coverage_inputs.rs"]
-mod inputs;
+pub(super) mod inputs;
 use super::execution::BuildCommand;
 use super::VerificationHost;
 use crate::filesystem::digest;
@@ -18,7 +18,7 @@ use std::fs;
 use std::os::unix::fs::{symlink, DirBuilderExt};
 use std::path::{Component, Path, PathBuf};
 
-fn counts(lines: &Value) -> Result<(u64, u64), String> {
+pub(super) fn counts(lines: &Value) -> Result<(u64, u64), String> {
     match (lines["covered"].as_u64(), lines["count"].as_u64()) {
         (Some(hit), Some(total)) if hit <= total => Ok((hit, total)),
         _ => Err("invalid_llvm_line_counts".into()),
@@ -54,7 +54,11 @@ fn measured_path<'a>(
         .copied()
         .ok_or_else(|| "unexpected_coverage_inventory".into())
 }
-fn inspect_summary(raw: &[u8], source: &Path, inventory: &[String]) -> Result<(u64, u64), String> {
+pub(super) fn inspect_summary(
+    raw: &[u8],
+    source: &Path,
+    inventory: &[String],
+) -> Result<(u64, u64), String> {
     if raw.len() > 16 * 1024 * 1024 {
         return Err("coverage_report_too_large".into());
     }
@@ -114,7 +118,7 @@ fn fresh<E: crate::host_env::HostEnv>(
 
 /// Invoke the instrumented suite, quiesce through the launcher, then ask the reporter for exact
 /// counts. Only the second invocation can supply the summary that will be durably published.
-fn collect(
+pub(super) fn collect(
     request: &ActionRequest,
     layout: &crate::source::SealedSource,
     mut execute: impl FnMut(usize, &str, &[&str]) -> Result<ExecutionResult, String>,
@@ -285,7 +289,3 @@ impl<
         )
     }
 }
-
-#[cfg(test)]
-#[path = "tests/workspace.rs"]
-mod tests;

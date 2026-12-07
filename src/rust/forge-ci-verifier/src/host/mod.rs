@@ -6,4 +6,7 @@ pub(crate) mod execution;
 mod phases;
 mod workspace_measurement;
 
+#[cfg(test)]
+mod tests;
+
 pub use lifecycle::{public_main, VerificationHost};

@@ -1,20 +1,24 @@
 //! Full offline tests for `VerificationHost::run`, `source::prepare`, pin/account
 //! validation, phase failures, lock contention, cancellation, and `HostEnv` ports.
 
-use super::*;
-use crate::filesystem::canonical;
+use super::super::lifecycle::VerificationHost;
+use crate::filesystem::{canonical, digest};
 use crate::host_env::memory::MemoryHostEnv;
 use crate::host_env::{HostEnvRequest, HostEnvResponse};
 use crate::process::{ChildSpec, ChildState, ChildStatus};
 use crate::ProcessAuthority;
+use crate::{Config, ExecutionRequest, ExecutionResult};
 use forge_ci_common::native_policy::{
     native_gate_contract, native_phases_for_scope, native_policy_descriptor, native_policy_sha256,
     NATIVE_PROFILE,
 };
+use forge_core::io_client::IoClient;
+use serde_json::{json, Value};
 use std::fs::{self, Permissions};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 

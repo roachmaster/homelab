@@ -75,7 +75,3 @@ pub(super) fn run(
     }
     Ok(None)
 }
-
-#[cfg(test)]
-#[path = "tests/phases.rs"]
-mod tests;

@@ -1,5 +1,5 @@
 //! Branch refusals from the actual host scheduler with only external commands substituted.
-use super::run;
+use super::super::phases::{run, PhaseExit};
 use forge_ci_common::native_policy::{
     native_phases_for_scope, native_stage_evidence, verify_passing_phases,
 };
@@ -164,7 +164,7 @@ fn an_individual_rust_test_failure_is_bound_to_its_target_and_blocks_merge() {
                     case.launched.push(phase.phase_id.clone());
                     if phase.phase_id==case.failed {
                         let mut log=previous.to_vec(); log.extend(output.as_bytes());
-                        Ok(super::PhaseExit {code:1,log:Some((log,previous.len()))})
+                        Ok(PhaseExit {code:1,log:Some((log,previous.len()))})
                     } else { Ok(0.into()) }
                 })?;
                 w.0.push((case,kind.into(),name.map(str::to_owned)));

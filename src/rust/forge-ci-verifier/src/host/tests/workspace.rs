@@ -1,9 +1,13 @@
 //! Exercise the installed measurement coordinator with scripted process results and exact retained bytes.
-use super::*;
+use super::super::workspace_measurement::{collect, counts, inspect_summary};
+use crate::filesystem::digest;
 use crate::source::SealedSource;
+use crate::{ActionRequest, ExecutionResult};
+use forge_ci_common::workspace_coverage::WorkspaceCoverage;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 fn layout() -> SealedSource {
     SealedSource {

@@ -1,6 +1,8 @@
 //! Exercise real inode changes, path replacement and raw profile selection on owned storage.
-use super::*;
+use super::super::workspace_measurement::inputs::{profiles, ObjectInventory};
+use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 struct Fixture(PathBuf);
