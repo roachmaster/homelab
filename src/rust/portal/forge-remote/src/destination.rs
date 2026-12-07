@@ -3,9 +3,9 @@
 //! A transport keeps this endpoint on its owning thread. Authentication stays
 //! with the adapter; this module only admits an already verified subject.
 
+use crate::client::{NodeCall, NodeCommand, NodeReply, CONTRACT_VERSION, NODE_INFO};
 use crate::error::RemoteError;
 use crate::node_info::{NodeInfo, NodeInfoSource, ReadNodeInfo};
-use crate::client::{NodeCall, NodeCommand, NodeReply, CONTRACT_VERSION, NODE_INFO};
 use crate::target::{valid_token, Target};
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header, RouteKey};
@@ -142,7 +142,7 @@ impl<'a, A: Authorize> Destination<'a, A> {
                     DispatchError::PayloadMismatch(_) => RemoteError::InvalidRequest,
                     DispatchError::Handler(error) => error,
                 })?;
-        if response.payload.node != self.target.node {
+        if response.payload.node != self.target.node() {
             return Err(RemoteError::InvalidResponse);
         }
         if Instant::now() >= context.deadline {
