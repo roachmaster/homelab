@@ -1,18 +1,19 @@
-# forge-system — optional hosted system clients
+# forge-clients — disk and node
 
-The default module, **`disk`**, provides native filesystem inspection and a
-client-owned working directory. Opt-in **`node`** adds local configured identity
-and narrow instance observations. The name groups related low-level system clients.
-It uses hosted Rust `std::fs`, `std::path` and metadata APIs—not Bash,
-shell commands, subprocesses or command-output parsing. No unrelated system-client placeholder modules are added.
+`disk` and `node` are feature-gated modules of `forge-clients`. Callers use
+`forge_clients::disk` and `forge_clients::node`. There is no separate
+`forge-system` crate.
 
-This optional implementation crate depends on `forge-core` (its `bootstrap`,
-`provider`, and `io_client` modules); enabling `node` also uses the `task` module.
-None of the six core packages imports it. Tasks remain capability-owned; clients
-execute prepared requests rather than assembling automation workflows. The
-`disk` feature remains enabled by default for compatibility. A node-only consumer
-uses `default-features = false, features = ["node"]`; disk code is not compiled
-into that feature selection.
+**`disk`** provides native filesystem inspection and a client-owned working
+directory. **`node`** adds local configured identity and narrow instance
+observations. `disk` uses hosted Rust `std::fs`, `std::path` and metadata
+APIs—not Bash, shell commands, subprocesses or command-output parsing.
+
+`forge-clients` depends on `forge-core` (`bootstrap`, `provider`, and
+`io_client`; `node` also uses `task`). The crate's default feature set is
+empty, so a consumer enables `disk` or `node` explicitly. None of the six core
+packages imports this crate. Tasks remain capability-owned; clients execute
+prepared requests rather than assembling automation workflows.
 
 ## Local node observations (`node` feature)
 
@@ -55,8 +56,8 @@ session or global machine lifetime. Task and client remain envelope-independent.
 | `Permissions { path, follow_symlinks }` | `Permissions(PermissionInspection)`: file kind, native readonly indicator, and Unix permission/special bits where supported |
 
 There is no create, delete, read-content, write-content, chmod, recursive walk or
-shell execution API. Creating/removing files in tests and the runnable example
-is fixture setup/cleanup, not client functionality.
+shell execution API. Creating/removing files in tests is fixture setup/cleanup,
+not client functionality.
 
 ## Configuration, registration and injection
 
@@ -80,12 +81,12 @@ navigation. Sharing one client intentionally shares its cwd; independently
 constructed clients never share it. Existing providers remain responsible for
 lifetime, not command routing.
 
-The [optional consumer](../examples/forge-bootstrap-demo/src/disk.rs) stages the
-registrar, freezes the group, constructs a provider and injects a ready typed
-client into a task and checked bridge bindings. Its list-current task prepares
-`List { path: "." }`; a fake client can substitute without changing that task.
-The disk implementation has no envelope, bridge or task dependency. The separate
-node feature imports the task contract for its small injected observation task.
+[`forge-local`](../forge-local/src/application.rs) calls `disk::register` and
+`node::register`, freezes the groups, and injects ready typed clients. A
+list-current task prepares `List { path: "." }`; a fake client can substitute
+without changing that task. The disk implementation has no envelope, bridge or
+task dependency. The node module imports the task contract for its small
+injected observation task.
 
 ## Path, symlink and concurrency contract
 
@@ -137,16 +138,11 @@ is protected by Rust ownership/mutexes, not a promise to catch arbitrary panics.
 From `src/rust/`:
 
 ```bash
-cargo test -p forge-system --all-features --offline --locked
-cargo test -p forge-system --no-default-features --features node --offline --locked
-cargo test -p forge-bootstrap-demo --no-default-features --features disk --offline --locked
-cargo run -p forge-bootstrap-demo --example disk_access --no-default-features --features disk --offline --locked
-python3 scripts/check_dependencies.py
+cargo test -p forge-clients --no-default-features --features disk --offline --locked --test disk
+cargo test -p forge-clients --no-default-features --features node --offline --locked --test node
 ```
 
-The example operates only in its uniquely created temporary fixture and cleans
-that up. It does not take a user directory argument or modify process cwd.
-Native tests cover registration-before-I/O, directory validation, ordering,
+Native disk tests cover registration-before-I/O, directory validation, ordering,
 state isolation, failed navigation, provider lifetimes, typed errors and metadata.
 Unix tests additionally cover symlinks and non-UTF8 names. Tests run on Linux;
 Windows-specific behavior and Raspberry Pi deployment are not certified here.
@@ -160,6 +156,6 @@ The node feature also opts into the dependency-free `forge_core::command` descri
 contract. `NodeTask` implements `DescribeCommand` separately from `Task`, exposing
 `node.info` and `node.status` as distinct no-argument operations. Metadata reads do
 not require a working I/O client; execution still uses the original typed client
-contract. The disk-only system feature does not import command description or
-Task merely to expose filesystem I/O; its consuming application owns disk tasks
-and their descriptions.
+contract. The disk module does not import command description or Task merely to
+expose filesystem I/O; its consuming application owns disk tasks and their
+descriptions.

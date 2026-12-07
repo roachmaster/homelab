@@ -47,7 +47,7 @@ integration_suites:
   - { package: forge-scene, target: bdd_forge_pipeline_artifacts }
   - { package: forge-scene, target: bdd_forge_postgres_boot }
   - { package: forge-scene, target: bdd_forge_repo_boot }
-  - { package: forge-scene, target: bdd_forge_system_local }
+  - { package: forge-scene, target: bdd_forge_clients_local }
   - { package: forge-scene, target: bdd_forge_usage_boot }
   - { package: forge-scene, target: bdd_forge_work_boot }
   - { package: forge-scene, target: bdd_forge_work_worker_boot }

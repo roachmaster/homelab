@@ -202,9 +202,7 @@ where
             "none",
         ],
     )?;
-    if features.contains(r#"forge-system feature "disk""#)
-        || features.contains(r#"forge-system feature "default""#)
-        || features.contains(r#"forge-clients feature "disk""#)
+    if features.contains(r#"forge-clients feature "disk""#)
         || features.contains(r#"forge-clients feature "process""#)
     {
         return Err(RepoToolError::Violation(

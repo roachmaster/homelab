@@ -56,6 +56,16 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"], optional = true
 nix = { version = "0.31", features = ["process", "signal"], optional = true }
 
 [[test]]
+name = "disk"
+path = "tests/disk.rs"
+required-features = ["disk"]
+
+[[test]]
+name = "node"
+path = "tests/node.rs"
+required-features = ["node"]
+
+[[test]]
 name = "boot_conformance"
 path = "tests/boot_conformance.rs"
 required-features = ["process", "process-streaming", "git", "disk", "fs", "node", "test-doubles"]

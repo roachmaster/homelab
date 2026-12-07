@@ -75,7 +75,7 @@ FEATURE_VARIANTS = (
     ('local-minimal', 'forge-local', '', False),
     ('terminal-jobs', 'forge-terminal', 'jobs', True),
     ('terminal-disk', 'forge-terminal', 'disk', True),
-    ('system-node', 'forge-system', 'node', False),
+    ('system-node', 'forge-clients', 'node', False),
     ('web-minimal', 'forge-ide-web', '', True),
 )
 

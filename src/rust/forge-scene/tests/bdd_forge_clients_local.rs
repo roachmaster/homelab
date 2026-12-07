@@ -1,5 +1,5 @@
-//! Step bindings for features/forge_system_local.feature, driving the real
-//! forge-system::disk registrar and forge-local::Application command bridge.
+//! Step bindings for features/forge_clients_local.feature, driving the real
+//! forge-clients::disk registrar and forge-local::Application command bridge.
 
 use forge_clients::disk::{register as register_disk, ConfigError, DiskConfig};
 use forge_core::bootstrap::Registry;
@@ -228,11 +228,11 @@ fn steps() -> Steps<World> {
 }
 
 #[test]
-fn forge_system_local_feature() {
+fn forge_clients_local_feature() {
     let report = verify(
-        include_str!("../features/forge_system_local.feature"),
+        include_str!("../features/forge_clients_local.feature"),
         &steps(),
     )
-    .unwrap_or_else(|errors| panic!("forge_system_local.feature failed:\n{errors}"));
+    .unwrap_or_else(|errors| panic!("forge_clients_local.feature failed:\n{errors}"));
     assert_eq!(report.scenarios, 6);
 }

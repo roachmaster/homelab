@@ -43,7 +43,7 @@ pub const FEATURE_VARIANTS: [(&str, &str, &str, bool); 10] = [
     ("local-minimal", "forge-local", "", false),
     ("terminal-jobs", "forge-terminal", "jobs", true),
     ("terminal-disk", "forge-terminal", "disk", true),
-    ("system-node", "forge-system", "node", false),
+    ("system-node", "forge-clients", "node", false),
     ("web-minimal", "forge-ide-web", "", true),
 ];
 

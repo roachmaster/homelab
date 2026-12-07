@@ -1,11 +1,11 @@
-# Disk capability registration (forge-system) and local host command
+# Disk capability registration (forge-clients) and local host command
 # dispatch (forge-local): registration validates paths without touching
 # the filesystem, optional disk capability stays absent when unconfigured,
 # and the local bridge enforces header/payload-variant agreement.
-# Bindings: tests/bdd_forge_system_local.rs.
+# Bindings: tests/bdd_forge_clients_local.rs.
 
 Feature: Disk registration and local host bridge enforce typed boundaries
-  forge-system::disk validates startup configuration without filesystem
+  forge-clients::disk validates startup configuration without filesystem
   I/O and defers directory checks to factory creation; forge-local binds
   disk routes only when enabled and rejects mismatched command envelopes.
 

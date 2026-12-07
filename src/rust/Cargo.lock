@@ -1092,14 +1092,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-system"
-version = "0.1.0"
-dependencies = [
- "forge-clients",
- "forge-core",
-]
-
-[[package]]
 name = "forge-template"
 version = "0.1.0"
 dependencies = [

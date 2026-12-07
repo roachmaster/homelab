@@ -57,7 +57,7 @@ A behavior is specified only when a scenario names it; the bindings in
 | forge-ide-web | Generates the portal's HTML/CSS/JS assets from Rust; no handwritten app JS. |
 | forge-ide-web-host | Portal host: relays chat to the local model, owns the selected asset source and relay instances. |
 | forge-local | Local node application: disk commands and the local bridge over typed descriptors. |
-| forge-system | System/disk capability primitives used by the local node. |
+| forge-clients | System/disk and node capability primitives used by the local node. |
 | forge-terminal | Terminal host for durable jobs executables. |
 | forge-remote / forge-remote-https | Remote source access for the IDE, plain and over HTTPS. |
 | forge-game-runtime | Game runtime: tick, entities, snapshot/trace for the Forge engine. |
@@ -98,7 +98,7 @@ rules (0 errors).
 - Two templates cannot share a name
 
 **Feature: Disk registration and local host bridge enforce typed boundaries**
-(`forge_system_local.feature` → forge-system, forge-local)
+(`forge_clients_local.feature` → forge-clients, forge-local)
 - A relative disk directory is rejected during registration
 - A missing absolute directory fails at creation rather than registration
 - Bootstrapping without a disk directory omits disk commands

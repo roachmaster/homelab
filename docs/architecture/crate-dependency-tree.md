@@ -4,7 +4,7 @@
 2026-11-22. Traced against main `c738faa`. Crate formalization complete
 22/22 (section 7); the `forge-core` merge is done (section 8);
 `forge-llama` and the demo crates were removed from the workspace
-(section 9); `forge-kernel` was renamed to `forge-system` (section 10).
+(section 9); `forge-kernel` was renamed to `forge-system` (section 10). That separate crate was later removed; `disk` and `node` live in `forge-clients`.
 Only the CI-matrix decision below is still open.**
 
 ## Todo
@@ -12,7 +12,7 @@ Only the CI-matrix decision below is still open.**
 - [x] Decide the `forge-core` merge (eight contract crates into one) and the name — done, section 8
 - [x] Decide `forge-llama`: removed from the workspace (section 9)
 - [x] Decide the demo crates: removed from the workspace (section 9)
-- [x] Decide `forge-kernel`: kept separate, renamed to `forge-system` (section 10)
+- [x] Decide `forge-kernel`: kept separate, renamed to `forge-system` (section 10); the facade crate was later removed and `disk`/`node` live in `forge-clients`
 - [x] Decide the layering enforcement: a layering test, or keep the eight crate boundaries — layering test, `forge-core/tests/layering.rs`
 - [ ] Rationalize the CI feature matrix (step two, after the layout decision) — pipeline split implemented in docs/architecture/ci-pipeline.md (branch/main gates, `make ci-main`, Jenkins + GitHub split); the one-combination cut (`forge-template` bare → check-only) in section 6 still needs a trial run
 
@@ -485,6 +485,11 @@ diagram (`07-hosted-system-plan`) and the M04 mermaid diagram
 its hash manifest updated). The plan's anticipated "cohesive `system`
 module" became a "cohesive collector module" — a `system` module
 inside `forge-system` would have been the same confusion again.
+The separate crate did not stay: it became a re-export facade over
+`forge_clients::disk` and `forge_clients::node`, and that facade was
+removed. Those modules are `forge-clients` features. The plan and
+source-ledger filenames (`forge-system-plan.md`, `forge-system-sources.md`)
+still use the historical name.
 Historical docs (reviews, roadmap, proposals, the reuse map) keep
 their `forge-kernel` references as written.
 

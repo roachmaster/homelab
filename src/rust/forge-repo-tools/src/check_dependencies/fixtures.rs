@@ -16,9 +16,9 @@ pub(super) fn verify_negative_fixtures(
             .as_array_mut()
             .unwrap()
             .push(json!({
-                "name": "forge-system",
+                "name": "forge-clients",
                 "kind": null,
-                "path": rust_root.join("forge-system").to_string_lossy(),
+                "path": rust_root.join("forge-clients").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("core-to-implementation edge", bad));
@@ -36,7 +36,7 @@ pub(super) fn verify_negative_fixtures(
     }
     {
         let mut bad = packages.clone();
-        bad.get_mut("forge-terminal").unwrap()["features"]["jobs"] = json!(["forge-system/disk"]);
+        bad.get_mut("forge-terminal").unwrap()["features"]["jobs"] = json!(["forge-clients/disk"]);
         fixtures.push(("incorrect jobs forwarding", bad));
     }
     {
@@ -45,9 +45,9 @@ pub(super) fn verify_negative_fixtures(
             .as_array_mut()
             .unwrap()
             .push(json!({
-                "name": "forge-system",
+                "name": "forge-clients",
                 "kind": null,
-                "path": rust_root.join("forge-system").to_string_lossy(),
+                "path": rust_root.join("forge-clients").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("renderer runtime dependency", bad));

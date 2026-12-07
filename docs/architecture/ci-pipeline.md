@@ -34,7 +34,7 @@ integration evidence; they do not manufacture main/browser coverage. PR29 still
 needs explicit source-fingerprint qualification and actual-browser acceptance.
 
 The imports/layers checks are wired into `make ci`. `forge-llama` and the demo
-crates are retired; `forge-kernel` is now `forge-system`. The `forge-template`
+crates are retired; `forge-kernel` was renamed to `forge-system` and later removed, with `disk` and `node` living in `forge-clients`. The `forge-template`
 check-only cut remains a proposal.
 
 ## 1. The spec
@@ -309,7 +309,7 @@ split is structural.
 Nine minimal profiles stay as test runs because they guard real
 cfg-gated code the all-features run never exercises with the feature
 off: `forge-terminal` bare/jobs/disk (55 `cfg(feature)` sites),
-`forge-local` bare (97), `forge-system` node-only, `forge-ide`
+`forge-local` bare (97), `forge-clients` node-only, `forge-ide`
 bare/remote, `forge-remote-https` bare, `forge-ide-web` bare.
 
 One combination downgrades to `check` (compile-only):
@@ -419,7 +419,7 @@ pretending to be a GitHub browser job.
 - Reconcile the installed verifier/profile and protected rollout receipts against
   the integrated source. Qualify schema41 and matching branch/stage consumers as
   a coordinated rollout; this documentation does not activate them.
-- The `forge-kernel` rename is done: the crate is now `forge-system`
+- The `forge-kernel` rename is done, and the later facade removal is done: `disk` and `node` live in `forge-clients`
   (crate-dependency-tree.md section 10). The `forge-llama` and
   demo-crate decisions are done too: both removed from the workspace.
 

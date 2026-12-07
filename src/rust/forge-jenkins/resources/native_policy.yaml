@@ -29,7 +29,7 @@ feature_variants:
   - { identity: local-minimal, package: forge-local, features: "", lint: false }
   - { identity: terminal-jobs, package: forge-terminal, features: jobs, lint: true }
   - { identity: terminal-disk, package: forge-terminal, features: disk, lint: true }
-  - { identity: system-node, package: forge-system, features: node, lint: false }
+  - { identity: system-node, package: forge-clients, features: node, lint: false }
   - { identity: web-minimal, package: forge-ide-web, features: "", lint: true }
 
 pre_compile_phases:

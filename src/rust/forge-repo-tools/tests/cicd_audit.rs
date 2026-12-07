@@ -566,9 +566,9 @@ fn toolchain_is_pinned_and_default_and_minimal_lints_are_wired() {
     );
     assert!(
         ci_section.contains(
-            "test lint PACKAGE=forge-system FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1"
+            "test lint PACKAGE=forge-clients FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1"
         ),
-        "make ci must run clippy on forge-system node"
+        "make ci must run clippy on forge-clients node"
     );
 }
 

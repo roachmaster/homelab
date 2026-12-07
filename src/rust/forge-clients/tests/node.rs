@@ -2,7 +2,7 @@ use forge_core::bootstrap::{RegistrationError, Registry};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 use forge_core::task::Task;
-use forge_system::node::*;
+use forge_clients::node::*;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 fn factory(id: &str) -> NodeClientFactory {
@@ -197,7 +197,7 @@ fn task_rejects_a_substituted_clients_wrong_response_kind() {
 fn command_description_is_optional_separate_and_has_no_client_bound_or_execution() {
     use forge_core::command::{validate_descriptors, DescribeCommand};
     // () is not a node client: reading metadata cannot require executing one.
-    let task = forge_system::node::NodeTask::new(());
+    let task = forge_clients::node::NodeTask::new(());
     let descriptions = task.descriptors();
     validate_descriptors(descriptions).unwrap();
     assert_eq!(

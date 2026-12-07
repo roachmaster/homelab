@@ -363,15 +363,15 @@ fn steps() -> Steps<World> {
             },
         )
         .given(
-            "a caller can supply workspace metadata containing a core to system dependency",
+            "a caller can supply workspace metadata containing a core to forge-clients dependency",
             |w, _| {
                 w.metadata_pkgs.insert(
                     "forge-core".into(),
                     json!({
                         "dependencies": [{
-                            "name": "forge-system",
+                            "name": "forge-clients",
                             "kind": null,
-                            "path": "/repo/src/rust/forge-system",
+                            "path": "/repo/src/rust/forge-clients",
                             "optional": false
                         }]
                     }),

@@ -15,7 +15,7 @@ Copy-pasteable starter layout for a new Forge Rust module conforming to `forge-c
 ## Stamp-Out Checklist
 
 1. Copy this directory to `src/rust/forge-<name>/` and add a `Cargo.toml` depending on `forge-core = { path = "../forge-core" }` (add `forge-foundation` only if you need `LazySingletonProvider`, `AssistedProvider`, `Slot`, or `EnvBuilder`).
-2. Delete `src/bridge.rs` (and its re-export in `src/lib.rs`) if this is an L2 capability-only crate (like `forge-template` or `forge-system`).
+2. Delete `src/bridge.rs` (and its re-export in `src/lib.rs`) if this is an L2 capability-only crate (like `forge-template` or `forge-clients`).
 3. Replace `Example*` names and `"example.*"` binding/route IDs with your domain's canonical names.
 4. Register `forge-<name>` in `src/rust/Cargo.toml` and `src/rust/scripts/check_dependencies.py` (`ALLOWED` and `EXTERNAL`).
 5. Run:

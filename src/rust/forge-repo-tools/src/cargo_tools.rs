@@ -289,7 +289,7 @@ where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
     let package = if opts.package.is_empty() {
-        "forge-system"
+        "forge-clients"
     } else {
         opts.package.as_str()
     };
