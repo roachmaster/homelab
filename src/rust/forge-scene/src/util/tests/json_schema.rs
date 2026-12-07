@@ -1,4 +1,4 @@
-use super::*;
+use super::super::json_schema::{matches_pattern, validate};
 use serde_json::json;
 
 #[test]

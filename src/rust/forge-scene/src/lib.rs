@@ -18,6 +18,8 @@
 
 pub mod bdd;
 pub mod context;
-pub mod json_schema;
 pub mod render;
 pub mod scene;
+mod util;
+
+pub use util::json_schema;

@@ -106,7 +106,7 @@ fn check(root: &Value, schema: &Value, value: &Value, path: &str) -> Result<(), 
 
 /// Supports exactly the anchored character-class patterns the shipped schemas
 /// use: `^[first][rest]*$`, optionally `^[first][rest]*\.[first][rest]*$`.
-fn matches_pattern(pattern: &str, text: &str) -> Result<bool, String> {
+pub(super) fn matches_pattern(pattern: &str, text: &str) -> Result<bool, String> {
     let body = pattern
         .strip_prefix('^')
         .and_then(|p| p.strip_suffix('$'))
@@ -160,7 +160,3 @@ fn class_has(class: &str, c: char) -> bool {
     }
     false
 }
-
-#[cfg(test)]
-#[path = "json_schema_test.rs"]
-mod tests;
