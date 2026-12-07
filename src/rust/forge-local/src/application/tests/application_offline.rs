@@ -1,5 +1,8 @@
+use super::super::bindings::DiscoverCommands;
 use super::super::*;
-use forge_core::command::{ArgumentDescriptor, DataType, Presence};
+use forge_core::command::{
+    ArgumentDescriptor, CommandDescriptor, DataType, DescribeCommand, Presence,
+};
 #[test]
 fn failed_binding_does_not_add_or_replace_discovery_metadata() {
     let mut b = Bindings::new();
