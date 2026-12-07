@@ -1,8 +1,16 @@
 //! Tests Studio admission and response rendering with scripted store calls.
 
-use super::super::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::PathBuf;
+
+use forge_core::io_client::IoClient;
+use serde_json::{json, Value};
+
+use crate::artifact;
+use crate::boot::{StudioStoreRequest, StudioStoreResponse};
+use crate::store::{BuildRow, Store, StoreError};
+use super::super::*;
 
 #[test]
 fn strict_json_rejects_duplicates() {
