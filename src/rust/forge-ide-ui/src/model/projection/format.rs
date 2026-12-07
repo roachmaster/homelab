@@ -1,4 +1,4 @@
-use super::*;
+use crate::{model::Phase, protocol::*, view::*};
 
 pub(super) fn shape_counts(c: &crate::shape::ShapeCounts) -> String {
     format!("{} traits · {} structs · {} enums · {} free functions · {} methods · {} trait impls · {} inherent impls · {} tentative candidate structs", c.traits, c.structs, c.enums, c.free_functions, c.methods, c.trait_impls, c.inherent_impls, c.candidate_structs)

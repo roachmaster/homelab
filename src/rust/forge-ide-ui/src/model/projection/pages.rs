@@ -1,4 +1,6 @@
-use super::*;
+use super::format::*;
+use super::paging::{included, page, RowPage};
+use crate::{model::UiModel, protocol::*, view::*};
 
 impl UiModel {
     pub(super) fn entry_name(&self, entry: &EntryView) -> String {
