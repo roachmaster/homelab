@@ -15,8 +15,12 @@
 {{- fail "sourceRevision belongs to the workspace coverage phase" -}}
 {{- end -}}
 {{- $crate := "" -}}
+{{- $measuredSource := "" -}}
 {{- if not $workspace -}}
 {{- $crate = include "forge-agent-coverage.crate" . -}}
+{{- if ne $crate (include "forge-agent-coverage.package" $crate) -}}
+{{- $measuredSource = printf "/workspace/homelab/src/rust/%s" (include "forge-agent-coverage.sourceDir" $crate) -}}
+{{- end -}}
 {{- end -}}
 {{- $delay := int (include "forge-agent-coverage.startDelay" .) -}}
 {{- if or (not (has $phase (list "baseline" "verify"))) (ne .Release.Namespace "cicd") -}}
@@ -41,9 +45,10 @@
 {{- if $workspace -}}
 {{- $common = concat $common (list "--workspace" "--no-fail-fast") -}}
 {{- else -}}
-{{- $common = concat $common (list "-p" $crate) -}}
+{{- $common = concat $common (list "-p" (include "forge-agent-coverage.package" $crate)) -}}
 {{- end -}}
 {{- $workspaceFeatures := dict
+    "forge-agent-driver" "driver"
     "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
     "forge-mcp" "test-doubles"
     "forge-mcp-db" "test-doubles"
@@ -52,6 +57,13 @@
 -}}
 {{- with get $workspaceFeatures $crate -}}
 {{- $common = concat $common (list "--features" .) -}}
+{{- end -}}
+{{- $buildTargets := list "--all-targets" -}}
+{{- $testArgs := $common -}}
+{{- if eq $crate "forge-agent-driver" -}}
+{{- /* The driver assignment shares a package with the source-agent role. */ -}}
+{{- $buildTargets = list "--lib" "--bin" "forge-agent-driver" "--test" "cli_and_bench_offline" "--test" "offline_benchmark_and_cli" -}}
+{{- $testArgs = concat $common $buildTargets (list "--" "--skip" "boot::tests::" "--skip" "cli::tests::" "--skip" "dispatch::tests::") -}}
 {{- end -}}
 {{- $checkout := "homelab" -}}
 {{- if eq $phase "verify" -}}
@@ -76,15 +88,18 @@
     (dict "name" "diff-check" "command" (list "/usr/bin/git" "--no-optional-locks" "diff" "--check"))
 ) -}}
 {{- end -}}
+{{- if $measuredSource -}}
+{{- $steps = append $steps (dict "name" "require-component-source" "command" (list "/usr/bin/test" "-d" $measuredSource)) -}}
+{{- end -}}
 {{- if not $workspace -}}
 {{- $steps = concat $steps (list
-    (dict "name" "build" "command" (concat (list $cargo "build" "--all-targets") $common))
-    (dict "name" "test" "command" (concat (list $cargo "test") $common))
+    (dict "name" "build" "command" (concat (list $cargo "build") $buildTargets $common))
+    (dict "name" "test" "command" (concat (list $cargo "test") $testArgs))
 ) -}}
 {{- end -}}
 {{- $steps = concat $steps (list
     (dict "name" "coverage-tool" "command" (list $cargo "install" "cargo-llvm-cov" "--version" "0.9.2" "--offline" "--locked" "--jobs" $jobs "--root" (printf "%s/tools" $root)))
-    (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $common))
+    (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $testArgs))
 ) -}}
 {{- if $workspace -}}
 {{- $steps = concat $steps (list
@@ -161,6 +176,9 @@ spec:
             - {name: FORGE_PUBLIC_CONSUMER_TARGET_DIR, value: {{ printf "%s/public-consumer" $root | quote }}}
             {{- end }}
             - {name: LLVM_COV, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov}
+            {{- if and $measuredSource (eq .name "coverage") }}
+            - {name: LLVM_COV_FLAGS, value: {{ printf "-sources %s" $measuredSource | quote }}}
+            {{- end }}
             - {name: LLVM_PROFDATA, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata}
             - {name: PATH, value: "/workspace/coverage/tools/bin:/forge-rust/bin:/usr/local/bin:/usr/bin:/bin"}
           resources:

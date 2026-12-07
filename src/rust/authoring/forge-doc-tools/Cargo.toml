@@ -1,0 +1,58 @@
+[package]
+name = "forge-doc-tools"
+default-run = "forge-doc-tools"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+
+[features]
+default = []
+http = ["dep:ureq"]
+test-doubles = []
+
+[dependencies]
+forge-core.workspace = true
+forge-clients = { path = "../../forge-clients", features = ["process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], optional = true }
+
+[dev-dependencies]
+forge-clients = { path = "../../forge-clients", features = ["process", "test-doubles"] }
+forge-scene = { path = "../../forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["test-doubles"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "forge-doc-tools"
+path = "src/bin/forge-doc-tools.rs"
+
+[[bin]]
+name = "forge-design-forge"
+path = "src/design_forge/bin/forge-design-forge.rs"
+required-features = ["http"]
+
+[[test]]
+name = "design_forge_bdd"
+path = "src/design_forge/tests/bdd.rs"
+
+[[test]]
+name = "design_forge_bdd_boot"
+path = "src/design_forge/tests/bdd_boot.rs"
+required-features = ["test-doubles"]
+
+[[test]]
+name = "design_forge_consumer"
+path = "src/design_forge/tests/consumer.rs"
+
+[[test]]
+name = "design_forge_offline_policy_and_ports"
+path = "src/design_forge/tests/offline_policy_and_ports.rs"

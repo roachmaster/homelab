@@ -1,5 +1,5 @@
 # Agent-driver boot module registration and benchmark/command-policy doubles.
-# Bindings: forge-agent-driver/tests/bdd_boot.rs.
+# Bindings: authoring/forge-agent/src/driver/tests/bdd_boot.rs.
 
 Feature: Agent-driver boot module wires benchmark and command-policy doubles
   The agent-driver boot module validates paths without touching disk, defers

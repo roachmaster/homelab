@@ -627,21 +627,10 @@ dependencies = [
  "forge-remote",
  "forge-remote-https",
  "forge-scene",
+ "nix 0.30.1",
  "nix 0.31.3",
  "rcgen",
  "rustls",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "forge-agent-driver"
-version = "0.1.0"
-dependencies = [
- "forge-clients",
- "forge-core",
- "forge-scene",
- "nix 0.30.1",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -660,13 +649,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-ci-common"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "forge-clients",
+ "forge-core",
+ "forge-macros",
+ "nix 0.30.1",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "forge-ci-service"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -678,8 +684,8 @@ name = "forge-ci-verifier"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
- "forge-core",
  "forge-ci-common",
+ "forge-core",
  "forge-scene",
  "nix 0.30.1",
  "serde",
@@ -709,17 +715,6 @@ name = "forge-core"
 version = "0.1.0"
 
 [[package]]
-name = "forge-design-forge"
-version = "0.1.0"
-dependencies = [
- "forge-core",
- "forge-scene",
- "serde",
- "serde_json",
- "ureq",
-]
-
-[[package]]
 name = "forge-doc-tools"
 version = "0.1.0"
 dependencies = [
@@ -729,6 +724,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "ureq",
 ]
 
 [[package]]
@@ -757,9 +753,9 @@ name = "forge-host"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "forge-mcp-db",
  "forge-postgres",
  "forge-scene",
@@ -796,6 +792,7 @@ name = "forge-ide-ui"
 version = "0.1.0"
 dependencies = [
  "forge-macros",
+ "forge-ui",
  "serde",
  "serde_json",
 ]
@@ -807,7 +804,9 @@ dependencies = [
  "forge-core",
  "forge-game-runtime",
  "forge-ide-ui",
+ "forge-portal-web",
  "forge-template",
+ "forge-ui-web",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -827,34 +826,17 @@ dependencies = [
  "forge-remote",
  "forge-remote-https",
  "forge-scene",
+ "forge-studio",
+ "forge-web-host",
  "getrandom 0.4.3",
  "http-body-util",
- "httparse",
  "hyper",
  "hyper-util",
  "rcgen",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "subtle",
  "tokio",
-]
-
-[[package]]
-name = "forge-ci-common"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "forge-clients",
- "forge-core",
- "forge-macros",
- "nix 0.30.1",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2 0.10.9",
- "ureq",
- "url",
 ]
 
 [[package]]
@@ -871,9 +853,9 @@ dependencies = [
 name = "forge-k8s"
 version = "0.1.0"
 dependencies = [
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "forge-macros",
  "serde",
  "serde_json",
@@ -886,9 +868,9 @@ dependencies = [
 name = "forge-local"
 version = "0.1.0"
 dependencies = [
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "forge-macros",
 ]
 
@@ -956,13 +938,22 @@ dependencies = [
 name = "forge-portal-release-actor"
 version = "0.1.0"
 dependencies = [
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "forge-scene",
  "nix 0.30.1",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "forge-portal-web"
+version = "0.1.0"
+dependencies = [
+ "forge-core",
+ "forge-ide-ui",
+ "forge-ui-web",
 ]
 
 [[package]]
@@ -972,9 +963,9 @@ dependencies = [
  "bytes",
  "chrono",
  "ctrlc",
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "forge-macros",
  "forge-usage",
  "forge-work",
@@ -1036,11 +1027,11 @@ name = "forge-scene"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "forge-ci-common",
  "forge-ci-service",
  "forge-clients",
  "forge-core",
  "forge-foundation",
- "forge-ci-common",
  "forge-jobs",
  "forge-k8s",
  "forge-local",
@@ -1083,10 +1074,11 @@ dependencies = [
  "forge-core",
  "forge-postgres",
  "forge-scene",
+ "forge-ui",
+ "forge-ui-web",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tokio",
  "tokio-postgres",
  "uuid",
 ]
@@ -1103,13 +1095,35 @@ name = "forge-terminal"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
- "forge-core",
  "forge-ci-common",
+ "forge-core",
  "forge-jobs",
  "forge-local",
  "nix 0.31.3",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "forge-ui"
+version = "0.1.0"
+dependencies = [
+ "forge-macros",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "forge-ui-web"
+version = "0.1.0"
+dependencies = [
+ "forge-core",
+ "forge-template",
+ "forge-ui",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -1120,6 +1134,20 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "forge-web-host"
+version = "0.1.0"
+dependencies = [
+ "forge-clients",
+ "forge-core",
+ "getrandom 0.4.3",
+ "httparse",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
 ]
 
 [[package]]
@@ -1138,9 +1166,9 @@ name = "forge-work-publication"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "forge-macros",
  "forge-work",
  "forge-work-worker",
@@ -1155,9 +1183,9 @@ dependencies = [
 name = "forge-work-worker"
 version = "0.1.0"
 dependencies = [
+ "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-ci-common",
  "forge-macros",
  "forge-usage",
  "nix 0.31.3",

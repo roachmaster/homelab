@@ -1,9 +1,8 @@
 unit_packages:
-  - forge-agent-driver
+  - forge-agent
   - forge-asset-cook
   - forge-ci-common
   - forge-ci-verifier
-  - forge-design-forge
   - forge-doc-tools
   - forge-host
   - forge-ide-web-host
@@ -25,13 +24,13 @@ external_boot_packages:
   - forge-clients
   - forge-hello-service
 integration_suites:
-  - { package: forge-agent-driver, target: bdd_boot }
+  - { package: forge-agent, target: bdd_boot }
   - { package: forge-asset-cook, target: bdd_boot }
   - { package: forge-ci-verifier, target: bdd_boot }
   - { package: forge-clients, target: boot_conformance }
   - { package: forge-clients, target: tool_families_conformance }
-  - { package: forge-design-forge, target: bdd_boot }
   - { package: forge-doc-tools, target: bdd_boot }
+  - { package: forge-doc-tools, target: design_forge_bdd_boot }
   - { package: forge-hello-service, target: http_contract }
   - { package: forge-host, target: bdd_boot }
   - { package: forge-ide-web-host, target: bdd_boot }

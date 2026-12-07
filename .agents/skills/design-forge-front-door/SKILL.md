@@ -41,7 +41,7 @@ and verify [wire conversion](../../../src/rust/forge-remote-https/src/wire.rs),
 [bridge dispatch](../../../src/rust/forge-core/src/bridge.rs) for the requested change.
 
 - **Current:** `POST /forge/v1/dispatch` invokes `node.info@1`; the configured
-  [agent](../../../src/rust/forge-agent/README.md) also binds `ide.inspect@1` for
+  [agent](../../../src/rust/authoring/forge-agent/README.md) also binds `ide.inspect@1` for
   server-owned project aliases. The original node body is `{"payload":"info"}`;
   the IDE body is `{"payload":{"kind":"project","alias":"workspace"}}`.
   Other verbs return **405 + `Allow: POST`**; other paths return **404**. This is

@@ -12,7 +12,7 @@ sudo forge-agent-driver --check
 sudo forge-agent-driver
 ```
 
-Install or build the `forge-agent-driver` Rust binary (`src/rust/forge-agent-driver`)
+Install or build the `forge-agent-driver` Rust binary (package `forge-agent`, feature `driver`, under `src/rust/authoring/forge-agent`)
 next to `cases.yaml`. The benchmark reads the existing adapter
 credential as root. Each fixture command runs under the dedicated non-login
 `forge-agent-driver` account without supplementary groups. The benchmark translates

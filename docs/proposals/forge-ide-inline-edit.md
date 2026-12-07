@@ -25,7 +25,7 @@ Keep **Wrap**, the selected pane, and keyboard focus behavior. A named **Ask For
 
 Forge supports digest-checked source reads through `ide.source`, a bounded `PreparedChat` transcript through `ide.chat`, and a generated source viewer with line highlights. Chat and Workbench share the active conversation. When saved history is enabled, a contextual send uses the conversation ID and expected revision. The host separately verifies the excerpt for inference. Reopening a conversation shows the recorded file path, revision, and line range alongside the saved prompt. [Source behavior](../../src/rust/forge-ide-web/WORKBENCH.md#source-and-request-ownership) · [Current wire protocol](../../src/rust/forge-ide-ui/src/protocol.rs) · [Runner persistence](../../src/resources/deploy/mission-control/agent-runner/README.md)
 
-The implementation stages proposals in the native web host. The browser uses `ide.edit_write` for Apply, Undo, and status. The host forwards the authorized operation through `ide.managed_write@1`, and the agent owns publication and the durable journal. Browser reload recovery uses the current web host session's latest operation. [Managed workspace configuration](../../src/rust/forge-agent/README.md#managed-inline-writes)
+The implementation stages proposals in the native web host. The browser uses `ide.edit_write` for Apply, Undo, and status. The host forwards the authorized operation through `ide.managed_write@1`, and the agent owns publication and the durable journal. Browser reload recovery uses the current web host session's latest operation. [Managed workspace configuration](../../src/rust/authoring/forge-agent/README.md#managed-inline-writes)
 
 ## Design roles and implemented ownership
 

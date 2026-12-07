@@ -30,7 +30,8 @@
 {{- end -}}
 {{- $candidate := printf "coverage/%s" (default .Release.Name $resume) -}}
 {{- $repo := "/workspace/homelab" -}}
-{{- $cratePath := printf "%s/src/rust/%s" $repo $crate -}}
+{{- $sourceDir := include "forge-agent-coverage.sourceDir" $crate -}}
+{{- $cratePath := printf "%s/src/rust/%s" $repo $sourceDir -}}
 {{- $cli := printf "/job-cli/%s" $agent -}}
 {{- $home := "/run/agent-home" -}}
 {{- $branch := printf "feature/%s" $agent -}}
@@ -230,7 +231,7 @@ spec:
             - {name: workspace, mountPath: {{ $home | quote }}, subPath: home}
             {{- else }}
             - {name: workspace, mountPath: {{ $repo }}, subPath: {{ $candidate | quote }}, readOnly: true}
-            - {name: workspace, mountPath: {{ $cratePath }}, subPath: {{ printf "%s/src/rust/%s" $candidate $crate | quote }}}
+            - {name: workspace, mountPath: {{ $cratePath }}, subPath: {{ printf "%s/src/rust/%s" $candidate $sourceDir | quote }}}
             - {name: home, mountPath: {{ $home | quote }}}
             {{- end }}
             - {name: job-cli, mountPath: /job-cli, readOnly: true}

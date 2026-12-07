@@ -307,11 +307,11 @@ of all M08 delegation/resource-policy sketches. [Actual API and limits](../../ar
 
 ## M18 — Implemented configured remote IDE agent
 
-This view records the initial configured read-only milestone. The current agent also supports separate `ide.source` reads and explicitly opted-in managed writes; see the [agent guide](../../../src/rust/forge-agent/README.md) and current M25 view. The initial proof is not the full present capability inventory.
+This view records the initial configured read-only milestone. The current agent also supports separate `ide.source` reads and explicitly opted-in managed writes; see the [agent guide](../../../src/rust/authoring/forge-agent/README.md) and current M25 view. The initial proof is not the full present capability inventory.
 
 ![Implemented agent composition and admitted request flow](images/m18-agent-implementation.svg)
 
-[Mermaid source](m18-agent-implementation.mmd) · [Actual API, config and limits](../../../src/rust/forge-agent/README.md).
+[Mermaid source](m18-agent-implementation.mmd) · [Actual API, config and limits](../../../src/rust/authoring/forge-agent/README.md).
 This is the implemented localhost-tested milestone following historical proposal
 M13–M17, not a two-physical-machine deployment claim. The app owns typed command
 sums and configuration. Public registrars stage a homogeneous project factory batch;

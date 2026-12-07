@@ -119,7 +119,7 @@ task and typed results remain replaceable; gRPC or Bitwave is not required.
 
 ## Configured remote Forge IDE
 
-[`forge-agent`](src/rust/forge-agent/README.md) now assembles node information and
+[`forge-agent`](src/rust/authoring/forge-agent/README.md) now assembles node information and
 read-only project inspection through the same mutual-TLS gateway. Select a named
 remote node and an authorized project alias, never a caller-supplied remote path.
 The task/report remain typed; YAML is the CLI output boundary.
@@ -133,7 +133,7 @@ make agent ARGS='inspect --config /path/to/client.json --node lab --project work
 
 ![Implemented configured agent layout](docs/diagrams/mermaid/images/m18-agent-implementation.svg)
 
-[Configuration, security boundaries and limits](src/rust/forge-agent/README.md) ·
+[Configuration, security boundaries and limits](src/rust/authoring/forge-agent/README.md) ·
 [Original visual proposal PDF](docs/proposals/remote-ide-proposal.pdf) ·
 [Milestone status](docs/proposals/remote-ide.md) ·
 [Mermaid source](docs/diagrams/mermaid/m18-agent-implementation.mmd).
