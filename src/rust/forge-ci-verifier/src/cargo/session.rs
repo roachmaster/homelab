@@ -589,5 +589,5 @@ fn physical(path: &Path, owner: u32, cancelled: &AtomicBool) -> Result<u64, Stri
 }
 
 #[cfg(test)]
-#[path = "cargo_session_test.rs"]
+#[path = "tests/session.rs"]
 mod tests;

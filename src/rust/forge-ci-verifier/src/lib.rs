@@ -4,10 +4,7 @@ mod admission;
 mod artifacts;
 mod assembly;
 pub mod boot;
-pub mod cargo_cache;
-mod cargo_profile;
-pub mod cargo_publication;
-pub mod cargo_session;
+mod cargo;
 mod child;
 mod filesystem;
 mod host;
@@ -22,6 +19,10 @@ mod supervision;
 pub use admission::{ActionRequest, Config, Launcher};
 pub use artifacts::{seal_portal_artifacts, ArtifactExport, ArtifactIdentity, ArtifactSealRequest};
 pub use assembly::{register, HostFactory};
+pub use cargo::{
+    cache as cargo_cache, publication as cargo_publication, session as cargo_session,
+};
+pub(crate) use cargo::profile as cargo_profile;
 pub use child::private_child_main;
 pub use host::{public_main, VerificationHost};
 pub use host_env::{HostEnv, HostEnvRequest, HostEnvResponse, NativeHostEnv, ResolvedAccounts};
