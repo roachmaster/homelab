@@ -1,16 +1,19 @@
 //! Narrow synchronous local node-observation `IoClient` and [`NodeOps`] facade.
 
-mod modules;
+mod client;
+#[cfg(any(test, feature = "test-doubles"))]
+mod memory;
+mod ops;
+mod spy;
+#[cfg(test)]
+mod tests;
 
-/// Binding identifier published when the `node` client is enabled in `FacadeConfig`.
-pub const NODE_BINDING: &str = "forge.clients.node";
-
-pub use modules::client::{
+pub use client::{
     register, NodeClient, NodeClientFactory, NodeCommand, NodeConfig, NodeConfigError, NodeError,
     NodeFactories, NodeInfo, NodeRequest, NodeResponse, NodeState, NodeStatus, NodeTask,
-    CLIENT_BINDING, MAX_NODE_ID_BYTES,
+    CLIENT_BINDING, MAX_NODE_ID_BYTES, NODE_BINDING,
 };
 #[cfg(any(test, feature = "test-doubles"))]
-pub use modules::memory::MemoryNodeClient;
-pub use modules::ops::{DynNodeIo, NodeOps, NodeService};
-pub use modules::spy::{spy_node, NodeSpyEntry, NodeSpyIoClient, NodeSpyRecorder};
+pub use memory::MemoryNodeClient;
+pub use ops::{DynNodeIo, NodeOps, NodeService};
+pub use spy::{spy_node, NodeSpyEntry, NodeSpyIoClient, NodeSpyRecorder};

@@ -15,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Binding identifier published when the `node` client is enabled in `FacadeConfig`.
+pub const NODE_BINDING: &str = "forge.clients.node";
 pub const CLIENT_BINDING: &str = "system.node.client";
 pub const MAX_NODE_ID_BYTES: usize = 128;
 
@@ -181,8 +183,8 @@ impl Error for NodeError {}
 /// Local observations only: no process execution, filesystem or network probe.
 #[derive(Debug)]
 pub struct NodeClient {
-    id: String,
-    started: Instant,
+    pub(super) id: String,
+    pub(super) started: Instant,
 }
 
 impl IoClient for NodeClient {
@@ -246,7 +248,3 @@ where
         }
     }
 }
-
-#[cfg(test)]
-#[path = "client_test.rs"]
-mod tests;
