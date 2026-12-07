@@ -1,5 +1,5 @@
 [package]
-name = "forge-jenkins"
+name = "forge-ci-common"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

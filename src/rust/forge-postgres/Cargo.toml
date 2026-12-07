@@ -22,7 +22,7 @@ required-features = ["jetstream"]
 
 [dependencies]
 forge-core.workspace = true
-forge-jenkins.workspace = true
+forge-ci-common.workspace = true
 forge-macros.workspace = true
 forge-clients = { path = "../forge-clients", features = ["process", "git"] }
 forge-work.workspace = true

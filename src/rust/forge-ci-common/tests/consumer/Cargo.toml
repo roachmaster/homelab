@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-forge-jenkins = { path = "../.." }
+forge-ci-common = { path = "../.." }
 forge-core = { path = "../../../forge-core" }

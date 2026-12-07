@@ -13,7 +13,7 @@ test-doubles = []
 workspace = true
 
 [dependencies]
-forge-jenkins.workspace = true
+forge-ci-common.workspace = true
 forge-core.workspace = true
 forge-macros.workspace = true
 forge-clients = { path = "../forge-clients", features = ["process", "process-streaming", "git", "fs"] }

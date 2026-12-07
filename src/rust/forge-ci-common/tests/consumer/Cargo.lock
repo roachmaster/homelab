@@ -24,7 +24,7 @@ name = "forge-core"
 version = "0.1.0"
 
 [[package]]
-name = "forge-jenkins"
+name = "forge-ci-common"
 version = "0.1.0"
 dependencies = [
  "base64",
@@ -158,7 +158,7 @@ name = "jenkins-independent-consumer"
 version = "0.1.0"
 dependencies = [
  "forge-core",
- "forge-jenkins",
+ "forge-ci-common",
 ]
 
 [[package]]
