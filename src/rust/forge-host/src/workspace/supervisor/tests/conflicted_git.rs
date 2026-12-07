@@ -406,7 +406,7 @@ fn the_installed_proxy_stays_ready_and_resumes_the_conflicted_git_writer_after_r
                 "replayed turn reset Git or duplicated durable orders")
         });
     let source =
-        include_str!("../../../../forge-scene/features/agent_proxy_workspace_sync.feature");
+        include_str!("../../../../../forge-scene/features/agent_proxy_workspace_sync.feature");
     assert_eq!(
         verify_scenarios(
             source,

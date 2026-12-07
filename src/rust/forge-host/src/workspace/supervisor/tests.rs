@@ -411,7 +411,7 @@ fn installed_proxies_report_only_the_lease_that_reached_the_pod() {
                 && r.projected["pod_uid"]==POD && r.projected["job_uid"]==JOB && owner,"competing writer altered the granted checkout or reported another lease")
         });
     verify_scenarios(
-        include_str!("../../../forge-work-worker/features/workspace_sync.feature"),
+        include_str!("../../../../forge-work-worker/features/workspace_sync.feature"),
         &steps,
         &["WS-04 Concurrent proxy attempts and late results"],
     )
@@ -435,7 +435,7 @@ fn a_partition_preserves_the_writer_and_forwards_one_durable_escalation_to_the_o
           let r=w.receipt.as_ref().unwrap();ensure(r.alerts==[("grok".to_owned(),r.lease.clone())],
             "durable escalation acknowledgment did not produce exactly one lease-scoped alert")
       });
-    verify_scenarios(include_str!("../../../forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
+    verify_scenarios(include_str!("../../../../forge-scene/features/forge_k8s_pod_supervisor.feature"),&steps,
       &["Prolonged unknown Pod state on an unreachable node triggers bounded operator escalation"]).unwrap();
 }
 

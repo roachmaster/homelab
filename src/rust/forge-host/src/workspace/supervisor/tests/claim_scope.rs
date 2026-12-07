@@ -96,7 +96,7 @@ fn a_misassigned_workspace_is_refused_before_the_first_kubernetes_write() {
         );
     verify_scenarios(
         include_str!(
-            "../../../../forge-scene/features/forge_edge_agent_proxies_workspaces.feature"
+            "../../../../../forge-scene/features/forge_edge_agent_proxies_workspaces.feature"
         ),
         &steps,
         &["Workspace authority is scoped to the owning agent"],

@@ -137,5 +137,5 @@ pub fn listen(agent: &str, stop: Receiver<()>) {
 }
 
 #[cfg(test)]
-#[path = "tests/workspace_subscription.rs"]
+#[path = "../tests/workspace_subscription.rs"]
 mod tests;
