@@ -14,5 +14,4 @@ pub use process::{
 };
 
 #[cfg(test)]
-#[path = "../manager_test.rs"]
 mod tests;

@@ -1,8 +1,10 @@
+//! Inventory grammar and process-client checks.
+
+use super::super::inventory::{valid_drop_in, valid_service_name};
+use super::super::{load_inventory, subprocess_run_with, Service};
+use forge_clients::process::{EnvPolicy, StdinPolicy, TimeoutPolicy};
 use serde_yaml_ng::Value as Yaml;
 use std::path::PathBuf;
-
-use super::inventory::{valid_drop_in, valid_service_name};
-use super::*;
 
 #[test]
 fn name_grammars() {
@@ -70,6 +72,3 @@ fn subprocess_run_with_translates_request_and_checks_exit() {
     assert_eq!(recorded[0].stdin, StdinPolicy::Null);
     assert_eq!(recorded[0].timeout, TimeoutPolicy::Unbounded);
 }
-
-#[path = "lifecycle_test.rs"]
-mod lifecycle;

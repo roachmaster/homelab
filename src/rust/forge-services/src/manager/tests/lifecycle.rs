@@ -1,6 +1,8 @@
 //! Declarative unit lifecycle tests over a scripted system manager and owned files.
 
-use super::*;
+use super::super::{
+    error, read_file, write_file, Service, ServiceError, ServiceManager, PROPERTIES,
+};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
