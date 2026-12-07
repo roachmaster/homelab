@@ -1,6 +1,6 @@
 //! Exercises the Studio archive and publication contract with owned fixture files.
 
-use super::*;
+use super::super::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

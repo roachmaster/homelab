@@ -1,4 +1,6 @@
-use super::*;
+//! Path, archive, and signature checks for Studio artifacts.
+
+use super::super::*;
 
 #[test]
 fn path_and_suffix_rules() {
