@@ -4,7 +4,7 @@
 //! a template, creates an instance or executes a method. After the host freezes
 //! its bootstrap registry, it explicitly creates a renderer or retains the
 //! factory in a transient provider. This module does not select routes or scopes.
-use crate::{schema, Limits, MethodRegistry, Schema, Template, TemplateError, Value};
+use crate::{model, Limits, MethodRegistry, Schema, Template, TemplateError, Value};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::provider::Factory;
 use std::{error::Error, fmt, sync::Arc};
@@ -136,7 +136,7 @@ pub fn register_renderer(
             "source bytes",
         )));
     }
-    schema::validate_schema(&schema, limits).map_err(AssemblyError::Configuration)?;
+    model::validate_schema(&schema, limits).map_err(AssemblyError::Configuration)?;
     let id = id.into();
     let factory = RenderFactory {
         source,

@@ -12,14 +12,13 @@ mod builtins;
 pub mod cli;
 mod expression;
 mod methods;
+mod model;
 mod parser;
-pub use methods::MethodRegistry;
 mod render;
-mod schema;
 mod template;
 mod typing;
 mod util;
 
-pub use template::{
-    render, render_with_methods, Field, Limits, Schema, Template, TemplateError, Value,
-};
+pub use methods::MethodRegistry;
+pub use model::{Field, Limits, Schema, TemplateError, Value};
+pub use template::{render, render_with_methods, Template};

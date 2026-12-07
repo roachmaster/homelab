@@ -1,4 +1,5 @@
-use crate::{util::identifier, Limits, Schema, TemplateError, Value};
+use super::{Limits, Schema, TemplateError, Value};
+use crate::util::identifier;
 
 struct Budget {
     nodes: usize,

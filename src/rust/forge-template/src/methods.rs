@@ -1,4 +1,4 @@
-use crate::{builtins, schema, util::method_name, Limits, TemplateError, Value};
+use crate::{builtins, model, util::method_name, Limits, TemplateError, Value};
 use std::{
     collections::{btree_map::Entry, BTreeMap},
     sync::Arc,
@@ -150,7 +150,7 @@ impl MethodBudget {
         Ok(())
     }
     pub(crate) fn validate(&mut self, value: &Value) -> Result<(), TemplateError> {
-        schema::validate_value(value, self.limits)?;
+        model::validate_value(value, self.limits)?;
         self.measure(value)
     }
     fn measure(&mut self, value: &Value) -> Result<(), TemplateError> {

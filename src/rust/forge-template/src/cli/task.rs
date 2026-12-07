@@ -62,7 +62,7 @@ where
             allow_unknown: false,
         };
         let context = Value::Object(values);
-        crate::schema::validate(&schema, &context, limits).map_err(CliError::Template)?;
+        crate::model::validate(&schema, &context, limits).map_err(CliError::Template)?;
         let source = match request.source {
             Source::Inline(source) => source,
             Source::File(path) => self
