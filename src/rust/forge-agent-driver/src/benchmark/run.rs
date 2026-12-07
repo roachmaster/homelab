@@ -15,7 +15,7 @@ use super::error::{forge_error, ForgeError};
 use super::forge::Forge;
 use super::runtime::{LocalForgeClient, LocalForgeClientFactory, RuntimeRequest};
 use super::score::score;
-use super::utc_stamp;
+use super::stamp::utc_stamp;
 
 struct BorrowedClient<'a, C: ?Sized>(&'a C);
 
