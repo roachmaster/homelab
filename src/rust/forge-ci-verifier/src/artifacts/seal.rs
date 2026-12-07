@@ -62,7 +62,7 @@ fn cargo_hash(value: &str) -> bool {
             .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
 }
 
-pub(super) fn read_cargo_binary(
+pub(crate) fn read_cargo_binary(
     target: &Path,
     owner: u32,
     package: &str,
