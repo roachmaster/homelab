@@ -1,5 +1,12 @@
 use super::*;
 
+use serde_json::json;
+use uuid::Uuid;
+
+use super::command::valid_key;
+use super::digests::digests_from_resume_request;
+use crate::execution_policy::sha256_canonical;
+
 #[test]
 fn authority_and_key_shapes() {
     let authority = BoundReviewerCorrectionAuthority {
