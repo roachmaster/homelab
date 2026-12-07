@@ -2,8 +2,6 @@
 //! No compiler type checking, macro execution, editor, watcher or remote service.
 pub mod ast_graph;
 pub mod boot;
-#[cfg(feature = "cli")]
-pub mod cli;
 pub mod io_client;
 pub mod model;
 pub mod syntax;
@@ -22,4 +20,6 @@ pub mod managed_edit;
 
 pub use boot as assembly;
 pub use io_client as filesystem;
+#[cfg(feature = "cli")]
+pub use task::cli;
 pub use task::source;

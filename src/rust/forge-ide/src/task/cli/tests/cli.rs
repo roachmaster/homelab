@@ -1,6 +1,20 @@
-use super::*;
-use std::{cell::Cell, rc::Rc};
+use super::super::{
+    bridge::{bridge, Command, AST_GRAPH_ROUTE, HELP_ROUTE, ROUTE},
+    parse::{parse, AstFormat, Invocation},
+};
+use crate::{
+    ast_graph::AstGraphTask,
+    io_client::{FsError, FsRequest, FsResponse},
+    task::InspectTask,
+};
+use forge_core::{
+    ingress::{Envelope, Header, RouteKey},
+    io_client::IoClient,
+};
+use std::{cell::Cell, ffi::OsString, rc::Rc};
+
 struct Fake(Rc<Cell<usize>>);
+
 impl IoClient for Fake {
     type Request = FsRequest;
     type Response = FsResponse;
@@ -10,6 +24,7 @@ impl IoClient for Fake {
         Ok(FsResponse::Listed(vec![]))
     }
 }
+
 #[test]
 fn rejected_requests_and_help_do_not_inspect() {
     let calls = Rc::new(Cell::new(0));
@@ -41,6 +56,7 @@ fn rejected_requests_and_help_do_not_inspect() {
         .is_ok());
     assert_eq!(calls.get(), 2);
 }
+
 #[test]
 fn grammar_is_small_and_bounded() {
     assert!(parse(["inspect", "x", "--bad"].map(Into::into)).is_err());
