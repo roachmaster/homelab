@@ -1,5 +1,7 @@
-//! Normal protected execution lifecycle: admit, lock, capture, prepare, execute,
-//! quiesce, seal actual artifacts, clean up, then durably commit the receipt.
+//! Admission through durable receipt. Phase scheduling, command execution, and
+//! workspace measurement live in sibling modules.
+use super::execution::{progress, BuildCommand};
+use super::phases;
 use crate::cargo_cache::{
     capture_sources, CacheLayout, CacheOutcome, CargoCacheConfig, NativeCargoCache,
 };
@@ -7,13 +9,8 @@ use crate::cargo_session::CacheLease;
 use crate::filesystem::{atomic_json, digest, directory, new_file, read_owned};
 use crate::host_env::{HostEnv, NativeHostEnv};
 use crate::host_locks as locks;
-#[path = "host_execution.rs"]
-pub(crate) mod execution;
-#[path = "host_phases.rs"]
-mod phases;
 use crate::source::{check_clean, classify_prepare_failure, prepare, SourcePreparation};
 use crate::{ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, NativeProcess};
-use execution::{progress, BuildCommand};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_ci_common::native_policy::{
@@ -31,9 +28,6 @@ use std::sync::{
     Arc,
 };
 use std::time::{Duration, Instant};
-
-#[path = "workspace_measurement.rs"]
-mod workspace_measurement;
 
 struct EnvStagePort<'a, E>(&'a E);
 
@@ -70,7 +64,7 @@ impl<P, E> VerificationHost<P, E> {
         }
     }
 }
-fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
+pub(super) fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     let value = forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_json")?;
     serde_json::from_value(value).map_err(|_| "invalid_closed_schema".into())
 }
@@ -791,5 +785,5 @@ pub fn public_main() -> Result<i32, String> {
 }
 
 #[cfg(test)]
-#[path = "host_offline_tests.rs"]
+#[path = "tests/offline.rs"]
 mod offline_tests;

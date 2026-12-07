@@ -134,5 +134,5 @@ pub(super) fn retire(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "coverage_inputs_test.rs"]
+#[path = "tests/coverage.rs"]
 mod tests;

@@ -378,5 +378,5 @@ impl Publication {
 }
 
 #[cfg(test)]
-#[path = "cargo_publication_test.rs"]
+#[path = "tests/publication.rs"]
 mod tests;

@@ -363,5 +363,5 @@ fn utc_now() -> String {
 }
 
 #[cfg(test)]
-#[path = "stage_test.rs"]
+#[path = "tests/emit.rs"]
 mod tests;

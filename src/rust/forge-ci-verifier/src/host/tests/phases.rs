@@ -7,7 +7,7 @@ use forge_scene::bdd::{ensure, verify_scenarios, Steps};
 use serde_json::{json, Value};
 const SCOPE: &str = "branch/feature-codex";
 const FEATURES: &str =
-    include_str!("../../forge-scene/features/forge_pipeline_branch_verification.feature");
+    include_str!("../../../../forge-scene/features/forge_pipeline_branch_verification.feature");
 
 #[derive(Default)]
 struct Outcome {

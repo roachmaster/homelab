@@ -224,5 +224,5 @@ pub(crate) fn publish_immutable(
 }
 
 #[cfg(test)]
-#[path = "filesystem_test.rs"]
+#[path = "tests/protected.rs"]
 mod tests;

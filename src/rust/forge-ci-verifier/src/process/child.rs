@@ -3,7 +3,7 @@
 #[cfg(target_os = "linux")]
 use crate::filesystem::read_owned;
 #[cfg(target_os = "linux")]
-use crate::process::{ChildSpec, ChildState, ChildStatus};
+use super::native::{ChildSpec, ChildState, ChildStatus};
 #[cfg(target_os = "linux")]
 use nix::fcntl::{fcntl, FcntlArg, FdFlag, OFlag};
 #[cfg(target_os = "linux")]

@@ -948,5 +948,5 @@ impl NativeCargoCache {
 }
 
 #[cfg(test)]
-#[path = "cargo_cache_test.rs"]
+#[path = "tests/cache.rs"]
 mod tests;

@@ -1,5 +1,5 @@
 //! Execute and reap one fixed command through the pinned, privilege-dropping build helper.
-use super::{strict, VerificationHost};
+use super::lifecycle::{strict, VerificationHost};
 use crate::filesystem::{digest, read_owned, write_new};
 use crate::host_env::HostEnv;
 use crate::process::{ChildSpec, ChildState, ChildStatus};
