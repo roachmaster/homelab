@@ -49,9 +49,10 @@ Destination admission and dispatch checks sit beside the destination module:
 denied, unknown, wrong-target, and expired requests before source calls,
 post-policy and post-observation timing, preserved headers, and invalid
 projections. Substituted clients and reply checks sit beside the client
-module. `tests/contracts.rs` covers bounded address tokens, node-info
-projection validation, and error display. Fake-client checks are not TLS
-conformance; real endpoints are tested in the HTTPS package.
+module. Bounded address tokens sit beside the target module.
+`tests/contracts.rs` covers node-info projection validation and error
+display. Fake-client checks are not TLS conformance; real endpoints are
+tested in the HTTPS package.
 
 A second adapter implements this same port and owns its own wire codec/security
 boundary. It must preserve these behavioral guarantees, not just compile against

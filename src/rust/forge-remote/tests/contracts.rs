@@ -1,4 +1,4 @@
-use forge_remote::{NodeInfo, RemoteError, Target};
+use forge_remote::{NodeInfo, RemoteError};
 
 fn info() -> NodeInfo {
     NodeInfo {
@@ -6,14 +6,6 @@ fn info() -> NodeInfo {
         target_os: "test".into(),
         target_arch: "fixture".into(),
     }
-}
-
-#[test]
-fn bounded_address_and_projection_tokens() {
-    for id in ["", "has space", "a/b", &"a".repeat(129)] {
-        assert_eq!(Target::new(id, "one"), Err(RemoteError::InvalidRequest));
-    }
-    assert!(Target::new("node-a_1.example", "boot-1").is_ok());
 }
 
 #[test]
