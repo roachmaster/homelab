@@ -65,7 +65,7 @@ fn document_markers_and_rendering_remain_bounded() {
 
 #[test]
 fn embedded_implementation_document_renders_completely_with_file_bounds() {
-    let markdown = include_str!("../../../../docs/design/implementation-status.md");
+    let markdown = include_str!("../../../../../docs/design/implementation-status.md");
     let html = markup::render_document_markdown(markdown).unwrap();
     assert!(html.len() > 32 * 1024);
     assert!(html.len() <= 128 * 1024);

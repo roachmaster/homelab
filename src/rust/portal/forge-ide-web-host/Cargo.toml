@@ -12,10 +12,10 @@ forge-clients = { workspace = true, features = ["cloudflare-access"] }
 forge-core.workspace = true
 forge-macros.workspace = true
 forge-web-host.workspace = true
-forge-ide = { path = "../portal/forge-ide", features = ["remote"] }
-forge-ide-ui = { path = "../forge-ide-ui" }
-forge-remote = { path = "../portal/forge-remote" }
-forge-remote-https = { path = "../portal/forge-remote-https", features = ["ide", "managed-writes"] }
+forge-ide = { path = "../forge-ide", features = ["remote"] }
+forge-ide-ui = { path = "../../forge-ide-ui" }
+forge-remote = { path = "../forge-remote" }
+forge-remote-https = { path = "../forge-remote-https", features = ["ide", "managed-writes"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hyper = { version = "1.7", features = ["http1", "client"] }
@@ -27,13 +27,13 @@ sha2 = "0.10"
 ctrlc = { version = "=3.5.2", features = ["termination"] }
 
 [build-dependencies]
-forge-ide-ui = { path = "../forge-ide-ui" }
+forge-ide-ui = { path = "../../forge-ide-ui" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
-forge-scene = { path = "../forge-scene" }
+forge-scene = { path = "../../forge-scene" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
 
 [[test]]

@@ -11,8 +11,8 @@ fn main() -> io::Result<()> {
         "cargo:rerun-if-changed={}",
         design::game_engine::SOURCE_PATH
     );
-    println!("cargo:rerun-if-changed=../../../docs/design/implementation-status.md");
-    println!("cargo:rerun-if-changed=../../../docs/architecture/content-identity.md");
+    println!("cargo:rerun-if-changed=../../../../docs/design/implementation-status.md");
+    println!("cargo:rerun-if-changed=../../../../docs/architecture/content-identity.md");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo build output directory"));
     for (name, page) in [
         ("home.html", DesignPage::Home),

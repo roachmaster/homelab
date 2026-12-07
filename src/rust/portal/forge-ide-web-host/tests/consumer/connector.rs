@@ -16,7 +16,7 @@ struct Origin {
 impl Origin {
     fn open(&mut self, _: &[String]) -> Result<(), String> {
         self.fixture = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/cloudflare-access.json"
+            "../../../../tests/fixtures/cloudflare-access.json"
         ))
         .unwrap();
         let files = Files::new();
@@ -161,7 +161,7 @@ fn connector_portal_browser_session_admission() {
         );
     assert_eq!(
         verify(
-            include_str!("../../../forge-scene/features/forge_edge_connector_portal.feature"),
+            include_str!("../../../../forge-scene/features/forge_edge_connector_portal.feature"),
             &steps
         )
         .unwrap()

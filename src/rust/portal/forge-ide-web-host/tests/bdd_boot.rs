@@ -12,7 +12,7 @@ use forge_scene::bdd::{ensure, verify, Steps};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-const FEATURE: &str = include_str!("../../forge-scene/features/forge_ide_web_host_boot.feature");
+const FEATURE: &str = include_str!("../../../forge-scene/features/forge_ide_web_host_boot.feature");
 
 fn sample_host() -> HostConfig {
     use forge_ide_web_host::NodeConfig;

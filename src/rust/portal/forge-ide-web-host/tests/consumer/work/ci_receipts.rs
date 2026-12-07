@@ -10,7 +10,7 @@ const ACTION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const LABEL: &str = "Workspace line coverage (85 of 100 lines)";
 const DETAIL: &str = "Workspace line coverage must exceed 85%.";
 const FEATURE: &str =
-    include_str!("../../../../forge-scene/features/forge_edge_portal_ci_receipts.feature");
+    include_str!("../../../../../forge-scene/features/forge_edge_portal_ci_receipts.feature");
 
 #[derive(Default)]
 struct World {

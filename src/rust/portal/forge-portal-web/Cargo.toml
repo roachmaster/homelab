@@ -1,0 +1,30 @@
+[package]
+name = "forge-portal-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+build-assets = [
+    "forge-ui-web/build-assets",
+    "dep:forge-core",
+]
+
+[dependencies]
+forge-ide-ui = { path = "../../forge-ide-ui" }
+forge-ui-web.workspace = true
+forge-core = { workspace = true, optional = true }
+
+[[bin]]
+name = "forge-portal-assets"
+path = "src/bin/forge-portal-assets.rs"
+required-features = ["build-assets"]
+
+# Raw WASM export attributes require a documented allow at each export. All
+# ordinary code remains deny; no unchecked pointer dereference is permitted.
+[lints.rust]
+unsafe_code = "deny"

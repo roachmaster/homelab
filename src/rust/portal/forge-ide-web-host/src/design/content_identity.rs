@@ -17,7 +17,7 @@ macro_rules! diagram {
 
 pub(super) const BODY: &[Node] = &[
     Node::Markdown(include_str!(
-        "../../../../../docs/architecture/content-identity.md"
+        "../../../../../../docs/architecture/content-identity.md"
     )),
     element!(Section [Class = "design-section", AriaLabelledby = "content-identity-uml"];
         element!(H2 [Id = "content-identity-uml"]; text("Identity and ownership diagrams")),
