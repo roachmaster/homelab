@@ -1,12 +1,12 @@
 //! Core Forge IDE UI state, bounded query/window helpers, and output assembly.
 
-use super::{agents, edit, projection, source};
+use super::{agents, edit, source};
 use crate::{protocol::*, view::*, UiError};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-pub(super) const PAGE_ROWS: usize = 256;
-pub(super) const MAX_JS_INTEGER: u64 = 9_007_199_254_740_991;
+pub(super) use forge_ui::frame::{failure_label, MAX_JS_INTEGER};
+pub(super) use forge_ui::paging::{BoundedQuery, RowWindow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -282,53 +282,25 @@ impl UiModel {
     }
 }
 
-/// Literal case-sensitive search of the displayed name, bounded by UTF-8 bytes.
-#[derive(Debug, Default)]
-pub(super) struct BoundedQuery(pub(super) String);
-impl BoundedQuery {
-    pub(super) fn new(value: String) -> Result<Self, UiError> {
-        if value.len() > MAX_FILTER_BYTES {
-            Err(UiError::Limit)
-        } else {
-            Ok(Self(value))
-        }
-    }
-    pub(super) fn matches(&self, name: &str) -> bool {
-        name.contains(&self.0)
-    }
-    pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+impl forge_ui::RenderView for UiModel {
+    type View = ViewModel;
+
+    fn render_view(&self) -> Self::View {
+        self.view()
     }
 }
 
-/// Bounded local pages retain cursor history; no pagination backend exists.
-#[derive(Debug, Default)]
-pub(super) struct RowWindow {
-    pub(super) offset: usize,
-    pub(super) history: Vec<usize>,
-}
-impl RowWindow {
-    pub(super) fn more(&mut self, page: &projection::RowPage, maximum: usize) {
-        if !page.more() || page.rows.is_empty() {
-            return;
-        }
-        self.history.push(self.offset);
-        self.offset = (self.offset + page.rows.len()).min(maximum);
-    }
-    pub(super) fn previous(&mut self) {
-        if let Some(offset) = self.history.pop() {
-            self.offset = offset;
-        }
-    }
-}
+impl forge_ui::WasmModel for UiModel {
+    const ABI_VERSION: u32 = 19;
+    type Input = Input;
+    type Output = Output;
+    type Error = UiError;
 
-pub(super) fn failure_label(kind: FailureKind) -> &'static str {
-    match kind {
-        FailureKind::Denied => "Access denied",
-        FailureKind::Unavailable => "Unavailable",
-        FailureKind::Timeout => "Deadline expired (remote completion unknown)",
-        FailureKind::InvalidResponse => "Invalid response",
-        FailureKind::Limit => "Limit exceeded",
-        FailureKind::Cancelled => "Stopped locally",
+    fn dispatch_frame(&mut self, input: Self::Input) -> Result<Self::Output, Self::Error> {
+        self.dispatch(input)
+    }
+
+    fn error_output(&self, message: String) -> Self::Output {
+        self.output(Some(message))
     }
 }

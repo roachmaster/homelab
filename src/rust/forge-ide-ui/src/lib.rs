@@ -7,6 +7,9 @@ pub mod protocol;
 pub mod shape;
 mod validate;
 pub use error::UiError;
+pub use forge_ui::{
+    BoundedFrameWriter, FrameError, InputFrame, OutputFrame, RenderView, WasmModel,
+};
 pub use markdown::{render_markdown, render_markdown_file};
 pub mod view;
 pub use model::{name_label, Output, Phase, UiModel};

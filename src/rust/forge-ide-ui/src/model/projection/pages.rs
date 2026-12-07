@@ -106,7 +106,7 @@ impl UiModel {
         let (Some(report), Some(key)) = (&self.report, &self.accepted_report) else {
             return page([], 0, 0, &self.search_window);
         };
-        let query = self.project_query.0.trim().to_lowercase();
+        let query = self.project_query.as_str().trim().to_lowercase();
         if query.is_empty() {
             return page([], 0, 0, &self.search_window);
         }

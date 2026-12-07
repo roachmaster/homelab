@@ -1,7 +1,7 @@
 [workspace]
 # Wave 1 sub-compartment placeholder directories (crates remain flat in Wave 0):
 # kernel/, runtime/, ui/, game/, games/, studio/, portal/, control-plane/, authoring/
-members = ["forge-ci-verifier", "forge-ci-service", "forge-ci-common", "forge-foundation", "forge-scene", "forge-ide-ui", "forge-ide-web", "forge-ide-web-host", "forge-game-runtime", "forge-agent", "forge-remote", "forge-remote-https", "forge-ide", "forge-template", "forge-macros", "forge-core", "forge-clients", "forge-local", "forge-terminal", "forge-jobs", "forge-mcp", "forge-mcp-host", "forge-postgres", "forge-work", "forge-work-worker", "forge-work-publication", "forge-usage", "forge-agent-driver", "forge-services", "forge-portal-release-actor", "forge-studio", "forge-host", "forge-mcp-db", "forge-design-forge", "forge-doc-tools", "forge-asset-cook", "forge-repo-tools", "forge-k8s", "forge-hello-service"]
+members = ["forge-ci-verifier", "forge-ci-service", "forge-ci-common", "forge-foundation", "forge-scene", "ui/forge-ui", "forge-ide-ui", "forge-ide-web", "forge-ide-web-host", "forge-game-runtime", "forge-agent", "forge-remote", "forge-remote-https", "forge-ide", "forge-template", "forge-macros", "forge-core", "forge-clients", "forge-local", "forge-terminal", "forge-jobs", "forge-mcp", "forge-mcp-host", "forge-postgres", "forge-work", "forge-work-worker", "forge-work-publication", "forge-usage", "forge-agent-driver", "forge-services", "forge-portal-release-actor", "forge-studio", "forge-host", "forge-mcp-db", "forge-design-forge", "forge-doc-tools", "forge-asset-cook", "forge-repo-tools", "forge-k8s", "forge-hello-service"]
 resolver = "2"
 
 [workspace.package]
@@ -19,6 +19,7 @@ forge-ci-common = { path = "forge-ci-common", default-features = false }
 forge-core = { path = "forge-core" }
 forge-clients = { path = "forge-clients", default-features = false }
 forge-foundation = { path = "forge-foundation" }
+forge-ui = { path = "ui/forge-ui" }
 forge-template = { path = "forge-template" }
 forge-macros = { path = "forge-macros" }
 forge-mcp = { path = "forge-mcp" }

@@ -3,10 +3,7 @@ use crate::{protocol::*, UiError};
 use std::collections::BTreeSet;
 
 pub(crate) fn token(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 128
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    forge_ui::is_valid_token(s)
 }
 pub fn validate_catalog(c: &Catalog) -> Result<(), UiError> {
     if c.protocol_version != PROTOCOL_VERSION

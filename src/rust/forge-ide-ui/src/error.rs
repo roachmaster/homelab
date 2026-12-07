@@ -26,3 +26,12 @@ impl fmt::Display for UiError {
     }
 }
 impl Error for UiError {}
+
+impl From<forge_ui::FrameError> for UiError {
+    fn from(error: forge_ui::FrameError) -> Self {
+        match error {
+            forge_ui::FrameError::InvalidClock => Self::InvalidClock,
+            forge_ui::FrameError::Limit => Self::Limit,
+        }
+    }
+}
