@@ -83,6 +83,13 @@ receipt remain operator work.
 · [Policy descriptor](../../src/rust/runtime/forge-ci-common/src/native_policy.rs)
 · [Installed pin checks](../../src/rust/control-plane/forge-ci/src/verifier/host/lifecycle.rs)
 
+## Verification on the branch
+
+- Locked, offline Cargo metadata resolves all 31 members. Native all-feature, all-target type checks passed for the four game packages and `forge-portal-web`, including their test and example targets. The default Portal and host-only configurations also passed.
+- The Portal and Scout libraries both type-check for `wasm32-unknown-unknown` with Scout's `playtest-wasm` feature. The portable Portal normal-dependency graph contains neither a game crate nor `sha2`. All 52 legacy `forge_playtest_*` export declarations retain their names, arguments and return types.
+- The repository tools, CI common, verifier and portal release actor test targets passed offline type checking. Eighteen changed JavaScript modules passed syntax checks. Every changed Rust file is within the 999-line limit. The repository still contains five pre-existing oversized Rust files outside the changed set.
+- These checks executed no test bodies, emitted no release WASM bundle and produced no production receipt. The behavioral and release evidence still needed is listed below.
+
 ## Dependency policy and remaining acceptance work
 
 1. **Reconcile Wave 2C against the actual graph.** The master plan says 28 consumer profiles. Its companion YAML defines 29 distinct configurations. All 29 now resolve in locked, offline Cargo trees. Twenty-five satisfy their target assertions. In `forge-web-host`, the target expects `forge-ui`, `forge-ui-web`, Hyper and Tokio. In `forge-studio/server`, it expects `forge-web-host`. In both Portal native configurations (`host` and `host,playtest-mount`), it expects `forge-template` as a normal dependency. Those dependencies are absent in the measured profiles. Decide whether each belongs in its consumer, then update membership, edges, consumer checks and the playtest WASM delta in the separately maintained live policy. Its old membership currently prevents the repository dependency gate from passing. Re-run the negative fixtures and record the resulting graph. [Live dependency policy](../../src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml)
