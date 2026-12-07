@@ -1,110 +1,12 @@
-//! The PostgreSQL backend (PostgresBackend in mcp_server.py):
-//! each run uses its own connection and a READ ONLY transaction
-//! that is always rolled back. Pageable statements page through
-//! a portal: skip `offset` rows, then fetch `limit + 1`. No SQL
-//! text is constructed around the client's statement.
-
-use std::fmt;
-use std::sync::Arc;
-
-use forge_core::io_client::IoClient;
+//! PostgreSQL binary wire decoding into backend `Cell` values.
 
 use serde_json::Value;
 use tokio_postgres::types::{FromSql, Kind, Type};
 use tokio_postgres::Row;
 
-mod strategies;
-pub(crate) use strategies::NativeQueryClient;
+use super::client::{Cell, ToolError};
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Cell {
-    Null,
-    Bool(bool),
-    Int(i64),
-    Float(f64),
-    Text(String),
-    Bytes(Vec<u8>),
-    Json(Value),
-    Array(Vec<Cell>),
-}
-
-#[derive(Debug, Clone)]
-pub struct ToolError(pub String);
-
-impl fmt::Display for ToolError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ToolError {}
-
-pub struct QueryOutcome {
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<Cell>>,
-    pub has_more: bool,
-}
-
-#[derive(Clone)]
-pub struct Backend {
-    client: Arc<QueryClient>,
-}
-
-/// A bound parameter for the internal statements (the client's
-/// own statements never take parameters).
-#[derive(Debug, Clone)]
-pub enum Param {
-    Text(Option<String>),
-    Int(i64),
-}
-
-/// Prepared read-only SQL query at the backend I/O boundary.
-#[derive(Clone, Debug)]
-pub struct SqlQueryRequest {
-    pub sql: String,
-    pub params: Vec<Param>,
-    pub limit: i64,
-    pub offset: i64,
-    pub server_side: bool,
-}
-
-pub type QueryClient = dyn IoClient<Request = SqlQueryRequest, Response = QueryOutcome, Error = ToolError>
-    + Send
-    + Sync;
-
-impl Backend {
-    pub fn new(dsn: String, statement_timeout_ms: i64) -> Self {
-        Self::with_client(Arc::new(NativeQueryClient::new(
-            dsn,
-            statement_timeout_ms,
-            None,
-        )))
-    }
-
-    pub fn with_client(client: Arc<QueryClient>) -> Self {
-        Self { client }
-    }
-
-    /// Return columns, rows, and whether there are more rows beyond this page.
-    pub fn run(
-        &self,
-        sql: &str,
-        params: &[Param],
-        limit: i64,
-        offset: i64,
-        server_side: bool,
-    ) -> Result<QueryOutcome, ToolError> {
-        self.client.execute(SqlQueryRequest {
-            sql: sql.to_owned(),
-            params: params.to_vec(),
-            limit,
-            offset,
-            server_side,
-        })
-    }
-}
-
-fn row_to_cells(row: &Row) -> Result<Vec<Cell>, ToolError> {
+pub(super) fn row_to_cells(row: &Row) -> Result<Vec<Cell>, ToolError> {
     row.columns()
         .iter()
         .enumerate()
@@ -133,7 +35,7 @@ impl<'a> FromSql<'a> for WireValue<'a> {
     }
 }
 
-fn decode_cell(ty: &Type, bytes: &[u8]) -> Result<Cell, ToolError> {
+pub(super) fn decode_cell(ty: &Type, bytes: &[u8]) -> Result<Cell, ToolError> {
     let invalid = || {
         ToolError(format!(
             "Cannot decode PostgreSQL type {}. Cast this column to text.",
@@ -281,7 +183,7 @@ fn format_timetz(micros: i64, zone_seconds: i32) -> String {
 
 /// str(datetime.timedelta) for months*30 + days + microseconds
 /// (psycopg2's interval conversion).
-fn format_interval(months: i32, days: i32, micros: i64) -> String {
+pub(super) fn format_interval(months: i32, days: i32, micros: i64) -> String {
     let total_us =
         (i128::from(months) * 30 + i128::from(days)) * 86_400_000_000 + i128::from(micros);
     let days_out = total_us.div_euclid(86_400_000_000);
@@ -388,7 +290,3 @@ pub fn decode_numeric(bytes: &[u8]) -> String {
         format!("{prefix}{int_part}.{frac_part}")
     }
 }
-
-#[cfg(test)]
-#[path = "backend_test.rs"]
-mod tests;
