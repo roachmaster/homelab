@@ -1,9 +1,11 @@
 //! Boot registry and factory conformance tests for `forge-design-forge`.
 
-use super::*;
-use crate::boot::memory::{MemoryFsClient, MemoryLlmClient, MemorySeed};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton};
+use crate::boot::memory::{self, MemoryFsClient, MemoryLlmClient, MemorySeed};
+use crate::boot::{register_with, BootError, Config, GROUP_ID, SERVICE_BINDING};
+use crate::ports::{FsRequest, FsResponse};
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use std::path::PathBuf;
 
 // Conformance Test 1: register_with() validates purely with zero I/O
