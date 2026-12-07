@@ -130,11 +130,11 @@ reconcile_expired_leases() {
 # through the proxy AND tests prove the path operates with direct
 # access disabled.
 UNMIGRATED_CALLERS=(
-    'WorkStore decide/control endpoints (forge-postgres/src/work_decision.rs, work_control.rs)'
-    'coordinator workflow engine (forge-work/src/workflow.rs, forge-postgres/src/workflow_adapter.rs)'
+    'WorkStore decide/control endpoints (runtime/forge-postgres/src/work_decision.rs, work_control.rs)'
+    'coordinator workflow engine (forge-work/src/workflow.rs, runtime/forge-postgres/src/workflow_adapter.rs)'
     'owner control flows (forge-work/src/owner_control.rs, owner_reverification.rs)'
-    'workspace/inference locked paths (forge-postgres/src/workspace_store.rs, inference_runs.rs)'
-    'Forge CI event store paths (forge-postgres/src/manager/strategies/ci_event_store.rs)'
+    'workspace/inference locked paths (runtime/forge-postgres/src/workspace_store.rs, inference_runs.rs)'
+    'Forge CI event store paths (runtime/forge-postgres/src/manager/strategies/ci_event_store.rs)'
 )
 
 unit_config_value() {

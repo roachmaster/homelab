@@ -173,7 +173,7 @@ fn remote_https_front_door_through_the_installed_agent() {
         });
     assert_eq!(
         verify(
-            include_str!("../../../../forge-scene/features/forge_remote_https_front_door.feature"),
+            include_str!("../../../forge-scene/features/forge_remote_https_front_door.feature"),
             &steps
         )
         .unwrap()

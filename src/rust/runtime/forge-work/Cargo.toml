@@ -21,7 +21,7 @@ serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v5"] }
 forge-ci-common = { workspace = true, optional = true }
-forge-clients = { path = "../../forge-clients", features = ["process", "process-streaming", "git", "fs"], optional = true }
+forge-clients = { path = "../../kernel/forge-clients", features = ["process", "process-streaming", "git", "fs"], optional = true }
 forge-usage = { workspace = true, optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 base64 = { version = "0.22", optional = true }
@@ -31,7 +31,7 @@ rustpython-parser = { version = "=0.4.0", default-features = false, features = [
 nix = { version = "0.31", features = ["dir", "fs", "process", "signal", "user"], optional = true }
 
 [dev-dependencies]
-forge-clients = { path = "../../forge-clients", features = ["process", "test-doubles"] }
+forge-clients = { path = "../../kernel/forge-clients", features = ["process", "test-doubles"] }
 
 [[bin]]
 name = "forge-attempt-checks"

@@ -22,7 +22,7 @@ forge-core.workspace = true
 forge-ui.workspace = true
 forge-ui-web.workspace = true
 forge-postgres = { workspace = true, optional = true }
-forge-clients = { path = "../../forge-clients", features = ["process"], optional = true }
+forge-clients = { path = "../../kernel/forge-clients", features = ["process"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.10", optional = true }
@@ -30,8 +30,8 @@ tokio-postgres = { version = "0.7", features = ["with-uuid-1"], optional = true 
 uuid = { version = "1", features = ["v4"], optional = true }
 
 [dev-dependencies]
-forge-clients = { path = "../../forge-clients", features = ["process", "test-doubles"] }
-forge-scene = { path = "../../forge-scene" }
+forge-clients = { path = "../../kernel/forge-clients", features = ["process", "test-doubles"] }
+forge-scene = { path = "../../authoring/forge-scene" }
 
 [[test]]
 name = "bdd_boot"

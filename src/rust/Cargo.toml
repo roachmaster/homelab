@@ -1,7 +1,45 @@
 [workspace]
-# Wave 1 sub-compartment placeholder directories (crates remain flat in Wave 0):
-# kernel/, runtime/, ui/, game/, games/, studio/, portal/, control-plane/, authoring/
-members = ["control-plane/forge-ci", "forge-ci-common", "forge-foundation", "forge-scene", "ui/forge-ui", "ui/forge-ui-web", "ui/forge-web-host", "forge-ide-ui", "forge-ide-web", "portal/forge-ide-web-host", "forge-game-runtime", "authoring/forge-agent", "portal/forge-remote", "portal/forge-remote-https", "portal/forge-ide", "portal/forge-portal-web", "forge-template", "forge-macros", "forge-core", "forge-clients", "control-plane/forge-local", "forge-jobs", "control-plane/forge-mcp", "forge-postgres", "runtime/forge-work", "forge-usage", "studio/forge-studio", "control-plane/forge-host", "authoring/forge-doc-tools", "forge-asset-cook", "forge-repo-tools", "forge-k8s"]
+members = [
+    "kernel/forge-clients",
+    "kernel/forge-core",
+    "kernel/forge-foundation",
+    "kernel/forge-macros",
+    "kernel/forge-template",
+
+    "runtime/forge-ci-common",
+    "runtime/forge-jobs",
+    "runtime/forge-postgres",
+    "runtime/forge-usage",
+    "runtime/forge-work",
+
+    "ui/forge-ui",
+    "ui/forge-ui-web",
+    "ui/forge-web-host",
+
+    "studio/forge-studio",
+
+    "portal/forge-ide",
+    "portal/forge-ide-web-host",
+    "portal/forge-portal-web",
+    "portal/forge-remote",
+    "portal/forge-remote-https",
+
+    "control-plane/forge-ci",
+    "control-plane/forge-host",
+    "control-plane/forge-k8s",
+    "control-plane/forge-local",
+    "control-plane/forge-mcp",
+
+    "authoring/forge-agent",
+    "authoring/forge-doc-tools",
+    "authoring/forge-repo-tools",
+    "authoring/forge-scene",
+
+    "forge-asset-cook",
+    "forge-game-runtime",
+    "forge-ide-ui",
+    "forge-ide-web",
+]
 resolver = "2"
 
 [workspace.package]
@@ -14,21 +52,21 @@ unsafe_code = "forbid"
 
 [workspace.dependencies]
 forge-ci = { path = "control-plane/forge-ci" }
-forge-k8s = { path = "forge-k8s" }
-forge-ci-common = { path = "forge-ci-common", default-features = false }
-forge-core = { path = "forge-core" }
-forge-clients = { path = "forge-clients", default-features = false }
-forge-foundation = { path = "forge-foundation" }
+forge-k8s = { path = "control-plane/forge-k8s" }
+forge-ci-common = { path = "runtime/forge-ci-common", default-features = false }
+forge-core = { path = "kernel/forge-core" }
+forge-clients = { path = "kernel/forge-clients", default-features = false }
+forge-foundation = { path = "kernel/forge-foundation" }
 forge-ui = { path = "ui/forge-ui" }
 forge-ui-web = { path = "ui/forge-ui-web" }
 forge-web-host = { path = "ui/forge-web-host" }
 forge-portal-web = { path = "portal/forge-portal-web" }
-forge-template = { path = "forge-template" }
-forge-macros = { path = "forge-macros" }
+forge-template = { path = "kernel/forge-template" }
+forge-macros = { path = "kernel/forge-macros" }
 forge-mcp = { path = "control-plane/forge-mcp" }
-forge-postgres = { path = "forge-postgres" }
+forge-postgres = { path = "runtime/forge-postgres" }
 forge-work = { path = "runtime/forge-work" }
-forge-usage = { path = "forge-usage" }
+forge-usage = { path = "runtime/forge-usage" }
 forge-studio = { path = "studio/forge-studio" }
 forge-host = { path = "control-plane/forge-host" }
 

@@ -20,7 +20,7 @@ keeping implemented slices distinct from broader sketches.
 
 | Package | Responsibility | Normal dependencies |
 | --- | --- | --- |
-| [forge-core](forge-core/README.md) | The contract layer in one crate: typed factories and provider/lease acquisition, narrow I/O boundary, static command descriptions, validated route/header and admission contracts, typed tasks, atomic factory-group registration and freeze, header-selected dispatch, verified access | Standard library only |
+| [forge-core](kernel/forge-core/README.md) | The contract layer in one crate: typed factories and provider/lease acquisition, narrow I/O boundary, static command descriptions, validated route/header and admission contracts, typed tasks, atomic factory-group registration and freeze, header-selected dispatch, verified access | Standard library only |
 
 The bridge's provider/client/task uses and the task's client/provider uses
 are intra-crate module references now; pure task consumers still have no
@@ -32,7 +32,7 @@ payload fallback, transport library in core, global enum, global registry or ser
 
 ## Optional native system clients
 
-[`forge-clients`](forge-clients/README.md) hosts the `disk` and `node` modules. `disk` does native list, pwd, client-local cd and permission inspection. `node` adds configured identity, compile-target facts and client-instance uptime; it does not claim machine health. Both are feature-gated, and the crate's default feature set is empty. The modules import forge-core contracts; core never imports them. No shell wrapper, process cwd mutation or file mutation API is included.
+[`forge-clients`](kernel/forge-clients/README.md) hosts the `disk` and `node` modules. `disk` does native list, pwd, client-local cd and permission inspection. `node` adds configured identity, compile-target facts and client-instance uptime; it does not claim machine health. Both are feature-gated, and the crate's default feature set is empty. The modules import forge-core contracts; core never imports them. No shell wrapper, process cwd mutation or file mutation API is included.
 
 ## Runnable local system
 
@@ -50,12 +50,12 @@ The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them 
 
 ## Optional verified access and durable jobs
 
-[`forge_core::access`](forge-core/src/access.rs) supplies a configured `Verifier`, an
+[`forge_core::access`](kernel/forge-core/src/access.rs) supplies a configured `Verifier`, an
 `AuthenticatedBoundary` issuing private subject/deadline `Context` values, and
 `RoutePolicy` exact-route grants. It imports only the `ingress` module. It does
 not implement identity federation, delegated actors or a credential service.
 
-[`forge-jobs`](forge-jobs/README.md) is a separate bounded durable sum-job
+[`forge-jobs`](runtime/forge-jobs/README.md) is a separate bounded durable sum-job
 capability. Its private locked file store commits receipts/results, survives
 reopen and fences leased attempts against cancellation, expiry and stale
 completion. Typed store/worker registrars stage recipes before freeze; the Unix
@@ -93,15 +93,15 @@ operational concerns in the service inventory.
 
 ## Optional template renderer
 
-[`forge-template`](forge-template/README.md) implements bounded schema-checked
+[`forge-template`](kernel/forge-template/README.md) implements bounded schema-checked
 Mustache-like rendering with its own typed data model and a public `assembly`
 module for typed config/factory/registrar integration. Only bootstrap/provider
 are unconditional normal dependencies; the engine modules do not import them.
-An optional [template CLI](forge-template/CLI.md) adds a feature-gated binary in
+An optional [template CLI](kernel/forge-template/CLI.md) adds a feature-gated binary in
 that same crate, invoked with `make template ARGS='methods'`. Default library
 consumers do not select its Task/I/O/bridge/description contracts. It does not
 replace ingress enums or write generated source. The
-[`registered_render` example](forge-template/examples/registered_render.rs) consumes
+[`registered_render` example](kernel/forge-template/examples/registered_render.rs) consumes
 public exports and adds application-owned task/description/bridge wiring. A separate
 consumer fixture imports the API and proves capability omission; normal terminal
 and demo dependency trees still omit it. The package README defines the exact
@@ -120,8 +120,8 @@ command remains structural analysis, not a shell or full compiler AST.
 ## Optional consumer proof
 
 The former demo packages were removed. Current small consumer proofs are the
-[`in_process`](forge-core/examples/in_process.rs) and
-[`task_clients`](forge-core/examples/task_clients.rs) core examples. Normal native
+[`in_process`](kernel/forge-core/examples/in_process.rs) and
+[`task_clients`](kernel/forge-core/examples/task_clients.rs) core examples. Normal native
 composition is exercised by [forge-local](control-plane/forge-local/README.md) and the
 [terminal adapter](control-plane/forge-local/TERMINAL.md) front door.
 
@@ -300,7 +300,7 @@ No minimum-supported-Rust-version guarantee or production certification is claim
 
 ## Command description is not task execution
 
-[`DescribeCommand`](forge-core/README.md) is an independent, object-safe trait
+[`DescribeCommand`](kernel/forge-core/README.md) is an independent, object-safe trait
 returning static per-operation descriptors. It is **not a `Task` supertrait**;
 existing pure tasks remain valid without metadata. A selected task may implement
 both traits, while non-Task operations (the local discovery handler) reuse the
@@ -380,8 +380,8 @@ auto-wiring a runtime service graph. Source support, executed acceptance and liv
 operational configuration remain distinct evidence.
 ## Continue without growing a catch-all core
 
-Keep each source set at `src/rust/<purpose>/`, public contracts narrow, and smaller
-internals in modules. Add another crate only for a real consumer or enforceable
+Place new Rust packages under `src/rust/<compartment>/<package>/`. Keep public
+contracts narrow and group related internals in modules. Add another crate only for a real consumer or enforceable
 dependency boundary. Test consumer policy with its owned enum/ports; test a real
 adapter against its actual dependency when one is introduced. Do not turn this
 example into the durable jobs application or algorithm platform by default.

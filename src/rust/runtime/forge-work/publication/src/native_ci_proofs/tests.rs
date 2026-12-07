@@ -93,8 +93,13 @@ fn helper_policy_enforces_profile_path_sets_and_common_gate_files() {
     let helper = analyze_helper(source.as_bytes(), &RustAstPort).unwrap();
     for (path, legacy, scoped, event) in [
         (".github/workflows/check.yml", true, true, true),
-        ("src/rust/forge-core/tests/contracts.rs", true, true, true),
-        ("src/rust/forge-core/Cargo.toml", true, true, true),
+        (
+            "src/rust/kernel/forge-core/tests/contracts.rs",
+            true,
+            true,
+            true,
+        ),
+        ("src/rust/kernel/forge-core/Cargo.toml", true, true, true),
         (
             "src/resources/deploy/mission-control/agent-runner/work_delivery_ops.py",
             false,
@@ -108,7 +113,7 @@ fn helper_policy_enforces_profile_path_sets_and_common_gate_files() {
             true,
         ),
         (M38_PATHS[0], false, false, true),
-        ("src/rust/forge-core/src/lib.rs", false, false, false),
+        ("src/rust/kernel/forge-core/src/lib.rs", false, false, false),
     ] {
         for (profile, expected) in [
             ("forge-sdlc-jenkins-v1", legacy),

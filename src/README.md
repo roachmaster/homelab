@@ -1,6 +1,7 @@
 # Source-set guide
 
-Organize code as `src/<language>/<purpose>/`, using `rust`, `python`, or `bash`.
+Rust packages live under `src/rust/<compartment>/<package>/`. Python and Bash
+tools use `src/<language>/<purpose>/`.
 Checked-in deployment assets — Kubernetes charts, environment values, and
 mission-control material — live in [`src/resources/deploy/`](resources/deploy/),
 with the same internal layout. Design-store JSON for `forge-design-forge` lives
@@ -48,9 +49,10 @@ Do not scaffold a bridge or framework just to satisfy a directory diagram.
 
 1. Choose its language and purpose; check whether an existing capability should
    own the behavior instead.
-2. Create `src/<language>/<purpose>/` with real source and only the build metadata
-   it needs. Read the [Rust](rust/README.md), [Python](python/README.md), or
-   [Bash](bash/README.md) conventions first.
+2. For Rust, select a compartment from the [workspace inventory](../docs/architecture/sub-compartments.md#workspace-inventory).
+   For Python and Bash, use `src/<language>/<purpose>/`. Follow the
+   [Rust](rust/README.md), [Python](python/README.md), or [Bash](bash/README.md)
+   conventions for source files and build metadata.
 3. Add a local README stating responsibility, public entry points, dependencies,
    configuration, and exact build/run/test commands with their working directory.
 4. Add meaningful tests for behavior and relevant failure paths. Document any

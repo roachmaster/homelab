@@ -1,7 +1,7 @@
 # Single tested release procedure
 
 This runbook documents the single release procedure implemented in
-[`forge_repo_tools::release_procedure`](../../src/rust/forge-repo-tools/src/release_procedure.rs)
+[`forge_repo_tools::release_procedure`](../../src/rust/authoring/forge-repo-tools/src/release_procedure.rs)
 for merging an exact verified candidate, cleaning up merged temporary branches,
 and rolling portal services without ad-hoc deployment mistakes.
 

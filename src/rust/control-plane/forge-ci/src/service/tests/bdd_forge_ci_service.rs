@@ -37,7 +37,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const FEATURE: &str = include_str!("../../../../../forge-scene/features/forge_ci_service.feature");
+const FEATURE: &str =
+    include_str!("../../../../../authoring/forge-scene/features/forge_ci_service.feature");
 const ACTION_1: &str = "00000000-0000-4000-8000-000000000101";
 const ACTION_2: &str = "00000000-0000-4000-8000-000000000102";
 const ACTION_3: &str = "00000000-0000-4000-8000-000000000103";

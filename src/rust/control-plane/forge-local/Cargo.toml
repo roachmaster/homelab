@@ -16,12 +16,12 @@ durable-jobs = ["dep:forge-jobs", "dep:ctrlc", "dep:nix"]
 [dependencies]
 forge-core.workspace = true
 forge-macros.workspace = true
-forge-ci-common = { path = "../../forge-ci-common", default-features = false, optional = true }
-forge-clients = { path = "../../forge-clients", features = ["node"] }
+forge-ci-common = { path = "../../runtime/forge-ci-common", default-features = false, optional = true }
+forge-clients = { path = "../../kernel/forge-clients", features = ["node"] }
 
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
-forge-jobs = { path = "../../forge-jobs", optional = true }
+forge-jobs = { path = "../../runtime/forge-jobs", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 ctrlc = { version = "=3.5.2", features = ["termination"], optional = true }

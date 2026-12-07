@@ -46,7 +46,7 @@ while discovery implements description without Task and the older list-current
 Task need not expose metadata. Static per-operation descriptors own names/help
 and semantic argument types/presence; they are not reflection over Rust input
 fields. The terminal owns its help-option syntax and renders only the admitted
-catalog. See [command descriptions](../../../src/rust/forge-core/README.md).
+catalog. See [command descriptions](../../../src/rust/kernel/forge-core/README.md).
 
 ## M02 — Implemented bootstrap
 
@@ -58,7 +58,7 @@ This is the successful `DiskApplication` assembly path. The disk registrar is an
 
 ![Implemented list-current request, header admission gates, task and native client](images/m03-disk-request.svg)
 
-The main arrows show **success**, with rejection points annotated rather than alternate executions drawn over the same path. Exact header destination/version lookup precedes admission, which precedes registered payload-kind consistency. Unknown route, denied policy or mismatched variant returns a typed error before calling the task/client. The task prepares `DiskRequest::List`; the injected handle acquires the singleton client; native filesystem inspection preserves paths and sorts entries. I/O errors propagate, not hidden retries. Header routing does not guess from payloads. The demo admission flag is not production authentication, and the current bridge is synchronous and not `Send`/`Sync`-shareable unchanged. A separate change-directory binding updates only client-local state after successful validation. See [typed ingress](../../architecture/framework-dsl.md) and [disk semantics](../../../src/rust/forge-clients/README.md).
+The main arrows show **success**, with rejection points annotated rather than alternate executions drawn over the same path. Exact header destination/version lookup precedes admission, which precedes registered payload-kind consistency. Unknown route, denied policy or mismatched variant returns a typed error before calling the task/client. The task prepares `DiskRequest::List`; the injected handle acquires the singleton client; native filesystem inspection preserves paths and sorts entries. I/O errors propagate, not hidden retries. Header routing does not guess from payloads. The demo admission flag is not production authentication, and the current bridge is synchronous and not `Send`/`Sync`-shareable unchanged. A separate change-directory binding updates only client-local state after successful validation. See [typed ingress](../../architecture/framework-dsl.md) and [disk semantics](../../../src/rust/kernel/forge-clients/README.md).
 
 ## M04 — Local checkpoint and proposed system phases
 
@@ -123,7 +123,7 @@ HTTPS node-read proof, not disk navigation or job submission. No exactly-once cl
 These views describe an **optional library and runnable development examples**, not
 another deployed application or a new Forge terminal command. The library exposes reusable config/factory/registrar integration and has exactly
 two unconditional dependencies: bootstrap and provider contracts. The opt-in
-[single-shot CLI](../../../src/rust/forge-template/CLI.md) adds only its selected
+[single-shot CLI](../../../src/rust/kernel/forge-template/CLI.md) adds only its selected
 contracts and is not pictured in this example-focused view. Its rendering engine
 modules do not import those contracts. Application Task, description and bridge
 imports remain dev-dependencies of the example and optional dependencies of the CLI.
@@ -149,9 +149,9 @@ fresh parsed templates. Provider choice stays with the host; transient acquisiti
 does not reset shared callback state. The engine separates parsing from per-render
 schema/data validation, expression preflight and execution. Custom callbacks are
 trusted native code, not sandboxed or preempted by limits. See the [public API and
-standalone consumer proof](../../../src/rust/forge-template/README.md#public-forge-integration),
-[all38 builtin semantics](../../../src/rust/forge-template/METHODS.md) and
-[composition example](../../../src/rust/forge-template/examples/registered_render.rs).
+standalone consumer proof](../../../src/rust/kernel/forge-template/README.md#public-forge-integration),
+[all38 builtin semantics](../../../src/rust/kernel/forge-template/METHODS.md) and
+[composition example](../../../src/rust/kernel/forge-template/examples/registered_render.rs).
 
 ### M10 — Parse, validate, chain methods, render
 
@@ -173,7 +173,7 @@ bypass it, and literal template text is unchanged. This is not whole-document or
 context-specific HTML safety. The private bounded buffer is returned only on
 success; errors do not return a partial document, but cannot undo trusted callback
 effects. Traversal/output budgets do not preempt callback allocation, blocking,
-panics or destruction. See [limits and compatibility](../../../src/rust/forge-template/METHODS.md).
+panics or destruction. See [limits and compatibility](../../../src/rust/kernel/forge-template/METHODS.md).
 
 ## Remote IDE proposal
 

@@ -10,7 +10,7 @@ Use [Wire Forge Providers](../wire-forge-providers/SKILL.md) for the capability 
 
 ## When to Use
 
-- Adding BDD coverage for a new or existing Forge crate under `src/rust/forge-scene/`
+- Adding BDD coverage for a new or existing Forge crate under `src/rust/authoring/forge-scene/`
 - Fixing `forge_scene::bdd::check_voice` failures in `.feature` files
 - Wiring a new crate into `forge-scene` as a dev-dependency without breaking `check_dependencies.py`
 - Turning crate-level unit tests into readable behavioral specifications
@@ -19,7 +19,7 @@ Use [Wire Forge Providers](../wire-forge-providers/SKILL.md) for the capability 
 
 ### 1. Author the `.feature` File Following Voice Rules
 
-Place the feature at `src/rust/forge-scene/features/<name>.feature`. `forge_scene::bdd::check_voice` mechanically enforces three rules:
+Place the feature at `src/rust/authoring/forge-scene/features/<name>.feature`. `forge_scene::bdd::check_voice` mechanically enforces three rules:
 
 - **Every `Given` must state a capability:** Include one of ` can `, ` may `, ` needs `, or ` need ` (case-sensitive with surrounding spaces).
 - **No routing words in `Then`:** Never use `answers through`, `through its`, `delegates`, `routes`, `calls into`, or `forwards`. Describe observable outcomes instead.
@@ -34,9 +34,9 @@ Scenario: Closed admission rejects work without touching ports
   Then dispatch is denied and no port is called
 ```
 
-### 2. Write Typed Step Bindings in `forge-scene/tests/`
+### 2. Write Typed Step Bindings in `authoring/forge-scene/tests/`
 
-Create `src/rust/forge-scene/tests/bdd_<name>.rs`:
+Create `src/rust/authoring/forge-scene/tests/bdd_<name>.rs`:
 
 - Define a `#[derive(Default)] struct World` holding scenario state, captured outputs, errors, and RAII temp directories (cleaned up in `Drop`).
 - Drive the real crate types (`Bridge`, `Registry`, `ProviderCooldown`, `SystemdSupervisor`, `McpServer`, `Application`) over deterministic in-memory fakes (counting ports, `ScriptedExec` `IoClient`, injected clocks) so tests have zero network or ambient environment flakiness.
@@ -49,8 +49,8 @@ Create `src/rust/forge-scene/tests/bdd_<name>.rs`:
 If the target crate is not yet a dev-dependency of `forge-scene`:
 
 1. Ensure the target crate has a library root (`src/lib.rs`); binary-only crates cannot be dev-depended on.
-2. Add the path dependency under `[dev-dependencies]` in `src/rust/forge-scene/Cargo.toml`.
-3. Add the dev edge to `"forge-scene"` in `ALLOWED_EDGES` (and any new external test crate in `external_allowed`) in `src/rust/forge-repo-tools/src/check_dependencies.rs`.
+2. Add the path dependency under `[dev-dependencies]` in `src/rust/authoring/forge-scene/Cargo.toml`.
+3. Add the dev edge to `"forge-scene"` in `ALLOWED_EDGES` (and any new external test crate in `external_allowed`) in `src/rust/authoring/forge-repo-tools/src/check_dependencies.rs`.
 4. If the manifest change requires it, update `src/rust/Cargo.lock` intentionally under the authorized task using `--manifest-path src/rust/Cargo.toml`; do not refresh unrelated pins or mutate a trusted CI cache. Verify the resulting tests with `--locked`.
 
 ### 4. Verify
@@ -68,4 +68,4 @@ make check-deps
 
 ## Current References
 
-Read the [forge-scene guide](../../../src/rust/forge-scene/README.md), [BDD API](../../../src/rust/forge-scene/src/bdd/mod.rs), [voice checker](../../../src/rust/forge-scene/src/bdd/voice.rs), and [step registry](../../../src/rust/forge-scene/src/bdd/steps.rs). Pattern `{}` placeholders match double-quoted values. The existing [MCP host binding](../../../src/rust/forge-scene/tests/bdd_forge_mcp_host.rs) exercises public crate APIs. A mock proves its selected boundary, not production I/O or real browser acceptance; use [Test Forge UI](../test-forge-ui/SKILL.md) for browser work.
+Read the [forge-scene guide](../../../src/rust/authoring/forge-scene/README.md), [BDD API](../../../src/rust/authoring/forge-scene/src/bdd/mod.rs), [voice checker](../../../src/rust/authoring/forge-scene/src/bdd/voice.rs), and [step registry](../../../src/rust/authoring/forge-scene/src/bdd/steps.rs). Pattern `{}` placeholders match double-quoted values. The existing [MCP host binding](../../../src/rust/authoring/forge-scene/tests/bdd_forge_mcp_host.rs) exercises public crate APIs. A mock proves its selected boundary, not production I/O or real browser acceptance; use [Test Forge UI](../test-forge-ui/SKILL.md) for browser work.

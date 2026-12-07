@@ -103,8 +103,8 @@ struct JenkinsTask<C> {
 
 forge_macros::render_template!(
     "control-plane/forge-local/resources/jenkins_commands.yaml",
-    "forge-core/templates/command_catalog.tmpl",
-    "forge-core/resources/command_catalog.schema.yaml",
+    "kernel/forge-core/templates/command_catalog.tmpl",
+    "kernel/forge-core/resources/command_catalog.schema.yaml",
 );
 
 impl<C: IoClient<Request = Request, Response = Response, Error = Error>> Task for JenkinsTask<C> {

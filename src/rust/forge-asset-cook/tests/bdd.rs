@@ -473,7 +473,7 @@ fn steps() -> Steps<World> {
 #[test]
 fn bdd_forge_asset_cook() {
     let report = verify(
-        include_str!("../../forge-scene/features/forge_asset_cook.feature"),
+        include_str!("../../authoring/forge-scene/features/forge_asset_cook.feature"),
         &steps(),
     )
     .expect("forge_asset_cook.feature must pass");

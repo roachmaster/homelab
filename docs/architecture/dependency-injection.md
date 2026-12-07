@@ -1,7 +1,7 @@
 # Dependency injection: factories, providers, and owned lifetimes
 
 **Status: implemented explicit assembly with a broader lifecycle design.** Reviewed
-against the repository on 18 November 2026. [`forge-core`](../../src/rust/forge-core/README.md)
+against the repository on 18 November 2026. [`forge-core`](../../src/rust/kernel/forge-core/README.md)
 implements synchronous factory/provider/lease primitives and singleton/transient
 scopes; [`forge_core::bootstrap`](bootstrap-registrars.md) implements typed staging,
 dependency-order validation and consuming freeze. The agent, portal host, model
@@ -86,7 +86,7 @@ worker. This does not require a generic registry of unrelated runtime services.
 Explicit typed assembly and diagnostic binding identities coexist without `Any`
 or downcasts.
 
-The implemented [disk client](../../src/rust/forge-clients/README.md) makes scope observable: each factory creation owns a fresh cwd; a shared singleton deliberately shares navigation, while transient acquisition starts again at the configured location. Registration is filesystem-free; factory construction validates the native directory. Provider scope is not filesystem authorization.
+The implemented [disk client](../../src/rust/kernel/forge-clients/README.md) makes scope observable: each factory creation owns a fresh cwd; a shared singleton deliberately shares navigation, while transient acquisition starts again at the configured location. Registration is filesystem-free; factory construction validates the native directory. Provider scope is not filesystem authorization.
 
 ## Scope is a behavior, not a label
 

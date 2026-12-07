@@ -124,7 +124,7 @@ fn branch_measurement_records_the_exact_shortfall_and_prevents_merge_eligibility
     assert_eq!(
         verify_scenarios(
             include_str!(
-                "../../../../../../forge-scene/features/forge_pipeline_branch_verification.feature"
+                "../../../../../../authoring/forge-scene/features/forge_pipeline_branch_verification.feature"
             ),
             &steps,
             &[title]

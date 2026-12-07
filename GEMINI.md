@@ -50,7 +50,7 @@ remaining exception under `src/rust/`. **Retirement in progress.** The file
 is still present on main while its declarative replacement is in
 flight. [Studio migration](https://github.com/roachmaster/homelab/pull/106)
 
-## Rust sub-compartments on main
+## Rust sub-compartments at the Wave 0 and 1 source checkpoint
 
 Source checkpoint on 7 December 2026 at `a6f6d985`. Resolve crate locations
 from the [workspace manifest](src/rust/Cargo.toml). The
@@ -91,7 +91,7 @@ landed member and pending move.
   cover existing packages, including `forge-ui` and `forge-ui-web`. The
   commented `STAGED / PENDING` section holds future profiles. It still lists
   two crates that have since landed, `forge-web-host` and `forge-portal-web`.
-  Their YAML consumer profiles remain staged. [Dependency policy](src/rust/forge-repo-tools/resources/dep_policy.yaml)
+  Their YAML consumer profiles remain staged. [Dependency policy](src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml)
 
 The three Wave 1C saga files specify future bound scenarios. See the
 [FORGE_BDD receipt criteria](docs/architecture/forge-bdd-saga-receipts.md)

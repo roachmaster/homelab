@@ -32,11 +32,13 @@
 {{- $directories := dict
     "forge-agent-driver" "authoring/forge-agent/src/driver"
     "forge-ci-verifier" "control-plane/forge-ci/src/verifier"
+    "forge-clients" "kernel/forge-clients"
     "forge-design-forge" "authoring/forge-doc-tools/src/design_forge"
     "forge-host" "control-plane/forge-host/src/host"
     "forge-mcp" "control-plane/forge-mcp/src/api"
     "forge-mcp-db" "control-plane/forge-mcp/src/db"
     "forge-mcp-host" "control-plane/forge-mcp/src/host"
+    "forge-postgres" "runtime/forge-postgres"
     "forge-services" "control-plane/forge-host/src/services"
     "forge-work-publication" "runtime/forge-work/publication"
     "forge-work-worker" "runtime/forge-work/worker"

@@ -4,8 +4,9 @@ use forge_postgres::pg_fixture::pg16_available;
 use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::{json, Value};
 
-const FEATURE: &str =
-    include_str!("../../../../../../forge-scene/features/forge_edge_bridge_database.feature");
+const FEATURE: &str = include_str!(
+    "../../../../../../authoring/forge-scene/features/forge_edge_bridge_database.feature"
+);
 
 fn setup(world: &mut World, reject: bool) -> Result<(), String> {
     world.start(false);

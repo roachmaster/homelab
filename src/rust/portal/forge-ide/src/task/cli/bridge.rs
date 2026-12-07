@@ -17,8 +17,8 @@ pub(super) const HELP_ROUTE: &str = "ide.help";
 
 forge_macros::render_template!(
     "portal/forge-ide/resources/cli_commands.yaml",
-    "forge-core/templates/command_catalog.tmpl",
-    "forge-core/resources/command_catalog.schema.yaml",
+    "kernel/forge-core/templates/command_catalog.tmpl",
+    "kernel/forge-core/resources/command_catalog.schema.yaml",
 );
 
 fn help() -> String {

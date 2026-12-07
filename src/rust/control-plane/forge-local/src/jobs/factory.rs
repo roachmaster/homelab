@@ -85,6 +85,6 @@ pub fn register_with(
 }
 forge_macros::render_template!(
     "control-plane/forge-local/resources/jobs_commands.yaml",
-    "forge-core/templates/command_catalog.tmpl",
-    "forge-core/resources/command_catalog.schema.yaml",
+    "kernel/forge-core/templates/command_catalog.tmpl",
+    "kernel/forge-core/resources/command_catalog.schema.yaml",
 );

@@ -242,7 +242,9 @@ fn mcp_database_edge_preserves_read_grants_and_rolls_back_refused_writes() {
         });
     assert_eq!(
         verify(
-            include_str!("../../../../../../forge-scene/features/forge_edge_mcp_database.feature"),
+            include_str!(
+                "../../../../../../authoring/forge-scene/features/forge_edge_mcp_database.feature"
+            ),
             &steps
         )
         .unwrap()

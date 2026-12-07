@@ -70,18 +70,18 @@ The pipeline acceptance specification defines the evidence required to advance
 at each gate and the outcome when that evidence is missing or invalid.
 
 - [MCP task submission](../../src/rust/control-plane/forge-mcp/src/db/features/task_submission.feature) covers caller admission, correlated queue receipts, and idempotent retry at the saga entry point.
-- [Plan review](../../src/rust/forge-scene/features/forge_pipeline_plan_review.feature) defines the brief, the record for each requested redo, and how reviewers evaluate compromises.
-- [Agent proxy](../../src/rust/forge-scene/features/forge_pipeline_agent_proxy.feature) owns the assigned PostgreSQL events, persistent workspace, and feature CI for one agent.
-- [Agent handoff](../../src/rust/forge-scene/features/forge_pipeline_agent_handoff.feature) lets idle, eligible agents claim released work without sharing branches or volumes.
-- [Branch verification](../../src/rust/forge-scene/features/forge_pipeline_branch_verification.feature) qualifies a reviewed candidate commit for merge.
-- [Main merge lock](../../src/rust/forge-scene/features/forge_pipeline_main_merge_lock.feature) serializes approved merges and notifies agents to sync after main changes.
-- [Workspace sync](../../src/rust/forge-scene/features/forge_pipeline_workspace_sync.feature) specifies the overall flow. Matching scenario IDs pair the [PostgreSQL saga](../../src/rust/forge-postgres/features/workspace_sync.feature) with the [JetStream saga](../../src/rust/runtime/forge-work/features/workspace_sync.feature) and the [agent proxy saga](../../src/rust/runtime/forge-work/worker/features/workspace_sync.feature). The [merge preview scenarios](../../src/rust/forge-scene/features/forge_workspace_merge_preview.feature) exercise Forge’s Git scanner.
-- [Main verification](../../src/rust/forge-scene/features/forge_pipeline_main_verification.feature) qualifies the exact merged source for release.
-- [Main recovery](../../src/rust/forge-scene/features/forge_pipeline_main_recovery.feature) holds merges after a failed main test and prioritizes the repair.
-- [Dead-letter queue](../../src/rust/forge-scene/features/forge_pipeline_dead_letter.feature) preserves terminal failures and supports authorized replay.
-- [Release branch](../../src/rust/forge-scene/features/forge_pipeline_release_branch.feature) promotes the verified delta and triggers K3s deployment.
-- [Artifact distribution](../../src/rust/forge-scene/features/forge_pipeline_artifact_distribution.feature) publishes release binaries to the global PVC and delivers them to service PVCs.
-- [K3s promotion](../../src/rust/forge-scene/features/forge_pipeline_k3s_promotion.feature) defines when a verified artifact can be applied and declared healthy.
+- [Plan review](../../src/rust/authoring/forge-scene/features/forge_pipeline_plan_review.feature) defines the brief, the record for each requested redo, and how reviewers evaluate compromises.
+- [Agent proxy](../../src/rust/authoring/forge-scene/features/forge_pipeline_agent_proxy.feature) owns the assigned PostgreSQL events, persistent workspace, and feature CI for one agent.
+- [Agent handoff](../../src/rust/authoring/forge-scene/features/forge_pipeline_agent_handoff.feature) lets idle, eligible agents claim released work without sharing branches or volumes.
+- [Branch verification](../../src/rust/authoring/forge-scene/features/forge_pipeline_branch_verification.feature) qualifies a reviewed candidate commit for merge.
+- [Main merge lock](../../src/rust/authoring/forge-scene/features/forge_pipeline_main_merge_lock.feature) serializes approved merges and notifies agents to sync after main changes.
+- [Workspace sync](../../src/rust/authoring/forge-scene/features/forge_pipeline_workspace_sync.feature) specifies the overall flow. Matching scenario IDs pair the [PostgreSQL saga](../../src/rust/runtime/forge-postgres/features/workspace_sync.feature) with the [JetStream saga](../../src/rust/runtime/forge-work/features/workspace_sync.feature) and the [agent proxy saga](../../src/rust/runtime/forge-work/worker/features/workspace_sync.feature). The [merge preview scenarios](../../src/rust/authoring/forge-scene/features/forge_workspace_merge_preview.feature) exercise Forge’s Git scanner.
+- [Main verification](../../src/rust/authoring/forge-scene/features/forge_pipeline_main_verification.feature) qualifies the exact merged source for release.
+- [Main recovery](../../src/rust/authoring/forge-scene/features/forge_pipeline_main_recovery.feature) holds merges after a failed main test and prioritizes the repair.
+- [Dead-letter queue](../../src/rust/authoring/forge-scene/features/forge_pipeline_dead_letter.feature) preserves terminal failures and supports authorized replay.
+- [Release branch](../../src/rust/authoring/forge-scene/features/forge_pipeline_release_branch.feature) promotes the verified delta and triggers K3s deployment.
+- [Artifact distribution](../../src/rust/authoring/forge-scene/features/forge_pipeline_artifact_distribution.feature) publishes release binaries to the global PVC and delivers them to service PVCs.
+- [K3s promotion](../../src/rust/authoring/forge-scene/features/forge_pipeline_k3s_promotion.feature) defines when a verified artifact can be applied and declared healthy.
 
 Plan review sends one consolidated revision request per round and records
 each blocker against the accepted brief. The planner can resolve a blocker
@@ -134,7 +134,7 @@ A declared root crate change selects the full workspace. An incomplete
 dependency graph triggers replanning, and a merge with no Rust build input
 changes skips recompilation. This compilation policy preserves the required
 main verification stages. The
-[existing one-hop planner](../../src/rust/forge-scene/features/forge_repo_affected.feature)
+[existing one-hop planner](../../src/rust/authoring/forge-scene/features/forge_repo_affected.feature)
 has a narrower scope than the main build policy.
 
 A complete main receipt includes the executed Playwright journeys and QA
@@ -201,9 +201,9 @@ creates a linked event and preserves the original failure. Queue progress
 requires no operator input.
 
 These acceptance scenarios describe the intended end-to-end contract. Existing
-executable component coverage includes [CI verdicts](../../src/rust/forge-scene/features/forge_ci_service.feature),
-[post-merge recovery](../../src/rust/forge-scene/features/post_merge_recovery.feature),
-and [Helm preflight and smoke checks](../../src/rust/forge-scene/features/forge_k8s_helm.feature).
+executable component coverage includes [CI verdicts](../../src/rust/authoring/forge-scene/features/forge_ci_service.feature),
+[post-merge recovery](../../src/rust/authoring/forge-scene/features/post_merge_recovery.feature),
+and [Helm preflight and smoke checks](../../src/rust/authoring/forge-scene/features/forge_k8s_helm.feature).
 
 ## 2. Historical measured state (2026-11-22)
 

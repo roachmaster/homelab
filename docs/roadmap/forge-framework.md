@@ -124,7 +124,7 @@ terminal help uses admitted discovery without executing the business task/client
 The reusable help option stays in presentation metadata, not typed task inputs.
 Explicit codecs and tests establish agreement; this is not reflection, a universal
 schema/parser or automatic execution. Pure tasks remain metadata-free. See the
-[description contract](../../src/rust/forge-core/README.md).
+[description contract](../../src/rust/kernel/forge-core/README.md).
 
 ## Bounded local jobs checkpoint — implemented
 
@@ -141,7 +141,7 @@ is implied by this proof.
 
 ## Optional template renderer — implemented subset
 
-The [rendering capability](../../src/rust/forge-template/README.md) now supports
+The [rendering capability](../../src/rust/kernel/forge-template/README.md) now supports
 parse-once templates, explicit typed schema/context, escaped/raw scalar tags,
 sections/inverted sections, parent lookup and finite resource budgets. It is
 algorithmically independent of startup and routing. Its public `assembly` module
@@ -149,7 +149,7 @@ now provides typed config/factory/registrar exports, with bootstrap/provider as
 the only unconditional normal dependencies. The registered-render example consumes those exports
 and keeps its Task, descriptions and bridge bindings application-owned. A separate
 Cargo fixture verifies importability, injected methods, failure phases and optional
-dependency omission; an example alone was not sufficient public integration. Its opt-in [single-shot CLI](../../src/rust/forge-template/CLI.md) now renders
+dependency omission; an example alone was not sufficient public integration. Its opt-in [single-shot CLI](../../src/rust/kernel/forge-template/CLI.md) now renders
 inline/file sources with typed scalar bindings; the separate Forge terminal is
 unchanged. It does not install files or implement build/codegen policy. The 38 historical builtins and explicit custom-method chains are included. Bundled
 source templates and serialized schema formats remain separate future slices.
@@ -190,7 +190,7 @@ Original bootstrap checkpoint: 75 all-feature integration tests plus five doctes
 
 **Implemented:** optional `forge-kernel::disk` using native hosted Rust APIs, typed request/result enums, a config-driven registrar and factory. Operations are list, pwd, client-local cd and permission inspection. There is no shell invocation, process cwd mutation or create/delete/chmod API. The `disk` consumer feature proves explicit assembly, injected-task substitution and the unchanged header/admission/variant gate. Pure and message-only consumers do not import the kernel package.
 
-Native temporary-fixture tests cover deterministic listings, state isolation, failed cd, typed OS errors, registration before filesystem validation, provider scopes and permission metadata. Unix fixtures additionally cover symlinks and non-UTF8 names. See the [current executed check counts](../../src/rust/README.md) and [disk contract/limits](../../src/rust/forge-clients/README.md). These checks are not proof of sandboxing, Windows behavior, effective access or Raspberry Pi/bare-metal readiness. Filesystem mutations and additional kernel-like clients require separate scoped work.
+Native temporary-fixture tests cover deterministic listings, state isolation, failed cd, typed OS errors, registration before filesystem validation, provider scopes and permission metadata. Unix fixtures additionally cover symlinks and non-UTF8 names. See the [current executed check counts](../../src/rust/README.md) and [disk contract/limits](../../src/rust/kernel/forge-clients/README.md). These checks are not proof of sandboxing, Windows behavior, effective access or Raspberry Pi/bare-metal readiness. Filesystem mutations and additional kernel-like clients require separate scoped work.
 
 ## Kernel planning sequence
 
@@ -200,7 +200,7 @@ The small volatile job proof in that plan precedes—not satisfies—the durable
 
 ## Durable vertical slice — implemented bounded consumer
 
-The [durable jobs capability](../../src/rust/forge-jobs/README.md) implements
+The [durable jobs capability](../../src/rust/runtime/forge-jobs/README.md) implements
 typed submit, status and cancel over the shared bridge. It commits receipts
 and results to a local store and runs one bounded sum job with leased attempts
 and restart recovery. Framework-wide identity and service lifecycle work

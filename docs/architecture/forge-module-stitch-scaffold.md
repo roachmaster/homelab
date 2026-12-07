@@ -38,7 +38,7 @@ Every crate in `src/rust/` belongs to one of five layers enforced by [`src/rust/
 1. **Pick the smallest archetype** from Section 2 (L1 if pure utility/contract, L2 if reusable capability/adapter, L3 if it owns inbound commands, L4 only for a new binary host).
 2. **Copy the starter files** from [`templates/forge-module-scaffold/`](templates/forge-module-scaffold/README.md) into `src/rust/forge-<name>/` and keep only the files your archetype needs (`bridge.rs` is omitted for L2-only capabilities).
 3. **Register dependencies explicitly:** Add the crate to `src/rust/Cargo.toml` and update `ALLOWED` (and `EXTERNAL` if needed) in `src/rust/scripts/check_dependencies.py`. Keep optional transport/CLI dependencies behind non-default Cargo features.
-4. **Prove public exports from an independent consumer:** Follow [`tests/consumer_smoke.rs`](templates/forge-module-scaffold/tests/consumer_smoke.rs) (or a separate consumer crate like `src/rust/forge-template/tests/consumer/Cargo.toml`) to verify `register -> freeze -> create/acquire -> use`, duplicate rejection, missing-requirement rejection, and (for L3/L4) header/variant mismatch + denied admission with zero side effects.
+4. **Prove public exports from an independent consumer:** Follow [`tests/consumer_smoke.rs`](templates/forge-module-scaffold/tests/consumer_smoke.rs) (or a separate consumer crate like `src/rust/kernel/forge-template/tests/consumer/Cargo.toml`) to verify `register -> freeze -> create/acquire -> use`, duplicate rejection, missing-requirement rejection, and (for L3/L4) header/variant mismatch + denied admission with zero side effects.
 5. **Run workspace guards:**
    - `cargo test --manifest-path src/rust/Cargo.toml -p forge-<name>`
    - `python3 src/rust/scripts/check_core_layers.py`

@@ -8,7 +8,7 @@ use forge_scene::bdd::{ensure, verify, Steps};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-const FEATURE: &str = include_str!("../../../forge-scene/features/forge_doc_tools_boot.feature");
+const FEATURE: &str = include_str!("../../forge-scene/features/forge_doc_tools_boot.feature");
 
 #[derive(Default)]
 struct World {

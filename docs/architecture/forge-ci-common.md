@@ -11,7 +11,7 @@ work. The named **legacy machinery-owned publication exception** retains
 explicit ephemeral policy, legacy identities or missing persistent resolution.
 Preserve frozen receipts; this documentation grants no new permissions.
 
-Implemented source: the optional [`forge-ci-common`](../../src/rust/forge-ci-common/README.md)
+Implemented source: the optional [`forge-ci-common`](../../src/rust/runtime/forge-ci-common/README.md)
 Rust capability implements `forge_core::io_client::IoClient`. Its public `Config`,
 `Credentials`, `ClientFactory`, `register` and opt-in `register_http` compose with
 Forge's existing bootstrap and provider contracts. No dependency selection or

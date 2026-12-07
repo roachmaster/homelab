@@ -14,7 +14,7 @@ use std::sync::{atomic::AtomicBool, Arc};
 use std::time::{Duration, Instant};
 
 const FEATURE: &str =
-    include_str!("../../../../../forge-scene/features/forge_ci_verifier_boot.feature");
+    include_str!("../../../../../authoring/forge-scene/features/forge_ci_verifier_boot.feature");
 
 fn sample_config(work_root: PathBuf) -> Config {
     let digest = "b".repeat(64);

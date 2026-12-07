@@ -2,7 +2,7 @@
 
 This rule governs recovery when automated delivery stalls at an approval or
 escalation checkpoint with verified work already ready, implemented in
-[`forge_repo_tools::takeover`](../../src/rust/forge-repo-tools/src/takeover.rs).
+[`forge_repo_tools::takeover`](../../src/rust/authoring/forge-repo-tools/src/takeover.rs).
 
 ## 1. Trigger and authority
 

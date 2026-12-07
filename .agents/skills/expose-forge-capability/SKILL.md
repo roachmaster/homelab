@@ -51,8 +51,8 @@ actually exists. Match docs
 and diagrams to actual exports—not architectural intentions. Keep example-specific
 bridge/admission tests, but do not mistake them for reusable integration acceptance.
 For the implemented reference, inspect
-[`forge_template::assembly`](../../../src/rust/forge-template/src/assembly.rs) and
-its [standalone consumer](../../../src/rust/forge-template/tests/consumer/Cargo.toml).
+[`forge_template::assembly`](../../../src/rust/kernel/forge-template/src/assembly.rs) and
+its [standalone consumer](../../../src/rust/kernel/forge-template/tests/consumer/Cargo.toml).
 For a requested executable, keep it a thin consumer of those public exports.
 Feature-gate CLI-only dependencies and prove the default library tree remains
 unchanged. Source loading should cross an injected I/O boundary after admission;

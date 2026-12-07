@@ -232,7 +232,7 @@ fn portal_inspects_only_granted_source_through_the_installed_agent() {
     assert_eq!(
         verify(
             include_str!(
-                "../../../../forge-scene/features/forge_edge_portal_source_inspection.feature"
+                "../../../forge-scene/features/forge_edge_portal_source_inspection.feature"
             ),
             &steps
         )
