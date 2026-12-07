@@ -84,6 +84,7 @@ fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
         "cargo" => "usage: forge-repo cargo <run|session|template|ide|remote|agent|asm>",
         "ui" => "usage: forge-repo ui <build|check|serve>",
         "game-cook" => "usage: forge-repo game-cook [--out <PATH>] [--archive <PATH>]",
+        "release-assets" => "usage: forge-repo release-assets",
         "ui-qa" => "usage: forge-repo ui-qa",
         "pin-check" => "usage: forge-repo pin-check --task-base <sha> (--main-tip <sha> | --main-ref <ref>) --workflow-digest <sha256> --recipe-digest <sha256> [--generation <n>] [--format json|text]",
         "conflict-scan" => "usage: forge-repo conflict-scan --base <ref> --candidate <ref> [--task-id <id>] [--task-owned <path>]... [--generated-rule <pattern>=<cmd>]... [--human-author <name>]... [--format json|text]",
@@ -417,7 +418,7 @@ fn run() -> Result<i32, CliError> {
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
+    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
 }
 
 fn main() -> ExitCode {

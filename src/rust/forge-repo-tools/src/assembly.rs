@@ -32,7 +32,9 @@ use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
 use crate::takeover::{record_takeover_in_checkpoint, TakeoverRecord, TakeoverRequest};
 use crate::ui_qa::{run_qa, QaRunOutcome};
-use crate::ui_tools::{build_ui_assets, check_ui_assets, cook_game_assets, serve_ui};
+use crate::ui_tools::{
+    build_release_assets, build_ui_assets, check_ui_assets, cook_game_assets, serve_ui,
+};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, Singleton, Transient};
@@ -292,6 +294,10 @@ where
 
     pub fn check_ui_assets(&self) -> Result<PathBuf, RepoToolError> {
         check_ui_assets(&self.fs, &self.proc, &self.rust_root)
+    }
+
+    pub fn build_release_assets(&self, archive: Option<&str>) -> Result<PathBuf, RepoToolError> {
+        build_release_assets(&self.fs, &self.proc, &self.rust_root, archive)
     }
 
     pub fn serve_ui(&self, args_raw: &str) -> Result<i32, RepoToolError> {

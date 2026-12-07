@@ -132,7 +132,11 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
-    let parent = rust_root.join("target/game-assets");
+    let parent = if out_dir.is_some() {
+        rust_root.join("target/tmp")
+    } else {
+        rust_root.join("target/game-assets")
+    };
     let workspace = match fs.execute(RepoFsRequest::CreateTempDir {
         parent,
         prefix: "cook-".into(),
@@ -255,6 +259,27 @@ where
         )?;
     }
 
+    Ok(assets)
+}
+
+/// Run [`check_ui_assets`] and then [`cook_game_assets`] into `<assets>/game-assets`, returning
+/// the verified release assets directory with plain regular game-asset files (no symlinks and
+/// excluding `cook-state.json`).
+///
+/// Only the protected release capture path composes cooked game assets into the emitted UI
+/// assets bundle; [`build_ui_assets`] and [`check_ui_assets`] remain free of `forge-asset-cook`.
+pub fn build_release_assets<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    archive: Option<&str>,
+) -> Result<PathBuf, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let assets = check_ui_assets(fs, proc, rust_root)?;
+    cook_game_assets(fs, proc, rust_root, Some(&assets.join("game-assets")), archive)?;
     Ok(assets)
 }
 
