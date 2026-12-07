@@ -4,7 +4,7 @@
 use super::super::lifecycle::VerificationHost;
 use crate::verifier::filesystem::{canonical, digest};
 use crate::verifier::host_env::memory::MemoryHostEnv;
-use crate::verifier::host_env::{HostEnvRequest, HostEnvResponse};
+use crate::verifier::host_env::{HostEnv, HostEnvRequest, HostEnvResponse};
 use crate::verifier::process::{ChildSpec, ChildState, ChildStatus};
 use crate::verifier::ProcessAuthority;
 use crate::verifier::{Config, ExecutionRequest, ExecutionResult};

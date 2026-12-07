@@ -6,7 +6,8 @@ use forge_ci_common::boot::CLIENT_BINDING as JENKINS_CLIENT_BINDING;
 use forge_clients::boot::FACADE_BINDING;
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton, Transient};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 
 // Conformance Test 1: register() performs zero I/O
 #[test]
