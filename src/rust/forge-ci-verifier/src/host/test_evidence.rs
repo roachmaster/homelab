@@ -31,7 +31,7 @@ fn cargo_target(line: &str) -> Option<Value> {
 
 /// Only accept a counted failure list followed by a Cargo target for that failure.
 /// An arbitrary line containing FAILED or a panic message supplies neither identity.
-pub(in super::super) fn failed_cases(raw: &[u8]) -> Option<Value> {
+pub(super) fn failed_cases(raw: &[u8]) -> Option<Value> {
     let mut collecting = false;
     let mut names = Vec::new();
     let mut observed = 0usize;

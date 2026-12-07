@@ -1,7 +1,6 @@
 //! Execute the closed CI policy in order and distinguish a check that failed
 //! from required checks that were never launched.
-#[path = "test_evidence.rs"]
-pub(super) mod test_evidence;
+pub(super) use super::test_evidence;
 use forge_ci_common::native_policy::{
     native_phases_for_scope, requires_workspace_line_coverage, NativeCiPhase,
 };
