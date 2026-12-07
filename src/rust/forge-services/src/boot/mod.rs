@@ -5,6 +5,7 @@
 //! repeatable `ManagerFactory`, effect-free `register` / `register_with`, and
 //! `boot::memory` in-memory doubles.
 
+mod client;
 mod config;
 mod registration;
 
