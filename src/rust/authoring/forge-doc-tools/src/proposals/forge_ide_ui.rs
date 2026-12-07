@@ -2,9 +2,8 @@
 
 use super::kind::UI_DIAGRAMS;
 use super::layout::{
-    base_page, draw_diagram_box, draw_evidence, draw_note, draw_panel, AMBER, AMBER_PALE, BG,
-    BLUE, BLUE_PALE, GH,
-    INK, M, TEAL, TEAL_PALE, W,
+    base_page, draw_diagram_box, draw_evidence, draw_note, draw_panel, AMBER, AMBER_PALE, BG, BLUE,
+    BLUE_PALE, GH, INK, M, TEAL, TEAL_PALE, W,
 };
 use crate::pdf::{PdfDocument, PdfFont, PdfMetadata, Rgb};
 
@@ -81,7 +80,10 @@ pub fn build_forge_ide_ui_doc() -> PdfDocument {
     draw_evidence(
         &mut p1,
         &[
-            ("Implemented agent", src("src/rust/forge-agent/README.md")),
+            (
+                "Implemented agent",
+                src("src/rust/authoring/forge-agent/README.md"),
+            ),
             (
                 "Current report model",
                 src("src/rust/forge-ide/src/model.rs"),

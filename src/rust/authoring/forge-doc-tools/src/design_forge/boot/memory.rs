@@ -1,7 +1,9 @@
 //! In-memory doubles for `forge-design-forge::boot`.
 
 use super::{BootError, FS_BINDING, LLM_BINDING, SERVICE_BINDING};
-use crate::design_forge::ports::{FsError, FsRequest, FsResponse, LlmError, LlmRequest, LlmResponse};
+use crate::design_forge::ports::{
+    FsError, FsRequest, FsResponse, LlmError, LlmRequest, LlmResponse,
+};
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;

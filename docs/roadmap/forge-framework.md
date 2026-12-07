@@ -276,7 +276,7 @@ The reviewed two-machine proposal now has a runnable `forge-agent` implementatio
 public batch project registrar, named-node client config, one mTLS POST gateway,
 operation/project authorization, reused IDE task and typed bounded report to YAML.
 Actual tests run two localhost processes, including denied identity/alias, timeouts,
-limits and signal shutdown. [Current details](../../src/rust/forge-agent/README.md).
+limits and signal shutdown. [Current details](../../src/rust/authoring/forge-agent/README.md).
 The original proposal PDF remains a dated design record. Current source also
 supports bounded `ide.source` and explicitly granted `ide.managed_write`; read
 permission alone cannot enable mutation. Physical-host validation and credential

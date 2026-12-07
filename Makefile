@@ -174,10 +174,18 @@ backend-suites:
 	log=$$(mktemp "$${TMPDIR:-/tmp}/forge-backend-suites.XXXXXX"); \
 	trap 'rm -f "$$log"' EXIT; \
 	set +e; \
-	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
+	driver_test() { \
+		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --features driver "$$@"; \
+	}; \
+	{ cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
 		-p forge-host -p forge-work -p forge-work-worker -p forge-work-publication -p forge-postgres \
-		-p forge-portal-release-actor -p forge-ci-common -p forge-usage -p forge-agent-driver \
-		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier >"$$log" 2>&1; \
+		-p forge-portal-release-actor -p forge-ci-common -p forge-usage \
+		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier && \
+	  driver_test "$$@" --lib -- driver:: && \
+	  driver_test "$$@" --doc -- driver:: && \
+	  { if [ "$$SCOPE" != branch ]; then set -- "$$@" --test bdd_boot; fi; } && \
+	  driver_test "$$@" --bin forge-agent-driver --test cli_and_bench_offline --test offline_benchmark_and_cli; \
+	} >"$$log" 2>&1; \
 	rc=$$?; \
 	set -e; \
 	cat "$$log"; \

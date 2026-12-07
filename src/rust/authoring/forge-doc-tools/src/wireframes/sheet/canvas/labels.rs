@@ -3,8 +3,8 @@
 use crate::ports::DocError;
 use crate::wireframes::C_INK;
 
-use super::Sheet;
 use super::super::text::{estimate_text_width, fmt_num, xml_escape};
+use super::Sheet;
 
 impl Sheet {
     #[allow(clippy::too_many_arguments)]

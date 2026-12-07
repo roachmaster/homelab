@@ -7,7 +7,8 @@ use forge_doc_tools::design_forge::{FsRequest, FsResponse, LlmRequest, LlmRespon
 use forge_scene::bdd::{ensure, verify, Steps};
 use std::path::PathBuf;
 
-const FEATURE: &str = include_str!("../../../../../forge-scene/features/forge_design_forge_boot.feature");
+const FEATURE: &str =
+    include_str!("../../../../../forge-scene/features/forge_design_forge_boot.feature");
 
 #[derive(Default)]
 struct World {

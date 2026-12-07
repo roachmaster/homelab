@@ -15,12 +15,12 @@
 {{- end -}}
 
 {{- define "forge-agent-coverage.package" -}}
-{{- $packages := dict "forge-design-forge" "forge-doc-tools" -}}
+{{- $packages := dict "forge-agent-driver" "forge-agent" "forge-design-forge" "forge-doc-tools" -}}
 {{- default . (get $packages .) -}}
 {{- end -}}
 
 {{- define "forge-agent-coverage.sourceDir" -}}
-{{- $directories := dict "forge-design-forge" "authoring/forge-doc-tools/src/design_forge" -}}
+{{- $directories := dict "forge-agent-driver" "authoring/forge-agent/src/driver" "forge-design-forge" "authoring/forge-doc-tools/src/design_forge" -}}
 {{- default . (get $directories .) -}}
 {{- end -}}
 

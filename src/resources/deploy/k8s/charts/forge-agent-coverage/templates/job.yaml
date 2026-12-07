@@ -48,6 +48,7 @@
 {{- $common = concat $common (list "-p" (include "forge-agent-coverage.package" $crate)) -}}
 {{- end -}}
 {{- $workspaceFeatures := dict
+    "forge-agent-driver" "driver"
     "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
     "forge-mcp" "test-doubles"
     "forge-mcp-db" "test-doubles"
@@ -56,6 +57,13 @@
 -}}
 {{- with get $workspaceFeatures $crate -}}
 {{- $common = concat $common (list "--features" .) -}}
+{{- end -}}
+{{- $buildTargets := list "--all-targets" -}}
+{{- $testArgs := $common -}}
+{{- if eq $crate "forge-agent-driver" -}}
+{{- /* The driver assignment shares a package with the source-agent role. */ -}}
+{{- $buildTargets = list "--lib" "--bin" "forge-agent-driver" "--test" "cli_and_bench_offline" "--test" "offline_benchmark_and_cli" -}}
+{{- $testArgs = concat $common $buildTargets (list "--" "--skip" "boot::tests::" "--skip" "cli::tests::" "--skip" "dispatch::tests::") -}}
 {{- end -}}
 {{- $checkout := "homelab" -}}
 {{- if eq $phase "verify" -}}
@@ -85,13 +93,13 @@
 {{- end -}}
 {{- if not $workspace -}}
 {{- $steps = concat $steps (list
-    (dict "name" "build" "command" (concat (list $cargo "build" "--all-targets") $common))
-    (dict "name" "test" "command" (concat (list $cargo "test") $common))
+    (dict "name" "build" "command" (concat (list $cargo "build") $buildTargets $common))
+    (dict "name" "test" "command" (concat (list $cargo "test") $testArgs))
 ) -}}
 {{- end -}}
 {{- $steps = concat $steps (list
     (dict "name" "coverage-tool" "command" (list $cargo "install" "cargo-llvm-cov" "--version" "0.9.2" "--offline" "--locked" "--jobs" $jobs "--root" (printf "%s/tools" $root)))
-    (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $common))
+    (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $testArgs))
 ) -}}
 {{- if $workspace -}}
 {{- $steps = concat $steps (list

@@ -3,8 +3,8 @@
 use crate::ports::DocError;
 use crate::wireframes::{C_BLUE, C_DISABLED, C_INK, C_LINE, C_MUTED, C_WHITE};
 
-use super::Sheet;
 use super::super::text::fmt_num;
+use super::Sheet;
 
 impl Sheet {
     #[allow(clippy::too_many_arguments)]
@@ -61,7 +61,13 @@ impl Sheet {
         Ok(())
     }
 
-    pub(in crate::wireframes) fn selector(&mut self, x: f64, y: f64, w: f64, label: &str) -> Result<(), DocError> {
+    pub(in crate::wireframes) fn selector(
+        &mut self,
+        x: f64,
+        y: f64,
+        w: f64,
+        label: &str,
+    ) -> Result<(), DocError> {
         self.rect(x, y, w, 30.0, C_WHITE, Some(C_LINE), 3.0, None);
         self.text(
             x + 10.0,

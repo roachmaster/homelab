@@ -2,8 +2,8 @@
 
 use crate::wireframes::{C_LINE, C_MUTED};
 
-use super::Sheet;
 use super::super::text::fmt_num;
+use super::Sheet;
 
 impl Sheet {
     #[allow(clippy::too_many_arguments)]

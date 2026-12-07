@@ -18,8 +18,7 @@ pub(super) const AMBER: Rgb = Rgb::from_hex(0x916221);
 pub(super) const AMBER_PALE: Rgb = Rgb::from_hex(0xFFF5E4);
 
 pub(super) const GH: &str = "https://github.com/roachmaster/homelab";
-const GALLERY: &str =
-    "https://github.com/roachmaster/homelab/tree/main/docs/diagrams/mermaid";
+const GALLERY: &str = "https://github.com/roachmaster/homelab/tree/main/docs/diagrams/mermaid";
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn base_page(
@@ -112,8 +111,7 @@ pub(super) fn draw_panel(
 }
 
 pub(super) fn draw_diagram_box(p: &mut PdfPage, diagram_name: &str) {
-    let url =
-        format!("{GH}/blob/main/docs/diagrams/mermaid/images/{diagram_name}.svg");
+    let url = format!("{GH}/blob/main/docs/diagrams/mermaid/images/{diagram_name}.svg");
     p.draw_link_uri("Open full size SVG", &url, W - M - 78.0, 480.0, 7.1, BLUE);
     p.fill_round_rect(M, 171.0, W - 2.0 * M, 304.0, 8.0, BG);
     p.draw_text(

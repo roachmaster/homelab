@@ -51,7 +51,7 @@ pooling, request scope, lease constraints, and failure recovery. The
 
 ## Follow a working example
 
-- **Per-project instance** follows the [Agent assembly](../../../src/rust/forge-agent/src/host.rs).
+- **Per-project instance** follows the [Agent assembly](../../../src/rust/authoring/forge-agent/src/boot/host/server.rs).
   It creates one managed writer per writable project after freeze.
 - **Host-scoped dependency** follows the [Portal host factory](../../../src/rust/forge-ide-web-host/src/service.rs).
   It owns the selected asset source and relay instances.

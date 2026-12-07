@@ -10,7 +10,9 @@ use crate::design_forge::model::{
     Card, ChatMessage, CrateSpec, DesignForgeError, DesignStore, GenerationItemReport,
     GenerationReport, HallucinationKind, LlmLogRecord, RepairReport, RulesDoc,
 };
-use crate::design_forge::ports::{FsError, FsRequest, FsResponse, LlmError, LlmRequest, LlmResponse};
+use crate::design_forge::ports::{
+    FsError, FsRequest, FsResponse, LlmError, LlmRequest, LlmResponse,
+};
 use forge_core::io_client::IoClient;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

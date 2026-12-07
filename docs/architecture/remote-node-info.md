@@ -3,7 +3,7 @@
 **Scope: original node-only proof with current extension notes.** Reviewed against
 the repository on 18 November 2026. The typed node-info contracts and optional
 HTTPS adapter remain the narrow public API documented below. The configured
-[agent composition](../../src/rust/forge-agent/src/host.rs) now reuses that boundary
+[agent composition](../../src/rust/authoring/forge-agent/src/boot/host/server.rs) now reuses that boundary
 for named projects, bounded source reads and explicitly granted managed writes.
 Managed mutations require a provisioned private Unix workspace and independent
 project grants; they are not granted by a node-info or project-read permission.

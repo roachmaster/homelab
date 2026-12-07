@@ -1,5 +1,5 @@
 unit_packages:
-  - forge-agent-driver
+  - forge-agent
   - forge-asset-cook
   - forge-ci-common
   - forge-ci-verifier
@@ -24,7 +24,7 @@ external_boot_packages:
   - forge-clients
   - forge-hello-service
 integration_suites:
-  - { package: forge-agent-driver, target: bdd_boot }
+  - { package: forge-agent, target: bdd_boot }
   - { package: forge-asset-cook, target: bdd_boot }
   - { package: forge-ci-verifier, target: bdd_boot }
   - { package: forge-clients, target: boot_conformance }

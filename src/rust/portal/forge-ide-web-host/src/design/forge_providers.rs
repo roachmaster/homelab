@@ -66,7 +66,7 @@ pub(super) const BODY: &[Node] = &[
                 element!(Dt; text("Agent managed writers")),
                 element!(Dd; text("The Agent stages node, project, managed-writer and gateway recipes, then freezes before construction. Each explicitly writable private Unix project gets its own retained writer. Read grants do not grant mutation.")),
                 element!(Dd;
-                    element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-agent/src/host.rs"]; text("Agent composition source")),
+                    element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/authoring/forge-agent/src/boot/host/server.rs"]; text("Agent composition source")),
                 ),
             ),
             element!(Div;

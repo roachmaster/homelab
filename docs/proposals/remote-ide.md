@@ -1,7 +1,7 @@
 # Proposal: Forge IDE across two machines
 
 **Current implementation — reviewed 18 November 2026.** The configured
-[agent](../../src/rust/forge-agent/README.md) now serves node information,
+[agent](../../src/rust/authoring/forge-agent/README.md) now serves node information,
 project inspection, bounded digest-verified source reads and explicitly granted
 Unix managed-project writes over one HTTPS/mTLS command gateway. Managed writes
 require project opt-in, both peer grants and a private workspace owned by a

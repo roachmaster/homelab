@@ -2,8 +2,8 @@
 
 use super::kind::REMOTE_DIAGRAMS;
 use super::layout::{
-    base_page, draw_diagram_box, draw_evidence, draw_note, AMBER, AMBER_PALE, BG, BLUE,
-    BLUE_PALE, GH, INK, M, TEAL, TEAL_PALE, W,
+    base_page, draw_diagram_box, draw_evidence, draw_note, AMBER, AMBER_PALE, BG, BLUE, BLUE_PALE,
+    GH, INK, M, TEAL, TEAL_PALE, W,
 };
 use crate::pdf::{PdfDocument, PdfFont, PdfMetadata, Rgb};
 

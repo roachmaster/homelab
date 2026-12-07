@@ -45,7 +45,7 @@ single-gateway review workflow and current-versus-future method distinction;
 this skill owns the detailed request/effect trace. Verify actual projection in the
 [HTTP adapter contract](../../../src/rust/forge-remote-https/README.md#http-header-projection).
 
-For [remote IDE inspection](../../../src/rust/forge-agent/README.md), trace named-node
+For [remote IDE inspection](../../../src/rust/authoring/forge-agent/README.md), trace named-node
 config → local admitted `RemoteInspectTask` binding → prepared alias call → HTTPS
 headers/payload → TLS-issued context → destination bridge → operation/project
 authorization → existing rooted inspection task. A project alias is not a remote
