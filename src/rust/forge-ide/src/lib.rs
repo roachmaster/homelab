@@ -9,9 +9,6 @@ pub mod task;
 #[cfg(feature = "yaml")]
 pub mod yaml;
 
-#[cfg(feature = "remote")]
-pub mod remote_source;
-
 #[cfg(feature = "write-contract")]
 pub mod managed_edit;
 
@@ -21,4 +18,6 @@ pub use io_client as filesystem;
 pub use task::cli;
 #[cfg(feature = "remote")]
 pub use task::remote;
+#[cfg(feature = "remote")]
+pub use task::remote_source;
 pub use task::source;
