@@ -1,4 +1,9 @@
-use super::*;
+use super::cards::{badge, review_stage};
+use super::cicd;
+use super::pipeline_diagram::project_pipeline_diagram;
+use super::presentation::relative_time;
+use super::state::{text, visible, Agents, Pane, USAGE_PAGE};
+use crate::{markdown::render_markdown, protocol::*, view::*};
 
 impl Agents {
     pub fn project(&self, view: &mut ViewModel, connected: bool, work: bool, usage: bool) {

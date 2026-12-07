@@ -1,5 +1,7 @@
 //! Bounded task-event timeline. Database history remains authoritative.
-use super::*;
+use super::cards::{badge, timestamp};
+use super::state::{text, visible, Agents, Direction, Pane};
+use crate::{protocol::*, view::*};
 const PAGE: usize = 50;
 const SUMMARY_BYTES: usize = 256 * 1024;
 const BOOKMARKS: usize = 64;

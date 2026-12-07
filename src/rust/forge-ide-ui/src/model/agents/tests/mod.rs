@@ -1,4 +1,8 @@
+use super::cards::*;
+use super::pipeline_diagram::project_pipeline_diagram;
+use super::presentation::group_counter;
 use super::*;
+use crate::{protocol::*, view::*};
 
 const TASK: &str = "11111111-1111-4111-8111-111111111111";
 const ATTEMPT: &str = "22222222-2222-4222-8222-222222222222";

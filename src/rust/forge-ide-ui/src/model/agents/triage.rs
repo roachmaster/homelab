@@ -1,6 +1,11 @@
 //! Read-only task triage. All decisions and capabilities remain in the workflow
 //! and existing action guards; this module only explains their accepted state.
-use super::*;
+use super::cards::{badge, review_stage, task_badge};
+use super::delivery;
+use super::presentation::relative_time;
+use super::stage_diagram;
+use super::state::{text, visible, Agents};
+use crate::{protocol::*, view::*};
 
 forge_macros::render_template!(
     "forge-ide-ui/resources/triage_tables.yaml",

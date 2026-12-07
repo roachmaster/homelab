@@ -1,4 +1,6 @@
-use super::*;
+use super::cards::json_text_size;
+use super::state::Agents;
+use crate::protocol::*;
 
 impl Agents {
     pub(super) fn clear_result(&mut self) {

@@ -1,5 +1,9 @@
 //! Read-only lifecycle presentation; no projection grants execution authority.
-use super::*;
+use super::cards::badge;
+use super::presentation::relative_time;
+use super::state::{text, visible, Agents, Pane};
+use super::workflow;
+use crate::{protocol::*, view::*};
 
 pub(super) fn delivery_badge(d: &WorkDelivery) -> BadgeView {
     if let Some(event) = d.repair.retry_event.as_ref().filter(|event| {
