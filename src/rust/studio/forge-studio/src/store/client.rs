@@ -1,8 +1,11 @@
 //! Studio store `IoClient` contract and the PostgreSQL adapter.
 
+#[cfg(feature = "server")]
 use forge_core::io_client::IoClient;
 
+#[cfg(feature = "server")]
 use super::error::StoreError;
+#[cfg(feature = "server")]
 use super::facade::Store;
 use super::rows::BuildRow;
 
@@ -48,10 +51,12 @@ pub enum StudioStoreResponse {
 }
 
 /// Production Studio PostgreSQL `IoClient` adapter wrapping `crate::store::Store`.
+#[cfg(feature = "server")]
 pub struct PgStudioStoreClient {
     store: Store,
 }
 
+#[cfg(feature = "server")]
 impl PgStudioStoreClient {
     pub fn new(dsn: String) -> Self {
         Self {
@@ -68,6 +73,7 @@ impl PgStudioStoreClient {
     }
 }
 
+#[cfg(feature = "server")]
 impl IoClient for PgStudioStoreClient {
     type Request = StudioStoreRequest;
     type Response = StudioStoreResponse;
@@ -78,6 +84,7 @@ impl IoClient for PgStudioStoreClient {
     }
 }
 
+#[cfg(feature = "server")]
 impl IoClient for Store {
     type Request = StudioStoreRequest;
     type Response = StudioStoreResponse;

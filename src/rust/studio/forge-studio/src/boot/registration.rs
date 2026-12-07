@@ -6,7 +6,9 @@
 
 use crate::artifact::path_ok;
 use crate::store::StoreError;
+#[cfg(feature = "server")]
 use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
+#[cfg(feature = "server")]
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
@@ -14,7 +16,9 @@ use forge_core::provider::Factory;
 use std::path::PathBuf;
 
 pub use super::config::{BootError, Config};
-pub use crate::store::{PgStudioStoreClient, StudioStoreRequest, StudioStoreResponse};
+#[cfg(feature = "server")]
+pub use crate::store::PgStudioStoreClient;
+pub use crate::store::{StudioStoreRequest, StudioStoreResponse};
 
 pub const GROUP_ID: &str = "forge.studio";
 pub const STORE_BINDING: &str = "forge.studio.store";
@@ -76,11 +80,13 @@ impl IoClient for SystemStudioArtifacts {
 }
 
 /// Repeatable `Factory` for `PgStudioStoreClient`.
+#[cfg(feature = "server")]
 #[derive(Clone)]
 pub struct StoreFactory {
     pub(super) dsn: String,
 }
 
+#[cfg(feature = "server")]
 impl Factory<PgStudioStoreClient> for StoreFactory {
     type Error = BootError;
 
@@ -132,6 +138,7 @@ impl<T: Clone> Factory<T> for InjectedFactory<T> {
 }
 
 /// Cohesive factory bundle returned by `Frozen::into_factories()` for `boot::register`.
+#[cfg(feature = "server")]
 #[derive(Clone)]
 pub struct Factories {
     pub store: StoreFactory,
@@ -146,6 +153,7 @@ pub struct GenericFactories<S, A> {
 }
 
 /// Effect-free production registrar for `forge-studio`.
+#[cfg(feature = "server")]
 pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
     PreparedGroup::new(
@@ -191,12 +199,14 @@ where
 }
 
 /// Facade-bound factory bundle returned by [`register_with_facade`].
+#[cfg(feature = "server")]
 #[derive(Clone)]
 pub struct FacadeFactories {
     pub store: StoreFactory,
     pub artifact: ArtifactFactory,
 }
 
+#[cfg(feature = "server")]
 impl FacadeFactories {
     pub fn build_preview(
         &self,
@@ -211,6 +221,7 @@ impl FacadeFactories {
 
 /// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
 /// at `Registry::freeze()`.
+#[cfg(feature = "server")]
 pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
     config.validate()?;
     PreparedGroup::new(

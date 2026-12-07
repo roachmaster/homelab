@@ -1,5 +1,6 @@
 //! Admission errors and field checks for Studio requests.
 
+#[cfg(feature = "server")]
 use serde_json::Value;
 
 use crate::store::StoreError;
@@ -18,12 +19,15 @@ impl Rejected {
     }
 }
 
+#[cfg(feature = "server")]
 pub(super) type ServiceResult<T> = Result<T, Rejected>;
 
+#[cfg(feature = "server")]
 pub(super) fn invalid() -> Rejected {
     Rejected::new(400, "invalid_request")
 }
 
+#[cfg(feature = "server")]
 pub(super) fn not_found() -> Rejected {
     Rejected::new(404, "not_found")
 }
@@ -75,6 +79,7 @@ pub fn intent_ok(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
 }
 
+#[cfg(feature = "server")]
 pub(super) fn checked_keys(
     body: &Value,
     required: &[&str],
@@ -94,6 +99,7 @@ pub(super) fn checked_keys(
     Ok(())
 }
 
+#[cfg(feature = "server")]
 pub(super) fn is_int(value: &Value) -> bool {
     value.is_i64() || value.is_u64()
 }

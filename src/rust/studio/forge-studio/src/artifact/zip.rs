@@ -1,5 +1,6 @@
 //! Stored-only zip writer and reader for preview artifacts.
 
+#[cfg(any(test, feature = "server"))]
 pub(super) fn zip_write(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
@@ -98,6 +99,7 @@ pub(super) fn zip_read(content: &[u8], wanted: &str) -> Option<Vec<u8>> {
     None
 }
 
+#[cfg(any(test, feature = "server"))]
 fn crc32(data: &[u8]) -> u32 {
     let mut table = [0u32; 256];
     for (index, entry) in table.iter_mut().enumerate() {

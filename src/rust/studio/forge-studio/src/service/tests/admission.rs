@@ -1,16 +1,24 @@
 //! Tests Studio admission and response rendering with scripted store calls.
 
+#[cfg(feature = "server")]
 use std::cell::RefCell;
+#[cfg(feature = "server")]
 use std::collections::VecDeque;
+#[cfg(feature = "server")]
 use std::path::PathBuf;
 
+#[cfg(feature = "server")]
 use forge_core::io_client::IoClient;
+#[cfg(feature = "server")]
 use serde_json::{json, Value};
 
-use crate::artifact;
-use crate::boot::{StudioStoreRequest, StudioStoreResponse};
-use crate::store::{BuildRow, Store, StoreError};
 use super::super::*;
+#[cfg(feature = "server")]
+use crate::artifact;
+#[cfg(feature = "server")]
+use crate::boot::{StudioStoreRequest, StudioStoreResponse};
+#[cfg(feature = "server")]
+use crate::store::{BuildRow, Store, StoreError};
 
 #[test]
 fn strict_json_rejects_duplicates() {
@@ -31,6 +39,7 @@ fn validators() {
     assert!(!intent_ok(""));
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn source_recipe_shape() {
     let project = Project {
@@ -46,6 +55,7 @@ fn source_recipe_shape() {
 }
 
 // Catalog admission and receipt rendering run without a PostgreSQL fixture.
+#[cfg(feature = "server")]
 fn studio_project(project: &str, revision: &str) -> Value {
     json!({
         "node": "local",
@@ -56,6 +66,7 @@ fn studio_project(project: &str, revision: &str) -> Value {
     })
 }
 
+#[cfg(feature = "server")]
 fn studio_with_catalog(projects: Vec<Value>) -> Service {
     Service {
         store: Store::new("offline test: no database access".into()),
@@ -65,6 +76,7 @@ fn studio_with_catalog(projects: Vec<Value>) -> Service {
     }
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn catalog_dispatch_returns_declared_projects_in_order_and_hides_local_paths() {
     let revision = "a".repeat(40);
@@ -109,6 +121,7 @@ fn catalog_dispatch_returns_declared_projects_in_order_and_hides_local_paths() {
     );
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn dispatch_rejects_unbound_build_before_reaching_the_store() {
     let revision = "a".repeat(40);
@@ -167,6 +180,7 @@ fn dispatch_rejects_unbound_build_before_reaching_the_store() {
     }
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn build_view_binds_a_completed_artifact_to_its_preview_token() {
     let revision = "a".repeat(40);
@@ -226,13 +240,17 @@ fn build_view_binds_a_completed_artifact_to_its_preview_token() {
     ));
 }
 
+#[cfg(feature = "server")]
 const BUILD: &str = "12345678-1234-1234-1234-123456789012";
 
+#[cfg(feature = "server")]
 type StoreStep = (StudioStoreRequest, Result<StudioStoreResponse, StoreError>);
 
+#[cfg(feature = "server")]
 #[derive(Default)]
 struct ScriptedStore(RefCell<VecDeque<StoreStep>>);
 
+#[cfg(feature = "server")]
 impl IoClient for ScriptedStore {
     type Request = StudioStoreRequest;
     type Response = StudioStoreResponse;
@@ -249,6 +267,7 @@ impl IoClient for ScriptedStore {
     }
 }
 
+#[cfg(feature = "server")]
 fn scripted_service(steps: impl IntoIterator<Item = StoreStep>) -> Service<ScriptedStore> {
     let declared = studio_with_catalog(vec![studio_project("alpha", &"a".repeat(40))]);
     Service {
@@ -259,6 +278,7 @@ fn scripted_service(steps: impl IntoIterator<Item = StoreStep>) -> Service<Scrip
     }
 }
 
+#[cfg(feature = "server")]
 fn row(state: &str, sequence: i32) -> BuildRow {
     BuildRow {
         build_id: BUILD.into(),
@@ -280,6 +300,7 @@ fn row(state: &str, sequence: i32) -> BuildRow {
     }
 }
 
+#[cfg(feature = "server")]
 fn status_request(after_sequence: i32) -> StudioStoreRequest {
     StudioStoreRequest::Status {
         node_alias: "local".into(),
@@ -289,11 +310,13 @@ fn status_request(after_sequence: i32) -> StudioStoreRequest {
     }
 }
 
+#[cfg(feature = "server")]
 fn build_request(kind: &str) -> Value {
     json!({"kind":kind,"request_id":"wire-1",
         "project":{"node":"local","project":"alpha"},"build_id":BUILD})
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn dispatch_binds_build_intent_and_catalog_revision_before_rendering_the_receipt() {
     let revision = "a".repeat(40);
@@ -331,6 +354,7 @@ fn dispatch_binds_build_intent_and_catalog_revision_before_rendering_the_receipt
     assert!(service.store.0.borrow().is_empty());
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn dispatch_replays_status_after_the_declared_cursor_and_cancels_the_same_build() {
     let service = scripted_service([
@@ -373,6 +397,7 @@ fn dispatch_replays_status_after_the_declared_cursor_and_cancels_the_same_build(
     assert!(service.store.0.borrow().is_empty());
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn dispatch_preserves_artifact_absence_and_masks_store_diagnostics() {
     let digest = "d".repeat(64);

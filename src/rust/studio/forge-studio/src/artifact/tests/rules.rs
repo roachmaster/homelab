@@ -3,9 +3,12 @@
 use super::super::limits::suffix_of;
 use super::super::zip::{zip_read, zip_write};
 use super::super::*;
+#[cfg(feature = "server")]
 use std::path::Path;
+#[cfg(feature = "server")]
 use std::time::Duration;
 
+#[cfg(feature = "server")]
 use forge_clients::process::{EnvPolicy, StdioPolicy, TimeoutPolicy};
 
 #[test]
@@ -40,6 +43,7 @@ fn zip_round_trip() {
     );
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn signature_window() {
     let secret = b"studio-preview-secret-0123456789";
@@ -57,6 +61,7 @@ fn signature_window() {
     assert!(!valid_signature(secret, &digest, "bad", Some(1_000)));
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn read_archive_with_pins_git_hygiene_cap_and_timeout() {
     let double = forge_clients::process::boot::memory::MemoryProcessClient::new();

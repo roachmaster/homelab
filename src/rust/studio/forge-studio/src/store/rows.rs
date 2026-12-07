@@ -1,5 +1,6 @@
 //! Build and event rows decoded from `forge_game`.
 
+#[cfg(feature = "server")]
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub struct BuildRow {
     pub events: Vec<EventRow>,
 }
 
+#[cfg(feature = "server")]
 pub(super) fn row_to_build(row: &tokio_postgres::Row) -> BuildRow {
     let build_id: Uuid = row.get("build_id");
     let attempt_token: Option<Uuid> = row.get("attempt_token");

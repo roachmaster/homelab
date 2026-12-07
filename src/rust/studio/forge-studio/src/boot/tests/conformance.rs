@@ -1,16 +1,24 @@
 //! Boot registry and factory conformance tests for `forge-studio`.
 
 use crate::boot::memory::{self, MemorySeed, MemoryStudioArtifacts, MemoryStudioStore};
+#[cfg(feature = "server")]
 use crate::boot::{
-    register, register_with, register_with_facade, BootError, Config, StudioArtifactRequest,
-    StudioArtifactResponse, StudioStoreRequest, StudioStoreResponse, ARTIFACT_BINDING, GROUP_ID,
-    STORE_BINDING,
+    register, register_with_facade, BootError, ARTIFACT_BINDING, GROUP_ID, STORE_BINDING,
+};
+use crate::boot::{
+    register_with, Config, StudioArtifactRequest, StudioArtifactResponse, StudioStoreRequest,
+    StudioStoreResponse,
 };
 use crate::store::BuildRow;
+#[cfg(feature = "server")]
 use forge_clients::boot::FACADE_BINDING;
+#[cfg(feature = "server")]
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
-use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton, Transient};
+use forge_core::bootstrap::Registry;
+#[cfg(feature = "server")]
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, ValidationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 
 fn sample_build(id: &str) -> BuildRow {
     BuildRow {
@@ -31,6 +39,7 @@ fn sample_build(id: &str) -> BuildRow {
 }
 
 // Conformance Test 1: register() performs zero I/O
+#[cfg(feature = "server")]
 #[test]
 fn conformance_register_performs_zero_io() {
     let bad = Config::new("", "/var/lib/forge/studio");
@@ -50,6 +59,7 @@ fn conformance_register_performs_zero_io() {
 }
 
 // Conformance Test 2: duplicate group/binding rejection preserves Registry
+#[cfg(feature = "server")]
 #[test]
 fn conformance_duplicate_rejection_preserves_registry() {
     let reg = Registry::new()
@@ -79,6 +89,7 @@ fn conformance_duplicate_rejection_preserves_registry() {
 }
 
 // Conformance Test 3: downstream consumer requiring Studio bindings fails when missing/misordered
+#[cfg(feature = "server")]
 #[test]
 fn conformance_missing_or_misordered_requires_fails_at_freeze() {
     let consumer = || {
@@ -162,6 +173,7 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
     assert_eq!(mem.group_count(), 1);
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn facade_registration_requires_process_binding_and_runs_over_spy_memory() {
     use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
