@@ -14,11 +14,6 @@ string_arrays:
       - forge-target-node
       - forge-target-incarnation
       - forge-expires-unix-ms
-  - name: RESERVED_PREFIXES
-    items:
-      - /forge/v1
-      - /api
-      - /cdn-cgi
   - name: AGENTS_REDIRECT_PATHS
     items:
       - /agents

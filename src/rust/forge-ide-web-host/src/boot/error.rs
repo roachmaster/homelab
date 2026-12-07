@@ -52,6 +52,15 @@ impl From<forge_web_host::session::SessionError> for HostError {
     }
 }
 
+impl From<forge_web_host::assets::AssetError> for HostError {
+    fn from(e: forge_web_host::assets::AssetError) -> Self {
+        match e {
+            forge_web_host::assets::AssetError::Configuration(msg) => Self::Configuration(msg),
+            forge_web_host::assets::AssetError::Assembly => Self::Assembly,
+        }
+    }
+}
+
 /// Typed startup failure preserving configuration, registration, and construction causes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootError {

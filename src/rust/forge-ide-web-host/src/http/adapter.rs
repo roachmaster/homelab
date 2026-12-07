@@ -154,32 +154,7 @@ fn asset_response(assets: &crate::assets::Assets, r: Request) -> Response {
         }
         return Response::redirect("/#agents", r.method == "HEAD");
     }
-    let asset = assets
-        .get(&r.path)
-        .map(|(mime, body)| (mime, body.to_vec()))
-        .or_else(|| {
-            assets
-                .archived_level(&r.path)
-                .map(|body| ("application/json", body))
-        });
-    if let Some((mime, body)) = asset {
-        if r.method != "GET" && r.method != "HEAD" {
-            return Response::method_not_allowed("GET, HEAD");
-        }
-        Response {
-            status: 200,
-            mime,
-            body,
-            cookie: None,
-            allow: None,
-            location: None,
-            head: r.method == "HEAD",
-        }
-    } else if r.is_stale_document_navigation(RESERVED_PREFIXES) {
-        Response::redirect("/", r.method == "HEAD")
-    } else {
-        Response::error(404, "not_found")
-    }
+    assets.serve_request(&r)
 }
 
 fn workspace_command(
