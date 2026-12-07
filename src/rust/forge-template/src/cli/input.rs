@@ -3,7 +3,7 @@
 
 use super::{
     catalog::{HELP_ROUTE, METHODS_ROUTE, RENDER_ROUTE},
-    CliError,
+    error::CliError,
 };
 use forge_core::ingress::Payload;
 use std::{ffi::OsString, path::PathBuf};

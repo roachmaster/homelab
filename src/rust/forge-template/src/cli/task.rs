@@ -1,9 +1,9 @@
 //! Command-owned orchestration. I/O clients receive prepared boundary requests;
 //! a narrow typed construction port is injected instead of a service locator.
 use super::{
+    error::CliError,
     input::{RenderRequest, Scalar, Source},
     io::{ReadSource, SourceError},
-    CliError,
 };
 use crate::{
     assembly::{RenderConfig, Renderer},
