@@ -7,10 +7,11 @@ pub mod bridge;
 pub mod http;
 pub mod ledger;
 mod log_retention;
-pub mod manifest;
+mod pipeline;
 pub mod supervisor;
 
 pub use boot::config;
+pub use pipeline::manifest;
 pub use boot::{
     register, BootError, CiServiceFactory, CiServiceRecipe, RunningCiService, GROUP_ID,
     SERVICE_BINDING,
