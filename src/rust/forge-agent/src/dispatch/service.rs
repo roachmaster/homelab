@@ -1,5 +1,3 @@
-//! Application-owned sum and policy. Transport supplies verified context; no
-//! arbitrary subject constructor is exposed by this application.
 use crate::config::Grants;
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
 use forge_core::ingress::{
@@ -196,7 +194,7 @@ pub(crate) struct Service {
     bridge: Bridge<'static, AgentCommand, Context, AgentResult, RemoteError, Admission>,
 }
 #[cfg(test)]
-struct NoSources;
+pub(super) struct NoSources;
 #[cfg(test)]
 impl IoClient for NoSources {
     type Request = SourceSelection;
@@ -387,7 +385,7 @@ impl Service {
     ) -> Result<AgentReply, RemoteError> {
         self.dispatch_inner(call, peer.subject(), peer.deadline())
     }
-    fn dispatch_inner(
+    pub(super) fn dispatch_inner(
         &self,
         call: AgentRequest,
         subject: &str,
@@ -449,7 +447,3 @@ impl Service {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "dispatch_test.rs"]
-mod tests;
