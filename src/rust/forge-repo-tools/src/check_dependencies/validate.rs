@@ -43,6 +43,29 @@ pub(super) fn find_dep<'a>(pkg: &'a Value, name: &str) -> Option<&'a Value> {
         .find(|d| d.get("name").and_then(Value::as_str) == Some(name))
 }
 
+fn expected_local_package_path(
+    packages: &BTreeMap<String, Value>,
+    rust_root: &Path,
+    target: &str,
+) -> Result<PathBuf, RepoToolError> {
+    if let Some(manifest_path) = packages
+        .get(target)
+        .and_then(|pkg| pkg.get("manifest_path"))
+        .and_then(Value::as_str)
+    {
+        let parent = Path::new(manifest_path)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| {
+                RepoToolError::Violation(format!(
+                    "Invalid manifest_path for local package {target}: {manifest_path}"
+                ))
+            })?;
+        return Ok(canonical_or_normalized(parent));
+    }
+    Ok(canonical_or_normalized(&rust_root.join(target)))
+}
+
 /// Validate workspace package metadata against the local DAG, external crate allowlist,
 /// and feature-isolation invariants.
 pub fn validate_packages(
@@ -89,7 +112,7 @@ pub fn validate_packages(
                     "Forbidden dependency: {name} -> {target} ({kind})"
                 )));
             }
-            let expected_path = canonical_or_normalized(&rust_root.join(target));
+            let expected_path = expected_local_package_path(packages, rust_root, target)?;
             let dep_path = dep.get("path").and_then(Value::as_str);
             if dep_path.is_none_or(|p| canonical_or_normalized(Path::new(p)) != expected_path) {
                 return Err(RepoToolError::Violation(format!(

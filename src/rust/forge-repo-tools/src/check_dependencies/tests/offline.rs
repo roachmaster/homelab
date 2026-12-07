@@ -19,6 +19,14 @@ fn local_dep(rust_root: &Path, name: &str, optional: bool) -> Value {
     })
 }
 
+fn manifest_path_for(rust_root: &Path, rel_dir: &str) -> String {
+    rust_root
+        .join(rel_dir)
+        .join("Cargo.toml")
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
     let mut pkgs = BTreeMap::new();
     for &name in WORKSPACE_MEMBERS {
@@ -26,6 +34,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
             name.to_string(),
             json!({
                 "name": name,
+                "manifest_path": manifest_path_for(rust_root, name),
                 "dependencies": [],
                 "features": { "default": [] },
                 "targets": [{ "name": name, "kind": ["lib"] }],
@@ -36,6 +45,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-ci-common".into(),
         json!({
             "name": "forge-ci-common",
+            "manifest_path": manifest_path_for(rust_root, "forge-ci-common"),
             "features": { "default": [] },
             "dependencies": [
                 { "name": "ureq", "kind": null, "source": "registry+https://crates.io", "optional": true },
@@ -48,6 +58,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-local".into(),
         json!({
             "name": "forge-local",
+            "manifest_path": manifest_path_for(rust_root, "forge-local"),
             "features": { "default": [], "jobs": [] },
             "dependencies": [local_dep(rust_root, "forge-ci-common", true)],
             "targets": [{ "name": "forge-local", "kind": ["lib"] }],
@@ -57,6 +68,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-terminal".into(),
         json!({
             "name": "forge-terminal",
+            "manifest_path": manifest_path_for(rust_root, "forge-terminal"),
             "features": {
                 "default": [],
                 "durable-jobs": ["dep:forge-jobs", "dep:ctrlc", "dep:nix"],
@@ -73,6 +85,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-clients".into(),
         json!({
             "name": "forge-clients",
+            "manifest_path": manifest_path_for(rust_root, "forge-clients"),
             "features": { "default": [] },
             "dependencies": [
                 { "name": "nix", "kind": null, "source": "registry+https://crates.io", "optional": true },
@@ -84,6 +97,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-ide-web".into(),
         json!({
             "name": "forge-ide-web",
+            "manifest_path": manifest_path_for(rust_root, "forge-ide-web"),
             "features": { "default": [] },
             "dependencies": [
                 local_dep(rust_root, "forge-template", true),
@@ -97,6 +111,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-ide".into(),
         json!({
             "name": "forge-ide",
+            "manifest_path": manifest_path_for(rust_root, "forge-ide"),
             "features": { "default": [], "cli": [] },
             "dependencies": [
                 { "name": "serde_yaml_ng", "kind": null, "source": "registry+https://crates.io", "optional": true },
@@ -112,6 +127,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-remote-https".into(),
         json!({
             "name": "forge-remote-https",
+            "manifest_path": manifest_path_for(rust_root, "forge-remote-https"),
             "features": { "default": [] },
             "dependencies": [local_dep(rust_root, "forge-ide", true)],
             "targets": [{ "name": "forge-remote-https", "kind": ["lib"] }],
@@ -121,6 +137,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         "forge-template".into(),
         json!({
             "name": "forge-template",
+            "manifest_path": manifest_path_for(rust_root, "forge-template"),
             "features": { "default": [], "cli": [] },
             "dependencies": [local_dep(rust_root, "forge-core", false)],
             "targets": [
@@ -228,4 +245,24 @@ pub(crate) fn run_cargo_reports_nonzero_exit_and_bad_json() {
     proc.push_response(0, b"not-json", b"");
     let err = check_dependencies(&proc, Path::new("/r")).unwrap_err();
     assert!(err.to_string().contains("cargo metadata JSON"));
+}
+
+#[test]
+pub(crate) fn validate_packages_resolves_nested_sub_compartment_manifest_paths() {
+    let root = Path::new("/repo/src/rust");
+    let mut nested = valid_packages(root);
+    nested.get_mut("forge-core").unwrap()["manifest_path"] =
+        json!(manifest_path_for(root, "kernel/forge-core"));
+
+    // Pointing to the old flat path must fail once manifest_path is under kernel/.
+    assert!(validate_packages(&nested, root).is_err());
+
+    // Updating forge-template's local dependency path to match kernel/forge-core passes.
+    nested.get_mut("forge-template").unwrap()["dependencies"][0]["path"] =
+        json!(root.join("kernel/forge-core").to_string_lossy());
+    assert!(validate_packages(&nested, root).is_ok());
+
+    // An invalid empty manifest_path fails closed.
+    nested.get_mut("forge-core").unwrap()["manifest_path"] = json!("");
+    assert!(validate_packages(&nested, root).is_err());
 }
