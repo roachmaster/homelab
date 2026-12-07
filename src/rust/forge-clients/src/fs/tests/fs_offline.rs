@@ -1,6 +1,4 @@
-use super::memory::MemoryFsClient;
-use super::system::SystemFsClient;
-use super::types::{FsConfig, FsRequest, FsResponse};
+use crate::fs::{FsConfig, FsRequest, FsResponse, MemoryFsClient, SystemFsClient};
 use forge_core::io_client::IoClient;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};

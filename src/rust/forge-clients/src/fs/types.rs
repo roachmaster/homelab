@@ -4,6 +4,9 @@ use std::error::Error;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+/// Binding identifier published when the `fs` client is enabled in `FacadeConfig`.
+pub const FS_BINDING: &str = "forge.clients.fs";
+
 pub(super) fn valid_protected_report_path(path: &Path) -> bool {
     path.is_absolute()
         && path.file_name().is_some()

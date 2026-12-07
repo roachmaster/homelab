@@ -19,10 +19,10 @@ mod native {
     };
 
     /// Release the open-file-description lock even if a forked child still holds a copy.
-    struct WriterLock<'a>(&'a File);
+    pub(in crate::fs) struct WriterLock<'a>(&'a File);
 
     impl<'a> WriterLock<'a> {
-        fn acquire(dir: &'a File) -> Result<Self, FsError> {
+        pub(in crate::fs) fn acquire(dir: &'a File) -> Result<Self, FsError> {
             dir.try_lock().map_err(error)?;
             Ok(Self(dir))
         }
@@ -108,30 +108,10 @@ mod native {
             .and_then(|_| fsync(&dir))
             .map_err(error)
     }
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn writer_scope_releases_ownership_while_an_inherited_descriptor_is_still_open() {
-            let (fd, path) =
-                nix::unistd::mkstemp(&std::env::temp_dir().join("forge-transfer-XXXXXX")).unwrap();
-            let first = File::from(fd);
-            let second = File::open(&path).unwrap();
-            std::fs::remove_file(path).unwrap();
-            let inherited = first.try_clone().unwrap();
-            let writer = WriterLock::acquire(&first).unwrap();
-            assert!(WriterLock::acquire(&second).is_err());
-            drop(writer);
-            let next =
-                WriterLock::acquire(&second).expect("completed writer relinquishes the lock");
-            drop(inherited);
-            assert!(WriterLock::acquire(&first).is_err());
-            drop(next);
-            assert!(WriterLock::acquire(&first).is_ok());
-        }
-    }
 }
+
+#[cfg(all(test, unix))]
+pub(super) use native::WriterLock;
 
 pub(super) fn read(path: &Path, expected: usize) -> Result<Vec<u8>, FsError> {
     #[cfg(unix)]

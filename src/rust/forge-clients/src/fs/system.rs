@@ -566,7 +566,3 @@ fn copy_tree_impl(from: &Path, to: &Path, skip_names: &[String]) -> Result<(), F
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "system_test.rs"]
-mod tests;
