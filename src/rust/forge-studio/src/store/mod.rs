@@ -5,6 +5,7 @@
 //! deliberately does not use the forge_agent adapter.
 
 mod admission;
+mod client;
 mod error;
 mod facade;
 mod history;
@@ -13,6 +14,7 @@ mod rows;
 mod session;
 mod strategies;
 
+pub use client::{PgStudioStoreClient, StudioStoreRequest, StudioStoreResponse};
 pub use error::{StoreError, StoreResult};
 pub use facade::Store;
 pub use lease::{LEASE_SECONDS, MAX_ATTEMPTS};

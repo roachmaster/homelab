@@ -1,7 +1,11 @@
-//! Studio store, artifact client, and service registration.
+//! Artifact client and service registration.
+//!
+//! The store `IoClient` lives in `crate::store` and is re-exported here so
+//! `boot::StudioStoreRequest`, `boot::StudioStoreResponse`, and
+//! `boot::PgStudioStoreClient` stay stable.
 
 use crate::artifact::path_ok;
-use crate::store::{BuildRow, Store, StoreError};
+use crate::store::StoreError;
 use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::PreparedGroup;
@@ -10,135 +14,11 @@ use forge_core::provider::Factory;
 use std::path::PathBuf;
 
 pub use super::config::{BootError, Config};
+pub use crate::store::{PgStudioStoreClient, StudioStoreRequest, StudioStoreResponse};
 
 pub const GROUP_ID: &str = "forge.studio";
 pub const STORE_BINDING: &str = "forge.studio.store";
 pub const ARTIFACT_BINDING: &str = "forge.studio.artifact";
-
-/// Prepared Studio store operation over `forge_game`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StudioStoreRequest {
-    Submit {
-        project: (String, String),
-        revision: String,
-        profile: String,
-        intent: String,
-        max_builds: i32,
-        approved_revision: String,
-        source_recipe: String,
-    },
-    Status {
-        node_alias: String,
-        project_alias: String,
-        build_id: String,
-        after_sequence: i32,
-    },
-    Cancel {
-        project: (String, String),
-        build_id: String,
-    },
-    Claim,
-    Renew(Box<BuildRow>),
-    Finish {
-        claim: Box<BuildRow>,
-        artifact: Option<(String, i64)>,
-    },
-}
-
-/// Typed outcome from a `StudioStoreRequest`.
-#[derive(Clone, Debug)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Keep the existing owned BuildRow response compatible without boxing each store reply"
-)]
-pub enum StudioStoreResponse {
-    Build(Option<BuildRow>),
-    LeaseUpdated(bool),
-}
-
-/// Production Studio PostgreSQL `IoClient` adapter wrapping `crate::store::Store`.
-pub struct PgStudioStoreClient {
-    store: Store,
-}
-
-impl PgStudioStoreClient {
-    pub fn new(dsn: String) -> Self {
-        Self {
-            store: Store::new(dsn),
-        }
-    }
-
-    pub fn store(&self) -> &Store {
-        &self.store
-    }
-
-    pub fn into_store(self) -> Store {
-        self.store
-    }
-}
-
-impl IoClient for PgStudioStoreClient {
-    type Request = StudioStoreRequest;
-    type Response = StudioStoreResponse;
-    type Error = StoreError;
-
-    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        self.store.execute(request)
-    }
-}
-
-impl IoClient for Store {
-    type Request = StudioStoreRequest;
-    type Response = StudioStoreResponse;
-    type Error = StoreError;
-
-    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        match request {
-            StudioStoreRequest::Submit {
-                project,
-                revision,
-                profile,
-                intent,
-                max_builds,
-                approved_revision,
-                source_recipe,
-            } => self
-                .submit(
-                    &project,
-                    &revision,
-                    &profile,
-                    &intent,
-                    max_builds,
-                    &approved_revision,
-                    &source_recipe,
-                )
-                .map(|build| StudioStoreResponse::Build(Some(build))),
-            StudioStoreRequest::Status {
-                node_alias,
-                project_alias,
-                build_id,
-                after_sequence,
-            } => self
-                .status(&(node_alias, project_alias), &build_id, after_sequence)
-                .map(|b| StudioStoreResponse::Build(Some(b))),
-            StudioStoreRequest::Cancel { project, build_id } => self
-                .cancel(&project, &build_id)
-                .map(|build| StudioStoreResponse::Build(Some(build))),
-            StudioStoreRequest::Claim => self.claim().map(StudioStoreResponse::Build),
-            StudioStoreRequest::Renew(claim) => {
-                self.renew(&claim).map(StudioStoreResponse::LeaseUpdated)
-            }
-            StudioStoreRequest::Finish { claim, artifact } => self
-                .finish(
-                    &claim,
-                    artifact
-                        .as_ref()
-                        .map(|(digest, size)| (digest.as_str(), *size)),
-                )
-                .map(StudioStoreResponse::LeaseUpdated),
-        }
-    }
-}
 
 /// Prepared Studio artifact read/validate request.
 #[derive(Clone, Debug, PartialEq, Eq)]
