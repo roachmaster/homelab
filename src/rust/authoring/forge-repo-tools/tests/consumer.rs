@@ -266,7 +266,7 @@ fn process_exec_and_style_check_run_through_injected_ports() {
             "fn run() { std::process::Command::new(\"sh\"); }\n",
         ),
         (
-            "/repo/src/rust/forge-ide-web/ui/theme.yaml",
+            "/repo/src/rust/portal/forge-portal-web/ui/theme.yaml",
             "theme: dark\r\ntheme: light\r\n",
         ),
         ("/repo/src/rust/forge-demo/src/a.rs", "fn main() {}\n"),

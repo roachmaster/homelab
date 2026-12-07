@@ -20,14 +20,14 @@ fn oversized_diff_triggers_split_into_area_slices() {
         numstat.push_str(&format!("10\t2\tsrc/rust/runtime/forge-work/src/f{i}.rs\n"));
     }
     for i in 0..18 {
-        numstat.push_str(&format!("5\t1\tsrc/rust/forge-ide-ui/src/u{i}.rs\n"));
+        numstat.push_str(&format!("5\t1\tsrc/rust/ui/forge-ui/src/u{i}.rs\n"));
     }
     let stats = parse_git_numstat(&numstat).unwrap();
     let plan = evaluate_diff_size(&stats, &ReviewSizeBudget::default()).unwrap();
     assert_eq!(plan.total_files, 43);
     assert!(plan.needs_split);
     assert_eq!(plan.slices.len(), 2);
-    assert_eq!(plan.slices[0].area, "crate:forge-ide-ui");
+    assert_eq!(plan.slices[0].area, "crate:forge-ui");
     assert!(!plan.slices[0].exceeds_single_slice_budget);
     assert_eq!(plan.slices[1].area, "crate:forge-work");
     assert!(plan.slices[1].exceeds_single_slice_budget);
@@ -106,7 +106,7 @@ fn pre_ci_gate_plans_focused_tests_and_fails_on_missing_config_or_test_error() {
         "global_files": {},
         "modules": [
             {"id": "crate:forge-work", "kind": "rust_crate", "path": "src/rust/runtime/forge-work", "portal_member": false, "files": [{"path": "src/rust/runtime/forge-work/src/queue.rs", "sha256": "1"}]},
-            {"id": "crate:forge-host", "kind": "rust_crate", "path": "src/rust/forge-host", "portal_member": false, "files": [{"path": "src/rust/forge-host/src/lib.rs", "sha256": "2"}]}
+            {"id": "crate:forge-host", "kind": "rust_crate", "path": "src/rust/control-plane/forge-host", "portal_member": false, "files": [{"path": "src/rust/control-plane/forge-host/src/lib.rs", "sha256": "2"}]}
         ],
         "edges": [{"from": "crate:forge-host", "to": "crate:forge-work", "kind": "normal"}]
     });

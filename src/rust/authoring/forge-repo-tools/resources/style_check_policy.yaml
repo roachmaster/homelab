@@ -4,6 +4,6 @@ string_lists:
     doc:
       - "Portal YAML declarations validated by `portal-style-check`."
     items:
-      - src/rust/forge-ide-web/ui/theme.yaml
-      - src/rust/forge-ide-web/ui/styles.yaml
+      - src/rust/portal/forge-portal-web/ui/theme.yaml
+      - src/rust/ui/forge-ui-web/ui/styles.yaml
       - docs/architecture/forge-ide-system-inventory.yaml

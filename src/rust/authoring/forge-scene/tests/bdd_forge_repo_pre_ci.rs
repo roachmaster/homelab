@@ -100,7 +100,7 @@ fn steps() -> Steps<World> {
                 }
                 for i in 0..18 {
                     stats.push(DiffFileStat {
-                        path: format!("src/rust/forge-ide-ui/src/u{i}.rs"),
+                        path: format!("src/rust/portal/forge-portal-web/src/u{i}.rs"),
                         added: 8,
                         deleted: 1,
                     });

@@ -156,28 +156,15 @@ fn package_has_cdylib(pkg: &Value) -> bool {
 pub(super) fn playtest_wasm_rule(
     packages: &BTreeMap<String, Value>,
 ) -> Option<WasmExpansionRule<'static>> {
-    let package = if packages.contains_key("forge-playtest-web") {
-        "forge-playtest-web"
-    } else if packages.contains_key("forge-ide-web") {
-        "forge-ide-web"
-    } else {
-        return None;
-    };
+    packages.get("forge-playtest-web")?;
     Some(WasmExpansionRule {
-        package,
+        package: "forge-playtest-web",
         allowed_delta: WASM_PLAYTEST_PROFILE,
-        forbidden_native: &["forge-game-runtime", "sha2"],
+        forbidden_native: &["forge-game-engine", "sha2"],
         require_cdylib: false,
         violation_message:
             "Only the playtest runtime and digest verifier may expand the default WASM profile",
     })
-}
-
-/// Resolved native and `wasm32-unknown-unknown` dependency trees for one crate.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct WasmTrees {
-    pub native: BTreeSet<String>,
-    pub wasm: BTreeSet<String>,
 }
 
 pub(super) fn verify_wasm_expansion_rule<P>(
@@ -185,7 +172,7 @@ pub(super) fn verify_wasm_expansion_rule<P>(
     rust_root: &Path,
     packages: &BTreeMap<String, Value>,
     rule: WasmExpansionRule<'_>,
-) -> Result<Option<WasmTrees>, RepoToolError>
+) -> Result<Option<BTreeSet<String>>, RepoToolError>
 where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
@@ -207,7 +194,7 @@ where
     if intersects(&native, rule.forbidden_native) || wasm != expected_wasm {
         return Err(RepoToolError::Violation(rule.violation_message.into()));
     }
-    Ok(Some(WasmTrees { native, wasm }))
+    Ok(Some(wasm))
 }
 
 pub(super) fn verify_zero_wasm_expansion_rules<P>(
@@ -287,35 +274,11 @@ where
     verify_zero_wasm_expansion_rules(proc, rust_root, &packages, ZERO_WASM_EXPANSION_RULES)?;
 
     if let Some(playtest_rule) = playtest_wasm_rule(&packages) {
-        let portable =
-            if playtest_rule.package == "forge-ide-web" && packages.contains_key("forge-ide-ui") {
-                Some(consumer_tree(proc, rust_root, "forge-ide-ui", &[])?)
-            } else {
-                None
-            };
-        let Some(WasmTrees {
-            native: web_native,
-            wasm,
-        }) = verify_wasm_expansion_rule(proc, rust_root, &packages, playtest_rule)?
+        let Some(wasm) = verify_wasm_expansion_rule(proc, rust_root, &packages, playtest_rule)?
         else {
             unreachable!("playtest_wasm_rule only selects a present non-cdylib-gated package");
         };
-        if let Some(portable) = portable {
-            let portable_and_web: BTreeSet<String> = portable.union(&web_native).cloned().collect();
-            let portable_and_wasm: BTreeSet<String> = portable.union(&wasm).cloned().collect();
-            if portable_and_web
-                .iter()
-                .any(|n| n.starts_with("forge-") && n != "forge-ide-ui" && n != "forge-ide-web")
-                || intersects(
-                    &portable_and_wasm,
-                    &["cap-std", "tokio", "rustls", "serde_yaml_ng"],
-                )
-            {
-                return Err(RepoToolError::Violation(
-                    "Portable UI/WASM includes native/parser/generator dependencies".into(),
-                ));
-            }
-        } else if intersects(&wasm, &["cap-std", "tokio", "rustls", "serde_yaml_ng"]) {
+        if intersects(&wasm, &["cap-std", "tokio", "rustls", "serde_yaml_ng"]) {
             return Err(RepoToolError::Violation(
                 "Portable UI/WASM includes native/parser/generator dependencies".into(),
             ));

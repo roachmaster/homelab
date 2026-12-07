@@ -136,26 +136,10 @@ pub fn build_compiler_profiles(
             command: cmd_all,
         });
 
-        if selected.iter().any(|c| c == "forge-ide-web") {
-            let mut wasm = vec![
-                "cargo".into(),
-                "clippy".into(),
-                "--manifest-path".into(),
-                manifest_s,
-                "--offline".into(),
-                "--locked".into(),
-                "-p".into(),
-                "forge-ide-web".into(),
-                "--lib".into(),
-                "--no-default-features".into(),
-                "--target".into(),
-                "wasm32-unknown-unknown".into(),
-            ];
-            wasm.extend(DEAD_CODE_CLIPPY_ARGS.iter().map(|s| (*s).to_string()));
-            profiles.push(CompilerProfile {
-                name: "wasm32-forge-ide-web".into(),
-                command: wasm,
-            });
+        for &(package, feature) in crate::ast_graph::PORTAL_WASM_TARGETS {
+            if selected.iter().any(|name| name == package) {
+                profiles.push(wasm_profile(&manifest_s, package, feature));
+            }
         }
         return Ok(profiles);
     }
@@ -262,27 +246,36 @@ pub fn build_compiler_profiles(
         });
     }
 
-    let mut wasm = vec![
+    for &(package, feature) in crate::ast_graph::PORTAL_WASM_TARGETS {
+        profiles.push(wasm_profile(&manifest_s, package, feature));
+    }
+
+    Ok(profiles)
+}
+
+fn wasm_profile(manifest: &str, package: &str, feature: Option<&str>) -> CompilerProfile {
+    let mut command = vec![
         "cargo".into(),
         "clippy".into(),
         "--manifest-path".into(),
-        manifest_s,
+        manifest.into(),
         "--offline".into(),
         "--locked".into(),
         "-p".into(),
-        "forge-ide-web".into(),
+        package.into(),
         "--lib".into(),
         "--no-default-features".into(),
         "--target".into(),
         "wasm32-unknown-unknown".into(),
     ];
-    wasm.extend(DEAD_CODE_CLIPPY_ARGS.iter().map(|s| (*s).to_string()));
-    profiles.push(CompilerProfile {
-        name: "wasm32-forge-ide-web".into(),
-        command: wasm,
-    });
-
-    Ok(profiles)
+    if let Some(feature) = feature {
+        command.extend(["--features".into(), feature.into()]);
+    }
+    command.extend(DEAD_CODE_CLIPPY_ARGS.iter().map(|s| (*s).to_string()));
+    CompilerProfile {
+        name: format!("wasm32-{package}"),
+        command,
+    }
 }
 
 fn run_compiler_layer<P>(

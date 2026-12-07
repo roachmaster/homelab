@@ -425,7 +425,7 @@ fn merge_orchestrate_handles_escalation_reconcile_regenerate_and_stop_on_diverge
                 },
             },
             ClassifiedConflict {
-                path: "src/rust/forge-ide-web/assets/app.js".into(),
+                path: "src/rust/target/ui-assets/app.js".into(),
                 class: ConflictClass::Generated,
                 action: ConflictAction::RegenerateNeverHandMerge,
                 evidence: ConflictEvidence {

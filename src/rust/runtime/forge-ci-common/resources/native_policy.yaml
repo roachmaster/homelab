@@ -20,6 +20,8 @@ all_features_flags:
   - "ALL_FEATURES=1"
   - "NO_DEFAULT_FEATURES=0"
 
+# Variant argv is part of the signed v4 receipt. Make resolves the historical
+# forge-terminal and forge-ide-web package selectors to their surviving crates.
 feature_variants:
   - { identity: remote-https, package: forge-remote-https, features: "", lint: true }
   - { identity: ide-remote, package: forge-ide, features: remote, lint: true }

@@ -307,7 +307,7 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
         ("/forge-repo-tools-graph-fixture/Makefile", "check:\n"),
         (MANIFEST, "[workspace]\n"),
         ("/forge-repo-tools-graph-fixture/docs/design/implementation-status.md", "Implementation status"),
-        ("/forge-repo-tools-graph-fixture/src/rust/forge-ide-web/ui/theme.yaml", "theme: dark"),
+        ("/forge-repo-tools-graph-fixture/src/rust/portal/forge-portal-web/ui/theme.yaml", "theme: dark"),
         ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/helpers.py", "import helpers\nVALUE = 1\n"),
         ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/tests/test_tasks.py", "import helpers as task_helpers\nfrom ..helpers import VALUE\nimport external\n"),
         ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/tests/__pycache__/ignored.py", "import helpers\n"),
@@ -316,9 +316,13 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
     ]);
     let processes = GraphProcesses::new([]);
     let metadata = metadata(vec![
-        package("forge-ide-web-host", "forge-ide-web-host", json!([])),
-        package("forge-ide-web", "forge-ide-web", json!([])),
-        package("forge-asset-cook", "forge-asset-cook", json!([])),
+        package(
+            "forge-asset-pipeline",
+            "game/forge-asset-pipeline",
+            json!([]),
+        ),
+        package("forge-portal-web", "portal/forge-portal-web", json!([])),
+        package("forge-game-scout", "games/forge-game-scout", json!([])),
     ]);
 
     let graph = build_ast_graph(
@@ -341,29 +345,35 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
     assert_eq!(
         assets["files"],
         json!([{
-            "path": "src/rust/forge-ide-web/ui/theme.yaml", "sha256": sha256_hex(b"theme: dark"), "status": "asset",
+            "path": "src/rust/portal/forge-portal-web/ui/theme.yaml", "sha256": sha256_hex(b"theme: dark"), "status": "asset",
         }])
     );
     assert_eq!(
         assets["direct_dependencies"],
         json!([
-            {"id": "crate:forge-asset-cook", "edge_kinds": ["asset"]},
-            {"id": "crate:forge-ide-web", "edge_kinds": ["asset"]},
+            {"id": "crate:forge-game-scout", "edge_kinds": ["asset"]},
+            {"id": "crate:forge-portal-web", "edge_kinds": ["asset"]},
         ])
     );
     let docs = module(&graph, "portal:design-docs");
     assert_eq!(docs["targets"], json!(["build-input"]));
     assert_eq!(
         docs["direct_dependents"],
-        json!([{"id": "crate:forge-ide-web-host", "edge_kinds": ["asset"]}])
+        json!([{"id": "crate:forge-portal-web", "edge_kinds": ["asset"]}])
     );
-    assert_eq!(module(&graph, "crate:forge-ide-web")["portal_member"], true);
     assert_eq!(
-        module(&graph, "crate:forge-asset-cook")["portal_member"],
+        module(&graph, "crate:forge-portal-web")["portal_member"],
+        true
+    );
+    assert_eq!(
+        module(&graph, "crate:forge-asset-pipeline")["portal_member"],
         false
     );
 
-    let test_module = module(&graph, "py:src/resources/deploy/mission-control/service/tests/test_tasks");
+    let test_module = module(
+        &graph,
+        "py:src/resources/deploy/mission-control/service/tests/test_tasks",
+    );
     assert_eq!(test_module["targets"], json!(["test"]));
     assert_eq!(test_module["portal_member"], true);
     assert_eq!(test_module["files"][0]["lines"], 3);
@@ -373,7 +383,10 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
             {"id": "py:src/resources/deploy/mission-control/service/helpers", "edge_kinds": ["import"]},
         ])
     );
-    let helper = module(&graph, "py:src/resources/deploy/mission-control/service/helpers");
+    let helper = module(
+        &graph,
+        "py:src/resources/deploy/mission-control/service/helpers",
+    );
     assert_eq!(helper["direct_dependencies"], json!([]));
     assert_eq!(
         helper["direct_dependents"],
@@ -392,7 +405,7 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
     assert_eq!(graph["modules"].as_array().unwrap().len(), 9);
 
     let updated = MemFs::with_files(&[(
-        "/forge-repo-tools-graph-fixture/src/rust/forge-ide-web/ui/theme.yaml",
+        "/forge-repo-tools-graph-fixture/src/rust/portal/forge-portal-web/ui/theme.yaml",
         "theme: light",
     )]);
     let changed = build_ast_graph(
@@ -631,14 +644,14 @@ fn public_symbol(name: &str, kind: &str) -> Value {
 fn graph_analysis_treats_alias_reexports_method_names_and_ambiguous_short_names_as_evidence() {
     let processes = GraphProcesses::new([]);
     let fs = MemFs::default();
-    let mut root = indexed_file("forge-ide-ui/src/lib.rs");
+    let mut root = indexed_file("ui/forge-ui/src/lib.rs");
     root["modules"] = json!([{"name": "widgets"}, {"name": "alternates"}]);
     root["imports"] = json!([
         {"path": "crate::widgets::Widget", "alias": "PublicWidget", "reexport": true},
         {"path": "crate::widgets::*", "reexport": false},
     ]);
     root["file_references"] = json!(["refresh", "render_item"]);
-    let mut widgets = indexed_file("forge-ide-ui/src/widgets.rs");
+    let mut widgets = indexed_file("ui/forge-ui/src/widgets.rs");
     widgets["declarations"] = json!([
         public_symbol("Widget", "struct"),
         public_symbol("refresh", "function"),
@@ -646,7 +659,7 @@ fn graph_analysis_treats_alias_reexports_method_names_and_ambiguous_short_names_
         public_symbol("unused_formatter", "function"),
     ]);
     widgets["file_references"] = json!(["unused_formatter"]);
-    let mut alternates = indexed_file("forge-ide-ui/src/alternates/mod.rs");
+    let mut alternates = indexed_file("ui/forge-ui/src/alternates/mod.rs");
     alternates["declarations"] = json!([
         public_symbol("render_item", "function"),
         public_symbol("PublicWidget", "type_alias"),
@@ -656,8 +669,8 @@ fn graph_analysis_treats_alias_reexports_method_names_and_ambiguous_short_names_
         &processes,
         Path::new(ROOT),
         Some(metadata(vec![package(
-            "forge-ide-ui",
-            "forge-ide-ui",
+            "forge-ui",
+            "ui/forge-ui",
             json!([]),
         )])),
         Some(json!({"complete": true, "files": [widgets, root, alternates]})),
@@ -672,7 +685,7 @@ fn graph_analysis_treats_alias_reexports_method_names_and_ambiguous_short_names_
     assert_eq!(
         report["advisory_unused_pub_candidates"],
         json!([{
-            "crate": "forge-ide-ui", "file": "src/rust/forge-ide-ui/src/widgets.rs",
+            "crate": "forge-ui", "file": "src/rust/ui/forge-ui/src/widgets.rs",
             "kind": "function", "name": "unused_formatter", "line": 12, "disposition": "advisory",
         }])
     );
@@ -682,7 +695,7 @@ fn graph_analysis_treats_alias_reexports_method_names_and_ambiguous_short_names_
 fn graph_analysis_follows_module_overrides_includes_and_cycles_and_flags_unreached_files() {
     let processes = GraphProcesses::new([]);
     let fs = MemFs::default();
-    let mut root = indexed_file("forge-ide-ui/src/lib.rs");
+    let mut root = indexed_file("ui/forge-ui/src/lib.rs");
     root["modules"] = json!([
         {"name": "platform", "path_override": "default_backend.rs", "attrs": {"cfg_path_overrides": ["unix_backend.rs"]}},
         {"name": "called", "inline_ancestors": [{"name": "client", "cfg_path_overrides": ["alternative"]}]},
@@ -691,30 +704,30 @@ fn graph_analysis_follows_module_overrides_includes_and_cycles_and_flags_unreach
     root["includes"] = json!(["generated.rs"]);
     root["has_item_macros"] = json!(true);
     root["has_dynamic_include"] = json!(true);
-    let mut generated = indexed_file("forge-ide-ui/src/generated.rs");
+    let mut generated = indexed_file("ui/forge-ui/src/generated.rs");
     generated["includes"] = json!(["lib.rs"]);
     generated["declarations"] = json!([{
         "kind": "module", "name": "generated", "children": [{
             "kind": "function", "name": "stub", "attrs": {"allow_dead_code": true}, "children": [],
         }],
     }]);
-    let mut broken = indexed_file("forge-ide-ui/src/inline_only.rs");
+    let mut broken = indexed_file("ui/forge-ui/src/inline_only.rs");
     broken["status"] = json!("binary");
     let graph = build_ast_graph(
         &fs,
         &processes,
         Path::new(ROOT),
         Some(metadata(vec![package(
-            "forge-ide-ui",
-            "forge-ide-ui",
+            "forge-ui",
+            "ui/forge-ui",
             json!([]),
         )])),
         Some(json!({"complete": true, "files": [
             root, generated, broken,
-            indexed_file("forge-ide-ui/src/client/called/mod.rs"),
-            indexed_file("forge-ide-ui/src/alternative/called.rs"),
-            indexed_file("forge-ide-ui/src/default_backend.rs"),
-            indexed_file("forge-ide-ui/src/unix_backend.rs"),
+            indexed_file("ui/forge-ui/src/client/called/mod.rs"),
+            indexed_file("ui/forge-ui/src/alternative/called.rs"),
+            indexed_file("ui/forge-ui/src/default_backend.rs"),
+            indexed_file("ui/forge-ui/src/unix_backend.rs"),
         ]})),
     )
     .unwrap();
@@ -727,7 +740,7 @@ fn graph_analysis_follows_module_overrides_includes_and_cycles_and_flags_unreach
     assert_eq!(
         report["advisory_orphan_candidates"],
         json!([{
-            "crate": "forge-ide-ui", "file": "src/rust/forge-ide-ui/src/inline_only.rs",
+            "crate": "forge-ui", "file": "src/rust/ui/forge-ui/src/inline_only.rs",
             "disposition": "advisory", "proof_status": "unproven", "context_notes": [
                 "static_ast_without_macro_expansion_or_cfg_eval", "graph_incomplete",
                 "crate_has_unparsed_files", "crate_has_item_macros", "crate_has_dynamic_include",
@@ -737,7 +750,7 @@ fn graph_analysis_follows_module_overrides_includes_and_cycles_and_flags_unreach
     assert_eq!(
         report["allow_dead_code_census"],
         json!([{
-            "crate": "forge-ide-ui", "file": "src/rust/forge-ide-ui/src/generated.rs",
+            "crate": "forge-ui", "file": "src/rust/ui/forge-ui/src/generated.rs",
             "disposition": "advisory", "kind": "function", "name": "stub", "line": 1,
         }])
     );

@@ -1,11 +1,11 @@
 unit_packages:
   - forge-agent
-  - forge-asset-cook
+  - forge-asset-pipeline
   - forge-ci-common
   - forge-ci
   - forge-doc-tools
   - forge-host
-  - forge-ide-web-host
+  - forge-portal-web
   - forge-jobs
   - forge-mcp
   - forge-postgres
@@ -15,9 +15,10 @@ unit_packages:
   - forge-work
 external_boot_packages:
   - forge-clients
+  - forge-ide
 integration_suites:
   - { package: forge-agent, target: bdd_boot }
-  - { package: forge-asset-cook, target: bdd_boot }
+  - { package: forge-asset-pipeline, target: bdd_boot }
   - { package: forge-ci, target: bdd_boot }
   - { package: forge-clients, target: boot_conformance }
   - { package: forge-clients, target: tool_families_conformance }
@@ -25,7 +26,8 @@ integration_suites:
   - { package: forge-doc-tools, target: design_forge_bdd_boot }
   - { package: forge-host, target: http_contract }
   - { package: forge-host, target: bdd_boot }
-  - { package: forge-ide-web-host, target: bdd_boot }
+  - { package: forge-ide, target: project_catalog }
+  - { package: forge-portal-web, target: bdd_boot }
   - { package: forge-host, target: portal_release_actor_bdd_boot }
   - { package: forge-ci, target: bdd_forge_ci_service }
   - { package: forge-scene, target: bdd_forge_ci_common_boot }

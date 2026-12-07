@@ -313,14 +313,14 @@ fn steps() -> Steps<World> {
                     "format_version": 1,
                     "complete": true,
                     "modules": [{
-                        "id": "crate:forge-ide-ui",
+                        "id": "crate:forge-portal-web",
                         "kind": "rust_crate",
-                        "path": "src/rust/forge-ide-ui",
+                        "path": "src/rust/portal/forge-portal-web",
                         "portal_member": true,
-                        "target_src_paths": ["src/rust/forge-ide-ui/src/lib.rs"],
+                        "target_src_paths": ["src/rust/portal/forge-portal-web/src/lib.rs"],
                         "files": [
                             {
-                                "path": "src/rust/forge-ide-ui/src/lib.rs",
+                                "path": "src/rust/portal/forge-portal-web/src/lib.rs",
                                 "status": "parsed",
                                 "modules": [],
                                 "includes": [],
@@ -335,7 +335,7 @@ fn steps() -> Steps<World> {
                                 }]
                             },
                             {
-                                "path": "src/rust/forge-ide-ui/src/orphan.rs",
+                                "path": "src/rust/portal/forge-portal-web/src/orphan.rs",
                                 "status": "parsed",
                                 "modules": [],
                                 "includes": [],
@@ -421,7 +421,8 @@ fn main_build_includes_transitive_dependents_and_declared_root_expands_workspace
     let docs = plan("docs/architecture/ci-pipeline.md");
     assert_eq!(docs["unmapped_invalidation"], false);
     assert_eq!(docs["commands"], json!([]));
-    let sql_path = "src/resources/deploy/mission-control/sql/migrations/0060_main_verification_retry.sql";
+    let sql_path =
+        "src/resources/deploy/mission-control/sql/migrations/0060_main_verification_retry.sql";
     let sql = plan(sql_path);
     assert_eq!(sql["unmapped_invalidation"], false);
     assert_eq!(sql["main_verification_inputs"], json!([sql_path]));

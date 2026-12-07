@@ -216,7 +216,7 @@ fn pin_check_and_conflict_scan_run_over_boot_registered_doubles() {
     proc.push_ok(0, &format!("{mb}\n"), ""); // merge-base
     proc.push_ok(
         1,
-        "deadbeef\nsrc/rust/forge-ide-web/assets/app.js\nsrc/rust/runtime/forge-work/src/policy.rs\nsrc/rust/runtime/forge-work/src/owned.rs\n",
+        "deadbeef\nsrc/rust/target/ui-assets/app.js\nsrc/rust/runtime/forge-work/src/policy.rs\nsrc/rust/runtime/forge-work/src/owned.rs\n",
         "",
     ); // merge-tree
        // git log per conflicted path (sorted):
@@ -392,7 +392,7 @@ fn real_git_repo_zero_mutation_on_success_and_error_paths() {
     let repo = TempGitRepo::new("forge-gen1-zero-mut");
     repo.git(&["init", "-b", "main"], "Leonardo Rocha", "leo@homelab");
     repo.write("policy.rs", "pub const TIMEOUT: u64 = 10;\n");
-    repo.write("src/rust/forge-ide-web/assets/app.js", "// v1\n");
+    repo.write("src/rust/target/ui-assets/app.js", "// v1\n");
     repo.write("shared.rs", "pub fn route() -> u8 { 1 }\n");
     repo.git(&["add", "."], "Leonardo Rocha", "leo@homelab");
     repo.git(
@@ -409,10 +409,7 @@ fn real_git_repo_zero_mutation_on_success_and_error_paths() {
         "codex@forge",
     );
     repo.write("policy.rs", "pub const TIMEOUT: u64 = 20;\n");
-    repo.write(
-        "src/rust/forge-ide-web/assets/app.js",
-        "// candidate build\n",
-    );
+    repo.write("src/rust/target/ui-assets/app.js", "// candidate build\n");
     repo.write("shared.rs", "pub fn route() -> u8 { 2 }\n");
     repo.git(&["add", "."], "codex-worker", "codex@forge");
     repo.git(
@@ -431,7 +428,7 @@ fn real_git_repo_zero_mutation_on_success_and_error_paths() {
         "leo@homelab",
     );
 
-    repo.write("src/rust/forge-ide-web/assets/app.js", "// main build\n");
+    repo.write("src/rust/target/ui-assets/app.js", "// main build\n");
     repo.write("shared.rs", "pub fn route() -> u8 { 3 }\n");
     repo.git(&["add", "."], "forge-bot", "bot@forge");
     repo.git(&["commit", "-m", "bot update"], "forge-bot", "bot@forge");
@@ -481,7 +478,7 @@ fn real_git_repo_zero_mutation_on_success_and_error_paths() {
     // 3. conflict-scan success (real 3-way conflict across generated, manual-change, shared-semantic).
     let mut scan_in = ConflictScanInput::new("main", "feature/candidate").unwrap();
     scan_in.generated_rules = vec![GeneratorRule::new(
-        "src/rust/forge-ide-web/assets/",
+        "src/rust/target/ui-assets/",
         "forge-repo ui build",
     )];
     let scan_ctx = svc.conflict_scan(&scan_in).expect("conflict_scan succeeds");
@@ -495,11 +492,11 @@ fn real_git_repo_zero_mutation_on_success_and_error_paths() {
     assert_eq!(by_path["policy.rs"].class, ConflictClass::ManualChange);
     assert_eq!(by_path["policy.rs"].action, ConflictAction::Preserve);
     assert_eq!(
-        by_path["src/rust/forge-ide-web/assets/app.js"].class,
+        by_path["src/rust/target/ui-assets/app.js"].class,
         ConflictClass::Generated
     );
     assert_eq!(
-        by_path["src/rust/forge-ide-web/assets/app.js"].action,
+        by_path["src/rust/target/ui-assets/app.js"].action,
         ConflictAction::RegenerateNeverHandMerge
     );
     assert_eq!(by_path["shared.rs"].class, ConflictClass::SharedSemantic);
