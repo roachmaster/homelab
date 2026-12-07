@@ -13,4 +13,7 @@ pub mod memory;
 
 pub(crate) mod locks;
 
+#[cfg(test)]
+mod tests;
+
 pub use native::{HostEnv, HostEnvRequest, HostEnvResponse, NativeHostEnv, ResolvedAccounts};

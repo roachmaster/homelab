@@ -15,7 +15,7 @@ pub struct LockWait {
     pub cancellation: Arc<AtomicBool>,
     pub cancel_file: Option<PathBuf>,
 }
-fn owned_lock(path: &Path, owner: u32, wait: &LockWait) -> Result<Flock<File>, String> {
+pub(super) fn owned_lock(path: &Path, owner: u32, wait: &LockWait) -> Result<Flock<File>, String> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -81,7 +81,3 @@ pub(crate) fn fixed_uid_lock(run_root: &Path, owner: u32) -> Result<PathBuf, Str
     directory(&root, owner)?;
     Ok(root.join("build-uid.lock"))
 }
-
-#[cfg(test)]
-#[path = "tests/locks.rs"]
-mod tests;

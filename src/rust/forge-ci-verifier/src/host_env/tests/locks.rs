@@ -1,5 +1,9 @@
-use super::*;
+use super::super::locks::{acquire_run_locks, owned_lock, LockWait};
 use nix::unistd::geteuid;
+use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 #[test]
 fn waiting_for_a_uid_lease_obeys_cancellation_and_deadline_without_releasing_owner() {
     let root = std::env::temp_dir().join(format!("verifier-lock-cancel-{}", uuid::Uuid::new_v4()));
