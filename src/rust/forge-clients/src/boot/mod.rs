@@ -1,19 +1,22 @@
 //! Composition-root bootstrap registration and [`FacadeProvider`] for `forge-clients`.
 
-mod modules;
+mod config;
+mod provider;
+#[cfg(test)]
+mod tests;
 
 #[cfg(feature = "disk")]
-pub use modules::config::DiskCoreMode;
+pub use config::DiskCoreMode;
 #[cfg(feature = "fs")]
-pub use modules::config::FsCoreMode;
+pub use config::FsCoreMode;
 #[cfg(feature = "node")]
-pub use modules::config::NodeCoreMode;
+pub use config::NodeCoreMode;
 #[cfg(feature = "process")]
-pub use modules::config::ProcessCoreMode;
+pub use config::ProcessCoreMode;
 #[cfg(feature = "process-streaming")]
-pub use modules::config::ProcessSessionCoreMode;
-pub use modules::config::{CoreMode, FacadeConfig, FacadeError, SpyInner};
-pub use modules::provider::{
+pub use config::ProcessSessionCoreMode;
+pub use config::{CoreMode, FacadeConfig, FacadeError, SpyInner};
+pub use provider::{
     register, Clients, FacadeFactory, FacadeProvider, FACADE_BINDING, GROUP_ID,
 };
 
