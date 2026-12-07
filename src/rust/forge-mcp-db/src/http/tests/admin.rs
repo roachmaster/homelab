@@ -1,11 +1,21 @@
 //! Existing authenticated administration routes now use the public PostgreSQL task.
 
-use super::*;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
 use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory};
 use forge_postgres::boot::{register_admin_with, AdminConfig, AdminGrant, AdminQuery};
 use forge_postgres::task::{AdminError, AdminOperation, AdminOutcome, AdminTarget};
-use std::collections::VecDeque;
-use std::sync::Mutex;
+use serde_json::{json, Value};
+
+use super::transport::{authenticated, AuthFixture};
+use crate::app::McpApp;
+use crate::auth::FailureLimiter;
+use crate::backend::Backend;
+use crate::config::load_config;
+use crate::dispatch_wire;
+use crate::http::test_support::oauth::HOST;
+use crate::http::test_support::wire::{request, transact};
 
 const SUBJECT: &str = "static:bbbbbbbbbbbb";
 const DSN: &str = "host=/unused-admin-socket dbname=forge_agent user=fixture";

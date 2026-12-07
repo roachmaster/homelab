@@ -1,6 +1,6 @@
 //! Request framing and keep-alive body alignment.
 
-use super::{BodyResult, Conn};
+use super::server::{BodyResult, Conn};
 use crate::app::MAX_BODY_BYTES;
 use crate::auth::header_get;
 use std::io::{BufRead, Read};
