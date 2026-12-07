@@ -7,6 +7,9 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// Binding identifier published when the `process` client is enabled in `FacadeConfig`.
+pub const PROCESS_BINDING: &str = "forge.clients.process";
+
 /// Prepared bounded subprocess request.
 ///
 /// Every policy dimension — environment, stdin, stdio capture bounds, timeout,
@@ -382,7 +385,3 @@ impl ProcessRequest {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "types_test.rs"]
-mod tests;

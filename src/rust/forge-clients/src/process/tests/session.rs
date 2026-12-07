@@ -1,4 +1,9 @@
-use super::*;
+use crate::process::{
+    EnvPolicy, ExitStatus, MemoryProcessSession, ProcessSessionOps, SessionSpyRecorder,
+    SpyProcessSession, StreamEvent, StreamKind, StreamSpawnRequest, SystemProcessSession,
+};
+use std::sync::Arc;
+use std::time::Duration;
 
 #[test]
 fn system_session_streams_stdout_writes_stdin_and_reaps() {

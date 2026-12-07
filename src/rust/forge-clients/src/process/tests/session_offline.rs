@@ -1,8 +1,8 @@
-use super::super::types::{EnvPolicy, ExitStatus, UnixCredentials};
-use super::{
+use crate::process::session::{
     MemoryProcessSession, ProcessSessionConfig, ProcessSessionOps, ProcessSessionService,
     StreamEvent, StreamKind, StreamSpawnRequest, SystemProcessSession,
 };
+use crate::process::types::{EnvPolicy, ExitStatus, UnixCredentials};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;

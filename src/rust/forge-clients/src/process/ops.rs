@@ -230,7 +230,3 @@ impl<'a> ProcessCall<'a> {
         self.client.execute(self.request)
     }
 }
-
-#[cfg(test)]
-#[path = "ops_test.rs"]
-mod tests;

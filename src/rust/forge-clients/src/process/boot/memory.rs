@@ -1,7 +1,7 @@
 //! In-memory test double for `forge-clients::process`.
 
 use super::{register_with, BootError, Config, Factories};
-use crate::process::modules::types::{ExitStatus, ProcessError, ProcessRequest, ProcessResponse};
+use crate::process::types::{ExitStatus, ProcessError, ProcessRequest, ProcessResponse};
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use std::collections::VecDeque;

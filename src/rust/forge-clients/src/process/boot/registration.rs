@@ -1,6 +1,6 @@
 //! Bounded process client and factory registration.
 
-use crate::process::modules::system::SystemProcessClient;
+use crate::process::system::SystemProcessClient;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::provider::Factory;
 use std::error::Error;
@@ -128,7 +128,3 @@ pub fn register_with<C>(
     )
     .map_err(BootError::Registration)
 }
-
-#[cfg(any(test, feature = "test-doubles"))]
-#[path = "memory.rs"]
-pub mod memory;

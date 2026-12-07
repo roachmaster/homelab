@@ -359,7 +359,3 @@ impl IoClient for SystemProcessClient {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "system_test.rs"]
-mod tests;

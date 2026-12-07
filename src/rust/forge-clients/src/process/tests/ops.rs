@@ -1,6 +1,11 @@
-use super::super::boot::memory::MemoryProcessClient;
-use super::*;
+use crate::process::boot::memory::MemoryProcessClient;
+use crate::process::{
+    EnvPolicy, ProcessOps, ProcessRequest, ProcessService, StdinPolicy, StdioPolicy,
+    TeardownPolicy, TimeoutPolicy, UnixCredentials,
+};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
 
 #[test]
 fn fluent_process_call_produces_byte_identical_request_to_raw_struct() {
