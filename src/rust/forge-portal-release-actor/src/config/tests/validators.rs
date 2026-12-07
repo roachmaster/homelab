@@ -63,3 +63,17 @@ fn config_fixed_boundary() {
     raw["project_alias"] = json!("other");
     assert!(ActorConfig::parse(&raw).is_err());
 }
+
+#[test]
+fn native_profile_artifact_commands_match_release_assets_argv() {
+    let native = artifact_commands_for_profile(forge_ci_common::native_policy::NATIVE_PROFILE);
+    let legacy = artifact_commands();
+    assert_eq!(native.len(), 2);
+    assert_eq!(native[0], legacy[0]);
+    assert_eq!(
+        native[1],
+        json!({"argv": ["/usr/bin/make", "release-assets"], "returncode": 0})
+    );
+    let v3 = artifact_commands_for_profile("forge-sdlc-jenkins-v3");
+    assert_eq!(v3, legacy);
+}

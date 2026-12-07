@@ -240,6 +240,21 @@ pub(super) fn run_other_subcmd(
             println!("GAME_ASSETS {}", cooked.display());
             Ok(0)
         }
+        "release-assets" => {
+            if !rest.is_empty() {
+                return Err(format!(
+                    "release-assets: unexpected argument {:?}\nusage: forge-repo release-assets",
+                    rest[0]
+                ));
+            }
+            let archive = env::var("FORGE_COOKED_REPLAY_ARCHIVE").ok();
+            let assets = svc
+                .build_release_assets(archive.as_deref())
+                .map_err(|e| e.to_string())?;
+            println!("PASS: deterministic generated assets, JavaScript grammar, real WASM ABI, isolated worker faults, input-presentation checks and cooked game-assets bundle");
+            println!("ASSETS {}", assets.display());
+            Ok(0)
+        }
         "ui-qa" => {
             if !rest.is_empty() {
                 eprintln!("ui-qa: no arguments; use QA_OUTPUT_ROOT to choose an output parent");

@@ -1,4 +1,4 @@
-//! Unit tests verifying the split between `build_ui_assets` and `cook_game_assets`.
+//! Unit tests verifying UI asset builds, checks, game cooking, and release-assets composition.
 
 use super::*;
 use crate::boot::memory::{MemoryRepoFs, MemoryRepoProcess};
@@ -75,4 +75,101 @@ fn cook_game_assets_runs_forge_asset_cook_separately_with_optional_out_and_archi
         RepoFsRequest::CopyTreeFollowRoot { to, skip_names, .. }
             if to == custom_out && skip_names == &vec!["cook-state.json".to_string()]
     )));
+}
+
+#[test]
+fn check_ui_assets_verifies_ui_builds_without_invoking_forge_asset_cook() {
+    let fs = MemoryRepoFs::new();
+    let proc = MemoryRepoProcess::default();
+    let rust_root = Path::new("/repo/src/rust");
+    let expected_assets = rust_root.join("target/ui-assets/build-/assets");
+    fs.seed(expected_assets.join("index.html"), b"<!doctype html>".to_vec());
+    fs.seed(expected_assets.join("main.js"), b"export {};".to_vec());
+    fs.seed(expected_assets.join("worker.js"), b"export {};".to_vec());
+
+    let assets = check_ui_assets(&fs, &proc, rust_root).unwrap();
+    assert_eq!(assets, expected_assets);
+
+    let calls = proc.recorded_requests();
+    assert_eq!(calls.len(), 10);
+    assert_eq!(calls.iter().filter(|req| req.program == "cargo").count(), 4);
+    assert_eq!(calls.iter().filter(|req| req.program == "node").count(), 6);
+    assert!(
+        !calls
+            .iter()
+            .any(|req| req.args.iter().any(|a| a == "forge-asset-cook")),
+        "ui-check must not invoke forge-asset-cook: {calls:?}"
+    );
+
+    let fs_calls = fs.recorded_requests();
+    assert!(
+        !fs_calls
+            .iter()
+            .any(|req| matches!(req, RepoFsRequest::CopyTreeFollowRoot { .. })),
+        "ui-check must not copy cooked game assets: {fs_calls:?}"
+    );
+}
+
+#[test]
+fn build_release_assets_composes_ui_check_and_game_cook_into_assets_game_assets() {
+    let rust_root = Path::new("/repo/src/rust");
+    let expected_assets = rust_root.join("target/ui-assets/build-/assets");
+    let expected_tmp = rust_root.join("target/tmp");
+    let expected_cooked = expected_tmp.join("cook-/cooked-game");
+    let expected_cooked_str = expected_cooked.to_string_lossy().into_owned();
+    let expected_game_assets = expected_assets.join("game-assets");
+
+    for archive in [None, Some("/tmp/replay.tar")] {
+        let fs = MemoryRepoFs::new();
+        let proc = MemoryRepoProcess::default();
+        fs.seed(expected_assets.join("index.html"), b"<!doctype html>".to_vec());
+        fs.seed(expected_assets.join("main.js"), b"export {};".to_vec());
+        fs.seed(expected_assets.join("worker.js"), b"export {};".to_vec());
+
+        let assets = build_release_assets(&fs, &proc, rust_root, archive).unwrap();
+        assert_eq!(assets, expected_assets);
+
+        let calls = proc.recorded_requests();
+        assert_eq!(calls.len(), 11);
+        assert!(
+            !calls[..10]
+                .iter()
+                .any(|req| req.args.iter().any(|a| a == "forge-asset-cook")),
+            "ui-check portion of release-assets must not invoke forge-asset-cook: {:?}",
+            &calls[..10]
+        );
+
+        let cook_call = &calls[10];
+        assert_eq!(cook_call.program, "cargo");
+        assert!(cook_call.args.iter().any(|a| a == "forge-asset-cook"));
+        let has_out = cook_call
+            .args
+            .windows(2)
+            .any(|w| w == ["--out", expected_cooked_str.as_str()]);
+        assert!(has_out);
+        match archive {
+            Some(path) => {
+                let has_archive = cook_call.args.windows(2).any(|w| w == ["--archive", path]);
+                assert!(has_archive);
+            }
+            None => assert!(!cook_call.args.iter().any(|a| a == "--archive")),
+        }
+
+        let fs_calls = fs.recorded_requests();
+        assert!(fs_calls.iter().any(|req| matches!(
+            req,
+            RepoFsRequest::CreateTempDir { parent, prefix }
+                if parent.as_path() == expected_tmp.as_path() && prefix == "cook-"
+        )));
+        assert!(fs_calls.iter().any(|req| matches!(
+            req,
+            RepoFsRequest::CopyTreeFollowRoot {
+                from,
+                to,
+                skip_names
+            } if from.as_path() == expected_cooked.as_path()
+                && to.as_path() == expected_game_assets.as_path()
+                && skip_names == &vec!["cook-state.json".to_string()]
+        )));
+    }
 }

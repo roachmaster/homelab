@@ -196,7 +196,7 @@ fn fixture() -> (Temp, PathBuf, PathBuf, PathBuf, ArtifactIdentity) {
     let t = Temp::new();
     let target = t.0.join("target");
     let assets = target.join("ui-assets/build/assets");
-    fs::create_dir_all(&assets).unwrap();
+    fs::create_dir_all(assets.join("game-assets/levels")).unwrap();
     fs::create_dir_all(target.join("release/deps")).unwrap();
     let results = t.0.join("results");
     fs::create_dir(&results).unwrap();
@@ -207,6 +207,9 @@ fn fixture() -> (Temp, PathBuf, PathBuf, PathBuf, ArtifactIdentity) {
         "style.css",
         "app.wasm",
         "manifest.json",
+        "game-assets/manifest.json",
+        "game-assets/levels/room-one.json",
+        "game-assets/levels/traversal-yard.json",
     ] {
         fs::write(assets.join(n), format!("actual fixture bytes for {n}")).unwrap();
     }
@@ -262,7 +265,7 @@ fn seal(
 fn artifact_capture_is_real_bound_and_replay_checks_every_byte() {
     let (_t, target, assets, results, id) = fixture();
     let first = seal(&id, &target, &assets, &results).unwrap();
-    assert_eq!(first.file_count, 7);
+    assert_eq!(first.file_count, 10);
     let sealed = results.join(format!("{}.artifacts", id.action_id));
     assert_eq!(
         fs::read(sealed.join("assets/app.wasm")).unwrap(),
@@ -309,6 +312,46 @@ fn artifact_capture_rejects_escape_symlink_missing_and_unexplained_links() {
         seal(&id, &target, &assets, &results).unwrap_err(),
         "artifact_assets_incomplete"
     );
+}
+#[test]
+fn seal_portal_artifacts_requires_all_three_cooked_game_assets() {
+    let required_game_assets = [
+        "game-assets/manifest.json",
+        "game-assets/levels/room-one.json",
+        "game-assets/levels/traversal-yard.json",
+    ];
+    let (_t, target, assets, results, id) = fixture();
+    let export = seal(&id, &target, &assets, &results).unwrap();
+    assert_eq!(export.file_count, 10);
+    let sealed = results.join(format!("{}.artifacts", id.action_id));
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(sealed.join("manifest.json")).unwrap()).unwrap();
+    let manifest_files = manifest["files"].as_array().unwrap();
+    for rel in required_game_assets {
+        assert_eq!(
+            fs::read(sealed.join("assets").join(rel)).unwrap(),
+            fs::read(assets.join(rel)).unwrap(),
+            "sealed game asset bytes mismatch for {rel}"
+        );
+        let expected_path = format!("assets/{rel}");
+        assert!(
+            manifest_files
+                .iter()
+                .any(|row| row["path"] == expected_path && row["executable"] == false),
+            "sealed manifest missing {expected_path}"
+        );
+    }
+
+    for omitted in required_game_assets {
+        let (_t, target, assets, results, id) = fixture();
+        fs::remove_file(assets.join(omitted)).unwrap();
+        assert_eq!(
+            seal(&id, &target, &assets, &results).unwrap_err(),
+            "artifact_assets_incomplete",
+            "omitting {omitted} must fail with artifact_assets_incomplete"
+        );
+        assert!(!results.join(format!("{}.artifacts", id.action_id)).exists());
+    }
 }
 #[test]
 fn cargo_host_accepts_only_exact_owned_alias_and_cancel_never_publishes() {
@@ -528,7 +571,7 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
     assert_eq!(body["cargo_lock_sha256"], hash(b"pinned release inputs"));
     assert_eq!(body["roles"].as_object().unwrap().len(), 5);
     for (role, name, files) in [
-        ("portal", "forge-ide-web-host", 7),
+        ("portal", "forge-ide-web-host", 10),
         ("ci", "forge-ci-service", 1),
         ("source-agent", "forge-agent", 1),
         ("mcp", "forge-mcp-db", 1),

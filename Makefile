@@ -23,7 +23,7 @@ export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -59,6 +59,7 @@ help:
 	  '  make game-cook         Cook game assets via forge-asset-cook' \
 	  '  make ui ARGS="--help"  Run the local IDE web host' \
 	  '  make ui-check          Rebuild comparison + real WASM/worker checks' \
+	  '  make release-assets    Verified UI assets + cooked game-assets bundle' \
 	  '  make ui-qa             Build and run sandboxed headless Chrome QA + reports' \
 	  '  make ui-qa-check       Test QA reporting/orchestration (not browser evidence)' \
 	  '  make remote            One-shot mutual-TLS node.info loopback demo' \
@@ -240,6 +241,8 @@ game-cook:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- game-cook
 ui-check:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui check
+release-assets:
+	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- release-assets
 ui-qa:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui-qa
 ui-qa-check:
