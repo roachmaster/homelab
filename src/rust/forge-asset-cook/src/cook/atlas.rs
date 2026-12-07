@@ -12,7 +12,13 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::*;
+use super::fs_ops::{
+    create_temp_dir, exists, is_dir, is_symlink, list_dir, read_bytes, resolve_exe,
+};
+use super::types::{
+    CookOptions, CookReport, ATLAS_ID, ATLAS_PATH, ATLAS_SCALE, COOKER_FORMAT_VERSION, IMAGE_ID,
+    IMAGE_PATH,
+};
 
 /// Cook levels and 4x Scout illustrated atlas, optionally archive levels, and atomically publish.
 pub fn cook_assets<F, P>(
