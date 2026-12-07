@@ -173,12 +173,19 @@ pub(super) fn playtest_wasm_rule(
     })
 }
 
+/// Resolved native and `wasm32-unknown-unknown` dependency trees for one crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WasmTrees {
+    pub native: BTreeSet<String>,
+    pub wasm: BTreeSet<String>,
+}
+
 pub(super) fn verify_wasm_expansion_rule<P>(
     proc: &P,
     rust_root: &Path,
     packages: &BTreeMap<String, Value>,
     rule: WasmExpansionRule<'_>,
-) -> Result<Option<(BTreeSet<String>, BTreeSet<String>)>, RepoToolError>
+) -> Result<Option<WasmTrees>, RepoToolError>
 where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
@@ -200,7 +207,7 @@ where
     if intersects(&native, rule.forbidden_native) || wasm != expected_wasm {
         return Err(RepoToolError::Violation(rule.violation_message.into()));
     }
-    Ok(Some((native, wasm)))
+    Ok(Some(WasmTrees { native, wasm }))
 }
 
 pub(super) fn verify_zero_wasm_expansion_rules<P>(
@@ -280,15 +287,16 @@ where
     verify_zero_wasm_expansion_rules(proc, rust_root, &packages, ZERO_WASM_EXPANSION_RULES)?;
 
     if let Some(playtest_rule) = playtest_wasm_rule(&packages) {
-        let portable = if playtest_rule.package == "forge-ide-web"
-            && packages.contains_key("forge-ide-ui")
-        {
-            Some(consumer_tree(proc, rust_root, "forge-ide-ui", &[])?)
-        } else {
-            None
-        };
-        let Some((web_native, wasm)) =
-            verify_wasm_expansion_rule(proc, rust_root, &packages, playtest_rule)?
+        let portable =
+            if playtest_rule.package == "forge-ide-web" && packages.contains_key("forge-ide-ui") {
+                Some(consumer_tree(proc, rust_root, "forge-ide-ui", &[])?)
+            } else {
+                None
+            };
+        let Some(WasmTrees {
+            native: web_native,
+            wasm,
+        }) = verify_wasm_expansion_rule(proc, rust_root, &packages, playtest_rule)?
         else {
             unreachable!("playtest_wasm_rule only selects a present non-cdylib-gated package");
         };

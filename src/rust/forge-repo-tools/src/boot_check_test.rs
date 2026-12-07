@@ -135,8 +135,7 @@ impl IoClient for SubCompartmentInventory {
         let (nested_kernel, top_level) = all_expected.split_at(all_expected.len() / 2);
         match request {
             RepoFsRequest::ListDir(dir) if dir == Path::new("/workspace") => {
-                let mut entries: Vec<String> =
-                    top_level.iter().map(|s| (*s).to_owned()).collect();
+                let mut entries: Vec<String> = top_level.iter().map(|s| (*s).to_owned()).collect();
                 entries.extend([
                     "Cargo.toml".into(),
                     "target".into(),
