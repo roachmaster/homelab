@@ -45,10 +45,16 @@ allowed_edges:
   - { source: forge-mcp-db, target: forge-postgres, kind: normal }
   - { source: forge-mcp-db, target: forge-postgres, kind: dev }
   - { source: forge-ide-ui, target: forge-macros, kind: normal }
+  - { source: forge-ide-ui, target: forge-ui, kind: normal }
   - { source: forge-ide-web, target: forge-ide-ui, kind: normal }
+  - { source: forge-ide-web, target: forge-ui-web, kind: normal }
   - { source: forge-ide-web, target: forge-core, kind: normal }
   - { source: forge-ide-web, target: forge-template, kind: normal }
   - { source: forge-ide-web, target: forge-game-runtime, kind: normal }
+  - { source: forge-ui, target: forge-macros, kind: normal }
+  - { source: forge-ui-web, target: forge-ui, kind: normal }
+  - { source: forge-ui-web, target: forge-core, kind: normal }
+  - { source: forge-ui-web, target: forge-template, kind: normal }
   - { source: forge-ide-web-host, target: forge-core, kind: normal }
   - { source: forge-ide-web-host, target: forge-macros, kind: normal }
   - { source: forge-ide-web-host, target: forge-ide, kind: normal }
@@ -176,6 +182,8 @@ workspace_members:
   - forge-ide-ui
   - forge-ide-web
   - forge-ide-web-host
+  - forge-ui
+  - forge-ui-web
   - forge-game-runtime
   - forge-jobs
   - forge-core
@@ -246,6 +254,12 @@ external_allowed:
     package: forge-ide-ui
     crates: [serde]
   - kind: normal
+    package: forge-ui
+    crates: [serde]
+  - kind: normal
+    package: forge-ui-web
+    crates: [serde, serde_json, serde_yaml_ng, sha2]
+  - kind: normal
     package: forge-terminal
     crates: [ctrlc, nix, serde, serde_json]
   - kind: normal
@@ -315,6 +329,9 @@ external_allowed:
     package: forge-ide-ui
     crates: [serde_json]
   - kind: dev
+    package: forge-ui
+    crates: [serde_json]
+  - kind: dev
     package: forge-ide-web-host
     crates: [rcgen]
   - kind: dev
@@ -337,6 +354,11 @@ wasm_playtest_profile:
   - typenum
   - crypto-common
 
+# Consumer profiles: ACTIVE entries below guard crates that exist on current
+# main (39 original crates plus ui/forge-ui and ui/forge-ui-web). Target is 28
+# profiles; this step activates 18 and stages the rest as comments after the
+# active list (see STAGED / PENDING block). Staged crates are never listed as
+# active until they land on main.
 consumer_profiles:
   - package: forge-template
     extra_args: []
@@ -449,6 +471,62 @@ consumer_profiles:
       - kind: ExactForgeSubset
         crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-ci-common]
         message: Jenkins terminal changed unrelated Forge dependency edges
+  - package: forge-ui
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-ui]
+        message: Portable UI view-model must depend on no Forge crate beyond its proc-macro boundary
+      - kind: RequireAll
+        crates: [serde]
+        message: Portable UI view-model must keep its serde contract
+      - kind: ForbidAny
+        crates: [serde_json, forge-core, forge-ide, forge-game-engine]
+        message: Portable UI view-model must stay IDE- and generator-free; JSON stays dev-only
+  - package: forge-ui-web
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-ui, forge-ui-web]
+        message: Web worker default has unexpected Forge dependencies; asset generation stays opt-in
+      - kind: RequireAll
+        crates: [serde, serde_json]
+        message: Web worker default must keep its portable serde contracts
+      - kind: ForbidAny
+        crates: [forge-core, forge-template, serde_yaml_ng, sha2]
+        message: Web worker default must exclude native asset-generation dependencies
+  - package: forge-ui-web
+    extra_args: [--features, build-assets]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-core, forge-template, forge-ui, forge-ui-web]
+        message: Web asset generation has unexpected Forge dependencies
+      - kind: RequireAll
+        crates: [serde_yaml_ng, sha2]
+        message: Web asset generation must select its YAML and digest contracts
+      - kind: ForbidAny
+        crates: [forge-game-runtime, forge-ide, forge-ide-ui, forge-ide-web]
+        message: Web asset generation must stay reusable without IDE or playtest crates
+
+# STAGED / PENDING consumer profiles — NOT active. Existence was checked at
+# source level on current main (Cargo.toml present = active-eligible; absent
+# = staged; no cargo commands). No staged subject below has an entry in
+# consumer_profiles, workspace_members, allowed_edges, or external_allowed.
+# A staged line moves into the active lists only after its crate lands on
+# main and is verified against its Cargo.toml (Wave 2C step 2). Do not move
+# a staged line into the active lists early.
+# Target accounting: 28 consumer profiles total = 18 ACTIVE above + 10
+# staged slots below. The wasm_playtest_profile above stays ACTIVE: it is
+# enforced today through the forge-ide-web fallback until forge-playtest-web
+# lands (see playtest_wasm_rule in check_dependencies/check.rs).
+# - forge-web-host (runtime/forge-web-host): PENDING — crate absent on main; runtime host extraction still in flight (distinct from existing forge-ide-web-host).
+# - forge-portal-web (portal/forge-portal-web): PENDING — crate absent on main; portal/ moves have not landed.
+# - forge-game-engine (game/forge-game-engine): PENDING — crate absent on main; game/ has not moved (distinct from existing forge-game-runtime).
+# - forge-asset-pipeline (authoring/forge-asset-pipeline): PENDING — crate absent on main; authoring/ cooker has not landed (distinct from existing forge-asset-cook).
+# - forge-playtest-web: PENDING — crate absent on main; playtest still lives in forge-ide-web/src/playtest.
+# - forge-game-scout (games/forge-game-scout): PENDING — crate absent on main; games/ has not landed.
+# - forge-studio-web (studio/): PENDING — web crate absent on main; studio/ migration and studio.wasm have not landed (existing native forge-studio stays active and is not this entry).
+# - Wave 2B merged crates (names not fixed on main): PENDING — remaining staged slots; no names invented here until Wave 2B lands and each crate's Cargo.toml can be read.
 
 local_feature_profiles:
   - extra_args: []
