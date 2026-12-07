@@ -1,5 +1,6 @@
 //! Exercises the Studio archive and publication contract with owned fixture files.
 
+use super::super::build::build_from_archive;
 use super::super::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

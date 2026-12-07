@@ -1,6 +1,12 @@
 //! Path, archive, and signature checks for Studio artifacts.
 
+use super::super::limits::suffix_of;
+use super::super::zip::{zip_read, zip_write};
 use super::super::*;
+use std::path::Path;
+use std::time::Duration;
+
+use forge_clients::process::{EnvPolicy, StdioPolicy, TimeoutPolicy};
 
 #[test]
 fn path_and_suffix_rules() {
