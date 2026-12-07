@@ -189,6 +189,253 @@ pub(super) fn verify_negative_fixtures(
         }
         fixtures.push(("cooked asset digest in default native UI tooling", bad));
     }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-ui") {
+            bad.insert(
+                "forge-ui".into(),
+                json!({
+                    "name": "forge-ui",
+                    "manifest_path": rust_root.join("ui/forge-ui/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-ui", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-ui").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "forge-ide",
+                "kind": null,
+                "path": rust_root.join("forge-ide").to_string_lossy(),
+                "optional": false
+            }));
+        fixtures.push(("forge-ui to forge-ide edge", bad));
+    }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-web-host") {
+            bad.insert(
+                "forge-web-host".into(),
+                json!({
+                    "name": "forge-web-host",
+                    "manifest_path": rust_root.join("runtime/forge-web-host/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-web-host", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-web-host").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "forge-postgres",
+                "kind": null,
+                "path": rust_root.join("forge-postgres").to_string_lossy(),
+                "optional": false
+            }));
+        fixtures.push(("forge-web-host to forge-postgres edge", bad));
+    }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-web-host") {
+            bad.insert(
+                "forge-web-host".into(),
+                json!({
+                    "name": "forge-web-host",
+                    "manifest_path": rust_root.join("runtime/forge-web-host/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-web-host", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-web-host").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "rustls",
+                "kind": null,
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+                "optional": false
+            }));
+        fixtures.push(("forge-web-host to rustls edge", bad));
+    }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-game-engine") {
+            bad.insert(
+                "forge-game-engine".into(),
+                json!({
+                    "name": "forge-game-engine",
+                    "manifest_path": rust_root.join("game/forge-game-engine/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-game-engine", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-game-engine").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "serde",
+                "kind": null,
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+                "optional": false
+            }));
+        fixtures.push(("forge-game-engine to serde edge", bad));
+    }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-asset-pipeline") {
+            bad.insert(
+                "forge-asset-pipeline".into(),
+                json!({
+                    "name": "forge-asset-pipeline",
+                    "manifest_path": rust_root.join("authoring/forge-asset-pipeline/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-asset-pipeline", "kind": ["lib"] }]
+                }),
+            );
+        }
+        if !bad.contains_key("forge-game-scout") {
+            bad.insert(
+                "forge-game-scout".into(),
+                json!({
+                    "name": "forge-game-scout",
+                    "manifest_path": rust_root.join("games/forge-game-scout/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-game-scout", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-asset-pipeline").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "forge-game-scout",
+                "kind": null,
+                "path": rust_root.join("games/forge-game-scout").to_string_lossy(),
+                "optional": false
+            }));
+        fixtures.push(("forge-asset-pipeline to forge-game-scout edge", bad));
+    }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-portal-web") {
+            bad.insert(
+                "forge-portal-web".into(),
+                json!({
+                    "name": "forge-portal-web",
+                    "manifest_path": rust_root.join("portal/forge-portal-web/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-portal-web", "kind": ["lib"] }]
+                }),
+            );
+        }
+        if !bad.contains_key("forge-game-engine") {
+            bad.insert(
+                "forge-game-engine".into(),
+                json!({
+                    "name": "forge-game-engine",
+                    "manifest_path": rust_root.join("game/forge-game-engine/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-game-engine", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-portal-web").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "forge-game-engine",
+                "kind": null,
+                "target": "cfg(target_arch = \"wasm32\")",
+                "path": rust_root.join("game/forge-game-engine").to_string_lossy(),
+                "optional": false
+            }));
+        fixtures.push(("forge-portal-web (wasm32) to forge-game-engine edge", bad));
+    }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-portal-web") {
+            bad.insert(
+                "forge-portal-web".into(),
+                json!({
+                    "name": "forge-portal-web",
+                    "manifest_path": rust_root.join("portal/forge-portal-web/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-portal-web", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-portal-web").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "sha2",
+                "kind": null,
+                "target": "cfg(target_arch = \"wasm32\")",
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+                "optional": false
+            }));
+        fixtures.push(("forge-portal-web (wasm32) to sha2 edge", bad));
+    }
+    {
+        let mut bad = packages.clone();
+        if !bad.contains_key("forge-ui") {
+            bad.insert(
+                "forge-ui".into(),
+                json!({
+                    "name": "forge-ui",
+                    "manifest_path": rust_root.join("ui/forge-ui/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-ui", "kind": ["lib"] }]
+                }),
+            );
+        }
+        if !bad.contains_key("forge-game-engine") {
+            bad.insert(
+                "forge-game-engine".into(),
+                json!({
+                    "name": "forge-game-engine",
+                    "manifest_path": rust_root.join("game/forge-game-engine/Cargo.toml").to_string_lossy(),
+                    "dependencies": [],
+                    "features": { "default": [] },
+                    "targets": [{ "name": "forge-game-engine", "kind": ["lib"] }]
+                }),
+            );
+        }
+        bad.get_mut("forge-ui").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "forge-game-engine",
+                "kind": null,
+                "path": rust_root.join("game/forge-game-engine").to_string_lossy(),
+                "optional": false
+            }));
+        bad.get_mut("forge-game-engine").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "forge-ui",
+                "kind": null,
+                "path": rust_root.join("ui/forge-ui").to_string_lossy(),
+                "optional": false
+            }));
+        fixtures.push(("bidirectional ui/game edge (forge-ui <-> forge-game-engine)", bad));
+    }
 
     let count = fixtures.len();
     for (label, fixture) in fixtures {
