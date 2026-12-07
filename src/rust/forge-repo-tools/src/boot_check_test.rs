@@ -24,7 +24,7 @@ impl IoClient for InventoryWithUnregisteredBoot {
                 Ok(RepoFsResponse::Entries(entries))
             }
             RepoFsRequest::IsFile(path) => {
-                assert!(path.ends_with("src/boot/mod.rs"));
+                assert!(path.ends_with("Cargo.toml") || path.ends_with("src/boot/mod.rs"));
                 Ok(RepoFsResponse::Bool(true))
             }
             request => panic!("unexpected filesystem request {request:?}"),
@@ -114,5 +114,77 @@ fn a_green_harness_must_contain_the_bring_up_assertion() {
     assert_eq!(
         request.env_overrides["FORGE_REQUIRE_DISPOSABLE_POSTGRES"],
         "0"
+    );
+}
+
+struct SubCompartmentInventory {
+    extra_nested_boot: Option<(&'static str, &'static str)>,
+}
+
+impl IoClient for SubCompartmentInventory {
+    type Request = RepoFsRequest;
+    type Response = RepoFsResponse;
+    type Error = RepoToolError;
+
+    fn execute(&self, request: RepoFsRequest) -> Result<RepoFsResponse, RepoToolError> {
+        let all_expected: Vec<&str> = UNIT_PACKAGES
+            .iter()
+            .chain(EXTERNAL_BOOT_PACKAGES)
+            .copied()
+            .collect();
+        let (nested_kernel, top_level) = all_expected.split_at(all_expected.len() / 2);
+        match request {
+            RepoFsRequest::ListDir(dir) if dir == Path::new("/workspace") => {
+                let mut entries: Vec<String> = top_level.iter().map(|s| (*s).to_owned()).collect();
+                entries.extend([
+                    "Cargo.toml".into(),
+                    "target".into(),
+                    "kernel".into(),
+                    "portal".into(),
+                    "forge-no-manifest".into(),
+                ]);
+                Ok(RepoFsResponse::Entries(entries))
+            }
+            RepoFsRequest::ListDir(dir) if dir == Path::new("/workspace/kernel") => {
+                let mut entries: Vec<String> =
+                    nested_kernel.iter().map(|s| (*s).to_owned()).collect();
+                if let Some(("kernel", extra)) = self.extra_nested_boot {
+                    entries.push(extra.to_owned());
+                }
+                Ok(RepoFsResponse::Entries(entries))
+            }
+            RepoFsRequest::ListDir(dir) if dir == Path::new("/workspace/portal") => {
+                Ok(RepoFsResponse::Entries(vec![".gitkeep".into()]))
+            }
+            RepoFsRequest::IsDir(path) => Ok(RepoFsResponse::Bool(
+                path == Path::new("/workspace/kernel") || path == Path::new("/workspace/portal"),
+            )),
+            RepoFsRequest::IsFile(path) => {
+                if path == Path::new("/workspace/forge-no-manifest/Cargo.toml") {
+                    return Ok(RepoFsResponse::Bool(false));
+                }
+                Ok(RepoFsResponse::Bool(
+                    path.ends_with("Cargo.toml") || path.ends_with("src/boot/mod.rs"),
+                ))
+            }
+            request => panic!("unexpected filesystem request {request:?}"),
+        }
+    }
+}
+
+#[test]
+fn verify_inventory_discovers_sub_compartment_crates_and_ignores_non_crates() {
+    let ok_fs = SubCompartmentInventory {
+        extra_nested_boot: None,
+    };
+    verify_inventory(&ok_fs, Path::new("/workspace")).unwrap();
+
+    let extra_fs = SubCompartmentInventory {
+        extra_nested_boot: Some(("kernel", "forge-nested-unregistered")),
+    };
+    let err = verify_inventory(&extra_fs, Path::new("/workspace")).unwrap_err();
+    assert!(
+        err.to_string().contains("forge-nested-unregistered"),
+        "got: {err}"
     );
 }

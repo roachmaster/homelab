@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub const STD_ROOTS: [&str; 3] = ["std", "core", "alloc"];
-pub(super) const SKIP_DIRS: [&str; 4] = ["target", ".git", "node_modules", "__pycache__"];
+pub(crate) const SKIP_DIRS: [&str; 4] = ["target", ".git", "node_modules", "__pycache__"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ImportDecl {

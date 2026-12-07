@@ -9,7 +9,8 @@ use crate::process::FacadeRepoProcess;
 use forge_clients::boot::FACADE_BINDING;
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton, Transient};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

@@ -200,10 +200,7 @@ pub(super) fn run_other_subcmd(
                     svc.serve_ui(&args_raw).map_err(|e| e.to_string())
                 }
                 "build" => {
-                    let archive = env::var("FORGE_COOKED_REPLAY_ARCHIVE").ok();
-                    let (assets, _) = svc
-                        .build_ui_assets(archive.as_deref())
-                        .map_err(|e| e.to_string())?;
+                    let (assets, _) = svc.build_ui_assets().map_err(|e| e.to_string())?;
                     println!("ASSETS {}", assets.display());
                     Ok(0)
                 }
@@ -215,6 +212,33 @@ pub(super) fn run_other_subcmd(
                 }
                 other => Err(format!("ui: expected build, check or serve; got {other:?}")),
             }
+        }
+        "game-cook" => {
+            let mut out_dir: Option<PathBuf> = None;
+            let mut archive: Option<String> = env::var("FORGE_COOKED_REPLAY_ARCHIVE").ok();
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--out" if i + 1 < rest.len() => {
+                        out_dir = Some(PathBuf::from(&rest[i + 1]));
+                        i += 2;
+                    }
+                    "--archive" if i + 1 < rest.len() => {
+                        archive = Some(rest[i + 1].clone());
+                        i += 2;
+                    }
+                    other => {
+                        return Err(format!(
+                            "game-cook: unexpected argument {other:?}\nusage: forge-repo game-cook [--out <PATH>] [--archive <PATH>]"
+                        ));
+                    }
+                }
+            }
+            let cooked = svc
+                .cook_game_assets(out_dir.as_deref(), archive.as_deref())
+                .map_err(|e| e.to_string())?;
+            println!("GAME_ASSETS {}", cooked.display());
+            Ok(0)
         }
         "ui-qa" => {
             if !rest.is_empty() {

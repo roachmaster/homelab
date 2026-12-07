@@ -116,5 +116,5 @@ pub use ui_qa::{
     fingerprint_source, run_qa, save_qa_report, QaReport, QaRunOutcome, QaStageRecord,
     SourceFingerprint, QA_STAGES,
 };
-pub use ui_tools::{asset_inventory, build_ui_assets, check_ui_assets, serve_ui};
+pub use ui_tools::{asset_inventory, build_ui_assets, check_ui_assets, cook_game_assets, serve_ui};
 pub use yaml_io::{dump_yaml, load_yaml_strict};

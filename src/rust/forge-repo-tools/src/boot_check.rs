@@ -78,30 +78,82 @@ fn plan() -> Vec<Suite> {
         .collect()
 }
 
+fn list_dir_entries<F>(fs: &F, dir: &Path) -> Result<Vec<String>, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+{
+    match fs.execute(RepoFsRequest::ListDir(dir.into()))? {
+        RepoFsResponse::Entries(entries) => Ok(entries),
+        _ => Err(RepoToolError::Io(
+            "unexpected boot inventory response".into(),
+        )),
+    }
+}
+
+fn is_file<F>(fs: &F, path: PathBuf) -> Result<bool, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+{
+    match fs.execute(RepoFsRequest::IsFile(path))? {
+        RepoFsResponse::Bool(flag) => Ok(flag),
+        _ => Err(RepoToolError::Io("unexpected boot file response".into())),
+    }
+}
+
+fn is_dir<F>(fs: &F, path: PathBuf) -> Result<bool, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+{
+    match fs.execute(RepoFsRequest::IsDir(path))? {
+        RepoFsResponse::Bool(flag) => Ok(flag),
+        _ => Err(RepoToolError::Io("unexpected boot dir response".into())),
+    }
+}
+
+fn record_boot_crate<F>(
+    fs: &F,
+    crate_dir: &Path,
+    package: &str,
+    actual: &mut BTreeSet<String>,
+) -> Result<(), RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+{
+    if is_file(fs, crate_dir.join("Cargo.toml"))?
+        && is_file(fs, crate_dir.join("src/boot/mod.rs"))?
+        && !actual.insert(package.to_owned())
+    {
+        return Err(RepoToolError::Violation(format!(
+            "duplicate boot crate discovered: {package}"
+        )));
+    }
+    Ok(())
+}
+
 fn verify_inventory<F>(fs: &F, rust_root: &Path) -> Result<(), RepoToolError>
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
 {
-    let RepoFsResponse::Entries(entries) = fs.execute(RepoFsRequest::ListDir(rust_root.into()))?
-    else {
-        return Err(RepoToolError::Io(
-            "unexpected boot inventory response".into(),
-        ));
-    };
-    let expected: BTreeSet<_> = UNIT_PACKAGES
+    let entries = list_dir_entries(fs, rust_root)?;
+    let expected: BTreeSet<String> = UNIT_PACKAGES
         .iter()
         .chain(EXTERNAL_BOOT_PACKAGES)
-        .copied()
+        .map(|&pkg| pkg.to_owned())
         .collect();
     let mut actual = BTreeSet::new();
-    for package in entries.iter().filter(|entry| entry.starts_with("forge-")) {
-        let path = rust_root.join(package).join("src/boot/mod.rs");
-        match fs.execute(RepoFsRequest::IsFile(path))? {
-            RepoFsResponse::Bool(true) => {
-                actual.insert(package.as_str());
+    for entry in entries {
+        if entry == "target" || entry.starts_with('.') {
+            continue;
+        }
+        let path = rust_root.join(&entry);
+        if entry.starts_with("forge-") {
+            record_boot_crate(fs, &path, &entry, &mut actual)?;
+        } else if is_dir(fs, path.clone())? {
+            for sub_entry in list_dir_entries(fs, &path)? {
+                if sub_entry.starts_with("forge-") {
+                    record_boot_crate(fs, &path.join(&sub_entry), &sub_entry, &mut actual)?;
+                }
             }
-            RepoFsResponse::Bool(false) => {}
-            _ => return Err(RepoToolError::Io("unexpected boot file response".into())),
         }
     }
     if actual != expected {
