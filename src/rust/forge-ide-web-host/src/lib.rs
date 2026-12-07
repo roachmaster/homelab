@@ -5,7 +5,6 @@
 //! opens the listener. One owner constructs, uses and drops its HTTPS clients.
 mod assets;
 pub mod boot;
-mod character_assets;
 mod chat;
 pub use chat::ChatConfig;
 mod http;

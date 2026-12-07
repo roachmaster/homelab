@@ -9,7 +9,7 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
-const NAMES: [(&str, &str); 5] = [
+pub(super) const NAMES: [(&str, &str); 5] = [
     ("index.html", "text/html; charset=utf-8"),
     ("style.css", "text/css; charset=utf-8"),
     ("main.js", "text/javascript; charset=utf-8"),
@@ -131,10 +131,10 @@ fn matches_digest(bytes: &[u8], expected: &str) -> bool {
     format!("{:x}", Sha256::digest(bytes)) == expected
 }
 
-const JSON_MIME: &str = "application/json";
+pub(super) const JSON_MIME: &str = "application/json";
 const GAME_MANIFEST: &str = "game-assets/manifest.json";
 const GAME_ROUTE: &str = "playtest/assets/";
-const REPLAY_ROUTE: &str = "/playtest/assets/archive/";
+pub(super) const REPLAY_ROUTE: &str = "/playtest/assets/archive/";
 const MAX_LEVEL_BYTES: usize = 16 * 1024;
 const MAX_ATLAS_BYTES: usize = 1024 * 1024;
 const MAX_PNG_BYTES: usize = 8 * 1024 * 1024;
@@ -320,7 +320,3 @@ impl Assets {
         matches_digest(&level, &entry.sha256).then_some(level)
     }
 }
-
-#[cfg(test)]
-#[path = "assets_test.rs"]
-mod tests;
