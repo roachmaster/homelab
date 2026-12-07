@@ -13,5 +13,4 @@ pub use types::{
 pub(super) use types::{get_str, map_of, ReceiptEvidence};
 
 #[cfg(test)]
-#[path = "../actor_test.rs"]
 mod tests;

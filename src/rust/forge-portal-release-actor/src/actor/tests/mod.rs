@@ -7,7 +7,6 @@ use serde_json::json;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[path = "actor_lifecycle_test.rs"]
 mod lifecycle;
 
 struct FixtureDirectory(PathBuf);
