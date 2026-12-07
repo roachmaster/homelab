@@ -6,6 +6,9 @@
 
 mod prepare;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) use prepare::{
     check_clean, classify_prepare_failure, observe, prepare, trusted_environment, validate_tree,
     SealedSource, SourcePreparation,
