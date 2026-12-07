@@ -1,7 +1,7 @@
 //! Protected counterpart of the branch HTTP and SQL-boundary tests. Only the
 //! first reply-loss scenario interferes with the runner transport.
 use super::fixture::Harness;
-use forge_mcp_db::http::test_support::wire::{request, transact};
+use forge_mcp::db::http::test_support::wire::{request, transact};
 use forge_postgres::pg_fixture::pg16_available;
 use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::{json, Value};
@@ -179,7 +179,7 @@ fn postgres_readonly_and_control_contracts_through_authenticated_mcp() {
             rejected(&w.replies[1],"conflicts with the current revision") && w.phase()==w.before,
             "decision changed phase, receipts or events on refusal"));
     let feature =
-        include_str!("../../../forge-mcp-db/features/readonly_sql_and_control_sagas.feature");
+        include_str!("../../../control-plane/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature");
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 5);
 }
 

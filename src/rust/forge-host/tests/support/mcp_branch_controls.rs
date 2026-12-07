@@ -31,7 +31,7 @@ impl World {
         let work = work_config();
         let dir = std::env::temp_dir().join(format!(
             "forge-mcp-control-{}",
-            forge_mcp_db::auth::generate_token().0
+            forge_mcp::db::auth::generate_token().0
         ));
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let db = ControlDatabase::at_revision(revision);
@@ -101,7 +101,7 @@ fn check_cancel(w: &mut World, _: &[String]) -> Result<(), String> {
         "forge.work_cancel",
         "same-key"
     ]);
-    let expected_key = forge_mcp_db::util::sha256_hex(encoded.to_string().as_bytes());
+    let expected_key = forge_mcp::db::util::sha256_hex(encoded.to_string().as_bytes());
     ensure(
         state.cancellation_calls == [key, key]
             && key == expected_key
@@ -153,7 +153,7 @@ fn scoped_http_controls_reach_the_registered_runner_and_transaction_boundary() {
     ];
     assert_eq!(
         verify_scenarios(
-            include_str!("../../../forge-mcp-db/features/readonly_sql_and_control_sagas.feature"),
+            include_str!("../../../control-plane/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature"),
             &steps,
             &cases
         )

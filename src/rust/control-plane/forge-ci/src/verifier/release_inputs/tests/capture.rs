@@ -41,6 +41,9 @@ fn role_failure_stops_before_portal_and_only_the_ui_log_can_select_assets() {
                 [binary]
             );
         }
+        let mcp = &observed[0];
+        assert!(mcp.windows(2).any(|w| w == ["-p", "forge-mcp"]));
+        assert!(mcp.windows(2).any(|w| w == ["--features", "db"]));
         if mode == "role-fails" {
             assert!(result.is_err());
             assert_eq!(observed.len(), 1);

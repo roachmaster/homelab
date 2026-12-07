@@ -1,7 +1,7 @@
 //! Exercise HTTP authentication, MCP tool selection, typed grants and runner envelopes.
 use super::{Auth, DSN, ID, SUBJECT};
 use forge_core::io_client::IoClient;
-use forge_mcp_db::{
+use forge_mcp::db::{
     app::McpApp, auth::FailureLimiter, backend::Backend, config::load_config,
     http::handle_connection, SubmitRequest, SubmitResponse, SubmitTransportError,
 };

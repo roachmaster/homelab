@@ -2,7 +2,7 @@
 //! McpServer, Backend::Fake(FakePort), and input_schema in forge-mcp-host.
 
 use forge_mcp::{Decide, McRequest, McResponse, WorkSubmit};
-use forge_mcp_host::{input_schema, Backend, FakePort, McpServer, ServerHandler};
+use forge_mcp::host::{input_schema, Backend, FakePort, McpServer, ServerHandler};
 use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;

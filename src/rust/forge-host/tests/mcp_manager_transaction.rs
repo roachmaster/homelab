@@ -1,5 +1,5 @@
 //! Protected PostgreSQL 16 proof for the installed MCP manager's transaction boundary.
-use forge_mcp_db::{
+use forge_mcp::db::{
     app::McpApp,
     auth::{generate_token, salted_token_hash},
     boot::assemble_gateway,
@@ -42,7 +42,7 @@ impl Manager {
         let (reader_id, reader) = generate_token();
         let tokens = cluster.root.join("manager-edge-tokens.json");
         let record = |id: &str, token: &str| {
-            let salt = forge_mcp_db::util::token_hex(16);
+            let salt = forge_mcp::db::util::token_hex(16);
             json!({"id":id,"name":"manager-edge","scopes":["read"],"salt":salt,
                 "sha256":salted_token_hash(&salt,token),"created_at":"2025-01-01T00:00:00Z",
                 "expires_at":"2099-01-01T00:00:00Z","revoked_at":null})

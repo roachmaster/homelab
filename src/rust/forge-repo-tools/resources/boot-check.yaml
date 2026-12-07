@@ -8,8 +8,6 @@ unit_packages:
   - forge-ide-web-host
   - forge-jobs
   - forge-mcp
-  - forge-mcp-db
-  - forge-mcp-host
   - forge-portal-release-actor
   - forge-postgres
   - forge-repo-tools

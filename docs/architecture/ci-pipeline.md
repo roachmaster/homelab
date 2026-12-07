@@ -69,7 +69,7 @@ Working rules that go with it:
 The pipeline acceptance specification defines the evidence required to advance
 at each gate and the outcome when that evidence is missing or invalid.
 
-- [MCP task submission](../../src/rust/forge-mcp-db/features/task_submission.feature) covers caller admission, correlated queue receipts, and idempotent retry at the saga entry point.
+- [MCP task submission](../../src/rust/control-plane/forge-mcp/src/db/features/task_submission.feature) covers caller admission, correlated queue receipts, and idempotent retry at the saga entry point.
 - [Plan review](../../src/rust/forge-scene/features/forge_pipeline_plan_review.feature) defines the brief, the record for each requested redo, and how reviewers evaluate compromises.
 - [Agent proxy](../../src/rust/forge-scene/features/forge_pipeline_agent_proxy.feature) owns the assigned PostgreSQL events, persistent workspace, and feature CI for one agent.
 - [Agent handoff](../../src/rust/forge-scene/features/forge_pipeline_agent_handoff.feature) lets idle, eligible agents claim released work without sharing branches or volumes.

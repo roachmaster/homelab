@@ -15,12 +15,29 @@
 {{- end -}}
 
 {{- define "forge-agent-coverage.package" -}}
-{{- $packages := dict "forge-ci-verifier" "forge-ci" "forge-work-publication" "forge-work" "forge-work-worker" "forge-work" "forge-agent-driver" "forge-agent" "forge-design-forge" "forge-doc-tools" -}}
+{{- $packages := dict
+    "forge-agent-driver" "forge-agent"
+    "forge-ci-verifier" "forge-ci"
+    "forge-design-forge" "forge-doc-tools"
+    "forge-mcp-db" "forge-mcp"
+    "forge-mcp-host" "forge-mcp"
+    "forge-work-publication" "forge-work"
+    "forge-work-worker" "forge-work"
+-}}
 {{- default . (get $packages .) -}}
 {{- end -}}
 
 {{- define "forge-agent-coverage.sourceDir" -}}
-{{- $directories := dict "forge-ci-verifier" "control-plane/forge-ci/src/verifier" "forge-work-publication" "runtime/forge-work/publication" "forge-work-worker" "runtime/forge-work/worker" "forge-agent-driver" "authoring/forge-agent/src/driver" "forge-design-forge" "authoring/forge-doc-tools/src/design_forge" -}}
+{{- $directories := dict
+    "forge-agent-driver" "authoring/forge-agent/src/driver"
+    "forge-ci-verifier" "control-plane/forge-ci/src/verifier"
+    "forge-design-forge" "authoring/forge-doc-tools/src/design_forge"
+    "forge-mcp" "control-plane/forge-mcp/src/api"
+    "forge-mcp-db" "control-plane/forge-mcp/src/db"
+    "forge-mcp-host" "control-plane/forge-mcp/src/host"
+    "forge-work-publication" "runtime/forge-work/publication"
+    "forge-work-worker" "runtime/forge-work/worker"
+-}}
 {{- default . (get $directories .) -}}
 {{- end -}}
 

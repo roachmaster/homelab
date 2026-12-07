@@ -1,13 +1,13 @@
 //! Real MCP JSON-RPC dispatch over a typed, host-selected in-memory task source.
 //! No PostgreSQL connection, filesystem credential, network or model is used.
 use forge_core::io_client::IoClient;
-use forge_mcp_db::{
+use forge_mcp::db::{
     app::McpApp,
     auth::Principal,
     backend::{Cell, QueryOutcome, ToolError},
     task_read::{TaskRead, TaskSection},
 };
-#[path = "../../forge-mcp-db/tests/support/mod.rs"]
+#[path = "../../control-plane/forge-mcp/src/db/tests/support/mod.rs"]
 mod support;
 use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::{json, Value};

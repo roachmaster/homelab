@@ -48,7 +48,7 @@ impl Repositories {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "forge-owner-restart-{}",
-            forge_mcp_db::util::token_hex(12)
+            forge_mcp::db::util::token_hex(12)
         ));
         fs::create_dir(&root).unwrap();
         let remote = root.join("origin.git");

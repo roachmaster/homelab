@@ -21,10 +21,10 @@ resolved executable identify the version actually deployed.
 | File | Purpose |
 |---|---|
 | `forge-mcp-db` | Server: MCP Streamable HTTP (JSON responses) at `POST /mcp`, plus `GET /healthz`. The Rust server uses `tokio-postgres`. |
-| `forge-mcp-db/src/auth.rs` | Static bearer-token check, token-file loader, failed-attempt limiter. |
+| `forge-mcp/src/db/auth/` | Static bearer-token check, token-file loader, failed-attempt limiter. |
 | `forge-mcp-oauth` | OAuth 2.1 authorization server (code + PKCE S256, refresh rotation, revocation), `DualAuth`, and a root-only CLI for clients, grants and the operator password. |
-| `forge-mcp-db/src/presence.rs` | Optional authenticated heartbeat, bounded SQLite presence and private portal-reader authentication. |
-| `forge-mcp-db/src/sql_guard.rs` | Defense-in-depth check that a query is one read-only statement. |
+| `forge-mcp/src/db/presence/` | Optional authenticated heartbeat, bounded SQLite presence and private portal-reader authentication. |
+| `forge-mcp/src/db/sql_guard.rs` | Defense-in-depth check that a query is one read-only statement. |
 | `forge-mcp-tokens` | Root-only CLI for issuing, listing, rotating and revoking static agent credentials. |
 | `homelab-mcp.service` | Hardened systemd unit. |
 | `server.example.json` | Config template for `/etc/homelab-forge/mcp/server.json`. |
@@ -179,7 +179,7 @@ Known limits:
 
 ## First installation on Mission Control
 
-The Rust crate is under `src/rust/forge-mcp-db`. Run these first-install steps from a checkout of the reviewed commit. An upgrade reuses the provisioned account, configuration, credentials and database grants. Steps 2 and 3 change the
+The database gateway is the `db` feature of `src/rust/control-plane/forge-mcp`. Run these first-install steps from a checkout of the reviewed commit. An upgrade reuses the provisioned account, configuration, credentials and database grants. Steps 2 and 3 change the
 live database, so take a backup first (`sudo src/resources/deploy/mission-control/backup-postgres.sh`).
 
 1. Create the service user and install the release:
@@ -188,7 +188,8 @@ live database, so take a backup first (`sudo src/resources/deploy/mission-contro
    sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin homelab_mcp
    release=/opt/homelab-forge/mcp/releases/$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)
    sudo install -d -m 0755 "$release"
-   cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-mcp-db -p forge-services --bins
+   cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-mcp --features db --bins
+   cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-services --bin forge-services
    sudo install -m 0755 "${CARGO_TARGET_DIR:-src/rust/target}"/release/{forge-mcp-db,forge-mcp-tokens,forge-mcp-oauth,forge-services} "$release"/
    sudo ln -sfn "$release" /opt/homelab-forge/mcp/current
    sudo install -d -m 0750 -o root -g homelab_mcp /etc/homelab-forge/mcp
@@ -451,7 +452,7 @@ before retrying.
 ## Tests
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml --locked -p forge-mcp-db
+cargo test --manifest-path src/rust/Cargo.toml --locked -p forge-mcp --features db
 ```
 
 The main backend suite runs a disposable PostgreSQL fixture. During a release,

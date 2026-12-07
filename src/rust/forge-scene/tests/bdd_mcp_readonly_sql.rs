@@ -1,6 +1,6 @@
 //! Exercise the installed gateway constructor and real loopback HTTP handler.
 //! Only the selected PostgreSQL query transport is scripted on the branch.
-use forge_mcp_db::{
+use forge_mcp::db::{
     app::{McpApp, MCP_PATH},
     auth::{generate_token, salted_token_hash},
     boot::assemble_gateway,
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 const SQL: &str = "SELECT id FROM fixture ORDER BY id";
 const FEATURE: &str =
-    include_str!("../../forge-mcp-db/features/readonly_sql_and_control_sagas.feature");
+    include_str!("../../control-plane/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature");
 
 #[derive(Default)]
 struct World {

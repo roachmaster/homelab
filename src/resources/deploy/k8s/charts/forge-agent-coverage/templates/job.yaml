@@ -18,7 +18,7 @@
 {{- $measuredSource := "" -}}
 {{- if not $workspace -}}
 {{- $crate = include "forge-agent-coverage.crate" . -}}
-{{- if ne $crate (include "forge-agent-coverage.package" $crate) -}}
+{{- if ne $crate (include "forge-agent-coverage.sourceDir" $crate) -}}
 {{- $measuredSource = printf "/workspace/homelab/src/rust/%s" (include "forge-agent-coverage.sourceDir" $crate) -}}
 {{- end -}}
 {{- end -}}
@@ -53,8 +53,8 @@
     "forge-agent-driver" "driver"
     "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
     "forge-mcp" "test-doubles"
-    "forge-mcp-db" "test-doubles"
-    "forge-mcp-host" "test-doubles"
+    "forge-mcp-db" "db,test-doubles"
+    "forge-mcp-host" "host,test-doubles"
     "forge-postgres" "pg-fixture,test-doubles"
 -}}
 {{- with get $workspaceFeatures $crate -}}

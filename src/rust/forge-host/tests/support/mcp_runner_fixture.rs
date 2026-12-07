@@ -212,7 +212,7 @@ pub(super) fn connect(
             "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","agent_profile":"grok-primary"}]
         }
     }).to_string()).unwrap();
-    let app = forge_mcp_db::boot::assemble_gateway(
+    let app = forge_mcp::db::boot::assemble_gateway(
         Arc::new(load_config(config.to_str().unwrap()).unwrap()),
         true,
         None,
@@ -236,7 +236,7 @@ pub(super) fn call(
     name: &str,
     mut args: serde_json::Value,
 ) -> serde_json::Value {
-    use forge_mcp_db::http::test_support::wire::{request, transact};
+    use forge_mcp::db::http::test_support::wire::{request, transact};
     args["view"] = json!("structured");
     let msg = json!({"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":name,"arguments":args}});
     let headers = [

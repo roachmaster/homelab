@@ -1,0 +1,102 @@
+[package]
+name = "forge-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Mission Control MCP contracts, database gateway, and transport host."
+
+[features]
+default = []
+db = [
+    "dep:forge-clients", "dep:forge-macros", "dep:forge-postgres", "dep:ureq",
+    "dep:base64", "dep:chrono", "dep:nix", "dep:rusqlite", "dep:sha2",
+    "dep:uuid", "tokio/rt", "tokio-postgres/with-uuid-1",
+    "tokio-postgres/with-chrono-0_4", "tokio-postgres/with-serde_json-1",
+]
+host = [
+    "dep:forge-postgres", "dep:axum", "dep:reqwest", "dep:rmcp",
+    "dep:tokio-postgres", "dep:uuid", "tokio/full",
+]
+test-doubles = ["forge-postgres?/test-doubles"]
+test-support = ["db", "forge-postgres/test-support"]
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-core.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+forge-clients = { workspace = true, features = ["cloudflare-access"], optional = true }
+forge-macros = { workspace = true, optional = true }
+forge-postgres = { workspace = true, optional = true }
+axum = { version = "0.8", optional = true }
+base64 = { version = "0.22", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+nix = { version = "0.30", features = ["fs", "user", "socket"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+rmcp = { version = "0.8", features = ["server", "transport-io", "transport-streamable-http-server"], optional = true }
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+sha2 = { version = "0.10", optional = true }
+tokio = { version = "1", optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
+
+[dev-dependencies]
+forge-postgres = { workspace = true, features = ["test-doubles"] }
+
+[[bin]]
+name = "forge-mcp-db"
+path = "src/db/bin/forge-mcp-db.rs"
+required-features = ["db"]
+
+[[bin]]
+name = "forge-mcp-oauth"
+path = "src/db/bin/forge-mcp-oauth.rs"
+required-features = ["db"]
+
+[[bin]]
+name = "forge-mcp-tokens"
+path = "src/db/bin/forge-mcp-tokens.rs"
+required-features = ["db"]
+
+[[test]]
+name = "cli_offline"
+path = "src/db/tests/cli_offline.rs"
+required-features = ["db"]
+
+[[test]]
+name = "mcp_reader"
+path = "src/db/tests/mcp_reader.rs"
+required-features = ["db"]
+
+[[test]]
+name = "offline_cli_oauth_and_http"
+path = "src/db/tests/offline_cli_oauth_and_http.rs"
+required-features = ["db"]
+
+[[test]]
+name = "offline_http_and_admin"
+path = "src/db/tests/offline_http_and_admin.rs"
+required-features = ["db"]
+
+[[test]]
+name = "origin_startup"
+path = "src/db/tests/origin_startup.rs"
+required-features = ["db"]
+
+[[test]]
+name = "task_read_component"
+path = "src/db/tests/task_read_component.rs"
+required-features = ["db"]
+
+[[bin]]
+name = "forge-mcp-host"
+path = "src/host/bin/forge-mcp-host.rs"
+required-features = ["host"]
+
+[[test]]
+name = "offline_cli_and_boot"
+path = "src/host/tests/offline_cli_and_boot.rs"
+required-features = ["host"]
