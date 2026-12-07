@@ -268,6 +268,8 @@ pub(super) fn completed_build(
     ];
     if input.role == RuntimeRole::EventRelay {
         args.extend(["--features", "jetstream"]);
+    } else if input.role == RuntimeRole::WorkspaceControl {
+        args.extend(["--no-default-features", "--features", "host"]);
     }
     let image = container["image"]
         .as_str()

@@ -1,7 +1,7 @@
 [workspace]
 # Wave 1 sub-compartment placeholder directories (crates remain flat in Wave 0):
 # kernel/, runtime/, ui/, game/, games/, studio/, portal/, control-plane/, authoring/
-members = ["control-plane/forge-ci", "forge-ci-common", "forge-foundation", "forge-scene", "ui/forge-ui", "ui/forge-ui-web", "ui/forge-web-host", "forge-ide-ui", "forge-ide-web", "portal/forge-ide-web-host", "forge-game-runtime", "authoring/forge-agent", "portal/forge-remote", "portal/forge-remote-https", "portal/forge-ide", "portal/forge-portal-web", "forge-template", "forge-macros", "forge-core", "forge-clients", "control-plane/forge-local", "forge-jobs", "control-plane/forge-mcp", "forge-postgres", "runtime/forge-work", "forge-usage", "forge-services", "forge-portal-release-actor", "studio/forge-studio", "forge-host", "authoring/forge-doc-tools", "forge-asset-cook", "forge-repo-tools", "forge-k8s", "forge-hello-service"]
+members = ["control-plane/forge-ci", "forge-ci-common", "forge-foundation", "forge-scene", "ui/forge-ui", "ui/forge-ui-web", "ui/forge-web-host", "forge-ide-ui", "forge-ide-web", "portal/forge-ide-web-host", "forge-game-runtime", "authoring/forge-agent", "portal/forge-remote", "portal/forge-remote-https", "portal/forge-ide", "portal/forge-portal-web", "forge-template", "forge-macros", "forge-core", "forge-clients", "control-plane/forge-local", "forge-jobs", "control-plane/forge-mcp", "forge-postgres", "runtime/forge-work", "forge-usage", "studio/forge-studio", "control-plane/forge-host", "authoring/forge-doc-tools", "forge-asset-cook", "forge-repo-tools", "forge-k8s"]
 resolver = "2"
 
 [workspace.package]
@@ -29,10 +29,8 @@ forge-mcp = { path = "control-plane/forge-mcp" }
 forge-postgres = { path = "forge-postgres" }
 forge-work = { path = "runtime/forge-work" }
 forge-usage = { path = "forge-usage" }
-forge-services = { path = "forge-services" }
-forge-portal-release-actor = { path = "forge-portal-release-actor" }
 forge-studio = { path = "studio/forge-studio" }
-forge-host = { path = "forge-host" }
+forge-host = { path = "control-plane/forge-host" }
 
 forge-local = { path = "control-plane/forge-local", default-features = false }
 proc-macro2 = "1"

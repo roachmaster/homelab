@@ -212,13 +212,16 @@ backend-suites:
 	log=$$(mktemp "$${TMPDIR:-/tmp}/forge-backend-suites.XXXXXX"); \
 	trap 'rm -f "$$log"' EXIT; \
 	set +e; \
+	host_features=host,portal-release-actor,services; \
+	if [ "$$SCOPE" != branch ]; then host_features=$$host_features,jetstream,test-doubles; fi; \
 	driver_test() { \
 		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --features driver "$$@"; \
 	}; \
 	{ cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
-		-p forge-host -p forge-work --features forge-work/publication -p forge-postgres \
-		-p forge-portal-release-actor -p forge-ci-common -p forge-usage \
-		-p forge-services -p forge-studio -p forge-mcp --features forge-mcp/db -p forge-ci && \
+		-p forge-work --features forge-work/publication -p forge-postgres \
+		-p forge-ci-common -p forge-usage \
+		-p forge-studio -p forge-mcp --features forge-mcp/db -p forge-ci && \
+	  cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-host --no-default-features --features "$$host_features" && \
 	  driver_test "$$@" --lib -- driver:: && \
 	  driver_test "$$@" --doc -- driver:: && \
 	  { if [ "$$SCOPE" != branch ]; then set -- "$$@" --test bdd_boot; fi; } && \
@@ -261,7 +264,9 @@ backend-suites:
 
 ci-preflight:
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
-		-p forge-work --features forge-work/publication -p forge-ci-common -p forge-portal-release-actor -p forge-ci
+		-p forge-work --features forge-work/publication -p forge-ci-common -p forge-ci
+	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
+		-p forge-host --no-default-features --features portal-release-actor
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --bin forge-k8s -- \
 		postgres-schema-check --sql-root "$(ROOT)/src/resources/deploy/mission-control/sql"
 

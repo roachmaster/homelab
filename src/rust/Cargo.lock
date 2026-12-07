@@ -727,16 +727,6 @@ name = "forge-game-runtime"
 version = "0.1.0"
 
 [[package]]
-name = "forge-hello-service"
-version = "0.1.0"
-dependencies = [
- "ctrlc",
- "forge-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "forge-host"
 version = "0.1.0"
 dependencies = [
@@ -749,7 +739,11 @@ dependencies = [
  "forge-scene",
  "forge-usage",
  "forge-work",
+ "nix 0.30.1",
+ "serde",
  "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
  "tokio",
  "ureq",
 ]
@@ -902,19 +896,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-portal-release-actor"
-version = "0.1.0"
-dependencies = [
- "forge-ci-common",
- "forge-clients",
- "forge-core",
- "forge-scene",
- "nix 0.30.1",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "forge-portal-web"
 version = "0.1.0"
 dependencies = [
@@ -1013,18 +994,6 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "uuid",
-]
-
-[[package]]
-name = "forge-services"
-version = "0.1.0"
-dependencies = [
- "forge-clients",
- "forge-core",
- "forge-scene",
- "nix 0.30.1",
- "serde",
- "serde_yaml_ng",
 ]
 
 [[package]]

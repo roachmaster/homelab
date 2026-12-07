@@ -25,6 +25,8 @@ pub(super) fn completed_job(role: RuntimeRole) -> Vec<u8> {
     ];
     if role == RuntimeRole::EventRelay {
         args.extend(["--features", "jetstream"]);
+    } else if role == RuntimeRole::WorkspaceControl {
+        args.extend(["--no-default-features", "--features", "host"]);
     }
     let image = if role == RuntimeRole::Ci {
         super::planner::image()

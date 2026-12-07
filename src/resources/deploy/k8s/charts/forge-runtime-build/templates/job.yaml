@@ -50,7 +50,7 @@ spec:
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
           command: ["/usr/local/cargo/bin/cargo"]
-          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", {{ $role.package | quote }}, "--bin", {{ $role.binary | quote }}{{ if eq .Values.role "event-relay" }}, "--features", "jetstream"{{ end }}]
+          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", {{ $role.package | quote }}, "--bin", {{ $role.binary | quote }}{{ if eq .Values.role "event-relay" }}, "--features", "jetstream"{{ else if eq .Values.role "workspace-control" }}, "--no-default-features", "--features", "host"{{ end }}]
           env:
             - {name: CARGO_HOME, value: /out/cargo}
             - {name: CARGO_TARGET_DIR, value: /out/target}

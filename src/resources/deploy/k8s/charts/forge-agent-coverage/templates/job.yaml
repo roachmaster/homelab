@@ -47,9 +47,14 @@
 {{- else -}}
 {{- $common = concat $common (list "-p" (include "forge-agent-coverage.package" $crate)) -}}
 {{- end -}}
+{{- if or (eq $crate "forge-host") (eq $crate "forge-services") -}}
+{{- $common = append $common "--no-default-features" -}}
+{{- end -}}
 {{- $workspaceFeatures := dict
     "forge-work-publication" "publication"
     "forge-work-worker" "worker"
+    "forge-host" "host"
+    "forge-services" "services"
     "forge-agent-driver" "driver"
     "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
     "forge-mcp" "test-doubles"

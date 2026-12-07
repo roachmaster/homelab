@@ -189,7 +189,7 @@ live database, so take a backup first (`sudo src/resources/deploy/mission-contro
    release=/opt/homelab-forge/mcp/releases/$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)
    sudo install -d -m 0755 "$release"
    cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-mcp --features db --bins
-   cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-services --bin forge-services
+   cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-host --no-default-features --features services --bin forge-services
    sudo install -m 0755 "${CARGO_TARGET_DIR:-src/rust/target}"/release/{forge-mcp-db,forge-mcp-tokens,forge-mcp-oauth,forge-services} "$release"/
    sudo ln -sfn "$release" /opt/homelab-forge/mcp/current
    sudo install -d -m 0750 -o root -g homelab_mcp /etc/homelab-forge/mcp
