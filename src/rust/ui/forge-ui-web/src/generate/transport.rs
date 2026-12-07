@@ -39,6 +39,10 @@ pub struct RequestBinding {
     pub policy: RequestPolicy,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Conditions the worker applies before dispatching a browser request.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct RequestPolicy {
@@ -48,6 +52,9 @@ pub struct RequestPolicy {
     pub expire_session_on_unauthenticated: bool,
     /// Exact prepared intent under the Rust-owned local navigation snapshot.
     pub local_checkpoint_path: Option<String>,
+    /// Accept a direct typed event reply without an outer `{protocol_version, event}` wrapper.
+    #[serde(skip_serializing_if = "is_false")]
+    pub bare_reply: bool,
 }
 
 /// Turn a typed effect into a delayed model event. A new effect of the same

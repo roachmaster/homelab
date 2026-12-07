@@ -7,6 +7,8 @@ use std::{env, fs, io, path::PathBuf};
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/design");
+    println!("cargo:rerun-if-changed=../../studio/forge-studio/src/ui");
+    println!("cargo:rerun-if-changed=../../studio/forge-studio/ui/theme.yaml");
     println!(
         "cargo:rerun-if-changed={}",
         design::game_engine::SOURCE_PATH
@@ -41,7 +43,6 @@ fn main() -> io::Result<()> {
         ("autonomous-agents.html", DesignPage::AgentAutonomy),
         ("content-identity.html", DesignPage::ContentIdentity),
         ("playtest.html", DesignPage::Playtest),
-        ("studio.html", DesignPage::Studio),
     ] {
         fs::write(output.join(name), page.render())?;
     }
@@ -57,9 +58,20 @@ fn main() -> io::Result<()> {
         design::game_engine::stylesheet(),
     )?;
     fs::write(output.join("playtest.css"), design::playtest::stylesheet())?;
-    fs::write(output.join("studio.css"), design::studio::stylesheet())?;
-    fs::write(output.join("studio.js"), design::studio::MAIN)?;
-    fs::write(output.join("studio-worker.js"), design::studio::WORKER)?;
+    let studio = forge_studio::ui::render_studio_assets()
+        .map_err(|err| io::Error::other(err.to_string()))?;
+    for (source, dest) in [
+        ("index.html", "studio.html"),
+        ("style.css", "studio.css"),
+        ("main.js", "studio.js"),
+        ("worker.js", "studio-worker.js"),
+    ] {
+        let bytes = studio
+            .files
+            .get(source)
+            .ok_or_else(|| io::Error::other(format!("missing Studio asset {source}")))?;
+        fs::write(output.join(dest), bytes)?;
+    }
     fs::write(
         output.join("playtest-assets-worker.js"),
         design::playtest_asset_worker::render(),

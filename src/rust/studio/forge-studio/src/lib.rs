@@ -9,3 +9,4 @@ pub mod boot;
 pub mod relay;
 pub mod service;
 pub mod store;
+pub mod ui;

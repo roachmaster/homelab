@@ -26,7 +26,6 @@ pub mod playtest;
 pub mod playtest_asset_worker;
 pub mod playtest_browser;
 mod previous_chats;
-pub mod studio;
 mod wireframes;
 mod workspace;
 

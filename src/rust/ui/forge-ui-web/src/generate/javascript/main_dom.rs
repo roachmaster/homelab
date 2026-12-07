@@ -19,6 +19,7 @@ let finishReload=null;
 let navigation=null;
 let navigationId=0;
 const NAVIGATION_CACHE_KEY='forge-workspace-navigation';
+const CHECKPOINT_KEY=document.documentElement.dataset.checkpointKey||null;
 const initialText=new Map([...document.querySelectorAll('[data-bind-text]')].map(n=>[n,n.textContent]));
 const draftFields=[...document.querySelectorAll('textarea[data-action],[data-workspace-draft]')].filter(n=>n!==activeEditor);
 const leaveDialog=document.querySelector('[data-leave-dialog]');
@@ -72,6 +73,17 @@ function writeNavigationCache(cache){
     else sessionStorage.removeItem(NAVIGATION_CACHE_KEY);
     return true;
   }catch(_){return false;}
+}
+function readLocalCheckpoint(){
+  if(!CHECKPOINT_KEY)return null;
+  try{return sessionStorage.getItem(CHECKPOINT_KEY);}catch(_){return null;}
+}
+function writeLocalCheckpoint(value){
+  if(!CHECKPOINT_KEY)return;
+  try{
+    if(typeof value==='string')sessionStorage.setItem(CHECKPOINT_KEY,value);
+    else sessionStorage.removeItem(CHECKPOINT_KEY);
+  }catch(_){}
 }
 function navigationStatus(message){
   const status=document.querySelector('[data-workspace-navigation-status]');

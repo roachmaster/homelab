@@ -12,7 +12,10 @@ mod transport;
 #[cfg(test)]
 mod tests;
 
-pub use assets::{register_assets, AssetBundle, AssetConfig, AssetError, AssetFactory};
+pub use assets::{
+    register_assets, register_mounted_assets, AssetBundle, AssetConfig, AssetError, AssetFactory,
+    MountOptions,
+};
 pub use component::{
     ButtonEmphasis, Component, Document, ListDetailNavigation, PanePosition, SiteRoute, TextStyle,
 };

@@ -266,7 +266,8 @@ function start(){
   leaving=false;
   clearProtected();
   try{
-    const owned=new Worker('/worker.js',{name:tabKey()});worker=owned;
+    const workerUrl=document.documentElement.dataset.worker||'/worker.js';
+    const owned=new Worker(workerUrl,{name:tabKey()});worker=owned;
     const entryFragment=location.hash.length>1&&location.hash.length<=129?location.hash.slice(1):null;
     owned.onmessage=({data})=>{
       if(worker!==owned||fatalState)return;
@@ -277,12 +278,19 @@ function start(){
         else if(data.kind==='workspace_navigation_flushed')finishNavigation(data);
         else if(data.kind==='clear_navigation_cache')writeNavigationCache(null);
         else if(data.kind==='navigation_checkpoint')owned.postMessage({navigation_checkpoint_saved:{id:data.id,saved:writeNavigationCache(data.cache)}});
+        else if(data.kind==='save_checkpoint')writeLocalCheckpoint(data.value);
+        else if(data.kind==='navigate'&&typeof data.url==='string'){
+          const target=new URL(data.url,location.href);
+          if(target.protocol==='http:'||target.protocol==='https:'){leaving=true;syncLeaveWarning();location.assign(target.href);}
+        }
         else if(data.kind==='entry_applied'&&data.fragment===entryFragment&&location.hash==='#'+entryFragment)history.replaceState(history.state,'',location.pathname+location.search);
       }catch(_){fatal('Could not display the checked view. Reload to retry.');}
     };
     owned.onerror=()=>{if(worker===owned)fatal('The Rust worker could not start. Reload to retry.');};
     const cache=readNavigationCache();
     if(cache)owned.postMessage({workspace_navigation_cache:cache});
+    const localCheckpoint=readLocalCheckpoint();
+    if(localCheckpoint)owned.postMessage({local_checkpoint:localCheckpoint});
     if(entryFragment)owned.postMessage({entry_fragment:entryFragment});
   }catch(_){fatal('This browser cannot start the required worker. Reload to retry.');}
 }

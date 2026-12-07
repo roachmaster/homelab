@@ -14,7 +14,8 @@ pub use wasm::WasmWorkerCell;
 
 #[cfg(feature = "build-assets")]
 pub use generate::{
-    emit_html, register_assets, AssetBundle, AssetConfig, AssetError, AssetFactory, ButtonEmphasis,
-    Component, Document, HeaderBinding, ListDetailNavigation, PanePosition, RequestBinding,
-    RequestPolicy, SiteRoute, TextStyle, Theme, TimerBinding, Transport, WorkspaceCheckpoint,
+    emit_html, register_assets, register_mounted_assets, AssetBundle, AssetConfig, AssetError,
+    AssetFactory, ButtonEmphasis, Component, Document, HeaderBinding, ListDetailNavigation,
+    MountOptions, PanePosition, RequestBinding, RequestPolicy, SiteRoute, TextStyle, Theme,
+    TimerBinding, Transport, WorkspaceCheckpoint,
 };

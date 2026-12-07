@@ -7,6 +7,7 @@ description = "Forge Studio: private game-project build control, signed preview 
 
 [features]
 default = []
+build-assets = ["forge-ui-web/build-assets"]
 server = [
     "dep:forge-postgres",
     "dep:forge-clients",
@@ -19,6 +20,8 @@ test-doubles = []
 
 [dependencies]
 forge-core.workspace = true
+forge-ui.workspace = true
+forge-ui-web.workspace = true
 forge-postgres = { workspace = true, optional = true }
 forge-clients = { path = "../../forge-clients", features = ["process"], optional = true }
 serde = { version = "1", features = ["derive"] }

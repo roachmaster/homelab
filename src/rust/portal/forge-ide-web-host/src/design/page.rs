@@ -3,7 +3,7 @@ use super::markup::escape;
 use super::{
     agent_autonomy, characters, coding_agents, content_identity, dispatch, docs, feedback_loop,
     forge_providers, forge_workers, game_asset_pipeline, game_engine, game_physics, history, home,
-    implementation, landing, mail, playtest, previous_chats, render, render_element, studio, text,
+    implementation, landing, mail, playtest, previous_chats, render, render_element, text,
     wireframes, workspace, Attribute, Node, Tag,
 };
 use std::fmt::Write;
@@ -32,7 +32,6 @@ pub enum DesignPage {
     AgentAutonomy,
     ContentIdentity,
     Playtest,
-    Studio,
 }
 
 impl DesignPage {
@@ -190,7 +189,6 @@ impl DesignPage {
                 "Back to game engine design",
                 playtest::BODY,
             ),
-            Self::Studio => ("Forge Studio", "/", "Back to Forge", studio::BODY),
         };
         let mut output = String::from(
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
@@ -211,13 +209,9 @@ impl DesignPage {
                 "<link rel=\"stylesheet\" href=\"/playtest/style.css\">",
                 "<script src=\"/playtest/main.js\" defer></script>",
             ),
-            Self::Studio => concat!(
-                "<link rel=\"stylesheet\" href=\"/studio/style.css\">",
-                "<script src=\"/studio/main.js\" defer></script>",
-            ),
             _ => "<link rel=\"stylesheet\" href=\"/design/chat-history.css\">",
         });
-        let is_docs = !matches!(self, Self::Home | Self::Playtest | Self::Studio);
+        let is_docs = !matches!(self, Self::Home | Self::Playtest);
         if is_docs {
             output.push_str("<link rel=\"stylesheet\" href=\"/design/docs.css\">");
         }
