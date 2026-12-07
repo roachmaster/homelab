@@ -1,5 +1,9 @@
-use super::*;
-use std::os::unix::fs::symlink;
+use super::super::cache::*;
+use serde_json::Value;
+use std::fs::{self, File, OpenOptions};
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 struct Fixture {
     root: PathBuf,
     cache: NativeCargoCache,

@@ -12,7 +12,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const JOURNAL: &str = "pending-publication.json";
+pub(super) const JOURNAL: &str = "pending-publication.json";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Pointer {
@@ -38,22 +38,22 @@ impl Pointer {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ResultBinding {
-    path: PathBuf,
-    sha256: String,
+pub(super) struct ResultBinding {
+    pub(super) path: PathBuf,
+    pub(super) sha256: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Journal {
-    version: u32,
-    action_id: String,
-    old_current: Option<String>,
-    old_last_used: Option<String>,
-    new_pointer: Pointer,
-    result: Option<ResultBinding>,
-    committed: bool,
+pub(super) struct Journal {
+    pub(super) version: u32,
+    pub(super) action_id: String,
+    pub(super) old_current: Option<String>,
+    pub(super) old_last_used: Option<String>,
+    pub(super) new_pointer: Pointer,
+    pub(super) result: Option<ResultBinding>,
+    pub(super) committed: bool,
 }
-fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
+pub(super) fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     serde_json::from_value(
         forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
     )
@@ -108,7 +108,7 @@ fn restore(path: &Path, raw: &Option<String>, owner: u32, group: u32) -> Result<
     }
     sync_dir(parent)
 }
-fn read_journal(entry: &Path, owner: u32) -> Result<Journal, String> {
+pub(super) fn read_journal(entry: &Path, owner: u32) -> Result<Journal, String> {
     no_symlink_components(entry)?;
     directory(entry, owner)?;
     let j: Journal = strict(&read_owned(&entry.join(JOURNAL), owner, 131072)?)?;
@@ -177,7 +177,7 @@ fn matching_result(j: &Journal, owner: u32) -> Result<Option<Value>, String> {
         Ok(None)
     }
 }
-fn save(entry: &Path, j: &Journal, owner: u32, group: u32) -> Result<(), String> {
+pub(super) fn save(entry: &Path, j: &Journal, owner: u32, group: u32) -> Result<(), String> {
     atomic_json(
         &entry.join(JOURNAL),
         &serde_json::to_value(j).map_err(|_| "cache_journal_encode_failed")?,
@@ -377,6 +377,3 @@ impl Publication {
     }
 }
 
-#[cfg(test)]
-#[path = "tests/publication.rs"]
-mod tests;
