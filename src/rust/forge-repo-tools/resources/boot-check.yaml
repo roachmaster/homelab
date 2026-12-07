@@ -1,12 +1,12 @@
 unit_packages:
   - forge-agent-driver
   - forge-asset-cook
+  - forge-ci-common
   - forge-ci-verifier
   - forge-design-forge
   - forge-doc-tools
   - forge-host
   - forge-ide-web-host
-  - forge-jenkins
   - forge-jobs
   - forge-mcp
   - forge-mcp-db
@@ -37,7 +37,7 @@ integration_suites:
   - { package: forge-ide-web-host, target: bdd_boot }
   - { package: forge-portal-release-actor, target: bdd_boot }
   - { package: forge-scene, target: bdd_forge_ci_service }
-  - { package: forge-scene, target: bdd_forge_jenkins_boot }
+  - { package: forge-scene, target: bdd_forge_ci_common_boot }
   - { package: forge-scene, target: bdd_forge_jobs_boot }
   - { package: forge-scene, target: bdd_forge_k8s_helm }
   - { package: forge-scene, target: bdd_forge_mcp_boot }

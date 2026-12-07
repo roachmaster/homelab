@@ -31,7 +31,7 @@ impl CiEventTransactions {
             tx.execute_count("SET LOCAL statement_timeout = '5s'", &[])?;
             body(tx).map_err(|error| {
                 *parked.borrow_mut() = Some(error);
-                AdapterError::Protocol("forge-jenkins: parked store error".into())
+                AdapterError::Protocol("forge-ci-common: parked store error".into())
             })
         });
         match parked.into_inner() {

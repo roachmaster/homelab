@@ -1,4 +1,4 @@
-//! Offline integration coverage for `forge-jenkins` codec HMAC/webhook translation,
+//! Offline integration coverage for `forge-ci-common` codec HMAC/webhook translation,
 //! config validation, and `JenkinsEventConsumer` delivery loop.
 
 use forge_ci_common::codec::{compute_hmac_sha256, translate_jenkins_webhook, verify_hmac_sha256};

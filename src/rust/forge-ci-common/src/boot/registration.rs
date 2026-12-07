@@ -33,7 +33,7 @@ pub const CLIENT_BINDING: &str = "forge.jenkins.client";
 pub const EMITTER_BINDING: &str = "forge.jenkins.emitter";
 pub const PROVISIONING_BINDING: &str = "forge.jenkins.provisioning";
 
-/// Upstream store binding owned by `forge-jenkins` and provided by
+/// Upstream store binding owned by `forge-ci-common` and provided by
 /// `forge-postgres` (or `boot::memory` in tests).
 pub const STORE_BINDING: &str = "forge.jenkins.store";
 
@@ -120,7 +120,7 @@ impl IoClient for SystemJenkinsFs {
     }
 }
 
-/// Pure startup configuration for `forge-jenkins`.
+/// Pure startup configuration for `forge-ci-common`.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub client: ClientConfig,
@@ -334,7 +334,7 @@ pub struct ComponentFactories<T, E, F> {
     pub provisioning: InjectedFactory<F>,
 }
 
-/// Effect-free production registrar for `forge-jenkins`.
+/// Effect-free production registrar for `forge-ci-common`.
 pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
     let limits = config.client.limits();

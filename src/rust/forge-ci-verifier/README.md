@@ -17,7 +17,7 @@ and GID, sets no-new-privileges and executes the fixed check. The dedicated buil
 UID must be distinct from the Jenkins Java agent and all credential owners.
 
 Configuration version1/result_version4 selects the shared
-`forge_jenkins::native_policy` descriptor and closed45/46 phase plans. Required
+`forge_ci_common::native_policy` descriptor and closed45/46 phase plans. Required
 fields are `verification_profile`, `verifier_sha256`, `child_sha256`,
 `policy_sha256`, `policy_path`, `projects`, `build_user`, `submitter_user`,
 `spool_root`, `results_root`, `work_root`, `toolchain`, `cargo_registry`,

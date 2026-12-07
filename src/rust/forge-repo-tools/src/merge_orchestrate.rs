@@ -2,7 +2,7 @@
 //!
 //! Follows the Forge way and Leonardo's governing Generation-2 decisions:
 //! - Expresses and validates `MergePlan` purely from `ConflictContext` + explicit
-//!   caller-supplied `CiReconciliationSignal` (`--ci-signal`, zero `forge-jenkins`
+//!   caller-supplied `CiReconciliationSignal` (`--ci-signal`, zero `forge-ci-common`
 //!   dependency in `forge-repo-tools`) BEFORE any mutating I/O.
 //! - `SharedSemantic` fast-exits with `status: "needs-decision"` (exit code 3),
 //!   `DecisionPayload`, and ZERO mutating calls.
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Explicit CI signal supplied by the caller (e.g. obtained from `forge-jenkins`
+/// Explicit CI signal supplied by the caller (e.g. obtained from `forge-ci-common`
 /// outside `forge-repo-tools`, keeping `forge-repo-tools` decoupled in the DAG).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

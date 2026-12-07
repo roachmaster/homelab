@@ -16,8 +16,8 @@ No background progress, production authentication or durable acceptance is claim
 
 The `jenkins` feature adds application-owned `jenkins::JenkinsCommand` values and
 ten registered Jenkins routes. `Application::bootstrap_with_jenkins(config,
-client)` accepts a ready `IoClient<Request=forge_jenkins::Request,
-Response=forge_jenkins::Response,Error=forge_jenkins::Error>`.
+client)` accepts a ready `IoClient<Request=forge_ci_common::Request,
+Response=forge_ci_common::Response,Error=forge_ci_common::Error>`.
 `bootstrap_with_jobs_and_jenkins` independently selects cooperative local jobs
 and the Jenkins port. Existing bootstrap functions remain node/disk-only.
 

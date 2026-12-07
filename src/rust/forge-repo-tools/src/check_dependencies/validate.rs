@@ -106,7 +106,7 @@ pub fn validate_packages(
     }
 
     // Feature isolation invariants
-    let jenkins = &packages["forge-jenkins"];
+    let jenkins = &packages["forge-ci-common"];
     if !feature_list(jenkins, "default").is_empty() {
         return Err(RepoToolError::Violation(
             "Jenkins native HTTP must remain opt-in".into(),
@@ -137,7 +137,7 @@ pub fn validate_packages(
                 "Jenkins must not expand existing CLI defaults".into(),
             ));
         }
-        if !find_dep(selected, "forge-jenkins")
+        if !find_dep(selected, "forge-ci-common")
             .and_then(|d| d.get("optional"))
             .and_then(Value::as_bool)
             .unwrap_or(false)

@@ -695,7 +695,7 @@ fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
         "verifier host must enforce portal_artifact_export on main"
     );
     let setup =
-        fs::read_to_string(root.join("src/rust/forge-jenkins/src/bin/forge-jenkins-setup-ci.rs"))
+        fs::read_to_string(root.join("src/rust/forge-ci-common/src/bin/forge-jenkins-setup-ci.rs"))
             .unwrap();
     assert!(
         setup.contains("config[\"portal_artifact_export\"] = json!(true);"),

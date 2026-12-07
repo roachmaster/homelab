@@ -1,4 +1,4 @@
-//! Standard `boot` module for `forge-jenkins`.
+//! Standard `boot` module for `forge-ci-common`.
 //!
 //! Unifies `client.rs` and `http.rs` registration, exposes typed `IoClient`
 //! boundaries for loopback event dispatch (`emitter.rs`) and configuration

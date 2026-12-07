@@ -2,7 +2,7 @@
 //!
 //! Unifies `registrar.rs` and `proxy/store.rs`, provides all upstream store
 //! bindings owned by `forge-work`, `forge-work-worker`, `forge-work-publication`,
-//! `forge-usage`, and `forge-jenkins`, exposes `Factory` impls for every store
+//! `forge-usage`, and `forge-ci-common`, exposes `Factory` impls for every store
 //! adapter, wraps proof/candidate filesystem reads behind `ProofFsRequest`
 //! `IoClient`, and exports in-memory doubles under `boot::memory`.
 

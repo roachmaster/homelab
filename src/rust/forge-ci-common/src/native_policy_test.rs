@@ -33,7 +33,7 @@ fn native_scopes_and_backend_coverage_are_closed() {
     }
     assert!(native_protects("src/rust/forge-ci-verifier/src/host.rs"));
     assert!(native_protects(
-        "src/rust/forge-jenkins/src/native_policy.rs"
+        "src/rust/forge-ci-common/src/native_policy.rs"
     ));
 }
 #[test]

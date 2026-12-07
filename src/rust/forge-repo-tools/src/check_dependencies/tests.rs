@@ -25,15 +25,15 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         );
     }
     pkgs.insert(
-        "forge-jenkins".into(),
+        "forge-ci-common".into(),
         json!({
-            "name": "forge-jenkins",
+            "name": "forge-ci-common",
             "features": { "default": [] },
             "dependencies": [
                 { "name": "ureq", "kind": null, "source": "registry+https://crates.io", "optional": true },
                 local_dep(rust_root, "forge-clients", true),
             ],
-            "targets": [{ "name": "forge-jenkins", "kind": ["lib"] }],
+            "targets": [{ "name": "forge-ci-common", "kind": ["lib"] }],
         }),
     );
     pkgs.insert(
@@ -41,7 +41,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         json!({
             "name": "forge-local",
             "features": { "default": [], "jobs": [] },
-            "dependencies": [local_dep(rust_root, "forge-jenkins", true)],
+            "dependencies": [local_dep(rust_root, "forge-ci-common", true)],
             "targets": [{ "name": "forge-local", "kind": ["lib"] }],
         }),
     );
@@ -56,7 +56,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
             },
             "dependencies": [
                 local_dep(rust_root, "forge-local", false),
-                local_dep(rust_root, "forge-jenkins", true),
+                local_dep(rust_root, "forge-ci-common", true),
             ],
             "targets": [{ "name": "forge-terminal", "kind": ["lib"] }],
         }),
@@ -194,7 +194,7 @@ pub(crate) fn validate_packages_catches_cycles_and_feature_leaks() {
     assert!(validate_packages(&bad_ext, root).is_err());
 
     let mut jenkins_default = base.clone();
-    jenkins_default.get_mut("forge-jenkins").unwrap()["features"]["default"] = json!(["http"]);
+    jenkins_default.get_mut("forge-ci-common").unwrap()["features"]["default"] = json!(["http"]);
     assert!(validate_packages(&jenkins_default, root).is_err());
 
     let mut clients_default = base.clone();
