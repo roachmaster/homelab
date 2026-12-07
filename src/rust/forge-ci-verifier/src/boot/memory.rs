@@ -1,6 +1,6 @@
 //! In-memory process, stage, and filesystem doubles for `forge-ci-verifier::boot`.
 
-use crate::boot::{
+use super::{
     BootError, StageEmitRequest, StageEmitResponse, VerifierFsRequest, VerifierFsResponse,
     FS_BINDING, HOST_BINDING, PROCESS_BINDING, STAGE_BINDING,
 };

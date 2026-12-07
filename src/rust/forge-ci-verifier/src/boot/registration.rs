@@ -3,10 +3,6 @@
 //! Startup configuration and [`super::config::BootError`] live in `config`.
 //! This module selects process, stage, filesystem, and host factories.
 
-#[cfg(any(test, feature = "test-doubles"))]
-#[path = "memory.rs"]
-pub mod memory;
-
 use super::config::{BootError, Config};
 use crate::{
     Config as VerifierConfig, ExecutionRequest, ExecutionResult, NativeProcess, VerificationHost,
