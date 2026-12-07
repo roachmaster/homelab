@@ -1,8 +1,11 @@
 {{- define "forge-runtime.workspaceWriterSpec" -}}
 {{- $agent := .agent -}}
 {{- $security := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
-{{/* The writer runs the agent CLI, whose shell sandbox (bwrap) must create a user namespace. Hosts with AppArmor-restricted unprivileged user namespaces refuse that for a fully confined process, so the writer alone gets SYS_ADMIN plus unconfined seccomp and AppArmor profiles (AppArmor confinement also blocks bwrap at the mount-propagation step: Failed to make / slave); the init containers keep the locked-down profile. */}}
+{{/* The writer runs the agent CLI, whose shell sandbox (bwrap) must create a user namespace. Hosts with AppArmor-restricted unprivileged user namespaces refuse that for a fully confined process, so the writer alone gets SYS_ADMIN plus unconfined seccomp and AppArmor profiles (AppArmor confinement also blocks bwrap at the mount-propagation step: Failed to make / slave); the init containers keep the locked-down profile. The Muse additionally needs two more layers, proven in its pod on 2026-12-06: bwrap configuring its loopback interface fails with RTM_NEWADDR Operation not permitted for a uid-1000 process (capabilities do not attach to non-root processes, so NET_ADMIN or privileged alone do not help), and Ubuntu's apparmor_restrict_unprivileged_userns mediation denies the user-namespace creation itself. Running the muse writer as root with a privileged container removes both: user-namespace creation by root is not unprivileged, and capabilities attach. The other agents' CLIs sandbox differently and keep the confined profile. */}}
 {{- $writerSecurity := dict "allowPrivilegeEscalation" true "readOnlyRootFilesystem" true "seccompProfile" (dict "type" "Unconfined") "appArmorProfile" (dict "type" "Unconfined") "capabilities" (dict "drop" (list "ALL") "add" (list "SYS_ADMIN")) -}}
+{{- if eq $agent "muse" -}}
+{{- $writerSecurity = dict "allowPrivilegeEscalation" true "privileged" true "readOnlyRootFilesystem" true "seccompProfile" (dict "type" "Unconfined") "appArmorProfile" (dict "type" "Unconfined") "capabilities" (dict "drop" (list "ALL") "add" (list "SYS_ADMIN" "NET_ADMIN")) -}}
+{{- end -}}
 {{- $identity := list (dict "name" "FORGE_ROLE" "value" "workspace-job") (dict "name" "FORGE_AGENT" "value" $agent) -}}
 {{- range $env, $field := dict "FORGE_JOB_LEASE" "metadata.labels['forge.thedevex.com/workspace-lease']" "FORGE_JOB_UID" "metadata.labels['batch.kubernetes.io/controller-uid']" "FORGE_POD_UID" "metadata.uid" "FORGE_JOB_ACTION" "metadata.annotations['forge.thedevex.com/workspace-action']" -}}
 {{- $identity = append $identity (dict "name" $env "valueFrom" (dict "fieldRef" (dict "apiVersion" "v1" "fieldPath" $field))) -}}
@@ -12,10 +15,17 @@ serviceAccountName: default
 automountServiceAccountToken: false
 enableServiceLinks: false
 securityContext:
+{{- if eq $agent "muse" }}
+  runAsUser: 0
+  runAsGroup: 0
+  runAsNonRoot: false
+  fsGroup: 0
+{{- else }}
   runAsUser: 1000
   runAsGroup: 1000
   runAsNonRoot: true
   fsGroup: 1000
+{{- end }}
   fsGroupChangePolicy: OnRootMismatch
   seccompProfile: {type: RuntimeDefault}
 initContainers:

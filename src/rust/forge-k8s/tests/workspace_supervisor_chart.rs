@@ -70,6 +70,23 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             spec["containers"][0]["command"][0],
             "/run/forge-version/forge-workspace-job"
         );
+        // The muse CLI's bwrap sandbox needs root + privileged (see the
+        // workspace-writer template comment); the other agents stay confined.
+        let writer_security = &spec["containers"][0]["securityContext"];
+        if name == "muse" {
+            assert_eq!(spec["securityContext"]["runAsUser"], 0);
+            assert_eq!(spec["securityContext"]["runAsNonRoot"], false);
+            assert_eq!(writer_security["privileged"], true);
+            assert!(writer_security["capabilities"]["add"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == "NET_ADMIN"));
+        } else {
+            assert_eq!(spec["securityContext"]["runAsUser"], 1000);
+            assert_eq!(spec["securityContext"]["runAsNonRoot"], true);
+            assert!(writer_security.get("privileged").is_none());
+        }
         let volumes = spec["volumes"].as_array().unwrap();
         assert!(volumes
             .iter()
