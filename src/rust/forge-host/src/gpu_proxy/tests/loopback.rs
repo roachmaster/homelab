@@ -1,5 +1,5 @@
 //! Exercises the proxy store over a bounded, loopback-only HTTP fixture.
-use super::*;
+use super::super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 
