@@ -1,5 +1,6 @@
 //! Effect-free boot registrar and two-stage factory runtime for `forge-ci-service`.
 
+pub mod config;
 mod registration;
 
 pub use registration::{
