@@ -15,6 +15,40 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, error::Error, fmt};
 
+/// Optional sub-path mounting metadata for a declarative page hosted under a
+/// non-root prefix (for example `/studio`), with an optional browser
+/// `sessionStorage` checkpoint key owned by the Rust model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MountOptions {
+    /// Validated same-origin asset prefix without trailing slash (e.g. `"/studio"`),
+    /// or empty string for root-mounted bundles (`/`).
+    pub asset_prefix: String,
+    /// Optional `sessionStorage` key for opaque Rust-owned checkpoints.
+    pub checkpoint_key: Option<String>,
+}
+
+impl MountOptions {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !self.asset_prefix.is_empty()
+            && (!super::component::is_valid_route(&self.asset_prefix)
+                || self.asset_prefix.ends_with('/'))
+        {
+            return Err("invalid asset mount prefix");
+        }
+        if let Some(key) = &self.checkpoint_key {
+            if key.is_empty()
+                || key.len() > 128
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            {
+                return Err("invalid checkpoint storage key");
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Configured build input. WASM is supplied by the caller's explicit build step,
 /// not fetched, compiled or executed by registration or this factory.
 pub struct AssetConfig {
@@ -26,6 +60,7 @@ pub struct AssetConfig {
 pub struct AssetFactory {
     config: AssetConfig,
     theme: Theme,
+    mount: MountOptions,
 }
 #[derive(Debug)]
 pub enum AssetError {
@@ -62,6 +97,16 @@ pub fn register_assets(
     id: impl Into<String>,
     config: AssetConfig,
 ) -> Result<PreparedGroup<AssetFactory>, AssetError> {
+    register_mounted_assets(id, config, MountOptions::default())
+}
+
+/// Stages one cohesive factory for a page mounted under [`MountOptions`],
+/// without rendering, filesystem I/O or WASM execution.
+pub fn register_mounted_assets(
+    id: impl Into<String>,
+    config: AssetConfig,
+    mount: MountOptions,
+) -> Result<PreparedGroup<AssetFactory>, AssetError> {
     config
         .document
         .validate()
@@ -70,6 +115,7 @@ pub fn register_assets(
         .transport
         .validate()
         .map_err(AssetError::Configuration)?;
+    mount.validate().map_err(AssetError::Configuration)?;
     let theme = Theme::parse(&config.theme_yaml).map_err(AssetError::Configuration)?;
     if config.wasm.len() < 8
         || config.wasm.len() > 8 * 1024 * 1024
@@ -78,8 +124,17 @@ pub fn register_assets(
         return Err(AssetError::Configuration("WASM magic/version/byte limit"));
     }
     let id = id.into();
-    PreparedGroup::new(id.clone(), &[&id], &[], AssetFactory { config, theme })
-        .map_err(|e| AssetError::Assembly(Box::new(e)))
+    PreparedGroup::new(
+        id.clone(),
+        &[&id],
+        &[],
+        AssetFactory {
+            config,
+            theme,
+            mount,
+        },
+    )
+    .map_err(|e| AssetError::Assembly(Box::new(e)))
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetBundle {
@@ -102,6 +157,8 @@ impl Factory<AssetBundle> for AssetFactory {
     fn create(&self) -> Result<AssetBundle, AssetError> {
         let schema = Schema::Object {
             fields: [
+                "html_attrs",
+                "asset_prefix",
                 "title",
                 "subtitle",
                 "brand",
@@ -146,7 +203,25 @@ impl Factory<AssetBundle> for AssetFactory {
                 html::escape(&self.config.document.title)
             );
         }
+        let mut html_attrs = String::new();
+        if !self.mount.asset_prefix.is_empty() {
+            use std::fmt::Write;
+            let _ = write!(
+                html_attrs,
+                " data-worker=\"{}/worker.js\"",
+                html::escape(&self.mount.asset_prefix)
+            );
+        }
+        if let Some(key) = &self.mount.checkpoint_key {
+            use std::fmt::Write;
+            let _ = write!(html_attrs, " data-checkpoint-key=\"{}\"", html::escape(key));
+        }
         let context = Value::Object(BTreeMap::from([
+            ("html_attrs".into(), Value::Text(html_attrs)),
+            (
+                "asset_prefix".into(),
+                Value::Text(self.mount.asset_prefix.clone()),
+            ),
             (
                 "title".into(),
                 Value::Text(self.config.document.title.clone()),
@@ -165,7 +240,16 @@ impl Factory<AssetBundle> for AssetFactory {
         let stylesheet = css::render(&self.theme)?;
         let declaration =
             serde_json::to_string(&self.config.transport).map_err(AssetError::Serialization)?;
-        let worker = format!("const CONFIG={declaration};\n{}", javascript::WORKER);
+        let worker = if self.mount.asset_prefix.is_empty() {
+            format!("const CONFIG={declaration};\n{}", javascript::WORKER)
+        } else {
+            let wasm_path = serde_json::to_string(&format!("{}/app.wasm", self.mount.asset_prefix))
+                .map_err(AssetError::Serialization)?;
+            format!(
+                "const CONFIG={declaration};\nconst WASM_PATH={wasm_path};\n{}",
+                javascript::WORKER
+            )
+        };
         let files: BTreeMap<String, Vec<u8>> = BTreeMap::from([
             ("index.html".into(), html.into_bytes()),
             ("style.css".into(), stylesheet.into_bytes()),

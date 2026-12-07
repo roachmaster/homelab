@@ -22,6 +22,8 @@ let navigationCache=null;
 let pendingEntryAction=null;
 let entryReceived=false;
 let sessionRestored=false;
+let pendingLocalCheckpoint=null;
+let wasmStarted=false;
 function applyEntryAction(){
   if(!sessionRestored||!pendingEntryAction)return;
   const {kind,fragment}=pendingEntryAction;pendingEntryAction=null;
@@ -172,6 +174,7 @@ function dispatch(event,presentation_sequence=null,suppressView=false){
     agentsNavigationLocked=result.agents_navigation_locked===true;
     postMessage({kind:'view',view:result.view,presentation_sequence,has_workspace_work:result.has_workspace_work});
     checkpointWorkspace(result.workspace);
+    if(Object.hasOwn(result,'checkpoint'))postMessage({kind:'save_checkpoint',value:result.checkpoint===null?null:JSON.stringify(result.checkpoint)});
     localCheckpoint=localNavigationCheckpoint(result.workspace);
   }
   for(const effect of result.effects)run(effect,localCheckpoint).catch(()=>fatal('Invalid application effect. Reload to retry.'));
@@ -192,6 +195,7 @@ function fatal(message){
 function failed(id,category){try{dispatch({kind:'network_failed',request_id:id,category});}catch(_){fatal('The worker could not accept a transport result. Reload to retry.');}}
 async function run(effect,localCheckpoint=null){
   if(effect.kind==='abort'){const active=pending.get(effect.token.request_id);if(active)active.abort();return;}
+  if(effect.kind==='navigate'){if(typeof effect.url==='string'&&/^https?:\/\//.test(effect.url))postMessage({kind:'navigate',url:effect.url});return;}
   const timerBinding=CONFIG.timers.find(timer=>timer.effect_kind===effect.kind);
   if(timerBinding){
     const argument=field(effect,timerBinding.argument_field);
@@ -239,7 +243,9 @@ async function run(effect,localCheckpoint=null){
     const bytes=await bounded(response,response.ok?MAX:16384);const decoded=safeJson(decoder.decode(bytes));
     if(binding.deadline && Date.now()>Number(field(effect,binding.deadline))){failed(id,'timeout');return;}
     const events=response.ok?binding.accept_events:typedErrors;
-    if(decoded.protocol_version!==1||!decoded.event||!events.includes(decoded.event.kind)||(!response.ok&&decoded.event.request_id!==id))throw new Error('Unexpected response envelope');
+    const bare=binding.policy.bare_reply===true;
+    const event=bare?decoded:decoded.event;
+    if((!bare&&decoded.protocol_version!==1)||!event||!events.includes(event.kind)||((!response.ok||bare)&&event.request_id!==id))throw new Error('Unexpected response envelope');
     let saved=null;
     let savedMail=null;
     let savedAgents=null;
@@ -263,7 +269,7 @@ async function run(effect,localCheckpoint=null){
     try{
       // The completed request should not occupy a slot used by its effects.
       pending.delete(id);
-      dispatch(decoded.event,null,saved!==null||savedMail!==null||savedAgents!==null);
+      dispatch(event,null,saved!==null||savedMail!==null||savedAgents!==null);
       if(saved!==null)dispatch({kind:'restore_workspace',snapshot:saved});
       if(savedMail!==null)dispatch({kind:'restore_mail_navigation',snapshot:savedMail});
       if(savedAgents!==null)dispatch({kind:'restore_agents_navigation',snapshot:savedAgents});
@@ -273,10 +279,13 @@ async function run(effect,localCheckpoint=null){
   finally{clearTimeout(timer);pending.delete(id);}
 }
 const ready=(async()=>{
-  const response=await fetch('/app.wasm',{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw new Error('WASM asset unavailable');
+  const wasmUrl=typeof WASM_PATH==='string'?WASM_PATH:'/app.wasm';
+  const response=await fetch(wasmUrl,{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw new Error('WASM asset unavailable');
   const bytes=await bounded(response,MAX);const instance=await WebAssembly.instantiate(bytes,{});wasm=instance.instance.exports;
   for(const name of ['abi_version','reserve_input','dispatch_input','output_ptr','output_len','release_output'])if(typeof wasm[name]!=='function')throw new Error('Missing WASM export');
   if(wasm.abi_version()!==19 || !(wasm.memory instanceof WebAssembly.Memory))throw new Error('WASM ABI mismatch');
+  wasmStarted=true;
+  if(pendingLocalCheckpoint!==null){const saved=pendingLocalCheckpoint;pendingLocalCheckpoint=null;dispatch({kind:'restore_checkpoint',checkpoint:saved},null,true);}
   dispatch({kind:CONFIG.initial_event});
 })();
 ready.catch(()=>fatal('Could not start the verified Rust WASM application. Reload to retry.'));
@@ -293,6 +302,16 @@ onmessage=async({data})=>{if(closed)return;try{
     const text=data.workspace_navigation_cache;
     if(text.length<=NAVIGATION_CACHE_MAX&&encoder.encode(text).length<=NAVIGATION_CACHE_MAX){
       try{navigationCache=safeJson(text);}catch(_){}
+    }
+    return;
+  }
+  if(typeof data?.local_checkpoint==='string'){
+    if(data.local_checkpoint.length<=65536){
+      try{
+        const parsed=safeJson(data.local_checkpoint);
+        if(wasmStarted)dispatch({kind:'restore_checkpoint',checkpoint:parsed});
+        else pendingLocalCheckpoint=parsed;
+      }catch(_){}
     }
     return;
   }

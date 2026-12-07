@@ -1232,7 +1232,6 @@ fn portal_home_serves_the_fixed_script_free_landing_page() {
         "/design/implementation",
         "/design/characters",
         "/design/forge-providers",
-        "/studio",
         "/playtest",
     ] {
         let response = request("GET", path);
@@ -1248,6 +1247,15 @@ fn portal_home_serves_the_fixed_script_free_landing_page() {
             "{path}"
         );
     }
+    let studio_page = request("GET", "/studio");
+    let studio_header = studio_page
+        .split_once("<header class=\"fg-header\">")
+        .unwrap()
+        .1
+        .split_once("</header>")
+        .unwrap()
+        .0;
+    assert!(studio_header.contains("class=\"fg-brand-link\" href=\"/home\""));
 }
 
 #[test]
@@ -2606,6 +2614,8 @@ fn studio_catalog_uses_the_private_relay_and_filters_project_grants() {
     );
     assert!(page.contains("id=\"studio-controls\""));
     assert!(page.contains("/studio/main.js"));
+    assert!(page.contains("/studio/style.css"));
+    assert!(page.contains("data-worker=\"/studio/worker.js\""));
     worker.join().unwrap();
 }
 

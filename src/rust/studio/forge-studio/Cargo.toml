@@ -1,0 +1,49 @@
+[package]
+name = "forge-studio"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Forge Studio: private game-project build control, signed preview listener and build worker over the forge_game schema (Rust port of src/resources/deploy/mission-control/studio)."
+
+[features]
+default = []
+build-assets = ["forge-ui-web/build-assets"]
+server = [
+    "dep:forge-postgres",
+    "dep:forge-clients",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:tokio-postgres",
+    "dep:uuid",
+]
+test-doubles = []
+
+[dependencies]
+forge-core.workspace = true
+forge-ui.workspace = true
+forge-ui-web.workspace = true
+forge-postgres = { workspace = true, optional = true }
+forge-clients = { path = "../../forge-clients", features = ["process"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
+tokio-postgres = { version = "0.7", features = ["with-uuid-1"], optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
+
+[dev-dependencies]
+forge-clients = { path = "../../forge-clients", features = ["process", "test-doubles"] }
+forge-scene = { path = "../../forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["server", "test-doubles"]
+
+[[bin]]
+name = "forge-studio"
+path = "src/bin/forge-studio.rs"
+required-features = ["server"]
+
+[lints]
+workspace = true

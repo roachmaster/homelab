@@ -1,0 +1,18 @@
+# Author-owned Studio style tokens; no raw CSS or script escape hatch.
+background: "#0d1117"
+surface: "#161b22"
+raised: "#212833"
+border: "#5a6679"
+text: "#f0f4f8"
+muted: "#9aa6b8"
+accent: "#60a5fa"
+warning: "#f2c879"
+error: "#ffb0ad"
+font_px: 15
+radius_px: 10
+spacing_px: 12
+sidebar_px: 260
+details_px: 280
+row_px: 30
+control_px: 36
+touch_px: 44
