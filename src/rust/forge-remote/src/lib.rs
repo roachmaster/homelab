@@ -5,10 +5,12 @@
 
 mod error;
 mod remote;
+mod target;
 
 pub use error::RemoteError;
 pub use remote::{
-    now_unix_ms, valid_token, validate_reply, Authorize, Destination, NodeCall, NodeCommand,
-    NodeInfo, NodeInfoSource, NodeReply, ReadNodeInfo, ReadNodeInput, ReadNodeTask,
-    RemoteNodeClient, Target, CONTRACT_VERSION, MAX_TOKEN_BYTES, NODE_INFO,
+    now_unix_ms, validate_reply, Authorize, Destination, NodeCall, NodeCommand, NodeInfo,
+    NodeInfoSource, NodeReply, ReadNodeInfo, ReadNodeInput, ReadNodeTask, RemoteNodeClient,
+    CONTRACT_VERSION, NODE_INFO,
 };
+pub use target::{valid_token, Target, MAX_TOKEN_BYTES};
