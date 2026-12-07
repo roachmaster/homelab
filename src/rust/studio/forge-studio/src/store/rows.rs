@@ -1,7 +1,12 @@
 //! Build and event rows decoded from `forge_game`.
 
 #[cfg(feature = "server")]
+use forge_postgres::io_client::{ColumnError, DatabaseRow};
+#[cfg(feature = "server")]
 use uuid::Uuid;
+
+#[cfg(feature = "server")]
+use super::error::{StoreError, StoreResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventRow {
@@ -27,22 +32,24 @@ pub struct BuildRow {
 }
 
 #[cfg(feature = "server")]
-pub(super) fn row_to_build(row: &tokio_postgres::Row) -> BuildRow {
-    let build_id: Uuid = row.get("build_id");
-    let attempt_token: Option<Uuid> = row.get("attempt_token");
-    BuildRow {
+pub(super) fn row_to_build(row: &DatabaseRow) -> StoreResult<BuildRow> {
+    let col = |error: ColumnError| StoreError::Db(error.to_string());
+    let build_id: Uuid = row.try_get("build_id").map_err(col)?;
+    let attempt_token: Option<Uuid> = row.try_get("attempt_token").map_err(col)?;
+    let artifact_bytes: Option<i32> = row.try_get("artifact_bytes").map_err(col)?;
+    Ok(BuildRow {
         build_id: build_id.to_string(),
-        node_alias: row.get("node_alias"),
-        project_alias: row.get("project_alias"),
-        revision: row.get("revision"),
-        profile: row.get("profile"),
-        source_recipe: row.get("source_recipe"),
-        intent_key: row.get("intent_key"),
-        state: row.get("state"),
-        attempts: row.get("attempts"),
+        node_alias: row.try_get("node_alias").map_err(col)?,
+        project_alias: row.try_get("project_alias").map_err(col)?,
+        revision: row.try_get("revision").map_err(col)?,
+        profile: row.try_get("profile").map_err(col)?,
+        source_recipe: row.try_get("source_recipe").map_err(col)?,
+        intent_key: row.try_get("intent_key").map_err(col)?,
+        state: row.try_get("state").map_err(col)?,
+        attempts: row.try_get("attempts").map_err(col)?,
         attempt_token: attempt_token.map(|token| token.to_string()),
-        artifact_digest: row.get("artifact_digest"),
-        artifact_bytes: row.get::<_, Option<i32>>("artifact_bytes").map(i64::from),
+        artifact_digest: row.try_get("artifact_digest").map_err(col)?,
+        artifact_bytes: artifact_bytes.map(i64::from),
         events: Vec::new(),
-    }
+    })
 }

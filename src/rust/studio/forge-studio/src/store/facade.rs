@@ -1,18 +1,30 @@
-//! Synchronous facade over one Studio PostgreSQL connection per call.
+//! Synchronous facade over one `forge-postgres` session per Studio operation.
+
+use forge_postgres::boot::DatabaseSessionFactory;
 
 use super::admission;
 use super::error::StoreResult;
 use super::lease;
 use super::rows::BuildRow;
+use super::session::SessionSource;
 
 #[derive(Clone)]
 pub struct Store {
-    pub(super) dsn: String,
+    source: SessionSource,
 }
 
 impl Store {
     pub fn new(dsn: String) -> Store {
-        Store { dsn }
+        Store {
+            source: SessionSource::Dsn(dsn),
+        }
+    }
+
+    /// Binds an explicit `forge-postgres` `DatabaseSessionFactory` (native or scripted).
+    pub fn with_sessions(sessions: DatabaseSessionFactory) -> Store {
+        Store {
+            source: SessionSource::Factory(sessions),
+        }
     }
 
     #[expect(
@@ -30,7 +42,7 @@ impl Store {
         source_recipe: &str,
     ) -> StoreResult<BuildRow> {
         admission::submit(
-            &self.dsn,
+            &self.source,
             project,
             revision,
             profile,
@@ -47,22 +59,22 @@ impl Store {
         build_id: &str,
         after_sequence: i32,
     ) -> StoreResult<BuildRow> {
-        admission::status(&self.dsn, project, build_id, after_sequence)
+        admission::status(&self.source, project, build_id, after_sequence)
     }
 
     pub fn cancel(&self, project: &(String, String), build_id: &str) -> StoreResult<BuildRow> {
-        admission::cancel(&self.dsn, project, build_id)
+        admission::cancel(&self.source, project, build_id)
     }
 
     pub fn claim(&self) -> StoreResult<Option<BuildRow>> {
-        lease::claim(&self.dsn)
+        lease::claim(&self.source)
     }
 
     pub fn renew(&self, claim: &BuildRow) -> StoreResult<bool> {
-        lease::renew(&self.dsn, claim)
+        lease::renew(&self.source, claim)
     }
 
     pub fn finish(&self, claim: &BuildRow, artifact: Option<(&str, i64)>) -> StoreResult<bool> {
-        lease::finish(&self.dsn, claim, artifact)
+        lease::finish(&self.source, claim, artifact)
     }
 }
