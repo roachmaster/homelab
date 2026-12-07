@@ -1,0 +1,77 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Default)]
+pub(crate) struct TxLog {
+    pub actions: Vec<Value>,
+    pub events: Vec<Value>,
+    pub workflow_updates: Vec<Value>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ScriptedTx {
+    pub owner: String,
+    pub scope: u64,
+    pub workflow: Option<Value>,
+    pub tasks: BTreeMap<Uuid, Value>,
+    pub actions: BTreeMap<String, Value>,
+    pub attempt: Option<Value>,
+    pub receipt: Option<Value>,
+    pub reviews: BTreeMap<Uuid, Value>,
+    pub plan_decisions: BTreeMap<Uuid, Value>,
+    pub feedbacks: BTreeMap<Uuid, Value>,
+    pub artifacts: BTreeMap<(Uuid, Uuid), Value>,
+    pub readiness_rows: Vec<Value>,
+    pub plan_source_ok: bool,
+    pub lineage_busy: bool,
+    pub siblings: Vec<Value>,
+    pub retained_sources: Vec<Value>,
+    pub event_reserved_status: String,
+    pub postfix_event: Option<Value>,
+    pub verified_reviews: Vec<Uuid>,
+    pub cancel_receipt_hit: bool,
+    pub amend_available: bool,
+    pub allowance_workflows: Vec<Value>,
+    pub manual_allowance_tasks: Vec<Value>,
+    pub recover_workflows: Vec<Value>,
+    pub recover_tasks: Vec<Value>,
+    pub revival_floor: Option<String>,
+    pub peer_review_state: Option<Value>,
+    pub reconciliation_exists: bool,
+    pub latest_local_review: Option<Value>,
+    pub latest_publication: Option<Value>,
+    pub merge_action_active: bool,
+    pub hosted_merge_candidates: Vec<Value>,
+    pub queue_review_id: Option<Uuid>,
+    pub review_rows_map: BTreeMap<Uuid, Value>,
+    pub actions_by_id: BTreeMap<Uuid, Value>,
+    pub review_identity: Option<(Uuid, Uuid)>,
+    pub lease_valid: bool,
+    pub owner_continuation_used: bool,
+    pub claimed_action: Option<Value>,
+    pub lease_state: Option<(String, Option<String>, bool)>,
+    pub revival_live: bool,
+    pub operator_cancelled: bool,
+    pub action_prefix_count: i64,
+    pub queue_count: i64,
+    pub deadline_witnessed: bool,
+    pub blocked_event: bool,
+    pub writer_active: bool,
+    pub workflow_busy: bool,
+    pub sibling_failure: bool,
+    pub owner_workflow_busy: bool,
+    pub legacy_deadline_actions: Vec<Value>,
+    pub retained_resume_receipt: Option<Value>,
+    pub event_get: Option<Value>,
+    pub control_receipts: BTreeMap<String, Value>,
+    pub latest_review: Option<Value>,
+    pub budget: Option<Value>,
+    pub owner_capability: Option<Value>,
+    pub native_timeout_candidates: Vec<Value>,
+    pub inserted_tasks: Rc<RefCell<Vec<Value>>>,
+    pub log: Rc<RefCell<TxLog>>,
+}
