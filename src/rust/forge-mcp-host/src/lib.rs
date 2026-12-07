@@ -3,15 +3,10 @@
 
 mod backend;
 pub mod boot;
-pub mod fake;
-pub mod live;
 mod read_client;
 pub mod server;
 
-pub use backend::Backend;
-pub use fake::FakePort;
-pub use live::LivePort;
+pub use backend::{fake, live, Backend, FakePort, LivePort};
+pub use read_client::{ReadClient, ReadFuture, ReadRequest};
 pub use rmcp::ServerHandler;
 pub use server::{input_schema, McpServer};
-
-pub use read_client::{ReadClient, ReadFuture, ReadRequest};
