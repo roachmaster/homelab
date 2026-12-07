@@ -1,4 +1,6 @@
 use super::*;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
 
 #[test]
 fn slugs_and_scopes() {
