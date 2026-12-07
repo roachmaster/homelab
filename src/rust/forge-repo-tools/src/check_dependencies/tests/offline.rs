@@ -1,6 +1,14 @@
-use super::*;
+//! Offline dependency-check tests over scripted process responses.
+
+use super::super::policy::{
+    ProfileCheckKind, CONSUMER_PROFILES, LOCAL_FEATURE_PROFILES, WASM_PLAYTEST_PROFILE,
+    WORKSPACE_MEMBERS,
+};
+use super::super::{check_dependencies, validate_packages};
 use crate::boot::memory::MemoryRepoProcess;
-use serde_json::json;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 fn local_dep(rust_root: &Path, name: &str, optional: bool) -> Value {
     json!({
@@ -13,7 +21,7 @@ fn local_dep(rust_root: &Path, name: &str, optional: bool) -> Value {
 
 fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
     let mut pkgs = BTreeMap::new();
-    for &name in policy::WORKSPACE_MEMBERS {
+    for &name in WORKSPACE_MEMBERS {
         pkgs.insert(
             name.to_string(),
             json!({
@@ -169,7 +177,7 @@ pub(crate) fn full_check_dependencies_passes_with_scripted_trees() {
     }
 
     let report = check_dependencies(&proc, root).unwrap();
-    assert_eq!(report.workspace_packages, policy::WORKSPACE_MEMBERS.len());
+    assert_eq!(report.workspace_packages, WORKSPACE_MEMBERS.len());
     assert!(report.negative_fixtures_rejected > 10);
     assert_eq!(report.messages.len(), 6);
 }
