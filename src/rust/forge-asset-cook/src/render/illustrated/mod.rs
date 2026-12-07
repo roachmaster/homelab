@@ -1,3 +1,5 @@
+//! Part-local SVG artwork composition and supersampled illustrated atlas export.
+
 mod art;
 mod render;
 mod xml;

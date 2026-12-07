@@ -4,10 +4,9 @@
 
 pub mod boot;
 pub mod cook;
-pub mod illustrated;
 pub mod io_client;
 mod model;
-pub mod raster;
+mod render;
 mod util;
 
 pub use boot::assembly;
@@ -21,9 +20,6 @@ pub use cook::{
     CharacterShowcaseReport, CookOptions, CookReport, ATLAS_ID, ATLAS_PATH, ATLAS_SCALE, IMAGE_ID,
     IMAGE_PATH,
 };
-pub use illustrated::{
-    build_illustrated_sheet_svg, export_illustrated, IllustratedManifest, IllustratedSvgOutput,
-};
 pub use io_client::{
     error, ports, process, AssetFsRequest, AssetFsResponse, CookError, FacadeRasterProcess,
     RasterProcRequest, RasterProcResponse, SystemAssetFs, SystemRasterProcess,
@@ -34,7 +30,10 @@ pub use model::{
     DrawOp, Frame, Hitbox, Layer, LevelData, Part, PartPose, PatrolData, Recipe, SpawnData,
     SurfaceData, MOTION_FRAMES, STAGES,
 };
-pub use raster::{export_sprites, export_steps, Atlas, Raster, SpriteExport, StepsExport};
+pub use render::{
+    build_illustrated_sheet_svg, export_illustrated, export_sprites, export_steps, illustrated,
+    raster, Atlas, IllustratedManifest, IllustratedSvgOutput, Raster, SpriteExport, StepsExport,
+};
 pub use util::{
     canonical_json_bytes, canonical_png, encode_rgba_png, json_strict, parse_png_dimensions,
     parse_unique_json, png, sha256_hex, PNG_MAGIC,
