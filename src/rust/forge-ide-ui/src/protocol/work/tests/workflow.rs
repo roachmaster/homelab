@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 
 fn valid_policy() -> WorkWorkflowPolicy {
     WorkWorkflowPolicy {

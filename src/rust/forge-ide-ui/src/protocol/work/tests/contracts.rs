@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 #[test]
 fn failed_event_failure_cause_is_optional_typed_and_bounded() {
     let json = r#"{"event_id":"77777777-7777-4777-8777-777777777777","correlation_id":"99999999-9999-4999-8999-999999999999","sequence":5,"kind":"failed","created_at":"2026-11-26T08:00:00Z","failure":{"cause":"malformed_output","summary":"The coding agent returned malformed machine output."}}"#;

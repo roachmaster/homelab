@@ -1,6 +1,9 @@
 //! Read-only correlation-scoped CI/CD stages and per-agent branch state contracts.
 //! These diagnostics never grant approval, merge authority, or branch ownership.
 use super::*;
+use crate::protocol::valid_chat_id;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 pub const MAX_AGENT_BRANCHES: usize = 128;
 pub const MAX_CICD_RUNS: usize = 8;

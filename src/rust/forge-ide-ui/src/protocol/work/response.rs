@@ -1,5 +1,7 @@
 use super::*;
+use crate::protocol::valid_chat_id;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 forge_macros::render_template!(
     "contracts/work_api.yaml",

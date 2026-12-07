@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 #[test]
 fn public_progress_is_optional_bounded_and_has_no_completion_authority() {
     let legacy = r#"{"sequence":1,"kind":"queued","created_at":"2026-11-19T00:00:00Z"}"#;

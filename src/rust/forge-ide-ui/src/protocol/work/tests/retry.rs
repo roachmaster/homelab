@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 #[test]
 fn event_allowance_is_strict_and_independent_of_task_totals() {
     let raw = serde_json::json!({"event_id":"11111111-1111-4111-8111-111111111111","kind":"tests","used":4,"limit":20,"status":"open"});
