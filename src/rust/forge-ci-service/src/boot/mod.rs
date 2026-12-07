@@ -3,6 +3,9 @@
 pub mod config;
 mod registration;
 
+#[cfg(test)]
+mod tests;
+
 pub use registration::{
     register, BootError, CiServiceFactory, CiServiceRecipe, RunningCiService, GROUP_ID,
     SERVICE_BINDING,

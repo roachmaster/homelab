@@ -266,7 +266,3 @@ fn validate_abs_clean_path(path: &PathBuf, field: &str) -> Result<(), ConfigErro
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "config_test.rs"]
-mod tests;
