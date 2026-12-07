@@ -196,5 +196,5 @@ pub(crate) fn preserve_abandoned(results: &Path, action: &str, owner: u32) -> Re
     Ok(())
 }
 #[cfg(test)]
-#[path = "supervision_test.rs"]
+#[path = "tests/guard.rs"]
 mod tests;
