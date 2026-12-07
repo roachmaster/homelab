@@ -83,5 +83,5 @@ pub(crate) fn fixed_uid_lock(run_root: &Path, owner: u32) -> Result<PathBuf, Str
 }
 
 #[cfg(test)]
-#[path = "host_test.rs"]
+#[path = "tests/locks.rs"]
 mod tests;
