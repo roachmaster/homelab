@@ -36,6 +36,7 @@ pub struct WireframeRecord {
 
 mod desktop_ready_view;
 mod other_views;
+#[path = "sheet/mod.rs"]
 mod sheet;
 
 pub use desktop_ready_view::desktop_ready;
