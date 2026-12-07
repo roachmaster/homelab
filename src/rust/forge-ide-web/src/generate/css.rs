@@ -1,5 +1,5 @@
 //! Render validated theme tokens and ordered component styles as a stylesheet.
-use super::{render_asset, AssetError, Theme};
+use super::{assets::render_asset, AssetError, Theme};
 use forge_template::{Field, Schema, Value};
 use serde::Deserialize;
 

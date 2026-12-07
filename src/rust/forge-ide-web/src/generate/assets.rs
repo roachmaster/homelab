@@ -1,0 +1,215 @@
+//! Asset bundle configuration, factory registration, and template rendering.
+use super::{
+    component::{Component, Document},
+    css, html, javascript,
+    theme::Theme,
+    transport::Transport,
+};
+use forge_core::bootstrap::{PreparedGroup, Registry};
+use forge_core::provider::{Factory, InstanceProvider, Singleton};
+use forge_template::{
+    assembly::{register_renderer, RenderConfig},
+    Field, Limits, MethodRegistry, Schema, Value,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, error::Error, fmt};
+
+/// Configured build input. WASM is supplied by the caller's explicit build step,
+/// not fetched, compiled or executed by registration or this factory.
+pub struct AssetConfig {
+    pub document: Document,
+    pub theme_yaml: String,
+    pub transport: Transport,
+    pub wasm: Vec<u8>,
+}
+pub struct AssetFactory {
+    config: AssetConfig,
+    theme: Theme,
+}
+#[derive(Debug)]
+pub enum AssetError {
+    Configuration(&'static str),
+    Assembly(Box<dyn Error>),
+    Template(forge_template::TemplateError),
+    StyleDeclarations(serde_yaml_ng::Error),
+    Serialization(serde_json::Error),
+}
+impl fmt::Display for AssetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Configuration(e) => write!(f, "asset configuration: {e}"),
+            Self::Assembly(e) => write!(f, "asset assembly: {e}"),
+            Self::Template(e) => e.fmt(f),
+            Self::StyleDeclarations(e) => write!(f, "stylesheet declarations: {e}"),
+            Self::Serialization(e) => e.fmt(f),
+        }
+    }
+}
+impl Error for AssetError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Configuration(_) => None,
+            Self::Assembly(e) => Some(e.as_ref()),
+            Self::Template(e) => Some(e),
+            Self::StyleDeclarations(e) => Some(e),
+            Self::Serialization(e) => Some(e),
+        }
+    }
+}
+/// Stages one cohesive factory without rendering, filesystem I/O or WASM execution.
+pub fn register_assets(
+    id: impl Into<String>,
+    config: AssetConfig,
+) -> Result<PreparedGroup<AssetFactory>, AssetError> {
+    config
+        .document
+        .validate()
+        .map_err(AssetError::Configuration)?;
+    config
+        .transport
+        .validate()
+        .map_err(AssetError::Configuration)?;
+    let theme = Theme::parse(&config.theme_yaml).map_err(AssetError::Configuration)?;
+    if config.wasm.len() < 8
+        || config.wasm.len() > 8 * 1024 * 1024
+        || config.wasm[..8] != [0, 97, 115, 109, 1, 0, 0, 0]
+    {
+        return Err(AssetError::Configuration("WASM magic/version/byte limit"));
+    }
+    let id = id.into();
+    PreparedGroup::new(id.clone(), &[&id], &[], AssetFactory { config, theme })
+        .map_err(|e| AssetError::Assembly(Box::new(e)))
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetBundle {
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub manifest: Vec<u8>,
+}
+#[derive(Serialize)]
+struct Manifest {
+    format_version: u16,
+    abi_version: u16,
+    files: Vec<ManifestFile>,
+}
+#[derive(Serialize)]
+struct ManifestFile {
+    path: String,
+    sha256: String,
+}
+impl Factory<AssetBundle> for AssetFactory {
+    type Error = AssetError;
+    fn create(&self) -> Result<AssetBundle, AssetError> {
+        let schema = Schema::Object {
+            fields: [
+                "title",
+                "subtitle",
+                "brand",
+                "brand_context",
+                "header_actions",
+                "content",
+            ]
+            .into_iter()
+            .map(|k| {
+                (
+                    k.into(),
+                    Field {
+                        schema: Schema::Text,
+                        required: true,
+                    },
+                )
+            })
+            .collect(),
+            allow_unknown: false,
+        };
+        let mut brand = String::new();
+        let mut brand_context = String::new();
+        let mut header_actions = String::new();
+        let mut content = String::new();
+        for c in &self.config.document.children {
+            let target = match c {
+                Component::BrandLink { .. } => &mut brand,
+                Component::BrandContext { .. } => &mut brand_context,
+                Component::HeaderActions { .. } => &mut header_actions,
+                _ => &mut content,
+            };
+            html::emit(c, target);
+        }
+        if brand.is_empty() {
+            use std::fmt::Write;
+            let _ = write!(
+                brand,
+                "<span class=\"fg-mark\" aria-hidden=\"true\">F</span><h1>{}</h1>",
+                html::escape(&self.config.document.title)
+            );
+        }
+        let context = Value::Object(BTreeMap::from([
+            (
+                "title".into(),
+                Value::Text(self.config.document.title.clone()),
+            ),
+            (
+                "subtitle".into(),
+                Value::Text(self.config.document.subtitle.clone()),
+            ),
+            ("brand".into(), Value::Text(brand)),
+            ("brand_context".into(), Value::Text(brand_context)),
+            ("header_actions".into(), Value::Text(header_actions)),
+            ("content".into(), Value::Text(content)),
+        ]));
+        let html = render_asset("web.document", html::SHELL, schema, &context)?;
+        let stylesheet = css::render(&self.theme)?;
+        let declaration =
+            serde_json::to_string(&self.config.transport).map_err(AssetError::Serialization)?;
+        let worker = format!("const CONFIG={declaration};\n{}", javascript::WORKER);
+        let files: BTreeMap<String, Vec<u8>> = BTreeMap::from([
+            ("index.html".into(), html.into_bytes()),
+            ("style.css".into(), stylesheet.into_bytes()),
+            ("main.js".into(), javascript::main_js().into_bytes()),
+            ("worker.js".into(), worker.into_bytes()),
+            ("app.wasm".into(), self.config.wasm.clone()),
+        ]);
+        let manifest = Manifest {
+            format_version: 1,
+            abi_version: 19,
+            files: files
+                .iter()
+                .map(|(path, bytes)| ManifestFile {
+                    path: path.clone(),
+                    sha256: format!("{:x}", Sha256::digest(bytes)),
+                })
+                .collect(),
+        };
+        Ok(AssetBundle {
+            files,
+            manifest: serde_json::to_vec_pretty(&manifest).map_err(AssetError::Serialization)?,
+        })
+    }
+}
+
+pub(super) fn render_asset(
+    id: &str,
+    source: &'static str,
+    schema: Schema,
+    context: &Value,
+) -> Result<String, AssetError> {
+    let group = register_renderer(
+        id,
+        RenderConfig::Embedded {
+            source,
+            schema,
+            limits: Limits::default(),
+        },
+        MethodRegistry::new(),
+    )
+    .map_err(|e| AssetError::Assembly(Box::new(e)))?;
+    let frozen = Registry::new()
+        .register(group)
+        .map_err(|e| AssetError::Assembly(Box::new(e)))?
+        .freeze()
+        .map_err(|e| AssetError::Assembly(Box::new(e)))?;
+    let ((), factory) = frozen.into_factories();
+    let provider = Singleton::new(factory.create().map_err(AssetError::Template)?);
+    let renderer = provider.acquire().unwrap_or_else(|never| match never {});
+    renderer.render(context).map_err(AssetError::Template)
+}
