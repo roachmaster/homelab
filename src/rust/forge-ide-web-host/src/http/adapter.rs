@@ -25,13 +25,13 @@ pub enum ServeOutcome {
     Served,
     Stopped,
 }
-struct Request {
-    method: String,
-    path: String,
-    headers: BTreeMap<String, String>,
+pub(super) struct Request {
+    pub(super) method: String,
+    pub(super) path: String,
+    pub(super) headers: BTreeMap<String, String>,
     body: Vec<u8>,
 }
-struct Response {
+pub(super) struct Response {
     status: u16,
     mime: &'static str,
     body: Vec<u8>,
@@ -41,7 +41,7 @@ struct Response {
     head: bool,
 }
 impl Response {
-    fn error(status: u16, label: &str) -> Self {
+    pub(super) fn error(status: u16, label: &str) -> Self {
         Self {
             status,
             mime: "application/json",
@@ -52,10 +52,10 @@ impl Response {
             head: false,
         }
     }
-    fn rejected(e: Rejection) -> Self {
+    pub(super) fn rejected(e: Rejection) -> Self {
         Self::error(e.status(), e.label())
     }
-    fn post_required() -> Self {
+    pub(super) fn post_required() -> Self {
         let mut response = Self::error(405, "method_not_allowed");
         response.allow = Some("POST");
         response
@@ -107,13 +107,13 @@ fn read_chunk(
         }
     }
 }
-struct Incoming {
-    request: Request,
-    length: usize,
+pub(super) struct Incoming {
+    pub(super) request: Request,
+    pub(super) length: usize,
 }
 
 /// Read at most one bounded header block and retain any body bytes already received.
-fn read_head(
+pub(super) fn read_head(
     s: &mut TcpStream,
     deadline: Instant,
     stop: &AtomicBool,
@@ -194,7 +194,7 @@ fn read_head(
 }
 
 /// The application owner authorizes large workspace bodies before reading them.
-fn complete_request(
+pub(super) fn complete_request(
     s: &mut TcpStream,
     incoming: Incoming,
     max_body: usize,
@@ -430,7 +430,7 @@ fn route(host: &Host, r: Request, stop: &AtomicBool, deadline: Instant) -> Respo
     asset_response(host.assets(), r)
 }
 
-fn asset_response(assets: &crate::assets::Assets, r: Request) -> Response {
+pub(super) fn asset_response(assets: &crate::assets::Assets, r: Request) -> Response {
     if !r.body.is_empty() {
         return Response::error(400, "unexpected_body");
     }
@@ -511,7 +511,7 @@ fn workspace_command(
         head: false,
     })
 }
-fn write_response(s: &mut TcpStream, r: Response, deadline: Instant) -> Result<(), HostError> {
+pub(super) fn write_response(s: &mut TcpStream, r: Response, deadline: Instant) -> Result<(), HostError> {
     s.set_write_timeout(Some(remaining(deadline)?))?;
     let reason = status_reason(r.status);
     let mut head=format!("HTTP/1.1 {} {}\r\nContent-Length: {}\r\nContent-Type: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {}\r\n",r.status,reason,r.body.len(),r.mime,CSP);
@@ -568,7 +568,7 @@ pub(crate) fn serve_next(host: &Host, stop: &AtomicBool) -> Result<ServeOutcome,
     Ok(ServeOutcome::Served)
 }
 
-fn browser_admitted(policy: Option<&forge_clients::access::AccessVerifier>, req: &Request) -> bool {
+pub(super) fn browser_admitted(policy: Option<&forge_clients::access::AccessVerifier>, req: &Request) -> bool {
     if readiness_request(req) {
         return true;
     }
@@ -587,7 +587,7 @@ fn readiness_request(request: &Request) -> bool {
     request.method == "GET" && request.path == "/healthz"
 }
 
-fn serve_incoming(
+pub(super) fn serve_incoming(
     host: &Host,
     stream: &mut TcpStream,
     incoming: Incoming,
@@ -611,6 +611,3 @@ fn serve_incoming(
         Err(error) => Response::rejected(error),
     }
 }
-
-mod pool;
-pub(crate) use pool::serve;
