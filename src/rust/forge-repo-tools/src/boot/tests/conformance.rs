@@ -1,10 +1,17 @@
 //! Boot registry and factory conformance tests for `forge-repo-tools`.
 
-use super::*;
+use super::super::*;
 use crate::boot::memory::{MemoryQaDriver, MemoryRepoFs, MemoryRepoProcess, MemorySeed};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
+use crate::ports::{
+    QaDriverOutcome, QaDriverRequest, RepoFsRequest, RepoFsResponse, RepoProcRequest,
+};
+use crate::process::FacadeRepoProcess;
+use forge_clients::boot::FACADE_BINDING;
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{InstanceProvider, Singleton, Transient};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 // Conformance Test 1: register() performs zero I/O (bad paths pass register, fail at create)
 #[test]

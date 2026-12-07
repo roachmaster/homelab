@@ -11,6 +11,9 @@ mod registration;
 #[cfg(any(test, feature = "test-doubles"))]
 pub use registration::memory;
 
+#[cfg(test)]
+mod tests;
+
 pub use config::{BootError, Config};
 pub use registration::{
     register, register_with, register_with_facade, FacadeFactories, Factories, FsFactory,

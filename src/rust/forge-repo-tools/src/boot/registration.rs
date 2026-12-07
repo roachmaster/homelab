@@ -273,7 +273,3 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactor
 #[cfg(any(test, feature = "test-doubles"))]
 #[path = "memory.rs"]
 pub mod memory;
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;
