@@ -1,10 +1,20 @@
 //! Direct Workbench document write execution and operation status tracking.
-use super::*;
+use super::dispatch::{Command, Context, Rejection, Reply};
+use super::state::State;
+use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_ide::managed_edit::{
     ManagedCommand, ManagedResponse, ManagedWriteRequest, WriteIntent, WriteOutcome, WriteRequest,
     IDE_MANAGED_WRITE,
 };
+use forge_ide_ui::protocol::{
+    ChatFileContext, EditWriteIntent, EditWriteOutcome, FailureKind, PreparedEditWrite,
+    RequestToken, ResumableWrite, UiEvent, MAX_EDITOR_BYTES, PROTOCOL_VERSION,
+};
+use forge_remote::{now_unix_ms, RemoteError};
+use forge_remote_https::managed_write::ManagedCall;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Instant;
 
 const MAX_OPERATIONS: usize = 32;
 
