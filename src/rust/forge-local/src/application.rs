@@ -1,5 +1,3 @@
-#[cfg(feature = "disk")]
-use crate::disk::DiskCommand;
 use forge_clients::boot::{register as register_facade, CoreMode, FacadeConfig, FacadeError};
 #[cfg(feature = "disk")]
 use forge_clients::disk::{DiskClient, DiskConfig, DiskError, DiskRequest, DiskResponse, DynDiskIo};
@@ -11,14 +9,16 @@ use forge_core::bootstrap::{PreparedGroup, Registry};
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
 use forge_core::command::{validate_descriptors, CommandDescriptor, DescribeCommand};
 use forge_core::ingress::{
-    AdmissionDenied, AdmissionPolicy, Envelope, Header, Payload, Response, RouteKey,
+    AdmissionDenied, AdmissionPolicy, Envelope, Header, Response, RouteKey,
 };
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_core::task::Task;
 use std::{cell::Cell, fmt, rc::Rc, sync::Arc};
 
+mod command;
 mod error;
+pub use command::{Command, CommandInfo, CommandKind, Output};
 pub use error::{AppError, BootstrapError, RunError};
 
 pub struct LocalConfig {
@@ -34,65 +34,6 @@ impl Default for LocalConfig {
             disk_directory: None,
         }
     }
-}
-
-forge_macros::render_template!(
-    "forge-local/resources/command_kinds.yaml",
-    "forge-local/templates/command_kinds.tmpl",
-    "forge-local/resources/command_kinds.schema.yaml",
-);
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {
-    Commands,
-    Node(NodeCommand),
-    #[cfg(feature = "jenkins")]
-    Jenkins(crate::jenkins::JenkinsCommand),
-    #[cfg(feature = "jobs")]
-    Jobs(crate::jobs::JobCommand),
-    #[cfg(feature = "disk")]
-    Disk(DiskCommand),
-}
-impl Payload for Command {
-    type Kind = CommandKind;
-    fn kind(&self) -> CommandKind {
-        match self {
-            Self::Commands => CommandKind::Commands,
-            Self::Node(NodeCommand::Info) => CommandKind::NodeInfo,
-            Self::Node(NodeCommand::Status) => CommandKind::NodeStatus,
-            #[cfg(feature = "jenkins")]
-            Self::Jenkins(command) => command.kind(),
-            #[cfg(feature = "jobs")]
-            Self::Jobs(command) => match command {
-                crate::jobs::JobCommand::Submit { .. } => CommandKind::JobSubmit,
-                crate::jobs::JobCommand::Inspect { .. } => CommandKind::JobInspect,
-                crate::jobs::JobCommand::List => CommandKind::JobList,
-                crate::jobs::JobCommand::Step { .. } => CommandKind::JobStep,
-                crate::jobs::JobCommand::Cancel { .. } => CommandKind::JobCancel,
-            },
-            #[cfg(feature = "disk")]
-            Self::Disk(command) => command.kind(),
-        }
-    }
-}
-
-/// Added by the same successful binding operation that registers its route.
-/// This is presentation/codec metadata, never a permission or service lookup key.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandInfo {
-    pub route: RouteKey,
-    pub kind: CommandKind,
-    pub descriptor: &'static CommandDescriptor,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Output {
-    Commands(Vec<CommandInfo>),
-    Node(NodeResponse),
-    #[cfg(feature = "jenkins")]
-    Jenkins(forge_ci_common::Response),
-    #[cfg(feature = "jobs")]
-    Jobs(crate::jobs::JobOutput),
-    #[cfg(feature = "disk")]
-    Disk(DiskResponse),
 }
 
 pub(crate) struct Context {
