@@ -1,10 +1,9 @@
 //! Independently configured, metadata-only agent-usage relay.
-use crate::{
+use super::{
     chat::ChatRelay,
-    service::Rejection,
     work::{transport, valid_names, Envelope},
-    HostError,
 };
+use crate::{service::Rejection, HostError};
 use forge_core::ingress::Header;
 use forge_core::provider::Factory;
 use forge_ide_ui::protocol::{UsageFailure, UsageReply, UsageRequest};

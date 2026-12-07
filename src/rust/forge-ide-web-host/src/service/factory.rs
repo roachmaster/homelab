@@ -3,10 +3,10 @@
 use super::host::Host;
 use super::inspection::{InspectionPort, Provided, RemotePorts};
 use crate::assets::AssetFactory;
-use crate::chat::ChatRelayFactory;
-use crate::studio::StudioRelayFactory;
-use crate::usage::UsageRelayFactory;
-use crate::work::WorkRelayFactory;
+use crate::relays::chat::ChatRelayFactory;
+use crate::relays::studio::StudioRelayFactory;
+use crate::relays::usage::UsageRelayFactory;
+use crate::relays::work::WorkRelayFactory;
 use crate::{HostConfig, HostError};
 use forge_core::bootstrap::Registry;
 use forge_core::provider::{Factory, Singleton};

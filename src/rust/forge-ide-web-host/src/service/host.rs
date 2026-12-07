@@ -5,10 +5,10 @@ use super::edit_write::Writes;
 use super::inspection::InspectionPort;
 use super::state::State;
 use crate::assets::Assets;
-use crate::chat::ChatRelay;
-use crate::studio::StudioRelay;
-use crate::usage::UsageRelay;
-use crate::work::WorkRelay;
+use crate::relays::chat::ChatRelay;
+use crate::relays::studio::StudioRelay;
+use crate::relays::usage::UsageRelay;
+use crate::relays::work::WorkRelay;
 use crate::workspace::{WorkspaceReply, WorkspaceRequest};
 use crate::{http, session::Session, HostConfig, HostError, SessionAuth};
 use forge_core::bridge::{Bridge, RegistryBuilder};
@@ -218,11 +218,11 @@ impl Host {
         context: &Context,
     ) -> Result<(u16, hyper::body::Bytes), Rejection> {
         admit(header, context).map_err(|_| Rejection::Denied)?;
-        if !crate::work::is_destination(header.route().destination()) {
-            return crate::work::failed(header, crate::work::Failure::NotFound);
+        if !crate::relays::work::is_destination(header.route().destination()) {
+            return crate::relays::work::failed(header, crate::relays::work::Failure::NotFound);
         }
         let Some(relay) = self.work.as_ref() else {
-            return crate::work::failed(header, crate::work::Failure::Unavailable);
+            return crate::relays::work::failed(header, crate::relays::work::Failure::Unavailable);
         };
         shared(relay).dispatch(header, body, context.deadline)
     }
@@ -234,11 +234,11 @@ impl Host {
         context: &Context,
     ) -> Result<(u16, hyper::body::Bytes), Rejection> {
         admit(header, context).map_err(|_| Rejection::Denied)?;
-        if !crate::usage::is_destination(header.route().destination()) {
-            return crate::usage::failed(header, UsageFailure::NotFound);
+        if !crate::relays::usage::is_destination(header.route().destination()) {
+            return crate::relays::usage::failed(header, UsageFailure::NotFound);
         }
         let Some(relay) = self.usage.as_ref() else {
-            return crate::usage::failed(header, UsageFailure::Unavailable);
+            return crate::relays::usage::failed(header, UsageFailure::Unavailable);
         };
         shared(relay).dispatch(header, body, context.deadline)
     }

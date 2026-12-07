@@ -93,7 +93,8 @@ pub(super) fn admit(header: &Header, c: &Context) -> Result<(), AdmissionDenied>
             Ok(())
         }
         destination
-            if (crate::work::handles(destination) || crate::usage::handles(destination))
+            if (crate::relays::work::handles(destination)
+                || crate::relays::usage::handles(destination))
                 && c.authenticated
                 && c.csrf_valid =>
         {

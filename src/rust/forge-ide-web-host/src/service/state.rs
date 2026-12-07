@@ -4,7 +4,7 @@ use super::dispatch::{Command, Context, Rejection, Reply};
 use super::edit_write::{VerifiedSource, Writes};
 use super::host::shared;
 use super::inspection::{checked_source, InspectionPort};
-use crate::chat::ChatRelay;
+use crate::relays::chat::ChatRelay;
 use crate::session::Session;
 use crate::{HostConfig, HostError, SessionAuth};
 use forge_core::provider::Singleton;

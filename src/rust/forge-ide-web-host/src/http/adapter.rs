@@ -329,13 +329,13 @@ fn command(
     if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
         return Err(Rejection::Unavailable);
     }
-    if crate::studio::is_destination(destination)
-        || crate::work::handles(destination)
-        || crate::usage::handles(destination)
+    if crate::relays::studio::is_destination(destination)
+        || crate::relays::work::handles(destination)
+        || crate::relays::usage::handles(destination)
     {
-        let (status, body) = if crate::studio::is_destination(destination) {
+        let (status, body) = if crate::relays::studio::is_destination(destination) {
             host.studio_dispatch(&header, &r.body, &context)?
-        } else if crate::work::handles(destination) {
+        } else if crate::relays::work::handles(destination) {
             host.work_dispatch(&header, &r.body, &context)?
         } else {
             host.usage_dispatch(&header, &r.body, &context)?
