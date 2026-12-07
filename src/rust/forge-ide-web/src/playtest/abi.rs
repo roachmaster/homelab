@@ -1,21 +1,15 @@
-//! WebAssembly interface for the local playtest room.
+//! WebAssembly ABI state and exported entry points for the local playtest room.
 //!
 //! The lint allowances apply only to linker export names. All calls use
 //! ordinary Rust references. The browser reads producer-owned byte buffers
 //! and fills bounded asset uploads allocated by Rust. It supplies no addresses.
 
-use crate::playtest_wire::{self, SNAPSHOT_SIZE, TRACE_SIZE};
+use super::{
+    asset, collision, level, replay,
+    wire::{self, SNAPSHOT_SIZE, TRACE_SIZE},
+};
 use forge_game_runtime::{Action, Cell, Room};
 use std::cell::RefCell;
-
-#[path = "playtest_asset.rs"]
-mod asset;
-#[path = "playtest_collision.rs"]
-mod collision;
-#[path = "playtest_level.rs"]
-mod level;
-#[path = "playtest_replay.rs"]
-mod replay;
 
 const POSE_SIZE: usize = 32;
 
@@ -47,7 +41,7 @@ struct ReplayView {
 
 impl ReplayView {
     fn publish(&mut self) {
-        playtest_wire::snapshot(&self.timeline.room, &mut self.snapshot);
+        wire::snapshot(&self.timeline.room, &mut self.snapshot);
         write_pose(&self.timeline.room, &mut self.pose);
     }
 }
@@ -144,7 +138,7 @@ impl Playtest {
     }
 
     fn publish(&mut self) {
-        playtest_wire::snapshot(&self.room, &mut self.snapshot);
+        wire::snapshot(&self.room, &mut self.snapshot);
         write_pose(&self.room, &mut self.pose);
         self.loader
             .publication(self.room.epoch(), &mut self.level_publication);
@@ -156,7 +150,7 @@ impl Playtest {
             self.room.trace_replay_complete(),
         );
         if self.trace_publication != Some(trace_publication) {
-            playtest_wire::trace(&self.room, &mut self.trace);
+            wire::trace(&self.room, &mut self.trace);
             self.trace_publication = Some(trace_publication);
         }
     }
