@@ -11,7 +11,7 @@ use forge_core::task::Task;
 use forge_core::{bootstrap::Registry, provider::Factory};
 use forge_work_worker::workspace_sync::{write_termination, WriterMessage};
 use forge_work_worker::workspace_sync::{WorkspaceJobOrder, WorkspaceWriterTask};
-use std::{env, fs::File, path::Path, process::ExitCode};
+use std::{env, fs::File, path::{Path, PathBuf}, process::ExitCode};
 
 fn read_order(input: impl std::io::Read) -> Result<WorkspaceJobOrder, String> {
     let required = |name| env::var(name).map_err(|_| format!("missing {name}"));
@@ -58,6 +58,10 @@ fn run() -> Result<WriterMessage, String> {
             Config::default(),
             GitPolicy {
                 workspace_reader: true,
+                // The muse writer runs as root (PR #77) over a checkout the
+                // previous uid-1000 writer created; without this, git refuses
+                // the checkout with exit 128 (dubious ownership).
+                trusted_directory: Some(PathBuf::from("/workspace/homelab")),
                 ..GitPolicy::default()
             },
         ))

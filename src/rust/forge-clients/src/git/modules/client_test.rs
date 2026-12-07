@@ -170,6 +170,41 @@ fn only_the_workspace_reader_uses_the_protected_credential_home() {
 }
 
 #[test]
+fn trusted_directory_is_emitted_as_scoped_env_config() {
+    for trusted in [None, Some(PathBuf::from("/workspace/homelab"))] {
+        let git = GitClient::new(
+            MemoryProcessClient::new(),
+            GitPolicy {
+                trusted_directory: trusted.clone(),
+                ..Default::default()
+            },
+        );
+        let req = git.build_request(Path::new("/workspace/homelab"), &["status"], None);
+        let EnvPolicy::Cleared { set, .. } = req.env else {
+            panic!("git must clear inherited credentials")
+        };
+        match &trusted {
+            None => {
+                assert!(!set.contains_key("GIT_CONFIG_COUNT"));
+                assert!(!set.contains_key("GIT_CONFIG_KEY_0"));
+                assert!(!set.contains_key("GIT_CONFIG_VALUE_0"));
+            }
+            Some(dir) => {
+                assert_eq!(set.get("GIT_CONFIG_COUNT").unwrap(), "1");
+                assert_eq!(set.get("GIT_CONFIG_KEY_0").unwrap(), "safe.directory");
+                assert_eq!(
+                    set.get("GIT_CONFIG_VALUE_0").unwrap(),
+                    &dir.to_string_lossy().into_owned()
+                );
+            }
+        }
+        // The pinned hygiene is unchanged either way.
+        assert_eq!(set.get("GIT_CONFIG_NOSYSTEM").unwrap(), "1");
+        assert_eq!(set.get("GIT_CONFIG_GLOBAL").unwrap(), "/dev/null");
+    }
+}
+
+#[test]
 fn workspace_bundle_admits_one_feature_ref_and_refuses_truncated_output() {
     let io = MemoryProcessClient::new();
     let git = GitClient::with_default_policy(io.clone());

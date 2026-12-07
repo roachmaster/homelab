@@ -12,7 +12,7 @@ use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const DEFAULT_GIT_PROGRAM: &str = "/usr/bin/git";
@@ -37,6 +37,12 @@ pub struct GitPolicy {
     pub no_optional_locks: bool,
     /// Use the fixed, read-only repository credential projection in a workspace Job.
     pub workspace_reader: bool,
+    /// Trust exactly this directory as a git safe.directory, for a consumer
+    /// whose uid differs from the checkout's owner (the muse writer runs as
+    /// root over a uid-1000 checkout since PR #77). Emitted as environment
+    /// configuration in `env_policy`, the one config channel that survives
+    /// the pinned GIT_CONFIG_NOSYSTEM / GIT_CONFIG_GLOBAL=/dev/null hygiene.
+    pub trusted_directory: Option<PathBuf>,
 }
 
 impl Default for GitPolicy {
@@ -53,6 +59,7 @@ impl Default for GitPolicy {
             },
             no_optional_locks: false,
             workspace_reader: false,
+            trusted_directory: None,
         }
     }
 }
@@ -61,6 +68,14 @@ impl GitPolicy {
     /// Enable or disable `--no-optional-locks` on every git invocation.
     pub fn with_no_optional_locks(mut self, enabled: bool) -> Self {
         self.no_optional_locks = enabled;
+        self
+    }
+
+    /// Trust exactly this directory as a git safe.directory on every
+    /// invocation (see the `trusted_directory` field). Narrowly scoped: the
+    /// one named directory, only for processes this policy spawns.
+    pub fn with_trusted_directory(mut self, directory: PathBuf) -> Self {
+        self.trusted_directory = Some(directory);
         self
     }
 
@@ -88,6 +103,14 @@ impl GitPolicy {
         ]);
         if self.workspace_reader {
             set.insert("HOME".into(), "/home/forge".into());
+        }
+        if let Some(dir) = &self.trusted_directory {
+            set.insert("GIT_CONFIG_COUNT".into(), "1".into());
+            set.insert("GIT_CONFIG_KEY_0".into(), "safe.directory".into());
+            set.insert(
+                "GIT_CONFIG_VALUE_0".into(),
+                dir.to_string_lossy().into_owned(),
+            );
         }
         EnvPolicy::Cleared {
             retain: Vec::new(),
