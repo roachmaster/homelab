@@ -1,4 +1,7 @@
-use super::*;
+use crate::pipeline::manifest::{
+    build_manifest_contract, validate_manifest_hash, ManifestError,
+};
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 
 #[test]
 fn computes_real_sha256_per_scope_and_enforces_stage_contract() {

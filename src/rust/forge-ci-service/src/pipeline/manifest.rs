@@ -143,7 +143,3 @@ pub fn validate_manifest_hash(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "manifest_test.rs"]
-mod tests;
