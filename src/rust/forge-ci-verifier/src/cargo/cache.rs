@@ -160,7 +160,7 @@ fn safe_relative(name: &str) -> bool {
         && name.split('/').count() <= 64
         && !name.chars().any(char::is_control)
 }
-fn timestamp(meta: &fs::Metadata) -> Result<u64, String> {
+pub(super) fn timestamp(meta: &fs::Metadata) -> Result<u64, String> {
     if meta.mtime() < 0 {
         return Err("invalid_cache_timestamp".into());
     }
@@ -169,7 +169,7 @@ fn timestamp(meta: &fs::Metadata) -> Result<u64, String> {
         .and_then(|v| v.checked_add(meta.mtime_nsec() as u64))
         .ok_or_else(|| "invalid_cache_timestamp".into())
 }
-fn now_ns() -> Result<u64, String> {
+pub(super) fn now_ns() -> Result<u64, String> {
     u64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -178,12 +178,12 @@ fn now_ns() -> Result<u64, String> {
     )
     .map_err(|_| "invalid_cache_clock".into())
 }
-fn set_time(file: &File, ns: u64) -> Result<(), String> {
+pub(super) fn set_time(file: &File, ns: u64) -> Result<(), String> {
     let value = UNIX_EPOCH + std::time::Duration::from_nanos(ns);
     file.set_times(FileTimes::new().set_accessed(value).set_modified(value))
         .map_err(|_| "cache_timestamp_write_failed".into())
 }
-fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
+pub(super) fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     serde_json::from_value(
         forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
     )
@@ -947,6 +947,3 @@ impl NativeCargoCache {
     }
 }
 
-#[cfg(test)]
-#[path = "tests/cache.rs"]
-mod tests;

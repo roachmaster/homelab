@@ -202,5 +202,5 @@ fn capture(
 }
 
 #[cfg(test)]
-#[path = "release_inputs_tests.rs"]
+#[path = "tests/capture.rs"]
 mod tests;

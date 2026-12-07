@@ -1,6 +1,14 @@
-use super::*;
-use crate::cargo_cache::{capture_sources, CargoCacheConfig};
-use std::os::unix::fs::PermissionsExt;
+use super::super::session::*;
+use crate::cargo_cache::{
+    capture_sources, CacheKey, CacheLayout, CacheOutcome, CargoCacheConfig, NativeCargoCache,
+};
+use crate::filesystem::write_new;
+use serde_json::json;
+use std::fs::{self, OpenOptions};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 struct Fixture {
     root: PathBuf,
     cache: NativeCargoCache,

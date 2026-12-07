@@ -2,7 +2,6 @@
 //! never a command, account, configuration pathname or installed helper.
 mod admission;
 mod artifacts;
-mod assembly;
 pub mod boot;
 mod cargo;
 mod filesystem;
@@ -16,7 +15,8 @@ mod supervision;
 
 pub use admission::{ActionRequest, Config, Launcher};
 pub use artifacts::{seal_portal_artifacts, ArtifactExport, ArtifactIdentity, ArtifactSealRequest};
-pub use assembly::{register, HostFactory};
+pub use boot::assembly;
+pub use boot::assembly::{register, HostFactory};
 pub use cargo::{
     cache as cargo_cache, publication as cargo_publication, session as cargo_session,
 };

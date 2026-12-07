@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const MARKER: &str = "native-format.json";
-const PENDING: &str = "pending-publication.json";
+pub(super) const PENDING: &str = "pending-publication.json";
 fn strict<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, String> {
     serde_json::from_value(
         forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_cache_json")?,
@@ -588,6 +588,3 @@ fn physical(path: &Path, owner: u32, cancelled: &AtomicBool) -> Result<u64, Stri
     Ok(census.total)
 }
 
-#[cfg(test)]
-#[path = "tests/session.rs"]
-mod tests;

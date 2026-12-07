@@ -8,3 +8,6 @@ pub mod cache;
 pub(crate) mod profile;
 pub mod publication;
 pub mod session;
+
+#[cfg(test)]
+mod tests;

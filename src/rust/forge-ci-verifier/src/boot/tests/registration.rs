@@ -1,11 +1,13 @@
 //! Boot registry and factory conformance tests for `forge-ci-verifier`.
 
-use super::*;
+use super::super::*;
 use crate::boot::memory::{MemoryProcess, MemorySeed, MemoryStageEmitter, MemoryVerifierFs};
-use crate::ProcessAuthority;
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
+use crate::Config as VerifierConfig;
+use crate::{ExecutionRequest, ProcessAuthority};
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{InstanceProvider, Singleton, Transient};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{atomic::AtomicBool, Arc};
 use std::time::{Duration, Instant};
 
