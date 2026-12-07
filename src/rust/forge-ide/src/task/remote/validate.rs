@@ -1,107 +1,11 @@
-//! Typed remote inspection conversation and report acceptance policy.
-//!
-//! No networking or serialization lives here. A client executes a prepared call;
-//! its adapter authenticates the peer and bounds wire bytes before decoding.
-//! Validation bounds the already-built typed report, not decoder allocation or
-//! synchronous parser time. Reports remain potentially sensitive metadata.
+//! Pure remote inspection report acceptance bounds and structural validation.
+
+use super::contract::{InspectCall, InspectReply, RemoteInspectError};
 use crate::{
     model::{Entry, FileContent, Name, ProjectReport},
-    syntax::{Counts, Declaration, DeclarationKind, SourceSpan, SyntaxError},
+    syntax::{Counts, Declaration, DeclarationKind, Position, RustSummary, SourceSpan, SyntaxError},
 };
-use forge_core::ingress::{Envelope, Header, Payload, Response, RouteKey};
-use forge_core::io_client::IoClient;
-use forge_core::task::Task;
-use forge_remote::Target;
 use std::collections::BTreeSet;
-
-pub use crate::assembly::ProjectAlias;
-pub use forge_remote::RemoteError as RemoteInspectError;
-pub const IDE_INSPECT: &str = "ide.inspect";
-pub const CONTRACT_VERSION: u16 = 1;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InspectKind {
-    Project,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InspectCommand {
-    Project(ProjectAlias),
-}
-impl Payload for InspectCommand {
-    type Kind = InspectKind;
-    fn kind(&self) -> InspectKind {
-        InspectKind::Project
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InspectCall {
-    pub target: Target,
-    pub request: Envelope<InspectCommand>,
-    pub expires_unix_ms: u64,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InspectReply {
-    pub responder: Target,
-    pub response: Response<ProjectReport>,
-}
-/// Behavioral obligations: authenticate the peer, preserve addressing and expiry,
-/// enforce wire/report limits and never silently retry. Typing cannot prove them.
-pub trait RemoteIdeClient:
-    IoClient<Request = InspectCall, Response = InspectReply, Error = RemoteInspectError>
-{
-}
-impl<
-        T: IoClient<Request = InspectCall, Response = InspectReply, Error = RemoteInspectError>
-            + ?Sized,
-    > RemoteIdeClient for T
-{
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RemoteInspectInput {
-    pub target: Target,
-    pub project: ProjectAlias,
-    pub request_id: String,
-    pub correlation_id: Option<String>,
-    pub expires_unix_ms: u64,
-}
-pub struct RemoteInspectTask<C> {
-    client: C,
-    limits: ReportLimits,
-}
-impl<C> RemoteInspectTask<C> {
-    pub fn new(client: C, limits: ReportLimits) -> Result<Self, RemoteInspectError> {
-        Ok(Self {
-            client,
-            limits: limits.validate()?,
-        })
-    }
-}
-impl<C: RemoteIdeClient> Task for RemoteInspectTask<C> {
-    type Input = RemoteInspectInput;
-    type Output = InspectReply;
-    type Error = RemoteInspectError;
-    fn run(&self, input: RemoteInspectInput) -> Result<InspectReply, RemoteInspectError> {
-        let mut header = Header::new(
-            RouteKey::new(IDE_INSPECT, CONTRACT_VERSION).expect("static route"),
-            input.request_id,
-        )
-        .map_err(|_| RemoteInspectError::InvalidRequest)?;
-        if let Some(id) = input.correlation_id {
-            header = header
-                .with_correlation_id(id)
-                .map_err(|_| RemoteInspectError::InvalidRequest)?;
-        }
-        let call = InspectCall {
-            target: input.target,
-            request: Envelope::new(header, InspectCommand::Project(input.project)),
-            expires_unix_ms: input.expires_unix_ms,
-        };
-        let reply = self.client.execute(call.clone())?;
-        validate_reply(&call, &reply, self.limits)?;
-        Ok(reply)
-    }
-}
 
 /// Additional remote acceptance bounds, separate from source traversal and wire
 /// byte budgets. All counts are whole-report totals unless explicitly named.
@@ -117,6 +21,7 @@ pub struct ReportLimits {
     pub max_total_string_bytes: usize,
     pub max_source_bytes: usize,
 }
+
 impl Default for ReportLimits {
     fn default() -> Self {
         Self {
@@ -130,6 +35,7 @@ impl Default for ReportLimits {
         }
     }
 }
+
 impl ReportLimits {
     pub fn validate(self) -> Result<Self, RemoteInspectError> {
         let values = [
@@ -147,6 +53,7 @@ impl ReportLimits {
         Ok(self)
     }
 }
+
 pub fn validate_reply(
     call: &InspectCall,
     reply: &InspectReply,
@@ -163,6 +70,7 @@ struct Budget {
     strings: usize,
     declarations: usize,
 }
+
 impl Budget {
     fn string(&mut self, value: &str) -> Result<(), RemoteInspectError> {
         self.bytes(value.len())
@@ -310,6 +218,7 @@ enum NameKey<'a> {
     WindowsWide(&'a [u16]),
     EncodedBytes(&'a [u8]),
 }
+
 fn name_key(name: &Name) -> NameKey<'_> {
     match name {
         Name::Utf8(v) => NameKey::Utf8(v),
@@ -318,6 +227,7 @@ fn name_key(name: &Name) -> NameKey<'_> {
         Name::EncodedBytes(v) => NameKey::EncodedBytes(v),
     }
 }
+
 fn validate_name(name: &Name, root: bool, budget: &mut Budget) -> Result<(), RemoteInspectError> {
     let invalid = match name {
         Name::Utf8(v) => {
@@ -345,6 +255,7 @@ fn validate_name(name: &Name, root: bool, budget: &mut Budget) -> Result<(), Rem
         Ok(())
     }
 }
+
 fn rust_name(name: &Name) -> bool {
     match name {
         Name::Utf8(v) => v.len() > 3 && v.ends_with(".rs"),
@@ -354,7 +265,7 @@ fn rust_name(name: &Name) -> bool {
 }
 
 fn validate_summary(
-    summary: &crate::syntax::RustSummary,
+    summary: &RustSummary,
     lines: usize,
     budget: &mut Budget,
 ) -> Result<(), RemoteInspectError> {
@@ -387,7 +298,7 @@ fn validate_summary(
         }
         budget.span(node.span, lines)?;
         if let Some(parent) = parent {
-            let pos = |p: crate::syntax::Position| (p.line, p.column);
+            let pos = |p: Position| (p.line, p.column);
             if pos(node.span.start) < pos(parent.span.start)
                 || pos(node.span.end) > pos(parent.span.end)
             {
@@ -451,6 +362,7 @@ fn validate_summary(
     }
     Ok(())
 }
+
 fn valid_child(parent: Option<DeclarationKind>, kind: DeclarationKind) -> bool {
     use DeclarationKind::*;
     match parent {
@@ -475,6 +387,7 @@ fn valid_child(parent: Option<DeclarationKind>, kind: DeclarationKind) -> bool {
         _ => false,
     }
 }
+
 fn validate_syntax_error(
     error: &SyntaxError,
     lines: usize,

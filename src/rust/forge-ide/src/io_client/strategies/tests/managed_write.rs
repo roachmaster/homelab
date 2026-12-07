@@ -1,4 +1,9 @@
-use super::*;
+use super::super::managed_write::{
+    create_file, now_ms, receipt_name, revision, ManagedWriter, Publication, Record, WriteError,
+    CANDIDATE, PENDING, UNDO_MS,
+};
+use crate::managed_edit::{WriteIntent, WriteOutcome, WriteRequest};
+use crate::source::digest;
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt as _, PermissionsExt as _},

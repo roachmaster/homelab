@@ -7,13 +7,52 @@ use forge_core::io_client::IoClient;
 use forge_core::task::Task;
 use std::{
     cmp::Ordering,
+    ffi::OsString,
     path::{Path, PathBuf},
 };
 
 use super::syntax_helpers::analyze_file;
-use super::{
-    AstFile, AstFileStatus, AstGraphReport, AstGraphRequest, AstGraphTask, UnsupportedPath,
-};
+use super::{AstFile, AstFileStatus, AstGraphLimits, AstGraphReport, UnsupportedPath};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AstGraphRequest {
+    Workspace,
+}
+
+pub struct AstGraphTask<C> {
+    client: C,
+    limits: AstGraphLimits,
+    excluded: Vec<OsString>,
+}
+
+impl<C> AstGraphTask<C> {
+    pub fn new(
+        client: C,
+        limits: AstGraphLimits,
+        excluded: Vec<OsString>,
+    ) -> Result<Self, InspectError> {
+        limits.validate()?;
+        if excluded.len() > 128
+            || excluded.iter().any(|name| {
+                name.is_empty()
+                    || Path::new(name).components().count() != 1
+                    || !matches!(
+                        Path::new(name).components().next(),
+                        Some(std::path::Component::Normal(_))
+                    )
+            })
+        {
+            return Err(InspectError::Configuration(
+                "exclusions must be at most 128 single native names",
+            ));
+        }
+        Ok(Self {
+            client,
+            limits,
+            excluded,
+        })
+    }
+}
 
 struct ScanState {
     entries: usize,

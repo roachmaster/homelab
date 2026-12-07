@@ -12,121 +12,28 @@
 //! policy. Held handles retain authority over the opened objects after renames.
 //! Native calls may block despite byte/entry limits; no deadline, cancellation,
 //! permission elevation, process cwd change or mutation operation is supplied.
+
+use super::super::{
+    error::{io_error, FsError},
+    request::{components, EntryKind, FsEntry, FsRequest, FsResponse},
+};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, OpenOptions};
 use forge_core::io_client::IoClient;
 use std::{
-    error::Error,
     ffi::OsString,
-    fmt,
-    io::{self, Read},
+    io::Read,
     path::{Component, Path, PathBuf},
 };
-
-#[cfg(all(unix, feature = "managed-writes"))]
-pub mod managed_write;
-pub(crate) const WRITE_JOURNAL: &str = ".forge-write-journal";
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FsRequest {
-    List { path: PathBuf, max_entries: usize },
-    Read { path: PathBuf, max_bytes: usize },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FsResponse {
-    Listed(Vec<FsEntry>),
-    Read(Vec<u8>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryKind {
-    File,
-    Directory,
-    Symlink,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FsEntry {
-    pub name: OsString,
-    pub kind: EntryKind,
-    /// Native no-follow metadata length, not recursively computed directory size.
-    pub size_bytes: u64,
-}
-
-#[derive(Debug)]
-pub enum FsError {
-    InvalidPath(PathBuf),
-    InvalidLimit {
-        name: &'static str,
-    },
-    LimitExceeded {
-        name: &'static str,
-        limit: usize,
-    },
-    Symlink(PathBuf),
-    WrongKind {
-        path: PathBuf,
-        expected: &'static str,
-    },
-    Io {
-        operation: &'static str,
-        path: PathBuf,
-        source: io::Error,
-    },
-}
-impl fmt::Display for FsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidPath(path) => write!(f, "invalid filesystem path {path:?}"),
-            Self::InvalidLimit { name } => write!(f, "invalid {name} limit"),
-            Self::LimitExceeded { name, limit } => write!(f, "{name} limit exceeded ({limit})"),
-            Self::Symlink(path) => write!(f, "symlink access is not allowed: {path:?}"),
-            Self::WrongKind { path, expected } => write!(f, "expected {expected}: {path:?}"),
-            Self::Io {
-                operation,
-                path,
-                source,
-            } => write!(f, "{operation} failed at {path:?}: {source}"),
-        }
-    }
-}
-impl Error for FsError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            _ => None,
-        }
-    }
-}
-
-fn io_error(operation: &'static str, path: &Path, source: io::Error) -> FsError {
-    FsError::Io {
-        operation,
-        path: path.into(),
-        source,
-    }
-}
-
-fn components(path: &Path) -> Result<Vec<OsString>, FsError> {
-    path.components()
-        .filter_map(|part| match part {
-            Component::CurDir => None,
-            Component::Normal(name) => Some(Ok(name.to_owned())),
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                Some(Err(FsError::InvalidPath(path.into())))
-            }
-        })
-        .collect()
-}
 
 /// One explicitly authorized directory capability. No unrestricted root path is
 /// retained or recombined with runtime requests. Construction opens the root;
 /// application registrars must defer this call until after validation/freeze.
 #[derive(Debug)]
 pub struct NativeFiles {
-    root: Dir,
+    pub(super) root: Dir,
 }
+
 impl NativeFiles {
     /// Grant one absolute configured root. Its final named component is opened
     /// without following symlinks. Root paths containing `..` are rejected.
@@ -300,6 +207,7 @@ impl NativeFiles {
         }
     }
 }
+
 impl IoClient for NativeFiles {
     type Request = FsRequest;
     type Response = FsResponse;
