@@ -2,7 +2,9 @@
 
 use super::*;
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const UNIT: &str = "forge-coverage.service";
 const DROP_IN: &str = "40-forge.conf";

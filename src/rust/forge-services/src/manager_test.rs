@@ -1,4 +1,5 @@
 use serde_yaml_ng::Value as Yaml;
+use std::path::PathBuf;
 
 use super::inventory::{valid_drop_in, valid_service_name};
 use super::*;
