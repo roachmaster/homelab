@@ -508,22 +508,25 @@ consumer_profiles:
         crates: [forge-game-runtime, forge-ide, forge-ide-ui, forge-ide-web]
         message: Web asset generation must stay reusable without IDE or playtest crates
 
-# STAGED / PENDING consumer profiles — NOT active. The subject crates below do
-# not exist on current main, so no entry is added to consumer_profiles,
-# workspace_members, allowed_edges, or external_allowed for them. Each line
-# names the future profile to activate once its crate lands and is verified
-# against its Cargo.toml (Wave 2C step 2). Do not move a staged line into the
-# active lists early.
-# - forge-web-host (runtime/): crate not on main yet; runtime host extraction still in flight.
-# - forge-portal-web (portal/): crate not on main yet; portal/ moves have not landed.
-# - forge-game-engine (game/): crate not on main yet; game/ has not moved.
-# - forge-asset-pipeline (authoring/): crate not on main yet; authoring/ cooker has not landed.
-# - forge-playtest-web: crate not on main yet; playtest still lives in forge-ide-web.
-# - forge-game-scout (games/): crate not on main yet; games/ has not landed.
-# - forge-studio-web (studio/): crate not on main yet; studio/ migration and studio.wasm have not landed.
-# Remaining target profiles (28 total): the balance covers the Wave 2B merged
-# crates, whose names are not fixed on main yet; they stay staged without
-# invented names until Wave 2B lands. Active count after this step: 18.
+# STAGED / PENDING consumer profiles — NOT active. Existence was checked at
+# source level on current main (Cargo.toml present = active-eligible; absent
+# = staged; no cargo commands). No staged subject below has an entry in
+# consumer_profiles, workspace_members, allowed_edges, or external_allowed.
+# A staged line moves into the active lists only after its crate lands on
+# main and is verified against its Cargo.toml (Wave 2C step 2). Do not move
+# a staged line into the active lists early.
+# Target accounting: 28 consumer profiles total = 18 ACTIVE above + 10
+# staged slots below. The wasm_playtest_profile above stays ACTIVE: it is
+# enforced today through the forge-ide-web fallback until forge-playtest-web
+# lands (see playtest_wasm_rule in check_dependencies/check.rs).
+# - forge-web-host (runtime/forge-web-host): PENDING — crate absent on main; runtime host extraction still in flight (distinct from existing forge-ide-web-host).
+# - forge-portal-web (portal/forge-portal-web): PENDING — crate absent on main; portal/ moves have not landed.
+# - forge-game-engine (game/forge-game-engine): PENDING — crate absent on main; game/ has not moved (distinct from existing forge-game-runtime).
+# - forge-asset-pipeline (authoring/forge-asset-pipeline): PENDING — crate absent on main; authoring/ cooker has not landed (distinct from existing forge-asset-cook).
+# - forge-playtest-web: PENDING — crate absent on main; playtest still lives in forge-ide-web/src/playtest.
+# - forge-game-scout (games/forge-game-scout): PENDING — crate absent on main; games/ has not landed.
+# - forge-studio-web (studio/): PENDING — web crate absent on main; studio/ migration and studio.wasm have not landed (existing native forge-studio stays active and is not this entry).
+# - Wave 2B merged crates (names not fixed on main): PENDING — remaining staged slots; no names invented here until Wave 2B lands and each crate's Cargo.toml can be read.
 
 local_feature_profiles:
   - extra_args: []
