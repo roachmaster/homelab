@@ -14,7 +14,7 @@ mod registration;
 mod tests;
 
 #[cfg(any(test, feature = "test-doubles"))]
-pub use registration::memory;
+pub mod memory;
 
 pub use config::{BootError, Config};
 pub use registration::{
