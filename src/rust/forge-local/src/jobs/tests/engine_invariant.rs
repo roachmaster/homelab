@@ -1,4 +1,8 @@
-use super::*;
+use super::super::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Instant;
+
 fn handle() -> JobsHandle {
     JobsHandle::new(
         JobsConfig::local("test"),

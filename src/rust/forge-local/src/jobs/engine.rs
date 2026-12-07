@@ -6,33 +6,33 @@ use std::{
     time::Instant,
 };
 
-struct Record {
+pub(super) struct Record {
     owner: LocalPrincipal,
     key: IntentKey,
-    snapshot: JobSnapshot,
+    pub(super) snapshot: JobSnapshot,
     accepted: Instant,
     started: Option<Instant>,
     terminal: Option<Instant>,
     stepper: Option<Box<dyn JobStepper>>,
 }
-struct Engine {
-    records: BTreeMap<u64, Record>,
-    next: u64,
+pub(super) struct Engine {
+    pub(super) records: BTreeMap<u64, Record>,
+    pub(super) next: u64,
     last_now: Instant,
 }
-struct Inner {
+pub(super) struct Inner {
     config: JobsConfig,
     policy: Rc<dyn JobsPolicy>,
     program: Rc<dyn JobProgram>,
     clock: Rc<dyn JobsClock>,
-    engine: RefCell<Engine>,
+    pub(super) engine: RefCell<Engine>,
     busy: Cell<bool>,
     poisoned: Cell<bool>,
 }
 /// Cloning shares one owner-thread engine; this handle is intentionally not Send/Sync.
 #[derive(Clone)]
 pub struct JobsHandle {
-    inner: Rc<Inner>,
+    pub(super) inner: Rc<Inner>,
 }
 impl std::fmt::Debug for JobsHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -530,7 +530,3 @@ impl JobsHandle {
         Ok(snapshot)
     }
 }
-
-#[cfg(test)]
-#[path = "engine_invariant_test.rs"]
-mod invariant_tests;
