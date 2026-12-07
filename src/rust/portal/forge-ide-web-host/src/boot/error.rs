@@ -67,6 +67,25 @@ impl From<forge_web_host::dispatch::DispatchBuildError> for HostError {
     }
 }
 
+impl From<forge_studio::relay::RelayConfigError> for HostError {
+    fn from(e: forge_studio::relay::RelayConfigError) -> Self {
+        match e {
+            forge_studio::relay::RelayConfigError::InvalidPreviewOrigin(msg) => {
+                Self::Configuration(msg)
+            }
+            forge_studio::relay::RelayConfigError::InvalidEndpoint => Self::Configuration(
+                "Studio requires a loopback endpoint and an absolute token path",
+            ),
+            forge_studio::relay::RelayConfigError::TokenFileNotPrivate => {
+                Self::Configuration("chat token file must be private")
+            }
+            forge_studio::relay::RelayConfigError::InvalidTokenFile => {
+                Self::Configuration("invalid chat token file")
+            }
+        }
+    }
+}
+
 /// Typed startup failure preserving configuration, registration, and construction causes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootError {
