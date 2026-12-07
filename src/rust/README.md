@@ -380,8 +380,8 @@ auto-wiring a runtime service graph. Source support, executed acceptance and liv
 operational configuration remain distinct evidence.
 ## Continue without growing a catch-all core
 
-Keep each source set at `src/rust/<purpose>/`, public contracts narrow, and smaller
-internals in modules. Add another crate only for a real consumer or enforceable
+Place new Rust packages under `src/rust/<compartment>/<package>/`. Keep public
+contracts narrow and group related internals in modules. Add another crate only for a real consumer or enforceable
 dependency boundary. Test consumer policy with its owned enum/ports; test a real
 adapter against its actual dependency when one is introduced. Do not turn this
 example into the durable jobs application or algorithm platform by default.

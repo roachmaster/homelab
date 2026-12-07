@@ -50,7 +50,7 @@ remaining exception under `src/rust/`. **Retirement in progress.** The file
 is still present on main while its declarative replacement is in
 flight. [Studio migration](https://github.com/roachmaster/homelab/pull/106)
 
-## Rust sub-compartments on main
+## Rust sub-compartments at the Wave 0 and 1 source checkpoint
 
 Source checkpoint on 7 December 2026 at `a6f6d985`. Resolve crate locations
 from the [workspace manifest](src/rust/Cargo.toml). The
