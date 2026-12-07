@@ -1,28 +1,29 @@
 //! Direct Workbench document editing and managed write recovery.
-use super::*;
+use super::state::UiModel;
+use crate::{protocol::*, view::*, UiError};
 
 #[derive(Debug)]
 pub(super) struct Editor {
-    id: String,
-    file: ChatFileContext,
-    original: String,
-    text: String,
-    crlf: bool,
-    conflict: bool,
-    rejected: bool,
-    navigation_blocked: bool,
+    pub(super) id: String,
+    pub(super) file: ChatFileContext,
+    pub(super) original: String,
+    pub(super) text: String,
+    pub(super) crlf: bool,
+    pub(super) conflict: bool,
+    pub(super) rejected: bool,
+    pub(super) navigation_blocked: bool,
 }
 
 impl Editor {
-    fn dirty(&self) -> bool {
+    pub(super) fn dirty(&self) -> bool {
         self.text != self.original
     }
 
-    fn preserves_final_newline(&self) -> bool {
+    pub(super) fn preserves_final_newline(&self) -> bool {
         self.text.is_empty() || self.text.ends_with('\n') == self.original.ends_with('\n')
     }
 
-    fn replacement_within_limit(&self) -> bool {
+    pub(super) fn replacement_within_limit(&self) -> bool {
         let added = if self.crlf {
             self.text.matches('\n').count()
         } else {
@@ -31,7 +32,7 @@ impl Editor {
         self.text.len() + added <= MAX_EDITOR_BYTES
     }
 
-    fn can_save(&self) -> bool {
+    pub(super) fn can_save(&self) -> bool {
         self.dirty()
             && !self.conflict
             && self.preserves_final_newline()
@@ -672,7 +673,3 @@ fn entry_names(report: &ReportView, entry: u32) -> Option<Vec<NativeName>> {
 fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
-
-#[cfg(test)]
-#[path = "edit_test.rs"]
-mod tests;

@@ -1,5 +1,6 @@
 use super::review_schema::valid_defect_metadata;
 use super::*;
+use crate::protocol::{valid_chat_id, valid_chat_text};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

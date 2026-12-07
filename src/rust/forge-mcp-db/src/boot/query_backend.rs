@@ -91,7 +91,3 @@ fn assemble(factory: BackendFactory) -> Result<Backend, BootError> {
     let ((), factory) = frozen.into_factories();
     Ok(Arc::unwrap_or_clone(factory.create()?))
 }
-
-#[cfg(test)]
-#[path = "tests/query_backend.rs"]
-mod tests;

@@ -1,6 +1,7 @@
 //! Signed result pagination and response budgets for MCP read tools.
 
-use super::{json_value, tool_error, McpApp, ResultView};
+use super::protocol::ResultView;
+use super::{json_value, tool_error, McpApp};
 use crate::auth::Principal;
 use crate::backend::{Cell, ToolError};
 use crate::util::{epoch_now, hmac_sha256, sha256_hex};
@@ -28,7 +29,7 @@ impl McpApp {
         sha256_hex(material.as_bytes())[..32].to_string()
     }
 
-    fn make_cursor(&self, binding: &str, offset: i64) -> String {
+    pub(super) fn make_cursor(&self, binding: &str, offset: i64) -> String {
         use base64::Engine;
         let payload = serde_json::to_string(&json!({
             "v": 1, "b": binding, "o": offset,
@@ -153,7 +154,3 @@ impl McpApp {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "pages_test.rs"]
-mod tests;

@@ -1,6 +1,7 @@
 //! Executes bound read-only queries and rolls them back on the native session.
 
-use crate::backend::{row_to_cells, Param, QueryOutcome, SqlQueryRequest, ToolError};
+use crate::backend::decode::row_to_cells;
+use crate::backend::{Param, QueryOutcome, SqlQueryRequest, ToolError};
 use forge_core::io_client::IoClient;
 use std::{path::PathBuf, str::FromStr};
 use tokio_postgres::Config as PgConfig;
@@ -195,14 +196,10 @@ impl NativeQueryClient {
 
 /// Return rows only after the server confirms rollback. When both operations
 /// fail, retain the statement diagnostic that caused the read to fail.
-async fn finish_read<T>(
+pub(super) async fn finish_read<T>(
     result: Result<T, ToolError>,
     rollback: impl std::future::Future<Output = Result<(), ToolError>>,
 ) -> Result<T, ToolError> {
     let cleanup = rollback.await;
     result.and_then(|rows| cleanup.map(|()| rows))
 }
-
-#[cfg(test)]
-#[path = "tests/postgres.rs"]
-mod tests;

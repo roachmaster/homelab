@@ -13,7 +13,13 @@ use serde_json::Value;
 
 use crate::util::{constant_time_eq, hmac_sha256, sha256};
 
-use super::*;
+use super::{OAuthFileError, SUPPORTED_SCOPES};
+
+const FILE_VERSION: i64 = 1;
+const SCRYPT_N: u32 = 32_768;
+const SCRYPT_R: u32 = 8;
+const SCRYPT_P: u32 = 1;
+const SCRYPT_MAXMEM: usize = 64 * 1024 * 1024;
 
 pub fn s256(verifier: &str) -> String {
     use base64::Engine;
@@ -123,7 +129,7 @@ pub fn read_private_json(
     ))
 }
 
-pub(super) fn is_client_id(text: &str) -> bool {
+fn is_client_id(text: &str) -> bool {
     text.strip_prefix("hmcpc_").is_some_and(|id| {
         id.len() == 16
             && id
@@ -132,7 +138,7 @@ pub(super) fn is_client_id(text: &str) -> bool {
     })
 }
 
-pub(super) fn is_secret_hash(text: &str) -> bool {
+fn is_secret_hash(text: &str) -> bool {
     text.len() == 64
         && text
             .chars()

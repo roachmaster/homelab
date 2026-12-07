@@ -1,9 +1,5 @@
 //! MCP database store, OAuth, and facade registration.
 
-#[cfg(any(test, feature = "test-doubles"))]
-#[path = "memory.rs"]
-pub mod memory;
-
 use crate::auth::{read_store, Principal, TokenFileError};
 use crate::backend::{Backend, QueryOutcome, ToolError};
 use crate::task_read::{TaskReadClient, TaskReader, TaskReaderFactory};
@@ -434,7 +430,3 @@ where
     )
     .map_err(BootError::Registration)
 }
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

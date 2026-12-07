@@ -1,16 +1,21 @@
-use super::super::*;
-use crate::app::Authenticator;
-use crate::auth::FailureLimiter;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use serde_json::json;
+
+use crate::app::{Authenticator, McpApp, MCP_PATH, PROTOCOL_VERSIONS};
+use crate::auth::{header_get_all, FailureLimiter, Principal};
 use crate::backend::Backend;
 use crate::config::load_config;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::dispatch_wire;
+use crate::http::test_support::oauth::HOST;
+use crate::http::test_support::wire::{request, transact};
 
 const TOKEN: &str = "Bearer fixture-reader";
-use crate::http::test_support::oauth::HOST;
 const ORIGIN: &str = "https://portal.fixture";
 
 #[derive(Default)]
-struct AuthFixture(AtomicUsize);
+pub(super) struct AuthFixture(AtomicUsize);
 
 impl Authenticator for AuthFixture {
     fn authenticate(&self, headers: &[(String, String)]) -> Option<Principal> {
@@ -28,7 +33,7 @@ impl Authenticator for AuthFixture {
     }
 }
 
-fn application(writer: bool, failures: i64) -> (Arc<McpApp>, Arc<AuthFixture>) {
+pub(super) fn application(writer: bool, failures: i64) -> (Arc<McpApp>, Arc<AuthFixture>) {
     let mut config = json!({"allowed_hosts":[HOST], "allowed_origins":[ORIGIN]});
     if writer {
         config["postgres_admin"] = json!({
@@ -58,9 +63,7 @@ fn application(writer: bool, failures: i64) -> (Arc<McpApp>, Arc<AuthFixture>) {
     )
 }
 
-use crate::http::test_support::wire::{request, transact};
-
-fn authenticated() -> [(&'static str, &'static str); 3] {
+pub(super) fn authenticated() -> [(&'static str, &'static str); 3] {
     [
         ("Host", HOST),
         ("Authorization", TOKEN),
@@ -279,15 +282,3 @@ fn forge_route_checks_auth_method_content_type_and_destination_in_order() {
     let denied = transact(app, &[request("POST", dispatch_wire::PATH, &headers, body)]).remove(0);
     assert_eq!(denied.status, 403, "{}", denied.body);
 }
-
-#[path = "oauth.rs"]
-mod oauth;
-
-#[path = "crud.rs"]
-mod crud;
-
-#[path = "admin.rs"]
-mod admin;
-
-#[path = "readonly.rs"]
-mod readonly;

@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::auth::{header_get, Principal};
 use crate::util::{constant_time_eq, hmac_sha256, sha256_hex};
 
+use super::crypto_files::{split_url, ReloadingFile};
 use super::*;
 
 // --- The authorization server --------------------------------------

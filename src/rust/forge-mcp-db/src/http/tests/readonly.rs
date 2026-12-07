@@ -1,5 +1,5 @@
 //! Exercise the HTTP read tools and observe the registered query I/O boundary.
-use super::{application, authenticated};
+use super::transport::{application, authenticated};
 use crate::app::{McpApp, MCP_PATH};
 use crate::boot::assemble_backend_with;
 use crate::http::test_support::read_queries::Queries;

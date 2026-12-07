@@ -213,7 +213,3 @@ pub fn ensure(condition: bool, message: impl Into<String>) -> Result<(), String>
         Err(message.into())
     }
 }
-
-#[cfg(test)]
-#[path = "steps_test.rs"]
-mod tests;

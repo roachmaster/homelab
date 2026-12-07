@@ -1,5 +1,7 @@
 //! A retry allowance belongs to one unresolved event, never the whole task.
 use super::*;
+use crate::protocol::valid_chat_id;
+use serde::{Deserialize, Serialize};
 
 forge_macros::render_template!(
     "forge-ide-ui/resources/work_retry_enums.yaml",
@@ -46,7 +48,3 @@ impl WorkRetryEvent {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "retry_test.rs"]
-mod tests;

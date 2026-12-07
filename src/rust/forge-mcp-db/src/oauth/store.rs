@@ -41,7 +41,7 @@ impl From<OAuthError> for StoreError {
 
 pub struct OAuthStore {
     path: std::path::PathBuf,
-    clock: Box<dyn Fn() -> f64 + Send + Sync>,
+    pub(super) clock: Box<dyn Fn() -> f64 + Send + Sync>,
     lock: Mutex<()>,
 }
 
@@ -535,7 +535,3 @@ pub fn is_challenge(text: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
-
-#[cfg(test)]
-#[path = "store_test.rs"]
-mod tests;

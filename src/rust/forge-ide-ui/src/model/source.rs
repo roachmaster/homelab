@@ -1,29 +1,30 @@
 //! Read-only document acceptance and exact, bounded source windows.
-use super::*;
+use super::state::{failure_label, UiModel, MAX_JS_INTEGER};
 use crate::markdown::render_markdown_file;
+use crate::{protocol::*, view::*, UiError};
 
-const WINDOW_BYTES: usize = 64 * 1024;
+pub(super) const WINDOW_BYTES: usize = 64 * 1024;
 const WINDOW_LINES: u32 = 256;
 
 #[derive(Debug)]
-struct Chunk {
-    start: usize,
-    end: usize,
-    line: u32,
-    column: u32,
+pub(super) struct Chunk {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) line: u32,
+    pub(super) column: u32,
 }
 
 #[derive(Debug)]
 pub(super) struct SourceState {
     pub document: SourceDocument,
-    chunks: Vec<Chunk>,
-    selected: usize,
-    total_lines: u32,
+    pub(super) chunks: Vec<Chunk>,
+    pub(super) selected: usize,
+    pub(super) total_lines: u32,
     markdown: Option<MarkdownPreview>,
 }
 
 impl SourceState {
-    fn new(document: SourceDocument, markdown: bool) -> Self {
+    pub(super) fn new(document: SourceDocument, markdown: bool) -> Self {
         let mut chunks = Vec::new();
         let (mut start, mut line, mut column, mut first_line, mut first_column) = (0, 1, 0, 1, 0);
         for (at, ch) in document.text.char_indices() {
@@ -97,7 +98,7 @@ impl SourceState {
             }
         )
     }
-    fn reveal(&mut self, position: Position) {
+    pub(super) fn reveal(&mut self, position: Position) {
         self.selected = self
             .chunks
             .iter()
@@ -294,7 +295,3 @@ fn is_markdown(name: &NativeName) -> bool {
         NativeName::WindowsWide(name) => suffix(String::from_utf16_lossy(name).as_bytes()),
     }
 }
-
-#[cfg(test)]
-#[path = "source_test.rs"]
-mod tests;

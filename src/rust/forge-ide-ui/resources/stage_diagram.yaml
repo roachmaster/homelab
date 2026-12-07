@@ -62,6 +62,7 @@ enums:
       - name: BlockedPermission
         id: "blocked_permission"
     id_method:
+      visibility: "pub(super)"
       name: id
     bool_methods:
       - name: is_primary_workflow

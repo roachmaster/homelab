@@ -1,5 +1,7 @@
 //! Read-only project policy and workflow state. The native service owns transitions.
 use super::*;
+use crate::protocol::valid_chat_id;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,7 +97,3 @@ impl WorkWorkflowSummary {
             ) || !self.can_cancel)
     }
 }
-
-#[cfg(test)]
-#[path = "workflow_test.rs"]
-mod tests;

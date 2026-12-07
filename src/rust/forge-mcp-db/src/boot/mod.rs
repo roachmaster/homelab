@@ -5,14 +5,16 @@
 //! (`OAuthStoreRequest`), keeping the HTTP listener in the thin binary.
 
 mod gateway;
+#[cfg(any(test, feature = "test-doubles"))]
+pub mod memory;
 mod query_backend;
 mod registration;
 
+#[cfg(test)]
+mod tests;
+
 pub use gateway::assemble_gateway;
 pub use query_backend::{assemble_backend, assemble_backend_with};
-
-#[cfg(any(test, feature = "test-doubles"))]
-pub use registration::memory;
 
 pub use registration::{
     register, register_with, AuthFactory, BackendFactory, BootError, Config, Factories,

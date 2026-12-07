@@ -1,7 +1,7 @@
 //! Boot policy for strict validation, bounded OAuth degradation and presence failure.
-use super::assemble_gateway;
 use crate::{
     auth::{generate_token, token_hash},
+    boot::assemble_gateway,
     config::{load_config, Config},
     http::test_support::oauth::write_private,
 };

@@ -1,4 +1,16 @@
-use super::*;
+use super::helpers::{
+    append_recovery_branch, compact_note, downstream_node, prior_node, short_sha,
+    stats_count_label, stats_seq_suffix,
+};
+use super::standalone::build_standalone_simple_diagram;
+use super::trace::{status_exception, workflow_phase_badge, StageKey, StageTrace, MAX_STAGE_NODES};
+use crate::model::agents::cards::{badge, task_badge, timestamp};
+use crate::protocol::{
+    WorkStatus, WorkTaskDetail, WorkWorkflowKind, WorkWorkflowPhase, WorkWorkflowSummary,
+};
+use crate::view::{
+    BadgeTone, FlowBranch, FlowBranchKind, FlowDiagramBinding, FlowStageNode, FlowStageState,
+};
 
 pub(super) fn build_workflow_diagram(
     task: &WorkTaskDetail,

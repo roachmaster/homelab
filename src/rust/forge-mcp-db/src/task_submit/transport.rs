@@ -1,6 +1,6 @@
 //! Runner submission transport and its injectable credential-free boundary.
 
-use super::MAX_DISPATCH_BYTES;
+use super::submitter::MAX_DISPATCH_BYTES;
 use forge_core::io_client::IoClient;
 
 use std::{path::PathBuf, time::Duration};

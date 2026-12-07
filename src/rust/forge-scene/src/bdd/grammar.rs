@@ -142,7 +142,3 @@ pub fn parse(source: &str) -> Result<Feature, ParseError> {
     }
     Ok(feature)
 }
-
-#[cfg(test)]
-#[path = "grammar_test.rs"]
-mod tests;

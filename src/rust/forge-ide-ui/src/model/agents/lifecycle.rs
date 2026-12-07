@@ -1,4 +1,5 @@
-use super::*;
+use super::state::{Agents, Direction, Pane};
+use crate::protocol::*;
 
 impl Agents {
     pub fn locked(&self) -> bool {

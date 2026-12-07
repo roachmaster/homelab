@@ -1,6 +1,6 @@
 //! Authenticated HTTP projection for the existing Forge dispatch gateway.
 
-use super::Conn;
+use super::server::Conn;
 use crate::auth::{header_get, header_get_all};
 use crate::dispatch_wire;
 use serde_json::json;

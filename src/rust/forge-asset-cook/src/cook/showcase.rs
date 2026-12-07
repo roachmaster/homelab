@@ -14,7 +14,10 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::*;
+use super::fs_ops::{create_temp_dir, read_bytes, resolve_exe};
+use super::types::{
+    gif_delays, CharacterShowcaseOptions, CharacterShowcaseReport, SHOWCASE_BG, SHOWCASE_VIEWS,
+};
 
 /// Export Scout portal character showcase assets (port of `build_assets.py`).
 pub fn build_character_showcase<F, P>(

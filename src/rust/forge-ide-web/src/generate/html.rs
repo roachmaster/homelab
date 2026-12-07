@@ -666,7 +666,3 @@ pub(crate) fn emit(c: &Component, out: &mut String) {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "html_test.rs"]
-mod tests;

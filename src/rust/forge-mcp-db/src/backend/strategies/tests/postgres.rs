@@ -1,5 +1,5 @@
 //! A read must finish cleanup even when its statement failed.
-use super::finish_read;
+use super::super::postgres::finish_read;
 use crate::backend::ToolError;
 
 #[test]

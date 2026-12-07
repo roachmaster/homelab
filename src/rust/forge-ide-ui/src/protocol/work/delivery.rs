@@ -1,5 +1,7 @@
 //! Read-only delivery projection. These values never authorize a transition.
 use super::*;
+use crate::protocol::valid_chat_id;
+use serde::{Deserialize, Serialize};
 
 forge_macros::render_template!(
     "forge-ide-ui/resources/work_delivery_enums.yaml",

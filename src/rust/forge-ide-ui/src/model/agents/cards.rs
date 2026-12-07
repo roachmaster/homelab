@@ -1,4 +1,7 @@
-use super::*;
+use super::presentation::{
+    compact_counter, group_counter, model_title, relative_time, short_time,
+};
+use crate::{protocol::*, view::*};
 
 pub(super) fn mode_value(mode: WorkMode) -> &'static str {
     match mode {

@@ -1,4 +1,6 @@
-use super::*;
+use super::cards::{work_failure, work_failure_reason};
+use super::state::{Agents, Direction, Pane, USAGE_PAGE};
+use crate::protocol::*;
 
 impl Agents {
     pub(super) fn complete_work(

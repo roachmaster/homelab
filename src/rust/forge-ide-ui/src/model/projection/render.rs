@@ -1,4 +1,9 @@
-use super::*;
+use super::format::*;
+use crate::{
+    model::{Phase, UiModel},
+    protocol::*,
+    view::*,
+};
 
 impl UiModel {
     pub(in crate::model) fn render(&self) -> ViewModel {
