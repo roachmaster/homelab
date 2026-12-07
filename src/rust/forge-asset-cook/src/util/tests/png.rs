@@ -1,4 +1,4 @@
-use super::*;
+use crate::util::png::{canonical_png, encode_rgba_png, parse_png_dimensions, push_chunk};
 
 #[test]
 fn encode_and_canonicalize_roundtrip() {

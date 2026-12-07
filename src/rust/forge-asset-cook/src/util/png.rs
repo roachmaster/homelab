@@ -83,7 +83,7 @@ fn zlib_stored(data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+pub(super) fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     let crc_start = out.len();
     out.extend_from_slice(kind);
@@ -205,7 +205,3 @@ pub fn canonical_png(value: &[u8]) -> Result<Vec<u8>, CookError> {
 
     Err(CookError::Png("Scout image: incomplete PNG".into()))
 }
-
-#[cfg(test)]
-#[path = "png_test.rs"]
-mod tests;
