@@ -46,7 +46,8 @@ the supervisor. Failed cleanup is recorded with `cleanup_confirmed:false`; no
 passed receipt or reconciliation proof is fabricated.
 
 Main portal export executes the actual isolated Cargo host build and `make
-ui-check`, including deterministic assets/game payload/WASM checks. After UID
+release-assets`, including deterministic assets/game payload/WASM checks and
+cooked game assets. After UID
 quiescence, it captures bounded regular bytes and the exact allowed Cargo host
 hardlink alias, then atomically seals artifact-v1 into the root-owned results
 root. Source/request identities, actual commands, hashes and sizes are preserved.

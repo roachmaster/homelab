@@ -55,7 +55,7 @@ fn role_failure_stops_before_portal_and_only_the_ui_log_can_select_assets() {
             assert_eq!(built.portal_commands[0]["argv"], json!(observed[4]));
             assert_eq!(
                 built.portal_commands[1]["argv"],
-                json!(["/usr/bin/make", "ui-check"])
+                json!(["/usr/bin/make", "release-assets"])
             );
         } else {
             assert!(matches!(result,Err(reason) if reason=="artifact_assets_not_exact"));

@@ -14,6 +14,8 @@ use std::{
     time::Instant,
 };
 
+const RELEASE_ASSETS_ARGV: [&str; 2] = ["/usr/bin/make", "release-assets"];
+
 enum BuildStep {
     Role(String),
     Portal,
@@ -50,7 +52,7 @@ fn commands(toolchain: &Path) -> Vec<(BuildStep, Vec<String>)> {
     commands.push((BuildStep::Portal, portal));
     commands.push((
         BuildStep::Assets,
-        vec!["/usr/bin/make".into(), "ui-check".into()],
+        RELEASE_ASSETS_ARGV.into_iter().map(String::from).collect(),
     ));
     commands
 }
