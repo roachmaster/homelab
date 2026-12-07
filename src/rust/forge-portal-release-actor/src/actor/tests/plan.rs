@@ -192,6 +192,37 @@ fn native_plan_refuses_inconsistent_receipts_before_writing_release_state() {
         assert!(!release.exists());
     }
 }
+#[test]
+fn native_proof_rejects_legacy_ui_check_artifact_command() {
+    let fixture = release_fixture(4, 18);
+    let action = fixture.job["ci_action_id"].as_str().unwrap();
+    let ci = &fixture.actor.config.ci_results_root;
+    let manifest_path = ci.join(format!("{action}.artifacts/manifest.json"));
+    let receipt_path = ci.join(format!("{action}.json"));
+
+    let mut manifest = decode(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    assert_eq!(
+        manifest["commands"][1],
+        json!({"argv": ["/usr/bin/make", "release-assets"], "returncode": 0})
+    );
+
+    manifest["commands"][1] = json!({"argv": ["/usr/bin/make", "ui-check"], "returncode": 0});
+    let manifest_raw = canonical(&manifest);
+    std::fs::write(&manifest_path, &manifest_raw).unwrap();
+
+    let mut receipt = decode(&std::fs::read(&receipt_path).unwrap()).unwrap();
+    receipt["artifact_export"]["manifest_sha256"] = json!(sha(&manifest_raw));
+    let receipt_raw = canonical(&receipt);
+    std::fs::write(&receipt_path, &receipt_raw).unwrap();
+
+    let mut job = fixture.job.clone();
+    job["ci_receipt_sha256"] = json!(sha(&receipt_raw));
+
+    assert_eq!(
+        fixture.actor.proof(&job).unwrap_err(),
+        "Artifact provenance mismatch"
+    );
+}
 fn plan_fixture(version: i64, abi: i64) {
     release_fixture(version, abi).prepare();
 }

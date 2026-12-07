@@ -586,7 +586,10 @@ pub fn is_gate_ref(value: &str) -> bool {
 pub fn artifact_commands_for_profile(profile: &str) -> Vec<Value> {
     let mut commands = artifact_commands();
     if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
-        commands[1] = serde_json::json!({"argv":["/usr/bin/make","ui-check"],"returncode":0});
+        commands[1] = serde_json::json!({
+            "argv": ["/usr/bin/make", "release-assets"],
+            "returncode": 0
+        });
     }
     commands
 }
