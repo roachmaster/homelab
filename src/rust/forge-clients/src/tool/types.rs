@@ -242,7 +242,3 @@ pub(crate) fn validate_kv_assignment(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "types_test.rs"]
-mod tests;

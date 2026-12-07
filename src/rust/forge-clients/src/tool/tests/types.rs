@@ -1,7 +1,16 @@
-use super::*;
+use crate::process::{
+    self, EnvPolicy, ExitStatus, ProcessResponse, TeardownPolicy, TimeoutPolicy,
+};
+use crate::tool::types::{
+    build_bounded_request, default_tool_teardown, format_octal_mode, validate_extra_args,
+    validate_flag_safe_token, validate_kv_assignment, validate_non_empty_path, validate_program,
+    validate_tool_bounds, BoundedText,
+};
+use std::path::Path;
+use std::time::Duration;
 
 #[test]
-pub(crate) fn bounded_text_converts_lossily_from_process_response() {
+fn bounded_text_converts_lossily_from_process_response() {
     let resp = ProcessResponse {
         status: ExitStatus::Exited(2),
         stdout: vec![b'o', b'k', 0xff],
@@ -22,7 +31,7 @@ pub(crate) fn bounded_text_converts_lossily_from_process_response() {
 }
 
 #[test]
-pub(crate) fn tool_validation_helpers_enforce_bounds_and_modes() {
+fn tool_validation_helpers_enforce_bounds_and_modes() {
     let td = default_tool_teardown();
     let cfg = process::Config::default();
     assert!(validate_program("prog", "  ").is_err());
