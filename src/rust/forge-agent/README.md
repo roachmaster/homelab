@@ -227,7 +227,7 @@ operations until the workspace is taken offline and its journal is archived.
 
 ## Implementation and evidence map
 
-- [Configuration](src/config.rs) validates the project/peer write-grant agreement.
+- [Configuration](src/boot/config.rs) validates the project/peer write-grant agreement.
 - [Host assembly](src/host.rs) stages managed-writer recipes with node, project and
   gateway groups, freezes, then creates and retains per-project writers.
 - [Dispatch](src/dispatch.rs) owns typed request/result sums and independent
