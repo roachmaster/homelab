@@ -1,9 +1,6 @@
 //! Runtime facade bundle ([`Clients`]), [`FacadeFactory`], [`FacadeProvider`],
 //! and effect-free `register(config)` staged before `Registry::freeze()`.
 
-#[cfg(test)]
-#[allow(unused_imports)]
-use super::config::CoreMode as _;
 #[cfg(any(
     feature = "process",
     feature = "process-streaming",
@@ -262,7 +259,3 @@ fn build_node_io(
         CoreMode::_MemoryDisabled(never, _) => match *never {},
     }
 }
-
-#[cfg(test)]
-#[path = "provider_test.rs"]
-mod tests;

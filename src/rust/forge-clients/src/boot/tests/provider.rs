@@ -1,6 +1,17 @@
 //! Facade runtime creation and provider acquisition tests.
 
-use super::*;
+#[cfg(any(feature = "process", feature = "disk", feature = "node"))]
+use crate::boot::CoreMode;
+use crate::boot::FacadeConfig;
+#[cfg(any(
+    feature = "process",
+    feature = "git",
+    feature = "disk",
+    feature = "node"
+))]
+use crate::boot::FacadeError;
+#[cfg(feature = "git")]
+use crate::boot::GitConfig;
 
 #[test]
 fn facade_config_validate_rejects_invalid_enabled_configs_purely() {
@@ -22,7 +33,7 @@ fn facade_config_validate_rejects_invalid_enabled_configs_purely() {
 
     #[cfg(feature = "git")]
     {
-        let bad_git = FacadeConfig::empty().with_git(super::super::config::GitConfig::production(
+        let bad_git = FacadeConfig::empty().with_git(GitConfig::production(
             crate::process::Config {
                 allow_unbounded: false,
                 max_capture_bytes: None,
