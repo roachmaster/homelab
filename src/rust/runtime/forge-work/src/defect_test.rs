@@ -4,7 +4,7 @@ fn good_defect() -> Value {
     json!({
         "summary": "Claim returns the wrong task",
         "location": {
-            "repo_path": "src/rust/forge-postgres/src/worker.rs",
+            "repo_path": "src/rust/runtime/forge-postgres/src/worker.rs",
             "function": "WorkerApi::claim",
             "commit": "0123456789abcdef0123456789abcdef01234567",
         },

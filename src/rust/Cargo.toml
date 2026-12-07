@@ -6,6 +6,10 @@ members = [
     "kernel/forge-macros",
     "kernel/forge-template",
 
+    "runtime/forge-ci-common",
+    "runtime/forge-jobs",
+    "runtime/forge-postgres",
+    "runtime/forge-usage",
     "runtime/forge-work",
 
     "ui/forge-ui",
@@ -29,16 +33,12 @@ members = [
     "authoring/forge-doc-tools",
 
     "forge-asset-cook",
-    "forge-ci-common",
     "forge-game-runtime",
     "forge-ide-ui",
     "forge-ide-web",
-    "forge-jobs",
     "forge-k8s",
-    "forge-postgres",
     "forge-repo-tools",
     "forge-scene",
-    "forge-usage",
 ]
 resolver = "2"
 
@@ -53,7 +53,7 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 forge-ci = { path = "control-plane/forge-ci" }
 forge-k8s = { path = "forge-k8s" }
-forge-ci-common = { path = "forge-ci-common", default-features = false }
+forge-ci-common = { path = "runtime/forge-ci-common", default-features = false }
 forge-core = { path = "kernel/forge-core" }
 forge-clients = { path = "kernel/forge-clients", default-features = false }
 forge-foundation = { path = "kernel/forge-foundation" }
@@ -64,9 +64,9 @@ forge-portal-web = { path = "portal/forge-portal-web" }
 forge-template = { path = "kernel/forge-template" }
 forge-macros = { path = "kernel/forge-macros" }
 forge-mcp = { path = "control-plane/forge-mcp" }
-forge-postgres = { path = "forge-postgres" }
+forge-postgres = { path = "runtime/forge-postgres" }
 forge-work = { path = "runtime/forge-work" }
-forge-usage = { path = "forge-usage" }
+forge-usage = { path = "runtime/forge-usage" }
 forge-studio = { path = "studio/forge-studio" }
 forge-host = { path = "control-plane/forge-host" }
 

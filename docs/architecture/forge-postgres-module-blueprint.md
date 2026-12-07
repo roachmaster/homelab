@@ -1,14 +1,14 @@
 # forge-postgres module blueprint
 
 Organizational notes on the `forge-postgres` crate
-(`src/rust/forge-postgres`), reviewed at HEAD
+(`src/rust/runtime/forge-postgres`), reviewed at HEAD
 `8c0051303ee4e6332c1f3be9c781652d894f560d` (read from
 `.git/HEAD` → `refs/heads/muse-work`, without running git).
 These notes are the blueprint for every other boot-managed crate in
 this repo and the foundation for a future "forge managed crate" skill.
 
 Scope and method: every directory under
-`src/rust/forge-postgres/src/` is covered individually below
+`src/rust/runtime/forge-postgres/src/` is covered individually below
 (41 directories, including the `src/` root and `src/bin/`).
 Evidence is the crate's own `lib.rs`/`mod.rs` doc comments, module
 declarations, and sampled leaf files; file/line citations refer to

@@ -24,7 +24,7 @@ const BROKER_FEATURE: &str =
 const PROXY_FEATURE: &str =
     include_str!("../../runtime/forge-work/worker/features/task_dispatch_claim.feature");
 const POSTGRES_FEATURE: &str =
-    include_str!("../../forge-postgres/features/task_dispatch_claim.feature");
+    include_str!("../../runtime/forge-postgres/features/task_dispatch_claim.feature");
 const SQL: &str = "SELECT forge_coding_worker_api.claim_dispatch($1,$2,$3,$4,$5)";
 const EVENT: Uuid = Uuid::from_u128(31);
 const TASK: Uuid = Uuid::from_u128(32);

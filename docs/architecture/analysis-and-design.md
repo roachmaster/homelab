@@ -43,7 +43,7 @@ To review a change, start with each goal or invariant in the table and locate th
 
 The manually stepped volatile counter above and the separate durable jobs
 consumer have different contracts. The latter is implemented in
-[`forge-jobs`](../../src/rust/forge-jobs/README.md) and selected by the optional
+[`forge-jobs`](../../src/rust/runtime/forge-jobs/README.md) and selected by the optional
 [Unix executable](../../src/rust/control-plane/forge-local/src/bin/forge-jobs.rs).
 
 | Interaction | Actual owner and ordering |
@@ -56,7 +56,7 @@ consumer have different contracts. The latter is implemented in
 
 The durable store currently has bounded capacity and no automatic completed-receipt
 expiration. It is not an arbitrary command runner, generic program API or remote
-job service. See [source and integration scenarios](../../src/rust/forge-jobs/tests/durable.rs)
+job service. See [source and integration scenarios](../../src/rust/runtime/forge-jobs/tests/durable.rs)
 for the concrete acceptance, replay, restart and stale-attempt cases. This trace
 is a source review, not a new execution record. The
 [current blueprint inventory](forge-framework-blueprint.md#current-implementation)

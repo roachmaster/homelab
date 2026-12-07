@@ -239,7 +239,7 @@ pub(super) fn verify_negative_fixtures(
             .push(json!({
                 "name": "forge-postgres",
                 "kind": null,
-                "path": rust_root.join("forge-postgres").to_string_lossy(),
+                "path": rust_root.join("runtime/forge-postgres").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("forge-web-host to forge-postgres edge", bad));

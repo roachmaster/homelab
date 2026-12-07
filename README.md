@@ -58,7 +58,7 @@ The [earlier UI report snapshot](docs/proposals/forge-ide-ui.pdf) uses Mission C
 
 ## Run the local Forge system
 
-The optional [Jenkins I/O client](src/rust/forge-ci-common/README.md) plugs into the
+The optional [Jenkins I/O client](src/rust/runtime/forge-ci-common/README.md) plugs into the
 existing terminal with `FEATURES=jenkins` and explicit `--jenkins-config` startup
 selection. Its [architecture reference](docs/architecture/forge-ci-common.md)
 describes factory/provider assembly, token authentication and command admission.

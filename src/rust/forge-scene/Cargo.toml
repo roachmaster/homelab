@@ -29,11 +29,11 @@ forge-k8s = { path = "../forge-k8s", features = ["test-doubles"] }
 forge-postgres = { workspace = true, features = ["test-doubles", "pg-fixture"] }
 forge-core.workspace = true
 forge-foundation.workspace = true
-forge-jobs = { path = "../forge-jobs", features = ["test-doubles"] }
-forge-ci-common = { path = "../forge-ci-common", features = ["test-doubles"] }
+forge-jobs = { path = "../runtime/forge-jobs", features = ["test-doubles"] }
+forge-ci-common = { path = "../runtime/forge-ci-common", features = ["test-doubles"] }
 forge-local = { path = "../control-plane/forge-local" }
 forge-work = { workspace = true, features = ["publication", "test-doubles"] }
-forge-usage = { path = "../forge-usage", features = ["test-doubles"] }
+forge-usage = { path = "../runtime/forge-usage", features = ["test-doubles"] }
 forge-mcp = { workspace = true, features = ["db", "host", "test-doubles"] }
 forge-repo-tools = { path = "../forge-repo-tools", features = ["test-doubles"] }
 forge-clients = { path = "../kernel/forge-clients", features = ["process", "process-streaming", "git", "disk", "fs", "node", "test-doubles"] }

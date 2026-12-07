@@ -38,6 +38,7 @@
     "forge-mcp" "control-plane/forge-mcp/src/api"
     "forge-mcp-db" "control-plane/forge-mcp/src/db"
     "forge-mcp-host" "control-plane/forge-mcp/src/host"
+    "forge-postgres" "runtime/forge-postgres"
     "forge-services" "control-plane/forge-host/src/services"
     "forge-work-publication" "runtime/forge-work/publication"
     "forge-work-worker" "runtime/forge-work/worker"

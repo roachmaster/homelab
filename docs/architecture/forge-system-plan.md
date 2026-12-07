@@ -15,7 +15,7 @@ distributed scheduler or shell platform.
 
 **Current checkpoint — 18 November 2026:** local node/disk/terminal and the
 [volatile stepped counter](../../src/rust/control-plane/forge-local/JOBS.md) are implemented.
-A separate [durable sum-job capability](../../src/rust/forge-jobs/README.md) owns a
+A separate [durable sum-job capability](../../src/rust/runtime/forge-jobs/README.md) owns a
 locked file store, restart-persistent receipts and leased worker attempts.
 [`forge_core::access`](../../src/rust/kernel/forge-core/src/access.rs) supplies verified
 subject/deadline contexts and exact-route grants. The configured HTTPS agent

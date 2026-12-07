@@ -125,7 +125,7 @@ separate delivery requirements.
 The recovered Jenkins event capability uses the same authenticated loopback
 `POST /v1/dispatch` front door. Its source and migration are review material;
 live activation is a separate operator step after independent review and CI.
-See [the event contract](../../../src/rust/forge-ci-common/README.md).
+See [the event contract](../../../src/rust/runtime/forge-ci-common/README.md).
 
 An explicit `FORGE_RUNNER_JENKINS_CONFIG` absolute JSON path selects the frozen
 project, instance, job and consumer catalog. With the setting absent, startup
@@ -161,7 +161,7 @@ Payloads are observational data. These routes cannot grant a review approval,
 satisfy exact-source Jenkins checks, create a build or authorize a main merge.
 The existing Rust Jenkins `IoClient`, trusted delivery workers and immutable
 verification receipts retain that authority. The preview-by-default
-`jenkins-emit-tool` binary (`src/rust/forge-ci-common`) verifies an operator-selected HMAC when configured,
+`jenkins-emit-tool` binary (`src/rust/runtime/forge-ci-common`) verifies an operator-selected HMAC when configured,
 translates a bounded webhook, and emits only through the authenticated front door.
 No public unauthenticated webhook endpoint is added.
 

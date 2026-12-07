@@ -200,7 +200,7 @@ The small volatile job proof in that plan precedes—not satisfies—the durable
 
 ## Durable vertical slice — implemented bounded consumer
 
-The [durable jobs capability](../../src/rust/forge-jobs/README.md) implements
+The [durable jobs capability](../../src/rust/runtime/forge-jobs/README.md) implements
 typed submit, status and cancel over the shared bridge. It commits receipts
 and results to a local store and runs one bounded sum job with leased attempts
 and restart recovery. Framework-wide identity and service lifecycle work

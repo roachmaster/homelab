@@ -44,7 +44,7 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], op
 forge-clients = { path = "../../kernel/forge-clients", features = ["process", "test-doubles"] }
 forge-mcp = { workspace = true, features = ["db", "test-doubles"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
-forge-postgres = { path = "../../forge-postgres", features = ["test-doubles", "pg-fixture"] }
+forge-postgres = { path = "../../runtime/forge-postgres", features = ["test-doubles", "pg-fixture"] }
 forge-work = { workspace = true, features = ["publication", "test-doubles"] }
 forge-scene = { path = "../../forge-scene" }
 

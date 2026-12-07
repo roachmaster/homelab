@@ -2,7 +2,7 @@
 
 **Current checkpoint — 18 November 2026:** the repository now includes the
 [volatile stepped counter](../../src/rust/control-plane/forge-local/JOBS.md), a separate
-[durable sum-job store and worker](../../src/rust/forge-jobs/README.md),
+[durable sum-job store and worker](../../src/rust/runtime/forge-jobs/README.md),
 [verified access contexts and route grants](../../src/rust/kernel/forge-core/src/access.rs),
 and the [typed HTTPS boundary](remote-node-info.md) used by the configured agent.
 The agent also supplies source reads and explicitly granted managed-project writes.
@@ -396,7 +396,7 @@ layout.
    remotely inaccessible. A fake channel test is not network/security proof.
 4. **Durability and later remote jobs:** the local `forge-jobs` slice now supplies
    committed receipts, restart recovery and fenced attempts. Its
-   [durable integration tests](../../src/rust/forge-jobs/tests/durable.rs) define
+   [durable integration tests](../../src/rust/runtime/forge-jobs/tests/durable.rs) define
    that proof surface. Remote job delivery, permission changes across remote
    retries and downstream partial effects remain separate extensions. No
    exactly-once or transparent-location claim follows from local persistence.

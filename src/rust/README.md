@@ -55,7 +55,7 @@ The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them 
 `RoutePolicy` exact-route grants. It imports only the `ingress` module. It does
 not implement identity federation, delegated actors or a credential service.
 
-[`forge-jobs`](forge-jobs/README.md) is a separate bounded durable sum-job
+[`forge-jobs`](runtime/forge-jobs/README.md) is a separate bounded durable sum-job
 capability. Its private locked file store commits receipts/results, survives
 reopen and fences leased attempts against cancellation, expiry and stale
 completion. Typed store/worker registrars stage recipes before freeze; the Unix

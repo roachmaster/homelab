@@ -588,7 +588,7 @@ fn main_backend_suites_enforces_test_summary_and_pg_fixture_centralizes_require_
         "Makefile backend-suites must enforce non-zero passed and zero ignored tests"
     );
 
-    let pg_root = repo_root().join("src/rust/forge-postgres");
+    let pg_root = repo_root().join("src/rust/runtime/forge-postgres");
     let fixture_sources = [
         pg_root.join("src/io_client/tests/pg_fixture.rs"),
         pg_root.join("src/io_client/tests/pg_fixture_checks.rs"),
@@ -700,9 +700,10 @@ fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
         host.contains("portal_artifact_export_required_on_main"),
         "verifier host must enforce portal_artifact_export on main"
     );
-    let setup =
-        fs::read_to_string(root.join("src/rust/forge-ci-common/src/bin/forge-jenkins-setup-ci.rs"))
-            .unwrap();
+    let setup = fs::read_to_string(
+        root.join("src/rust/runtime/forge-ci-common/src/bin/forge-jenkins-setup-ci.rs"),
+    )
+    .unwrap();
     assert!(
         setup.contains("config[\"portal_artifact_export\"] = json!(true);"),
         "forge-jenkins-setup-ci must unconditionally enable portal_artifact_export for native main"

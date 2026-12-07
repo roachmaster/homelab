@@ -132,11 +132,24 @@ fn feature_files_parse_into_the_feature_schema() {
     let schema: serde_json::Value = serde_json::from_str(FEATURE_SCHEMA).unwrap();
     let rust_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut paths = Vec::new();
-    let mut owners: Vec<_> = fs::read_dir(rust_root)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    owners.push(rust_root.join("runtime/forge-work"));
+    let mut owners = Vec::new();
+    for entry in fs::read_dir(rust_root).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_dir() || entry.file_name() == "target" {
+            continue;
+        }
+        let dir = entry.path();
+        if dir.join("Cargo.toml").is_file() {
+            owners.push(dir);
+        } else {
+            owners.extend(
+                fs::read_dir(dir)
+                    .unwrap()
+                    .map(|child| child.unwrap().path())
+                    .filter(|path| path.join("Cargo.toml").is_file()),
+            );
+        }
+    }
     owners.push(rust_root.join("runtime/forge-work/worker"));
     for owner in owners {
         let features = owner.join("features");
@@ -189,7 +202,7 @@ fn feature_files_parse_into_the_feature_schema() {
                 .map(|case| &case.title)
                 .collect::<Vec<_>>()
         };
-        let postgres = titles("forge-postgres");
+        let postgres = titles("runtime/forge-postgres");
         assert_eq!(
             postgres,
             titles("runtime/forge-work"),
