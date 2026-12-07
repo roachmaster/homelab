@@ -14,4 +14,4 @@ Reusable browser boundary primitives for Forge web applications:
 
 This crate owns reusable web syntax and worker ABI plumbing only. Application
 routes, domain copy, and portal-specific hooks stay in consumer crates such as
-`forge-ide-web`.
+`forge-portal-web`.

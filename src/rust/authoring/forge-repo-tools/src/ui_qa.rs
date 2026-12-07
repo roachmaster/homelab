@@ -306,7 +306,9 @@ where
             "--offline".into(),
             "--locked".into(),
             "-p".into(),
-            "forge-ide-web-host".into(),
+            "forge-portal-web".into(),
+            "--features".into(),
+            "host,playtest-mount,studio-mount".into(),
             "--example".into(),
             "loopback_fixture".into(),
         ],
@@ -399,7 +401,7 @@ where
     D: IoClient<Request = QaDriverRequest, Response = QaDriverOutcome, Error = RepoToolError>,
 {
     let rust_root = repo_root.join("src/rust");
-    let browser_dir = rust_root.join("forge-ide-web/tests/browser");
+    let browser_dir = rust_root.join("portal/forge-portal-web/tests/browser");
 
     let mut report = QaReport {
         schema_version: 1,

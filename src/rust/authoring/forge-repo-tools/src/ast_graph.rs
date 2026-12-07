@@ -19,26 +19,37 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub const PORTAL_RUST_CRATES: &[&str] = &[
-    "forge-ide-ui",
-    "forge-ide-web",
-    "forge-ide-web-host",
-    "forge-game-runtime",
+    "forge-ui",
+    "forge-ui-web",
+    "forge-web-host",
+    "forge-portal-web",
+    "forge-studio",
+    "forge-game-engine",
+    "forge-playtest-web",
+    "forge-game-scout",
     "forge-ide",
     "forge-remote",
     "forge-remote-https",
     "forge-agent",
 ];
 
+/// Browser artifacts built for the portal and the feature that enables their WASM boundary.
+pub(crate) const PORTAL_WASM_TARGETS: &[(&str, Option<&str>)] = &[
+    ("forge-portal-web", None),
+    ("forge-game-scout", Some("playtest-wasm")),
+];
+
 pub const UI_ASSET_FILES: &[&str] = &[
-    "src/rust/forge-ide-web/ui/theme.yaml",
-    "src/rust/forge-ide-web/ui/styles.yaml",
-    "src/rust/forge-ide-web/ui/stylesheet.forge",
-    "src/rust/forge-ide-web/ui/document.forge",
+    "src/rust/portal/forge-portal-web/ui/theme.yaml",
+    "src/rust/ui/forge-ui-web/ui/styles.yaml",
+    "src/rust/ui/forge-ui-web/ui/stylesheet.forge",
+    "src/rust/ui/forge-ui-web/ui/document.forge",
 ];
 
 pub const DESIGN_DOC_FILES: &[&str] = &[
     "docs/design/implementation-status.md",
     "docs/proposals/forge-game-engine.md",
+    "docs/architecture/content-identity.md",
 ];
 
 pub const GLOBAL_TRACKED_FILES: &[&str] = &[
@@ -49,8 +60,11 @@ pub const GLOBAL_TRACKED_FILES: &[&str] = &[
     "src/rust/rustfmt.toml",
 ];
 
-pub const PYTHON_SCAN_ROOTS: &[&str] =
-    &["src/resources/deploy/mission-control", "src/rust/scripts", "src/python"];
+pub const PYTHON_SCAN_ROOTS: &[&str] = &[
+    "src/resources/deploy/mission-control",
+    "src/rust/scripts",
+    "src/python",
+];
 
 /// Default output location for `ast-graph.yaml` (honors `CARGO_TARGET_DIR`).
 pub fn default_ast_output_path(repo_root: &Path) -> PathBuf {
@@ -859,11 +873,11 @@ where
             }));
         }
     }
-    if !ui_files.is_empty() || workspace_crate_names.contains("forge-ide-web") {
+    if !ui_files.is_empty() || workspace_crate_names.contains("forge-portal-web") {
         modules.push(json!({
             "id": "portal:ui-assets",
             "kind": "ui_asset_group",
-            "path": "src/rust/forge-ide-web/ui",
+            "path": "src/rust/portal/forge-portal-web/ui",
             "content_sha256": aggregate_sha256(&ui_digests),
             "targets": ["ui-assets"],
             "portal_member": true,
@@ -871,27 +885,20 @@ where
             "direct_dependents": [],
             "files": ui_files,
         }));
-        if workspace_crate_names.contains("forge-ide-web") {
-            edges.push(json!({
-                "from": "portal:ui-assets",
-                "to": "crate:forge-ide-web",
-                "kind": "asset",
-                "optional": false,
-                "target_cfg": null,
-            }));
-        }
-        if workspace_crate_names.contains("forge-asset-cook") {
-            edges.push(json!({
-                "from": "portal:ui-assets",
-                "to": "crate:forge-asset-cook",
-                "kind": "asset",
-                "optional": false,
-                "target_cfg": null,
-            }));
+        for &(package, _) in PORTAL_WASM_TARGETS {
+            if workspace_crate_names.contains(package) {
+                edges.push(json!({
+                    "from": "portal:ui-assets",
+                    "to": format!("crate:{package}"),
+                    "kind": "asset",
+                    "optional": false,
+                    "target_cfg": null,
+                }));
+            }
         }
     }
 
-    // Explicit build.rs design doc inputs for `forge-ide-web-host`.
+    // Explicit build.rs design doc inputs for `forge-portal-web`.
     let mut doc_files: Vec<Value> = Vec::new();
     let mut doc_digests: Vec<(String, String)> = Vec::new();
     for rel in DESIGN_DOC_FILES {
@@ -906,7 +913,7 @@ where
             }));
         }
     }
-    if !doc_files.is_empty() && workspace_crate_names.contains("forge-ide-web-host") {
+    if !doc_files.is_empty() && workspace_crate_names.contains("forge-portal-web") {
         modules.push(json!({
             "id": "portal:design-docs",
             "kind": "ui_asset_group",
@@ -919,7 +926,7 @@ where
             "files": doc_files,
         }));
         edges.push(json!({
-            "from": "crate:forge-ide-web-host",
+            "from": "crate:forge-portal-web",
             "to": "portal:design-docs",
             "kind": "asset",
             "optional": false,

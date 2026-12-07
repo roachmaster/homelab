@@ -44,54 +44,17 @@ before claiming the rendered behavior works.
 
 Use actual ownership: IDE application state is in worker-hosted Rust/WASM; main JS
 owns DOM/presentation/lifecycle and generated worker glue performs admitted I/O.
-Playtest uses page-hosted Rust/WASM with an I/O-only JS worker. The handwritten
-Studio JavaScript in `portal/forge-ide-web-host/src/design/studio.rs` is the
-remaining exception under `src/rust/`. **Retirement in progress.** The file
-is still present on main while its declarative replacement is in
-flight. [Studio migration](https://github.com/roachmaster/homelab/pull/106)
+Playtest uses page-hosted Rust/WASM with an I/O-only JS worker. The earlier handwritten Studio adapter in `design/studio.rs` has been retired. The [Studio UI](src/rust/studio/forge-studio/src/ui/mod.rs) supplies the Rust model, worker and declarative page.
 
-## Rust sub-compartments at the Wave 0 and 1 source checkpoint
+## Rust sub-compartments
 
-Source checkpoint on 7 December 2026 at `a6f6d985`. Resolve crate locations
-from the [workspace manifest](src/rust/Cargo.toml). The
-[nine-compartment inventory](docs/architecture/sub-compartments.md) lists each
-landed member and pending move.
+The [workspace manifest](src/rust/Cargo.toml) lists the packages under the nine sub-compartments. The [source inventory and outstanding checks](docs/architecture/sub-compartments.md) track the consolidation.
 
-- **Wave 0 guards.** In `forge-repo-tools`, `check_dependencies` resolves a
-  local dependency from the parent of its Cargo metadata `manifest_path`.
-  Generic WASM rules compare native and WASM dependency sets against each
-  package's allowed additions. The playtest rule uses `forge-ide-web` until
-  `forge-playtest-web` exists. The recursive `boot_check` inventory looks for
-  boot crates at the workspace root and one compartment deep, and rejects
-  duplicate crate names. [Guard changes](FORGE_WAVE0_DONE.md)
-- **UI build and protected release.** `make ui-build` builds the UI alone.
-  Cooking is explicit via `make game-cook`. Wave 0.1 pins protected native
-  asset capture to `/usr/bin/make release-assets`, which runs the `ui-check`
-  logic followed by `game-cook` into the verified bundle. In addition to
-  the UI files, `seal_portal_artifacts` requires `manifest.json`,
-  `levels/room-one.json` and `levels/traversal-yard.json` under
-  `assets/game-assets/`. A missing required file fails sealing with
-  `artifact_assets_incomplete`. [Release capture](FORGE_WAVE0_1_DONE.md)
-- **UI extraction.** `ui/forge-ui` owns the generic `ViewModel`, `WasmModel`
-  and sanitized Markdown. `ui/forge-ui-web` owns the declarative emitters
-  and `SiteRoute`. The flat `forge-ide-ui` and `forge-ide-web` crates
-  re-export the extracted APIs for existing callers. `ui/forge-web-host`
-  owns loopback HTTP, sessions and the `/forge/v1/dispatch` bridge.
-- **Portal extraction.** `portal/` contains `forge-remote`, `forge-remote-https`,
-  `forge-ide`, `forge-portal-web` and `forge-ide-web-host`.
-  `forge-portal-web` excludes `forge-game-runtime` and `sha2` from its default
-  WASM profile. Playtest remains in the flat `forge-ide-web` crate.
-- **Studio and remaining moves.** On this main revision, the native crate
-  remains at `src/rust/forge-studio` and the portal host owns `StudioRelay`.
-  PR #106 carries `studio/forge-studio`, its portable default and opt-in
-  `server` feature, and the relay move. The `game/` and `games/` extractions,
-  the moves into `kernel/`, `runtime/`, `control-plane/` and `authoring/`,
-  and the planned 39-to-31 crate mergers are pending.
-- **Dependency policy.** The active `consumer_profiles` in `dep_policy.yaml`
-  cover existing packages, including `forge-ui` and `forge-ui-web`. The
-  commented `STAGED / PENDING` section holds future profiles. It still lists
-  two crates that have since landed, `forge-web-host` and `forge-portal-web`.
-  Their YAML consumer profiles remain staged. [Dependency policy](src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml)
+- **Repository guards.** `check_dependencies` resolves local dependency paths from Cargo metadata’s `manifest_path`. Its WASM rules compare native and WASM dependency sets. The recursive `boot_check` inventory handles nested packages and rejects duplicate names.
+- **Build and release.** `make ui-build` builds the UI. `make game-cook` runs Scout’s native cooker. Protected capture uses `/usr/bin/make release-assets` to compose UI verification and game cooking. `seal_portal_artifacts` requires `manifest.json`, `levels/room-one.json` and `levels/traversal-yard.json` under `assets/game-assets/`. Missing files fail sealing with `artifact_assets_incomplete`.
+- **UI and portal.** `ui/forge-ui` owns the shared view model, WASM model and Markdown. `ui/forge-ui-web` owns declarative emitters and `SiteRoute`. `ui/forge-web-host` owns loopback HTTP, session and dispatch primitives. Under `portal/`, `forge-portal-web` combines the portal model, WASM facade, native generators and feature-gated host. The executable retains the name `forge-ide-web-host`.
+- **Studio and games.** `studio/forge-studio` owns the Studio UI and optional native server/relay. Under `game/`, `forge-game-engine`, `forge-asset-pipeline` and `forge-playtest-web` own reusable mechanics, cooking and the browser playtest boundary. `games/forge-game-scout` supplies the two rooms, Scout rules, art and title bindings. Scout’s `playtest-wasm` and `cook` features select its browser and native targets independently.
+- **Policy.** The [dependency policy](src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml) retains its active and staged profiles. Synchronizing those profiles to the final package names is a separate change.
 
 The three Wave 1C saga files specify future bound scenarios. See the
 [FORGE_BDD receipt criteria](docs/architecture/forge-bdd-saga-receipts.md)

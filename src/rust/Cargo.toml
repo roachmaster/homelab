@@ -19,7 +19,6 @@ members = [
     "studio/forge-studio",
 
     "portal/forge-ide",
-    "portal/forge-ide-web-host",
     "portal/forge-portal-web",
     "portal/forge-remote",
     "portal/forge-remote-https",
@@ -35,10 +34,10 @@ members = [
     "authoring/forge-repo-tools",
     "authoring/forge-scene",
 
-    "forge-asset-cook",
-    "forge-game-runtime",
-    "forge-ide-ui",
-    "forge-ide-web",
+    "game/forge-game-engine",
+    "game/forge-asset-pipeline",
+    "game/forge-playtest-web",
+    "games/forge-game-scout",
 ]
 resolver = "2"
 

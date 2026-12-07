@@ -622,8 +622,8 @@ dependencies = [
  "forge-clients",
  "forge-core",
  "forge-ide",
- "forge-ide-web-host",
  "forge-macros",
+ "forge-portal-web",
  "forge-remote",
  "forge-remote-https",
  "forge-scene",
@@ -637,7 +637,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-asset-cook"
+name = "forge-asset-pipeline"
 version = "0.1.0"
 dependencies = [
  "forge-clients",
@@ -723,8 +723,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-game-runtime"
+name = "forge-game-engine"
 version = "0.1.0"
+
+[[package]]
+name = "forge-game-scout"
+version = "0.1.0"
+dependencies = [
+ "forge-asset-pipeline",
+ "forge-core",
+ "forge-game-engine",
+ "forge-playtest-web",
+ "forge-scene",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "forge-host"
@@ -765,58 +778,6 @@ dependencies = [
  "serde_yaml_ng",
  "sha2 0.10.9",
  "syn 2.0.118",
-]
-
-[[package]]
-name = "forge-ide-ui"
-version = "0.1.0"
-dependencies = [
- "forge-macros",
- "forge-ui",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "forge-ide-web"
-version = "0.1.0"
-dependencies = [
- "forge-core",
- "forge-game-runtime",
- "forge-ide-ui",
- "forge-portal-web",
- "forge-template",
- "forge-ui-web",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "forge-ide-web-host"
-version = "0.1.0"
-dependencies = [
- "ctrlc",
- "forge-clients",
- "forge-core",
- "forge-ide",
- "forge-ide-ui",
- "forge-macros",
- "forge-remote",
- "forge-remote-https",
- "forge-scene",
- "forge-studio",
- "forge-web-host",
- "getrandom 0.4.3",
- "http-body-util",
- "hyper",
- "hyper-util",
- "rcgen",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
 ]
 
 [[package]]
@@ -896,12 +857,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-playtest-web"
+version = "0.1.0"
+dependencies = [
+ "forge-game-engine",
+ "forge-ui",
+ "forge-ui-web",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "forge-portal-web"
 version = "0.1.0"
 dependencies = [
+ "ctrlc",
+ "forge-clients",
  "forge-core",
- "forge-ide-ui",
+ "forge-ide",
+ "forge-macros",
+ "forge-playtest-web",
+ "forge-remote",
+ "forge-remote-https",
+ "forge-scene",
+ "forge-studio",
+ "forge-template",
+ "forge-ui",
  "forge-ui-web",
+ "forge-web-host",
+ "getrandom 0.4.3",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]

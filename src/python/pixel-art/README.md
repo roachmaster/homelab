@@ -4,20 +4,21 @@ Build a greybox mannequin and animation set as editable pixel operations. Add
 silhouette, costume, and lighting layers when the poses are ready. The same
 recipe exports each stage with shared frame geometry and timing.
 
-The pixel renderer uses Python 3.12 and its standard library. Run commands
-from the Homelab root.
+The Rust renderer runs through Scout's `cook` feature. From the Homelab root:
 
 ```bash
-tool=src/python/pixel-art/pixel_art.py
-scout=src/python/pixel-art/examples/room-one-scout.json
-out=src/python/pixel-art/out
+scout=src/rust/games/forge-game-scout/assets/art/room-one-scout.json
+out=/tmp/forge-pixel-art
+pixel_art() {
+  cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art "$@"
+}
 
-python3 "$tool" check "$scout"
-python3 "$tool" export "$scout" --stage greybox --out "$out/greybox"
-python3 "$tool" steps "$scout" --stage greybox --clip crouch --frame 1 --out "$out/draw-steps"
-python3 "$tool" export "$scout" --stage flat --out "$out/flat"
-python3 "$tool" export "$scout" --stage final --skin ember --out "$out/ember"
-python3 "$tool" export "$scout" --stage final --skin frost --out "$out/frost"
+pixel_art check "$scout"
+pixel_art export "$scout" --stage greybox --out "$out/greybox"
+pixel_art steps "$scout" --stage greybox --clip crouch --frame 1 --out "$out/draw-steps"
+pixel_art export "$scout" --stage flat --out "$out/flat"
+pixel_art export "$scout" --stage final --skin ember --out "$out/ember"
+pixel_art export "$scout" --stage final --skin frost --out "$out/frost"
 ```
 
 Open `steps.png` with nearest-neighbor zoom. Each cell adds the operation at the
@@ -74,10 +75,10 @@ export uses `gdk-pixbuf-thumbnailer` with its SVG loader and ImageMagick
 `convert` on the authoring machine.
 
 ```bash
-python3 -B src/python/pixel-art/pixel_art.py export \
-  src/python/pixel-art/examples/room-one-scout.json \
-  --illustrated src/python/pixel-art/examples/room-one-scout-illustrated.json \
-  --scale 4 --out src/python/pixel-art/out/illustrated
+cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art export \
+  src/rust/games/forge-game-scout/assets/art/room-one-scout.json \
+  --illustrated src/rust/games/forge-game-scout/assets/art/room-one-scout-illustrated.json \
+  --scale 4 --out /tmp/forge-pixel-art/illustrated
 ```
 
 Each skin view points to an SVG with the recipe's logical canvas as its view
@@ -158,11 +159,10 @@ sits 12 pixels above the floor.
 ## Tests
 
 ```bash
-python3 -B -m unittest discover -s src/python/pixel-art/tests -v
+cargo test --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --test cook_consumer
 ```
 
-There is no build step. Illustrated export tests use the same image tools as
-the illustrated CLI.
+The [consumer tests](../../rust/games/forge-game-scout/tests/cook_consumer.rs) exercise rasterization, cache reuse and the showcase through the cooker’s filesystem and process ports.
 
 ## Drawing references
 

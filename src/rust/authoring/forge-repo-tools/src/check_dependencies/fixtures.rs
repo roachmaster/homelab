@@ -137,62 +137,28 @@ pub(super) fn verify_negative_fixtures(
             .push(json!({
                 "name": "forge-agent",
                 "kind": null,
-                "path": rust_root.join("forge-agent").to_string_lossy(),
+                "path": rust_root.join("authoring/forge-agent").to_string_lossy(),
                 "optional": true
             }));
         fixtures.push(("capability-to-host cycle", bad));
     }
-    for (source, target) in [
-        ("forge-ide-ui", "forge-ide"),
-        ("forge-ide-web", "forge-ide-web-host"),
-    ] {
-        let mut bad = packages.clone();
-        bad.get_mut(source).unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": target,
-                "kind": null,
-                "path": rust_root.join(target).to_string_lossy(),
-                "optional": false
-            }));
-        fixtures.push(("native dependency in portable UI", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        for dep in bad.get_mut("forge-ide-web").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-        {
-            if dep["name"] == "forge-template" {
-                dep["optional"] = json!(false);
-            }
+    if let Some(portal) = packages.get("forge-portal-web") {
+        for name in ["forge-core", "sha2"] {
+            let mut bad = packages.clone();
+            let mut web = portal.clone();
+            let dependencies = web["dependencies"].as_array_mut().unwrap();
+            let dependency = dependencies
+                .iter_mut()
+                .find(|dep| dep["name"] == name && dep["kind"].is_null())
+                .ok_or_else(|| {
+                    RepoToolError::Violation(format!(
+                        "Missing expected Portal capability dependency: {name}"
+                    ))
+                })?;
+            dependency["optional"] = json!(false);
+            bad.insert("forge-portal-web".into(), web);
+            fixtures.push(("host capability enabled in portable Portal default", bad));
         }
-        fixtures.push(("generator in WASM facade", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        for dep in bad.get_mut("forge-ide-web").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-        {
-            if dep["name"] == "forge-game-runtime" {
-                dep["target"] = Value::Null;
-            }
-        }
-        fixtures.push(("game runtime in native UI tooling", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        for dep in bad.get_mut("forge-ide-web").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-        {
-            if dep["name"] == "sha2" && dep["optional"] == json!(false) {
-                dep["target"] = Value::Null;
-            }
-        }
-        fixtures.push(("cooked asset digest in default native UI tooling", bad));
     }
     {
         let mut bad = packages.clone();
@@ -214,7 +180,7 @@ pub(super) fn verify_negative_fixtures(
             .push(json!({
                 "name": "forge-ide",
                 "kind": null,
-                "path": rust_root.join("forge-ide").to_string_lossy(),
+                "path": rust_root.join("portal/forge-ide").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("forge-ui to forge-ide edge", bad));
@@ -226,7 +192,7 @@ pub(super) fn verify_negative_fixtures(
                 "forge-web-host".into(),
                 json!({
                     "name": "forge-web-host",
-                    "manifest_path": rust_root.join("runtime/forge-web-host/Cargo.toml").to_string_lossy(),
+                    "manifest_path": rust_root.join("ui/forge-web-host/Cargo.toml").to_string_lossy(),
                     "dependencies": [],
                     "features": { "default": [] },
                     "targets": [{ "name": "forge-web-host", "kind": ["lib"] }]
@@ -251,7 +217,7 @@ pub(super) fn verify_negative_fixtures(
                 "forge-web-host".into(),
                 json!({
                     "name": "forge-web-host",
-                    "manifest_path": rust_root.join("runtime/forge-web-host/Cargo.toml").to_string_lossy(),
+                    "manifest_path": rust_root.join("ui/forge-web-host/Cargo.toml").to_string_lossy(),
                     "dependencies": [],
                     "features": { "default": [] },
                     "targets": [{ "name": "forge-web-host", "kind": ["lib"] }]
@@ -301,7 +267,7 @@ pub(super) fn verify_negative_fixtures(
                 "forge-asset-pipeline".into(),
                 json!({
                     "name": "forge-asset-pipeline",
-                    "manifest_path": rust_root.join("authoring/forge-asset-pipeline/Cargo.toml").to_string_lossy(),
+                    "manifest_path": rust_root.join("game/forge-asset-pipeline/Cargo.toml").to_string_lossy(),
                     "dependencies": [],
                     "features": { "default": [] },
                     "targets": [{ "name": "forge-asset-pipeline", "kind": ["lib"] }]

@@ -16,9 +16,10 @@ string_lists:
 
   - name: INTERNAL_PORTAL_PUB_CRATES
     items:
-      - forge-ide-ui
-      - forge-ide-web
-      - forge-ide-web-host
+      - forge-ui
+      - forge-ui-web
+      - forge-portal-web
+      - forge-web-host
       - forge-remote
       - forge-ide
 
@@ -31,7 +32,7 @@ profile_tables:
         args: ["--features", "remote"]
       - package: forge-remote-https
         args: []
-      - package: forge-ide-web
+      - package: forge-portal-web
         args: []
       - package: forge-template
         args: []

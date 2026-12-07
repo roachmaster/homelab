@@ -32,7 +32,7 @@ fn classifies_generated_as_regenerate_never_hand_merge() {
     let facts = ConflictFacts {
         merge_base: "a".repeat(40),
         conflicted_paths: vec![
-            "src/rust/forge-ide-web/assets/app.js".into(),
+            "src/rust/target/ui-assets/app.js".into(),
             "docs/ast-graph.yaml".into(),
             "src/rust/authoring/forge-scene/out.generated.rs".into(),
         ],

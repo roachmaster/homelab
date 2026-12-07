@@ -50,7 +50,7 @@ The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them 
 
 ## Optional verified access and durable jobs
 
-[`forge_core::access`](kernel/forge-core/src/access.rs) supplies a configured `Verifier`, an
+[`forge_core::access`](kernel/forge-core/src/access/mod.rs) supplies a configured `Verifier`, an
 `AuthenticatedBoundary` issuing private subject/deadline `Context` values, and
 `RoutePolicy` exact-route grants. It imports only the `ingress` module. It does
 not implement identity federation, delegated actors or a credential service.
@@ -66,8 +66,8 @@ This is distinct from `forge-local`'s volatile manually stepped counter.
 
 ## Optional authenticated node-info boundary
 
-[`forge-remote`](forge-remote/README.md) owns the synchronous typed client/task,
-addressed call/reply and destination policy/bridge. [`forge-remote-https`](forge-remote-https/README.md)
+[`forge-remote`](portal/forge-remote/README.md) owns the synchronous typed client/task,
+addressed call/reply and destination policy/bridge. [`forge-remote-https`](portal/forge-remote-https/README.md)
 is a separately selected implementation owning standard HTTP/mTLS, private JSON
 DTOs and a per-owner runtime. Public config/registrars stage its factories before
 freeze and explicit construction. `make remote` runs one actual loopback call using
@@ -77,7 +77,7 @@ template and default IDE consumers omit both packages. The core is still std-onl
 
 ## Configured agent application
 
-[`forge-agent`](forge-agent/README.md) selects the node and IDE capabilities plus
+[`forge-agent`](authoring/forge-agent/README.md) selects the node and IDE capabilities plus
 an opt-in HTTPS IDE codec. `make agent` shows help; `serve --config FILE` constructs
 an admitted node/project service, while `node.info` and `inspect` select a named
 remote node. Public batch project registration stages one homogeneous factory group;
@@ -109,7 +109,7 @@ subset and differences from the historical renderer.
 
 ## Forge IDE inspection
 
-[`forge-ide`](forge-ide/README.md) is an optional application capability with a
+[`forge-ide`](portal/forge-ide/README.md) is an optional application capability with a
 rooted native client, injected inspection task, real Rust parser and public
 config/factory/registrar. Its default library omits YAML/CLI; `cli` opts in to
 `forge-ide inspect ROOT`. Internal reports are typed. `make ide ARGS='inspect .'`
@@ -227,7 +227,7 @@ can also affect output. See [rustc code-generation options](https://doc.rust-lan
 
 Actual sandboxed browser execution remains a separate gate: `make ui-qa` locally
 or the [browser workflow](../../.github/workflows/ide-ui-browser.yml). See the
-[QA guide](forge-ide-web/tests/browser/README.md) for prerequisites, stable scenario
+[QA guide](portal/forge-portal-web/tests/browser/README.md) for prerequisites, stable scenario
 inventory, safe artifacts, failure categories and real-versus-injected evidence.
 
 The retained [GitHub Actions definition](../../.github/workflows/rust.yml) is
@@ -391,11 +391,7 @@ larger proposed model and the [source-set guide](../README.md) for organization.
 
 ## Generated IDE and portal
 
-Three cohesive packages add the browser boundary without changing core contracts:
-[`forge-ide-ui`](forge-ide-ui/README.md) is the portable Rust event/view/effect model;
-[`forge-ide-web`](forge-ide-web/README.md) is its real WASM facade plus optional
-native typed-component/YAML generator; [`forge-ide-web-host`](forge-ide-web-host/README.md)
-is the loopback session/static/command application retaining mTLS credentials.
+[`forge-portal-web`](portal/forge-portal-web/README.md) owns the [portable event/view/effect model](portal/forge-portal-web/MODEL.md), the WASM worker facade and optional native asset generation. Its [native host](portal/forge-portal-web/HOST.md) owns session, static-asset and command handling with mTLS credentials. The three packages under `ui/` provide the shared model, declarative web emitters and loopback host primitives.
 The browser gets portable report metadata, never native paths as authority or keys.
 Application HTML/CSS/JS is generated from Rust/YAML declarations. Chat, Mail,
 Workbench and same-tab portal/design navigation are implemented. Workbench's

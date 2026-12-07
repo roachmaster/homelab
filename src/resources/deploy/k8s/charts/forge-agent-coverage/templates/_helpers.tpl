@@ -16,6 +16,7 @@
 
 {{- define "forge-agent-coverage.package" -}}
 {{- $packages := dict
+    "forge-asset-cook" "forge-asset-pipeline"
     "forge-agent-driver" "forge-agent"
     "forge-ci-verifier" "forge-ci"
     "forge-design-forge" "forge-doc-tools"
@@ -30,6 +31,8 @@
 
 {{- define "forge-agent-coverage.sourceDir" -}}
 {{- $directories := dict
+    "forge-asset-cook" "game/forge-asset-pipeline"
+    "forge-studio" "studio/forge-studio"
     "forge-agent-driver" "authoring/forge-agent/src/driver"
     "forge-ci-verifier" "control-plane/forge-ci/src/verifier"
     "forge-clients" "kernel/forge-clients"

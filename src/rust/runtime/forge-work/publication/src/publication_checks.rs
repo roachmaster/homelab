@@ -131,7 +131,7 @@ impl IsolatedCheckRunner {
                 .mode(0o700)
                 .create(directory.join(name));
         }
-        let browser = Path::new("src/rust/forge-ide-web/tests/browser");
+        let browser = Path::new("src/rust/portal/forge-portal-web/tests/browser");
         let project_root = crate::publication::publication_clients::project_path(
             &self.config,
             job["project_alias"].as_str().unwrap_or_default(),

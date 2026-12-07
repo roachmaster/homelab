@@ -206,6 +206,8 @@ fn fixture() -> (Temp, PathBuf, PathBuf, PathBuf, ArtifactIdentity) {
         "worker.js",
         "style.css",
         "app.wasm",
+        "scout-playtest.wasm",
+        "scout-playtest.wasm.sha256",
         "manifest.json",
         "game-assets/manifest.json",
         "game-assets/levels/room-one.json",
@@ -265,7 +267,7 @@ fn seal(
 fn artifact_capture_is_real_bound_and_replay_checks_every_byte() {
     let (_t, target, assets, results, id) = fixture();
     let first = seal(&id, &target, &assets, &results).unwrap();
-    assert_eq!(first.file_count, 10);
+    assert_eq!(first.file_count, 12);
     let sealed = results.join(format!("{}.artifacts", id.action_id));
     assert_eq!(
         fs::read(sealed.join("assets/app.wasm")).unwrap(),
@@ -314,15 +316,17 @@ fn artifact_capture_rejects_escape_symlink_missing_and_unexplained_links() {
     );
 }
 #[test]
-fn seal_portal_artifacts_requires_all_three_cooked_game_assets() {
+fn seal_portal_artifacts_requires_scout_wasm_digest_and_cooked_assets() {
     let required_game_assets = [
+        "scout-playtest.wasm",
+        "scout-playtest.wasm.sha256",
         "game-assets/manifest.json",
         "game-assets/levels/room-one.json",
         "game-assets/levels/traversal-yard.json",
     ];
     let (_t, target, assets, results, id) = fixture();
     let export = seal(&id, &target, &assets, &results).unwrap();
-    assert_eq!(export.file_count, 10);
+    assert_eq!(export.file_count, 12);
     let sealed = results.join(format!("{}.artifacts", id.action_id));
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(sealed.join("manifest.json")).unwrap()).unwrap();
@@ -571,7 +575,7 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
     assert_eq!(body["cargo_lock_sha256"], hash(b"pinned release inputs"));
     assert_eq!(body["roles"].as_object().unwrap().len(), 5);
     for (role, name, files) in [
-        ("portal", "forge-ide-web-host", 10),
+        ("portal", "forge-ide-web-host", 12),
         ("ci", "forge-ci-service", 1),
         ("source-agent", "forge-agent", 1),
         ("mcp", "forge-mcp-db", 1),

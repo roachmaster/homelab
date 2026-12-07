@@ -10,17 +10,17 @@ a general registry remain future work.
 | Stage | Source and responsibility |
 | --- | --- |
 | Author | Versioned Room One and Traversal Yard JSON plus the approved Scout recipe/skin. |
-| Cook | `src/python/game-assets/cook.py` validates source, materializes defaults, exports atlas/PNG and emits canonical level JSON. |
+| Cook | `src/rust/game/forge-asset-pipeline/src/cook/atlas.rs` validates source, materializes defaults, exports atlas/PNG and emits canonical level JSON. |
 | Publish | Verify a complete generation, then atomically replace the relative output symlink. |
-| Serve | Native `assets.rs` resolves one cooked generation at startup, verifies approved paths/digests and serves fixed same-origin routes. |
+| Serve | The host asset loader resolves one cooked generation at startup, verifies approved paths/digests and serves fixed same-origin routes. |
 | Read | Generated playtest I/O worker returns bounded buffers or a correlated failure. |
 | Admit and activate | Rust `Assets` verifies bytes/dependencies and `Loader` constructs a bounded candidate and activates only the newest request at a tick boundary. |
 
 Source: [cooker guide](../../src/python/game-assets/README.md),
-[cook implementation](../../src/python/game-assets/cook.py),
-[host asset source](../../src/rust/forge-ide-web-host/src/assets.rs),
-[Rust asset admission](../../src/rust/forge-ide-web/src/playtest_asset.rs),
-[level loader](../../src/rust/forge-ide-web/src/playtest_level.rs).
+[cook implementation](../../src/rust/game/forge-asset-pipeline/src/cook/atlas.rs),
+[host asset source](../../src/rust/portal/forge-portal-web/src/assets/mod.rs),
+[Rust asset admission](../../src/rust/game/forge-playtest-web/src/runtime/asset.rs),
+[level loader](../../src/rust/games/forge-game-scout/src/playtest/level.rs).
 
 ## Cooking and identity
 
@@ -37,11 +37,11 @@ rendering toolchain; it is not a cross-platform image determinism guarantee.
 
 A cook prepares a sibling generation, checks it and atomically replaces the
 relative `--out` symlink. Existing readers can retain the old resolved generation.
-`make ui-build` copies one resolved generation alongside the generated five-file
-browser bundle. A reader must not re-resolve the symlink between files.
+`make release-assets` copies one resolved generation alongside the verified browser
+bundle. A reader must not re-resolve the symlink between files.
 
 [Cook sequence](../diagrams/mermaid/images/game-asset-pipeline-cook.svg) ·
-[Cooker tests](../../src/python/game-assets/tests/test_cook.py)
+[Cooker tests](../../src/rust/games/forge-game-scout/tests/cook_consumer.rs)
 
 ## Level and atlas contract
 
@@ -57,9 +57,9 @@ physics owns travel. Timing and collider data stay available even if cosmetic
 loading fails. Atlas metadata requires its PNG, while levels treat the art as
 optional.
 
-Source: [authored levels](../../src/python/game-assets/examples/levels),
-[level decoder](../../src/rust/forge-ide-web/src/playtest_level.rs),
-[logical geometry validation](../../src/rust/forge-game-runtime/src/level.rs).
+Source: [authored levels](../../src/rust/games/forge-game-scout/assets/levels),
+[level decoder](../../src/rust/games/forge-game-scout/src/playtest/level.rs),
+[logical geometry validation](../../src/rust/games/forge-game-scout/src/level/mod.rs).
 
 ## Bytes, readiness and lifetime
 
@@ -91,15 +91,15 @@ debug ring. A complete session is bounded to 36,000 ticks, 128 segments and
 2 MiB; overflow marks an export incomplete rather than silently claiming a full
 replay.
 
-`--archive` on the cooker, or `FORGE_COOKED_REPLAY_ARCHIVE` for `make ui-build`,
+`--archive` on the cooker, or `FORGE_COOKED_REPLAY_ARCHIVE` for `make game-cook` and `make release-assets`,
 retains exact manifests and level chunks by manifest digest. A host configured
 with `cooked_replay_archive` serves only verified historical data under fixed
 archive routes. Import prepares typed missing-generation requests, obtains those
 bytes through the I/O worker, validates them in Rust, then publishes a separate
 replay view. An absent archive cannot guarantee playback of an older release.
 
-[Replay state and archive port](../../src/rust/forge-ide-web/src/playtest_replay.rs) ·
-[Browser replay adapter](../../src/rust/forge-ide-web-host/src/design/playtest_replay_browser.rs)
+[Replay state and archive port](../../src/rust/game/forge-playtest-web/src/runtime/replay.rs) ·
+[Browser replay adapter](../../src/rust/game/forge-playtest-web/src/browser/replay.rs)
 
 ## Verification and remaining work
 

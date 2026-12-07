@@ -1,0 +1,28 @@
+[package]
+name = "forge-asset-pipeline"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+
+[features]
+test-doubles = []
+
+[dependencies]
+forge-core.workspace = true
+forge-clients = { path = "../../kernel/forge-clients", features = ["process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+forge-clients = { path = "../../kernel/forge-clients", features = ["process", "test-doubles"] }
+forge-scene = { path = "../../authoring/forge-scene" }
+
+[[test]]
+name = "bdd_boot"
+path = "tests/bdd_boot.rs"
+required-features = ["test-doubles"]
+
+[lints]
+workspace = true

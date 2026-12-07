@@ -45,7 +45,7 @@ adapted material; review new source revisions before changing the pins.
 Adding or invoking these skills does not authorize installations, new services,
 new backend capabilities, publication or deployment. Existing project behavior,
 test catalog and public APIs must be checked at the current head when used.
-The [browser guide](../../src/rust/forge-ide-web/tests/browser/README.md) separates
+The [browser guide](../../src/rust/portal/forge-portal-web/tests/browser/README.md) separates
 real-agent acceptance, actual-WASM probes and injected failures. Skill/link
 validation is a documentation check, not a fresh browser, accessibility or backend
 test certification.

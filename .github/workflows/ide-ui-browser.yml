@@ -57,7 +57,7 @@ jobs:
           cargo fetch --manifest-path src/rust/Cargo.toml --locked
           node --version
       - name: Install pinned browser test dependency and verify supported Chrome
-        working-directory: src/rust/forge-ide-web/tests/browser
+        working-directory: src/rust/portal/forge-portal-web/tests/browser
         run: |
           npm ci --ignore-scripts
           google-chrome --version

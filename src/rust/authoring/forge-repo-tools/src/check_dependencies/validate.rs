@@ -185,35 +185,30 @@ pub fn validate_packages(
         ));
     }
 
-    let web = &packages["forge-ide-web"];
-    if !feature_list(web, "default").is_empty() {
-        return Err(RepoToolError::Violation(
-            "WASM facade must not enable native generation by default".into(),
-        ));
-    }
-    for dep in deps_of(web) {
-        let name = dep.get("name").and_then(Value::as_str).unwrap_or("");
-        let target = dep.get("target").and_then(Value::as_str);
-        let optional = dep
-            .get("optional")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if name == "sha2" && target == Some(r#"cfg(target_arch = "wasm32")"#) {
-            continue;
-        }
-        if matches!(
-            name,
-            "forge-core" | "forge-template" | "serde_yaml_ng" | "sha2"
-        ) && !optional
-        {
+    if let Some(web) = packages.get("forge-portal-web") {
+        if !feature_list(web, "default").is_empty() {
             return Err(RepoToolError::Violation(
-                "Asset build dependency leaked into WASM default".into(),
+                "Portal WASM must not enable native hosting or asset generation by default".into(),
             ));
         }
-        if name == "forge-game-runtime" && target != Some(r#"cfg(target_arch = "wasm32")"#) {
-            return Err(RepoToolError::Violation(
-                "Game runtime must remain a WASM-only dependency of forge-ide-web".into(),
-            ));
+        for dep in deps_of(web) {
+            let name = dep.get("name").and_then(Value::as_str).unwrap_or("");
+            let normal = dep
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_none_or(|k| k == "normal");
+            if normal
+                && matches!(
+                    name,
+                    "forge-core" | "forge-ide" | "forge-web-host" | "forge-playtest-web" | "sha2"
+                )
+                && dep.get("optional").and_then(Value::as_bool) != Some(true)
+            {
+                return Err(RepoToolError::Violation(
+                    "Native host or asset dependency leaked into the portable Portal default"
+                        .into(),
+                ));
+            }
         }
     }
 

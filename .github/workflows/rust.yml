@@ -51,7 +51,7 @@ jobs:
           command -v pg_config
       - name: Verify game asset cooking and pixel-art exports
         run: |
-          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-cook
+          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-pipeline -p forge-game-scout --features forge-game-scout/cook
       - name: Authoritative shared repository quality gates
         run: make ci
       - name: Verify Mission Control portal backend suites (zero silent skips)

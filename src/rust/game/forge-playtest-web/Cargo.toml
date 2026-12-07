@@ -1,0 +1,23 @@
+[package]
+name = "forge-playtest-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Portable playtest wire formats, browser emitters, and bounded WASM simulation host."
+
+[features]
+default = []
+build-assets = ["forge-ui-web/build-assets"]
+
+[dependencies]
+forge-ui = { path = "../../ui/forge-ui" }
+forge-ui-web = { path = "../../ui/forge-ui-web" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+forge-game-engine = { path = "../forge-game-engine" }
+sha2 = "0.10"
+
+[lints]
+workspace = true

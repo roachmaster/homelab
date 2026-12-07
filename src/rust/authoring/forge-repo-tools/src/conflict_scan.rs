@@ -70,7 +70,7 @@ pub enum ScanVerdict {
 /// Rule identifying a generated file path and the generator command that owns it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GeneratorRule {
-    /// Path prefix (e.g. `src/rust/forge-ide-web/assets/`), exact path, or
+    /// Path prefix (e.g. `src/rust/target/ui-assets/`), exact path, or
     /// suffix glob (`*.generated.rs`, `*.generated.json`).
     pub pattern: String,
     /// Authoritative command that regenerates matching files.
@@ -109,7 +109,7 @@ impl GeneratorRule {
 /// Built-in Forge generated-asset rules matching the repository's generators.
 pub fn default_generated_rules() -> Vec<GeneratorRule> {
     vec![
-        GeneratorRule::new("src/rust/forge-ide-web/assets/", "forge-repo ui build"),
+        GeneratorRule::new("src/rust/target/ui-assets/", "forge-repo ui build"),
         GeneratorRule::new("docs/ast-graph.yaml", "forge-repo ast-yaml"),
         GeneratorRule::new("*.generated.rs", "forge-scene"),
         GeneratorRule::new("*.generated.js", "forge-repo ui build"),

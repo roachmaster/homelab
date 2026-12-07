@@ -291,7 +291,14 @@ fn write_native_v4_release_packet(ci: &Path, spec: &NativeReleaseSpec<'_>) -> (V
         }
     });
     let game_manifest_raw = canonical(&game_manifest);
+    let playtest_wasm = b"\0asm\x01\0\0\0";
+    let playtest_digest = sha(playtest_wasm);
     for (rel, bytes) in [
+        ("assets/scout-playtest.wasm", playtest_wasm.as_slice()),
+        (
+            "assets/scout-playtest.wasm.sha256",
+            playtest_digest.as_bytes(),
+        ),
         (
             "assets/game-assets/manifest.json",
             game_manifest_raw.as_slice(),
@@ -436,7 +443,7 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
         .actor
         .proof(&job_n)
         .expect("Release N proof succeeds with make release-assets");
-    assert_eq!(inventory_n.len(), 10);
+    assert_eq!(inventory_n.len(), 12);
     for required in [
         "assets/game-assets/manifest.json",
         "assets/game-assets/levels/room-one.json",
@@ -512,7 +519,7 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
         .actor
         .proof(&job_n1)
         .expect("Release N+1 proof succeeds with make release-assets");
-    assert_eq!(inventory_n1.len(), 10);
+    assert_eq!(inventory_n1.len(), 12);
 
     let outcome_n1 = fixture
         .actor

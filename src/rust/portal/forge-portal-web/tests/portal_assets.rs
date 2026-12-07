@@ -2,7 +2,7 @@
 //! (without `build-assets`, `forge-game-runtime`, or `sha2`) plus opt-in
 //! Portal asset generation and route/editor/checkpoint hooks.
 
-use forge_ide_ui::UiModel;
+use forge_portal_web::UiModel;
 use forge_portal_web::WasmWorkerCell;
 
 #[test]
@@ -74,14 +74,14 @@ mod build_assets {
         assert!(html.contains(&format!("href=\"{PORTAL_ROUTE_HOME}\"")));
         assert!(html.contains(&format!("href=\"{PORTAL_ROUTE_DESIGN}\"")));
         assert!(html.contains(&format!("href=\"{PORTAL_ROUTE_AUTONOMOUS_AGENTS}\"")));
-        assert!(html.contains(
-            "id=\"leave-confirmation\" class=\"fg-leave-dialog\" data-leave-dialog"
-        ));
+        assert!(
+            html.contains("id=\"leave-confirmation\" class=\"fg-leave-dialog\" data-leave-dialog")
+        );
         assert!(html.contains("data-leave-stay"));
         assert!(html.contains("data-leave-confirm"));
-        assert!(html.contains(
-            "id=\"open-document\" data-action=\"open_document\" data-enter-editor"
-        ));
+        assert!(
+            html.contains("id=\"open-document\" data-action=\"open_document\" data-enter-editor")
+        );
         assert!(html.contains(
             "id=\"document-text\" rows=\"3\" data-action=\"set_document\" data-dynamic-action data-active-editor"
         ));

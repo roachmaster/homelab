@@ -1,5 +1,5 @@
 [
-  {"name":"portal","namespace":"mission-control","package":"forge-ide-web-host","binary":"forge-ide-web-host"},
+  {"name":"portal","namespace":"mission-control","package":"forge-portal-web","binary":"forge-ide-web-host","features":["host","playtest-mount","studio-mount"]},
   {"name":"mcp","namespace":"mission-control","package":"forge-mcp","binary":"forge-mcp-db","features":["db"]},
   {"name":"source-agent","namespace":"mission-control","package":"forge-agent","binary":"forge-agent"},
   {"name":"ci","namespace":"cicd","package":"forge-ci","binary":"forge-ci-service"},

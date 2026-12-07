@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::documents::{clone_activity, clone_allowance};
-use super::model::{
+use super::timestamp::format_timestamp;
+use crate::store::model::{
     RefreshOutcome, RejectedError, SnapshotRow, StoreResult, UsageConfig, UsageReadStore,
     UsageStoreError, UsageStorePort, MAX_PROFILES,
 };
-use super::timestamp::format_timestamp;
 use crate::types::is_counter_str;
 
 fn value_error<T>(message: impl Into<String>) -> StoreResult<T> {

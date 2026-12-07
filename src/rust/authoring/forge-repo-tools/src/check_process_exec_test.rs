@@ -41,11 +41,11 @@ fn universal_adapters_holds_only_forge_process_and_tables_are_disjoint() {
     assert_eq!(UNIVERSAL_ADAPTERS.len(), 2);
     assert_eq!(
         UNIVERSAL_ADAPTERS[0].0,
-        "kernel/forge-clients/src/process/modules/system.rs"
+        "kernel/forge-clients/src/process/system.rs"
     );
     assert_eq!(
         UNIVERSAL_ADAPTERS[1].0,
-        "kernel/forge-clients/src/process/modules/session.rs"
+        "kernel/forge-clients/src/process/session.rs"
     );
 
     let mut seen = std::collections::BTreeSet::new();

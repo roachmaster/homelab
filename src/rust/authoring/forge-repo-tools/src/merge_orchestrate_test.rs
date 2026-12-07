@@ -32,7 +32,7 @@ fn clean_context_builds_empty_plan() {
 fn generated_only_builds_regenerate_step() {
     let ctx = base_ctx(
         vec![ClassifiedConflict {
-            path: "src/rust/forge-ide-web/assets/app.js".into(),
+            path: "src/rust/target/ui-assets/app.js".into(),
             class: ConflictClass::Generated,
             action: ConflictAction::RegenerateNeverHandMerge,
             evidence: ConflictEvidence {
@@ -49,7 +49,7 @@ fn generated_only_builds_regenerate_step() {
     assert!(matches!(
         &plan.steps[0],
         MergeStep::Regenerate { command, paths }
-        if command == "forge-repo ui build" && paths == &["src/rust/forge-ide-web/assets/app.js"]
+        if command == "forge-repo ui build" && paths == &["src/rust/target/ui-assets/app.js"]
     ));
 }
 
@@ -95,7 +95,7 @@ fn mixed_task_owned_and_generated_preserves_order() {
     let ctx = base_ctx(
         vec![
             ClassifiedConflict {
-                path: "src/rust/forge-ide-web/assets/app.js".into(),
+                path: "src/rust/target/ui-assets/app.js".into(),
                 class: ConflictClass::Generated,
                 action: ConflictAction::RegenerateNeverHandMerge,
                 evidence: ConflictEvidence {
@@ -130,7 +130,7 @@ fn shared_semantic_emits_sole_escalation_step_with_zero_mutations() {
     let ctx = base_ctx(
         vec![
             ClassifiedConflict {
-                path: "src/rust/forge-ide-web/assets/app.js".into(),
+                path: "src/rust/target/ui-assets/app.js".into(),
                 class: ConflictClass::Generated,
                 action: ConflictAction::RegenerateNeverHandMerge,
                 evidence: ConflictEvidence {

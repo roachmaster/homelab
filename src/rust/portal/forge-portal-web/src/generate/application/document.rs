@@ -391,7 +391,7 @@ pub fn ide_document() -> Document {
 fn finding_verification_fields() -> Component {
     Component::Region {
         id: "agents-finding-attestations".into(),
-        children: forge_ide_ui::view::AGENT_FINDING_CHECKBOX_IDS
+        children: crate::view::AGENT_FINDING_CHECKBOX_IDS
             .iter()
             .map(|id| {
                 component!(

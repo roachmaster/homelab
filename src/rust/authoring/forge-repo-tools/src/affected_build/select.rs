@@ -8,10 +8,14 @@ use std::path::Path;
 const PORTAL_UI_TRIGGER_MODULES: &[&str] = &[
     "portal:ui-assets",
     "portal:design-docs",
-    "crate:forge-ide-ui",
-    "crate:forge-ide-web",
-    "crate:forge-ide-web-host",
-    "crate:forge-game-runtime",
+    "crate:forge-ui",
+    "crate:forge-ui-web",
+    "crate:forge-web-host",
+    "crate:forge-portal-web",
+    "crate:forge-studio",
+    "crate:forge-playtest-web",
+    "crate:forge-game-engine",
+    "crate:forge-game-scout",
     "crate:forge-ide",
     "crate:forge-agent",
     "crate:forge-remote",
@@ -276,8 +280,10 @@ fn select(
                 return false;
             }
             !embedded_inputs.contains_key(path.as_str())
-                && !(matches!(path.as_str(), "README.md" | "src/resources/deploy/k8s/README.md")
-                    || (path.starts_with("docs/") && path.ends_with(".md")))
+                && !(matches!(
+                    path.as_str(),
+                    "README.md" | "src/resources/deploy/k8s/README.md"
+                ) || (path.starts_with("docs/") && path.ends_with(".md")))
         });
     }
     let root_changes: Vec<&str> = ["crate:forge-core", "crate:forge-foundation"]
@@ -427,7 +433,11 @@ fn select(
         })
         .collect();
     let build_ui_assets = selected.iter().any(|m| m == "portal:ui-assets");
-    let build_wasm_web = rust_crates.iter().any(|c| c == "forge-ide-web");
+    let wasm_targets: Vec<_> = crate::ast_graph::PORTAL_WASM_TARGETS
+        .iter()
+        .copied()
+        .filter(|(package, _)| rust_crates.iter().any(|c| c.as_str() == *package))
+        .collect();
 
     let commands = build_execution_commands(
         repo_root,
@@ -435,7 +445,7 @@ fn select(
         &rust_crates,
         &python_modules,
         build_ui_assets,
-        build_wasm_web,
+        &wasm_targets,
     );
 
     let mut graph_incomplete_reasons: BTreeSet<String> = BTreeSet::new();
@@ -484,7 +494,7 @@ fn select(
         "selected_rust_crates": rust_crates,
         "selected_python_modules": python_modules,
         "build_ui_assets": build_ui_assets,
-        "build_wasm_web": build_wasm_web,
+        "build_wasm_web": !wasm_targets.is_empty(),
         "cargo_note": if main {
             "Main selects changed crates and transitive reverse dependencies, or the full workspace for a declared root crate change."
         } else {
@@ -526,7 +536,7 @@ fn build_execution_commands(
     rust_crates: &[String],
     python_modules: &[String],
     build_ui_assets: bool,
-    build_wasm_web: bool,
+    wasm_targets: &[(&str, Option<&str>)],
 ) -> Vec<Value> {
     if mode == "check-portal-ui" {
         return Vec::new();
@@ -555,7 +565,10 @@ fn build_execution_commands(
         commands.push(json!({ "kind": "cargo", "argv": argv }));
     }
 
-    if build_wasm_web && (mode == "build" || mode == "check") {
+    for &(package, feature) in wasm_targets
+        .iter()
+        .filter(|_| mode == "build" || mode == "check")
+    {
         let mut argv: Vec<String> = vec![
             "cargo".into(),
             mode.to_string(),
@@ -564,12 +577,15 @@ fn build_execution_commands(
             "--offline".into(),
             "--locked".into(),
             "-p".into(),
-            "forge-ide-web".into(),
+            package.into(),
             "--lib".into(),
             "--no-default-features".into(),
             "--target".into(),
             "wasm32-unknown-unknown".into(),
         ];
+        if let Some(feature) = feature {
+            argv.extend(["--features".into(), feature.into()]);
+        }
         if mode == "build" {
             argv.push("--release".into());
         }

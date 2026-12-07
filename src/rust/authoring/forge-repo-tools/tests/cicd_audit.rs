@@ -324,11 +324,11 @@ fn baseline_diff_detects_global_and_dev_edges_and_compiler_profiles() {
     let profiles = build_compiler_profiles(
         Path::new("/repo/src/rust/Cargo.toml"),
         "portal",
-        Some(&["forge-ide-web".into(), "forge-core".into()]),
+        Some(&["forge-portal-web".into(), "forge-core".into()]),
     )
     .unwrap();
     assert_eq!(profiles.len(), 3);
-    assert_eq!(profiles[2].name, "wasm32-forge-ide-web");
+    assert_eq!(profiles[2].name, "wasm32-forge-portal-web");
 }
 
 fn affected_crate(name: &str) -> Value {

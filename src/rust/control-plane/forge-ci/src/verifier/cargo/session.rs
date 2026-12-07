@@ -243,7 +243,7 @@ impl CacheLease {
         directory(&entry.join(&pointer.snapshot_id), self.cache.owner)?;
         Ok(Some(pointer))
     }
-    fn ensure_entry(&self, key: &CacheKey) -> Result<PathBuf, String> {
+    pub(super) fn ensure_entry(&self, key: &CacheKey) -> Result<PathBuf, String> {
         if !component(&key.project_alias) || !crate::verifier::admission::hex(&key.compat_key, 64) {
             return Err("invalid_cache_key".into());
         }

@@ -15,11 +15,11 @@
 
 The capture set includes deliberate partial reports and long strings to show real bounds. Editable fields are masked by the acceptance harness. Mail tabs are catalog-gated and are absent in fixtures that disable Mail. A screenshot demonstrates a rendered state, not backend availability, physical Safari behavior or write authorization.
 
-The live portal currently has no Studio relay and its configured source project is read-only. The repository separately implements managed edits, a bounded textarea editor and a static-web Studio service. See [current implementation](../implementation-status.md), [component contract](../forge-ide-components/README.md) and [Workbench](../../../src/rust/forge-ide-web/WORKBENCH.md).
+The live portal currently has no Studio relay and its configured source project is read-only. The repository separately implements managed edits, a bounded textarea editor and a static-web Studio service. See [current implementation](../implementation-status.md), [component contract](../forge-ide-components/README.md) and [Workbench](../../../src/rust/portal/forge-portal-web/WORKBENCH.md).
 
 ## Current images
 
-The published assets are embedded from [the host's design asset directory](../../../src/rust/forge-ide-web-host/design):
+The published assets are embedded from [the host's design asset directory](../../../src/rust/portal/forge-portal-web/design):
 
 - `forge-ide-chat-phone.png`, `forge-ide-chat-desktop.png`, `forge-ide-chat-history-phone.png`.
 - `forge-ide-workbench-phone.png`, `forge-ide-workbench-explorer-phone.png`, `forge-ide-workbench-project-options.png`, `forge-ide-workbench-desktop.png`.

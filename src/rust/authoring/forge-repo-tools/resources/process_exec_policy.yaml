@@ -7,10 +7,10 @@ site_tables:
       - ""
       - "Only `forge-clients`'s host process adapter belongs here."
     entries:
-      - path: kernel/forge-clients/src/process/modules/system.rs
+      - path: kernel/forge-clients/src/process/system.rs
         max_count: 1
         reason: universal bounded process-exec IoClient adapter
-      - path: kernel/forge-clients/src/process/modules/session.rs
+      - path: kernel/forge-clients/src/process/session.rs
         max_count: 1
         reason: universal streaming process-session IoClient adapter
 
@@ -26,7 +26,7 @@ site_tables:
       - path: control-plane/forge-ci/src/verifier/process/child.rs
         max_count: 2
         reason: "permanent outlier: private namespace launcher and fixed executable lookup"
-      - path: portal/forge-ide-web-host/examples/loopback_fixture.rs
+      - path: portal/forge-portal-web/examples/loopback_fixture.rs
         max_count: 1
         reason: "permanent outlier: background example fixture"
       - path: control-plane/forge-ci/src/verifier/process/native.rs

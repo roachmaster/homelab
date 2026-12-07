@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const SUPERVISOR: &str = "/fixture/isolated-check-supervisor";
-const BROWSER: &str = "src/rust/forge-ide-web/tests/browser";
+const BROWSER: &str = "src/rust/portal/forge-portal-web/tests/browser";
 
 struct CheckInvocation {
     argv: Vec<String>,

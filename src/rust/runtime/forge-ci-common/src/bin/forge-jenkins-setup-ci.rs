@@ -85,8 +85,10 @@ fn pipeline_config(
         config_path
     };
     let config = match baseline.symlink_metadata() {
-        Ok(_) => forge_ci_common::strict_json::strict_parse(&read_owned(baseline, 0, 65536, 0o022)?)
-            .map_err(|e| e.to_string())?,
+        Ok(_) => {
+            forge_ci_common::strict_json::strict_parse(&read_owned(baseline, 0, 65536, 0o022)?)
+                .map_err(|e| e.to_string())?
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({
             "version":1, "build_user":"forge_ci", "submitter_user":operator,
             "projects":["homelab"], "spool_root":format!("{STATE}/external-delivery/submissions"),
@@ -409,7 +411,7 @@ fn execute(
             "toolchain",
         ),
         (
-            "repos/homelab/src/rust/forge-ide-web/tests/browser/node_modules",
+            "repos/homelab/src/rust/portal/forge-portal-web/tests/browser/node_modules",
             "node_modules",
             "node_modules",
         ),

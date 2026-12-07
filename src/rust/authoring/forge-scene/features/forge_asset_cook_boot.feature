@@ -1,5 +1,5 @@
 # Asset-cook boot module normalization and FS/rasterizer memory doubles.
-# Bindings: forge-asset-cook/tests/bdd_boot.rs.
+# Bindings: game/forge-asset-pipeline/tests/bdd_boot.rs.
 
 Feature: Asset-cook boot module wires FS, rasterizer, and service factories cleanly
   The asset-cook boot module defers repository directory checks until factory
