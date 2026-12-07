@@ -1,6 +1,6 @@
 //! Tests Studio admission and response rendering with scripted store calls.
 
-use super::*;
+use super::super::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 

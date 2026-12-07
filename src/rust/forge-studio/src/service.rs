@@ -520,5 +520,4 @@ fn utf8_len(first: u8) -> usize {
 }
 
 #[cfg(test)]
-#[path = "service_test.rs"]
 mod tests;
