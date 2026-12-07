@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 use forge_core::command::{ArgumentDescriptor, DataType, Presence};
 #[test]
 fn failed_binding_does_not_add_or_replace_discovery_metadata() {

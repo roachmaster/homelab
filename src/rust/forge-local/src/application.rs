@@ -822,5 +822,4 @@ fn bind_jobs(bindings: &mut Bindings, jobs: crate::jobs::JobsHandle) -> Result<(
 }
 
 #[cfg(test)]
-#[path = "application_test.rs"]
 mod tests;
