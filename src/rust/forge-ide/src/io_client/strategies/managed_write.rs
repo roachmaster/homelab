@@ -3,7 +3,8 @@
 //! The workspace must be owned by a dedicated writer identity. Its lock
 //! serializes cooperating Forge processes. The private directory prevents
 //! other unprivileged identities from bypassing the fence.
-use super::{components, NativeFiles, WRITE_JOURNAL};
+use super::super::request::{components, WRITE_JOURNAL};
+use super::native::NativeFiles;
 use crate::managed_edit::{ManagedRevision, WriteIntent, WriteOutcome, WriteReceipt, WriteRequest};
 use crate::source::{digest, MAX_SOURCE_BYTES};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
@@ -19,13 +20,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const PENDING: &str = "pending";
-const CANDIDATE: &str = "candidate";
+pub(super) const PENDING: &str = "pending";
+pub(super) const CANDIDATE: &str = "candidate";
 const SCRATCH: &str = "record-new";
 const MAX_REPLACEMENT_BYTES: usize = 4096;
 const MAX_RECORD_BYTES: usize = 8 * MAX_SOURCE_BYTES;
 const MAX_RECEIPTS: usize = 32;
-const UNDO_MS: u64 = 30 * 60 * 1000;
+pub(super) const UNDO_MS: u64 = 30 * 60 * 1000;
 
 #[derive(Debug)]
 pub enum WriteError {
@@ -42,31 +43,31 @@ impl From<io::Error> for WriteError {
     }
 }
 
-struct Current {
-    text: String,
-    revision: ManagedRevision,
-    mode: u32,
+pub(super) struct Current {
+    pub(super) text: String,
+    pub(super) revision: ManagedRevision,
+    pub(super) mode: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Publication {
-    path: String,
-    before: ManagedRevision,
-    after: ManagedRevision,
-    before_image: Option<String>,
+pub(super) struct Publication {
+    pub(super) path: String,
+    pub(super) before: ManagedRevision,
+    pub(super) after: ManagedRevision,
+    pub(super) before_image: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Record {
-    request: WriteRequest,
-    recorded_ms: u64,
-    publication: Option<Publication>,
-    outcome: Option<WriteOutcome>,
+pub(super) struct Record {
+    pub(super) request: WriteRequest,
+    pub(super) recorded_ms: u64,
+    pub(super) publication: Option<Publication>,
+    pub(super) outcome: Option<WriteOutcome>,
 }
 
 pub struct ManagedWriter {
     files: NativeFiles,
-    journal: Dir,
+    pub(super) journal: Dir,
     uid: u32,
     device: u64,
 }
@@ -303,7 +304,7 @@ impl ManagedWriter {
         Ok(())
     }
 
-    fn file_location(&self, path: &str) -> Result<(Dir, std::ffi::OsString), WriteError> {
+    pub(super) fn file_location(&self, path: &str) -> Result<(Dir, std::ffi::OsString), WriteError> {
         let names = components(Path::new(path)).map_err(|_| WriteError::Invalid)?;
         let (filename, parents) = names.split_last().ok_or(WriteError::Invalid)?;
         if names
@@ -326,7 +327,7 @@ impl ManagedWriter {
         Ok((directory, filename.clone()))
     }
 
-    fn current(&self, directory: &Dir, name: impl AsRef<Path>) -> Result<Current, WriteError> {
+    pub(super) fn current(&self, directory: &Dir, name: impl AsRef<Path>) -> Result<Current, WriteError> {
         let name = name.as_ref();
         if !directory.symlink_metadata(name)?.is_file() {
             return Err(WriteError::Unmanaged);
@@ -354,7 +355,7 @@ impl ManagedWriter {
         })
     }
 
-    fn lock(&self) -> Result<File, WriteError> {
+    pub(super) fn lock(&self) -> Result<File, WriteError> {
         private_directory(&self.files.root.dir_metadata()?, self.uid)?;
         private_directory(&self.journal.dir_metadata()?, self.uid)?;
         let mut options = OpenOptions::new();
@@ -379,7 +380,7 @@ impl ManagedWriter {
         Ok(file)
     }
 
-    fn read_record(&self, name: &str) -> Result<Option<Record>, WriteError> {
+    pub(super) fn read_record(&self, name: &str) -> Result<Option<Record>, WriteError> {
         let file = match open_nofollow(&self.journal, Path::new(name)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -408,7 +409,7 @@ impl ManagedWriter {
         Ok(Some(record))
     }
 
-    fn save(&self, name: &str, record: &Record) -> Result<(), WriteError> {
+    pub(super) fn save(&self, name: &str, record: &Record) -> Result<(), WriteError> {
         let bytes = serde_json::to_vec(record).map_err(|_| WriteError::Invalid)?;
         if bytes.len() > MAX_RECORD_BYTES {
             return Err(WriteError::Invalid);
@@ -449,7 +450,7 @@ fn private_directory(metadata: &Metadata, uid: u32) -> Result<(), WriteError> {
     }
     Ok(())
 }
-fn revision(metadata: &Metadata, contents: &[u8]) -> ManagedRevision {
+pub(super) fn revision(metadata: &Metadata, contents: &[u8]) -> ManagedRevision {
     ManagedRevision {
         device: metadata.dev(),
         inode: metadata.ino(),
@@ -461,7 +462,7 @@ fn open_nofollow(directory: &Dir, name: &Path) -> io::Result<cap_std::fs::File> 
     options.read(true).follow(FollowSymlinks::No).nonblock(true);
     directory.open_with(name, &options)
 }
-fn create_file(
+pub(super) fn create_file(
     directory: &Dir,
     name: &str,
     bytes: &[u8],
@@ -489,7 +490,7 @@ fn remove_if_present(directory: &Dir, name: &str) -> io::Result<()> {
         Err(error) => Err(error),
     }
 }
-fn now_ms() -> Result<u64, WriteError> {
+pub(super) fn now_ms() -> Result<u64, WriteError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -531,7 +532,7 @@ fn validate_request(request: &WriteRequest) -> Result<(), WriteError> {
         Err(WriteError::Invalid)
     }
 }
-fn receipt_name(operation: &str) -> String {
+pub(super) fn receipt_name(operation: &str) -> String {
     format!("op-{operation}")
 }
 fn receipt(record: Record) -> Result<WriteReceipt, WriteError> {
@@ -543,7 +544,3 @@ fn receipt(record: Record) -> Result<WriteReceipt, WriteError> {
         outcome,
     })
 }
-
-#[cfg(test)]
-#[path = "managed_write_test.rs"]
-mod tests;

@@ -4,7 +4,7 @@ pub mod assembly;
 pub mod ast_graph;
 #[cfg(feature = "cli")]
 pub mod cli;
-pub mod filesystem;
+pub mod io_client;
 pub mod model;
 pub mod source;
 pub mod syntax;
@@ -20,3 +20,5 @@ pub mod remote_source;
 
 #[cfg(feature = "write-contract")]
 pub mod managed_edit;
+
+pub use io_client as filesystem;
