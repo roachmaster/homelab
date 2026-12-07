@@ -1,5 +1,3 @@
-//! Thin bounded argument/output adapters. Config and response JSON never become
-//! untyped application payloads. Help invokes no factory, network or project read.
 use crate::{host, AppError};
 use forge_core::command::DescribeCommand;
 use forge_core::io_client::IoClient;
@@ -32,7 +30,7 @@ pub(crate) fn help_text() -> String {
     s.push_str(&format!("  {}: {} — {}\n\nJSON startup configuration; DER certificate/key files are supplied, never generated.\nPOST /forge/v1/dispatch only. SIGINT/SIGTERM request graceful stop after active work.\nReports are metadata, not secret-redacted. Use trusted configured projects.\n",HELP.name,HELP.data_type,HELP.help));
     s
 }
-enum Invocation {
+pub(super) enum Invocation {
     Help,
     Serve {
         config: PathBuf,
@@ -44,7 +42,7 @@ enum Invocation {
         project: Option<ProjectAlias>,
     },
 }
-fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, AppError> {
+pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, AppError> {
     let mut parts = Vec::new();
     let mut bytes = 0usize;
     for part in args {
@@ -164,6 +162,3 @@ pub fn run(
         Invocation::Serve { config, max } => host::serve(&config, &stop, max, &out, &err),
     }
 }
-#[cfg(test)]
-#[path = "cli_test.rs"]
-mod tests;

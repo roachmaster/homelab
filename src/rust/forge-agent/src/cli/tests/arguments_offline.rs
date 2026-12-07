@@ -1,4 +1,6 @@
-use super::*;
+use super::super::adapter::{parse, Invocation};
+use crate::host;
+use std::ffi::OsString;
 fn args(s: &[&str]) -> Vec<OsString> {
     s.iter().map(OsString::from).collect()
 }
