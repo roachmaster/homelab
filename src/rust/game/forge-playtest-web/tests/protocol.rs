@@ -1,4 +1,4 @@
-use forge_playtest_web::{journal::Session, wire};
+use forge_playtest_web::{replay::Session, wire};
 use serde_json::json;
 
 #[test]

@@ -5,7 +5,7 @@ use super::{
     level, replay, PlaytestGame,
 };
 use crate::{
-    journal,
+    replay as journal,
     wire::{self, collision, POSE_SIZE, SNAPSHOT_SIZE, TRACE_SIZE},
 };
 use std::cell::RefCell;

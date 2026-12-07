@@ -5,7 +5,7 @@ use super::{
     PlaytestGame,
 };
 use crate::{
-    journal::{Session, TransitionKind, MAX_BYTES, MAX_SEGMENTS, MAX_TICKS, VERSION},
+    replay::{Session, TransitionKind, MAX_BYTES, MAX_SEGMENTS, MAX_TICKS, VERSION},
     wire,
 };
 use std::collections::BTreeMap;

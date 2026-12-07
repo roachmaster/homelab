@@ -4,7 +4,7 @@ pub const WASM_ROUTE: &str = "/playtest/game.wasm";
 
 #[cfg(feature = "build-assets")]
 pub mod browser;
-pub mod journal;
+pub mod replay;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
 pub mod wire;
