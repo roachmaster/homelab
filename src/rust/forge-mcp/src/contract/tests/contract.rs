@@ -1,4 +1,9 @@
-use super::*;
+//! Contract, registry, error taxonomy, and JSON codec unit tests.
+
+use crate::contract::{
+    parse_tool_call, response_to_json, McError, McRequest, McResponse, TOOLS, WORK_SUBMIT_TOOL,
+};
+use serde_json::{json, Value};
 
 #[test]
 fn registry_entries_all_parse() {

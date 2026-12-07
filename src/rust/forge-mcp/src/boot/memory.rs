@@ -1,7 +1,9 @@
 //! In-memory boot clients and registrar for `forge-mcp`.
 
-use super::*;
-use crate::contract::{EventView, WorkView, WorkflowView};
+use super::{BootError, ClientFactory, Factories, MISSION_CONTROL_BINDING};
+use crate::contract::{EventView, McError, McRequest, McResponse, WorkView, WorkflowView};
+use forge_core::bootstrap::PreparedGroup;
+use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
