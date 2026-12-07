@@ -264,5 +264,5 @@ pub fn register_legacy_worker(
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
