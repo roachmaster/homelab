@@ -1,4 +1,10 @@
-use super::*;
+use serde_json::Value;
+
+use super::super::{
+    empty_store, generate_token, generate_token_for_id, is_token_id, parse_token,
+    salted_token_hash, token_hash, validate_store, BearerTokenAuth,
+};
+use crate::util::token_hex;
 
 #[test]
 fn token_round_trip() {
@@ -72,16 +78,4 @@ fn salted_rotation_keeps_the_identity_and_expires_the_previous_secret() {
     store["tokens"][0]["salt"] = serde_json::json!("bad");
     assert!(validate_store(&store).is_err());
     std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn limiter_locks_out() {
-    let limiter = FailureLimiter::new(3, 60, 300, 120);
-    assert_eq!(limiter.retry_after("k"), 0);
-    for _ in 0..3 {
-        limiter.record_failure("k");
-    }
-    assert!(limiter.retry_after("k") > 0);
-    limiter.record_success("other");
-    assert_eq!(limiter.retry_after("other"), 0);
 }
