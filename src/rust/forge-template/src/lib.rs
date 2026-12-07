@@ -7,7 +7,6 @@
 #![doc = include_str!("../README.md")]
 #![doc = include_str!("../METHODS.md")]
 pub mod assembly;
-mod builtins;
 #[cfg(feature = "cli")]
 pub mod cli;
 mod expression;

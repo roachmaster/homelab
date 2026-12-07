@@ -1,10 +1,11 @@
 //! Original, budget-aware implementations of the historical method vocabulary.
 //! Values stay local to rendering; these methods do not execute commands or I/O.
 
-use crate::{methods::MethodBudget, TemplateError, Value};
+use super::MethodBudget;
+use crate::{TemplateError, Value};
 use std::collections::BTreeMap;
 
-pub(crate) const NAMES: &[&str] = &[
+pub(super) const NAMES: &[&str] = &[
     "abs",
     "add",
     "at",
@@ -91,7 +92,7 @@ fn push_char(
     budget.push(output, character.encode_utf8(&mut utf8))
 }
 
-pub(crate) fn call(
+pub(super) fn call(
     name: &str,
     value: &Value,
     args: &[Value],
