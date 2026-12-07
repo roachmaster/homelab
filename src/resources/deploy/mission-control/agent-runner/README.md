@@ -125,7 +125,7 @@ separate delivery requirements.
 The recovered Jenkins event capability uses the same authenticated loopback
 `POST /v1/dispatch` front door. Its source and migration are review material;
 live activation is a separate operator step after independent review and CI.
-See [the event contract](../../../src/rust/forge-jenkins/README.md).
+See [the event contract](../../../src/rust/forge-ci-common/README.md).
 
 An explicit `FORGE_RUNNER_JENKINS_CONFIG` absolute JSON path selects the frozen
 project, instance, job and consumer catalog. With the setting absent, startup
@@ -161,7 +161,7 @@ Payloads are observational data. These routes cannot grant a review approval,
 satisfy exact-source Jenkins checks, create a build or authorize a main merge.
 The existing Rust Jenkins `IoClient`, trusted delivery workers and immutable
 verification receipts retain that authority. The preview-by-default
-`jenkins-emit-tool` binary (`src/rust/forge-jenkins`) verifies an operator-selected HMAC when configured,
+`jenkins-emit-tool` binary (`src/rust/forge-ci-common`) verifies an operator-selected HMAC when configured,
 translates a bounded webhook, and emits only through the authenticated front door.
 No public unauthenticated webhook endpoint is added.
 
@@ -608,7 +608,7 @@ Migration24's scoped context/status APIs supply actual workflow/task correlation
 and cancellation state without granting reconciler table access. Journals precede
 POST; uncertain submissions are reconciled without duplicate jobs. Restart and
 cancel cleanup are scoped to owned actions and require actual stop proof. See
-[the native sequence and source contract](../../../docs/architecture/forge-jenkins.md#native-gemini-workflow).
+[the native sequence and source contract](../../../docs/architecture/forge-ci-common.md#native-gemini-workflow).
 
 An owner can request one verification-only recovery through the existing
 `ide.work.review.decide` / `retry_infrastructure` command when an explicitly

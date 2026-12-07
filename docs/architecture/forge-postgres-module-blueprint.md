@@ -17,7 +17,7 @@ the reviewed HEAD. No source file was modified for this review.
 Crate shape in one paragraph: `forge-postgres` is a synchronous
 facade over `tokio-postgres` (see `Cargo.toml:7`) that implements
 Forge store ports owned by `forge-work`, `forge-work-worker`,
-`forge-work-publication`, `forge-usage`, and `forge-jenkins`
+`forge-work-publication`, `forge-usage`, and `forge-ci-common`
 (`src/boot/mod.rs:3-7`). It is *boot-managed*: the host selects it
 through typed configuration, `boot/` composes and registers its
 factories, and the rest of the crate is layered

@@ -7,7 +7,7 @@ It is the only place that intentionally names removed paths.
 
 | Path | Reason |
 | --- | --- |
-| `docs/architecture/jenkins-events.md` | Describes the Python Jenkins event modules (`jenkins_events.py`, `jenkins_store.py`, `jenkins_consumer.py`, and the rest) under `deploy/mission-control/agent-runner/`. Those modules are gone. The Jenkins service is masked and replaced by the native CI service (`forge-ci-service`). Remaining `ci.jenkins.*` destinations live in the Rust `forge-jenkins` crate. |
+| `docs/architecture/jenkins-events.md` | Describes the Python Jenkins event modules (`jenkins_events.py`, `jenkins_store.py`, `jenkins_consumer.py`, and the rest) under `deploy/mission-control/agent-runner/`. Those modules are gone. The Jenkins service is masked and replaced by the native CI service (`forge-ci-service`). Remaining `ci.jenkins.*` destinations live in the Rust `forge-ci-common` crate. |
 | `docs/architecture/muse-email-transport.md` | Describes `muse_email.py` and `muse_email_tool.py`, which are not in the tree, with no Rust replacement. The IDE README states this transport is not the current integration; Mail was replaced by Agents. The live Muse path is the database provider. |
 | `docs/architecture/proposals/forge-ide-ui-pdf.md` | Rebuild guide for `build_forge_ide_ui_pdf.py`, which is not in the repo. PDF generation now lives in `forge-doc-tools`. The historical PDF `forge-ide-ui.pdf` is kept. |
 | `docs/architecture/proposals/remote-ide-pdf.md` | Rebuild guide for `build_remote_ide_pdf.py`, which is not in the repo. PDF generation now lives in `forge-doc-tools`. The historical PDF `remote-ide-proposal.pdf` is kept. |

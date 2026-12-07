@@ -10,7 +10,7 @@ projection and protected operational receipts identify actual runtime outcomes;
 a source document never substitutes for a successful rollout.
 
 See the [versioned CI contracts](ci-pipeline.md#7-versioned-execution-and-accounting),
-[native Jenkins workflow](forge-jenkins.md#native-gemini-workflow) and
+[native Jenkins workflow](forge-ci-common.md#native-gemini-workflow) and
 [autonomous author/reviewer design](../proposals/forge-autonomous-agent-workflow.md).
 The diagrams below are editable Mermaid source; they are not rendered assets
 served by the portal.

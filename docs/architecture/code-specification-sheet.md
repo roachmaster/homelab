@@ -31,7 +31,7 @@ A behavior is specified only when a scenario names it; the bindings in
 | forge-work-worker | Native execution: the CodingWorker loop, provider CLI execution, workspace leases, WorkerDB role ports. Bounded subprocesses run through the `process_exec` IoClient (typed argv/env/stdin, captured output, time bound); streaming and process-group launchers are allowlisted in `check_process_exec.py`. Performs no SQL. |
 | forge-work-publication | Publication and delivery: CI gate contracts, verification, candidate publication clients, merge and post-merge, hosted checks, external delivery, Jenkins lifecycle, native CI. Its bounded subprocess adapters (Jenkins observer, verifier AST) run over the worker's `process_exec` IoClient; its registrar requires that binding at freeze. |
 | forge-postgres | Dedicated Postgres adapter: synchronous facade over tokio-postgres speaking the `forge_coding_worker_api` and `forge_coding_reconciler_api` SQL surfaces directly. Rust stores never route through the retired forge-pg-proxy service. |
-| forge-jenkins | Jenkins bridge: candidate build triggering, phase observation, lifecycle events, cleanup-stage confirmation as a hard gate for review and publication. |
+| forge-ci-common | Jenkins bridge: candidate build triggering, phase observation, lifecycle events, cleanup-stage confirmation as a hard gate for review and publication. |
 | forge-usage | Provider usage collectors (per-agent token/usage accounting) with no forge-* dependencies beyond forge-core. |
 | forge-host | Production composition roots: forge-coding-worker, forge-publication-worker, forge-runner binaries wiring the crates to PostgreSQL and the host. |
 | forge-agent-driver | Provider CLI driver processes (per-attempt agent execution) as a standalone composition crate. |
@@ -222,7 +222,7 @@ baseline (86,248 / 161,084) taken before the mantra/BDD pass.
 | forge-work-worker | 42.6% | 39.3% |
 | forge-work-publication | 34.3% | 33.8% |
 | forge-mcp-host | 32.3% | 0.0% |
-| forge-jenkins | 74.3% | — |
+| forge-ci-common | 74.3% | — |
 | forge-usage | 80.7% | — |
 | forge-portal-release-actor | 38.1% | — |
 | forge-agent-driver | 44.2% | — |

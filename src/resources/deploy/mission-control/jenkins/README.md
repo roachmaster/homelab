@@ -104,7 +104,7 @@ configuration. This preserves the original job/verifier for frozen external
 work. The native job checks current-main ancestry before compilation; a stale
 branch fails as a real build and returns to the agent with its build reference.
 See the
-[native workflow sequence and manifest contract](../../../docs/architecture/forge-jenkins.md#native-gemini-workflow).
+[native workflow sequence and manifest contract](../../../docs/architecture/forge-ci-common.md#native-gemini-workflow).
 This changes no historical workflow recipe or GitHub Actions setting. Submission
 acceptance is not a successful build: guarded merge requires real full-suite
 success, exact source receipts, independent review and confirmed process cleanup.
@@ -279,9 +279,9 @@ GitHub CLI reference: [credential-helper setup](https://cli.github.com/manual/gh
 
 ## Mission Control Rust client
 
-The [`forge-jenkins` capability](../../../src/rust/forge-jenkins/README.md) now
+The [`forge-ci-common` capability](../../../src/rust/forge-ci-common/README.md) now
 provides typed Jenkins I/O through exported factories and registrars. The
-[Forge CLI integration](../../../docs/architecture/forge-jenkins.md) adds bounded
+[Forge CLI integration](../../../docs/architecture/forge-ci-common.md) adds bounded
 explicitly selected Jenkins commands and retains existing admission and provider
 boundaries. Its installed local command can read the controller:
 

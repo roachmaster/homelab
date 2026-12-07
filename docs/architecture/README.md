@@ -10,7 +10,7 @@ Historical release records retain their dates and are not current health claims.
 
 ## Current design references
 
-- [Jenkins I/O client and Forge CLI](forge-jenkins.md): optional typed adapter, factory/provider wiring, token authentication and bounded operations.
+- [Jenkins I/O client and Forge CLI](forge-ci-common.md): optional typed adapter, factory/provider wiring, token authentication and bounded operations.
 - [Single tested release procedure](release-procedure.md): pre-checked merge, temporary branch cleanup, and portal deployment runbook.
 - [Authorized takeover when automation stops](automation-takeover.md): owner-only direct takeover lock, actor/state recording, and Muse stall-waiting contract.
 - [Generated browser boundary](../proposals/forge-ide-ui.md), [portal Home](../proposals/forge-portal-landing.md), [managed editing](../proposals/forge-ide-inline-edit.md).
@@ -75,9 +75,9 @@ Every file in this section:
 - [dependency-injection.md](dependency-injection.md)
 - [event-stream-delivery-contract.md](event-stream-delivery-contract.md)
 - [external-agent-workflow.md](external-agent-workflow.md)
+- [forge-ci-common.md](forge-ci-common.md)
 - [forge-framework-blueprint.md](forge-framework-blueprint.md)
 - [forge-ide-system-inventory.yaml](forge-ide-system-inventory.yaml)
-- [forge-jenkins.md](forge-jenkins.md)
 - [forge-model-round2-scene-sync.md](forge-model-round2-scene-sync.md)
 - [forge-module-stitch-scaffold.md](forge-module-stitch-scaffold.md)
 - [forge-post-merge-verification.md](forge-post-merge-verification.md)
