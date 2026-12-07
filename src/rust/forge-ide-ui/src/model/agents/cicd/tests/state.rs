@@ -1,4 +1,6 @@
-use super::*;
+use super::super::{CicdStageRef, CicdState};
+use crate::protocol::*;
+use crate::view::ViewModel;
 
 const TASK: &str = "11111111-1111-4111-8111-111111111111";
 const CORR: &str = "99999999-9999-4999-8999-999999999999";
