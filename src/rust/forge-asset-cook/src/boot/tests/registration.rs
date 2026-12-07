@@ -1,10 +1,17 @@
 //! Boot registry and factory conformance tests for `forge-asset-cook`.
 
-use super::*;
-use crate::boot::memory::{MemoryAssetFs, MemoryRasterProcess, MemorySeed};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton, Transient};
+use crate::boot::memory::{self, MemoryAssetFs, MemoryRasterProcess, MemorySeed};
+use crate::boot::{
+    register, register_with, register_with_facade, BootError, Config, GROUP_ID, SERVICE_BINDING,
+};
+use crate::ports::{AssetFsRequest, AssetFsResponse, RasterProcRequest};
+use crate::process::FacadeRasterProcess;
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 // Conformance Test 1: register() performs zero I/O (bad paths pass register, fail at create)
 #[test]

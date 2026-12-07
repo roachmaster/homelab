@@ -1,6 +1,7 @@
 //! Asset cooking filesystem, process, and service registration.
 
-use crate::assembly::{AssetCookConfig, AssetCookFactory, AssetCookService};
+use super::assembly::{AssetCookFactory, AssetCookService};
+use super::config::{BootError, Config};
 use crate::error::CookError;
 use crate::ports::{
     AssetFsRequest, AssetFsResponse, RasterProcRequest, RasterProcResponse, SystemAssetFs,
@@ -8,47 +9,15 @@ use crate::ports::{
 use crate::process::{FacadeRasterProcess, SystemRasterProcess};
 use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
-use forge_core::bootstrap::{PreparedGroup, RegistrationError};
+use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use std::error::Error;
-use std::fmt;
 use std::path::PathBuf;
 
 pub const GROUP_ID: &str = "forge.asset_cook";
 pub const FS_BINDING: &str = "forge.asset_cook.fs";
 pub const PROCESS_BINDING: &str = "forge.asset_cook.process";
 pub const SERVICE_BINDING: &str = "forge.asset_cook.service";
-
-/// Pure startup configuration for `forge-asset-cook`.
-pub type Config = AssetCookConfig;
-
-/// Typed startup failure preserving configuration, registration, and construction causes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootError {
-    Configuration(String),
-    Registration(RegistrationError),
-    Construction(String),
-}
-
-impl fmt::Display for BootError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(msg) => write!(f, "asset-cook configuration error: {msg}"),
-            Self::Registration(err) => write!(f, "asset-cook registration error: {err}"),
-            Self::Construction(msg) => write!(f, "asset-cook construction error: {msg}"),
-        }
-    }
-}
-
-impl Error for BootError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Registration(err) => Some(err),
-            Self::Configuration(_) | Self::Construction(_) => None,
-        }
-    }
-}
 
 /// Repeatable `Factory` for `SystemAssetFs`.
 ///
@@ -252,11 +221,3 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactor
     )
     .map_err(BootError::Registration)
 }
-
-#[cfg(any(test, feature = "test-doubles"))]
-#[path = "memory.rs"]
-pub mod memory;
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

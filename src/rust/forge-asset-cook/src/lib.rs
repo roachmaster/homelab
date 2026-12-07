@@ -2,7 +2,6 @@
 //! and portal character showcase generation over `forge-core` `IoClient` ports and
 //! effect-free `PreparedGroup` bootstrap registration.
 
-pub mod assembly;
 pub mod boot;
 pub mod cook;
 pub mod error;
@@ -15,7 +14,8 @@ pub mod process;
 pub mod raster;
 pub mod recipe;
 
-pub use assembly::{
+pub use boot::assembly;
+pub use boot::assembly::{
     register_asset_cook, register_asset_cook_with, AssetCookConfig, AssetCookFactories,
     AssetCookFactory, AssetCookService, GenericAssetCookFactories, ASSET_COOK_BINDING,
     ASSET_COOK_GROUP,
