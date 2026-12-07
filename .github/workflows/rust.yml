@@ -171,7 +171,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the released Forge microservices for the shared base image
-        run: cargo build --manifest-path src/rust/Cargo.toml --locked --release --target-dir /tmp/forge-runtime-target -p forge-postgres -p forge-ci-service -p forge-host --features forge-host/jetstream --bin forge-pg-proxy --bin forge-ci-service --bin forge-event-relay --bin forge-coding-worker
+        run: cargo build --manifest-path src/rust/Cargo.toml --locked --release --target-dir /tmp/forge-runtime-target -p forge-postgres -p forge-ci -p forge-host --features forge-host/jetstream --bin forge-pg-proxy --bin forge-ci-service --bin forge-event-relay --bin forge-coding-worker
       - name: Package the binaries with their executable modes
         run: tar -C /tmp/forge-runtime-target/release -czf forge-runtime-linux-amd64.tar.gz forge-pg-proxy forge-ci-service forge-event-relay forge-coding-worker
       - name: Publish the main runtime bundle

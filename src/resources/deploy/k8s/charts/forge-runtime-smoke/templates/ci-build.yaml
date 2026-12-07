@@ -129,7 +129,7 @@ spec:
           image: {{ $image | quote }}
           imagePullPolicy: Never
           command: ["/usr/local/cargo/bin/cargo"]
-          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", "forge-ci-service", "--bin", "forge-ci-service"]
+          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", "forge-ci", "--bin", "forge-ci-service"]
           env:
             - {name: CARGO_TARGET_DIR, value: /out/target}
             - {name: CARGO_HOME, value: /out/cargo}

@@ -23,13 +23,13 @@ site_tables:
       - path: runtime/forge-work/worker/src/bin/forge-attempt-checks.rs
         max_count: 1
         reason: "permanent outlier: unprivileged PID-1 SignalFd subreaper"
-      - path: forge-ci-verifier/src/child.rs
+      - path: control-plane/forge-ci/src/verifier/process/child.rs
         max_count: 2
         reason: "permanent outlier: private namespace launcher and fixed executable lookup"
       - path: portal/forge-ide-web-host/examples/loopback_fixture.rs
         max_count: 1
         reason: "permanent outlier: background example fixture"
-      - path: forge-ci-verifier/src/process.rs
+      - path: control-plane/forge-ci/src/verifier/process/native.rs
         max_count: 1
         reason: "Gen 3 streaming: credential-free segregated candidate supervisor with bounded dual pipes"
 

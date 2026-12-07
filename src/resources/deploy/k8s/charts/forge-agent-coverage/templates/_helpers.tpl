@@ -15,12 +15,12 @@
 {{- end -}}
 
 {{- define "forge-agent-coverage.package" -}}
-{{- $packages := dict "forge-work-publication" "forge-work" "forge-work-worker" "forge-work" "forge-agent-driver" "forge-agent" "forge-design-forge" "forge-doc-tools" -}}
+{{- $packages := dict "forge-ci-verifier" "forge-ci" "forge-work-publication" "forge-work" "forge-work-worker" "forge-work" "forge-agent-driver" "forge-agent" "forge-design-forge" "forge-doc-tools" -}}
 {{- default . (get $packages .) -}}
 {{- end -}}
 
 {{- define "forge-agent-coverage.sourceDir" -}}
-{{- $directories := dict "forge-work-publication" "runtime/forge-work/publication" "forge-work-worker" "runtime/forge-work/worker" "forge-agent-driver" "authoring/forge-agent/src/driver" "forge-design-forge" "authoring/forge-doc-tools/src/design_forge" -}}
+{{- $directories := dict "forge-ci-verifier" "control-plane/forge-ci/src/verifier" "forge-work-publication" "runtime/forge-work/publication" "forge-work-worker" "runtime/forge-work/worker" "forge-agent-driver" "authoring/forge-agent/src/driver" "forge-design-forge" "authoring/forge-doc-tools/src/design_forge" -}}
 {{- default . (get $directories .) -}}
 {{- end -}}
 

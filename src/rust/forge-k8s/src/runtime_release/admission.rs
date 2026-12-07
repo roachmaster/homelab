@@ -47,7 +47,7 @@ impl RuntimeRole {
     const fn package(self) -> &'static str {
         match self {
             Self::PgProxy => "forge-postgres",
-            Self::Ci => "forge-ci-service",
+            Self::Ci => "forge-ci",
             Self::EventRelay => "forge-postgres",
             Self::ProxyBootstrap => "forge-k8s",
             Self::WorkspaceControl => "forge-host",

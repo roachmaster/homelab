@@ -67,6 +67,10 @@
 {{- $buildTargets = list "--lib" "--bin" "forge-agent-driver" "--test" "cli_and_bench_offline" "--test" "offline_benchmark_and_cli" -}}
 {{- $testArgs = concat $common $buildTargets (list "--" "--skip" "boot::tests::" "--skip" "cli::tests::" "--skip" "dispatch::tests::") -}}
 {{- end -}}
+{{- if eq $crate "forge-ci-verifier" -}}
+{{- $buildTargets = list "--lib" "--bin" "forge-ci-check" "--bin" "forge-native-ci-check" "--bin" "forge-ci-build-child" "--test" "host_boundaries" "--test" "offline_verifier_host_and_profile" -}}
+{{- $testArgs = concat $common $buildTargets (list "--" "--skip" "service::") -}}
+{{- end -}}
 {{- $checkout := "homelab" -}}
 {{- if eq $phase "verify" -}}
 {{- $run := required "specify the candidate implementation release" .Values.candidate -}}

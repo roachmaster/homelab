@@ -2,7 +2,7 @@ unit_packages:
   - forge-agent
   - forge-asset-cook
   - forge-ci-common
-  - forge-ci-verifier
+  - forge-ci
   - forge-doc-tools
   - forge-host
   - forge-ide-web-host
@@ -18,13 +18,12 @@ unit_packages:
   - forge-usage
   - forge-work
 external_boot_packages:
-  - forge-ci-service
   - forge-clients
   - forge-hello-service
 integration_suites:
   - { package: forge-agent, target: bdd_boot }
   - { package: forge-asset-cook, target: bdd_boot }
-  - { package: forge-ci-verifier, target: bdd_boot }
+  - { package: forge-ci, target: bdd_boot }
   - { package: forge-clients, target: boot_conformance }
   - { package: forge-clients, target: tool_families_conformance }
   - { package: forge-doc-tools, target: bdd_boot }
@@ -33,7 +32,7 @@ integration_suites:
   - { package: forge-host, target: bdd_boot }
   - { package: forge-ide-web-host, target: bdd_boot }
   - { package: forge-portal-release-actor, target: bdd_boot }
-  - { package: forge-scene, target: bdd_forge_ci_service }
+  - { package: forge-ci, target: bdd_forge_ci_service }
   - { package: forge-scene, target: bdd_forge_ci_common_boot }
   - { package: forge-scene, target: bdd_forge_jobs_boot }
   - { package: forge-scene, target: bdd_forge_k8s_helm }

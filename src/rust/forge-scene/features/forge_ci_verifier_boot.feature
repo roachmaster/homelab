@@ -1,5 +1,5 @@
 # CI verifier boot module registration and process/stage/fs doubles.
-# Bindings: forge-ci-verifier/tests/bdd_boot.rs.
+# Bindings: control-plane/forge-ci/src/verifier/tests/bdd_boot.rs.
 
 Feature: CI verifier boot module wires process, stage, and filesystem doubles
   The CI verifier boot module validates configuration purely, defers directory

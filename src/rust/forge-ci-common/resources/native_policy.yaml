@@ -122,6 +122,7 @@ protected_prefixes:
   - .config/
   - src/rust/scripts/
   - src/rust/forge-ci-verifier/
+  - src/rust/control-plane/forge-ci/
   - src/rust/forge-ci-common/
   - src/rust/forge-work-publication/
   - src/rust/forge-work-worker/
