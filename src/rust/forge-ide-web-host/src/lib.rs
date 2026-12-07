@@ -6,7 +6,6 @@
 mod assets;
 pub mod boot;
 mod http;
-mod projection;
 mod relays;
 mod service;
 mod session;
@@ -15,8 +14,7 @@ pub use boot::{
     load_config, register_host, HostConfig, HostError, HostLimits, NodeConfig, SessionAuth,
 };
 pub use http::ServeOutcome;
-pub use projection::project_report;
 pub use relays::{
     ChatConfig, McpPresenceConfig, StudioConfig, UsageConfig, WorkConfig, WorkMode,
 };
-pub use service::{Host, HostFactory, InspectionPort};
+pub use service::{project_report, Host, HostFactory, InspectionPort};

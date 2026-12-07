@@ -259,7 +259,8 @@ impl State {
         let outcome = match result {
             Ok(reply) => match source_selections(&reply.response.payload, &r.project).and_then(
                 |selections| {
-                    crate::project_report(reply.response.payload).map(|report| (report, selections))
+                    super::projection::project_report(reply.response.payload)
+                        .map(|report| (report, selections))
                 },
             ) {
                 Ok((report, selections)) => {
