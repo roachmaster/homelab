@@ -214,7 +214,7 @@ Build with the installed supported Rust toolchain, for example:
 RUSTUP_TOOLCHAIN=1.97.1 make run FEATURES=jenkins ARGS='--no-disk --jenkins-config /home/lrocha/.config/forge/jenkins/mission-control.json jenkins.status'
 ```
 
-See the [terminal guide](../../src/rust/forge-terminal/README.md) for argument
+See the [terminal guide](../../src/rust/control-plane/forge-local/TERMINAL.md) for argument
 syntax and the [deployment guide](../../src/resources/deploy/mission-control/jenkins/README.md)
 for native service and credential setup. Source/transport fixtures, the separate
 public consumer, CLI admission/private-file tests and live read-only acceptance

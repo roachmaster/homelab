@@ -30,7 +30,7 @@ The store accepts a configured maximum of 4,096 records. Receipts remain
 available over restarts. The first implementation does not perform
 automatic retention or expiration of completed receipts.
 
-The Unix `forge-jobs` command is available through `forge-terminal`'s
+The Unix `forge-jobs` command is available through `forge-local`'s
 optional `durable-jobs` feature. Use an existing private directory owned by
 the current effective Unix user. The operator verifier derives the subject
 from that account, and the bridge checks the subject on every command. The
@@ -40,7 +40,7 @@ directory. A contested store returns a busy error to CLI requests after a
 short wait. The worker retries contention and joins on `SIGINT` or `SIGTERM`.
 
 ```sh
-cargo build --manifest-path src/rust/Cargo.toml -p forge-terminal --features durable-jobs --bin forge-jobs
+cargo build --manifest-path src/rust/Cargo.toml -p forge-local --features durable-jobs --bin forge-jobs
 src/rust/target/debug/forge-jobs JOB_DIRECTORY submit first 10
 src/rust/target/debug/forge-jobs JOB_DIRECTORY worker
 # From another terminal while the worker is running

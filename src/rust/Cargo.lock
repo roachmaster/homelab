@@ -854,10 +854,15 @@ dependencies = [
 name = "forge-local"
 version = "0.1.0"
 dependencies = [
+ "ctrlc",
  "forge-ci-common",
  "forge-clients",
  "forge-core",
+ "forge-jobs",
  "forge-macros",
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1070,20 +1075,6 @@ name = "forge-template"
 version = "0.1.0"
 dependencies = [
  "forge-core",
-]
-
-[[package]]
-name = "forge-terminal"
-version = "0.1.0"
-dependencies = [
- "ctrlc",
- "forge-ci-common",
- "forge-core",
- "forge-jobs",
- "forge-local",
- "nix 0.31.3",
- "serde",
- "serde_json",
 ]
 
 [[package]]

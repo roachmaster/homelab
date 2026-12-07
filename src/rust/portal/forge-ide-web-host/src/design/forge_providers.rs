@@ -80,7 +80,7 @@ pub(super) const BODY: &[Node] = &[
                 element!(Dt; text("Durable jobs")),
                 element!(Dd; text("The optional Unix jobs command stages its operator verifier, private file store and worker recipe. After freeze it creates the verifier/store, authenticates the account, and injects the acquired store into the admitted bridge or owned worker. Receipts and results survive reopening that store.")),
                 element!(Dd;
-                    element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-terminal/src/bin/forge-jobs.rs"]; text("Durable jobs composition source")),
+                    element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/control-plane/forge-local/src/bin/forge-jobs.rs"]; text("Durable jobs composition source")),
                 ),
             ),
             element!(Div;

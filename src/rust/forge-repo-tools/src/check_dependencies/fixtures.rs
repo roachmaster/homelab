@@ -25,8 +25,13 @@ pub(super) fn verify_negative_fixtures(
     }
     {
         let mut bad = packages.clone();
-        bad.get_mut("forge-terminal").unwrap()["dependencies"][0]["path"] =
-            json!(rust_root.join("wrong-package").to_string_lossy());
+        let dependency = bad.get_mut("forge-local").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|dependency| dependency["name"] == "forge-ci-common")
+            .unwrap();
+        dependency["path"] = json!(rust_root.join("wrong-package").to_string_lossy());
         fixtures.push(("wrong dependency origin", bad));
     }
     {
@@ -36,8 +41,8 @@ pub(super) fn verify_negative_fixtures(
     }
     {
         let mut bad = packages.clone();
-        bad.get_mut("forge-terminal").unwrap()["features"]["jobs"] = json!(["forge-clients/disk"]);
-        fixtures.push(("incorrect jobs forwarding", bad));
+        bad.get_mut("forge-local").unwrap()["features"]["terminal-jenkins"] = json!([]);
+        fixtures.push(("terminal missing application Jenkins feature", bad));
     }
     {
         let mut bad = packages.clone();
@@ -434,7 +439,10 @@ pub(super) fn verify_negative_fixtures(
                 "path": rust_root.join("ui/forge-ui").to_string_lossy(),
                 "optional": false
             }));
-        fixtures.push(("bidirectional ui/game edge (forge-ui <-> forge-game-engine)", bad));
+        fixtures.push((
+            "bidirectional ui/game edge (forge-ui <-> forge-game-engine)",
+            bad,
+        ));
     }
 
     let count = fixtures.len();

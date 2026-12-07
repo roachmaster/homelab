@@ -153,22 +153,20 @@ pub fn validate_packages(
             "Jenkins process client must remain optional under provisioning".into(),
         ));
     }
-    for name in ["forge-local", "forge-terminal"] {
-        let selected = &packages[name];
-        if feature_list(selected, "default").contains(&"jenkins") {
-            return Err(RepoToolError::Violation(
-                "Jenkins must not expand existing CLI defaults".into(),
-            ));
-        }
-        if !find_dep(selected, "forge-ci-common")
-            .and_then(|d| d.get("optional"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            return Err(RepoToolError::Violation(
-                "Jenkins capability dependency must remain optional".into(),
-            ));
-        }
+    let selected = &packages["forge-local"];
+    if feature_list(selected, "default").contains(&"jenkins") {
+        return Err(RepoToolError::Violation(
+            "Jenkins must not expand existing CLI defaults".into(),
+        ));
+    }
+    if !find_dep(selected, "forge-ci-common")
+        .and_then(|d| d.get("optional"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(RepoToolError::Violation(
+            "Jenkins capability dependency must remain optional".into(),
+        ));
     }
 
     let clients = &packages["forge-clients"];
@@ -342,9 +340,9 @@ pub fn validate_packages(
             "Jobs must remain an optional application module.".into(),
         ));
     }
-    if feature_list(&packages["forge-terminal"], "jobs") != vec!["forge-local/jobs"] {
+    if !feature_list(selected, "terminal-jenkins").contains(&"jenkins") {
         return Err(RepoToolError::Violation(
-            "Terminal jobs must explicitly forward the application feature.".into(),
+            "The terminal Jenkins client must select the application Jenkins feature.".into(),
         ));
     }
 

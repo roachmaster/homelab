@@ -276,7 +276,7 @@ where
         }
     }
 
-    if feature_list(&packages["forge-terminal"], "durable-jobs")
+    if feature_list(&packages["forge-local"], "durable-jobs")
         != vec!["dep:forge-jobs", "dep:ctrlc", "dep:nix"]
     {
         return Err(RepoToolError::Violation(
@@ -328,7 +328,7 @@ where
         &[
             "tree",
             "-p",
-            "forge-terminal",
+            "forge-local",
             "--no-default-features",
             "--edges",
             "features",
@@ -350,7 +350,7 @@ where
     }
 
     for (extra, expected) in LOCAL_FEATURE_PROFILES {
-        let mut args = vec!["tree", "-p", "forge-terminal", "--no-default-features"];
+        let mut args = vec!["tree", "-p", "forge-local", "--no-default-features"];
         args.extend_from_slice(extra);
         args.extend_from_slice(&[
             "--edges", "normal", "--prefix", "none", "--format", "{p}|{f}",

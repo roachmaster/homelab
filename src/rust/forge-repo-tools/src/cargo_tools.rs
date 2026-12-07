@@ -176,10 +176,23 @@ where
             if mode == "session" {
                 argv.push("--session".into());
             }
-            let fargs = feature_args(opts.all_features, opts.no_default_features, &opts.features)?;
+            let features = opts
+                .features
+                .split(|ch: char| ch == ',' || ch.is_whitespace())
+                .filter(|f| !f.is_empty())
+                .map(|f| {
+                    if f == "jenkins" {
+                        "terminal-jenkins"
+                    } else {
+                        f
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let fargs = feature_args(opts.all_features, opts.no_default_features, &features)?;
             let mut extra = vec![
                 "--package".into(),
-                "forge-terminal".into(),
+                "forge-local".into(),
                 "--bin".into(),
                 "forge".into(),
             ];

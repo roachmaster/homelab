@@ -1,7 +1,7 @@
 [workspace]
 # Wave 1 sub-compartment placeholder directories (crates remain flat in Wave 0):
 # kernel/, runtime/, ui/, game/, games/, studio/, portal/, control-plane/, authoring/
-members = ["control-plane/forge-ci", "forge-ci-common", "forge-foundation", "forge-scene", "ui/forge-ui", "ui/forge-ui-web", "ui/forge-web-host", "forge-ide-ui", "forge-ide-web", "portal/forge-ide-web-host", "forge-game-runtime", "authoring/forge-agent", "portal/forge-remote", "portal/forge-remote-https", "portal/forge-ide", "portal/forge-portal-web", "forge-template", "forge-macros", "forge-core", "forge-clients", "forge-local", "forge-terminal", "forge-jobs", "forge-mcp", "forge-mcp-host", "forge-postgres", "runtime/forge-work", "forge-usage", "forge-services", "forge-portal-release-actor", "studio/forge-studio", "forge-host", "forge-mcp-db", "authoring/forge-doc-tools", "forge-asset-cook", "forge-repo-tools", "forge-k8s", "forge-hello-service"]
+members = ["control-plane/forge-ci", "forge-ci-common", "forge-foundation", "forge-scene", "ui/forge-ui", "ui/forge-ui-web", "ui/forge-web-host", "forge-ide-ui", "forge-ide-web", "portal/forge-ide-web-host", "forge-game-runtime", "authoring/forge-agent", "portal/forge-remote", "portal/forge-remote-https", "portal/forge-ide", "portal/forge-portal-web", "forge-template", "forge-macros", "forge-core", "forge-clients", "control-plane/forge-local", "forge-jobs", "forge-mcp", "forge-mcp-host", "forge-postgres", "runtime/forge-work", "forge-usage", "forge-services", "forge-portal-release-actor", "studio/forge-studio", "forge-host", "forge-mcp-db", "authoring/forge-doc-tools", "forge-asset-cook", "forge-repo-tools", "forge-k8s", "forge-hello-service"]
 resolver = "2"
 
 [workspace.package]
@@ -35,7 +35,7 @@ forge-studio = { path = "studio/forge-studio" }
 forge-host = { path = "forge-host" }
 forge-mcp-db = { path = "forge-mcp-db" }
 
-forge-local = { path = "forge-local", default-features = false }
+forge-local = { path = "control-plane/forge-local", default-features = false }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }

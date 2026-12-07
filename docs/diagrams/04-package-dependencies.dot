@@ -10,7 +10,7 @@ ide [label="forge-ide\nOptional project inspection task\nRooted native client + 
 renderer [label="forge-template\nOptional template renderer\nTyped schema / explicit methods\nPublic config / factory / registrar\nOpt-in template CLI binary"];
 system [label="forge-clients disk / node\nOptional disk / node modules\nTyped clients / config / registrars"];
 local [label="forge-local\nTyped application composition\nRegistered catalog + node / optional disk/jobs", fillcolor="#fff1d6", color="#ae7b26"];
-terminal [label="forge-terminal / forge binary\nThin terminal + console I/O client\nReads catalog; invokes checked ingress"];
+terminal [label="forge_local::terminal / forge binary\nThin terminal + console I/O client\nReads catalog; invokes checked ingress"];
 core [label="forge-core\nprovider / io_client / command / ingress\ntask / bootstrap / bridge / access\nOne crate, one module per contract", fillcolor="#fff1d6", color="#ae7b26"];
 agent -> {https ide remote system core};
 remote -> core;
