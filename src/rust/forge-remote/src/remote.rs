@@ -1,4 +1,5 @@
 use crate::error::RemoteError;
+use crate::node_info::{NodeInfo, NodeInfoSource, ReadNodeInfo};
 use crate::target::{valid_token, Target};
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
 use forge_core::ingress::{
@@ -31,24 +32,6 @@ pub struct NodeCall {
     pub expires_unix_ms: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NodeInfo {
-    pub node: String,
-    pub target_os: String,
-    pub target_arch: String,
-}
-impl NodeInfo {
-    pub fn validate(&self) -> Result<(), RemoteError> {
-        if [&self.node, &self.target_os, &self.target_arch]
-            .iter()
-            .all(|v| valid_token(v))
-        {
-            Ok(())
-        } else {
-            Err(RemoteError::InvalidResponse)
-        }
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeReply {
     pub responder: Target,
@@ -121,19 +104,6 @@ impl<C: RemoteNodeClient> Task for ReadNodeTask<C> {
         validate_reply(&call, &reply)?;
         Ok(reply)
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReadNodeInfo;
-/// Local observation seam. A host adapts its existing system client here; the
-/// remote contract does not import a concrete system client or assume health probes.
-pub trait NodeInfoSource:
-    IoClient<Request = ReadNodeInfo, Response = NodeInfo, Error = RemoteError>
-{
-}
-impl<T: IoClient<Request = ReadNodeInfo, Response = NodeInfo, Error = RemoteError> + ?Sized>
-    NodeInfoSource for T
-{
 }
 
 /// Trusted injected operation policy. Authentication alone grants no operation.
