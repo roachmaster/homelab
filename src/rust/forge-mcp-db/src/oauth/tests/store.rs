@@ -1,12 +1,15 @@
-use super::*;
-use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use crate::oauth::{s256, OAuthError, OAuthServer, OAuthStore, StoreError};
+use crate::util::{sha256_hex, token_hex};
 
 const CLIENT: &str = "hmcpc_0123456789abcdef";
 const OTHER: &str = "hmcpc_fedcba9876543210";
@@ -57,8 +60,6 @@ impl PrivateFixture {
         .unwrap()
     }
 }
-
-use std::os::unix::fs::DirBuilderExt;
 
 impl Drop for PrivateFixture {
     fn drop(&mut self) {
