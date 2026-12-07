@@ -1,6 +1,6 @@
 # Forge IDE — components, views and transitions
 
-**Implementation reference, reviewed 18 November 2026.** The names C01–C09 are design compositions built from real reusable primitives, not exported Rust classes. The current model is in [forge-ide-ui](../../../src/rust/forge-ide-ui/src/model.rs); declarations are in [generate/application.rs](../../../src/rust/forge-ide-web/src/generate/application.rs). The local browser ABI is **5**, HTTP protocol **1**.
+**Implementation reference, reviewed 18 November 2026.** The names C01–C09 are design compositions built from real reusable primitives, not exported Rust classes. The current model is in [the portal model](../../../src/rust/portal/forge-portal-web/src/model/mod.rs); declarations are in [the generated application](../../../src/rust/portal/forge-portal-web/src/generate/application/mod.rs). The current browser ABI is **19**, HTTP protocol **1**.
 
 ## Current screen map
 
@@ -29,4 +29,4 @@ Source is read-only by default. The actual application also has a bounded textar
 
 ## Evidence
 
-[28-group browser guide](../../../src/rust/forge-ide-web/tests/browser/README.md) · [Workbench](../../../src/rust/forge-ide-web/WORKBENCH.md) · [UI boundary](../../proposals/forge-ide-ui.md) · [Editable diagram gallery](../../diagrams/mermaid/README.md).
+[28-group browser guide](../../../src/rust/portal/forge-portal-web/tests/browser/README.md) · [Workbench](../../../src/rust/portal/forge-portal-web/WORKBENCH.md) · [UI boundary](../../proposals/forge-ide-ui.md) · [Editable diagram gallery](../../diagrams/mermaid/README.md).

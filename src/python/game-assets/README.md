@@ -6,19 +6,15 @@ an asset-ID manifest, canonical level JSON, a 4× atlas, and its PNG sheet.
 Runtime adapters can consume the cooked directory without running authoring
 tools.
 
-Run from the Homelab root with Python 3.12, `gdk-pixbuf-thumbnailer` with its
-SVG loader, and ImageMagick available on `PATH`.
+Run the Rust cooker from the repository root with `gdk-pixbuf-thumbnailer` and ImageMagick on `PATH`. The Scout CLI supplies title rules to the shared [asset pipeline](../../rust/game/forge-asset-pipeline/src/cook/atlas.rs).
 
 ```bash
-python3 -B src/python/game-assets/cook.py --out /tmp/forge-cooked
-python3 -B src/python/game-assets/cook.py --clean --out /tmp/forge-cooked-clean
+cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- cook --out /tmp/forge-cooked
+cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- cook --clean --out /tmp/forge-cooked-clean
 diff -r /tmp/forge-cooked /tmp/forge-cooked-clean
-python3 -B -m unittest discover -s src/python/game-assets/tests -v
 ```
 
-By default, the input is the [authored level directory](examples/levels) and
-the Scout recipe and illustrated skin in the pixel-art source set. Use
-`--levels`, `--recipe`, and `--skin` to select other explicit inputs.
+The defaults select Scout's [authored levels](../../rust/games/forge-game-scout/assets/levels) and [recipe and illustrated skin](../../rust/games/forge-game-scout/assets/art). Supply `--levels`, `--recipe` or `--skin` to override their paths.
 
 ## Runtime contract
 
@@ -39,8 +35,9 @@ the Scout recipe and illustrated skin in the pixel-art source set. Use
   approved idle body box and logical pivot, at 32 logical pixels per tile.
   Atlas pixel scale affects drawing size only.
 
-The root `make ui-build` command packages the active cooked generation with
-the generated browser assets. Open **Room One playtest** in a host configured
+Run `make game-cook` to cook the game independently. The protected
+`make release-assets` target checks the browser assets and adds the cooked
+generation to the verified bundle. Open **Room One playtest** in a host configured
 with that bundle. **Traversal Yard** uses left and right plus Space or the
 Jump button. The original Room One keeps its directional puzzle controls.
 The playtest debugger records the level manifest digest and activation tick
@@ -55,7 +52,7 @@ remain available to readers that already resolved them.
 
 Pass `--archive /path/to/replay-archive` to retain the exact manifest and level
 files under the manifest SHA-256. `FORGE_COOKED_REPLAY_ARCHIVE` enables the same
-option for `make ui-build`. Use a shared archive directory across releases and
+option for `make game-cook` and `make release-assets`. Use a shared archive directory across releases and
 point the web host's `cooked_replay_archive` setting to it for browser replay.
 
 The authoring-only `cook-state.json` records source, tool, and conversion

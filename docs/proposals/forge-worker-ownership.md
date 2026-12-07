@@ -14,10 +14,10 @@ on the browser main thread.
 | Playtest | Input capture, elapsed frame samples, Canvas/image decoding and direct WASM calls. | Generated I/O-only worker reads bounded WASM, manifest, level and atlas bytes. | Page-hosted Rust/WASM owns clock, input, simulation, asset validation, activation, animation and replay. |
 | Studio | Legacy JavaScript client owns orchestration, polling, rendering and tab-local selected build. | Legacy Studio I/O worker sends control requests and correlates replies. | Rust web host owns admission; Python Studio/Store owns durable build state. No Studio Browser Rust controller exists yet. |
 
-[IDE generator](../../src/rust/forge-ide-web/src/generate/javascript.rs) ·
-[playtest adapter](../../src/rust/forge-ide-web-host/src/design/playtest_browser.rs) ·
-[asset worker](../../src/rust/forge-ide-web-host/src/design/playtest_asset_worker.rs) ·
-[Studio client](../../src/rust/forge-ide-web-host/src/design/studio.rs)
+[IDE generator](../../src/rust/ui/forge-ui-web/src/generate/javascript/mod.rs) ·
+[playtest adapter](../../src/rust/game/forge-playtest-web/src/browser/mod.rs) ·
+[asset worker](../../src/rust/game/forge-playtest-web/src/browser/worker.rs) ·
+[Studio client](../../src/rust/studio/forge-studio/src/ui/mod.rs)
 
 Workers exchange messages and owned buffers. They do not share a global registry
 or obtain arbitrary native providers. There are no separate Rust computation
@@ -29,8 +29,8 @@ The native web host stages effect-free typed registrars, validates/freezes its
 startup configuration, then creates the selected asset source, agent tasks and
 optional Chat/Studio relays. Ready instances are injected into handlers and live
 with the host. An unused optional relay has no runtime acquisition effect.
-[Host assembly](../../src/rust/forge-ide-web-host/src/service.rs) ·
-[Studio relay factory](../../src/rust/forge-ide-web-host/src/studio.rs)
+[Host assembly](../../src/rust/portal/forge-portal-web/src/service/mod.rs) ·
+[Studio relay factory](../../src/rust/studio/forge-studio/src/relay/mod.rs)
 
 Pure `Room`, `Level`, `Character`, `Assets`, `Loader` and replay values use normal
 Rust construction; empty registrars would add no dependency boundary. The
@@ -64,7 +64,7 @@ state transitions. I/O adapter closure aborts pending reads and terminates its
 worker. A late reply cannot act after its owned pending request is removed.
 
 [Snapshot contract](forge-game-snapshot.md) ·
-[Playtest exports](../../src/rust/forge-ide-web/src/playtest.rs)
+[Playtest exports](../../src/rust/games/forge-game-scout/src/playtest/mod.rs)
 
 ## Level I/O, activation and replay
 
@@ -89,8 +89,8 @@ have a retained digest archive configured to serve an older build. Replay has a
 separate view and does not overwrite live simulation state.
 
 [Level/replay sequence](../diagrams/mermaid/images/forge-game-worker-handoff.svg) ·
-[loader](../../src/rust/forge-ide-web/src/playtest_level.rs) ·
-[replay and archive port](../../src/rust/forge-ide-web/src/playtest_replay.rs)
+[loader](../../src/rust/games/forge-game-scout/src/playtest/level.rs) ·
+[replay and archive port](../../src/rust/game/forge-playtest-web/src/runtime/replay.rs)
 
 ## Studio submission and durable state
 
@@ -121,7 +121,7 @@ Artifact retention/reclamation and general project compilation remain future.
 
 [Implemented Studio sequence](../diagrams/mermaid/images/forge-studio-worker-lease.svg) ·
 [service/setup](../../src/resources/deploy/mission-control/studio/README.md) ·
-[Store](../../src/resources/deploy/mission-control/studio/studio_store.py)
+[Store](../../src/rust/studio/forge-studio/src/store/mod.rs)
 
 ## Remaining authoring gap and verification
 

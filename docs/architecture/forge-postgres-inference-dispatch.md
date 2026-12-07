@@ -71,7 +71,7 @@ sequenceDiagram
     Browser-->>DOM: Accepted view projection
 ```
 
-The published [portal sequence](../../src/rust/forge-ide-web-host/design/chat-dispatch-sequence.mmd)
+The published [portal sequence](../../src/rust/portal/forge-portal-web/design/chat-dispatch-sequence.mmd)
 is the same ownership flow in a compact diagram. Rust/WASM owns application
 intent even though the native runner and database own durable execution.
 

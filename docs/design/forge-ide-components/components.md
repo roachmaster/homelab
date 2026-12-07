@@ -1,6 +1,6 @@
 # Current Forge IDE component contract
 
-Reviewed 18 November 2026. C01–C09 identify compositions, not required crates or Rust exports. Structure comes from typed Rust declarations; styling comes from YAML/property maps. Inspect actual component variants in [generate/component.rs](../../../src/rust/forge-ide-web/src/generate/component.rs).
+Reviewed 18 November 2026. C01–C09 identify compositions, not required crates or Rust exports. Structure comes from typed Rust declarations; styling comes from YAML/property maps. Inspect actual component variants in [the component declarations](../../../src/rust/ui/forge-ui-web/src/generate/component/mod.rs).
 
 | Composition | Current responsibility | Implementation and guard |
 | --- | --- | --- |

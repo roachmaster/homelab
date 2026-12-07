@@ -6,10 +6,7 @@ are implemented. The old no-entity baseline is historical, not the current game.
 
 ## Current types and bounds
 
-`entity.rs` is internal to `forge-game-runtime`. It defines `EntityId`, `Kind`,
-`Descriptor`, `Patrol`, `Handle`, `Entity`, `Slot` and `Table`; only `EntityView`
-is part of the public presentation surface. These internal names are not a
-public ECS or a browser spawn API.
+The engine supplies the bounded generational `EntityTable`. Scout supplies `ScoutKind`, player, key, exit and guard descriptors, patrol data, and the public `EntityView` exposed to rendering. Room owns access to its live entities. [Engine entity table](../../src/rust/game/forge-game-engine/src/entity.rs)
 
 | Concept | Current representation | Lifetime |
 | --- | --- | --- |
@@ -18,8 +15,8 @@ public ECS or a browser spawn API.
 | Table storage | Fixed array of 256 slots with optional entity records. | Bounded to one room; iteration follows stable slot order. |
 | Supported level content | Player, key, exit and optional guard. | The current `Level::validate` accepts 3–4 spawns, despite the generic table capacity of 256. |
 
-Source: [entity table](../../src/rust/forge-game-runtime/src/entity.rs) ·
-[level validation](../../src/rust/forge-game-runtime/src/level.rs)
+Source: [entity table](../../src/rust/games/forge-game-scout/src/entity/mod.rs) ·
+[level validation](../../src/rust/games/forge-game-scout/src/level/mod.rs)
 
 ## Construction and lifecycle
 
@@ -54,7 +51,7 @@ Within `Room::apply_tick`, fixed methods execute a stable sequence:
 - Publication exposes one completed room epoch/tick. Presentation reads that
   result and cannot change simulation ordering.
 
-Source: [`Room` tick paths](../../src/rust/forge-game-runtime/src/lib.rs) ·
+Source: [`Room` tick paths](../../src/rust/games/forge-game-scout/src/lib.rs) ·
 [physics](forge-game-physics.md)
 
 ## Events and presentation
@@ -86,8 +83,8 @@ same pure `LevelSpec`/`Level` values. It is no longer a future loading seam.
 Game saves, arbitrary entity kinds, script behavior, multiple simultaneous
 objectives and playable combat/climbing remain future contracts.
 
-[Cooked level decoder](../../src/rust/forge-ide-web/src/playtest_level.rs) ·
-[query implementation](../../src/rust/forge-game-runtime/src/queries.rs)
+[Cooked level decoder](../../src/rust/games/forge-game-scout/src/playtest/level.rs) ·
+[query implementation](../../src/rust/games/forge-game-scout/src/queries/mod.rs)
 
 ## Forge ownership and verification
 
