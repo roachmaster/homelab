@@ -1,6 +1,6 @@
-use super::*;
+use super::super::*;
 use std::cell::Cell;
-fn hint(project: &str) -> Vec<u8> {
+pub(super) fn hint(project: &str) -> Vec<u8> {
     serde_json::to_vec(
         &serde_json::json!({"schema_version":1,"kind":"workspace_wake",
             "event_id":"ee9990ba-a143-4807-9fa3-c8c0302bc601","project":project}),
@@ -98,6 +98,3 @@ fn broker_redelivery_reaches_the_installed_coordinator_and_settles_after_job_adm
     std::fs::remove_file(socket).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
-
-#[path = "workspace_delivery_sagas.rs"]
-mod sagas;

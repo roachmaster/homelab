@@ -1,7 +1,7 @@
 //! Workspace notifications through the installed subscriber, actual local socket,
 //! registered proxy, and durable Job admission. Only PostgreSQL and the broker
 //! acknowledgment transport are substituted.
-use super::hint;
+use super::acknowledge::hint;
 use crate::workspace_subscription::deliver;
 use crate::workspace_supervisor::tests::{grok_assignment, PendingJobs};
 use crate::workspace_wake::{CoordinatorHealth, Request};
@@ -22,8 +22,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const BROKER: &str = include_str!("../../../forge-work/features/workspace_sync.feature");
-const WORKER: &str = include_str!("../../../forge-work-worker/features/workspace_sync.feature");
+const BROKER: &str = include_str!("../../../../../forge-work/features/workspace_sync.feature");
+const WORKER: &str = include_str!("../../../../../forge-work-worker/features/workspace_sync.feature");
 const NEW_TARGET: &str = "WS-02 Newer merge overtakes delayed wakeups";
 const BUSY: &str = "WS-03 Feature work checkpoints before sync";
 const RETRY: &str = "WS-07 Infrastructure failures retry";
