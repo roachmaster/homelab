@@ -1,7 +1,5 @@
 use crate::animation::{Animator, PlayerPose};
-use crate::entity::{
-    Descriptor, Entity, EntityId, EntityView, Handle, Kind, Patrol, Position, Table,
-};
+use crate::entity::{Entity, EntityView, Handle, Kind, Position, Table};
 use crate::input::InputBuffer;
 use crate::level::{Level, LevelMode};
 use crate::physics::{
@@ -17,37 +15,6 @@ mod tests;
 const TICKS_PER_SECOND: u64 = 60;
 const MICROS_PER_SECOND: u64 = 1_000_000;
 const MAX_TICKS_PER_ADVANCE: u64 = 4;
-pub(crate) const WIDTH: u32 = 13;
-pub(crate) const HEIGHT: u32 = 9;
-pub(crate) const PLAYER: Descriptor = Descriptor {
-    id: EntityId(1),
-    kind: Kind::Player,
-    spawn: Position { x: 1, y: 1 },
-    patrol: None,
-};
-pub(crate) const KEY: Descriptor = Descriptor {
-    id: EntityId(2),
-    kind: Kind::Key,
-    spawn: Position { x: 1, y: 7 },
-    patrol: None,
-};
-pub(crate) const EXIT: Descriptor = Descriptor {
-    id: EntityId(3),
-    kind: Kind::Exit,
-    spawn: Position { x: 11, y: 4 },
-    patrol: None,
-};
-const GUARD_PATROL: Patrol = Patrol {
-    first_x: 5,
-    last_x: 10,
-    period_ticks: 12,
-};
-pub(crate) const GUARD: Descriptor = Descriptor {
-    id: EntityId(4),
-    kind: Kind::Guard,
-    spawn: Position { x: 6, y: 1 },
-    patrol: Some(GUARD_PATROL),
-};
 const INPUT_PHASE: u8 = 0;
 const SIMULATE_PHASE: u8 = 1;
 const PUBLISH_PHASE: u8 = 2;
@@ -59,17 +26,6 @@ const HITCH_CHANNEL: u8 = 4;
 const ERROR_CHANNEL: u8 = 5;
 const TRACE_CHANNEL_MASK: u32 = (1 << (ERROR_CHANNEL + 1)) - 1;
 const DEFAULT_TRACE_MASK: u32 = TRACE_CHANNEL_MASK & !(1 << SIMULATION_CHANNEL);
-pub(crate) const MAP: [&[u8; WIDTH as usize]; HEIGHT as usize] = [
-    b"#############",
-    b"#...#.......#",
-    b"###.#.#####.#",
-    b"#...#...#...#",
-    b"#.#####.#.#.#",
-    b"#.....#.#...#",
-    b"###.#.#.###.#",
-    b"#...#.......#",
-    b"#############",
-];
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

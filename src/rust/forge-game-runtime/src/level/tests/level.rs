@@ -1,4 +1,10 @@
-use super::*;
+use crate::entity::Position;
+use crate::level::{
+    Level, LevelError, LevelId, LevelMode, LevelSpec, PatrolSpec, SpawnKind, SpawnSpec,
+    SurfaceSpec,
+};
+use crate::physics::{Collider, TILE};
+use crate::AnimationTiming;
 
 fn valid_spec() -> LevelSpec {
     LevelSpec {

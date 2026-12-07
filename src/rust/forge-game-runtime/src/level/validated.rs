@@ -1,79 +1,11 @@
-//! Authored level admission. The runtime accepts typed data after a host or
-//! player adapter has decoded and verified the cooked artifact.
+//! Validated level board and admission checks.
 
-use crate::{
-    entity::{Descriptor, EntityId, Kind, Patrol, Position},
-    physics::{Character, Collider, TileGrid, Vector, TILE},
-    room::{EXIT, GUARD, HEIGHT, KEY, MAP, PLAYER, WIDTH},
-    AnimationTiming,
+use crate::entity::{Descriptor, EntityId, Kind, Patrol, Position};
+use crate::level::spec::{
+    LevelError, LevelId, LevelMode, LevelSpec, SpawnKind, SurfaceSpec,
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LevelId {
-    RoomOne,
-    TraversalYard,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LevelMode {
-    Tile,
-    Platform,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SpawnKind {
-    Player,
-    Key,
-    Exit,
-    Guard,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct PatrolSpec {
-    pub first_x: u32,
-    pub last_x: u32,
-    pub period_ticks: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct SpawnSpec {
-    pub id: u16,
-    pub kind: SpawnKind,
-    pub x: u32,
-    pub y: u32,
-    pub patrol: Option<PatrolSpec>,
-}
-
-#[derive(Clone, Debug)]
-pub struct SurfaceSpec {
-    pub id: String,
-    pub friction_q16: u32,
-    pub restitution_q16: u32,
-}
-
-#[derive(Clone, Debug)]
-pub struct LevelSpec {
-    pub id: LevelId,
-    pub mode: LevelMode,
-    pub width: u32,
-    pub height: u32,
-    pub tiles: Vec<String>,
-    pub spawns: Vec<SpawnSpec>,
-    pub surfaces: Vec<SurfaceSpec>,
-    pub surface: String,
-    pub timing: AnimationTiming,
-    pub collider: Collider,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LevelError {
-    Mode,
-    Board,
-    Spawn,
-    Surface,
-    Animation,
-    Collider,
-}
+use crate::physics::{Character, Collider, TileGrid, Vector, TILE};
+use crate::AnimationTiming;
 
 /// Level data can be reused across independent runs. The step consumes a
 /// compact tile grid and validated descriptors with no dependency on a file
@@ -84,12 +16,12 @@ pub struct Level {
     pub(crate) mode: LevelMode,
     pub(crate) width: u32,
     pub(crate) height: u32,
-    tiles: Box<[u8]>,
+    pub(super) tiles: Box<[u8]>,
     pub(crate) player: Descriptor,
     pub(crate) key: Descriptor,
     pub(crate) exit: Descriptor,
     pub(crate) guard: Option<Descriptor>,
-    surface: SurfaceSpec,
+    pub(super) surface: SurfaceSpec,
     pub(crate) timing: AnimationTiming,
     pub(crate) collider: Collider,
 }
@@ -226,30 +158,6 @@ impl Level {
         Ok(level)
     }
 
-    pub(crate) fn builtin() -> Self {
-        Self {
-            id: LevelId::RoomOne,
-            mode: LevelMode::Tile,
-            width: WIDTH,
-            height: HEIGHT,
-            tiles: MAP
-                .into_iter()
-                .flat_map(|row| row.iter().copied())
-                .collect(),
-            player: PLAYER,
-            key: KEY,
-            exit: EXIT,
-            guard: Some(GUARD),
-            timing: AnimationTiming::default(),
-            collider: Collider::default(),
-            surface: SurfaceSpec {
-                id: "stone".into(),
-                friction_q16: 16_384,
-                restitution_q16: 0,
-            },
-        }
-    }
-
     pub fn id(&self) -> LevelId {
         self.id
     }
@@ -285,7 +193,3 @@ impl TileGrid for Level {
         x >= self.width || y >= self.height || self.tiles[(y * self.width + x) as usize] == b'#'
     }
 }
-
-#[cfg(test)]
-#[path = "level_test.rs"]
-mod tests;

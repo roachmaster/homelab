@@ -1,4 +1,5 @@
 use super::*;
+use crate::level::{GUARD, GUARD_PATROL};
 
 const TICK: u32 = 16_667;
 const TO_KEY: &[u8] = b"RRDDLLDDRRDDLL";
