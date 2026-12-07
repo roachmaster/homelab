@@ -200,7 +200,3 @@ fn capture(
         "portal_manifest_sha256":portal.manifest_sha256,"roles":inventory}),
     )
 }
-
-#[cfg(test)]
-#[path = "tests/capture.rs"]
-mod tests;

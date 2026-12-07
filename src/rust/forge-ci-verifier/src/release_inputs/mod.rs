@@ -7,5 +7,8 @@
 
 mod capture;
 
+#[cfg(test)]
+mod tests;
+
 pub use capture::capture_release_artifacts;
 pub(crate) use capture::build;
