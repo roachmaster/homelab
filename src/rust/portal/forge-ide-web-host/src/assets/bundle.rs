@@ -14,9 +14,9 @@ use std::{
 pub(super) const NAMES: [(&str, &str); 5] = UI_ASSET_NAMES;
 
 forge_macros::render_template!(
-    "forge-ide-web-host/resources/embedded_assets.yaml",
-    "forge-ide-web-host/templates/embedded_assets.tmpl",
-    "forge-ide-web-host/resources/embedded_assets.schema.yaml",
+    "portal/forge-ide-web-host/resources/embedded_assets.yaml",
+    "portal/forge-ide-web-host/templates/embedded_assets.tmpl",
+    "portal/forge-ide-web-host/resources/embedded_assets.schema.yaml",
 );
 
 #[derive(Deserialize)]

@@ -256,7 +256,7 @@ fn run() -> Result<(), String> {
         "character-assets" => {
             let mut repo_root = PathBuf::from(".");
             let mut examples_dir = PathBuf::from("src/python/pixel-art/examples");
-            let mut output_dir = PathBuf::from("src/rust/forge-ide-web-host/design/characters");
+            let mut output_dir = PathBuf::from("src/rust/portal/forge-ide-web-host/design/characters");
             let mut i = 0;
             while i < args.len() {
                 match args[i].as_str() {

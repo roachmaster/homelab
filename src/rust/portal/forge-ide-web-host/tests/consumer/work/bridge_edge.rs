@@ -72,7 +72,7 @@ fn malformed_portal_work_returns_a_correlated_error_before_opening_the_runner_co
         );
     assert_eq!(
         verify_scenarios(
-            include_str!("../../../../forge-scene/features/forge_edge_portal_bridge.feature"),
+            include_str!("../../../../../forge-scene/features/forge_edge_portal_bridge.feature"),
             &steps,
             &["A portal request with an invalid payload is rejected"]
         )

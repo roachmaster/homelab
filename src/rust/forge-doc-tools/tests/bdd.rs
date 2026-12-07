@@ -340,7 +340,7 @@ fn steps() -> Steps<World> {
             |w, _| {
                 ensure(w.last_err.is_some(), "expected rejection")?;
                 ensure(
-                    w.fs.get("/repo/src/rust/forge-ide-web-host/design/forge-ide-chat-phone.png")
+                    w.fs.get("/repo/src/rust/portal/forge-ide-web-host/design/forge-ide-chat-phone.png")
                         .is_none(),
                     "no PNG should be written",
                 )

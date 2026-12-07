@@ -19,7 +19,7 @@ ctrlc = { version = "=3.5.2", features = ["termination"] }
 forge-ide = { path = "../portal/forge-ide", default-features = false, features = ["managed-writes"] }
 
 [dev-dependencies]
-forge-ide-web-host = { path = "../forge-ide-web-host" }
+forge-ide-web-host = { path = "../portal/forge-ide-web-host" }
 forge-scene = { path = "../forge-scene" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

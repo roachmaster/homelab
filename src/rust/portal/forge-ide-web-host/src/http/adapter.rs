@@ -21,9 +21,9 @@ use std::{
 };
 
 forge_macros::render_template!(
-    "forge-ide-web-host/resources/http_tables.yaml",
-    "forge-ide-web-host/templates/http_tables.tmpl",
-    "forge-ide-web-host/resources/http_tables.schema.yaml",
+    "portal/forge-ide-web-host/resources/http_tables.yaml",
+    "portal/forge-ide-web-host/templates/http_tables.tmpl",
+    "portal/forge-ide-web-host/resources/http_tables.schema.yaml",
 );
 
 fn authorize_workspace(host: &Host, r: &Request) -> Result<(), Rejection> {

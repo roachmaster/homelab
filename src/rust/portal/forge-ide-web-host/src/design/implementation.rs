@@ -2,7 +2,7 @@ use super::{text, Attribute, Node, Tag};
 
 pub(super) const BODY: &[Node] = &[
     Node::Markdown(include_str!(
-        "../../../../../docs/design/implementation-status.md"
+        "../../../../../../docs/design/implementation-status.md"
     )),
     element!(Section [Class = "design-section", AriaLabelledby = "portal-handoff-title"];
         element!(H2 [Id = "portal-handoff-title"]; text("Navigation handoff sequence")),

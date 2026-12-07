@@ -26,7 +26,7 @@ site_tables:
       - path: forge-ci-verifier/src/child.rs
         max_count: 2
         reason: "permanent outlier: private namespace launcher and fixed executable lookup"
-      - path: forge-ide-web-host/examples/loopback_fixture.rs
+      - path: portal/forge-ide-web-host/examples/loopback_fixture.rs
         max_count: 1
         reason: "permanent outlier: background example fixture"
       - path: forge-ci-verifier/src/process.rs
