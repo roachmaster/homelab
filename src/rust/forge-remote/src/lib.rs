@@ -3,10 +3,17 @@
 //! Destination callers are trusted adapters: authenticating a peer is their job.
 //! The destination independently authorizes the verified subject before dispatch.
 
-mod remote;
+mod client;
+mod destination;
+mod error;
+mod node_info;
+mod target;
 
-pub use remote::{
-    now_unix_ms, valid_token, validate_reply, Authorize, Destination, NodeCall, NodeCommand,
-    NodeInfo, NodeInfoSource, NodeReply, ReadNodeInfo, ReadNodeInput, ReadNodeTask, RemoteError,
-    RemoteNodeClient, Target, CONTRACT_VERSION, MAX_TOKEN_BYTES, NODE_INFO,
+pub use destination::{now_unix_ms, Authorize, Destination};
+pub use error::RemoteError;
+pub use node_info::{NodeInfo, NodeInfoSource, ReadNodeInfo};
+pub use client::{
+    validate_reply, NodeCall, NodeCommand, NodeReply, ReadNodeInput, ReadNodeTask,
+    RemoteNodeClient, CONTRACT_VERSION, NODE_INFO,
 };
+pub use target::{valid_token, Target, MAX_TOKEN_BYTES};

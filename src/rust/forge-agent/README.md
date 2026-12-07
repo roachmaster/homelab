@@ -87,15 +87,15 @@ An empty project list supports node-only serving with the same registry type.
   a whole runtime-length alias catalog and stages **one `ProjectFactories` group**.
   It does not loop a type-growing `Registry<G>` at runtime, read roots or construct
   instances. `register_ide` is unchanged for individual consumers.
-- [`host`](src/host.rs) registers node, project, Unix managed writer, and gateway
+- [`host`](src/boot/host/server.rs) registers node, project, Unix managed writer, and gateway
   factory groups in one registry. After freeze, it constructs instances, retains
   each writable project's writer in a `Singleton`, and wires policy and bridge
   routes before publishing the listener. A startup failure drops previously
   created handles without publishing `READY`. Startup config and certificate
   reads happen at the configuration boundary. Configured roots and managed
   journals open during factory creation.
-- [`dispatch`](src/dispatch.rs) owns the finite `AgentCommand`/result sums. Verified
-  transport context feeds its shared bridge. Target, expiry, header route/version,
+- [`command`](src/dispatch/command.rs) owns the finite `AgentCommand`/reply sums. Verified
+  transport context feeds the [`dispatch`](src/dispatch/service.rs) bridge. Target, expiry, header route/version,
   operation permission and payload kind are checked. Project read checks precede
   inspection/source effects. Managed writes additionally require both configured
   project grants; their owner key is namespaced by the verified transport subject
@@ -109,7 +109,7 @@ An empty project list supports node-only serving with the same registry type.
   `VerifiedContext`. Its optional [`ide`](../forge-remote-https/src/ide.rs) module
   owns private report DTOs and `HttpsIdeClient`, selected via a public registrar.
   The adapter imports capability contracts, never the application.
-- The CLI's own commands/help use a local bridge binding; local admission is not
+- The CLI's own commands/help use a [local bridge](src/boot/host/local.rs) binding; local admission is not
   network authentication. Output uses a narrow `IoClient<Vec<u8>>`. All remote
   calls still pass destination authorization. The local IDE CLI stays local.
 
@@ -227,11 +227,12 @@ operations until the workspace is taken offline and its journal is archived.
 
 ## Implementation and evidence map
 
-- [Configuration](src/config.rs) validates the project/peer write-grant agreement.
-- [Host assembly](src/host.rs) stages managed-writer recipes with node, project and
+- [Configuration](src/boot/config.rs) validates the project/peer write-grant agreement.
+- [Host assembly](src/boot/host/server.rs) stages managed-writer recipes with node, project and
   gateway groups, freezes, then creates and retains per-project writers.
-- [Dispatch](src/dispatch.rs) owns typed request/result sums and independent
-  route/project checks; its focused tests reject a write missing either grant.
+- [Command sums](src/dispatch/command.rs) and [dispatch](src/dispatch/service.rs) own typed
+  request/reply sums and independent route/project checks; focused tests reject a write
+  missing either grant.
 - [Managed writer](../forge-ide/src/filesystem/managed_write.rs) owns no-follow
   paths, revision fences, durable receipts, recovery and Undo limits.
 - [Process fixtures](tests/process.rs) cover the configured read path and startup/

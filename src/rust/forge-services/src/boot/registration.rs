@@ -1,160 +1,20 @@
-//! Service manager configuration and factory registration.
+//! Service manager factory registration.
 
-use crate::manager::{load_inventory, subprocess_run, subprocess_run_with_facade, ServiceManager};
+use super::config::{BootError, Config};
+use crate::manager::{subprocess_run, subprocess_run_with_facade, ServiceManager};
 use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
-use forge_core::bootstrap::{PreparedGroup, RegistrationError};
+use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use serde_yaml_ng::Value as Yaml;
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fmt;
-use std::path::{Component, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+pub use super::client::{ServiceRequest, ServiceResponse, SystemManagerClient};
+
 pub const GROUP_ID: &str = "forge.services";
 pub const MANAGER_BINDING: &str = "forge.services.manager";
-
-/// Prepared request over the systemd service-manager `IoClient` port.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ServiceRequest {
-    Status { unit: String },
-    RunCommand { argv: Vec<String> },
-    LoadInventory { path: PathBuf },
-}
-
-/// Typed outcome from a `ServiceRequest`.
-#[derive(Clone, Debug)]
-pub enum ServiceResponse {
-    Properties(BTreeMap<String, String>),
-    Output(String),
-    Inventory(BTreeMap<String, Yaml>),
-}
-
-/// Production service-manager `IoClient` backed by `ServiceManager`.
-#[derive(Clone)]
-pub struct SystemManagerClient {
-    manager: Arc<ServiceManager>,
-}
-
-impl fmt::Debug for SystemManagerClient {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SystemManagerClient")
-            .field("unit_root", &self.manager.unit_root)
-            .finish()
-    }
-}
-
-impl SystemManagerClient {
-    pub fn new(manager: ServiceManager) -> Self {
-        Self {
-            manager: Arc::new(manager),
-        }
-    }
-
-    pub fn manager(&self) -> &ServiceManager {
-        &self.manager
-    }
-}
-
-impl IoClient for SystemManagerClient {
-    type Request = ServiceRequest;
-    type Response = ServiceResponse;
-    type Error = BootError;
-
-    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        match request {
-            ServiceRequest::Status { unit } => self
-                .manager
-                .status(&unit)
-                .map(ServiceResponse::Properties)
-                .map_err(|err| BootError::Construction(err.to_string())),
-            ServiceRequest::RunCommand { argv } => {
-                if argv.is_empty() {
-                    return Err(BootError::Configuration("argv must not be empty".into()));
-                }
-                (self.manager.run)(&argv)
-                    .map(ServiceResponse::Output)
-                    .map_err(|err| BootError::Construction(err.to_string()))
-            }
-            ServiceRequest::LoadInventory { path } => load_inventory(&path)
-                .map(ServiceResponse::Inventory)
-                .map_err(|err| BootError::Construction(err.to_string())),
-        }
-    }
-}
-
-/// Pure startup configuration for `forge-services`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Config {
-    pub unit_root: PathBuf,
-    pub inventory_path: PathBuf,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            unit_root: PathBuf::from("/etc/systemd/system"),
-            inventory_path: PathBuf::from("/etc/homelab-forge/services.yaml"),
-        }
-    }
-}
-
-impl Config {
-    pub fn new(unit_root: impl Into<PathBuf>, inventory_path: impl Into<PathBuf>) -> Self {
-        Self {
-            unit_root: unit_root.into(),
-            inventory_path: inventory_path.into(),
-        }
-    }
-
-    /// Pure configuration validation without filesystem or subprocess I/O.
-    pub fn validate(&self) -> Result<(), BootError> {
-        for (label, path) in [
-            ("unit_root", &self.unit_root),
-            ("inventory_path", &self.inventory_path),
-        ] {
-            if !path.is_absolute()
-                || path.as_os_str().is_empty()
-                || path.components().any(|c| c == Component::ParentDir)
-            {
-                return Err(BootError::Configuration(format!(
-                    "{label} must be an absolute path without parent segments"
-                )));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Typed startup failure preserving configuration, registration, and construction causes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootError {
-    Configuration(String),
-    Registration(RegistrationError),
-    Construction(String),
-}
-
-impl fmt::Display for BootError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(msg) => write!(f, "services configuration error: {msg}"),
-            Self::Registration(err) => write!(f, "services registration error: {err}"),
-            Self::Construction(msg) => write!(f, "services construction error: {msg}"),
-        }
-    }
-}
-
-impl Error for BootError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Registration(err) => Some(err),
-            Self::Configuration(_) | Self::Construction(_) => None,
-        }
-    }
-}
 
 /// Repeatable `Factory` for `SystemManagerClient`.
 ///
@@ -298,7 +158,3 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactor
 #[cfg(any(test, feature = "test-doubles"))]
 #[path = "memory.rs"]
 pub mod memory;
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

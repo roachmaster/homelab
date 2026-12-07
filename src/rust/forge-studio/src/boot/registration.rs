@@ -1,144 +1,24 @@
-//! Studio store, artifact client, and service registration.
+//! Artifact client and service registration.
+//!
+//! The store `IoClient` lives in `crate::store` and is re-exported here so
+//! `boot::StudioStoreRequest`, `boot::StudioStoreResponse`, and
+//! `boot::PgStudioStoreClient` stay stable.
 
 use crate::artifact::path_ok;
-use crate::store::{BuildRow, Store, StoreError};
+use crate::store::StoreError;
 use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
-use forge_core::bootstrap::{PreparedGroup, RegistrationError};
+use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use std::error::Error;
-use std::fmt;
-use std::path::{Component, PathBuf};
+use std::path::PathBuf;
+
+pub use super::config::{BootError, Config};
+pub use crate::store::{PgStudioStoreClient, StudioStoreRequest, StudioStoreResponse};
 
 pub const GROUP_ID: &str = "forge.studio";
 pub const STORE_BINDING: &str = "forge.studio.store";
 pub const ARTIFACT_BINDING: &str = "forge.studio.artifact";
-
-/// Prepared Studio store operation over `forge_game`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StudioStoreRequest {
-    Submit {
-        project: (String, String),
-        revision: String,
-        profile: String,
-        intent: String,
-        max_builds: i32,
-        approved_revision: String,
-        source_recipe: String,
-    },
-    Status {
-        node_alias: String,
-        project_alias: String,
-        build_id: String,
-        after_sequence: i32,
-    },
-    Cancel {
-        project: (String, String),
-        build_id: String,
-    },
-    Claim,
-    Renew(Box<BuildRow>),
-    Finish {
-        claim: Box<BuildRow>,
-        artifact: Option<(String, i64)>,
-    },
-}
-
-/// Typed outcome from a `StudioStoreRequest`.
-#[derive(Clone, Debug)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Keep the existing owned BuildRow response compatible without boxing each store reply"
-)]
-pub enum StudioStoreResponse {
-    Build(Option<BuildRow>),
-    LeaseUpdated(bool),
-}
-
-/// Production Studio PostgreSQL `IoClient` adapter wrapping `crate::store::Store`.
-pub struct PgStudioStoreClient {
-    store: Store,
-}
-
-impl PgStudioStoreClient {
-    pub fn new(dsn: String) -> Self {
-        Self {
-            store: Store::new(dsn),
-        }
-    }
-
-    pub fn store(&self) -> &Store {
-        &self.store
-    }
-
-    pub fn into_store(self) -> Store {
-        self.store
-    }
-}
-
-impl IoClient for PgStudioStoreClient {
-    type Request = StudioStoreRequest;
-    type Response = StudioStoreResponse;
-    type Error = StoreError;
-
-    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        self.store.execute(request)
-    }
-}
-
-impl IoClient for Store {
-    type Request = StudioStoreRequest;
-    type Response = StudioStoreResponse;
-    type Error = StoreError;
-
-    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
-        match request {
-            StudioStoreRequest::Submit {
-                project,
-                revision,
-                profile,
-                intent,
-                max_builds,
-                approved_revision,
-                source_recipe,
-            } => self
-                .submit(
-                    &project,
-                    &revision,
-                    &profile,
-                    &intent,
-                    max_builds,
-                    &approved_revision,
-                    &source_recipe,
-                )
-                .map(|build| StudioStoreResponse::Build(Some(build))),
-            StudioStoreRequest::Status {
-                node_alias,
-                project_alias,
-                build_id,
-                after_sequence,
-            } => self
-                .status(&(node_alias, project_alias), &build_id, after_sequence)
-                .map(|b| StudioStoreResponse::Build(Some(b))),
-            StudioStoreRequest::Cancel { project, build_id } => self
-                .cancel(&project, &build_id)
-                .map(|build| StudioStoreResponse::Build(Some(build))),
-            StudioStoreRequest::Claim => self.claim().map(StudioStoreResponse::Build),
-            StudioStoreRequest::Renew(claim) => {
-                self.renew(&claim).map(StudioStoreResponse::LeaseUpdated)
-            }
-            StudioStoreRequest::Finish { claim, artifact } => self
-                .finish(
-                    &claim,
-                    artifact
-                        .as_ref()
-                        .map(|(digest, size)| (digest.as_str(), *size)),
-                )
-                .map(StudioStoreResponse::LeaseUpdated),
-        }
-    }
-}
 
 /// Prepared Studio artifact read/validate request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,85 +71,6 @@ impl IoClient for SystemStudioArtifacts {
             StudioArtifactRequest::Exists { build_id } => Ok(StudioArtifactResponse::Exists(
                 self.artifact_root.join(build_id).exists(),
             )),
-        }
-    }
-}
-
-/// Pure startup configuration for `forge-studio`.
-#[derive(Clone)]
-pub struct Config {
-    pub dsn: String,
-    pub artifact_root: PathBuf,
-}
-
-impl fmt::Debug for Config {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Config")
-            .field("dsn", &"<redacted>")
-            .field("artifact_root", &self.artifact_root)
-            .finish()
-    }
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            dsn: "postgresql://forge_studio@127.0.0.1:5432/forge_game".into(),
-            artifact_root: PathBuf::from("/var/lib/forge/studio/artifacts"),
-        }
-    }
-}
-
-impl Config {
-    pub fn new(dsn: impl Into<String>, artifact_root: impl Into<PathBuf>) -> Self {
-        Self {
-            dsn: dsn.into(),
-            artifact_root: artifact_root.into(),
-        }
-    }
-
-    pub fn validate(&self) -> Result<(), BootError> {
-        if self.dsn.trim().is_empty() {
-            return Err(BootError::Configuration("dsn must not be empty".into()));
-        }
-        if !self.artifact_root.is_absolute()
-            || self.artifact_root.as_os_str().is_empty()
-            || self
-                .artifact_root
-                .components()
-                .any(|c| c == Component::ParentDir)
-        {
-            return Err(BootError::Configuration(
-                "artifact_root must be an absolute path without parent segments".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Typed startup failure preserving configuration, registration, and construction causes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootError {
-    Configuration(String),
-    Registration(RegistrationError),
-    Construction(String),
-}
-
-impl fmt::Display for BootError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(msg) => write!(f, "studio configuration error: {msg}"),
-            Self::Registration(err) => write!(f, "studio registration error: {err}"),
-            Self::Construction(msg) => write!(f, "studio construction error: {msg}"),
-        }
-    }
-}
-
-impl Error for BootError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Registration(err) => Some(err),
-            Self::Configuration(_) | Self::Construction(_) => None,
         }
     }
 }
@@ -429,7 +230,3 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactor
 #[cfg(any(test, feature = "test-doubles"))]
 #[path = "memory.rs"]
 pub mod memory;
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

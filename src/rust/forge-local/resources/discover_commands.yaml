@@ -1,6 +1,7 @@
 owner:
   name: DiscoverCommands
   declare: true
+  visibility: "pub(super)"
   doc:
     - "Description is reusable without the Task execution stereotype."
 

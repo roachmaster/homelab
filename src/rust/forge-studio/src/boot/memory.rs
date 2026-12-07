@@ -1,6 +1,7 @@
 //! In-memory boot clients and registrar for `forge-studio`.
 
 use super::*;
+use crate::store::BuildRow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
