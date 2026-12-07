@@ -1,27 +1,22 @@
 use crate::config::Grants;
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
-use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Envelope, Header, Response, RouteKey};
+use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header, Response, RouteKey};
 use forge_core::io_client::IoClient;
 use forge_ide::managed_edit::{
     ManagedCommand, ManagedResponse, ManagedWriteRequest, IDE_MANAGED_WRITE,
 };
-use forge_ide::remote_source::{SourceCall, SourceReply, SourceSelection, IDE_SOURCE};
+use forge_ide::remote_source::{SourceReply, SourceSelection, IDE_SOURCE};
 use forge_ide::source::SourceDocument;
 use forge_ide::{
     assembly::ProjectAlias,
     model::ProjectReport,
-    remote::{InspectCall, InspectCommand, InspectReply, ReportLimits, IDE_INSPECT},
+    remote::{InspectReply, IDE_INSPECT},
 };
 use forge_remote::{
-    now_unix_ms, NodeCall, NodeInfo, NodeInfoSource, NodeReply, ReadNodeInfo, RemoteError, Target,
-    NODE_INFO,
+    now_unix_ms, NodeInfo, NodeInfoSource, NodeReply, ReadNodeInfo, RemoteError, Target, NODE_INFO,
 };
-use forge_remote_https::managed_write::{ManagedCall, ManagedCodec, ManagedReply};
-use forge_remote_https::source::SourceCodec;
-use forge_remote_https::{
-    gateway::{GatewayCodec, NodeCodec, RequestMetadata, VerifiedContext},
-    ide::IdeCodec,
-};
+use forge_remote_https::gateway::VerifiedContext;
+use forge_remote_https::managed_write::ManagedReply;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 pub(crate) use super::command::{AgentCommand, AgentReply, AgentRequest, Kind};
@@ -31,90 +26,6 @@ enum AgentResult {
     Report(Box<ProjectReport>),
     Source(SourceDocument),
     Write(ManagedResponse),
-}
-pub(crate) struct Codec {
-    ide: IdeCodec,
-}
-impl Codec {
-    pub fn new(limits: ReportLimits) -> Result<Self, RemoteError> {
-        Ok(Self {
-            ide: IdeCodec::new(limits)?,
-        })
-    }
-}
-impl GatewayCodec for Codec {
-    type Request = AgentRequest;
-    type Response = AgentReply;
-    fn decode(&self, meta: RequestMetadata, body: &[u8]) -> Result<AgentRequest, RemoteError> {
-        if meta.header.route().version() != 1 {
-            return Err(RemoteError::UnknownRoute);
-        }
-        match meta.header.route().destination() {
-            NODE_INFO => {
-                let NodeCall {
-                    target,
-                    request,
-                    expires_unix_ms,
-                } = NodeCodec.decode(meta, body)?;
-                Ok(AgentRequest {
-                    target,
-                    request: Envelope::new(request.header, AgentCommand::NodeInfo),
-                    expires: expires_unix_ms,
-                })
-            }
-            IDE_INSPECT => {
-                let InspectCall {
-                    target,
-                    request,
-                    expires_unix_ms,
-                } = self.ide.decode(meta, body)?;
-                let InspectCommand::Project(project) = request.payload;
-                Ok(AgentRequest {
-                    target,
-                    request: Envelope::new(request.header, AgentCommand::Inspect(project)),
-                    expires: expires_unix_ms,
-                })
-            }
-            IDE_SOURCE => {
-                let SourceCall {
-                    target,
-                    request,
-                    expires_unix_ms,
-                } = SourceCodec.decode(meta, body)?;
-                Ok(AgentRequest {
-                    target,
-                    request: Envelope::new(request.header, AgentCommand::Source(request.payload)),
-                    expires: expires_unix_ms,
-                })
-            }
-            IDE_MANAGED_WRITE => {
-                let ManagedCall {
-                    target,
-                    request,
-                    expires_unix_ms,
-                } = ManagedCodec.decode(meta, body)?;
-                Ok(AgentRequest {
-                    target,
-                    request: Envelope::new(request.header, AgentCommand::Write(request.payload)),
-                    expires: expires_unix_ms,
-                })
-            }
-            _ => Err(RemoteError::UnknownRoute),
-        }
-    }
-    fn encode(
-        &self,
-        result: Result<AgentReply, RemoteError>,
-        max: usize,
-    ) -> Result<Vec<u8>, RemoteError> {
-        match result {
-            Ok(AgentReply::Node(reply)) => NodeCodec.encode(Ok(reply), max),
-            Ok(AgentReply::Inspect(reply)) => self.ide.encode(Ok(*reply), max),
-            Ok(AgentReply::Source(reply)) => SourceCodec.encode(Ok(reply), max),
-            Ok(AgentReply::Write(reply)) => ManagedCodec.encode(Ok(reply), max),
-            Err(error) => NodeCodec.encode(Err(error), max),
-        }
-    }
 }
 struct Context {
     subject: String,
