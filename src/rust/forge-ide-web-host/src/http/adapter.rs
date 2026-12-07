@@ -1,7 +1,8 @@
 //! Deliberately narrow HTTP/1.1 adapter. No chunking, upgrades, keepalive or CORS.
 use crate::{
     service::{Command, Rejection},
-    workspace, Host, HostError,
+    session::workspace,
+    Host, HostError,
 };
 use forge_core::ingress::{Header, RouteKey};
 use std::{

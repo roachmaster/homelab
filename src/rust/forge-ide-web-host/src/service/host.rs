@@ -9,7 +9,7 @@ use crate::relays::chat::ChatRelay;
 use crate::relays::studio::StudioRelay;
 use crate::relays::usage::UsageRelay;
 use crate::relays::work::WorkRelay;
-use crate::workspace::{WorkspaceReply, WorkspaceRequest};
+use crate::session::workspace::{WorkspaceReply, WorkspaceRequest};
 use crate::{http, session::Session, HostConfig, HostError, SessionAuth};
 use forge_core::bridge::{Bridge, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, Envelope, Header, RouteKey};

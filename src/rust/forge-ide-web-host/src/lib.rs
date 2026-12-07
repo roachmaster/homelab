@@ -10,7 +10,6 @@ mod projection;
 mod relays;
 mod service;
 mod session;
-mod workspace;
 
 pub use boot::{
     load_config, register_host, HostConfig, HostError, HostLimits, NodeConfig, SessionAuth,

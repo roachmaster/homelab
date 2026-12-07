@@ -1,4 +1,5 @@
-use crate::{service::Rejection, session::random_token};
+use super::random_token;
+use crate::service::Rejection;
 use forge_ide_ui::protocol::WorkspaceSnapshot;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Instant};
@@ -39,15 +40,15 @@ pub(crate) enum WorkspaceReply {
     Saved {},
 }
 
-struct Entry {
+pub(super) struct Entry {
     lease: String,
     revision: u32,
-    snapshot: Option<Box<WorkspaceSnapshot>>,
+    pub(super) snapshot: Option<Box<WorkspaceSnapshot>>,
     touched: Instant,
 }
 
 #[derive(Default)]
-pub(crate) struct Workspaces(BTreeMap<String, Entry>);
+pub(crate) struct Workspaces(pub(super) BTreeMap<String, Entry>);
 
 fn valid_tab(tab: &str) -> bool {
     tab.len() == 32
@@ -164,7 +165,3 @@ impl Workspaces {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "workspace_test.rs"]
-mod tests;

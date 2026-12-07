@@ -4,7 +4,7 @@ use super::adapter::{
     asset_response, browser_admitted, complete_request, read_head, serve_incoming, write_response,
     Incoming, Response,
 };
-use crate::{assets::Assets, service::Rejection, workspace, Host, HostError};
+use crate::{assets::Assets, service::Rejection, session::workspace, Host, HostError};
 use std::{
     io,
     net::{TcpListener, TcpStream},

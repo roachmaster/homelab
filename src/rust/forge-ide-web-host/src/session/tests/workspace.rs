@@ -1,4 +1,6 @@
-use super::*;
+use crate::service::Rejection;
+use crate::session::workspace::{WorkspaceReply, WorkspaceRequest, Workspaces};
+use forge_ide_ui::protocol::WorkspaceSnapshot;
 #[test]
 fn inert_memory_save_preserves_chat_and_rotated_lease_rejects_stale_writers() {
     let mut store = Workspaces::default();
