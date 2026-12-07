@@ -1,4 +1,4 @@
-use super::*;
+use crate::util::Ring;
 
 #[test]
 fn pushes_iterate_in_order_with_exact_sequences() {

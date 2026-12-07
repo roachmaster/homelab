@@ -3,9 +3,9 @@ use std::collections::VecDeque;
 use crate::physics::{Horizontal, MotionInput};
 use crate::Action;
 
-const MAX_EDGES: usize = 32;
-const REPEAT_DELAY: u8 = 10;
-const REPEAT_INTERVAL: u8 = 6;
+pub(super) const MAX_EDGES: usize = 32;
+pub(super) const REPEAT_DELAY: u8 = 10;
+pub(super) const REPEAT_INTERVAL: u8 = 6;
 
 #[derive(Clone, Copy)]
 struct Edge {
@@ -13,7 +13,7 @@ struct Edge {
     pressed: bool,
 }
 
-pub(super) struct InputBuffer {
+pub(crate) struct InputBuffer {
     edges: VecDeque<Edge>,
     observed: [bool; 5],
     held: Vec<Action>,
@@ -21,7 +21,7 @@ pub(super) struct InputBuffer {
 }
 
 impl InputBuffer {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             edges: VecDeque::with_capacity(MAX_EDGES),
             observed: [false; 5],
@@ -30,18 +30,18 @@ impl InputBuffer {
         }
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.edges.clear();
         self.observed.fill(false);
         self.held.clear();
         self.repeat_ticks = 0;
     }
 
-    pub(super) fn len(&self) -> u32 {
+    pub(crate) fn len(&self) -> u32 {
         self.edges.len() as u32
     }
 
-    pub(super) fn enqueue(&mut self, action: Action, pressed: bool) -> u32 {
+    pub(crate) fn enqueue(&mut self, action: Action, pressed: bool) -> u32 {
         if self.observed[action as usize] == pressed {
             return 0;
         }
@@ -58,7 +58,7 @@ impl InputBuffer {
         dropped
     }
 
-    pub(super) fn next_step(&mut self) -> Option<Action> {
+    pub(crate) fn next_step(&mut self) -> Option<Action> {
         let mut pressed = None;
         while let Some(&edge) = self.edges.front() {
             if edge.pressed && pressed.is_some() {
@@ -85,7 +85,7 @@ impl InputBuffer {
         None
     }
 
-    pub(super) fn next_motion(&mut self) -> MotionInput {
+    pub(crate) fn next_motion(&mut self) -> MotionInput {
         let mut tap = Horizontal::Neutral;
         let mut jump = false;
         while let Some(edge) = self.edges.pop_front() {
@@ -112,7 +112,3 @@ impl InputBuffer {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "input_test.rs"]
-mod tests;

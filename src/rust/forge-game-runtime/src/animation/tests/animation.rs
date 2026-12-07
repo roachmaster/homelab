@@ -1,4 +1,5 @@
-use super::*;
+use crate::animation::{AnimationTiming, Animator};
+use crate::physics::MotionPhase;
 
 #[test]
 fn default_timing_is_valid_and_bounds_are_exact() {

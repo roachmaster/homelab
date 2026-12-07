@@ -1,4 +1,6 @@
-use super::*;
+use crate::entity::table::SpawnError;
+use crate::entity::{Descriptor, EntityId, Kind, Patrol, Position, Table};
+use crate::Level;
 
 fn descriptor(id: u16) -> Descriptor {
     Descriptor {

@@ -1,68 +1,10 @@
-//! Bounded, read-only collision queries against completed room state.
+//! Read-only overlap and raycast queries over completed room state.
 
-use crate::entity::{Entity, Kind, Position};
+use super::{CollisionFilter, PhantomHits};
+use crate::entity::{Kind, Position};
 use crate::physics::{cast_room_ray, Collider, RoomRayHit, Vector, TILE};
 use crate::room::RoomCollision;
 use crate::{Room, Status};
-
-const HIT_LIMIT: usize = 8;
-
-/// Select the entity groups a room collision query can report.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CollisionTargets {
-    Characters,
-    Triggers,
-    AllEntities,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CollisionFilter {
-    pub targets: CollisionTargets,
-    /// Omit the stable ID of the body issuing the query when applicable.
-    pub exclude: Option<u16>,
-}
-
-impl CollisionFilter {
-    fn admits(self, entity: &Entity) -> bool {
-        self.exclude != Some(entity.id.0)
-            && match self.targets {
-                CollisionTargets::Characters => matches!(entity.kind, Kind::Player | Kind::Guard),
-                CollisionTargets::Triggers => matches!(entity.kind, Kind::Key | Kind::Exit),
-                CollisionTargets::AllEntities => true,
-            }
-    }
-}
-
-/// The nearest eight matching entities in distance and then stable ID order.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct PhantomHits {
-    ranks: [(i64, u16); HIT_LIMIT],
-    len: usize,
-    dropped: u32,
-}
-
-impl PhantomHits {
-    pub fn ids(&self) -> impl ExactSizeIterator<Item = u16> + '_ {
-        self.ranks[..self.len].iter().map(|&(_, id)| id)
-    }
-
-    pub fn dropped(&self) -> u32 {
-        self.dropped
-    }
-
-    fn insert(&mut self, rank: (i64, u16)) {
-        let index = self.ranks[..self.len].partition_point(|&hit| hit < rank);
-        if self.len == HIT_LIMIT {
-            self.dropped += 1;
-        } else {
-            self.len += 1;
-        }
-        if index < HIT_LIMIT {
-            self.ranks.copy_within(index..self.len - 1, index + 1);
-            self.ranks[index] = rank;
-        }
-    }
-}
 
 impl Room {
     /// Return overlapping live entities from the last completed tick. The
@@ -124,7 +66,7 @@ impl Room {
     }
 }
 
-pub(super) fn tile_collider(position: Position) -> (Collider, Vector) {
+pub(crate) fn tile_collider(position: Position) -> (Collider, Vector) {
     (
         Collider::new(TILE / 2, TILE).expect("tile-sized collider"),
         Vector {
@@ -141,7 +83,3 @@ fn doubled_center(collider: Collider, anchor: Vector) -> (i64, i64) {
         2 * i64::from(anchor.y) + i64::from(top + bottom),
     )
 }
-
-#[cfg(test)]
-#[path = "queries_test.rs"]
-mod tests;

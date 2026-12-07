@@ -10,8 +10,8 @@ mod input;
 mod level;
 pub mod physics;
 mod queries;
-mod ring;
 mod room;
+mod util;
 
 #[cfg(test)]
 mod game_runtime_bdd_tests;

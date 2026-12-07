@@ -1,4 +1,9 @@
-use super::*;
+use crate::entity::Position;
+use crate::level::{GUARD, GUARD_PATROL};
+use crate::room::model::{
+    EventKind, PendingEvent, DEFAULT_TRACE_MASK, ERROR_CHANNEL, HITCH_CHANNEL, INPUT_CHANNEL,
+};
+use crate::room::{Action, Cell, EffectiveInput, Event, Room, Status};
 
 const TICK: u32 = 16_667;
 const TO_KEY: &[u8] = b"RRDDLLDDRRDDLL";
