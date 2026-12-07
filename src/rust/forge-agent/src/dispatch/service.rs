@@ -1,8 +1,6 @@
 use crate::config::Grants;
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
-use forge_core::ingress::{
-    AdmissionDenied, AdmissionPolicy, Envelope, Header, Payload, Response, RouteKey,
-};
+use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Envelope, Header, Response, RouteKey};
 use forge_core::io_client::IoClient;
 use forge_ide::managed_edit::{
     ManagedCommand, ManagedResponse, ManagedWriteRequest, IDE_MANAGED_WRITE,
@@ -26,46 +24,13 @@ use forge_remote_https::{
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Node,
-    Inspect,
-    Source,
-    Write,
-}
-pub(crate) enum AgentCommand {
-    NodeInfo,
-    Inspect(ProjectAlias),
-    Source(SourceSelection),
-    Write(ManagedWriteRequest),
-}
-impl Payload for AgentCommand {
-    type Kind = Kind;
-    fn kind(&self) -> Kind {
-        match self {
-            Self::NodeInfo => Kind::Node,
-            Self::Inspect(_) => Kind::Inspect,
-            Self::Source(_) => Kind::Source,
-            Self::Write(_) => Kind::Write,
-        }
-    }
-}
-pub(crate) struct AgentRequest {
-    target: Target,
-    request: Envelope<AgentCommand>,
-    expires: u64,
-}
+pub(crate) use super::command::{AgentCommand, AgentReply, AgentRequest, Kind};
+
 enum AgentResult {
     Node(NodeInfo),
     Report(Box<ProjectReport>),
     Source(SourceDocument),
     Write(ManagedResponse),
-}
-pub(crate) enum AgentReply {
-    Node(NodeReply),
-    Inspect(Box<InspectReply>),
-    Source(SourceReply),
-    Write(ManagedReply),
 }
 pub(crate) struct Codec {
     ide: IdeCodec,

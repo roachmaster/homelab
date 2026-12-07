@@ -94,8 +94,8 @@ An empty project list supports node-only serving with the same registry type.
   created handles without publishing `READY`. Startup config and certificate
   reads happen at the configuration boundary. Configured roots and managed
   journals open during factory creation.
-- [`dispatch`](src/dispatch/service.rs) owns the finite `AgentCommand`/result sums. Verified
-  transport context feeds its shared bridge. Target, expiry, header route/version,
+- [`command`](src/dispatch/command.rs) owns the finite `AgentCommand`/reply sums. Verified
+  transport context feeds the [`dispatch`](src/dispatch/service.rs) bridge. Target, expiry, header route/version,
   operation permission and payload kind are checked. Project read checks precede
   inspection/source effects. Managed writes additionally require both configured
   project grants; their owner key is namespaced by the verified transport subject
@@ -230,8 +230,9 @@ operations until the workspace is taken offline and its journal is archived.
 - [Configuration](src/boot/config.rs) validates the project/peer write-grant agreement.
 - [Host assembly](src/boot/host/server.rs) stages managed-writer recipes with node, project and
   gateway groups, freezes, then creates and retains per-project writers.
-- [Dispatch](src/dispatch/service.rs) owns typed request/result sums and independent
-  route/project checks; its focused tests reject a write missing either grant.
+- [Command sums](src/dispatch/command.rs) and [dispatch](src/dispatch/service.rs) own typed
+  request/reply sums and independent route/project checks; focused tests reject a write
+  missing either grant.
 - [Managed writer](../forge-ide/src/filesystem/managed_write.rs) owns no-follow
   paths, revision fences, durable receipts, recovery and Undo limits.
 - [Process fixtures](tests/process.rs) cover the configured read path and startup/
