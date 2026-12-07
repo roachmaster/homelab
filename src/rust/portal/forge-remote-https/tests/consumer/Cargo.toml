@@ -19,4 +19,4 @@ forge-remote = { path = "../../../forge-remote", optional = true }
 forge-core = { path = "../../../../forge-core", optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"], optional = true }
 
-forge-ide = {path="../../../../forge-ide", default-features=false, features=["remote"], optional=true}
+forge-ide = {path="../../../forge-ide", default-features=false, features=["remote"], optional=true}

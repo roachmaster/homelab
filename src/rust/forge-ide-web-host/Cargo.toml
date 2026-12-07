@@ -12,7 +12,7 @@ forge-clients = { workspace = true, features = ["cloudflare-access"] }
 forge-core.workspace = true
 forge-macros.workspace = true
 forge-web-host.workspace = true
-forge-ide = { path = "../forge-ide", features = ["remote"] }
+forge-ide = { path = "../portal/forge-ide", features = ["remote"] }
 forge-ide-ui = { path = "../forge-ide-ui" }
 forge-remote = { path = "../portal/forge-remote" }
 forge-remote-https = { path = "../portal/forge-remote-https", features = ["ide", "managed-writes"] }

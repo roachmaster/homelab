@@ -13,7 +13,7 @@ managed-writes = ["write-contract", "dep:nix", "dep:serde_json"]
 cli = ["yaml", "dep:serde_json", "dep:forge-macros"]
 
 [dependencies]
-forge-remote = { path = "../portal/forge-remote", optional = true }
+forge-remote = { path = "../forge-remote", optional = true }
 forge-core.workspace = true
 forge-macros = { workspace = true, optional = true }
 sha2 = "=0.10.9"
