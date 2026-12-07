@@ -5,14 +5,15 @@
 //! check=True semantics (non-zero exit is an error).
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod files;
 mod inventory;
 mod process;
 
+pub use files::{read_file, write_file};
 pub use inventory::{listeners, load_inventory, show_inventory, Service};
 pub use process::{
     subprocess_request, subprocess_run, subprocess_run_with, subprocess_run_with_facade,
@@ -36,56 +37,6 @@ fn error(message: impl Into<String>) -> ServiceError {
 pub type RunFn = Arc<dyn Fn(&[String]) -> Result<String, ServiceError> + Send + Sync>;
 
 pub const PROPERTIES: [&str; 4] = ["LoadState", "ActiveState", "UnitFileState", "FragmentPath"];
-
-/// Read a unit file with the symlink/regular-file discipline;
-/// Ok(None) when absent (read_file in services.py).
-pub fn read_file(path: &Path) -> Result<Option<(Vec<u8>, u32)>, ServiceError> {
-    if path.is_symlink() || path.parent().map(Path::is_symlink).unwrap_or(false) {
-        return Err(error(format!(
-            "Expected a regular unit file at {}.",
-            path.display()
-        )));
-    }
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(io) if io.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(io) => return Err(error(io.to_string())),
-    };
-    if !metadata.is_file() {
-        return Err(error(format!(
-            "Expected a regular unit file at {}.",
-            path.display()
-        )));
-    }
-    let data = std::fs::read(path).map_err(|io| error(io.to_string()))?;
-    Ok(Some((data, metadata.permissions().mode() & 0o7777)))
-}
-
-/// Write (or delete, for None) a unit file atomically (write_file).
-pub fn write_file(path: &Path, contents: Option<&(Vec<u8>, u32)>) -> Result<(), ServiceError> {
-    match contents {
-        None => {
-            let _ = std::fs::remove_file(path);
-            Ok(())
-        }
-        Some((data, mode)) => {
-            let parent = path.parent().ok_or_else(|| error("No parent directory"))?;
-            std::fs::create_dir_all(parent).map_err(|io| error(io.to_string()))?;
-            let temporary = parent.join(format!(".forge-services-{}", std::process::id()));
-            let result = (|| -> Result<(), ServiceError> {
-                std::fs::write(&temporary, data).map_err(|io| error(io.to_string()))?;
-                std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(*mode))
-                    .map_err(|io| error(io.to_string()))?;
-                let file = std::fs::File::open(&temporary).map_err(|io| error(io.to_string()))?;
-                file.sync_all().map_err(|io| error(io.to_string()))?;
-                std::fs::rename(&temporary, path).map_err(|io| error(io.to_string()))?;
-                Ok(())
-            })();
-            let _ = std::fs::remove_file(&temporary);
-            result
-        }
-    }
-}
 
 pub fn listening_endpoints(run: &RunFn) -> Result<Vec<String>, ServiceError> {
     let output = run(&["ss".to_string(), "-H".to_string(), "-ltn".to_string()])?;
