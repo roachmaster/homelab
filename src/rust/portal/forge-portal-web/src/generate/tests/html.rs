@@ -34,7 +34,9 @@ fn portal_document_declares_leave_confirmation_and_editor_hooks() {
     for child in &document.children {
         emit(child, &mut output);
     }
-    assert!(output.contains("id=\"leave-confirmation\" class=\"fg-leave-dialog\" data-leave-dialog"));
+    assert!(
+        output.contains("id=\"leave-confirmation\" class=\"fg-leave-dialog\" data-leave-dialog")
+    );
     assert!(output.contains("data-leave-stay"));
     assert!(output.contains("data-leave-confirm"));
     assert!(output.contains("id=\"open-document\" data-action=\"open_document\" data-enter-editor"));

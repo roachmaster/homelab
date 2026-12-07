@@ -1,0 +1,100 @@
+type: object
+allow_unknown: false
+fields:
+  slice_tables:
+    schema:
+      type: list
+      item:
+        type: object
+        allow_unknown: false
+        fields:
+          visibility:
+            schema: text
+            required: false
+          name:
+            schema: text
+            required: true
+          has_content_type:
+            schema: bool
+            required: true
+          entries:
+            schema:
+              type: list
+              item:
+                type: object
+                allow_unknown: false
+                fields:
+                  key:
+                    schema: text
+                    required: true
+                  content_type:
+                    schema: text
+                    required: false
+                  out_dir:
+                    schema: bool
+                    required: false
+                  source:
+                    schema: text
+                    required: true
+            required: true
+    required: false
+  route_fn:
+    schema:
+      type: object
+      allow_unknown: false
+      fields:
+        visibility:
+          schema: text
+          required: false
+        name:
+          schema: text
+          required: true
+        routes:
+          schema:
+            type: list
+            item:
+              type: object
+              allow_unknown: false
+              fields:
+                studio:
+                  schema: bool
+                  required: false
+                playtest:
+                  schema: bool
+                  required: false
+                path:
+                  schema: text
+                  required: true
+                aliases:
+                  schema:
+                    type: list
+                    item: text
+                  required: false
+                content_type:
+                  schema: text
+                  required: true
+                out_dir:
+                  schema: bool
+                  required: false
+                source:
+                  schema: text
+                  required: true
+          required: true
+        prefix_fallbacks:
+          schema:
+            type: list
+            item:
+              type: object
+              allow_unknown: false
+              fields:
+                prefix:
+                  schema: text
+                  required: true
+                table_expr:
+                  schema: text
+                  required: true
+                fixed_content_type:
+                  schema: text
+                  required: false
+          required: false
+    required: false

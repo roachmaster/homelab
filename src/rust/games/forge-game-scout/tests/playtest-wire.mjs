@@ -164,13 +164,13 @@ console.log('Playtest WASM: bounded binary snapshots and trace, step, restart, l
 const levelSnapshot = (exports) => wire(exports, 'level_snapshot', 48, 'FGL1', false);
 const poseSnapshot = (exports) => wire(exports, 'pose_snapshot', 32, 'FGP1', false);
 const loadFixture = async (file) =>
-  JSON.parse(await readFile(new URL(`../../../../python/${file}`, import.meta.url), 'utf8'));
-const scout = await loadFixture('pixel-art/examples/room-one-scout.json');
+  JSON.parse(await readFile(new URL(`../assets/${file}`, import.meta.url), 'utf8'));
+const scout = await loadFixture('art/room-one-scout.json');
 const timing = Object.fromEntries(['idle', 'walk', 'jump', 'crouch'].map(name =>
   [name, scout.clips[name].map(frame => frame.duration_ms)]));
 const collider = { left: -10240, top: -53248, right: 18432, bottom: 0 };
-const traversal = { ...await loadFixture('game-assets/examples/levels/traversal-yard.json'), timing, collider };
-const roomOne = { ...await loadFixture('game-assets/examples/levels/room-one.json'), timing, collider };
+const traversal = { ...await loadFixture('levels/traversal-yard.json'), timing, collider };
+const roomOne = { ...await loadFixture('levels/room-one.json'), timing, collider };
 const manifestDigest = createHash('sha256').update('playtest-wire fixture manifest v1').digest();
 const manifestTag = manifestDigest.readUInt32LE(0);
 const copyBytes = (view) =>

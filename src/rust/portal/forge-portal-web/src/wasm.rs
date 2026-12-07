@@ -20,4 +20,4 @@
 //! Deploy the generated script/HTML/CSS and WASM as one verified asset bundle;
 //! this local ABI version is separate from the unchanged HTTP report protocol.
 
-forge_ui_web::export_wasm_worker!(forge_ide_ui::UiModel);
+forge_ui_web::export_wasm_worker!(crate::UiModel);
