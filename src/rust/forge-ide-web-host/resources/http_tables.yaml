@@ -1,19 +1,4 @@
 string_arrays:
-  - name: ALLOWED_FORGE_HEADERS
-    items:
-      - forge-destination
-      - forge-request-id
-      - forge-envelope-version
-      - forge-contract-version
-      - forge-target-node
-      - forge-target-incarnation
-      - forge-expires-unix-ms
-      - forge-csrf
-  - name: TARGET_ONLY_HEADERS
-    items:
-      - forge-target-node
-      - forge-target-incarnation
-      - forge-expires-unix-ms
   - name: AGENTS_REDIRECT_PATHS
     items:
       - /agents

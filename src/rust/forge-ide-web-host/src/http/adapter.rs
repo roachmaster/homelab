@@ -6,8 +6,8 @@ use crate::{
     session::workspace,
     Host, HostError,
 };
-use forge_core::ingress::{Header, RouteKey};
 use forge_web_host::{
+    dispatch::{parse_dispatch_head, DispatchConfig, DispatchHead, DISPATCH_PATH},
     http::{
         complete_request, Incoming, LimitedBytes, Request, Response, RouteDecision, ServeOutcome,
         ServerConfig,
@@ -42,54 +42,31 @@ fn authorize_workspace(host: &Host, r: &Request) -> Result<(), Rejection> {
     Ok(())
 }
 
+const TARGET_DESTINATIONS: &[&str] = &["ide.inspect", "ide.source"];
+
+fn dispatch_config(host: &Host) -> DispatchConfig<'_> {
+    DispatchConfig::new(&host.origin, host.config.limits.response_bytes)
+        .with_target_destinations(TARGET_DESTINATIONS)
+}
+
 fn command(
     host: &Host,
     r: &Request,
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<Response, Rejection> {
-    if r.required_header("origin")? != host.origin
-        || r.required_header("content-type")? != "application/json"
-        || r.required_header("forge-envelope-version")? != "1"
-        || r.required_header("forge-contract-version")? != "1"
-    {
-        return Err(Rejection::Invalid);
-    }
-    let allowed = ALLOWED_FORGE_HEADERS;
-    if r.headers
-        .keys()
-        .any(|k| k.starts_with("forge-") && !allowed.contains(&k.as_str()))
-    {
-        return Err(Rejection::Invalid);
-    }
-    let destination = r.required_header("forge-destination")?;
-    let request_id = r.required_header("forge-request-id")?;
-    let header = Header::new(
-        RouteKey::new(destination, 1).map_err(|_| Rejection::Invalid)?,
-        request_id,
-    )
-    .map_err(|_| Rejection::Invalid)?;
-    let (target, expiry) = if matches!(destination, "ide.inspect" | "ide.source") {
-        (
-            Some((
-                r.required_header("forge-target-node")?.to_owned(),
-                r.required_header("forge-target-incarnation")?.to_owned(),
-            )),
-            Some(r.canonical_number("forge-expires-unix-ms")?),
-        )
-    } else {
-        if TARGET_ONLY_HEADERS
-            .iter()
-            .any(|k| r.headers.contains_key(*k))
-        {
-            return Err(Rejection::Invalid);
-        }
-        (None, None)
-    };
+    let config = dispatch_config(host);
+    let DispatchHead {
+        header,
+        cookie,
+        csrf,
+        target,
+        expiry,
+    } = parse_dispatch_head(r, &config)?;
     let context = host.context(
-        r.cookie(DEFAULT_COOKIE_NAME)?,
-        r.header(DEFAULT_CSRF_HEADER),
-        request_id.into(),
+        cookie,
+        csrf,
+        header.request_id().to_owned(),
         target,
         expiry,
         deadline,
@@ -97,6 +74,7 @@ fn command(
     if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
         return Err(Rejection::Unavailable);
     }
+    let destination = header.route().destination();
     if crate::relays::studio::is_destination(destination)
         || crate::relays::work::handles(destination)
         || crate::relays::usage::handles(destination)
@@ -108,25 +86,21 @@ fn command(
         } else {
             host.usage_dispatch(&header, &r.body, &context)?
         };
-        if body.len() > host.config.limits.response_bytes {
+        if body.len() > config.max_response_bytes {
             return Err(Rejection::Limit);
         }
         return Ok(Response::json(status, body.to_vec()));
     }
     let payload: Command = serde_json::from_slice(&r.body).map_err(|_| Rejection::Invalid)?;
     let reply = host.dispatch(header, payload, &context)?;
-    let mut bytes = LimitedBytes::new(host.config.limits.response_bytes);
-    serde_json::to_writer(&mut bytes, &reply).map_err(|_| Rejection::Limit)?;
-    let mut response = Response::json(200, bytes.into_bytes());
-    response.cookie = reply.cookie;
-    Ok(response)
+    reply.into_response(config.max_response_bytes)
 }
 
 fn route(host: &Host, r: Request, stop: &AtomicBool, deadline: Instant) -> Response {
     if r.header("host") != Some(host.authority.as_str()) {
         return Response::error(400, "invalid_host");
     }
-    if r.path == "/forge/v1/dispatch" {
+    if r.path == DISPATCH_PATH {
         if r.method != "POST" {
             return Response::post_required();
         }
@@ -225,7 +199,7 @@ pub(crate) fn serve(host: &Host, stop: &AtomicBool) -> Result<(), HostError> {
         &config,
         stop,
         |head| match head.request.path.as_str() {
-            "/forge/v1/dispatch" => RouteDecision::Serial {
+            DISPATCH_PATH => RouteDecision::Serial {
                 require_method: Some("POST"),
                 max_body_bytes: Some(body_limit),
             },

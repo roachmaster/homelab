@@ -61,6 +61,12 @@ impl From<forge_web_host::assets::AssetError> for HostError {
     }
 }
 
+impl From<forge_web_host::dispatch::DispatchBuildError> for HostError {
+    fn from(_: forge_web_host::dispatch::DispatchBuildError) -> Self {
+        Self::Assembly
+    }
+}
+
 /// Typed startup failure preserving configuration, registration, and construction causes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootError {

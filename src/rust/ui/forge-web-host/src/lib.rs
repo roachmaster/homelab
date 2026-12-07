@@ -1,17 +1,25 @@
 //! Reusable single-user, loopback-only HTTP/1.1 UI web-host primitives.
 //!
 //! This crate owns bounded synchronous HTTP/1.1 loopback framing and serving,
-//! single-operator CSP/CSRF browser session machinery, and rooted-FS
-//! manifest-verified static asset serving without IDE, remote-TLS, game,
-//! studio, or database dependencies.
+//! single-operator CSP/CSRF browser session machinery, rooted-FS
+//! manifest-verified static asset serving, and the reusable `/forge/v1/dispatch`
+//! header-routed bridge without IDE, remote-TLS, game, studio, or database
+//! dependencies.
 
 pub mod assets;
+pub mod dispatch;
 pub mod http;
 pub mod session;
 
 pub use assets::{
     matches_digest, AssetError, AssetFactory, AssetReader, Assets, BundleSpec, RootedFsReader,
     MAX_MANIFEST_BYTES, MAX_UI_ASSET_BYTES, UI_ABI_VERSION, UI_ASSET_NAMES, UI_FORMAT_VERSION,
+};
+pub use dispatch::{
+    admit_session_destination, admit_with, map_dispatch_error, parse_dispatch_head, Bridge,
+    BridgeBuilder, DispatchBuildError, DispatchConfig, DispatchContext, DispatchHead,
+    DispatchReply, ALLOWED_FORGE_HEADERS, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, DISPATCH_PATH,
+    ENVELOPE_VERSION, SESSION_OPEN_DESTINATION, SESSION_RESUME_DESTINATION, TARGET_ONLY_HEADERS,
 };
 pub use http::{
     browser_admitted, complete_request, read_head, refuse_expired, refuse_expired_with_csp,
