@@ -2,11 +2,11 @@ use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::boot::memory::{FakeProcessExec, FakeStore, FakeWorkspaceFs};
-use forge_work_worker::boot::{
+use forge_work::worker::boot::memory::{FakeProcessExec, FakeStore, FakeWorkspaceFs};
+use forge_work::worker::boot::{
     register, register_with, Config, WorkerStoreRequest, WorkerStoreResponse, WorkspaceFsRequest,
 };
-use forge_work_worker::ports_runtime::GitRunner;
+use forge_work::worker::ports_runtime::GitRunner;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 

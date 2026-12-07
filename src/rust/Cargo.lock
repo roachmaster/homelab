@@ -649,6 +649,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-ci"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "forge-ci-common",
+ "forge-clients",
+ "forge-core",
+ "forge-scene",
+ "forge-work",
+ "nix 0.30.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+]
+
+[[package]]
 name = "forge-ci-common"
 version = "0.1.0"
 dependencies = [
@@ -663,35 +680,6 @@ dependencies = [
  "sha2 0.10.9",
  "ureq",
  "url",
-]
-
-[[package]]
-name = "forge-ci-service"
-version = "0.1.0"
-dependencies = [
- "ctrlc",
- "forge-ci-common",
- "forge-clients",
- "forge-core",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
-]
-
-[[package]]
-name = "forge-ci-verifier"
-version = "0.1.0"
-dependencies = [
- "ctrlc",
- "forge-ci-common",
- "forge-core",
- "forge-scene",
- "nix 0.30.1",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
 ]
 
 [[package]]
@@ -739,16 +727,6 @@ name = "forge-game-runtime"
 version = "0.1.0"
 
 [[package]]
-name = "forge-hello-service"
-version = "0.1.0"
-dependencies = [
- "ctrlc",
- "forge-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "forge-host"
 version = "0.1.0"
 dependencies = [
@@ -756,14 +734,16 @@ dependencies = [
  "forge-ci-common",
  "forge-clients",
  "forge-core",
- "forge-mcp-db",
+ "forge-mcp",
  "forge-postgres",
  "forge-scene",
  "forge-usage",
  "forge-work",
- "forge-work-publication",
- "forge-work-worker",
+ "nix 0.30.1",
+ "serde",
  "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.10.9",
  "tokio",
  "ureq",
 ]
@@ -868,10 +848,15 @@ dependencies = [
 name = "forge-local"
 version = "0.1.0"
 dependencies = [
+ "ctrlc",
  "forge-ci-common",
  "forge-clients",
  "forge-core",
+ "forge-jobs",
  "forge-macros",
+ "nix 0.31.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -890,23 +875,16 @@ dependencies = [
 name = "forge-mcp"
 version = "0.1.0"
 dependencies = [
- "forge-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "forge-mcp-db"
-version = "0.1.0"
-dependencies = [
+ "axum",
  "base64 0.22.1",
  "chrono",
  "forge-clients",
  "forge-core",
  "forge-macros",
- "forge-mcp",
  "forge-postgres",
  "nix 0.30.1",
+ "reqwest",
+ "rmcp",
  "rusqlite",
  "serde",
  "serde_json",
@@ -915,36 +893,6 @@ dependencies = [
  "tokio-postgres",
  "ureq",
  "uuid",
-]
-
-[[package]]
-name = "forge-mcp-host"
-version = "0.1.0"
-dependencies = [
- "axum",
- "forge-core",
- "forge-mcp",
- "forge-postgres",
- "reqwest",
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "uuid",
-]
-
-[[package]]
-name = "forge-portal-release-actor"
-version = "0.1.0"
-dependencies = [
- "forge-ci-common",
- "forge-clients",
- "forge-core",
- "forge-scene",
- "nix 0.30.1",
- "serde_json",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -969,8 +917,6 @@ dependencies = [
  "forge-macros",
  "forge-usage",
  "forge-work",
- "forge-work-publication",
- "forge-work-worker",
  "futures-util",
  "nix 0.31.3",
  "serde_json",
@@ -1020,6 +966,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2 0.10.9",
  "syn 2.0.118",
+ "toml",
 ]
 
 [[package]]
@@ -1028,7 +975,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "forge-ci-common",
- "forge-ci-service",
  "forge-clients",
  "forge-core",
  "forge-foundation",
@@ -1036,15 +982,11 @@ dependencies = [
  "forge-k8s",
  "forge-local",
  "forge-mcp",
- "forge-mcp-db",
- "forge-mcp-host",
  "forge-postgres",
  "forge-repo-tools",
  "forge-template",
  "forge-usage",
  "forge-work",
- "forge-work-publication",
- "forge-work-worker",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1052,18 +994,6 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "uuid",
-]
-
-[[package]]
-name = "forge-services"
-version = "0.1.0"
-dependencies = [
- "forge-clients",
- "forge-core",
- "forge-scene",
- "nix 0.30.1",
- "serde",
- "serde_yaml_ng",
 ]
 
 [[package]]
@@ -1088,20 +1018,6 @@ name = "forge-template"
 version = "0.1.0"
 dependencies = [
  "forge-core",
-]
-
-[[package]]
-name = "forge-terminal"
-version = "0.1.0"
-dependencies = [
- "ctrlc",
- "forge-ci-common",
- "forge-core",
- "forge-jobs",
- "forge-local",
- "nix 0.31.3",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1154,41 +1070,14 @@ dependencies = [
 name = "forge-work"
 version = "0.1.0"
 dependencies = [
- "forge-core",
- "forge-macros",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
-]
-
-[[package]]
-name = "forge-work-publication"
-version = "0.1.0"
-dependencies = [
  "base64 0.22.1",
- "forge-ci-common",
- "forge-clients",
- "forge-core",
- "forge-macros",
- "forge-work",
- "forge-work-worker",
- "rustpython-parser",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
-]
-
-[[package]]
-name = "forge-work-worker"
-version = "0.1.0"
-dependencies = [
  "forge-ci-common",
  "forge-clients",
  "forge-core",
  "forge-macros",
  "forge-usage",
  "nix 0.31.3",
+ "rustpython-parser",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -132,8 +132,14 @@ fn feature_files_parse_into_the_feature_schema() {
     let schema: serde_json::Value = serde_json::from_str(FEATURE_SCHEMA).unwrap();
     let rust_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut paths = Vec::new();
-    for entry in fs::read_dir(rust_root).unwrap() {
-        let features = entry.unwrap().path().join("features");
+    let mut owners: Vec<_> = fs::read_dir(rust_root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    owners.push(rust_root.join("runtime/forge-work"));
+    owners.push(rust_root.join("runtime/forge-work/worker"));
+    for owner in owners {
+        let features = owner.join("features");
         if features.is_dir() {
             paths.extend(
                 fs::read_dir(features)
@@ -186,12 +192,12 @@ fn feature_files_parse_into_the_feature_schema() {
         let postgres = titles("forge-postgres");
         assert_eq!(
             postgres,
-            titles("forge-work"),
+            titles("runtime/forge-work"),
             "broker saga must align for {name}"
         );
         assert_eq!(
             postgres,
-            titles("forge-work-worker"),
+            titles("runtime/forge-work/worker"),
             "proxy saga must align for {name}"
         );
     }

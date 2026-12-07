@@ -1,15 +1,15 @@
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
-use forge_mcp_db::backend::{Cell, QueryOutcome};
-use forge_mcp_db::boot::memory::{
+use forge_mcp::db::backend::{Cell, QueryOutcome};
+use forge_mcp::db::boot::memory::{
     MemoryOAuthStore, MemorySqlClient, MemoryTasks, MemoryTokenStore,
 };
-use forge_mcp_db::boot::{
+use forge_mcp::db::boot::{
     register, register_with, BootError, Config, OAuthStoreRequest, OAuthStoreResponse,
     SqlQueryRequest, TokenStoreRequest, TokenStoreResponse,
 };
-use forge_mcp_db::task_read::TaskSection;
+use forge_mcp::db::task_read::TaskSection;
 use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::json;
 use std::sync::Arc;

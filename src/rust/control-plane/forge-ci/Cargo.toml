@@ -1,0 +1,74 @@
+[package]
+name = "forge-ci"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+description = "Loopback CI service, fixed-policy verifier and release capture"
+
+[features]
+test-doubles = ["forge-clients/test-doubles"]
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-core.workspace = true
+forge-clients = { path = "../../forge-clients", features = ["process", "process-streaming", "fs"] }
+forge-ci-common.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+ctrlc = { version = "3", features = ["termination"] }
+nix = { version = "0.30", features = ["fs", "user", "process", "signal", "sched", "time"] }
+
+[dev-dependencies]
+forge-clients = { path = "../../forge-clients", features = ["process", "process-streaming", "fs", "test-doubles"] }
+forge-scene = { path = "../../forge-scene" }
+forge-work = { workspace = true, features = ["publication", "test-doubles"] }
+
+[[bin]]
+name = "forge-ci-service"
+path = "src/service/bin/forge-ci-service.rs"
+
+[[test]]
+name = "bdd_forge_ci_service"
+path = "src/service/tests/bdd_forge_ci_service.rs"
+
+[[test]]
+name = "bdd_forge_pipeline_ci"
+path = "src/service/tests/bdd_forge_pipeline_ci.rs"
+
+[[test]]
+name = "e2e_service"
+path = "src/service/tests/e2e_service.rs"
+
+[[test]]
+name = "offline_cli_and_supervisor"
+path = "src/service/tests/offline_cli_and_supervisor.rs"
+
+[[bin]]
+name = "forge-ci-build-child"
+path = "src/verifier/bin/forge-ci-build-child.rs"
+
+[[bin]]
+name = "forge-ci-check"
+path = "src/verifier/bin/forge-ci-check.rs"
+
+[[bin]]
+name = "forge-native-ci-check"
+path = "src/verifier/bin/forge-native-ci-check.rs"
+
+[[test]]
+name = "bdd_boot"
+path = "src/verifier/tests/bdd_boot.rs"
+required-features = ["test-doubles"]
+
+[[test]]
+name = "host_boundaries"
+path = "src/verifier/tests/host_boundaries.rs"
+
+[[test]]
+name = "offline_verifier_host_and_profile"
+path = "src/verifier/tests/offline_verifier_host_and_profile.rs"

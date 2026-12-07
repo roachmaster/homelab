@@ -36,7 +36,7 @@ A configuration enum can select only compatible implementations: fixed request/r
 
 ### Actual implemented composition
 
-The [local application](../../src/rust/forge-local/src/application.rs) calls two reusable registrars: the [node client](../../src/rust/forge-clients/src/node/mod.rs) and the optional [disk client](../../src/rust/forge-clients/src/disk/mod.rs). Reduced from that executable path (error mapping and the jobs group omitted):
+The [local application](../../src/rust/control-plane/forge-local/src/application.rs) calls two reusable registrars: the [node client](../../src/rust/forge-clients/src/node/mod.rs) and the optional [disk client](../../src/rust/forge-clients/src/disk/mod.rs). Reduced from that executable path (error mapping and the jobs group omitted):
 
 ```rust,ignore
 let node = node::register(NodeConfig::Local { id: config.node_id })?;

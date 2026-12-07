@@ -25,9 +25,7 @@ forge-core.workspace = true
 forge-ci-common.workspace = true
 forge-macros.workspace = true
 forge-clients = { path = "../forge-clients", features = ["process", "git"] }
-forge-work.workspace = true
-forge-work-publication.workspace = true
-forge-work-worker.workspace = true
+forge-work = { workspace = true, features = ["publication"] }
 forge-usage.workspace = true
 bytes = "1"
 ctrlc = { version = "3", features = ["termination"], optional = true }

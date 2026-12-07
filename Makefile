@@ -4,6 +4,14 @@ SHELL := /bin/sh
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 export FORGE_RUST_ROOT := $(ROOT)/src/rust
 export PACKAGE ?=
+# Protected v3/v4 recipes retain the terminal selector. Translate it before
+# handing package and feature selection to the merged Cargo package.
+comma := ,
+local_component := $(filter forge-terminal forge-local,$(PACKAGE))
+ifeq ($(local_component),forge-terminal)
+override export PACKAGE := forge-local
+override export FEATURES := $(patsubst jenkins,terminal-jenkins,$(subst $(comma), ,$(FEATURES)))
+endif
 export FEATURES ?=
 export ALL_FEATURES ?= 0
 export NO_DEFAULT_FEATURES ?= 0
@@ -65,10 +73,10 @@ help:
 	  '  make remote            One-shot mutual-TLS node.info loopback demo' \
 	  '  make asm               Release assembly for forge-clients library' \
 	  '' \
-	  'Selections: PACKAGE=forge-terminal FEATURES=disk NO_DEFAULT_FEATURES=1' \
+	  'Selections: PACKAGE=forge-local FEATURES=disk NO_DEFAULT_FEATURES=1' \
 	  '            ALL_FEATURES=1 (exclusive with FEATURES/NO_DEFAULT_FEATURES)' \
-	  'Assembly:   PACKAGE=forge-terminal ASM_TARGET=bin:forge [NATIVE=1]' \
-	  'run/session select forge-terminal; template selects forge-template + cli.' \
+	  'Assembly:   PACKAGE=forge-local ASM_TARGET=bin:forge [NATIVE=1]' \
+	  'run/session select the forge-local terminal; template selects forge-template + cli.' \
 	  'See src/rust/README.md for defaults, prerequisites and output paths.'
 
 # Values travel through the environment as quoted arguments, not shell source.
@@ -85,27 +93,57 @@ define cargo-selected
 	$(1) cargo $(2) --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" $(3)
 endef
 
+# The two historical Make selectors own different integration tests and binaries.
+# Cargo's library target is now shared. Select its unit and doc tests by module.
+selected_targets := --all-targets
+component_bins :=
+ifeq ($(local_component),forge-terminal)
+component_bins := --bin forge
+ifneq ($(filter 1,$(ALL_FEATURES))$(filter durable-jobs,$(subst $(comma), ,$(FEATURES))),)
+component_bins += --bin forge-jobs
+endif
+component_tests := --test binary --test durable_jobs --test jenkins --test jobs --test metadata_help --test terminal
+component_filter := terminal::
+component_doc_filter := src/terminal/
+else ifeq ($(local_component),forge-local)
+component_tests := --test application --test jenkins_application --test jobs_application
+component_filter := --skip terminal::
+component_doc_filter := --skip src/terminal/
+endif
+ifneq ($(local_component),)
+selected_targets := --lib $(component_bins) $(component_tests)
+define run-selected-tests
+	$(call cargo-selected,,test,$(1) --lib -- $(component_filter))
+	$(call cargo-selected,,test,$(1) $(component_bins) $(component_tests))
+	$(call cargo-selected,,test,$(1) --doc -- $(component_doc_filter))
+endef
+else
+define run-selected-tests
+	$(call cargo-selected,,test,$(1))
+endef
+endif
+
 build:
-	$(call cargo-selected,,build,--all-targets)
+	$(call cargo-selected,,build,$(selected_targets))
 check:
-	$(call cargo-selected,,check,--all-targets)
+	$(call cargo-selected,,check,$(selected_targets))
 lint:
-	$(call cargo-selected,,clippy,--all-targets -- -D warnings)
+	$(call cargo-selected,,clippy,$(selected_targets) -- -D warnings)
 test:
-	$(call cargo-selected,,test,)
+	$(call run-selected-tests,)
 test-release:
-	$(call cargo-selected,,test,--release)
+	$(call run-selected-tests,--release)
 test-compile:
-	$(call cargo-selected,,test,--no-run)
+	$(call cargo-selected,,test,--no-run $(if $(local_component),$(selected_targets)))
 test-release-compile:
-	$(call cargo-selected,,test,--release --no-run)
+	$(call cargo-selected,,test,--release --no-run $(if $(local_component),$(selected_targets)))
 ci-ui-compile:
 	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-ide-web --lib --release --no-default-features --target wasm32-unknown-unknown
 	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-ide-web --features build-assets --bin forge-ui-assets
 	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --bin forge-agent
 	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-ide-web-host --example loopback_fixture
 doc:
-	$(call cargo-selected,RUSTDOCFLAGS="-D warnings",doc,--no-deps)
+	$(call cargo-selected,RUSTDOCFLAGS="-D warnings",doc,--no-deps $(if $(local_component),--lib $(component_bins)))
 fmt:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- fmt
 fmt-check:
@@ -174,13 +212,16 @@ backend-suites:
 	log=$$(mktemp "$${TMPDIR:-/tmp}/forge-backend-suites.XXXXXX"); \
 	trap 'rm -f "$$log"' EXIT; \
 	set +e; \
+	host_features=host,portal-release-actor,services; \
+	if [ "$$SCOPE" != branch ]; then host_features=$$host_features,jetstream,test-doubles; fi; \
 	driver_test() { \
 		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --features driver "$$@"; \
 	}; \
 	{ cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
-		-p forge-host -p forge-work -p forge-work-worker -p forge-work-publication -p forge-postgres \
-		-p forge-portal-release-actor -p forge-ci-common -p forge-usage \
-		-p forge-services -p forge-studio -p forge-mcp-db -p forge-ci-verifier && \
+		-p forge-work --features forge-work/publication -p forge-postgres \
+		-p forge-ci-common -p forge-usage \
+		-p forge-studio -p forge-mcp --features forge-mcp/db -p forge-ci && \
+	  cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-host --no-default-features --features "$$host_features" && \
 	  driver_test "$$@" --lib -- driver:: && \
 	  driver_test "$$@" --doc -- driver:: && \
 	  { if [ "$$SCOPE" != branch ]; then set -- "$$@" --test bdd_boot; fi; } && \
@@ -223,7 +264,9 @@ backend-suites:
 
 ci-preflight:
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
-		-p forge-work-publication -p forge-work-worker -p forge-ci-common -p forge-portal-release-actor -p forge-ci-verifier
+		-p forge-work --features forge-work/publication -p forge-ci-common -p forge-ci
+	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
+		-p forge-host --no-default-features --features portal-release-actor
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --bin forge-k8s -- \
 		postgres-schema-check --sql-root "$(ROOT)/src/resources/deploy/mission-control/sql"
 

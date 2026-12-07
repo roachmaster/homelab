@@ -150,7 +150,7 @@ fn dispatch(proxy: &Proxy, hub: &Notifications, r: Request) -> Result<Value, Pro
     if r.content_type.as_deref() != Some("application/json") {
         return Err(ProxyError::Invalid);
     }
-    let v = forge_work_publication::strict_json::strict_parse(&r.body)
+    let v = forge_work::publication::strict_json::strict_parse(&r.body)
         .map_err(|_| ProxyError::Invalid)?;
     let m = v.as_object().ok_or(ProxyError::Invalid)?;
     if r.path == "/v1/operation" {
@@ -314,7 +314,7 @@ pub fn run(config_path: &std::path::Path) -> Result<(), ProxyError> {
         return Err(ProxyError::Config);
     }
     let bytes = super::config::private_bytes(config_path, 262144)?;
-    let v = forge_work_publication::strict_json::strict_parse(&bytes)
+    let v = forge_work::publication::strict_json::strict_parse(&bytes)
         .map_err(|_| ProxyError::Config)?;
     let config = ProxyConfig::parse(&v)?;
     let mut signals = nix::sys::signal::SigSet::empty();

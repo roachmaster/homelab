@@ -2,8 +2,8 @@
 use super::*;
 use crate::boot::pg_work_store;
 use crate::pg_fixture::{pg16_available, DisposablePostgresCluster};
+use forge_work::publication::delivery_repair::RepairSubmitPort;
 use forge_work::work_api::{decode, WorkCommand, WorkDestination};
-use forge_work_publication::delivery_repair::RepairSubmitPort;
 
 pub(super) fn config() -> WorkApiConfig {
     forge_work::work_config::parse_work_config(&json!({
@@ -92,7 +92,7 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
         Arc::clone(&normal.service),
         &crate::boot::DatabaseSessionFactory::new(pg.clone()),
     );
-    let submit = forge_work_publication::delivery_repair::RepairSubmit {
+    let submit = forge_work::publication::delivery_repair::RepairSubmit {
         project_alias: "homelab".into(),
         base_revision: "a".repeat(40),
         mode: "plan".into(),
@@ -233,7 +233,7 @@ fn actual_private_repair_uses_normal_admission_atomic_lease_and_queued_receipt()
                 model: "gpt-5".into(),
                 modes: vec!["plan".into()],
             }],
-            &forge_work_worker::policy::policy_digest(forge_work_worker::policy::POLICY_ID)
+            &forge_work::worker::policy::policy_digest(forge_work::worker::policy::POLICY_ID)
                 .unwrap(),
         )
         .unwrap();
@@ -568,7 +568,7 @@ fn external_admission_and_context_share_task_transaction() {
             let mut defect = body.clone();
             defect["idempotency_key"] = json!("external-discovered-defect");
             defect["task_kind"] = json!("defect");
-            defect["defect"] = json!({"summary":"Scoped external observation","location":{"repo_path":"src/rust/forge-work/src/work_api.rs","function":"submit","commit":"a".repeat(40)},"observed_behavior":"An owned fixture observation","expected_behavior":"Preserve the discovered workflow reference","severity":"high","evidence":"Disposable database fixture","discovering_task_id":task.to_string(),"discovering_workflow_id":workflow.to_string()});
+            defect["defect"] = json!({"summary":"Scoped external observation","location":{"repo_path":"src/rust/runtime/forge-work/src/work_api.rs","function":"submit","commit":"a".repeat(40)},"observed_behavior":"An owned fixture observation","expected_behavior":"Preserve the discovered workflow reference","severity":"high","evidence":"Disposable database fixture","discovering_task_id":task.to_string(),"discovering_workflow_id":workflow.to_string()});
             let command = decode(WorkDestination::Submit, "fixture", &defect).unwrap();
             let (_, accepted) = normal
                 .service

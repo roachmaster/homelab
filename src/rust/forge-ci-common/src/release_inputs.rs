@@ -10,6 +10,8 @@ pub struct ReleaseRole {
     pub namespace: String,
     pub package: String,
     pub binary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 pub fn roles() -> &'static [ReleaseRole] {
@@ -29,7 +31,7 @@ pub fn build_arguments() -> Vec<(String, Vec<String>)> {
         .iter()
         .filter(|role| role.name != "portal")
         .map(|role| {
-            let args = [
+            let mut args: Vec<String> = [
                 "build",
                 "--manifest-path",
                 "src/rust/Cargo.toml",
@@ -46,6 +48,9 @@ pub fn build_arguments() -> Vec<(String, Vec<String>)> {
             .into_iter()
             .map(String::from)
             .collect();
+            if !role.features.is_empty() {
+                args.extend(["--features".into(), role.features.join(",")]);
+            }
             (role.name.clone(), args)
         })
         .collect()

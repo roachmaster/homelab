@@ -8,9 +8,9 @@
 
 use std::path::{Path, PathBuf};
 
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_runtime::GitRunner;
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_runtime::GitRunner;
 use serde_json::Value;
 
 pub fn is_canonical_uuid_str(text: &str) -> bool {

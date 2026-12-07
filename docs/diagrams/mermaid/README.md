@@ -70,7 +70,7 @@ The foundation, local node/discovery/terminal and explicitly stepped counter job
 
 The [module design](../../architecture/foundation-interfaces.md) and [Rust contract sketches](../../architecture/foundation-contracts.md)
 are the source of semantics for these four views. Broader module/port APIs remain **proposed**; the narrow M07 counter lifecycle is
-now [implemented](../../../src/rust/forge-local/JOBS.md). Proposed names are not
+now [implemented](../../../src/rust/control-plane/forge-local/JOBS.md). Proposed names are not
 exported APIs and diagrams do not establish stability. Existing Task, description, I/O, provider and bridge contracts remain
 independent and unchanged.
 

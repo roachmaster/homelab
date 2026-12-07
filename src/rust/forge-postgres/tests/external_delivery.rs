@@ -6,7 +6,7 @@ use forge_postgres::{
     pg_fixture::{pg16_available, DisposablePostgresCluster},
     PgConfig,
 };
-use forge_work_publication::external_delivery::{DeliveryStoreError, ExternalDeliveryStorePort};
+use forge_work::publication::external_delivery::{DeliveryStoreError, ExternalDeliveryStorePort};
 use serde_json::json;
 
 #[test]

@@ -62,7 +62,7 @@ struct RepairSnapshots {
     config: WorkApiConfig,
 }
 
-impl forge_work_publication::delivery_repair::RepairSnapshotsPort for RepairSnapshots {
+impl forge_work::publication::delivery_repair::RepairSnapshotsPort for RepairSnapshots {
     fn native_snapshot(
         &mut self,
         policy: &forge_work::workflow_policy::ProjectWorkflowPolicy,
@@ -99,10 +99,10 @@ impl RepairSubmit {
     }
 }
 
-impl forge_work_publication::delivery_repair::RepairSubmitPort for RepairSubmit {
+impl forge_work::publication::delivery_repair::RepairSubmitPort for RepairSubmit {
     fn submit(
         &mut self,
-        submit: &forge_work_publication::delivery_repair::RepairSubmit,
+        submit: &forge_work::publication::delivery_repair::RepairSubmit,
     ) -> Result<Value, WorkError> {
         let command = forge_work::work_api::WorkSubmit {
             delivery_admission: submit
@@ -146,8 +146,8 @@ pub(super) fn build_delivery_repair(
     config: &WorkApiConfig,
     sessions: &DatabaseSessionFactory,
     service: &Arc<WorkApiService>,
-) -> Result<forge_work_publication::delivery_repair::DeliveryRepairConsumer, WorkError> {
-    let repair_config = forge_work_publication::delivery_repair::DeliveryRepairConfig {
+) -> Result<forge_work::publication::delivery_repair::DeliveryRepairConsumer, WorkError> {
+    let repair_config = forge_work::publication::delivery_repair::DeliveryRepairConfig {
         delivery_enabled: config.delivery_enabled,
         delivery_repair_projects: config.delivery_repair_projects.iter().cloned().collect(),
         project_workflows: config
@@ -173,7 +173,7 @@ pub(super) fn build_delivery_repair(
     let store = crate::delivery_repair_adapter::PgDeliveryRepairStore::from_session(
         sessions.create().map_err(work_err)?,
     );
-    forge_work_publication::delivery_repair::DeliveryRepairConsumer::new(
+    forge_work::publication::delivery_repair::DeliveryRepairConsumer::new(
         repair_config,
         Box::new(RepairSnapshots {
             config: config.clone(),
@@ -215,7 +215,7 @@ impl ExternalWorkflowHook for ExternalPass {
 }
 
 pub(super) struct RepairPass {
-    pub(super) consumer: Mutex<forge_work_publication::delivery_repair::DeliveryRepairConsumer>,
+    pub(super) consumer: Mutex<forge_work::publication::delivery_repair::DeliveryRepairConsumer>,
 }
 
 impl ExternalWorkflowHook for RepairPass {

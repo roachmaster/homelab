@@ -261,6 +261,7 @@ fn steps() -> Steps<World> {
         .given(
             "a caller can supply an in-memory crate containing a raw Command spawn outside allowlisted adapters",
             |w, _| {
+                w.fs.insert("/repo/src/rust/forge-sample/Cargo.toml", "[package]\nname=\"forge-sample\"\n");
                 w.fs.insert(
                     "/repo/src/rust/forge-sample/src/policy.rs",
                     "pub fn bad() { std::process::Command::new(\"ls\"); }\n",
@@ -271,6 +272,7 @@ fn steps() -> Steps<World> {
         .given(
             "a caller can supply an in-memory crate with an aliased spawn after cfg test and a broken file",
             |w, _| {
+                w.fs.insert("/repo/src/rust/forge-sample/Cargo.toml", "[package]\nname=\"forge-sample\"\n");
                 w.fs.insert(
                     "/repo/src/rust/forge-sample/src/lib.rs",
                     "pub mod sneaky;\npub mod broken;\n",

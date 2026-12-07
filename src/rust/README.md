@@ -36,17 +36,17 @@ payload fallback, transport library in core, global enum, global registry or ser
 
 ## Runnable local system
 
-- [`forge-local`](forge-local/README.md) owns explicit node/disk/optional-jobs composition, per-application providers, typed command/result sums and registered command descriptors. It imports the forge-core contracts and selected system modules; no core imports it.
-- [`forge-terminal`](forge-terminal/README.md) supplies the ordinary `forge` binary using the local application and injected console I/O, with core-contract ownership. Its optional `durable-jobs` feature adds a separate Unix `forge-jobs` executable and the selected jobs/store/signal dependencies; those are not mandatory terminal or core dependencies.
+- [`forge-local`](control-plane/forge-local/README.md) owns explicit node/disk/optional-jobs composition, per-application providers, typed command/result sums and registered command descriptors. It imports the forge-core contracts and selected system modules; no core imports it.
+- [`forge_local::terminal`](control-plane/forge-local/TERMINAL.md) supplies the ordinary `forge` binary using the local application and injected console I/O, with core-contract ownership. Its optional `durable-jobs` feature adds a separate Unix `forge-jobs` executable and the selected jobs/store/signal dependencies; those are not mandatory terminal or core dependencies.
 
 ```bash
-cargo run -p forge-terminal -- --help
-cargo run -p forge-terminal -- --node-id desk node.info
-cargo run -p forge-terminal -- --session
-cargo run -p forge-terminal --no-default-features -- node.status
+cargo run -p forge-local -- --help
+cargo run -p forge-local -- --node-id desk node.info
+cargo run -p forge-local -- --session
+cargo run -p forge-local --no-default-features -- node.status
 ```
 
-The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them at assembly. `--no-default-features` omits both modules; add `--features jobs` or `--features disk` to select one. The node module is the `forge-clients` `node` feature. Discovery/help and commands all pass the same bridge. Status means the node client responded, not that all resources are healthy. [Local jobs](forge-local/JOBS.md) are volatile pure counters, not OS processes; only explicit step advances computation. No network or destructive file operations are added.
+The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them at assembly. `--no-default-features` omits both modules; add `--features jobs` or `--features disk` to select one. The node module is the `forge-clients` `node` feature. Discovery/help and commands all pass the same bridge. Status means the node client responded, not that all resources are healthy. [Local jobs](control-plane/forge-local/JOBS.md) are volatile pure counters, not OS processes; only explicit step advances computation. No network or destructive file operations are added.
 
 ## Optional verified access and durable jobs
 
@@ -122,8 +122,8 @@ command remains structural analysis, not a shell or full compiler AST.
 The former demo packages were removed. Current small consumer proofs are the
 [`in_process`](forge-core/examples/in_process.rs) and
 [`task_clients`](forge-core/examples/task_clients.rs) core examples. Normal native
-composition is exercised by [forge-local](forge-local/README.md) and the
-[forge-terminal](forge-terminal/README.md) front door.
+composition is exercised by [forge-local](control-plane/forge-local/README.md) and the
+[terminal adapter](control-plane/forge-local/TERMINAL.md) front door.
 
 The application selects configurations/registrars before constructing resources.
 `Registry<G>` owns metadata and typed groups together; a rejected complete group
@@ -176,7 +176,7 @@ make run NO_DEFAULT_FEATURES=1 ARGS='--help'
 make session ARGS='--cwd "/path with spaces"'
 ```
 
-`run`/`session` always select `forge-terminal`, ignoring `PACKAGE`;
+`run`/`session` always select the `forge-local` terminal, ignoring `PACKAGE`;
 `run` defaults to `--help`. For `session`, `ARGS` holds startup options, not a
 command; the helper appends `--session`. `ARGS` is tokenized with POSIX-style
 quoting by Python, **not evaluated by a shell**: no variable expansion, globbing,
@@ -188,7 +188,7 @@ running terminal, the separate literal-path session grammar still applies.
 
 ```bash
 make asm                                              # forge-clients --lib
-make asm PACKAGE=forge-terminal ASM_TARGET=bin:forge    # concrete application
+make asm PACKAGE=forge-local ASM_TARGET=bin:forge    # concrete application
 make asm PACKAGE=forge-clients FEATURES=node NO_DEFAULT_FEATURES=1
 make asm NATIVE=1                                      # explicit host-CPU tuning
 ```
@@ -254,12 +254,12 @@ cargo test -p forge-core --offline --locked
 cargo test -p forge-local --no-default-features --features disk --offline --locked
 cargo clippy --workspace --all-targets --all-features --offline --locked -- -D warnings
 cargo clippy -p forge-local --all-targets --no-default-features --offline --locked -- -D warnings
-cargo test -p forge-local -p forge-terminal --no-default-features --offline --locked
-cargo clippy -p forge-terminal --all-targets --no-default-features --offline --locked -- -D warnings
+cargo test -p forge-local --no-default-features --offline --locked
+cargo clippy -p forge-local --all-targets --no-default-features --offline --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --offline --locked
-cargo run -p forge-terminal --bin forge --no-default-features --offline --locked -- node.info
-cargo run -p forge-terminal --bin forge --no-default-features --features jobs --offline --locked -- jobs.submit --help
-cargo run -p forge-terminal --bin forge --no-default-features --features disk --offline --locked -- disk.list --help
+cargo run -p forge-local --bin forge --no-default-features --offline --locked -- node.info
+cargo run -p forge-local --bin forge --no-default-features --features jobs --offline --locked -- jobs.submit --help
+cargo run -p forge-local --bin forge --no-default-features --features disk --offline --locked -- disk.list --help
 cargo run -p forge-core --example in_process --offline --locked
 cargo run -p forge-core --example task_clients --offline --locked
 python3 scripts/check_dependencies.py
@@ -315,7 +315,7 @@ the compiled execution type, and tests check each adapter mapping against metada
 
 `forge-local` validates each selected descriptor and derives its route/catalog
 entry from it; duplicate or invalid descriptions do not partially add a binding.
-`forge-terminal` obtains that catalog through admitted `system.commands`, renders
+The terminal adapter obtains that catalog through admitted `system.commands`, renders
 usage/help from it, and keeps explicit typed decoders. Reusable `-h`/`--help` option
 metadata is owned by the terminal, not a field forced into business inputs.
 Help never calls the selected task/client; application startup/factory validation

@@ -63,26 +63,14 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
         json!({
             "name": "forge-local",
             "manifest_path": manifest_path_for(rust_root, "forge-local"),
-            "features": { "default": [], "jobs": [] },
-            "dependencies": [local_dep(rust_root, "forge-ci-common", true)],
-            "targets": [{ "name": "forge-local", "kind": ["lib"] }],
-        }),
-    );
-    pkgs.insert(
-        "forge-terminal".into(),
-        json!({
-            "name": "forge-terminal",
-            "manifest_path": manifest_path_for(rust_root, "forge-terminal"),
             "features": {
                 "default": [],
-                "durable-jobs": ["dep:forge-jobs", "dep:ctrlc", "dep:nix"],
-                "jobs": ["forge-local/jobs"]
+                "jobs": [],
+                "terminal-jenkins": ["jenkins"],
+                "durable-jobs": ["dep:forge-jobs", "dep:ctrlc", "dep:nix"]
             },
-            "dependencies": [
-                local_dep(rust_root, "forge-local", false),
-                local_dep(rust_root, "forge-ci-common", true),
-            ],
-            "targets": [{ "name": "forge-terminal", "kind": ["lib"] }],
+            "dependencies": [local_dep(rust_root, "forge-ci-common", true)],
+            "targets": [{ "name": "forge-local", "kind": ["lib"] }],
         }),
     );
     pkgs.insert(
@@ -234,9 +222,9 @@ pub(crate) fn validate_packages_catches_cycles_and_feature_leaks() {
     local_jobs.get_mut("forge-local").unwrap()["features"]["jobs"] = json!(["forge-jobs"]);
     assert!(validate_packages(&local_jobs, root).is_err());
 
-    let mut term_jobs = base;
-    term_jobs.get_mut("forge-terminal").unwrap()["features"]["jobs"] = json!(["bad"]);
-    assert!(validate_packages(&term_jobs, root).is_err());
+    let mut terminal_jenkins = base;
+    terminal_jenkins.get_mut("forge-local").unwrap()["features"]["terminal-jenkins"] = json!([]);
+    assert!(validate_packages(&terminal_jenkins, root).is_err());
 }
 
 #[test]

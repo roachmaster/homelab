@@ -14,7 +14,7 @@ Preserve frozen receipts; this documentation grants no new permissions.
 ## Native deployment candidate
 
 The v4 deployment source builds both privileged Jenkins verifier entry points and
-their private build helper from the `forge-ci-verifier` crate. `forge-jenkins-install`
+their private build helper from the `forge-ci` package. `forge-jenkins-install`
 provisions Jenkins and Java. `forge-jenkins-setup-ci` installs the executor, jobs,
 and verified binaries. Its `--native-only --execute` mode provisions the
 `forge-native-candidate` job. Provisioning uses a root-owned release directory
@@ -33,7 +33,7 @@ The numbered phase plan expands these stages to 45 branch or 46 main checks.
 The v4 backend commands are `make backend-suites SCOPE=branch` and
 `make backend-suites SCOPE=main`. Profiles v1–v3 remain available to validate
 prior receipts. Records below describe their installation and measurements.
-The [native verifier](../../../src/rust/forge-ci-verifier/README.md) and
+The [native verifier](../../../../rust/control-plane/forge-ci/VERIFIER.md) and
 [agent work log](../../../AGENT_WORK.md) record the qualification and rollout state.
 
 ## Earlier Jenkins profiles and operating records

@@ -6,7 +6,7 @@ use forge_postgres::{
     io_client::workspace_fixture::{assignment, WorkspaceDatabase as Database},
 };
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     Conflict, JobError, JobOutcome, RepairLease, RepairObservation, Settlement, SyncAttempt,
     SyncError, SyncOutcome, Target, Turn,
 };
@@ -198,7 +198,7 @@ fn registered_workspace_proxy_exercises_durable_repair_handoff() {
                 && world.result == Some(Turn::Sync(SyncOutcome::Settled(Settlement::Complete))), "new target was skipped or repair ran again")
         });
     let report = verify(
-        include_str!("../../forge-work-worker/features/workspace_proxy_handoff.feature"),
+        include_str!("../../runtime/forge-work/worker/features/workspace_proxy_handoff.feature"),
         &steps,
     )
     .unwrap();

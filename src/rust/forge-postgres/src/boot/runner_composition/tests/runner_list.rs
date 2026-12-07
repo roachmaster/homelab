@@ -136,7 +136,7 @@ pub(super) fn exercise(
             &forge_work::work_config::native_policy_matches,
         )
         .unwrap();
-    let body = json!({"kind":"work_submit","request_id":"list-fixture","project_alias":"homelab","base_revision":"a".repeat(40),"mode":"plan","agent_profile":"grok-primary","prompt":"Reproduce a retained defect","acceptance_criteria":"Normal Plan admission and retained lineage","idempotency_key":"owned-native-defect","workflow_policy_digest":snapshot["policy_digest"],"task_kind":"defect","defect":{"summary":"Retained native fixture","location":{"repo_path":"src/rust/forge-work/src/work_api.rs","function":"submit","commit":"a".repeat(40)},"observed_behavior":"Owned fixture failure","expected_behavior":"A scoped normal defect task","severity":"high","evidence":"Disposable database fixture","discovering_task_id":ids[0].0}});
+    let body = json!({"kind":"work_submit","request_id":"list-fixture","project_alias":"homelab","base_revision":"a".repeat(40),"mode":"plan","agent_profile":"grok-primary","prompt":"Reproduce a retained defect","acceptance_criteria":"Normal Plan admission and retained lineage","idempotency_key":"owned-native-defect","workflow_policy_digest":snapshot["policy_digest"],"task_kind":"defect","defect":{"summary":"Retained native fixture","location":{"repo_path":"src/rust/runtime/forge-work/src/work_api.rs","function":"submit","commit":"a".repeat(40)},"observed_behavior":"Owned fixture failure","expected_behavior":"A scoped normal defect task","severity":"high","evidence":"Disposable database fixture","discovering_task_id":ids[0].0}});
     let command =
         forge_work::work_api::decode(WorkDestination::Submit, "list-fixture", &body).unwrap();
     let submitted = service

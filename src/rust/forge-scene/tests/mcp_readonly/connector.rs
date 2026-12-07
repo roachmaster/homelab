@@ -1,6 +1,6 @@
 //! Real origin admission followed by the normal scoped query against a scripted SQL client.
 use super::*;
-use forge_mcp_db::http::test_support::wire::Reply;
+use forge_mcp::db::http::test_support::wire::Reply;
 use forge_scene::bdd::verify;
 
 #[derive(Default)]

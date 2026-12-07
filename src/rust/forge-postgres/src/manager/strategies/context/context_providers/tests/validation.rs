@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use forge_work::peer_review::parse_review_target;
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_runtime::GitRunner;
-use forge_work_worker::workspace::WorkspaceLease;
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_runtime::GitRunner;
+use forge_work::worker::workspace::WorkspaceLease;
 use serde_json::{json, Value};
 
 use super::build::valid_jenkins_counter;

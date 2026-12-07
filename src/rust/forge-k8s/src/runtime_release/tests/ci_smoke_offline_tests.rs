@@ -8,13 +8,13 @@ use crate::config::K8sConfig;
 use crate::error::K8sError;
 use crate::port::{HelmRequest, HelmResponse, K3sRequest, K3sResponse};
 use crate::runtime_release::{CompletedBuild, Input, RuntimeRole, SMOKE_RESULTS_ROOT};
-use forge_clients::fs::{FsError, FsRequest, FsResponse, MemoryFsClient};
-use forge_core::io_client::IoClient;
 use forge_ci_common::native_policy::{
     native_coverage, native_phases_for_scope, native_policy_sha256, native_stage_evidence,
 };
 use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use forge_ci_common::release_inputs::roles;
+use forge_clients::fs::{FsError, FsRequest, FsResponse, MemoryFsClient};
+use forge_core::io_client::IoClient;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -362,7 +362,7 @@ impl IoClient for DynamicK3s {
                         "--offline",
                         "--release",
                         "-p",
-                        "forge-ci-service",
+                        "forge-ci",
                         "--bin",
                         "forge-ci-service",
                     ];

@@ -15,13 +15,13 @@ use crate::publication_store_adapter::PgPublicationStore;
 use crate::review_store::PgReviewStore;
 use crate::usage_store_adapter::PgUsageStore;
 use crate::work_store::ReviewPolicy;
+use forge_ci_common::config::JenkinsConfig;
 use forge_clients::boot::FACADE_BINDING;
 use forge_clients::git::GIT_BINDING as CLIENT_GIT_BINDING;
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use forge_ci_common::config::JenkinsConfig;
 use std::error::Error;
 use std::fmt;
 use std::path::{Component, PathBuf};
@@ -35,8 +35,8 @@ pub const FS_BINDING: &str = "forge.postgres.fs";
 /// Store bindings owned by upstream capability crates and provided by `forge-postgres`.
 pub const WORK_STORE_BINDING: &str = forge_work::boot::STORE_BINDING;
 pub const WORK_EXTERNAL_BINDING: &str = forge_work::boot::EXTERNAL_BINDING;
-pub const WORKER_STORE_BINDING: &str = forge_work_worker::boot::STORE_BINDING;
-pub const PUBLICATION_STORE_BINDING: &str = forge_work_publication::boot::STORE_BINDING;
+pub const WORKER_STORE_BINDING: &str = forge_work::worker::boot::STORE_BINDING;
+pub const PUBLICATION_STORE_BINDING: &str = forge_work::publication::boot::STORE_BINDING;
 pub const CI_EVENT_STORE_BINDING: &str = forge_ci_common::boot::STORE_BINDING;
 pub const USAGE_STORE_BINDING: &str = forge_usage::boot::STORE_BINDING;
 

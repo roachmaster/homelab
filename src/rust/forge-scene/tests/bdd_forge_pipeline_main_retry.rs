@@ -1,7 +1,7 @@
 //! Exercise the real post-merge coordinator over the shared in-memory ports.
 
 #[allow(dead_code)]
-#[path = "../../forge-work-publication/tests/support/post_merge.rs"]
+#[path = "../../runtime/forge-work/publication/tests/support/post_merge.rs"]
 mod fixture;
 
 use fixture::{Reply, World as PostMergeWorld};

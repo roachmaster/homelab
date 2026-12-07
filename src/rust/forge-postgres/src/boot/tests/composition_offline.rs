@@ -31,16 +31,16 @@ use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_core::task::Task;
+use forge_work::publication::artifact_source::GitArtifactGitPort;
+use forge_work::publication::publication_clients::{CommandExecutor, PublicationResult};
+use forge_work::publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
 use forge_work::work_api::{
     WorkCancel, WorkCommand, WorkDestination, WorkResume, WorkReviewDecide,
 };
 use forge_work::work_config::{parse_work_config, WorkApiConfig};
-use forge_work_publication::artifact_source::GitArtifactGitPort;
-use forge_work_publication::publication_clients::{CommandExecutor, PublicationResult};
-use forge_work_publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
-use forge_work_worker::config::WorkerConfig;
-use forge_work_worker::config_profile::{AccountConfig, DatabaseConfig};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::config::WorkerConfig;
+use forge_work::worker::config_profile::{AccountConfig, DatabaseConfig};
+use forge_work::worker::workspace_sync::{
     Assignment, SyncOutcome, SyncScope, Turn, WorkspaceLedger,
 };
 use serde_json::json;
@@ -198,7 +198,7 @@ impl JenkinsObserverPort for NoopObserver {
         _expected: &serde_json::Value,
     ) -> Result<
         Option<(String, serde_json::Value)>,
-        forge_work_publication::jenkins_observer::JenkinsObserverError,
+        forge_work::publication::jenkins_observer::JenkinsObserverError,
     > {
         Ok(None)
     }
@@ -207,7 +207,7 @@ impl JenkinsObserverPort for NoopObserver {
         _job: &str,
         _endpoint: &str,
         _parameters: &[String],
-    ) -> Result<(), forge_work_publication::jenkins_observer::JenkinsObserverError> {
+    ) -> Result<(), forge_work::publication::jenkins_observer::JenkinsObserverError> {
         Ok(())
     }
 }
@@ -620,7 +620,7 @@ fn publication_and_main_verification_composition_run_offline() {
     let jenkins_json = tmp.0.join("jenkins.json");
     std::fs::write(&jenkins_bin, b"abc").unwrap();
     std::fs::set_permissions(&jenkins_bin, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let params: Vec<serde_json::Value> = forge_work_publication::trusted_delivery::PARAMETERS
+    let params: Vec<serde_json::Value> = forge_work::publication::trusted_delivery::PARAMETERS
         .iter()
         .map(|item| json!(item))
         .collect();

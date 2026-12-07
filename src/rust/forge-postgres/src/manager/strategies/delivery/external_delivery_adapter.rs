@@ -13,10 +13,10 @@
 //! disposable PostgreSQL as the real scoped reconciler role.
 
 use forge_core::provider::Factory;
-use forge_work_publication::external_delivery::{
+use forge_work::publication::external_delivery::{
     BranchUpsert, DeliveryStoreError, ExternalDeliveryLease, ExternalDeliveryStorePort,
 };
-use forge_work_worker::agent_branch::{BranchError, BranchProviderPort};
+use forge_work::worker::agent_branch::{BranchError, BranchProviderPort};
 use serde_json::Value;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
@@ -45,8 +45,9 @@ fn map_delivery_error(error: AdapterError, delivery: bool) -> DeliveryStoreError
 }
 
 fn lease_identity(lease: &ExternalDeliveryLease) -> Result<(Uuid, i32, Uuid), DeliveryStoreError> {
-    let generation = forge_work_publication::delivery_stores::lease_generation(lease.generation)
-        .ok_or_else(|| DeliveryStoreError::Store("Invalid delivery lease generation".into()))?;
+    let generation =
+        forge_work::publication::delivery_stores::lease_generation(lease.generation)
+            .ok_or_else(|| DeliveryStoreError::Store("Invalid delivery lease generation".into()))?;
     Ok((
         parse_uuid(&lease.action_id)?,
         generation,

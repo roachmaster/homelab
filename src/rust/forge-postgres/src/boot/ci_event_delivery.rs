@@ -8,11 +8,11 @@ use forge_ci_common::config::JenkinsConfig;
 use forge_ci_common::emitter::InProcessJenkinsEmitter;
 use forge_ci_common::events::JenkinsEventEmit;
 use forge_ci_common::store::JenkinsStorePort;
-use forge_work_publication::durable_files::{effective_uid, read_private};
-use forge_work_publication::jenkins_lifecycle::JenkinsEventEmitter;
-use forge_work_publication::native_jenkins::SharedEventLookup;
-use forge_work_publication::publication_config::PublicationConfig;
-use forge_work_publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
+use forge_work::publication::durable_files::{effective_uid, read_private};
+use forge_work::publication::jenkins_lifecycle::JenkinsEventEmitter;
+use forge_work::publication::native_jenkins::SharedEventLookup;
+use forge_work::publication::publication_config::PublicationConfig;
+use forge_work::publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
 use serde_json::Value;
 
 use super::DatabaseSessionFactory;
@@ -158,12 +158,12 @@ impl JenkinsObserverPort for SharedCiObserver {
         expected: &Value,
     ) -> Result<
         Option<(String, Value)>,
-        forge_work_publication::jenkins_observer::JenkinsObserverError,
+        forge_work::publication::jenkins_observer::JenkinsObserverError,
     > {
         self.0
             .lock()
             .map_err(|_| {
-                forge_work_publication::jenkins_observer::JenkinsObserverError::Unavailable(
+                forge_work::publication::jenkins_observer::JenkinsObserverError::Unavailable(
                     "observer lock unavailable".into(),
                 )
             })?
@@ -174,11 +174,11 @@ impl JenkinsObserverPort for SharedCiObserver {
         job: &str,
         endpoint: &str,
         parameters: &[String],
-    ) -> Result<(), forge_work_publication::jenkins_observer::JenkinsObserverError> {
+    ) -> Result<(), forge_work::publication::jenkins_observer::JenkinsObserverError> {
         self.0
             .lock()
             .map_err(|_| {
-                forge_work_publication::jenkins_observer::JenkinsObserverError::Unavailable(
+                forge_work::publication::jenkins_observer::JenkinsObserverError::Unavailable(
                     "observer lock unavailable".into(),
                 )
             })?

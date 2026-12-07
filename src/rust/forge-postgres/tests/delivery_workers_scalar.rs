@@ -8,8 +8,8 @@ use forge_postgres::{
     reconciler::ReconcilerApi,
     PgConfig,
 };
-use forge_work_publication::ci_contract::CiGateContractFactory;
-use forge_work_publication::delivery_stores::{
+use forge_work::publication::ci_contract::CiGateContractFactory;
+use forge_work::publication::delivery_stores::{
     DeliveryStorePort, DeliveryVerificationStore, PostMergeStorePort,
 };
 use serde_json::{json, Value};
@@ -399,7 +399,7 @@ fn assert_observed_main_retry(outcome: ReplacementOutcome) {
                 .enumerate()
                 .map(|(index, argv)| { json!({"index": index, "argv": argv, "returncode": 0}) })
                 .collect::<Vec<_>>());
-            let witness = forge_work_publication::ci_phases::event_stage_evidence_for_profile(
+            let witness = forge_work::publication::ci_phases::event_stage_evidence_for_profile(
                 profile,
                 "main",
                 &receipt["checks"],

@@ -10,7 +10,7 @@ use forge_postgres::external_delivery_adapter::PgExternalDeliveryStore;
 use forge_postgres::io_client::{StatementKind, TransactionMode};
 use forge_postgres::{AdapterError, PgConfig};
 use forge_scene::bdd::{ensure, Steps};
-use forge_work_publication::external_delivery::{
+use forge_work::publication::external_delivery::{
     DeliveryStoreError, ExternalDeliveryLease, ExternalDeliveryStorePort,
 };
 use serde_json::{json, Value};

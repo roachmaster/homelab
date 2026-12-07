@@ -9,7 +9,7 @@ use forge_work::event_delivery::{
     delivery_advice::{Advice, WatchedClaim},
     DeliveryError, DeliveryEvent, DeliveryKind,
 };
-use forge_work_worker::{error::WorkerError, lease::Lease, ports_store::WorkDeliveryPort};
+use forge_work::worker::{error::WorkerError, lease::Lease, ports_store::WorkDeliveryPort};
 use std::time::Duration;
 use uuid::Uuid;
 

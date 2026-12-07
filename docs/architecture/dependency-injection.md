@@ -80,7 +80,7 @@ The generic associated lease type deliberately supports borrowed ownership. It i
 The durable-jobs consumer now uses this concrete pattern: an acquired
 `Arc<dyn JobStore>` is injected into the authenticated bridge and bound to the
 worker recipe after freeze. Its `JobStore` contract requires `Send + Sync`.
-The [Unix executable](../../src/rust/forge-terminal/src/bin/forge-jobs.rs) selects
+The [Unix executable](../../src/rust/control-plane/forge-local/src/bin/forge-jobs.rs) selects
 the operator verifier and private store, then retains and shuts down the owned
 worker. This does not require a generic registry of unrelated runtime services.
 Explicit typed assembly and diagnostic binding identities coexist without `Any`

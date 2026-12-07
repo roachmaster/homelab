@@ -112,7 +112,7 @@ bootstrap registry into an automatic graph executor.
 
 Proof covers node-provider replacement without task edits, missing/conflicting group failures before creation, earlier-client cleanup after later startup failure, unknown/mismatched routing before effects, per-session native cwd and failed-cd preservation, actual terminal process execution, error codes and safe output. Compile-time node-only builds omit the disk module; the earlier pure consumer still omits the whole kernel package. No six-core-library API changed.
 
-This is **not** production health, authentication, bounded directory listings, networking, remote execution or a bootable Pi OS. Node status reports only this client's response and instance uptime. The local jobs checkpoint below follows this; an authenticated remote boundary remains separately scoped. [Run instructions](../../src/rust/forge-terminal/README.md) · [Assembly contract](../../src/rust/forge-local/README.md).
+This is **not** production health, authentication, bounded directory listings, networking, remote execution or a bootable Pi OS. Node status reports only this client's response and instance uptime. The local jobs checkpoint below follows this; an authenticated remote boundary remains separately scoped. [Run instructions](../../src/rust/control-plane/forge-local/TERMINAL.md) · [Assembly contract](../../src/rust/control-plane/forge-local/README.md).
 
 ## Independent command description checkpoint — implemented
 
@@ -128,7 +128,7 @@ schema/parser or automatic execution. Pure tasks remain metadata-free. See the
 
 ## Bounded local jobs checkpoint — implemented
 
-The optional [forge-local jobs module](../../src/rust/forge-local/JOBS.md) provides
+The optional [forge-local jobs module](../../src/rust/control-plane/forge-local/JOBS.md) provides
 submit/inspect/list/step/cancel for a pure counter. Typed configuration and registrar
 stage its factory before freeze; a singleton owns the ready service. Bounded
 volatile records, owner isolation, intent replay/conflict/retention, time checkpoints

@@ -1,7 +1,7 @@
 //! The supervisor role reads active intents and acquires one irreversible Pod binding per lease.
 use crate::{boot::DatabaseSessionFactory, AdapterError};
 use forge_core::{io_client::IoClient, provider::Factory};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     GrantStoreRequest, GrantStoreResult, PendingWriter, WriterIntent,
 };
 use uuid::Uuid;

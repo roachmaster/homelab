@@ -7,7 +7,7 @@ design; several narrower capabilities now exist with different public names:
 | Sketch area | Actual implementation to use |
 | --- | --- |
 | Verified access | [`forge_core::access::{Verifier, AuthenticatedBoundary, Context, Grant, RoutePolicy}`](../../src/rust/forge-core/src/access.rs): verified subject, bounded call deadline and exact-route grants; no generic delegation/federation contract |
-| Explicitly stepped jobs | [`forge-local` counter](../../src/rust/forge-local/JOBS.md): volatile, owner-scoped and manually progressed |
+| Explicitly stepped jobs | [`forge-local` counter](../../src/rust/control-plane/forge-local/JOBS.md): volatile, owner-scoped and manually progressed |
 | Durable jobs | [`forge-jobs`](../../src/rust/forge-jobs/README.md): bounded sum work, committed file-store receipts, leased worker attempts and restart recovery; not the generic `JobProgram` API below |
 | Remote conversation | [`forge-remote`](../../src/rust/forge-remote/src/lib.rs), [HTTPS boundary](remote-node-info.md) and [configured agent composition](../../src/rust/authoring/forge-agent/src/boot/host/server.rs): typed node/project/source calls and explicitly granted managed writes, not arbitrary remote jobs |
 

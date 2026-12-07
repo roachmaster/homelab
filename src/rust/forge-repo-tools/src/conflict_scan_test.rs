@@ -55,12 +55,12 @@ fn classifies_manual_human_edit_as_preserve() {
     let input = ConflictScanInput::new("main", "feature/agy").unwrap();
     let mut edits = BTreeMap::new();
     edits.insert(
-        "src/rust/forge-work/src/policy.rs".into(),
+        "src/rust/runtime/forge-work/src/policy.rs".into(),
         human_edit("Leonardo Rocha", "Tune live timeout threshold"),
     );
     let facts = ConflictFacts {
         merge_base: "a".repeat(40),
-        conflicted_paths: vec!["src/rust/forge-work/src/policy.rs".into()],
+        conflicted_paths: vec!["src/rust/runtime/forge-work/src/policy.rs".into()],
         base_side_edits: edits,
         semantic_collisions: BTreeSet::new(),
     };
@@ -85,10 +85,10 @@ fn classifies_manual_human_edit_as_preserve() {
 fn classifies_task_owned_without_human_edit_as_replay_task() {
     let mut input = ConflictScanInput::new("main", "feature/agy").unwrap();
     input.task_id = Some("task-42".into());
-    input.task_owned_paths = vec!["src/rust/forge-work/src/new_feature.rs".into()];
+    input.task_owned_paths = vec!["src/rust/runtime/forge-work/src/new_feature.rs".into()];
     let mut edits = BTreeMap::new();
     edits.insert(
-        "src/rust/forge-work/src/new_feature.rs".into(),
+        "src/rust/runtime/forge-work/src/new_feature.rs".into(),
         HumanEditEvidence {
             commit: "c".repeat(40),
             author: "codex-worker".into(),
@@ -98,7 +98,7 @@ fn classifies_task_owned_without_human_edit_as_replay_task() {
     );
     let facts = ConflictFacts {
         merge_base: "a".repeat(40),
-        conflicted_paths: vec!["src/rust/forge-work/src/new_feature.rs".into()],
+        conflicted_paths: vec!["src/rust/runtime/forge-work/src/new_feature.rs".into()],
         base_side_edits: edits,
         semantic_collisions: BTreeSet::new(),
     };
@@ -115,14 +115,14 @@ fn classifies_task_owned_without_human_edit_as_replay_task() {
 fn classifies_shared_semantic_and_marks_needs_judgment() {
     let mut input = ConflictScanInput::new("main", "feature/agy").unwrap();
     input.task_id = Some("task-99".into());
-    input.task_owned_paths = vec!["src/rust/forge-work/src/router.rs".into()];
+    input.task_owned_paths = vec!["src/rust/runtime/forge-work/src/router.rs".into()];
     let mut edits = BTreeMap::new();
     edits.insert(
-        "src/rust/forge-work/src/router.rs".into(),
+        "src/rust/runtime/forge-work/src/router.rs".into(),
         human_edit("Leonardo Rocha", "Refactor dispatch priority"),
     );
     edits.insert(
-        "src/rust/forge-work/src/shared.rs".into(),
+        "src/rust/runtime/forge-work/src/shared.rs".into(),
         HumanEditEvidence {
             commit: "d".repeat(40),
             author: "forge-bot".into(),
@@ -131,12 +131,12 @@ fn classifies_shared_semantic_and_marks_needs_judgment() {
         },
     );
     let mut collisions = BTreeSet::new();
-    collisions.insert("src/rust/forge-work/src/router.rs".into());
+    collisions.insert("src/rust/runtime/forge-work/src/router.rs".into());
     let facts = ConflictFacts {
         merge_base: "a".repeat(40),
         conflicted_paths: vec![
-            "src/rust/forge-work/src/router.rs".into(),
-            "src/rust/forge-work/src/shared.rs".into(),
+            "src/rust/runtime/forge-work/src/router.rs".into(),
+            "src/rust/runtime/forge-work/src/shared.rs".into(),
         ],
         base_side_edits: edits,
         semantic_collisions: collisions,

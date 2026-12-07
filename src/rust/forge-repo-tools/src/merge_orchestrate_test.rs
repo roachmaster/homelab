@@ -57,7 +57,7 @@ fn generated_only_builds_regenerate_step() {
 fn manual_change_preserves_by_default_and_reconciles_on_ci_signal() {
     let ctx = base_ctx(
         vec![ClassifiedConflict {
-            path: "src/rust/forge-work/src/policy.rs".into(),
+            path: "src/rust/runtime/forge-work/src/policy.rs".into(),
             class: ConflictClass::ManualChange,
             action: ConflictAction::Preserve,
             evidence: ConflictEvidence {
@@ -106,7 +106,7 @@ fn mixed_task_owned_and_generated_preserves_order() {
                 },
             },
             ClassifiedConflict {
-                path: "src/rust/forge-work/src/owned.rs".into(),
+                path: "src/rust/runtime/forge-work/src/owned.rs".into(),
                 class: ConflictClass::TaskOwned,
                 action: ConflictAction::ReplayTask,
                 evidence: ConflictEvidence {
@@ -141,7 +141,7 @@ fn shared_semantic_emits_sole_escalation_step_with_zero_mutations() {
                 },
             },
             ClassifiedConflict {
-                path: "src/rust/forge-work/src/router.rs".into(),
+                path: "src/rust/runtime/forge-work/src/router.rs".into(),
                 class: ConflictClass::SharedSemantic,
                 action: ConflictAction::EscalateAsDecision,
                 evidence: ConflictEvidence {

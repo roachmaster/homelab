@@ -53,7 +53,7 @@ fn fallback_branch(project: &str, profile: &str) -> Result<Value, WorkError> {
     // projection. A current admission override is not evidence for an old task.
     let branch =
         forge_work::work_config::default_agent_branch(profile).map_err(WorkError::store)?;
-    let scope = forge_work_worker::agent_branch::branch_scope_for_branch(&branch)
+    let scope = forge_work::worker::agent_branch::branch_scope_for_branch(&branch)
         .map_err(|_| WorkError::store("Invalid branch state"))?;
     Ok(
         json!({"project_alias":project,"agent_profile":profile,"branch_name":branch,"branch_scope":scope,"head_commit_sha":null,"fetched_main_sha":null,"fetched_main_at":null,"sync_status":"unknown","conflict_paths":[],"cache_status":"unknown","cache_updated_at":null,"last_task_id":null,"last_correlation_id":null,"reservation_status":"idle","active_scope_kind":null,"active_scope_id":null,"active_root_task_id":null,"active_task_id":null,"active_pr_url":null,"reservation_epoch":0,"reservation_blocker":null}),
@@ -184,8 +184,8 @@ pub(crate) fn correlation(
         )
         .map_err(work_err)?;
     Ok(
-        forge_work_publication::pipeline_projection::project_correlation_cicd(
-            forge_work_publication::pipeline_projection::CorrelationParams {
+        forge_work::publication::pipeline_projection::project_correlation_cicd(
+            forge_work::publication::pipeline_projection::CorrelationParams {
                 correlation_id: task.correlation.to_string(),
                 branch_state: Some(branch),
                 waiting_on_branch_owner: waiting,

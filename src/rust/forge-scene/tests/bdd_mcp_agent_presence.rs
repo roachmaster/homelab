@@ -1,7 +1,7 @@
 //! Drive the authenticated gateway over loopback with actual private credentials
 //! and SQLite. Only the PostgreSQL and runner boundaries are replaced.
 #![cfg(target_os = "linux")]
-use forge_mcp_db as mcp;
+use forge_mcp::db as mcp;
 use mcp::http::test_support::oauth::*;
 use mcp::http::test_support::wire::{request, transact, Reply};
 use mcp::{
@@ -529,6 +529,6 @@ fn authenticated_presence_and_credentials_over_loopback() {
         .given("the MCP gateway can bind each verified token or OAuth grant to one canonical principal", credential_stores)
         .when("two callers invoke MCP tools concurrently under different principals", concurrent_calls)
         .then("each request executes strictly under its own subject scope and idempotency namespace", check_subject_binding);
-    let feature = include_str!("../../forge-mcp-db/features/agent_presence_and_auth.feature");
+    let feature = include_str!("../../control-plane/forge-mcp/src/db/features/agent_presence_and_auth.feature");
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 6);
 }

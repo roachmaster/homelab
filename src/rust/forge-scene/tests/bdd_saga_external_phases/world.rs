@@ -97,7 +97,7 @@ fn external_store(db: &SharedDb, retries: bool) -> ExternalWorkflowStore {
         None,
         None,
         Some(Arc::new(
-            forge_work_publication::external_verification::CiGateVerification,
+            forge_work::publication::external_verification::CiGateVerification,
         )),
     )
 }
@@ -377,7 +377,7 @@ impl World {
             "gate_manifest_sha256": "f".repeat(64),
             "branch_scope": "detached",
             "protected_gate_changes": [],
-            "verification_profile": forge_work_publication::ci_contract::LEGACY_PROFILE,
+            "verification_profile": forge_work::publication::ci_contract::LEGACY_PROFILE,
             "identity_protocol": "content-v2",
             "prepare_action_id": prepare_id,
             "content_identity": {
@@ -414,7 +414,7 @@ impl World {
             json!({"receipt": {
                 "version":1,"provider":"jenkins","expected_main":BASE,"action_id":action_id,
                 "project_alias":PROJECT,"workflow_id":self.workflow_id,"check_receipt_sha256":"d".repeat(64),
-                "verification_profile":forge_work_publication::ci_contract::LEGACY_PROFILE,
+                "verification_profile":forge_work::publication::ci_contract::LEGACY_PROFILE,
                 "candidate_commit": CANDIDATE_COMMIT,
                 "candidate_tree": CANDIDATE_TREE,
                 "gate_manifest_sha256": "f".repeat(64),

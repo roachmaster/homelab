@@ -3,7 +3,7 @@
 mod config;
 use forge_clients::git::GitClient;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_publication::{
+use forge_work::publication::{
     boot::memory::FakeStore,
     delivery_ops::create_source_observer,
     publication_clients::{
@@ -364,7 +364,7 @@ fn protected_release_ref_is_advanced_and_ambiguous_replies_are_reconciled() {
         .then("Forge records the conflict or divergence and keeps the release branch at its current state",|w,_|{
             let id=w.verification.unwrap();
             ensure(w.results[0].is_err() && w.store.release_candidate(id).is_some_and(|c| c["release"]==w.divergent)
-                && w.store.release_source_results(id)==[(Some(forge_work_publication::delivery_stores::ReleaseRefOutcome::DifferentRef),Some(w.divergent.clone()))]
+                && w.store.release_source_results(id)==[(Some(forge_work::publication::delivery_stores::ReleaseRefOutcome::DifferentRef),Some(w.divergent.clone()))]
                 && w.head("refs/heads/release")==w.divergent && w.writes().is_empty(), "divergence must preserve both main admission and the original release")
         })
         .then("the same release event enters bounded recovery without starting a K3s deployment", |w,_|{
@@ -430,7 +430,7 @@ fn a_lost_response_after_our_own_success_is_reconciled_without_republishing() {
 
 #[test]
 fn loss_of_the_repository_identity_before_submission_preserves_the_write_budget() {
-    use forge_work_publication::delivery_stores::ReleaseRefOutcome;
+    use forge_work::publication::delivery_stores::ReleaseRefOutcome;
     let mut w = World::default();
     w.setup(true, Race::MissingRepository, true).unwrap();
     for _ in 0..4 {

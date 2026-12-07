@@ -125,9 +125,10 @@ fn deploy_tree_contains_no_python_runtime_or_unit_invocations() {
 #[test]
 fn every_required_hosted_check_runs_for_all_pull_request_paths() {
     let root = repo_root();
-    let source =
-        fs::read_to_string(root.join("src/rust/forge-work-publication/src/verification.rs"))
-            .unwrap();
+    let source = fs::read_to_string(
+        root.join("src/rust/runtime/forge-work/publication/src/verification.rs"),
+    )
+    .unwrap();
     let decl = source
         .split("DEFAULT_REQUIRED_HOSTED_CHECKS")
         .nth(1)
@@ -683,13 +684,18 @@ fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
     )
     .is_err());
 
-    let admission =
-        fs::read_to_string(root.join("src/rust/forge-ci-verifier/src/admission.rs")).unwrap();
+    let admission = fs::read_to_string(
+        root.join("src/rust/control-plane/forge-ci/src/verifier/admission/admit.rs"),
+    )
+    .unwrap();
     assert!(
         admission.contains("portal_artifact_export_required_on_main"),
         "verifier admission must fail closed when main omits portal_artifact_export"
     );
-    let host = fs::read_to_string(root.join("src/rust/forge-ci-verifier/src/host/lifecycle.rs")).unwrap();
+    let host = fs::read_to_string(
+        root.join("src/rust/control-plane/forge-ci/src/verifier/host/lifecycle.rs"),
+    )
+    .unwrap();
     assert!(
         host.contains("portal_artifact_export_required_on_main"),
         "verifier host must enforce portal_artifact_export on main"

@@ -19,9 +19,9 @@ use forge_work::model_route::{BinaryProofPort, QuotaProofPort};
 use forge_work::quota_diagnostics::quota_diagnostic;
 use forge_work::strict_json::parse_strict;
 use forge_work::work_error::WorkError;
+use forge_work::worker::config::{parse_config, verify_recipe};
+use forge_work::worker::lease::Lease;
 use forge_work::workflow_policy::WorkflowCatalog;
-use forge_work_worker::config::{parse_config, verify_recipe};
-use forge_work_worker::lease::Lease;
 use serde_json::{json, Value};
 use uuid::Uuid;
 

@@ -6,7 +6,7 @@ use forge_postgres::{
     boot::DatabaseSessionFactory, external_delivery_adapter::PgExternalDeliveryStoreFactory,
     io_client::TransactionMode, PgConfig,
 };
-use forge_work_publication::external_delivery::{DeliveryStoreError, ExternalDeliveryStorePort};
+use forge_work::publication::external_delivery::{DeliveryStoreError, ExternalDeliveryStorePort};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;

@@ -6,7 +6,7 @@ mod fixture;
 
 use fixture::Fixture;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_publication::external_delivery::{
+use forge_work::publication::external_delivery::{
     DeliveryStoreError, ExternalDeliveryLease, ExternalDeliveryStorePort,
 };
 use serde_json::{json, Value};

@@ -3,7 +3,7 @@ phase: baseline
 image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
 cliSha256: df8abb2cbdec63537fef6ff2dc4b9cc5791b5de73630dfcc0e6c83339d18d6c9
 assignment: >-
-  Implement one small coverage batch for src/rust/forge-work-worker on feature/agy.
+  Implement one small coverage batch for src/rust/runtime/forge-work/worker on feature/agy.
   Read AGENTS.md and .agents/skills/improve-forge-coverage/SKILL.md.
   Extend runner/context_test.rs or the existing runner tests using the real
   CommandRunnerProvider and the existing Sessions recorder.

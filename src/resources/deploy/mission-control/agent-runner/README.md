@@ -602,7 +602,7 @@ review compares the complete change against actual main, including inherited
 unapproved code. Migration25 supplies these events, merge-failure transitions and
 the authenticated build-context reader without changing frozen execution recipes.
 The worker's optional `build_results_root` injects a validated artifact reader;
-`forge-build-info status` and paginated `logs` (`src/rust/forge-work-worker/src/bin/forge-build-info.rs`) expose only that repair's sanitized
+`forge-build-info status` and paginated `logs` (`src/rust/runtime/forge-work/worker/src/bin/forge-build-info.rs`) expose only that repair's sanitized
 immutable evidence. The raw results directory is masked from the model.
 Migration24's scoped context/status APIs supply actual workflow/task correlation
 and cancellation state without granting reconciler table access. Journals precede
@@ -755,7 +755,7 @@ command runner. The agent uses the provisioned command helper in its attempt
 scratch to publish a public plan first, then observable milestone summaries.
 The trusted parent validates strict bounded reports and persists idempotent
 checkpoint events; database credentials and attempt tokens remain parent-owned.
-The installer provisions the `forge-report-progress` binary (`src/rust/forge-work-worker/src/bin/forge-report-progress.rs`).
+The installer provisions the `forge-report-progress` binary (`src/rust/runtime/forge-work/worker/src/bin/forge-report-progress.rs`).
 
 The portal reads whitelisted public progress through `ide.work.events`, keeps the
 current attempt's plan and latest20 milestones, and loads finished-task history.

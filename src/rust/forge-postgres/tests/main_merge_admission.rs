@@ -2,7 +2,7 @@
 #![cfg(feature = "test-support")]
 
 use forge_postgres::PgConfig;
-use forge_work_publication::external_delivery::ExternalDeliveryStorePort;
+use forge_work::publication::external_delivery::ExternalDeliveryStorePort;
 use serde_json::json;
 use std::sync::Barrier;
 
@@ -98,7 +98,7 @@ fn pending_main_denies_both_roots_and_failed_main_admits_only_its_recorded_repai
 #[test]
 fn release_work_queue_does_not_unlock_main_until_the_observed_delta_is_persisted() {
     use forge_postgres::delivery_workers_adapter::PgDeliveryWorkers;
-    use forge_work_publication::delivery_stores::{DeliveryStorePort, ObservedReleaseCandidate};
+    use forge_work::publication::delivery_stores::{DeliveryStorePort, ObservedReleaseCandidate};
     let Some(f) = Fixture::start(&["first", "second"]) else {
         return;
     };
@@ -427,7 +427,7 @@ fn deadline_observer_keeps_the_project_until_a_changed_main_is_independently_reg
     );
     // The real protected source observer registers the current Git OID. Its
     // verification still controls all later Main admission.
-    use forge_work_publication::delivery_stores::DeliveryStorePort;
+    use forge_work::publication::delivery_stores::DeliveryStorePort;
     let db = forge_postgres::delivery_workers_adapter::PgDeliveryWorkers::new(PgConfig {
         host: f.cluster.root.display().to_string(),
         user: "forge_coding_reconciler".into(),
@@ -505,7 +505,7 @@ fn release_source_attempts(
     tree: &str,
     base: &str,
 ) {
-    use forge_work_publication::delivery_stores::{
+    use forge_work::publication::delivery_stores::{
         DeliveryStorePort, ReleaseRefAttempt, ReleaseRefOutcome,
     };
     let new = || ReleaseRefAttempt {

@@ -1,4 +1,4 @@
-//! forge-work-worker's store ports, implemented over the typed
+//! forge_work::worker's store ports, implemented over the typed
 //! WorkerApi surface. Conversions live here: the adapter's
 //! Uuid-shaped ids become the domain's strings (the Python Lease
 //! shape), and AdapterError maps onto WorkerError's store family
@@ -11,10 +11,10 @@ use crate::worker::{
     RenewStatus as PgStatus, ResultManifest as PgManifest, StopProof as PgProof, WorkerApi,
 };
 use crate::worker_context::NativeDeliveryContext as PgDelivery;
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::lease::Lease;
-use forge_work_worker::ports_store::{ExecutionContextPort, WorkerStorePort};
-use forge_work_worker::types::{
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::lease::Lease;
+use forge_work::worker::ports_store::{ExecutionContextPort, WorkerStorePort};
+use forge_work::worker::types::{
     AdvertisedProfile, AdvertisedProject, NativeDeliveryContext, PublishReceipt, PublishResult,
     RenewDeadline, RenewStatus, ResultManifest, StopProof,
 };

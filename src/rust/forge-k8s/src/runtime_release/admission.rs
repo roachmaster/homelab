@@ -47,7 +47,7 @@ impl RuntimeRole {
     const fn package(self) -> &'static str {
         match self {
             Self::PgProxy => "forge-postgres",
-            Self::Ci => "forge-ci-service",
+            Self::Ci => "forge-ci",
             Self::EventRelay => "forge-postgres",
             Self::ProxyBootstrap => "forge-k8s",
             Self::WorkspaceControl => "forge-host",
@@ -268,6 +268,8 @@ pub(super) fn completed_build(
     ];
     if input.role == RuntimeRole::EventRelay {
         args.extend(["--features", "jetstream"]);
+    } else if input.role == RuntimeRole::WorkspaceControl {
+        args.extend(["--no-default-features", "--features", "host"]);
     }
     let image = container["image"]
         .as_str()

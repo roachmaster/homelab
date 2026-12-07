@@ -19,15 +19,15 @@ use forge_core::provider::Factory;
 use forge_usage::collector::UsagePollStore;
 use forge_usage::store::{RefreshOutcome, UsageStorePort};
 use forge_work::event_delivery::consumer::{ClaimDisposition, ClaimTask};
-use forge_work_worker::branch::AgentBranchUpsert;
-use forge_work_worker::ports_store::{
+use forge_work::worker::branch::AgentBranchUpsert;
+use forge_work::worker::ports_store::{
     BranchPort, ExecutionContextPort, ReconcilerPort, WorkerStorePort,
 };
-use forge_work_worker::review_ports::ReviewStorePort;
-use forge_work_worker::types::{
+use forge_work::worker::review_ports::ReviewStorePort;
+use forge_work::worker::types::{
     AdvertisedProfile, AdvertisedProject, RecoveryLease, RenewStatus, ResultManifest, StopProof,
 };
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     Assignment, Conflict, GrantStoreRequest, JobOutcome, Repair, RepairLease, RepairStage,
     RepairStore, SyncAttempt, SyncScope, SyncStoreRequest, Target, WorkspaceLedger,
 };
@@ -52,7 +52,7 @@ fn session(sessions: &ScriptedSessionProvider) -> DatabaseSession {
 }
 
 fn sample_claim_json(uid: Uuid, aid: Uuid, tok: Uuid, inc: Uuid) -> Value {
-    let unit = forge_work_worker::supervisor::unit_name(&aid.to_string()).unwrap();
+    let unit = forge_work::worker::supervisor::unit_name(&aid.to_string()).unwrap();
     json!({
         "task_id": uid.to_string(),
         "project_alias": "homelab",

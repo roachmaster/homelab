@@ -8,7 +8,7 @@ use forge_clients::{
 };
 use forge_core::{io_client::IoClient, task::Task};
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     writer_oom_stopped, CheckoutReceipt, WorkspaceJobOrder, WorkspaceWriterTask, WriterMessage,
 };
 use serde_json::{json, Value};

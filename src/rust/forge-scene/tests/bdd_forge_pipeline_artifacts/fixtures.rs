@@ -6,7 +6,7 @@ pub(super) const MAIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub(super) fn completed_job(role: RuntimeRole) -> Vec<u8> {
     let (package, binary) = match role {
         RuntimeRole::PgProxy => ("forge-postgres", "forge-pg-proxy"),
-        RuntimeRole::Ci => ("forge-ci-service", "forge-ci-service"),
+        RuntimeRole::Ci => ("forge-ci", "forge-ci-service"),
         RuntimeRole::EventRelay => ("forge-postgres", "forge-event-relay"),
         RuntimeRole::ProxyBootstrap => ("forge-k8s", "forge-proxy-bootstrap"),
         RuntimeRole::WorkspaceControl => ("forge-host", "forge-workspace-control"),
@@ -25,6 +25,8 @@ pub(super) fn completed_job(role: RuntimeRole) -> Vec<u8> {
     ];
     if role == RuntimeRole::EventRelay {
         args.extend(["--features", "jetstream"]);
+    } else if role == RuntimeRole::WorkspaceControl {
+        args.extend(["--no-default-features", "--features", "host"]);
     }
     let image = if role == RuntimeRole::Ci {
         super::planner::image()

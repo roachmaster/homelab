@@ -14,10 +14,10 @@
 #
 # Executable owning-layer pinpoint regression pins (Track B + pinpoint-scenarios):
 # - I-1(a) workspace digest mismatch -> needs_reconcile:
-#   src/rust/forge-work-worker/src/workspace_provider.rs
+#   src/rust/runtime/forge-work/worker/src/workspace_provider.rs
 #   (`tests::i1a_acquire_with_stale_resume_workspace_digest_returns_needs_reconcile`)
 # - I-1(a) worker loop FlowError::Other -> supervisor.stop + record_stop("scope_stopped"):
-#   src/rust/forge-work-worker/src/worker.rs
+#   src/rust/runtime/forge-work/worker/src/worker.rs
 #   (`tests::i1a_workspace_needs_reconcile_records_scope_stopped_without_running_or_publishing`)
 # - I-1(a) coordinator escalation on needs_reconcile preserving prior plan artifact:
 #   src/rust/forge-scene/tests/pinpoint_incidents.rs

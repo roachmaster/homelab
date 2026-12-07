@@ -6,7 +6,7 @@ use forge_postgres::{
     pg_fixture::{pg16_available, DisposablePostgresCluster},
     PgConfig,
 };
-use forge_work_worker::{
+use forge_work::worker::{
     gpu::{ForgeGpuWorker, GpuStorePort, HttpModelAdapter},
     runner::StopFlag,
 };

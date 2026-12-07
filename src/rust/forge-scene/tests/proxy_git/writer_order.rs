@@ -3,7 +3,7 @@ use super::{git, World};
 use forge_clients::fs::{FsConfig, FsService, SystemFsClient};
 use forge_core::task::Task;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
-use forge_work_worker::workspace_sync::{
+use forge_work::worker::workspace_sync::{
     CheckoutReceipt, WorkspaceJobOrder, WorkspaceWriterTask, WriterMessage,
 };
 use serde_json::json;

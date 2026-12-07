@@ -1,7 +1,7 @@
 //! Select the durable main-verification store once for the publication host and its components.
 use super::publication_composition::provider_string;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
-use forge_work_publication::{
+use forge_work::publication::{
     delivery_stores::{DeliveryStorePort, DeliveryVerificationStore, PostMergeStorePort},
     post_merge::{PostMergeProviderPort, PostMergeWorker, StageEvidenceContext},
     publication_config::PublicationConfig,

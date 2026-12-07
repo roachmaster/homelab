@@ -1,5 +1,5 @@
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_publication::pipeline_projection::{project_correlation_cicd, CorrelationParams};
+use forge_work::publication::pipeline_projection::{project_correlation_cicd, CorrelationParams};
 use serde_json::{json, Value};
 
 const FEATURE: &str = include_str!("../features/forge_pipeline_receipt_projection.feature");

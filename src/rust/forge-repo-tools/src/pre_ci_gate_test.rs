@@ -17,7 +17,7 @@ fn valid_checklist() -> DeployChecklistInput {
 fn oversized_diff_triggers_split_into_area_slices() {
     let mut numstat = String::new();
     for i in 0..25 {
-        numstat.push_str(&format!("10\t2\tsrc/rust/forge-work/src/f{i}.rs\n"));
+        numstat.push_str(&format!("10\t2\tsrc/rust/runtime/forge-work/src/f{i}.rs\n"));
     }
     for i in 0..18 {
         numstat.push_str(&format!("5\t1\tsrc/rust/forge-ide-ui/src/u{i}.rs\n"));
@@ -78,7 +78,7 @@ fn deploy_contract_checklist_rejects_every_postmortem_mistake() {
 fn pre_ci_gate_plans_focused_tests_and_fails_on_missing_config_or_test_error() {
     let fs = MemoryRepoFs::new();
     let proc = MemoryRepoProcess::default();
-    let numstat = b"12\t4\tsrc/rust/forge-work/src/queue.rs\n";
+    let numstat = b"12\t4\tsrc/rust/runtime/forge-work/src/queue.rs\n";
 
     // Case 1: missing generated config fails closed when verify_config_path_exists=true.
     proc.push_response(0, numstat, b"");
@@ -96,13 +96,16 @@ fn pre_ci_gate_plans_focused_tests_and_fails_on_missing_config_or_test_error() {
     assert!(!report.checklist.as_ref().unwrap().passed);
 
     // Case 2: seed config file, include AST graph with 1-hop dependent, run focused tests -> Pass.
-    fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
+    fs.seed(
+        "/repo/src/resources/deploy/mission-control/portal.env",
+        b"BIND=127.0.0.1",
+    );
     let graph = json!({
         "format_version": 1,
         "complete": true,
         "global_files": {},
         "modules": [
-            {"id": "crate:forge-work", "kind": "rust_crate", "path": "src/rust/forge-work", "portal_member": false, "files": [{"path": "src/rust/forge-work/src/queue.rs", "sha256": "1"}]},
+            {"id": "crate:forge-work", "kind": "rust_crate", "path": "src/rust/runtime/forge-work", "portal_member": false, "files": [{"path": "src/rust/runtime/forge-work/src/queue.rs", "sha256": "1"}]},
             {"id": "crate:forge-host", "kind": "rust_crate", "path": "src/rust/forge-host", "portal_member": false, "files": [{"path": "src/rust/forge-host/src/lib.rs", "sha256": "2"}]}
         ],
         "edges": [{"from": "crate:forge-host", "to": "crate:forge-work", "kind": "normal"}]

@@ -1,4 +1,4 @@
-//! forge-work-worker's GpuStorePort, implemented over the typed
+//! forge_work::worker's GpuStorePort, implemented over the typed
 //! GpuWorkerApi surface (see worker_adapter for the conversion
 //! discipline).
 
@@ -7,8 +7,8 @@ use forge_core::provider::Factory;
 use crate::boot::{compose_gpu_store, gpu_passfile_config, DatabaseSessionFactory};
 use crate::dao::GpuWorkerApi;
 use crate::worker_adapter::{map_err, parse_uuid};
-use forge_work_worker::error::WorkerError;
-use forge_work_worker::gpu::{GpuJob, GpuStorePort};
+use forge_work::worker::error::WorkerError;
+use forge_work::worker::gpu::{GpuJob, GpuStorePort};
 use serde_json::Value;
 
 pub fn job_from_json(value: &Value) -> Result<GpuJob, WorkerError> {
@@ -120,7 +120,7 @@ impl GpuStorePort for DirectGpuStore {
         GpuStorePort::publish(&mut self.connect()?, run_id, attempt, outcome)
     }
     fn wait(&mut self, seconds: f64) {
-        use forge_work_publication::publication::PublicationListenerPort;
+        use forge_work::publication::publication::PublicationListenerPort;
         self.listener.wait(seconds);
     }
 }

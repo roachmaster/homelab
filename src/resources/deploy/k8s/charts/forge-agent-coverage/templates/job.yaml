@@ -18,7 +18,7 @@
 {{- $measuredSource := "" -}}
 {{- if not $workspace -}}
 {{- $crate = include "forge-agent-coverage.crate" . -}}
-{{- if ne $crate (include "forge-agent-coverage.package" $crate) -}}
+{{- if ne $crate (include "forge-agent-coverage.sourceDir" $crate) -}}
 {{- $measuredSource = printf "/workspace/homelab/src/rust/%s" (include "forge-agent-coverage.sourceDir" $crate) -}}
 {{- end -}}
 {{- end -}}
@@ -47,12 +47,19 @@
 {{- else -}}
 {{- $common = concat $common (list "-p" (include "forge-agent-coverage.package" $crate)) -}}
 {{- end -}}
+{{- if or (eq $crate "forge-host") (eq $crate "forge-services") -}}
+{{- $common = append $common "--no-default-features" -}}
+{{- end -}}
 {{- $workspaceFeatures := dict
+    "forge-work-publication" "publication"
+    "forge-work-worker" "worker"
+    "forge-host" "host"
+    "forge-services" "services"
     "forge-agent-driver" "driver"
     "forge-clients" "disk,fs,git,jetstream,node,process-streaming,test-doubles"
     "forge-mcp" "test-doubles"
-    "forge-mcp-db" "test-doubles"
-    "forge-mcp-host" "test-doubles"
+    "forge-mcp-db" "db,test-doubles"
+    "forge-mcp-host" "host,test-doubles"
     "forge-postgres" "pg-fixture,test-doubles"
 -}}
 {{- with get $workspaceFeatures $crate -}}
@@ -64,6 +71,10 @@
 {{- /* The driver assignment shares a package with the source-agent role. */ -}}
 {{- $buildTargets = list "--lib" "--bin" "forge-agent-driver" "--test" "cli_and_bench_offline" "--test" "offline_benchmark_and_cli" -}}
 {{- $testArgs = concat $common $buildTargets (list "--" "--skip" "boot::tests::" "--skip" "cli::tests::" "--skip" "dispatch::tests::") -}}
+{{- end -}}
+{{- if eq $crate "forge-ci-verifier" -}}
+{{- $buildTargets = list "--lib" "--bin" "forge-ci-check" "--bin" "forge-native-ci-check" "--bin" "forge-ci-build-child" "--test" "host_boundaries" "--test" "offline_verifier_host_and_profile" -}}
+{{- $testArgs = concat $common $buildTargets (list "--" "--skip" "service::") -}}
 {{- end -}}
 {{- $checkout := "homelab" -}}
 {{- if eq $phase "verify" -}}

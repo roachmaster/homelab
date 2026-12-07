@@ -4,7 +4,7 @@ use forge_postgres::{
     pg_fixture::{pg16_available, DisposablePostgresCluster},
     PgConfig,
 };
-use forge_work_publication::external_delivery::ExternalDeliveryStorePort;
+use forge_work::publication::external_delivery::ExternalDeliveryStorePort;
 
 const GRANTS: &str = r#"
 INSERT INTO forge_external_workflow.delivery_grants(worker_role,owner_id,project_alias,enabled)
@@ -76,7 +76,7 @@ impl Fixture {
     /// Initial enrollment is intentionally insufficient. Seed a protected passing receipt
     /// and submit its candidate through the same scoped observer as the installed worker.
     pub(crate) fn qualify_initial_head(&self) {
-        use forge_work_publication::delivery_stores::{
+        use forge_work::publication::delivery_stores::{
             DeliveryStorePort, ObservedReleaseCandidate,
         };
         self.seed("INSERT INTO forge_agent.delivery_projects(owner_id,project_alias,repository)

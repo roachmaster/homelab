@@ -14,9 +14,9 @@ use forge_work::pinned_recipe::PinnedRecipe;
 use forge_work::work_actors::{Actor, ActorKind};
 use forge_work::work_error::WorkError;
 use forge_work::work_requests::ResumeRequest;
+use forge_work::worker::quota::parse_quota_summary;
 use forge_work::workflow::{CoordinatorConfig, WorkflowStore};
 use forge_work::workflow_policy::{CatalogProfile, ProjectWorkflowPolicy, WorkflowCatalog};
-use forge_work_worker::quota::parse_quota_summary;
 use saga_worker_harness::saga_harness::{
     apply_resume_transition, lock_db, record_event, shared_db, SagaTxFactory, SharedDb,
 };

@@ -1,7 +1,7 @@
 //! Native gate compatibility through the real, socket-only SQL fixture.
 #![cfg(feature = "test-support")]
 use forge_postgres::pg_fixture::{pg16_available, sql_dir, DisposablePostgresCluster};
-use forge_work_publication::ci_contract::CiGateContractFactory;
+use forge_work::publication::ci_contract::CiGateContractFactory;
 use serde_json::{json, Value};
 
 fn evidence(profile: &str) -> (Value, Value) {
@@ -39,7 +39,7 @@ fn evidence(profile: &str) -> (Value, Value) {
         receipt[key] = json!("c".repeat(64));
     }
     if profile.ends_with("v3") || profile.ends_with("v4") {
-        let witness = forge_work_publication::ci_phases::event_stage_evidence_for_profile(
+        let witness = forge_work::publication::ci_phases::event_stage_evidence_for_profile(
             profile,
             "main",
             &receipt["checks"],

@@ -1,0 +1,664 @@
+use super::*;
+use crate::publication::jenkins_lifecycle::{
+    LifecycleTracker, INTENT_PREFIX, INTENT_SUFFIX, LIFECYCLE_KINDS,
+};
+use crate::publication::publication_clients::{CommandExecutor, PublicationResult};
+use crate::publication::trusted_delivery::{DeliveryConfig, DeliveryError, ForgeJenkinsPort};
+use crate::publication::verification::VerificationReport;
+use crate::worker::error::WorkerError;
+use crate::worker::lease::Lease;
+use crate::worker::review_ports::{ChecksPort, VerificationReportData};
+use crate::worker::types::{Invocation, StopProof};
+use std::collections::BTreeMap;
+use std::os::unix::fs::DirBuilderExt;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use uuid::Uuid;
+
+#[path = "measured_stage_lifecycle.rs"]
+mod measured_stage_lifecycle;
+#[path = "source_publication_tests.rs"]
+mod source_publication;
+
+const ACTION: &str = "10000000-0000-4000-8000-000000000001";
+const WORKFLOW: &str = "10000000-0000-4000-8000-000000000002";
+const REVIEW: &str = "10000000-0000-4000-8000-000000000003";
+const TASK: &str = "10000000-0000-4000-8000-000000000004";
+const CORRELATION: &str = "10000000-0000-4000-8000-000000000005";
+
+fn intent_filename(kind: &str) -> String {
+    format!("{INTENT_PREFIX}{kind}{INTENT_SUFFIX}")
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("forge-native-ci-{}", Uuid::new_v4()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct NoCommand;
+
+impl CommandExecutor for NoCommand {
+    fn execute(
+        &mut self,
+        argv: &[String],
+        _env: &[(String, String)],
+        _cwd: Option<&Path>,
+        _data: Option<&[u8]>,
+        _timeout: f64,
+    ) -> PublicationResult<Vec<u8>> {
+        panic!("unexpected external process: {argv:?}")
+    }
+}
+
+struct NoSupervisor;
+
+impl SupervisorPort for NoSupervisor {
+    fn enforces_coding_sandbox(&self) -> bool {
+        true
+    }
+
+    fn argv(&mut self, _: &Lease, _: &Invocation) -> Result<Vec<String>, WorkerError> {
+        panic!("the admitted Jenkins lifecycle must not launch a local command")
+    }
+
+    fn proof(&mut self, _: &str) -> Result<StopProof, WorkerError> {
+        panic!("unexpected local scope query")
+    }
+
+    fn stop(&mut self, _: &str) -> Result<StopProof, WorkerError> {
+        panic!("unexpected local scope stop")
+    }
+}
+
+#[derive(Default)]
+struct Trace {
+    renewals: VecDeque<Result<bool, PublicationError>>,
+    bindings: VecDeque<Value>,
+    stage_evidence: Vec<Value>,
+    renew_calls: usize,
+    scope_acquisitions: usize,
+    scope_context: Option<Value>,
+    branch_receipts: Vec<Value>,
+    branch_events: VecDeque<Value>,
+    agent_branch_receipts: Vec<Value>,
+    agent_branch_events: VecDeque<Value>,
+    drain_calls: usize,
+    waits: Vec<f64>,
+    now: f64,
+}
+
+struct Store(Arc<Mutex<Trace>>);
+
+impl NativeCiStorePort for Store {
+    fn review_renew(&mut self, job: &Value) -> Result<bool, PublicationError> {
+        assert_eq!(job["review_id"], REVIEW);
+        let mut trace = self.0.lock().unwrap();
+        trace.renew_calls += 1;
+        trace
+            .renewals
+            .pop_front()
+            .expect("unscripted lease renewal")
+    }
+
+    fn native_ci_acquire_context(&mut self, job: &Value) -> Result<Value, PublicationError> {
+        assert_eq!(job["review_id"], REVIEW);
+        let mut trace = self.0.lock().unwrap();
+        trace.scope_acquisitions += 1;
+        trace
+            .scope_context
+            .clone()
+            .ok_or_else(|| err("fixture_candidate_context_mismatch"))
+    }
+
+    fn native_ci_binding(&mut self, scope: &Value) -> Result<Value, PublicationError> {
+        assert_eq!(scope["review_id"], REVIEW);
+        assert_eq!(scope["task_id"], TASK);
+        let mut trace = self.0.lock().unwrap();
+        Ok(trace
+            .bindings
+            .pop_front()
+            .expect("unscripted binding lookup"))
+    }
+
+    fn native_branch_published(
+        &mut self,
+        job: &Value,
+        receipt: &Value,
+    ) -> Result<Value, PublicationError> {
+        assert_eq!(job["review_id"], REVIEW);
+        let mut trace = self.0.lock().unwrap();
+        trace.branch_receipts.push(receipt.clone());
+        Ok(trace
+            .branch_events
+            .pop_front()
+            .expect("unexpected branch publication"))
+    }
+
+    fn native_agent_branch_published(
+        &mut self,
+        job: &Value,
+        receipt: &Value,
+    ) -> Result<Value, PublicationError> {
+        assert_eq!(job["review_id"], REVIEW);
+        let mut trace = self.0.lock().unwrap();
+        trace.agent_branch_receipts.push(receipt.clone());
+        Ok(trace
+            .agent_branch_events
+            .pop_front()
+            .expect("unexpected agent branch publication"))
+    }
+
+    fn task_branch_scope(&mut self, _: &str, _: &str) -> Result<Option<Value>, PublicationError> {
+        panic!("unexpected branch lookup")
+    }
+
+    fn record_jenkins_stage_evidence(
+        &mut self,
+        evidence: &Value,
+        chunks: &[Value],
+    ) -> Result<Value, PublicationError> {
+        assert!(chunks.is_empty());
+        self.0.lock().unwrap().stage_evidence.push(evidence.clone());
+        Ok(Value::Null)
+    }
+}
+
+#[derive(Debug)]
+enum Exchange {
+    Observe(DeliveryResult<Value>),
+    Cancel(DeliveryResult<Value>),
+}
+
+struct Script {
+    expected: Value,
+    exchanges: Arc<Mutex<VecDeque<Exchange>>>,
+}
+
+impl VerificationTransport for Script {
+    fn observe(
+        &mut self,
+        _: &mut TrustedDeliveryPort,
+        request: &Value,
+        require_lease: &RequireLease<'_>,
+    ) -> DeliveryResult<Value> {
+        assert_eq!(request, &self.expected);
+        let step = self.exchanges.lock().unwrap().pop_front();
+        let Some(Exchange::Observe(response)) = step else {
+            panic!("unscripted verification request: {step:?}");
+        };
+        require_lease()?;
+        response
+    }
+
+    fn cancel(
+        &mut self,
+        _: &mut TrustedDeliveryPort,
+        request: &Value,
+        require_lease: &RequireLease<'_>,
+    ) -> DeliveryResult<Value> {
+        let cancel_id = Uuid::new_v5(&Uuid::parse_str(ACTION).unwrap(), b"cancel").to_string();
+        assert_eq!(
+            request,
+            &json!({
+                "action_id": cancel_id,
+                "workflow_id": WORKFLOW,
+                "project_alias": "homelab",
+                "target_kind": "verify",
+                "target_action_id": ACTION,
+                "target_request": self.expected,
+            })
+        );
+        let step = self.exchanges.lock().unwrap().pop_front();
+        let Some(Exchange::Cancel(response)) = step else {
+            panic!("unscripted cancellation request: {step:?}");
+        };
+        require_lease()?;
+        response
+    }
+}
+
+struct Fixture {
+    owner: NativeJenkinsVerification,
+    trace: Arc<Mutex<Trace>>,
+    exchanges: Arc<Mutex<VecDeque<Exchange>>>,
+    binding: Value,
+    stop: Arc<AtomicBool>,
+    tracker: Option<LifecycleTracker>,
+    _scratch: Scratch,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let scratch = Scratch::new();
+        let root = &scratch.0;
+        let worker = crate::worker::config::parse_config(&json!({
+            "worker_id": "fixture-worker", "owner": "fixture-owner",
+            "database": {"host": "/var/run/postgresql", "port": 5432, "name": "forge_agent", "user": "fixture"},
+            "account": {"user": "fixture", "uid": 1000, "gid": 1000, "home": root.join("home")},
+            "workspace_root": root.join("workspaces"), "state_root": root.join("state"),
+            "projects": {"homelab": root.join("repo")},
+            "profiles": {"codex-primary": {"backend": "codex", "model": "fixture", "modes": ["plan"]}},
+            "binaries": {"codex": "/usr/bin/false"},
+            "autonomous_projects": ["homelab"],
+        }))
+        .unwrap();
+        let config = crate::publication::publication_config::parse_config(
+            &json!({
+                "worker_config": root.join("worker.json"),
+                "repositories": {"homelab": "fixture/project"},
+                "github_config_dir": root.join("home/.config/gh"),
+            }),
+            &worker,
+            None,
+        )
+        .unwrap();
+        let selected = DeliveryConfig::parse(&json!({
+            "owner": "fixture-owner", "worker_id": "fixture-worker",
+            "database": {"host": "/var/run/postgresql", "port": 5432, "name": "forge_agent", "user": "forge_coding_reconciler"},
+            "projects": {"homelab": {"repository": "fixture/project", "canonical_repo": root.join("repo")}},
+            "state_root": root.join("delivery"), "spool_root": root.join("spool"), "results_root": root.join("results"),
+            "github_config_dir": root.join("home/.config/gh"),
+            "jenkins_binary": root.join("jenkins"), "jenkins_binary_sha256": "a".repeat(64),
+            "jenkins_config": root.join("jenkins.json"), "verifier": root.join("verify"),
+        }))
+        .unwrap();
+        let jenkins = ForgeJenkinsPort::new(selected.clone(), Box::new(NoCommand), None);
+        let delivery = TrustedDeliveryPort::new(selected, jenkins, Box::new(NoCommand), None);
+        let git = GitRepositoryProvider::new(config.clone(), Box::new(NoCommand), None, None);
+        let candidate_git =
+            GitRepositoryProvider::new(config.clone(), Box::new(NoCommand), None, None);
+        let candidates = ReviewedCandidateProvider::new(
+            root.join("reviews"),
+            json!(config.checks),
+            json!(config.required_hosted_checks),
+            LEGACY_PROFILE.to_string(),
+            BTreeMap::new(),
+            Box::new(candidate_git),
+            None,
+        );
+        let trace = Arc::new(Mutex::new(Trace::default()));
+        let exchanges = Arc::new(Mutex::new(VecDeque::new()));
+        let mut owner = NativeJenkinsVerification::new(
+            config,
+            Box::new(Store(trace.clone())),
+            git,
+            candidates,
+            delivery,
+            Box::new(NoSupervisor),
+        )
+        .unwrap();
+        let request = json!({
+            "action_id": ACTION, "workflow_id": WORKFLOW, "project_alias": "homelab",
+            "verification_profile": LEGACY_PROFILE, "branch_scope": "detached",
+            "candidate_commit": "a".repeat(40), "source_branch": "feature/codex",
+        });
+        let binding = json!({
+            "version": VERSION,
+            "request": request,
+            "scope": {"review_id": REVIEW, "task_id": TASK, "workflow_id": WORKFLOW,
+                "project_alias": "homelab", "correlation_id": CORRELATION},
+        });
+        owner.transport = Box::new(Script {
+            expected: request,
+            exchanges: exchanges.clone(),
+        });
+        let directory = owner.directory(ACTION).unwrap();
+        write_json(&directory.join("native-binding.json"), &binding).unwrap();
+        let tracker = LifecycleTracker::new(
+            directory,
+            ACTION,
+            "homelab",
+            "main",
+            &owner.delivery.config.jenkins_job,
+            &"a".repeat(40),
+            None,
+            Some(CORRELATION.into()),
+            Some("feature/codex".into()),
+            Some("detached".into()),
+        );
+        let clock = trace.clone();
+        owner.set_clock(Box::new(move || clock.lock().unwrap().now));
+        let wait = trace.clone();
+        owner.set_wait(Box::new(move |seconds| {
+            let mut trace = wait.lock().unwrap();
+            trace.waits.push(seconds);
+            trace.now += seconds;
+        }));
+        let drain = trace.clone();
+        owner.set_drain(Some(Box::new(move || {
+            drain.lock().unwrap().drain_calls += 1
+        })));
+        Self {
+            owner,
+            trace,
+            exchanges,
+            binding,
+            stop: Arc::new(AtomicBool::new(false)),
+            tracker: Some(tracker),
+            _scratch: scratch,
+        }
+    }
+
+    fn script(
+        &self,
+        renewals: impl IntoIterator<Item = Result<bool, PublicationError>>,
+        exchanges: impl IntoIterator<Item = Exchange>,
+    ) {
+        self.trace.lock().unwrap().renewals.extend(renewals);
+        self.exchanges.lock().unwrap().extend(exchanges);
+    }
+
+    fn run(&mut self, deadline: f64) -> Result<VerificationReport, NativeRunError> {
+        let mut store = self.owner.take_store();
+        let result = self.owner.run_loop(
+            &json!({"review_id": REVIEW}),
+            &self.binding,
+            &mut store,
+            &self.stop,
+            deadline,
+            &mut self.tracker,
+        );
+        self.owner.store = store;
+        assert!(self.trace.lock().unwrap().renewals.is_empty());
+        assert!(self.exchanges.lock().unwrap().is_empty());
+        result
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.owner.directory(ACTION).unwrap().join(name)
+    }
+
+    fn read(&self, name: &str) -> Value {
+        read_json(
+            &self.path(name),
+            Some(crate::publication::durable_files::effective_uid()),
+        )
+        .unwrap()
+    }
+
+    fn terminal(&self, failed_check: Option<usize>, cleanup: bool) -> Value {
+        let checks: Vec<Value> = self
+            .owner
+            .config
+            .checks
+            .iter()
+            .enumerate()
+            .take(failed_check.map_or(self.owner.config.checks.len(), |index| index + 1))
+            .map(|(index, argv)| json!({
+                "index": index, "argv": argv, "returncode": if Some(index) == failed_check { 5 } else { 0 },
+            }))
+            .collect();
+        json!({
+            "status": if failed_check.is_some() { "failed" } else { "passed" },
+            "receipt": {
+                "build_number": 13, "queue_id": 7, "cleanup_confirmed": cleanup, "checks": checks,
+            },
+            "summary": "Fixed-gate receipt from the transport fixture.",
+        })
+    }
+}
+
+fn confirmation() -> Value {
+    json!({
+        "status": "cancelled",
+        "receipt": {"target_action_id": ACTION, "cleanup_confirmed": true, "build_number": 13, "queue_id": 7},
+    })
+}
+
+fn expect_failure(result: Result<VerificationReport, NativeRunError>) -> VerificationReportData {
+    match result {
+        Err(NativeRunError::Failure(failure)) => *failure.report,
+        other => panic!("expected a structured verification failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn pending_observations_retain_one_action_through_success_and_persist_stage_evidence() {
+    let mut fixture = Fixture::new();
+    let terminal = fixture.terminal(None, true);
+    fixture.script(
+        [Ok(true), Ok(true), Ok(true), Ok(true), Ok(true), Ok(true)],
+        [
+            Exchange::Observe(Ok(json!({"status":"pending", "receipt":{"queue_id":7}}))),
+            Exchange::Observe(Ok(
+                json!({"status":"pending", "receipt":{"queue_id":7, "build_number":13}}),
+            )),
+            Exchange::Observe(Ok(terminal.clone())),
+        ],
+    );
+
+    let report = fixture.run(30.0).unwrap();
+    assert!(report.checks_passed);
+    assert!(report.cleanup_confirmed);
+    assert!(report
+        .checks
+        .iter()
+        .all(|check| check["status"] == "passed"));
+    assert_eq!(fixture.read("observation.json"), terminal);
+    assert!(!fixture.path("cancel-intent.json").exists());
+    for kind in LIFECYCLE_KINDS {
+        let intent = fixture.read(&intent_filename(kind));
+        assert_eq!(intent["event_kind"], kind);
+        assert_eq!(intent["queue_id"], 7);
+    }
+    let trace = fixture.trace.lock().unwrap();
+    assert_eq!(trace.drain_calls, 2);
+    assert_eq!(trace.waits, [2.0, 2.0]);
+    assert_eq!(trace.renew_calls, 6);
+    assert_eq!(
+        trace.stage_evidence.len(),
+        fixture.owner.config.checks.len()
+    );
+    for (index, evidence) in trace.stage_evidence.iter().enumerate() {
+        assert_eq!(evidence["stage_index"], index as i64);
+        assert_eq!(evidence["action_id"], ACTION);
+        assert_eq!(evidence["status"], "passed");
+    }
+}
+
+#[test]
+fn stage_persistence_ignores_sidecars_changed_since_the_transport_observation() {
+    let mut fixture = Fixture::new();
+    let mut terminal = fixture.terminal(None, true);
+    let observed_hash = "d".repeat(64);
+    terminal["receipt"]["check_receipt_sha256"] = json!(observed_hash);
+    terminal["receipt"]["log_sha256"] = json!("e".repeat(64));
+    let mut changed = terminal["receipt"].clone();
+    changed["checks"][0]["returncode"] = json!(99);
+    let results = &fixture.owner.delivery.config.results_root;
+    write_json(&results.join(format!("{ACTION}.json")), &changed).unwrap();
+    std::fs::write(results.join(format!("{ACTION}.log")), b"unbound local log").unwrap();
+
+    fixture.script([Ok(true), Ok(true)], [Exchange::Observe(Ok(terminal))]);
+    assert!(fixture.run(30.0).unwrap().checks_passed);
+    let trace = fixture.trace.lock().unwrap();
+    assert_eq!(trace.stage_evidence[0]["status"], "passed");
+    assert_eq!(trace.stage_evidence[0]["returncode"], 0);
+    assert_eq!(trace.stage_evidence[0]["receipt_sha256"], observed_hash);
+    assert_eq!(trace.stage_evidence[0]["log_byte_count"], 0);
+}
+
+#[test]
+fn failed_gate_keeps_the_exact_failed_check_and_unrun_tail() {
+    let mut fixture = Fixture::new();
+    let terminal = fixture.terminal(Some(0), true);
+    fixture.script(
+        [Ok(true), Ok(true)],
+        [Exchange::Observe(Ok(terminal.clone()))],
+    );
+    let report = expect_failure(fixture.run(30.0));
+    assert_eq!(report.code, "verification_failed");
+    assert!(report.cleanup_confirmed);
+    assert_eq!(report.checks[0]["status"], "failed");
+    assert!(report.checks[1..]
+        .iter()
+        .all(|check| check["status"] == "not_run"));
+    assert_eq!(fixture.read("observation.json"), terminal);
+    assert!(!fixture.path("cancel-intent.json").exists());
+}
+
+#[test]
+fn lease_loss_during_observation_waits_for_cleanup_with_controlled_ticks() {
+    let mut fixture = Fixture::new();
+    fixture.script(
+        [Ok(true), Ok(false)],
+        [
+            Exchange::Observe(Ok(json!({"status":"pending"}))),
+            Exchange::Cancel(Ok(json!({"status":"pending"}))),
+            Exchange::Cancel(Ok(confirmation())),
+        ],
+    );
+    let report = expect_failure(fixture.run(30.0));
+    assert_eq!(report.code, "verification_timeout_or_cancelled");
+    assert!(report.cleanup_confirmed);
+    assert_eq!(fixture.read("cancel-intent.json")["action_id"], ACTION);
+    assert_eq!(fixture.read("cancel-observation.json"), confirmation());
+    assert!(!fixture.path("observation.json").exists());
+    let terminal_intent = fixture.read(&intent_filename("build_completed"));
+    assert_eq!(terminal_intent["build_result"], "aborted");
+    assert_eq!(fixture.trace.lock().unwrap().waits, [0.2]);
+}
+
+#[test]
+fn stop_signal_and_expired_deadline_cancel_without_an_observation() {
+    for stop in [false, true] {
+        let mut fixture = Fixture::new();
+        fixture.stop.store(stop, Ordering::SeqCst);
+        fixture.script(
+            (!stop).then_some(Ok(true)),
+            [Exchange::Cancel(Ok(json!({
+                "status":"cancelled", "receipt":{"process_started":false},
+            })))],
+        );
+        let report = expect_failure(fixture.run(if stop { 30.0 } else { 0.0 }));
+        assert_eq!(report.code, "verification_timeout_or_cancelled");
+        assert!(report.cleanup_confirmed);
+        assert!(!fixture.path("observation.json").exists());
+        assert_eq!(
+            fixture.trace.lock().unwrap().renew_calls,
+            usize::from(!stop)
+        );
+        assert!(!fixture.path(&intent_filename("build_completed")).exists());
+    }
+}
+
+#[test]
+fn observation_error_retains_cancellation_intent_and_reports_unproven_cleanup() {
+    let mut fixture = Fixture::new();
+    fixture.owner.cleanup_timeout = 0.2;
+    fixture.script(
+        [Ok(true), Ok(true)],
+        [
+            Exchange::Observe(Err(DeliveryError::Unavailable(
+                "fixture transport failed".into(),
+            ))),
+            Exchange::Cancel(Err(DeliveryError::Unavailable(
+                "fixture cleanup unavailable".into(),
+            ))),
+            Exchange::Cancel(Ok(json!({"status":"pending"}))),
+        ],
+    );
+    let report = expect_failure(fixture.run(30.0));
+    assert_eq!(report.code, "verification_process_unavailable");
+    assert!(!report.cleanup_confirmed);
+    assert!(report
+        .checks
+        .iter()
+        .all(|check| check["status"] == "not_run"));
+    assert_eq!(
+        fixture.read("cancel-intent.json")["scope"]["review_id"],
+        REVIEW
+    );
+    assert_eq!(fixture.read("cancel-observation.json")["status"], "pending");
+    assert!(!fixture.path("observation.json").exists());
+    assert_eq!(fixture.trace.lock().unwrap().waits, [0.2]);
+}
+
+#[test]
+fn passing_receipt_without_original_cleanup_is_not_a_passing_run() {
+    let mut fixture = Fixture::new();
+    let passing = fixture.terminal(None, false);
+    fixture.script(
+        [Ok(true), Ok(true)],
+        [
+            Exchange::Observe(Ok(passing)),
+            Exchange::Cancel(Ok(confirmation())),
+        ],
+    );
+    let report = expect_failure(fixture.run(30.0));
+    assert_eq!(report.code, "verification_scope_unstopped");
+    assert!(!report.checks_passed);
+    assert!(report.cleanup_confirmed);
+    assert!(report
+        .checks
+        .iter()
+        .all(|check| check["status"] == "passed"));
+    assert_eq!(fixture.read("cancel-observation.json"), confirmation());
+}
+
+#[test]
+fn mismatched_cancel_binding_denies_transport_and_keeps_the_durable_intent() {
+    let mut fixture = Fixture::new();
+    fixture.owner.cleanup_timeout = 0.0;
+    fixture.stop.store(true, Ordering::SeqCst);
+    let mut on_disk = fixture.binding.clone();
+    on_disk["scope"]["review_id"] = json!(TASK);
+    write_json(&fixture.path("native-binding.json"), &on_disk).unwrap();
+    // The transport entry must call the supplied fence before the external effect.
+    fixture.script([], [Exchange::Cancel(Ok(confirmation()))]);
+    let report = expect_failure(fixture.run(30.0));
+    assert!(!report.cleanup_confirmed);
+    assert_eq!(fixture.read("native-binding.json"), on_disk);
+    assert_eq!(
+        fixture.read("cancel-intent.json")["scope"]["review_id"],
+        REVIEW
+    );
+    assert!(!fixture.path("cancel-observation.json").exists());
+}
+
+#[test]
+fn preparation_failure_through_checks_port_returns_an_empty_structured_report() {
+    let mut fixture = Fixture::new();
+    let failure = ChecksPort::run(
+        &mut fixture.owner,
+        &json!({"review_id": REVIEW}),
+        Path::new("/unused-candidate"),
+        &fixture.stop,
+    )
+    .unwrap_err();
+    assert_eq!(failure.report.code, "fixture_candidate_context_mismatch");
+    assert!(!failure.report.checks_passed);
+    assert!(failure.report.checks.is_empty());
+    assert_eq!(failure.report.findings.len(), 1);
+    assert_eq!(fixture.trace.lock().unwrap().scope_acquisitions, 1);
+    assert!(!fixture.path("observation.json").exists());
+}
+
+#[path = "reconciliation_tests.rs"]
+mod reconciliation;
+
+fn bind_transport(fixture: &Fixture) -> String {
+    write_json(
+        &fixture.owner.delivery.config.jenkins_config,
+        &json!({"fixture":true}),
+    )
+    .unwrap();
+    fixture.owner.transport_digest().unwrap()
+}
+
+#[path = "reviewed_lifecycle_tests.rs"]
+mod reviewed;

@@ -1,7 +1,7 @@
 //! Use the authenticated HTTP adapter, registered Bridge routes and real CRUD task.
 
 use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory};
-use forge_mcp_db::{
+use forge_mcp::db::{
     app::{Authenticator, McpApp},
     auth::{FailureLimiter, Principal},
     backend::Backend,

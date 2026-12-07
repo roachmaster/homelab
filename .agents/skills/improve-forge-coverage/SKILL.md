@@ -34,9 +34,9 @@ Keep module declarations, imports, and re-exports in `boot/mod.rs`. Define the c
 - Assert the observable result and effects. For rejection, check the exact outcome and the absence of writes or submissions. For replay, check durable evidence and duplicate effects. For failures after acquisition, check rollback, cleanup, and lease ownership.
 - Reuse typed memory stores, controlled clocks, and owned fixtures. Use a small local fixture when process or filesystem behavior itself is under test. Where the target constructs I/O internally, introduce only the smallest typed injection point that preserves normal factory wiring and production checks.
 
-The [Native Jenkins lifecycle fixture](../../../src/rust/forge-work-publication/src/native_jenkins/lifecycle_tests.rs) shows this pattern with a real provider, a scripted store and transport, and a controlled clock. It verifies one saved action across pending observations, cancellation, and durable evidence.
+The [Native Jenkins lifecycle fixture](../../../src/rust/runtime/forge-work/publication/src/native_jenkins/lifecycle_tests.rs) shows this pattern with a real provider, a scripted store and transport, and a controlled clock. It verifies one saved action across pending observations, cancellation, and durable evidence.
 
-For protected proofs, select the byte reader at composition and inject it through the factory. The proof provider hashes, decodes, and validates the evidence. Use the production client for ownership and filesystem checks and a scripted `IoClient` for the provider's decision tests. The [native pass proof tests](../../../src/rust/forge-work-publication/tests/native_pass_proof.rs) construct the real provider with this pattern.
+For protected proofs, select the byte reader at composition and inject it through the factory. The proof provider hashes, decodes, and validates the evidence. Use the production client for ownership and filesystem checks and a scripted `IoClient` for the provider's decision tests. The [native pass proof tests](../../../src/rust/runtime/forge-work/publication/tests/native_pass_proof.rs) construct the real provider with this pattern.
 
 ## Verify and record
 

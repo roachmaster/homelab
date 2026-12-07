@@ -13,7 +13,7 @@ use crate::error::AdapterError;
 use crate::reconciler::ReconcilerApi;
 use forge_core::provider::Factory;
 use forge_work::feedback::validate_findings;
-use forge_work_worker::review_ports::{ReviewStorePort, StoreFailure};
+use forge_work::worker::review_ports::{ReviewStorePort, StoreFailure};
 use serde_json::{json, Value};
 use uuid::Uuid;
 

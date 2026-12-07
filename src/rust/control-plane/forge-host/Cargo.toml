@@ -1,0 +1,182 @@
+[package]
+name = "forge-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Forge host processes, protected portal release actor, system service manager and hello service"
+autobins = false
+autotests = false
+
+[features]
+default = ["host", "portal-release-actor", "services", "hello-service"]
+host = [
+    "dep:ctrlc", "dep:forge-ci-common", "forge-clients/jetstream", "dep:forge-postgres",
+    "dep:forge-work",
+    "dep:forge-usage", "dep:serde_json", "dep:ureq",
+]
+portal-release-actor = ["dep:forge-ci-common", "forge-clients/process", "dep:nix", "dep:serde_json", "dep:sha2"]
+services = ["forge-clients/process", "dep:nix", "dep:serde", "dep:serde_yaml_ng"]
+hello-service = ["dep:ctrlc", "dep:serde", "dep:serde_json"]
+jetstream = ["host", "forge-postgres/jetstream"]
+test-doubles = [
+    "forge-postgres?/test-doubles",
+    "forge-work?/test-doubles",
+    "forge-ci-common?/test-doubles",
+    "forge-usage?/test-doubles",
+]
+
+[dependencies]
+ctrlc = { version = "=3.5.2", features = ["termination"], optional = true }
+forge-clients = { path = "../../forge-clients", optional = true }
+forge-core.workspace = true
+forge-postgres = { workspace = true, optional = true }
+forge-work = { workspace = true, optional = true, features = ["publication"] }
+forge-ci-common = { workspace = true, optional = true }
+forge-usage = { workspace = true, optional = true }
+nix = { version = "0.30", features = ["fs", "user"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+serde_yaml_ng = { workspace = true, optional = true }
+sha2 = { version = "0.10", optional = true }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"], optional = true }
+
+[dev-dependencies]
+forge-clients = { path = "../../forge-clients", features = ["process", "test-doubles"] }
+forge-mcp = { workspace = true, features = ["db", "test-doubles"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+forge-postgres = { path = "../../forge-postgres", features = ["test-doubles", "pg-fixture"] }
+forge-work = { workspace = true, features = ["publication", "test-doubles"] }
+forge-scene = { path = "../../forge-scene" }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "forge-agent-proxy"
+path = "src/host/bin/forge-agent-proxy.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-coding-worker"
+path = "src/host/bin/forge-coding-worker.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-external-delivery"
+path = "src/host/bin/forge-external-delivery.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-gpu-worker"
+path = "src/host/bin/forge-gpu-worker.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-publication-worker"
+path = "src/host/bin/forge-publication-worker.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-runner"
+path = "src/host/bin/forge-runner.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-workspace-control"
+path = "src/host/bin/forge-workspace-control.rs"
+required-features = ["host"]
+
+[[test]]
+name = "bdd_boot"
+path = "src/host/tests/bdd_boot.rs"
+required-features = ["host", "test-doubles"]
+
+[[test]]
+name = "mcp_manager_transaction"
+path = "src/host/tests/mcp_manager_transaction.rs"
+required-features = ["host"]
+
+[[test]]
+name = "mcp_task_submit"
+path = "src/host/tests/mcp_task_submit.rs"
+required-features = ["host"]
+
+[[test]]
+name = "offline_batch7c_runner_bin"
+path = "src/host/tests/offline_batch7c_runner_bin.rs"
+required-features = ["host"]
+
+[[test]]
+name = "offline_host_bins_and_http"
+path = "src/host/tests/offline_host_bins_and_http.rs"
+required-features = ["host"]
+
+[[test]]
+name = "offline_host_workspace_and_http"
+path = "src/host/tests/offline_host_workspace_and_http.rs"
+required-features = ["host"]
+
+[[test]]
+name = "runner_cli_offline"
+path = "src/host/tests/runner_cli_offline.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-portal-release-actor"
+path = "src/portal_release_actor/bin/forge-portal-release-actor.rs"
+required-features = ["portal-release-actor"]
+
+[[test]]
+name = "portal_release_actor_bdd_boot"
+path = "src/portal_release_actor/tests/bdd_boot.rs"
+required-features = ["portal-release-actor", "test-doubles"]
+
+[[test]]
+name = "portal_release_actor_cli_offline"
+path = "src/portal_release_actor/tests/cli_offline.rs"
+required-features = ["portal-release-actor"]
+
+[[test]]
+name = "config_and_system_offline"
+path = "src/portal_release_actor/tests/config_and_system_offline.rs"
+required-features = ["portal-release-actor"]
+
+[[test]]
+name = "offline_system_and_config"
+path = "src/portal_release_actor/tests/offline_system_and_config.rs"
+required-features = ["portal-release-actor"]
+
+[[test]]
+name = "portal_probe"
+path = "src/portal_release_actor/tests/portal_probe.rs"
+required-features = ["portal-release-actor"]
+
+[[bin]]
+name = "forge-services"
+path = "src/services/bin/forge-services.rs"
+required-features = ["services"]
+
+[[test]]
+name = "services_bdd_boot"
+path = "src/services/tests/bdd_boot.rs"
+required-features = ["services", "test-doubles"]
+
+[[test]]
+name = "services_cli_offline"
+path = "src/services/tests/cli_offline.rs"
+required-features = ["services"]
+
+[[test]]
+name = "offline_cli_and_manager"
+path = "src/services/tests/offline_cli_and_manager.rs"
+required-features = ["services"]
+
+[[bin]]
+name = "forge-hello-service"
+path = "src/hello_service/main.rs"
+required-features = ["hello-service"]
+
+[[test]]
+name = "http_contract"
+path = "src/hello_service/tests/http_contract.rs"
+required-features = ["hello-service"]

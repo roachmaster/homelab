@@ -214,9 +214,9 @@ pub(super) const BODY: &[Node] = &[
         ),
         element!(P;
             text("Source evidence: "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-host/src/bin/forge-runner.rs"]; text("runner modes and completion loop")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/control-plane/forge-host/src/host/bin/forge-runner.rs"]; text("runner modes and completion loop")),
             text(" · "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/forge-host/src/bin/forge-gpu-worker.rs"]; text("Forge worker")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/control-plane/forge-host/src/host/bin/forge-gpu-worker.rs"]; text("Forge worker")),
             text(" · "),
             element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/sql/migrations/0005_inference_dispatch.sql"]; text("leased worker SQL API")),
         ),

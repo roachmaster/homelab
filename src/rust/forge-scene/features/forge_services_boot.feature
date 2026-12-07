@@ -1,5 +1,5 @@
 # Services boot module registration and systemd manager in-memory double.
-# Bindings: forge-services/tests/bdd_boot.rs.
+# Bindings: control-plane/forge-host/src/services/tests/bdd_boot.rs.
 
 Feature: Services boot module wires systemd manager over in-memory doubles
   The services boot module validates unit paths without touching disk, defers

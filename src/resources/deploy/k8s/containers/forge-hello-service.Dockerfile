@@ -2,7 +2,7 @@ FROM docker.io/library/rust:1.97.1-bookworm AS builder
 
 WORKDIR /workspace
 COPY src/rust /workspace/src/rust
-RUN cargo build --manifest-path /workspace/src/rust/Cargo.toml --locked --release -p forge-hello-service --bin forge-hello-service
+RUN cargo build --manifest-path /workspace/src/rust/Cargo.toml --locked --release -p forge-host --no-default-features --features hello-service --bin forge-hello-service
 
 FROM docker.io/library/debian:bookworm-slim AS runtime
 

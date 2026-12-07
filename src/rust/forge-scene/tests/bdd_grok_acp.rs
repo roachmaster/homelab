@@ -1,8 +1,8 @@
 //! Step bindings for features/grok_acp_permissions.feature, over the
-//! real Grok ACP transport and permission broker in forge-work-worker.
+//! real Grok ACP transport and permission broker in forge_work::worker.
 
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work_worker::grok_acp::{wire, GrokAcpTransport, NativePaths, Permissions};
+use forge_work::worker::grok_acp::{wire, GrokAcpTransport, NativePaths, Permissions};
 use serde_json::{json, Value};
 use std::{
     fs,

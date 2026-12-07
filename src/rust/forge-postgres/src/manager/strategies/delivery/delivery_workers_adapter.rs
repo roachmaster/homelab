@@ -6,18 +6,18 @@
 //! lease fences; production credentials and services are not test fixtures.
 
 use forge_core::provider::Factory;
-use forge_work_publication::delivery_stores::{
+use forge_work::publication::delivery_stores::{
     ReleaseRefAttempt, ReleaseRefOutcome, ReleaseRefTarget,
 };
 use serde_json::Value;
 use uuid::Uuid;
 
-use forge_work_publication::delivery_stores::{
+use forge_work::publication::delivery_stores::{
     DeliveryStorePort, MergeStorePort, NativeMergeFailureError, PostMergeStorePort,
     StageEvidencePort,
 };
-use forge_work_publication::post_merge::verification_action_id;
-use forge_work_publication::publication_clients::ProviderError;
+use forge_work::publication::post_merge::verification_action_id;
+use forge_work::publication::publication_clients::ProviderError;
 
 use crate::boot::DatabaseSessionFactory;
 use crate::config::PgConfig;
@@ -72,7 +72,7 @@ fn coerce_uuid(job: &Value, key: &str) -> Result<Uuid, ProviderError> {
 fn delivery_lease(job: &Value, key: &str) -> Result<(Uuid, i32, Uuid), ProviderError> {
     let generation = job["generation"]
         .as_i64()
-        .and_then(forge_work_publication::delivery_stores::lease_generation)
+        .and_then(forge_work::publication::delivery_stores::lease_generation)
         .ok_or_else(|| ProviderError::Other("Invalid delivery lease generation".into()))?;
     Ok((
         coerce_uuid(job, key)?,
@@ -431,7 +431,7 @@ impl DeliveryStorePort for PgDeliveryWorkers {
 
     fn record_release_candidate(
         &self,
-        observation: forge_work_publication::delivery_stores::ObservedReleaseCandidate<'_>,
+        observation: forge_work::publication::delivery_stores::ObservedReleaseCandidate<'_>,
     ) -> Result<bool, ProviderError> {
         self.delivery_bool(
             "record_release_candidate",

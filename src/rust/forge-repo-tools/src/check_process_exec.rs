@@ -4,7 +4,7 @@
 
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse};
-use crate::rust_syntax::build_workspace_graph;
+use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use forge_core::io_client::IoClient;
 use proc_macro2::{TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
@@ -417,13 +417,21 @@ pub fn count_raw_spawns_ast(text: &str) -> Result<usize, String> {
     Ok(visitor.count)
 }
 
-fn is_guarded_rust_file(rel_posix: &str) -> bool {
-    if !rel_posix.starts_with("forge-") || !rel_posix.ends_with(".rs") {
+fn is_guarded_rust_file(package_relative: &Path) -> bool {
+    if package_relative.extension().and_then(|ext| ext.to_str()) != Some("rs") {
         return false;
     }
-    let mut parts = rel_posix.split('/');
-    let _crate_dir = parts.next();
-    matches!(parts.next(), Some("src" | "examples" | "build.rs"))
+    if package_relative == Path::new("build.rs") {
+        return true;
+    }
+    for part in package_relative.iter().filter_map(|s| s.to_str()) {
+        match part {
+            "src" | "examples" => return true,
+            "tests" | "benches" | "fixtures" => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 pub(crate) fn is_strictly_cfg_test(cfg: &str) -> bool {
@@ -473,14 +481,7 @@ fn module_is_cfg_test(mod_path: &str, mod_decl_cfg: &BTreeMap<String, Option<Str
     false
 }
 
-fn collect_cfg_test_only_files<F>(
-    fs: &F,
-    rust_root: &Path,
-) -> Result<BTreeSet<String>, RepoToolError>
-where
-    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
-{
-    let graph = build_workspace_graph(fs, rust_root)?;
+fn test_only_by_file(graph: &WorkspaceGraph) -> BTreeMap<String, bool> {
     let mut mod_decl_cfg: BTreeMap<String, Option<String>> = BTreeMap::new();
     for m in graph.modules.values() {
         for decl in &m.mods {
@@ -490,27 +491,25 @@ where
 
     let mut file_status: BTreeMap<String, bool> = BTreeMap::new();
     for (mod_path, m) in &graph.modules {
-        let test_only = module_is_cfg_test(mod_path, &mod_decl_cfg);
+        let test_only = matches!(m.root.split("::").nth(1), Some("tests" | "benches"))
+            || module_is_cfg_test(mod_path, &mod_decl_cfg);
         file_status
             .entry(m.file.clone())
             .and_modify(|all_test| *all_test = *all_test && test_only)
             .or_insert(test_only);
     }
 
-    Ok(file_status
-        .into_iter()
-        .filter_map(|(file, all_test)| all_test.then_some(file))
-        .collect())
+    file_status
 }
 
-/// Scan `forge-*/{src,examples}/**/*.rs` and `forge-*/build.rs` under `rust_root`
-/// via the `IoClient` port and enforce `UNIVERSAL_ADAPTERS`, `STREAMING_EXCEPTIONS`,
-/// and `LEGACY_DEBT`.
+/// Scan Forge package sources, examples, binaries, and build scripts at any
+/// compartment depth and enforce the per-file process policy.
 pub fn check_process_exec<F>(fs: &F, rust_root: &Path) -> Result<ProcessExecReport, RepoToolError>
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
 {
-    let cfg_test_only_files = collect_cfg_test_only_files(fs, rust_root)?;
+    let graph = build_workspace_graph(fs, rust_root)?;
+    let test_only = test_only_by_file(&graph);
     let mut allowed: BTreeMap<&str, usize> = BTreeMap::new();
     for table in [UNIVERSAL_ADAPTERS, STREAMING_EXCEPTIONS, LEGACY_DEBT] {
         for &(path, max_count, _) in table {
@@ -534,11 +533,23 @@ where
             continue;
         };
         let rel_posix = rel.to_string_lossy().replace('\\', "/");
-        if !is_guarded_rust_file(&rel_posix) {
+        let Some((dir, name)) = path
+            .ancestors()
+            .find_map(|p| graph.package_dirs.get_key_value(p))
+        else {
+            continue;
+        };
+        if !name.starts_with("forge_") {
+            continue;
+        }
+        let classified = test_only.get(&rel_posix).copied();
+        if classified != Some(false)
+            && !is_guarded_rust_file(path.strip_prefix(dir).expect("ancestor"))
+        {
             continue;
         }
         files_scanned += 1;
-        if cfg_test_only_files.contains(&rel_posix) {
+        if classified == Some(true) {
             continue;
         }
 

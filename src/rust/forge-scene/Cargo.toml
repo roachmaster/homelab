@@ -25,21 +25,16 @@ protected-jetstream-postgres = ["forge-postgres/jetstream", "forge-clients/jetst
 [dev-dependencies]
 base64 = "0.22"
 rusqlite = { version = "0.32", features = ["bundled"] }
-forge-ci-service = { path = "../forge-ci-service", features = ["test-doubles"] }
 forge-k8s = { path = "../forge-k8s", features = ["test-doubles"] }
-forge-mcp-db = { path = "../forge-mcp-db", features = ["test-doubles"] }
 forge-postgres = { workspace = true, features = ["test-doubles", "pg-fixture"] }
 forge-core.workspace = true
 forge-foundation.workspace = true
 forge-jobs = { path = "../forge-jobs", features = ["test-doubles"] }
 forge-ci-common = { path = "../forge-ci-common", features = ["test-doubles"] }
-forge-local = { path = "../forge-local" }
-forge-work-worker = { path = "../forge-work-worker", features = ["test-doubles"] }
-forge-work = { path = "../forge-work", features = ["test-doubles"] }
-forge-work-publication = { path = "../forge-work-publication", features = ["test-doubles"] }
+forge-local = { path = "../control-plane/forge-local" }
+forge-work = { workspace = true, features = ["publication", "test-doubles"] }
 forge-usage = { path = "../forge-usage", features = ["test-doubles"] }
-forge-mcp = { path = "../forge-mcp", features = ["test-doubles"] }
-forge-mcp-host = { path = "../forge-mcp-host", features = ["test-doubles"] }
+forge-mcp = { workspace = true, features = ["db", "host", "test-doubles"] }
 forge-repo-tools = { path = "../forge-repo-tools", features = ["test-doubles"] }
 forge-clients = { path = "../forge-clients", features = ["process", "process-streaming", "git", "disk", "fs", "node", "test-doubles"] }
 tokio = { version = "1", features = ["rt"] }

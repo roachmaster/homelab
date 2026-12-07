@@ -1,12 +1,12 @@
 //! Run the real MCP tool and receipt admission over a scripted runner client.
 
 #[allow(dead_code)]
-#[path = "../../forge-mcp-db/tests/support/mod.rs"]
+#[path = "../../control-plane/forge-mcp/src/db/tests/support/mod.rs"]
 mod support;
 
 use forge_core::io_client::IoClient;
 use forge_mcp::WORK_SUBMIT_TOOL;
-use forge_mcp_db::{
+use forge_mcp::db::{
     app::McpApp,
     auth::Principal,
     backend::{QueryOutcome, ToolError},
@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const FEATURE: &str = include_str!("../../forge-mcp-db/features/task_submission.feature");
+const FEATURE: &str = include_str!("../../control-plane/forge-mcp/src/db/features/task_submission.feature");
 const SUBJECT: &str = "static:0123456789ab";
 const TASK: &str = "ef9990ba-a143-4807-9fa3-c8c0302bc601";
 const UNCERTAIN: &str = "runner receipt unavailable. Retry with the same idempotency key";
@@ -269,7 +269,7 @@ fn mcp_submission_saga_boundary() {
                 let second = &script.1[1];
                 let key_material =
                     json!(["mcp-work-submit-v1", SUBJECT, "fixture-submission"]).to_string();
-                let expected = forge_mcp_db::util::sha256_hex(key_material.as_bytes());
+                let expected = forge_mcp::db::util::sha256_hex(key_material.as_bytes());
                 ensure(
                     first["idempotency_key"] == expected
                         && second["idempotency_key"] == expected

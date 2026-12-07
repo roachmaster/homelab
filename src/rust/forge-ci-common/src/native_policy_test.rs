@@ -33,6 +33,9 @@ fn native_scopes_and_backend_coverage_are_closed() {
     }
     assert!(native_protects("src/rust/forge-ci-verifier/src/host.rs"));
     assert!(native_protects(
+        "src/rust/control-plane/forge-ci/src/verifier/host/lifecycle.rs"
+    ));
+    assert!(native_protects(
         "src/rust/forge-ci-common/src/native_policy.rs"
     ));
 }
@@ -158,6 +161,9 @@ fn all_common_build_and_ci_protection_conventions_are_retained() {
         "src/example/Cargo.toml",
         "src/example/build.rs",
         "src/example/test_security.rs",
+        "src/rust/forge-portal-release-actor/src/actor/mod.rs",
+        "src/rust/control-plane/forge-host/src/portal_release_actor/actor/mod.rs",
+        "src/rust/control-plane/forge-host/src/lib.rs",
         "src/resources/deploy/mission-control/jenkins/unit.service",
     ] {
         assert!(native_protects(path), "unprotected {path}");

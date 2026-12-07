@@ -35,5 +35,5 @@ profile_tables:
         args: []
       - package: forge-template
         args: []
-      - package: forge-terminal
+      - package: forge-local
         args: []
