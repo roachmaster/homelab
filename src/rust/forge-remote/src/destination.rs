@@ -5,7 +5,7 @@
 
 use crate::error::RemoteError;
 use crate::node_info::{NodeInfo, NodeInfoSource, ReadNodeInfo};
-use crate::remote::{NodeCall, NodeCommand, NodeReply, CONTRACT_VERSION, NODE_INFO};
+use crate::client::{NodeCall, NodeCommand, NodeReply, CONTRACT_VERSION, NODE_INFO};
 use crate::target::{valid_token, Target};
 use forge_core::bridge::{Bridge, DispatchError, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header, RouteKey};
