@@ -1,0 +1,11 @@
+//! Release-input capture boundary. Candidate output may name an asset location
+//! only inside the fixed isolated build; the installed verifier selects roles,
+//! paths, and the package inventory.
+//!
+//! [`capture`] runs the declared role builds, then seals the portal export and
+//! the distribution inventory together once the protected build UID is quiescent.
+
+mod capture;
+
+pub use capture::capture_release_artifacts;
+pub(crate) use capture::build;
