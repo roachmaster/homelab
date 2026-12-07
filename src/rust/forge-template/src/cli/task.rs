@@ -1,9 +1,9 @@
 //! Command-owned orchestration. I/O clients receive prepared boundary requests;
 //! a narrow typed construction port is injected instead of a service locator.
 use super::{
+    error::CliError,
     input::{RenderRequest, Scalar, Source},
     io::{ReadSource, SourceError},
-    CliError,
 };
 use crate::{
     assembly::{RenderConfig, Renderer},
@@ -62,7 +62,7 @@ where
             allow_unknown: false,
         };
         let context = Value::Object(values);
-        crate::schema::validate(&schema, &context, limits).map_err(CliError::Template)?;
+        crate::model::validate(&schema, &context, limits).map_err(CliError::Template)?;
         let source = match request.source {
             Source::Inline(source) => source,
             Source::File(path) => self
@@ -81,7 +81,3 @@ where
         renderer.render(&context).map_err(CliError::Template)
     }
 }
-
-#[cfg(test)]
-#[path = "task_test.rs"]
-mod tests;

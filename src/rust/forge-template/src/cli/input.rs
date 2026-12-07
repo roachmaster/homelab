@@ -3,7 +3,7 @@
 
 use super::{
     catalog::{HELP_ROUTE, METHODS_ROUTE, RENDER_ROUTE},
-    CliError,
+    error::CliError,
 };
 use forge_core::ingress::Payload;
 use std::{ffi::OsString, path::PathBuf};
@@ -91,7 +91,7 @@ fn is_help(argument: &str) -> bool {
     matches!(argument, "-h" | "--help")
 }
 
-fn help_invocation(target: Option<HelpTarget>) -> Invocation {
+pub(super) fn help_invocation(target: Option<HelpTarget>) -> Invocation {
     Invocation {
         route: HELP_ROUTE,
         command: Command::Help(target),
@@ -219,13 +219,7 @@ fn parse_render(mut args: std::vec::IntoIter<OsString>) -> Result<Invocation, Cl
     })
 }
 
-fn valid_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    matches!(bytes.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Result<(), CliError> {
+pub(super) fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Result<(), CliError> {
     if bindings.len() == MAX_BINDINGS {
         return Err(usage("at most 128 named bindings are accepted"));
     }
@@ -236,7 +230,7 @@ fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Res
             .split_once('=')
             .ok_or_else(|| usage("typed bindings require NAME=VALUE"))?
     };
-    if !valid_name(name) {
+    if !crate::util::identifier(name) {
         return Err(usage("binding names must match [A-Za-z_][A-Za-z0-9_]*"));
     }
     if bindings.iter().any(|binding| binding.name == name) {
@@ -274,7 +268,3 @@ fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Res
     });
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "input_test.rs"]
-mod tests;

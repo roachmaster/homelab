@@ -1,7 +1,5 @@
-use crate::{
-    expression::{tag_end, Expression},
-    Limits, TemplateError,
-};
+use super::expression::{tag_end, Expression};
+use crate::{Limits, TemplateError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Node {
@@ -17,11 +15,6 @@ pub(crate) enum Node {
     },
 }
 
-pub(crate) fn identifier(s: &str) -> bool {
-    let mut chars = s.bytes();
-    matches!(chars.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
-        && chars.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}
 pub(crate) fn parse(source: &str, limits: Limits) -> Result<Vec<Node>, TemplateError> {
     let mut parser = Parser {
         source,

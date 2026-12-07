@@ -2,10 +2,10 @@
 //! renderer construction is per invocation, after loading, not global lookup.
 use super::{
     catalog,
+    error::CliError,
     input::{Command, Invocation, Kind},
     io::{ReadSource, SourceError},
     task::{RenderTask, RendererFactory},
-    CliError,
 };
 use crate::{
     assembly::{register_renderer, RenderConfig, Renderer},

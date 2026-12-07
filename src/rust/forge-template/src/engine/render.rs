@@ -1,8 +1,10 @@
-use crate::{
+use super::{
     expression::{Argument, Expression},
-    methods::{error, MethodBudget},
     parser::Node,
     typing::{self, Hint, Kind},
+};
+use crate::{
+    methods::{error, MethodBudget},
     Limits, MethodRegistry, Schema, TemplateError, Value,
 };
 use std::borrow::Cow;

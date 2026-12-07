@@ -84,7 +84,7 @@ impl IoClient for NativeSourceClient {
         read_bounded(&mut file, request.max_bytes)
     }
 }
-fn read_bounded(reader: &mut impl Read, maximum: usize) -> Result<String, SourceError> {
+pub(super) fn read_bounded(reader: &mut impl Read, maximum: usize) -> Result<String, SourceError> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 8192];
     loop {
@@ -131,7 +131,3 @@ impl IoClient for NativeConsoleClient {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "io_test.rs"]
-mod tests;

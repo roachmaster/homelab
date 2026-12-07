@@ -22,7 +22,7 @@ pub(super) const HELP_OPTION: ArgumentDescriptor = ArgumentDescriptor {
     },
 };
 
-const RENDER: CommandDescriptor = CommandDescriptor {
+pub(super) const RENDER: CommandDescriptor = CommandDescriptor {
     name: RENDER_ROUTE,
     help: "Render a template with explicitly typed, flat named scalar bindings.",
     arguments: &[
@@ -71,7 +71,7 @@ const RENDER: CommandDescriptor = CommandDescriptor {
     ],
 };
 
-const METHODS: CommandDescriptor = CommandDescriptor {
+pub(super) const METHODS: CommandDescriptor = CommandDescriptor {
     name: METHODS_ROUTE,
     help: "List the installed built-in template method names without rendering.",
     arguments: &[],
@@ -100,7 +100,7 @@ pub(super) fn descriptors() -> &'static [CommandDescriptor] {
     TemplateCommands.descriptors()
 }
 
-fn presence(presence: Presence) -> String {
+pub(super) fn presence(presence: Presence) -> String {
     match presence {
         Presence::Required => "required".into(),
         Presence::Optional { default: None } => "optional".into(),
@@ -183,7 +183,3 @@ pub(super) fn help(target: Option<HelpTarget>) -> String {
     output.push_str("Unknown or malformed options still fail when help is requested.\n");
     output
 }
-
-#[cfg(test)]
-#[path = "catalog_test.rs"]
-mod tests;
