@@ -1,4 +1,6 @@
-use super::*;
+use crate::input::buffer::{MAX_EDGES, REPEAT_DELAY, REPEAT_INTERVAL};
+use crate::input::InputBuffer;
+use crate::Action;
 
 #[test]
 fn duplicate_press_does_not_repeat_before_the_initial_delay() {
