@@ -1,13 +1,12 @@
 //! MCP host client and server registration.
 
+use super::config::{BootError, Config};
 use crate::{Backend, FakePort, LivePort, McpServer, ReadClient};
-use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry};
+use forge_core::bootstrap::{PreparedGroup, Registry};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, Singleton};
 use forge_mcp::boot::MISSION_CONTROL_BINDING;
 use forge_mcp::{McError, McRequest, McResponse, MissionControlPort};
-use std::error::Error;
-use std::fmt;
 use std::sync::Arc;
 
 pub const GROUP_ID: &str = "forge.mcp_host";
@@ -45,81 +44,6 @@ impl IoClient for LiveIoClient {
                 detail: format!("tokio runtime unavailable: {err}"),
             })?;
         rt.block_on(self.port.execute(request))
-    }
-}
-
-/// Pure startup configuration for `forge-mcp-host`.
-#[derive(Clone)]
-pub struct Config {
-    pub pg_dsn: Option<String>,
-    pub dispatch_url: String,
-    pub token: Option<String>,
-    pub require_mission_control: bool,
-}
-
-impl fmt::Debug for Config {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Config")
-            .field("pg_dsn", &self.pg_dsn.as_ref().map(|_| "<redacted>"))
-            .field("dispatch_url", &self.dispatch_url)
-            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
-            .field("require_mission_control", &self.require_mission_control)
-            .finish()
-    }
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            pg_dsn: Some("postgresql://mcp@127.0.0.1:5432/homelab".into()),
-            dispatch_url: "http://127.0.0.1:18080/v1/dispatch".into(),
-            token: Some("configured-token".into()),
-            require_mission_control: true,
-        }
-    }
-}
-
-impl Config {
-    pub fn validate(&self) -> Result<(), BootError> {
-        if !(self.dispatch_url.starts_with("http://") || self.dispatch_url.starts_with("https://"))
-        {
-            return Err(BootError::Configuration(
-                "dispatch_url must start with http:// or https://".into(),
-            ));
-        }
-        if let Some(dsn) = &self.pg_dsn {
-            if dsn.trim().is_empty() {
-                return Err(BootError::Configuration("pg_dsn must not be empty".into()));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Typed startup failure preserving configuration, registration, and construction causes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootError {
-    Configuration(String),
-    Registration(RegistrationError),
-    Construction(String),
-}
-
-impl fmt::Display for BootError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(msg) => write!(f, "mcp-host configuration error: {msg}"),
-            Self::Registration(err) => write!(f, "mcp-host registration error: {err}"),
-            Self::Construction(msg) => write!(f, "mcp-host construction error: {msg}"),
-        }
-    }
-}
-
-impl Error for BootError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Registration(err) => Some(err),
-            Self::Configuration(_) | Self::Construction(_) => None,
-        }
     }
 }
 
@@ -294,11 +218,3 @@ fn assemble_live(
     let server = factories.server.bind(backend).create()?;
     Ok(Singleton::new(server))
 }
-
-#[cfg(any(test, feature = "test-doubles"))]
-#[path = "memory.rs"]
-pub mod memory;
-
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;

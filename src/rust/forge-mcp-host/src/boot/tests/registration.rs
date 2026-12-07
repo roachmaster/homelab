@@ -1,10 +1,15 @@
 //! Boot registry and factory conformance tests for `forge-mcp-host`.
 
-use super::*;
 use crate::boot::memory::{register_mission_control, MemoryClient, MemorySeed};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton, Transient};
-use forge_mcp::WorkView;
+use crate::boot::{
+    assemble, register, register_with, BootError, Config, GROUP_ID, SERVER_BINDING,
+};
+use crate::FakePort;
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
+use forge_mcp::boot::MISSION_CONTROL_BINDING;
+use forge_mcp::{McRequest, McResponse, WorkView};
 
 // Conformance Test 1: register() performs zero I/O (bad config rejected purely, missing endpoints fail at create)
 #[test]

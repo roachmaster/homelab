@@ -5,17 +5,17 @@
 //! `assemble` using `Registry + Singleton`, and supports `register_with` and
 //! `boot::memory` over `FakePort`.
 
+mod config;
+#[cfg(any(test, feature = "test-doubles"))]
+pub mod memory;
 mod registration;
 
-#[cfg(any(test, feature = "test-doubles"))]
-pub use registration::memory;
-
-pub use registration::{
-    assemble, assemble_with_reads, register, register_with, BootError, Config, Factories,
-    GenericFactories, InjectedClientFactory, LiveClientFactory, LiveIoClient, ServerFactory,
-    ServerRecipe, GROUP_ID, LIVE_CLIENT_BINDING, SERVER_BINDING,
-};
-
 #[cfg(test)]
-#[path = "tests/live_reads.rs"]
-mod live_read_tests;
+mod tests;
+
+pub use config::{BootError, Config};
+pub use registration::{
+    assemble, assemble_with_reads, register, register_with, Factories, GenericFactories,
+    InjectedClientFactory, LiveClientFactory, LiveIoClient, ServerFactory, ServerRecipe, GROUP_ID,
+    LIVE_CLIENT_BINDING, SERVER_BINDING,
+};
