@@ -1,7 +1,8 @@
 use super::detect::{detect_ast_baseline_changed_files, detect_git_changes};
 use super::schema::validate_graph_schema;
 use super::select::{select_main_affected, select_one_hop_affected};
-use super::{default_plan_output_path, str_list, AffectedOptions};
+use super::options::str_list;
+use super::{default_plan_output_path, AffectedOptions};
 use crate::ast_graph::{build_compilation_graph, default_ast_output_path, write_ast_graph};
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse};
