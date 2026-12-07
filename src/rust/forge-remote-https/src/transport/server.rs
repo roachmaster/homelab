@@ -1,7 +1,9 @@
 //! One loopback listening socket and one private current-thread runtime. Calls
 //! are sequential; no thread or task is spawned for accepted connections.
 
-use super::{bounded_body, remaining, Busy, MAX_HTTP_BUFFER, MAX_HTTP_HEADERS, MEDIA, PATH};
+use super::protocol::{
+    bounded_body, remaining, Busy, MAX_HTTP_BUFFER, MAX_HTTP_HEADERS, MEDIA, PATH,
+};
 use crate::{
     assembly::{CertificateIdentity, Limits},
     gateway::{GatewayCodec, GatewayLimits, NodeCodec, ServeOutcome, VerifiedContext},

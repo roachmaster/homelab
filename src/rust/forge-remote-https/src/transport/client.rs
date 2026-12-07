@@ -1,7 +1,7 @@
 //! Sequential mTLS client for one configured target. One owner holds one private
 //! runtime and serves one request at a time.
 
-use super::{
+use super::protocol::{
     bounded_body, check_completed_deadline, remaining, Busy, MEDIA, MAX_HTTP_BUFFER,
     MAX_HTTP_HEADERS, PATH,
 };
