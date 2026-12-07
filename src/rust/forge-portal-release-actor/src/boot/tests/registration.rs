@@ -1,8 +1,11 @@
 //! Boot registry and factory conformance tests for `forge-portal-release-actor`.
 
-use super::*;
+use super::super::*;
 use crate::boot::memory::{register_upstream, FakeSystem, MemoryProbe};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
+use forge_ci_common::boot::CLIENT_BINDING as JENKINS_CLIENT_BINDING;
+use forge_clients::boot::FACADE_BINDING;
+use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{InstanceProvider, Singleton, Transient};
 
 // Conformance Test 1: register() performs zero I/O
