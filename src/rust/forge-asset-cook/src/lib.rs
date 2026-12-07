@@ -6,9 +6,8 @@ pub mod boot;
 pub mod cook;
 pub mod illustrated;
 pub mod io_client;
-pub mod level;
+mod model;
 pub mod raster;
-pub mod recipe;
 mod util;
 
 pub use boot::assembly;
@@ -29,15 +28,13 @@ pub use io_client::{
     error, ports, process, AssetFsRequest, AssetFsResponse, CookError, FacadeRasterProcess,
     RasterProcRequest, RasterProcResponse, SystemAssetFs, SystemRasterProcess,
 };
-pub use level::{
-    body_collider, motion_timing, normalize_jump, parse_level_json, BodyCollider, LevelData,
-    PatrolData, SpawnData, SurfaceData, MOTION_FRAMES,
+pub use model::{
+    body_collider, frame_hitboxes, frame_poses, level, motion_timing, normalize_jump,
+    parse_level_json, parse_recipe_json, part_poses, recipe, visible_layers, BodyCollider, Canvas,
+    DrawOp, Frame, Hitbox, Layer, LevelData, Part, PartPose, PatrolData, Recipe, SpawnData,
+    SurfaceData, MOTION_FRAMES, STAGES,
 };
 pub use raster::{export_sprites, export_steps, Atlas, Raster, SpriteExport, StepsExport};
-pub use recipe::{
-    frame_hitboxes, frame_poses, parse_recipe_json, part_poses, visible_layers, Canvas, DrawOp,
-    Frame, Hitbox, Layer, Part, PartPose, Recipe, STAGES,
-};
 pub use util::{
     canonical_json_bytes, canonical_png, encode_rgba_png, json_strict, parse_png_dimensions,
     parse_unique_json, png, sha256_hex, PNG_MAGIC,
