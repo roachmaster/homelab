@@ -5,7 +5,8 @@ use forge_core::provider::{InstanceProvider, Transient};
 use serde_json::{json, Value};
 
 use super::runtime::{LocalForgeClient, LocalForgeClientFactory, RuntimeRequest};
-use super::{forge_error, Case, ForgeError, SYSTEM};
+use super::error::{forge_error, ForgeError};
+use super::{Case, SYSTEM};
 
 /// The local Forge HTTP client (127.0.0.1:18082) over a plain
 /// TcpStream, mirroring the http.client calls upstream.

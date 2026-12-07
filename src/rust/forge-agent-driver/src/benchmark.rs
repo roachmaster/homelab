@@ -3,7 +3,6 @@
 //! forge-agent-driver bin).
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -16,10 +15,12 @@ use serde_json::{json, Map, Value};
 use crate::command_policy::{execute, parse_command, ExecuteError};
 
 mod cases;
+mod error;
 mod forge;
 mod runtime;
 
 pub use cases::{check_fixtures, load_cases, Case};
+pub use error::ForgeError;
 pub use forge::Forge;
 pub use runtime::{LocalForgeClient, LocalForgeClientFactory, RuntimeRequest};
 
@@ -29,27 +30,6 @@ pub const TOKEN_PATH: &str = "/etc/homelab-forge/web/llama.token";
 pub const RESULTS_PATH: &str = "/mnt/data/forge-homelab/agent-driver/runs";
 pub const LOCK_PATH: &str = "/run/forge-agent-benchmark.lock";
 pub const SYSTEM: &str = "Output exactly one plain-text shell command on one line, with no explanation or Markdown. Use only wc -l, sort (optionally -u), head -n, grep (optionally -n or -F), or cut -d, -f2. You may pipe to uniq. Use only the supplied fixture filename and no path prefix.";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForgeError(pub String);
-
-impl std::fmt::Display for ForgeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ForgeError {}
-
-impl From<Infallible> for ForgeError {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
-}
-
-fn forge_error(message: String) -> ForgeError {
-    ForgeError(message)
-}
 
 struct BorrowedClient<'a, C: ?Sized>(&'a C);
 
@@ -235,7 +215,7 @@ where
         original.get("state").and_then(Value::as_str),
         Some("ready") | Some("stopped")
     ) {
-        return Err(forge_error(
+        return Err(error::forge_error(
             "Forge must be ready or stopped before starting a comparison".to_string(),
         ));
     }
@@ -257,14 +237,14 @@ where
     if !missing.is_empty() {
         let mut names: Vec<&str> = missing.iter().map(|model| model.as_str()).collect();
         names.sort();
-        return Err(forge_error(format!(
+        return Err(error::forge_error(format!(
             "Unavailable models: {}",
             names.join(", ")
         )));
     }
-    std::fs::create_dir_all(destination).map_err(|error| forge_error(error.to_string()))?;
+    std::fs::create_dir_all(destination).map_err(|error| error::forge_error(error.to_string()))?;
     std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| forge_error(error.to_string()))?;
+        .map_err(|error| error::forge_error(error.to_string()))?;
     let stamp = utc_stamp();
     let mut run: Option<PathBuf> = None;
     for attempt in 0..100 {
@@ -274,9 +254,11 @@ where
             break;
         }
     }
-    let run = run.ok_or_else(|| forge_error("Could not create a run directory".to_string()))?;
+    let run = run.ok_or_else(|| {
+        error::forge_error("Could not create a run directory".to_string())
+    })?;
     std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| forge_error(error.to_string()))?;
+        .map_err(|error| error::forge_error(error.to_string()))?;
     println!("Receipts: {}", run.display());
     let mut summary = Map::new();
     summary.insert("initial_runtime".to_string(), original.clone());
@@ -285,8 +267,8 @@ where
     let mut model_summaries = Map::new();
     let loop_result: Result<(), ForgeError> = (|| {
         let ledger_path = run.join("results.jsonl");
-        let mut ledger =
-            std::fs::File::create(&ledger_path).map_err(|error| forge_error(error.to_string()))?;
+        let mut ledger = std::fs::File::create(&ledger_path)
+            .map_err(|error| error::forge_error(error.to_string()))?;
         for model in models {
             forge.select(model)?;
             let mut counts: BTreeMap<String, i64> = BTreeMap::new();
@@ -299,7 +281,7 @@ where
                     .to_string();
                 writeln!(ledger, "{}", Value::Object(row))
                     .and_then(|_| ledger.flush())
-                    .map_err(|error| forge_error(error.to_string()))?;
+                    .map_err(|error| error::forge_error(error.to_string()))?;
                 *counts.entry(result.clone()).or_insert(0) += 1;
                 println!("{model} {} {result}", case.id);
             }

@@ -8,7 +8,8 @@ use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use serde_json::Value;
 
-use super::{forge_error, ForgeError, TOKEN_PATH};
+use super::error::{forge_error, ForgeError};
+use super::TOKEN_PATH;
 
 /// Typed runtime HTTP request executed across the `IoClient` boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
