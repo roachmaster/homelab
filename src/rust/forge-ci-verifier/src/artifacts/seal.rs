@@ -18,6 +18,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_TOTAL: usize = 256 * 1024 * 1024;
 const POLICY: &str = "forge-portal-artifact-v1";
+const REQUIRED_PORTAL_ASSETS: [&str; 9] = [
+    "assets/index.html",
+    "assets/main.js",
+    "assets/worker.js",
+    "assets/style.css",
+    "assets/app.wasm",
+    "assets/manifest.json",
+    "assets/game-assets/manifest.json",
+    "assets/game-assets/levels/room-one.json",
+    "assets/game-assets/levels/traversal-yard.json",
+];
 
 #[derive(Debug, Clone)]
 pub struct ArtifactIdentity {
@@ -288,17 +299,7 @@ pub fn seal_portal_artifacts(request: ArtifactSealRequest<'_>) -> Result<Artifac
     )];
     walk_assets(&assets, &assets, build_uid, &mut files, &mut 0)?;
     let names: BTreeSet<_> = files.iter().map(|(n, _)| n.as_str()).collect();
-    if ![
-        "assets/index.html",
-        "assets/main.js",
-        "assets/worker.js",
-        "assets/style.css",
-        "assets/app.wasm",
-        "assets/manifest.json",
-    ]
-    .iter()
-    .all(|n| names.contains(n))
-    {
+    if !REQUIRED_PORTAL_ASSETS.iter().all(|n| names.contains(n)) {
         return Err("artifact_assets_incomplete".into());
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
