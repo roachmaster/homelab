@@ -5,12 +5,21 @@
 //! `McResponse`, and `McError`, and exports an in-memory `boot::memory::FakePort`
 //! double without any production transport or SQL adapter.
 
+mod config;
+mod error;
+mod factory;
 mod registration;
 
 #[cfg(any(test, feature = "test-doubles"))]
-pub use registration::memory;
+pub mod memory;
 
+#[cfg(test)]
+mod tests;
+
+pub use config::Config;
+pub use error::BootError;
+pub use factory::{ClientFactory, Factories};
 pub use registration::{
-    register_with, BootError, ClientFactory, Config, Factories, MissionControlError,
-    MissionControlRequest, MissionControlResponse, GROUP_ID, MISSION_CONTROL_BINDING,
+    register_with, MissionControlError, MissionControlRequest, MissionControlResponse, GROUP_ID,
+    MISSION_CONTROL_BINDING,
 };

@@ -1,10 +1,13 @@
 //! Boot registry and factory conformance tests for `forge-mcp`.
 
-use super::*;
-use crate::boot::memory::{FakePort, MemorySeed};
-use crate::contract::WorkView;
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton};
+use crate::boot::memory::{self, FakePort, MemorySeed};
+use crate::boot::{
+    register_with, BootError, ClientFactory, Config, Factories, GROUP_ID, MISSION_CONTROL_BINDING,
+};
+use crate::contract::{McRequest, McResponse, WorkView};
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton};
 
 // Conformance Test 1: register() performs zero I/O (bad config rejected purely, construction fails at create)
 #[test]
