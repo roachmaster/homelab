@@ -3,15 +3,16 @@
 //! `forge-native-ci-check`, and read-only build history.
 
 pub mod boot;
-pub mod bridge;
 pub mod http;
 mod log_retention;
 mod pipeline;
+mod publisher;
 mod queue;
 pub mod supervisor;
 
 pub use boot::config;
 pub use pipeline::manifest;
+pub use publisher::bridge;
 pub use queue::ledger;
 pub use boot::{
     register, BootError, CiServiceFactory, CiServiceRecipe, RunningCiService, GROUP_ID,
