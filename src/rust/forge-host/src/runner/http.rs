@@ -779,5 +779,4 @@ pub fn load_work_config(path: &str) -> Result<forge_work::work_config::WorkApiCo
 }
 
 #[cfg(test)]
-#[path = "runner_http_test.rs"]
 mod tests;

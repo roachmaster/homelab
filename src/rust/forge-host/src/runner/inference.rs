@@ -186,5 +186,4 @@ fn route_with(
 }
 
 #[cfg(test)]
-#[path = "runner_inference_test.rs"]
 mod tests;

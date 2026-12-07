@@ -1,6 +1,6 @@
 //! Inference admission, completion and replay through a scripted I/O adapter.
 
-use super::*;
+use super::super::*;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 

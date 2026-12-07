@@ -1,6 +1,6 @@
 //! Tests the runner's authenticated dispatch and listener lifecycle.
 
-use super::*;
+use super::super::*;
 
 fn headers(pairs: &[(&str, &str)]) -> Headers {
     pairs
