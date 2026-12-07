@@ -1,4 +1,4 @@
-use crate::HostError;
+use super::error::{BootError, HostError};
 use forge_ide::remote::ReportLimits;
 use forge_ide_ui::protocol::{MAX_NODES, MAX_PROJECTS};
 use forge_remote::{valid_token, Target};
@@ -208,6 +208,36 @@ impl HostConfig {
             .map_err(|_| HostError::Configuration("remote client"))?;
         }
         Ok(())
+    }
+}
+
+/// Pure startup configuration for `forge-ide-web-host`.
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub host: HostConfig,
+    pub require_upstream: bool,
+}
+
+impl Config {
+    pub fn new(host: HostConfig) -> Self {
+        Self {
+            host,
+            require_upstream: true,
+        }
+    }
+
+    pub fn standalone(host: HostConfig) -> Self {
+        Self {
+            host,
+            require_upstream: false,
+        }
+    }
+
+    /// Pure configuration validation without filesystem or network I/O.
+    pub fn validate(&self) -> Result<(), BootError> {
+        self.host
+            .validate()
+            .map_err(|err| BootError::Configuration(err.to_string()))
     }
 }
 

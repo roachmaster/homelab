@@ -1,13 +1,18 @@
 //! Boot registry and factory conformance tests for `forge-ide-web-host`.
 
-use super::*;
 use crate::boot::memory::{
-    MemoryAssetsClient, MemoryInspectionClient, MemoryRelayClient, MemorySeed,
+    self, MemoryAssetsClient, MemoryInspectionClient, MemoryRelayClient, MemorySeed,
+};
+use crate::boot::{
+    register, register_with, AssetReadRequest, BootError, Config, HostConfig, RelayKind,
+    RelayRequest, GROUP_ID, RELAYS_BINDING,
 };
 use crate::{HostLimits, SessionAuth};
-use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
-use forge_core::provider::{InstanceProvider, Singleton, Transient};
+use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
+use forge_core::io_client::IoClient;
+use forge_core::provider::{Factory, InstanceProvider, Singleton, Transient};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 fn sample_host_config(assets: PathBuf) -> HostConfig {
     use crate::NodeConfig;

@@ -87,7 +87,7 @@ impl Host {
         listener.set_nonblocking(true)?;
         let (authority, origin) = match &config.public_origin {
             Some(origin) => (
-                crate::config::https_authority(origin)?.to_owned(),
+                crate::boot::config::https_authority(origin)?.to_owned(),
                 origin.clone(),
             ),
             None => {

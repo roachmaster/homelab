@@ -1,6 +1,6 @@
 use crate::{
     chat::{ChatRelay, ChatRelayFactory},
-    config::https_authority,
+    boot::config::https_authority,
     service::Rejection,
     ChatConfig, HostError, NodeConfig,
 };

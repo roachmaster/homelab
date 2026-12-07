@@ -7,9 +7,7 @@ mod assets;
 pub mod boot;
 mod character_assets;
 mod chat;
-mod config;
 pub use chat::ChatConfig;
-mod host;
 mod http;
 mod presence;
 mod projection;
@@ -21,8 +19,9 @@ mod usage;
 mod work;
 mod workspace;
 
-pub use config::{load_config, HostConfig, HostLimits, NodeConfig, SessionAuth};
-pub use host::{register_host, HostError};
+pub use boot::{
+    load_config, register_host, HostConfig, HostError, HostLimits, NodeConfig, SessionAuth,
+};
 pub use http::ServeOutcome;
 pub use projection::project_report;
 pub use service::{Host, HostFactory, InspectionPort};
