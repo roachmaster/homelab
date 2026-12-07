@@ -121,7 +121,7 @@ where
         });
     }
 
-    let destination = repo_root.join("src/rust/portal/forge-ide-web-host/design");
+    let destination = repo_root.join("src/rust/portal/forge-portal-web/design");
     for record in &records {
         fs.execute(DocFsRequest::CopyFile {
             from: run_dir.join("browser").join(&record.fixture_capture),

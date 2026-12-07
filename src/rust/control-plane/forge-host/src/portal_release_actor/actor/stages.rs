@@ -288,6 +288,18 @@ impl PortalReleaseActor {
             "assets/manifest.json".to_string(),
         ];
         required.extend(CORE.iter().map(|name| format!("assets/{name}")));
+        if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
+            required.extend(
+                [
+                    "assets/scout-playtest.wasm",
+                    "assets/scout-playtest.wasm.sha256",
+                    "assets/game-assets/manifest.json",
+                    "assets/game-assets/levels/room-one.json",
+                    "assets/game-assets/levels/traversal-yard.json",
+                ]
+                .map(String::from),
+            );
+        }
         if required.iter().any(|name| !inventory.contains_key(name)) {
             return Err("Incomplete portal packet".to_string());
         }

@@ -315,7 +315,7 @@ pub(crate) fn prepare<
         };
         symlink(output, source.join(parent).join("target")).map_err(|_| "candidate_output_path")?;
     }
-    let node = source.join("src/rust/forge-ide-web/tests/browser/node_modules");
+    let node = source.join("src/rust/portal/forge-portal-web/tests/browser/node_modules");
     if !node.parent().is_some_and(Path::is_dir) {
         return Err("browser_parent_missing".into());
     }

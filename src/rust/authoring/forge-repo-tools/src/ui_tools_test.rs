@@ -4,7 +4,7 @@ use super::*;
 use crate::boot::memory::{MemoryRepoFs, MemoryRepoProcess};
 
 #[test]
-fn build_ui_assets_builds_wasm_and_ui_without_invoking_forge_asset_cook() {
+fn build_ui_assets_builds_wasm_and_ui_without_invoking_scout_cook() {
     let fs = MemoryRepoFs::new();
     let proc = MemoryRepoProcess::default();
     let rust_root = Path::new("/repo/src/rust");
@@ -14,14 +14,14 @@ fn build_ui_assets_builds_wasm_and_ui_without_invoking_forge_asset_cook() {
 
     let calls = proc.recorded_requests();
     assert_eq!(calls.len(), 2);
-    assert!(calls[0].args.iter().any(|a| a == "forge-ide-web"));
+    assert!(calls[0].args.iter().any(|a| a == "forge-portal-web"));
     assert!(calls[0].args.iter().any(|a| a == "wasm32-unknown-unknown"));
     assert!(calls[1].args.iter().any(|a| a == "forge-ui-assets"));
     assert!(
         !calls
             .iter()
-            .any(|req| req.args.iter().any(|a| a == "forge-asset-cook")),
-        "ui-build must not invoke forge-asset-cook: {calls:?}"
+            .any(|req| req.args.iter().any(|a| a == "forge-scout-cook")),
+        "ui-build must not invoke forge-scout-cook: {calls:?}"
     );
 
     let fs_calls = fs.recorded_requests();
@@ -34,7 +34,7 @@ fn build_ui_assets_builds_wasm_and_ui_without_invoking_forge_asset_cook() {
 }
 
 #[test]
-fn cook_game_assets_runs_forge_asset_cook_separately_with_optional_out_and_archive() {
+fn cook_game_assets_runs_scout_cook_separately_with_optional_out_and_archive() {
     let fs = MemoryRepoFs::new();
     let proc = MemoryRepoProcess::default();
     let rust_root = Path::new("/repo/src/rust");
@@ -59,8 +59,8 @@ fn cook_game_assets_runs_forge_asset_cook_separately_with_optional_out_and_archi
     let calls = proc.recorded_requests();
     assert_eq!(calls.len(), 2);
     for call in &calls {
-        assert!(call.args.iter().any(|a| a == "forge-asset-cook"));
-        assert!(!call.args.iter().any(|a| a == "forge-ide-web"));
+        assert!(call.args.iter().any(|a| a == "forge-scout-cook"));
+        assert!(!call.args.iter().any(|a| a == "forge-portal-web"));
         assert!(!call.args.iter().any(|a| a == "forge-ui-assets"));
     }
     assert!(!calls[0].args.iter().any(|a| a == "--archive"));
@@ -78,12 +78,15 @@ fn cook_game_assets_runs_forge_asset_cook_separately_with_optional_out_and_archi
 }
 
 #[test]
-fn check_ui_assets_verifies_ui_builds_without_invoking_forge_asset_cook() {
+fn check_ui_assets_verifies_ui_builds_without_invoking_scout_cook() {
     let fs = MemoryRepoFs::new();
     let proc = MemoryRepoProcess::default();
     let rust_root = Path::new("/repo/src/rust");
     let expected_assets = rust_root.join("target/ui-assets/build-/assets");
-    fs.seed(expected_assets.join("index.html"), b"<!doctype html>".to_vec());
+    fs.seed(
+        expected_assets.join("index.html"),
+        b"<!doctype html>".to_vec(),
+    );
     fs.seed(expected_assets.join("main.js"), b"export {};".to_vec());
     fs.seed(expected_assets.join("worker.js"), b"export {};".to_vec());
 
@@ -97,8 +100,8 @@ fn check_ui_assets_verifies_ui_builds_without_invoking_forge_asset_cook() {
     assert!(
         !calls
             .iter()
-            .any(|req| req.args.iter().any(|a| a == "forge-asset-cook")),
-        "ui-check must not invoke forge-asset-cook: {calls:?}"
+            .any(|req| req.args.iter().any(|a| a == "forge-scout-cook")),
+        "ui-check must not invoke forge-scout-cook: {calls:?}"
     );
 
     let fs_calls = fs.recorded_requests();
@@ -122,7 +125,10 @@ fn build_release_assets_composes_ui_check_and_game_cook_into_assets_game_assets(
     for archive in [None, Some("/tmp/replay.tar")] {
         let fs = MemoryRepoFs::new();
         let proc = MemoryRepoProcess::default();
-        fs.seed(expected_assets.join("index.html"), b"<!doctype html>".to_vec());
+        fs.seed(
+            expected_assets.join("index.html"),
+            b"<!doctype html>".to_vec(),
+        );
         fs.seed(expected_assets.join("main.js"), b"export {};".to_vec());
         fs.seed(expected_assets.join("worker.js"), b"export {};".to_vec());
 
@@ -134,14 +140,14 @@ fn build_release_assets_composes_ui_check_and_game_cook_into_assets_game_assets(
         assert!(
             !calls[..10]
                 .iter()
-                .any(|req| req.args.iter().any(|a| a == "forge-asset-cook")),
-            "ui-check portion of release-assets must not invoke forge-asset-cook: {:?}",
+                .any(|req| req.args.iter().any(|a| a == "forge-scout-cook")),
+            "ui-check portion of release-assets must not invoke forge-scout-cook: {:?}",
             &calls[..10]
         );
 
         let cook_call = &calls[10];
         assert_eq!(cook_call.program, "cargo");
-        assert!(cook_call.args.iter().any(|a| a == "forge-asset-cook"));
+        assert!(cook_call.args.iter().any(|a| a == "forge-scout-cook"));
         let has_out = cook_call
             .args
             .windows(2)

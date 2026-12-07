@@ -26,6 +26,23 @@ pub fn roles() -> &'static [ReleaseRole] {
 
 /// The portal already has a separate release build and asset export. Build
 /// the other declared consumers without changing that existing command.
+pub const PORTAL_BUILD_ARGS: &[&str] = &[
+    "build",
+    "--manifest-path",
+    "src/rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "--release",
+    "-p",
+    "forge-portal-web",
+    "--bin",
+    "forge-ide-web-host",
+    "--features",
+    "host,playtest-mount,studio-mount",
+    "--jobs",
+    "2",
+];
+
 pub fn build_arguments() -> Vec<(String, Vec<String>)> {
     roles()
         .iter()

@@ -34,20 +34,10 @@ fn commands(toolchain: &Path) -> Vec<(BuildStep, Vec<String>)> {
         .collect();
     let mut portal = vec![cargo];
     portal.extend(
-        [
-            "build",
-            "--manifest-path",
-            "src/rust/Cargo.toml",
-            "--offline",
-            "--locked",
-            "--release",
-            "-p",
-            "forge-ide-web-host",
-            "--jobs",
-            "2",
-        ]
-        .into_iter()
-        .map(String::from),
+        forge_ci_common::release_inputs::PORTAL_BUILD_ARGS
+            .iter()
+            .copied()
+            .map(String::from),
     );
     commands.push((BuildStep::Portal, portal));
     commands.push((

@@ -2,7 +2,7 @@
 use super::open_observer::{opens, watch};
 use super::support::{Fixture, Server};
 use forge_core::{bootstrap::Registry, provider::Factory};
-use forge_ide_web_host::{load_config, register_host, Host, ServeOutcome};
+use forge_portal_web::{load_config, register_host, Host, ServeOutcome};
 use forge_scene::bdd::{ensure, verify, Steps};
 use nix::sys::inotify::Inotify;
 use serde_json::{json, Value};

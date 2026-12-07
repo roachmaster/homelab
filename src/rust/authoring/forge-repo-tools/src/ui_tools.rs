@@ -42,7 +42,7 @@ where
 /// `src/rust/target/ui-assets/build-*`, returning `(assets_dir, wasm_path)`.
 ///
 /// Game asset cooking is an explicit separate step ([`cook_game_assets`]); `build_ui_assets`
-/// never invokes `forge-asset-cook`.
+/// never invokes `forge-scout-cook`.
 pub fn build_ui_assets<F, P>(
     fs: &F,
     proc: &P,
@@ -60,7 +60,11 @@ where
             "build",
             vec![
                 "-p".into(),
-                "forge-ide-web".into(),
+                "forge-portal-web".into(),
+                "-p".into(),
+                "forge-game-scout".into(),
+                "--features".into(),
+                "forge-game-scout/playtest-wasm".into(),
                 "--lib".into(),
                 "--release".into(),
                 "--no-default-features".into(),
@@ -77,7 +81,7 @@ where
         .map(PathBuf::from)
         .unwrap_or_else(|| rust_root.join("target"));
     let target_base = target_base.canonicalize().unwrap_or(target_base);
-    let wasm = target_base.join("wasm32-unknown-unknown/release/forge_ide_web.wasm");
+    let wasm = target_base.join("wasm32-unknown-unknown/release/forge_portal_web.wasm");
 
     let parent = rust_root.join("target/ui-assets");
     let workspace = match fs.execute(RepoFsRequest::CreateTempDir {
@@ -101,7 +105,7 @@ where
             "run",
             vec![
                 "-p".into(),
-                "forge-ide-web".into(),
+                "forge-portal-web".into(),
                 "--features".into(),
                 "build-assets".into(),
                 "--bin".into(),
@@ -111,6 +115,10 @@ where
                 wasm.to_string_lossy().into_owned(),
                 "--output".into(),
                 output.to_string_lossy().into_owned(),
+                "--playtest-wasm".into(),
+                wasm.with_file_name("forge_game_scout.wasm")
+                    .to_string_lossy()
+                    .into_owned(),
             ],
         ),
     )?;
@@ -118,7 +126,7 @@ where
     Ok((output, wasm))
 }
 
-/// Cook game assets via `forge-asset-cook` and copy the resolved output (excluding
+/// Cook game assets via `forge-scout-cook` and copy the resolved output (excluding
 /// `cook-state.json`) to `out_dir` or a fresh directory under
 /// `src/rust/target/game-assets/cook-*/game-assets`.
 pub fn cook_game_assets<F, P>(
@@ -151,9 +159,11 @@ where
     let cooked = workspace.join("cooked-game");
     let mut cook_extra = vec![
         "-p".into(),
-        "forge-asset-cook".into(),
+        "forge-game-scout".into(),
+        "--features".into(),
+        "cook".into(),
         "--bin".into(),
-        "forge-asset-cook".into(),
+        "forge-scout-cook".into(),
         "--".into(),
         "cook".into(),
         "--out".into(),
@@ -232,19 +242,19 @@ where
 
     let checks = [
         (
-            rust_root.join("forge-ide-ui/tests/wasm_abi.mjs"),
+            rust_root.join("portal/forge-portal-web/tests/wasm_abi.mjs"),
             wasm.clone(),
         ),
         (
-            rust_root.join("forge-ide-web/tests/playtest-wire.mjs"),
-            wasm,
+            rust_root.join("games/forge-game-scout/tests/playtest-wire.mjs"),
+            assets.join("scout-playtest.wasm"),
         ),
         (
-            rust_root.join("forge-ide-ui/tests/worker_glue.mjs"),
+            rust_root.join("portal/forge-portal-web/tests/worker_glue.mjs"),
             assets.clone(),
         ),
         (
-            rust_root.join("forge-ide-web/tests/input-presentation.mjs"),
+            rust_root.join("portal/forge-portal-web/tests/input-presentation.mjs"),
             assets.join("main.js"),
         ),
     ];
@@ -267,7 +277,7 @@ where
 /// excluding `cook-state.json`).
 ///
 /// Only the protected release capture path composes cooked game assets into the emitted UI
-/// assets bundle; [`build_ui_assets`] and [`check_ui_assets`] remain free of `forge-asset-cook`.
+/// assets bundle; [`build_ui_assets`] and [`check_ui_assets`] remain free of `forge-scout-cook`.
 pub fn build_release_assets<F, P>(
     fs: &F,
     proc: &P,
@@ -279,7 +289,13 @@ where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
     let assets = check_ui_assets(fs, proc, rust_root)?;
-    cook_game_assets(fs, proc, rust_root, Some(&assets.join("game-assets")), archive)?;
+    cook_game_assets(
+        fs,
+        proc,
+        rust_root,
+        Some(&assets.join("game-assets")),
+        archive,
+    )?;
     Ok(assets)
 }
 
@@ -289,7 +305,15 @@ where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
     let user_args = split_shell_words(args_raw)?;
-    let mut extra = vec!["-p".into(), "forge-ide-web-host".into(), "--".into()];
+    let mut extra = vec![
+        "-p".into(),
+        "forge-portal-web".into(),
+        "--features".into(),
+        "host,playtest-mount,studio-mount".into(),
+        "--bin".into(),
+        "forge-ide-web-host".into(),
+        "--".into(),
+    ];
     extra.extend(user_args);
     let mut req = RepoProcRequest::captured("cargo", cargo_cmd(rust_root, "run", extra));
     req.inherit_stdio = true;

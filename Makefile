@@ -12,6 +12,9 @@ ifeq ($(local_component),forge-terminal)
 override export PACKAGE := forge-local
 override export FEATURES := $(patsubst jenkins,terminal-jenkins,$(subst $(comma), ,$(FEATURES)))
 endif
+ifeq ($(PACKAGE),forge-ide-web)
+override export PACKAGE := forge-portal-web
+endif
 export FEATURES ?=
 export ALL_FEATURES ?= 0
 export NO_DEFAULT_FEATURES ?= 0
@@ -64,7 +67,7 @@ help:
 	  '  make ide ARGS="inspect ."  Read a project tree + Rust syntax as YAML' \
 	  '  make agent ARGS="--help"  Run the configured remote IDE/node agent' \
 	  '  make ui-build          Build real WASM + generated HTML/CSS/JS assets' \
-	  '  make game-cook         Cook game assets via forge-asset-cook' \
+	  '  make game-cook         Cook game assets via forge-scout-cook' \
 	  '  make ui ARGS="--help"  Run the local IDE web host' \
 	  '  make ui-check          Rebuild comparison + real WASM/worker checks' \
 	  '  make release-assets    Verified UI assets + cooked game-assets bundle' \
@@ -138,10 +141,10 @@ test-compile:
 test-release-compile:
 	$(call cargo-selected,,test,--release --no-run $(if $(local_component),$(selected_targets)))
 ci-ui-compile:
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-ide-web --lib --release --no-default-features --target wasm32-unknown-unknown
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-ide-web --features build-assets --bin forge-ui-assets
+	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-portal-web -p forge-game-scout --features forge-game-scout/playtest-wasm --lib --release --no-default-features --target wasm32-unknown-unknown
+	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-portal-web --features build-assets --bin forge-ui-assets
 	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --bin forge-agent
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-ide-web-host --example loopback_fixture
+	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-portal-web --features host,playtest-mount,studio-mount --example loopback_fixture
 doc:
 	$(call cargo-selected,RUSTDOCFLAGS="-D warnings",doc,--no-deps $(if $(local_component),--lib $(component_bins)))
 fmt:
@@ -193,7 +196,7 @@ ci:
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=jobs ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=disk ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) test lint PACKAGE=forge-clients FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-ide-web FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
+	$(MAKE) test lint PACKAGE=forge-portal-web FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
 	$(MAKE) ui-check
 	$(MAKE) ui-qa-check
 
@@ -297,4 +300,4 @@ release-assets:
 ui-qa:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui-qa
 ui-qa-check:
-	@node --test "$$FORGE_RUST_ROOT/forge-ide-web/tests/browser/"*.test.mjs
+	@node --test "$$FORGE_RUST_ROOT/portal/forge-portal-web/tests/browser/"*.test.mjs

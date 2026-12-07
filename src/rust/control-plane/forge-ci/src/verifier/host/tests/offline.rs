@@ -53,7 +53,7 @@ impl IoClient for ScriptedHostProcess {
         if cmd == "/usr/bin/git" {
             if let Some(pos) = req.argv.iter().position(|a| a == "init") {
                 let source = PathBuf::from(&req.argv[pos + 2]);
-                fs::create_dir_all(source.join("src/rust/forge-ide-web/tests/browser"))
+                fs::create_dir_all(source.join("src/rust/portal/forge-portal-web/tests/browser"))
                     .map_err(|e| e.to_string())?;
                 fs::create_dir_all(source.join("src/rust/sub/src")).map_err(|e| e.to_string())?;
                 fs::write(source.join("src/rust/Cargo.toml"), b"[workspace]\n")

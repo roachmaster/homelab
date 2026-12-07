@@ -18,12 +18,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_TOTAL: usize = 256 * 1024 * 1024;
 const POLICY: &str = "forge-portal-artifact-v1";
-const REQUIRED_PORTAL_ASSETS: [&str; 9] = [
+const REQUIRED_PORTAL_ASSETS: [&str; 11] = [
     "assets/index.html",
     "assets/main.js",
     "assets/worker.js",
     "assets/style.css",
     "assets/app.wasm",
+    "assets/scout-playtest.wasm",
+    "assets/scout-playtest.wasm.sha256",
     "assets/manifest.json",
     "assets/game-assets/manifest.json",
     "assets/game-assets/levels/room-one.json",
@@ -310,7 +312,7 @@ pub fn seal_portal_artifacts(request: ArtifactSealRequest<'_>) -> Result<Artifac
             read_cargo_binary(
                 &target,
                 build_uid,
-                "forge-ide-web-host",
+                "forge-portal-web",
                 "forge-ide-web-host",
                 false,
             )?
