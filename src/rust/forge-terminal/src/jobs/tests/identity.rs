@@ -1,4 +1,5 @@
-use super::*;
+use super::super::identity::{base_parts, fresh_base};
+
 #[test]
 fn bases_are_bounded_and_distinct() {
     assert_ne!(fresh_base().unwrap(), fresh_base().unwrap());
