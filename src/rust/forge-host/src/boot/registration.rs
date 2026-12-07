@@ -606,5 +606,5 @@ pub fn assemble_gpu_worker(config: Config) -> Result<GpuWorkerHost, BootError> {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
