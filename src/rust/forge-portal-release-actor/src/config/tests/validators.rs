@@ -1,4 +1,6 @@
-use super::*;
+//! Config validators: strict decode, gate refs, and the fixed boundary.
+
+use super::super::*;
 use serde_json::json;
 
 #[test]

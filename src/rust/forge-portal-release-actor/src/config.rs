@@ -592,5 +592,4 @@ pub fn artifact_commands_for_profile(profile: &str) -> Vec<Value> {
 }
 
 #[cfg(test)]
-#[path = "config_test.rs"]
 mod tests;
