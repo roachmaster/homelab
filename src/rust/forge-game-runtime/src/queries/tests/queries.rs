@@ -1,8 +1,8 @@
-use super::*;
-use crate::entity::{Descriptor, EntityId};
-use crate::physics::{Normal, RayTarget};
+use crate::entity::{Descriptor, EntityId, Kind, Position};
+use crate::physics::{Collider, Normal, RayTarget, Vector, TILE};
+use crate::queries::{tile_collider, CollisionFilter, CollisionTargets};
 use crate::{
-    AnimationTiming, Level, LevelId, LevelMode, LevelSpec, SpawnKind, SpawnSpec, SurfaceSpec,
+    AnimationTiming, Level, LevelId, LevelMode, LevelSpec, Room, SpawnKind, SpawnSpec, SurfaceSpec,
 };
 
 #[test]
