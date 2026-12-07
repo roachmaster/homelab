@@ -94,6 +94,7 @@ Every file in this section:
 - [release-procedure.md](release-procedure.md)
 - [remote-node-info.md](remote-node-info.md)
 - [reuse-map.md](reuse-map.md)
+- [sub-compartments.md](sub-compartments.md)
 - [templates/forge-module-scaffold/README.md](templates/forge-module-scaffold/README.md)
 - [templates/forge-module-scaffold/src/assembly.rs](templates/forge-module-scaffold/src/assembly.rs)
 - [templates/forge-module-scaffold/src/bridge.rs](templates/forge-module-scaffold/src/bridge.rs)
