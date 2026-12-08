@@ -23,7 +23,7 @@ pub(super) fn run(store: &Store, catalog: &Catalog, directory: &Path) {
     }
 }
 
-fn poll(
+pub(super) fn poll(
     store: &impl IoClient<
         Request = StudioStoreRequest,
         Response = StudioStoreResponse,

@@ -19,8 +19,6 @@ pub const STUDIO_ASSET_PREFIX: &str = "/studio";
 /// Browser `sessionStorage` key used for opaque Rust-owned Studio checkpoints.
 pub const STUDIO_CHECKPOINT_KEY: &str = "forge.studio.workspace";
 
-const MINIMAL_WASM_HEADER: [u8; 8] = [0, 97, 115, 109, 1, 0, 0, 0];
-
 /// Typed declarative component tree for the Forge Studio page.
 pub fn studio_document() -> Document {
     Document {
@@ -46,6 +44,7 @@ pub fn studio_document() -> Document {
                             ),
                             component!(button "studio-cancel", "Cancel build", "cancel_build"),
                             component!(button "studio-preview", "Open preview", "open_preview"),
+                            component!(text "studio-preview-expiry", ""),
                         ]),
                     ]),
                     component!(timeline "studio-events", "Build progress"),
@@ -195,8 +194,12 @@ pub fn build_studio_bundle(wasm: Vec<u8>) -> Result<AssetBundle, AssetError> {
         .clone())
 }
 
-/// Render the declarative Studio HTML, CSS, main runtime, and worker assets for
-/// host build scripts where `studio.wasm` is packaged separately.
-pub fn render_studio_assets() -> Result<AssetBundle, AssetError> {
-    build_studio_bundle(MINIMAL_WASM_HEADER.to_vec())
+/// Generate the four embedded page assets independently of the compiled worker binary.
+pub fn render_studio_shell() -> Result<BTreeMap<String, Vec<u8>>, AssetError> {
+    forge_ui_web::render_mounted_shell(
+        &studio_document(),
+        STUDIO_THEME,
+        &studio_transport(),
+        &studio_mount(),
+    )
 }

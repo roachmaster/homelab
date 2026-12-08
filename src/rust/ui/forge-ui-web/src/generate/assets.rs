@@ -107,16 +107,12 @@ pub fn register_mounted_assets(
     config: AssetConfig,
     mount: MountOptions,
 ) -> Result<PreparedGroup<AssetFactory>, AssetError> {
-    config
-        .document
-        .validate()
-        .map_err(AssetError::Configuration)?;
-    config
-        .transport
-        .validate()
-        .map_err(AssetError::Configuration)?;
-    mount.validate().map_err(AssetError::Configuration)?;
-    let theme = Theme::parse(&config.theme_yaml).map_err(AssetError::Configuration)?;
+    let theme = validate_page(
+        &config.document,
+        &config.transport,
+        &mount,
+        &config.theme_yaml,
+    )?;
     if config.wasm.len() < 8
         || config.wasm.len() > 8 * 1024 * 1024
         || config.wasm[..8] != [0, 97, 115, 109, 1, 0, 0, 0]
@@ -152,111 +148,145 @@ struct ManifestFile {
     path: String,
     sha256: String,
 }
+fn validate_page(
+    document: &Document,
+    transport: &Transport,
+    mount: &MountOptions,
+    theme_yaml: &str,
+) -> Result<Theme, AssetError> {
+    document.validate().map_err(AssetError::Configuration)?;
+    transport.validate().map_err(AssetError::Configuration)?;
+    mount.validate().map_err(AssetError::Configuration)?;
+    Theme::parse(theme_yaml).map_err(AssetError::Configuration)
+}
+
+/// Emit just the mounted HTML, CSS and scripts at host compile time. The native
+/// asset build supplies and verifies the compiled WASM independently.
+pub fn render_mounted_shell(
+    document: &Document,
+    theme_yaml: &str,
+    transport: &Transport,
+    mount: &MountOptions,
+) -> Result<BTreeMap<String, Vec<u8>>, AssetError> {
+    let theme = validate_page(document, transport, mount, theme_yaml)?;
+    render_shell(document, &theme, transport, mount)
+}
+
+fn render_shell(
+    document: &Document,
+    theme: &Theme,
+    transport: &Transport,
+    mount: &MountOptions,
+) -> Result<BTreeMap<String, Vec<u8>>, AssetError> {
+    let schema = Schema::Object {
+        fields: [
+            "html_attrs",
+            "asset_prefix",
+            "title",
+            "subtitle",
+            "brand",
+            "brand_context",
+            "header_actions",
+            "content",
+            "leave_dialog",
+        ]
+        .into_iter()
+        .map(|k| {
+            (
+                k.into(),
+                Field {
+                    schema: Schema::Text,
+                    required: true,
+                },
+            )
+        })
+        .collect(),
+        allow_unknown: false,
+    };
+    let mut brand = String::new();
+    let mut brand_context = String::new();
+    let mut header_actions = String::new();
+    let mut content = String::new();
+    let mut leave_dialog = String::new();
+    for c in &document.children {
+        let target = match c {
+            Component::BrandLink { .. } => &mut brand,
+            Component::BrandContext { .. } => &mut brand_context,
+            Component::HeaderActions { .. } => &mut header_actions,
+            Component::LeaveDialog { .. } => &mut leave_dialog,
+            _ => &mut content,
+        };
+        html::emit(c, target);
+    }
+    if brand.is_empty() {
+        use std::fmt::Write;
+        let _ = write!(
+            brand,
+            "<span class=\"fg-mark\" aria-hidden=\"true\">F</span><h1>{}</h1>",
+            html::escape(&document.title)
+        );
+    }
+    let mut html_attrs = String::new();
+    if transport.workspace_checkpoint.is_some() {
+        html_attrs.push_str(" data-workspace-navigation-cache=\"1\"");
+    }
+    if !mount.asset_prefix.is_empty() {
+        use std::fmt::Write;
+        let _ = write!(
+            html_attrs,
+            " data-worker=\"{}/worker.js\"",
+            html::escape(&mount.asset_prefix)
+        );
+    }
+    if let Some(key) = &mount.checkpoint_key {
+        use std::fmt::Write;
+        let _ = write!(html_attrs, " data-checkpoint-key=\"{}\"", html::escape(key));
+    }
+    let context = Value::Object(BTreeMap::from([
+        ("html_attrs".into(), Value::Text(html_attrs)),
+        (
+            "asset_prefix".into(),
+            Value::Text(mount.asset_prefix.clone()),
+        ),
+        ("title".into(), Value::Text(document.title.clone())),
+        ("subtitle".into(), Value::Text(document.subtitle.clone())),
+        ("brand".into(), Value::Text(brand)),
+        ("brand_context".into(), Value::Text(brand_context)),
+        ("header_actions".into(), Value::Text(header_actions)),
+        ("content".into(), Value::Text(content)),
+        ("leave_dialog".into(), Value::Text(leave_dialog)),
+    ]));
+    let html = render_asset("web.document", html::SHELL, schema, &context)?;
+    let stylesheet = css::render(theme)?;
+    let declaration = serde_json::to_string(transport).map_err(AssetError::Serialization)?;
+    let worker = if mount.asset_prefix.is_empty() {
+        format!("const CONFIG={declaration};\n{}", javascript::WORKER)
+    } else {
+        let wasm_path = serde_json::to_string(&format!("{}/app.wasm", mount.asset_prefix))
+            .map_err(AssetError::Serialization)?;
+        format!(
+            "const CONFIG={declaration};\nconst WASM_PATH={wasm_path};\n{}",
+            javascript::WORKER
+        )
+    };
+    Ok(BTreeMap::from([
+        ("index.html".into(), html.into_bytes()),
+        ("style.css".into(), stylesheet.into_bytes()),
+        ("main.js".into(), javascript::main_js().into_bytes()),
+        ("worker.js".into(), worker.into_bytes()),
+    ]))
+}
+
 impl Factory<AssetBundle> for AssetFactory {
     type Error = AssetError;
     fn create(&self) -> Result<AssetBundle, AssetError> {
-        let schema = Schema::Object {
-            fields: [
-                "html_attrs",
-                "asset_prefix",
-                "title",
-                "subtitle",
-                "brand",
-                "brand_context",
-                "header_actions",
-                "content",
-                "leave_dialog",
-            ]
-            .into_iter()
-            .map(|k| {
-                (
-                    k.into(),
-                    Field {
-                        schema: Schema::Text,
-                        required: true,
-                    },
-                )
-            })
-            .collect(),
-            allow_unknown: false,
-        };
-        let mut brand = String::new();
-        let mut brand_context = String::new();
-        let mut header_actions = String::new();
-        let mut content = String::new();
-        let mut leave_dialog = String::new();
-        for c in &self.config.document.children {
-            let target = match c {
-                Component::BrandLink { .. } => &mut brand,
-                Component::BrandContext { .. } => &mut brand_context,
-                Component::HeaderActions { .. } => &mut header_actions,
-                Component::LeaveDialog { .. } => &mut leave_dialog,
-                _ => &mut content,
-            };
-            html::emit(c, target);
-        }
-        if brand.is_empty() {
-            use std::fmt::Write;
-            let _ = write!(
-                brand,
-                "<span class=\"fg-mark\" aria-hidden=\"true\">F</span><h1>{}</h1>",
-                html::escape(&self.config.document.title)
-            );
-        }
-        let mut html_attrs = String::new();
-        if !self.mount.asset_prefix.is_empty() {
-            use std::fmt::Write;
-            let _ = write!(
-                html_attrs,
-                " data-worker=\"{}/worker.js\"",
-                html::escape(&self.mount.asset_prefix)
-            );
-        }
-        if let Some(key) = &self.mount.checkpoint_key {
-            use std::fmt::Write;
-            let _ = write!(html_attrs, " data-checkpoint-key=\"{}\"", html::escape(key));
-        }
-        let context = Value::Object(BTreeMap::from([
-            ("html_attrs".into(), Value::Text(html_attrs)),
-            (
-                "asset_prefix".into(),
-                Value::Text(self.mount.asset_prefix.clone()),
-            ),
-            (
-                "title".into(),
-                Value::Text(self.config.document.title.clone()),
-            ),
-            (
-                "subtitle".into(),
-                Value::Text(self.config.document.subtitle.clone()),
-            ),
-            ("brand".into(), Value::Text(brand)),
-            ("brand_context".into(), Value::Text(brand_context)),
-            ("header_actions".into(), Value::Text(header_actions)),
-            ("content".into(), Value::Text(content)),
-            ("leave_dialog".into(), Value::Text(leave_dialog)),
-        ]));
-        let html = render_asset("web.document", html::SHELL, schema, &context)?;
-        let stylesheet = css::render(&self.theme)?;
-        let declaration =
-            serde_json::to_string(&self.config.transport).map_err(AssetError::Serialization)?;
-        let worker = if self.mount.asset_prefix.is_empty() {
-            format!("const CONFIG={declaration};\n{}", javascript::WORKER)
-        } else {
-            let wasm_path = serde_json::to_string(&format!("{}/app.wasm", self.mount.asset_prefix))
-                .map_err(AssetError::Serialization)?;
-            format!(
-                "const CONFIG={declaration};\nconst WASM_PATH={wasm_path};\n{}",
-                javascript::WORKER
-            )
-        };
-        let files: BTreeMap<String, Vec<u8>> = BTreeMap::from([
-            ("index.html".into(), html.into_bytes()),
-            ("style.css".into(), stylesheet.into_bytes()),
-            ("main.js".into(), javascript::main_js().into_bytes()),
-            ("worker.js".into(), worker.into_bytes()),
-            ("app.wasm".into(), self.config.wasm.clone()),
-        ]);
+        let mut files = render_shell(
+            &self.config.document,
+            &self.theme,
+            &self.config.transport,
+            &self.mount,
+        )?;
+        files.insert("app.wasm".into(), self.config.wasm.clone());
         let manifest = Manifest {
             format_version: 1,
             abi_version: 19,

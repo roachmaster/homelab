@@ -165,7 +165,7 @@ test-compile:
 test-release-compile:
 	$(call cargo-selected,,test,--release --no-run $(if $(local_component),$(selected_targets)))
 ci-ui-compile:
-	@cargo build --manifest-path $(call manifest_for,forge-portal-web) --offline --locked -p forge-portal-web -p forge-game-scout --features forge-game-scout/playtest-wasm --lib --release --no-default-features --target wasm32-unknown-unknown
+	@cargo build --manifest-path $(call manifest_for,forge-portal-web) --offline --locked -p forge-portal-web -p forge-game-scout -p forge-studio --features forge-game-scout/playtest-wasm --lib --example studio_worker --release --no-default-features --target wasm32-unknown-unknown
 	@cargo build --manifest-path $(call manifest_for,forge-portal-web) --offline --locked -p forge-portal-web --features build-assets --bin forge-ui-assets
 	@cargo build --manifest-path $(call manifest_for,forge-agent) --offline --locked -p forge-agent --bin forge-agent
 	@cargo build --manifest-path $(call manifest_for,forge-portal-web) --offline --locked -p forge-portal-web --features host,playtest-mount,studio-mount --example loopback_fixture
@@ -332,7 +332,7 @@ ui-qa-check:
 
 # Runners can start with an empty registry. Fetch the bootstrap workspace
 # before using the offline repository tool to enumerate the remaining roots.
-.PHONY: fetch-locked ci-game-tests ci-runtime-binaries check-workspaces check-cargo-locks
+.PHONY: migration-sagas fetch-locked ci-game-tests ci-runtime-binaries check-workspaces check-cargo-locks
 fetch-locked:
 	@cargo fetch --manifest-path "$(forge_repo_manifest)" --locked
 	@set -eu; manifests=$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"); \
@@ -345,6 +345,10 @@ check-cargo-locks:
 
 check-workspaces:
 	@$(forge_repo) check-workspaces "$$FORGE_RUST_ROOT"
+
+# Emit one revision- and target-bound receipt per migration scenario.
+migration-sagas:
+	@node "$(ROOT)/src/rust/authoring/forge-scene/tests/migration-sagas.mjs"
 
 ci-game-tests:
 	@cargo test --manifest-path $(call manifest_for,forge-asset-pipeline) --offline --locked -p forge-asset-pipeline

@@ -330,3 +330,27 @@ fn host_omits_playtest_routes_even_when_cooked_files_exist() {
         assert_eq!(assets.serve_request(&request).status, 404);
     }
 }
+
+#[cfg(feature = "studio-mount")]
+#[test]
+fn studio_wasm_requires_a_matching_digest_and_nonempty_module_at_the_mounted_route() {
+    let bundle = Bundle::new();
+    let file = bundle.0.join("studio.wasm");
+    let digest = bundle.0.join("studio.wasm.sha256");
+    let route = "/studio/app.wasm";
+    let header = b"\0asm\x01\0\0\0";
+    fs::write(&file, header).unwrap();
+    fs::write(&digest, format!("{:x}", Sha256::digest(header))).unwrap();
+    assert!(bundle.load().unwrap().get(route).is_none());
+    let module = b"\0asm\x01\0\0\0\0\x02\x01x";
+    fs::write(&file, module).unwrap();
+    assert!(bundle.load().unwrap().get(route).is_none());
+    fs::write(&digest, format!("{:x}", Sha256::digest(module))).unwrap();
+    let mounted = bundle.load().unwrap();
+    assert_eq!(
+        mounted.get(route),
+        Some(("application/wasm", module.as_slice()))
+    );
+    assert!(mounted.get("/studio.wasm").is_none());
+    assert_ne!(mounted.get("/app.wasm"), mounted.get(route));
+}

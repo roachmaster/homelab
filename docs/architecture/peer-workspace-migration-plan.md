@@ -1,6 +1,6 @@
 # Ten peer Cargo workspaces
 
-**Status.** The shipping source now uses ten independent Cargo workspaces. PR #113 isolated the Studio relay, #114 moved twelve packages, and #115 added verification for both layouts. The protected operator rollout and step 5 product acceptance require their own evidence. [PR #115](https://github.com/roachmaster/homelab/pull/115) · [Current inventory](sub-compartments.md)
+**Status.** PR #116 activated the ten independently locked workspaces on main. The Studio worker and twelve executable scenario bindings are the Phase 5 implementation. The integrated browser, platform and protected operator runs qualify the candidate in their respective environments. [Cargo cutover](https://github.com/roachmaster/homelab/pull/116) · [Current inventory](sub-compartments.md)
 
 ## Target and ownership
 
@@ -75,6 +75,31 @@ Implement and serve the compiled Studio worker. Verify that Portal, Scout and St
 Bind the standalone web dispatch, second-game cook/replay and signed Studio preview sagas. Each feature has four scenarios. Retain **12 passing `FORGE_BDD` receipts**, with commit, feature, scenario, test target and observed assertions. Record Studio/browser evidence and protected release/archive evidence separately. [Scenario closure criteria](forge-bdd-saga-receipts.md)
 
 **Rollback.** Revert the Studio worker or its mount independently if product acceptance fails. Keep the verified workspace topology and its receipts available.
+
+### Reproduce Phase 5 acceptance
+
+Run from a clean checkout of the candidate commit. The game fixture records outputs from the playtest implementation at `7840ace7`. Its reproduction script builds the historical game module as the crate root with the pinned dependency versions. That historical revision's unrelated IDE UI has a missing import. The script documents the manifest and local lock entry adjustment, verifies the source assets and compares the regenerated fixture with the committed bytes.
+
+```sh
+make migration-sagas
+src/rust/applications/forge-game-scout/tests/fixtures/check-pre-split.sh
+make ui-check
+```
+
+On the Linux verification host, provision the locked Cargo and browser dependencies described in the browser runner, then execute the following commands on the same commit. Retain the status and output of each command independently. The full CI entry point can stop on pre-existing formatting failures before reaching the later gates. The separate invocations provide evidence for those gates. Run the applicable platform checks on a native macOS runner and identify its architecture, toolchain and feature selections in the handoff. [Browser prerequisites and reports](../../src/rust/applications/forge-portal-web/tests/browser/README.md)
+
+```sh
+make check-deps
+make ci
+FORGE_DISABLE_DISPOSABLE_POSTGRES=1 make test ALL_FEATURES=1
+FORGE_DISABLE_DISPOSABLE_POSTGRES=1 make test-release ALL_FEATURES=1
+cargo run --manifest-path src/rust/authoring/Cargo.toml --locked --offline \
+  -p forge-repo-tools --bin forge-repo -- boot-check
+make backend-suites SCOPE=branch
+make ui-qa
+```
+
+The installed Studio-aware peer descriptor selects the `studio_worker` example in both WASM builds. The release packet includes `assets/studio.wasm` and its SHA-256 sidecar. Historical peer receipts verify against the cutover descriptor and its original two-module commands. The chart retains the original descriptor digest for rollback with the matching archived verifier. Both generations use the ten-lock inventory schema. Live activation, five-role Kubernetes smoke and replay of the previous release's cooked archive follow the protected release procedure.
 
 ## Verify the shipping checkout
 

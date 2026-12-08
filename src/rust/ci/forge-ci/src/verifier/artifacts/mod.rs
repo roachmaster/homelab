@@ -7,5 +7,5 @@
 
 mod seal;
 
-pub(crate) use seal::read_cargo_binary;
+pub(crate) use seal::{read_cargo_binary, seal_for_build};
 pub use seal::{seal_portal_artifacts, ArtifactExport, ArtifactIdentity, ArtifactSealRequest};

@@ -232,6 +232,8 @@ pub fn verify_native_policy_descriptor(raw: &[u8], expected_sha256: &str) -> Res
         crate::publication::strict_json::strict_parse(raw).map_err(|_| MISMATCH.to_string())?;
     let expected = if expected_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
         forge_ci_common::native_policy::peer_policy_descriptor()
+    } else if expected_sha256 == forge_ci_common::native_policy::cutover_policy_sha256() {
+        forge_ci_common::native_policy::cutover_policy_descriptor()
     } else if expected_sha256 == forge_ci_common::native_policy::native_policy_sha256() {
         forge_ci_common::native_policy::native_policy_descriptor()
     } else {

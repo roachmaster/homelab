@@ -263,14 +263,21 @@ impl Assets {
     }
 
     pub(super) fn reserve(&mut self, asset: AssetSlotId, length: usize) -> u32 {
+        self.reserve_bytes(asset, length)
+            .map_or(0, |bytes| bytes.as_mut_ptr() as u32)
+    }
+
+    pub(super) fn reserve_bytes(&mut self, asset: AssetSlotId, length: usize) -> Option<&mut [u8]> {
         self.upload = None;
         if !(1..=self.catalog[usize::from(asset.0)].limit).contains(&length) {
-            return 0;
+            return None;
         }
-        let mut data = vec![0; length];
-        let offset = data.as_mut_ptr() as u32;
-        self.upload = Some((asset, data));
-        offset
+        Some(
+            self.upload
+                .insert((asset, vec![0; length]))
+                .1
+                .as_mut_slice(),
+        )
     }
 
     pub(super) fn take(&mut self, asset: AssetSlotId) -> Option<Vec<u8>> {

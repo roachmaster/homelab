@@ -111,3 +111,7 @@ required-features = ["host", "studio-mount"]
 [[test]]
 name = "document_markup"
 required-features = ["host"]
+
+[[test]]
+name = "bdd_standalone_web"
+required-features = ["host", "build-assets"]

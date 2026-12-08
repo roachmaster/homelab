@@ -263,6 +263,13 @@ pub struct ArtifactSealRequest<'a> {
     pub cancelled: &'a AtomicBool,
 }
 pub fn seal_portal_artifacts(request: ArtifactSealRequest<'_>) -> Result<ArtifactExport, String> {
+    seal_for_build(request, false)
+}
+
+pub(crate) fn seal_for_build(
+    request: ArtifactSealRequest<'_>,
+    studio_worker: bool,
+) -> Result<ArtifactExport, String> {
     let ArtifactSealRequest {
         identity,
         target,
@@ -327,6 +334,20 @@ pub fn seal_portal_artifacts(request: ArtifactSealRequest<'_>) -> Result<Artifac
             return Err("artifact_byte_bound".into());
         }
         payloads.insert(name, raw);
+    }
+    if studio_worker {
+        let wasm = payloads
+            .get("assets/studio.wasm")
+            .ok_or("studio_worker_missing")?;
+        let checksum = payloads
+            .get("assets/studio.wasm.sha256")
+            .ok_or("studio_checksum_missing")?;
+        if !(9..=8 * 1024 * 1024).contains(&wasm.len())
+            || !wasm.starts_with(b"\0asm\x01\0\0\0")
+            || checksum.as_slice() != digest(wasm).as_bytes()
+        {
+            return Err("studio_worker_invalid".into());
+        }
     }
     let file_rows:Vec<_>=payloads.iter().map(|(name,raw)|json!({"path":name,"sha256":digest(raw),"byte_count":raw.len(),"executable":name.starts_with("bin/")})).collect();
     let manifest = json!({"version":1,"policy":POLICY,"action_id":identity.action_id,"source_commit":identity.source_commit,"source_tree":identity.source_tree,"request_sha256":identity.request_sha256,"commands":commands,"files":file_rows});

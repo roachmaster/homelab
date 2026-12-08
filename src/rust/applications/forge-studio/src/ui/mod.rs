@@ -28,6 +28,6 @@ pub use worker::{worker_cell, StudioWorkerCell};
 
 #[cfg(feature = "build-assets")]
 pub use page::{
-    build_studio_bundle, register_studio_assets, render_studio_assets, studio_document,
+    build_studio_bundle, register_studio_assets, render_studio_shell, studio_document,
     studio_mount, studio_transport, STUDIO_ASSET_PREFIX, STUDIO_CHECKPOINT_KEY, STUDIO_THEME,
 };

@@ -14,7 +14,7 @@
 {{- fail "pin the native launcher and policy" -}}
 {{- end -}}
 {{- $verifier := printf "/opt/forge-ci/native-verifier-%s" (substr 0 16 $native.verifier_sha256) -}}
-{{- $peers := eq $native.policy_sha256 (trim (.Files.Get "files/peer-policy.sha256")) -}}
+{{- $peers := has $native.policy_sha256 (list (trim (.Files.Get "files/peer-policy.sha256")) (trim (.Files.Get "files/peer-policy-cutover.sha256"))) -}}
 {{- if ne .Values.workspaceLayout (ternary "peers" "single" $peers) -}}
 {{- fail "native policy pin does not match workspaceLayout; supply the qualified peer bundle or select single for rollback" -}}
 {{- end -}}

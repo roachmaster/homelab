@@ -586,6 +586,32 @@ fn release_inventory_round_trip(peers: bool) {
             .unwrap();
         }
     }
+    if peers {
+        let worker = b"\0asm\x01\0\0\0\x00\x02\x01s";
+        let write = |name: &str, bytes: &[u8]| {
+            let path = assets.join(name);
+            fs::write(&path, bytes).unwrap();
+            if nix::unistd::geteuid().is_root() {
+                nix::unistd::chown(
+                    &path,
+                    Some(nix::unistd::Uid::from_raw(test_build_uid())),
+                    None,
+                )
+                .unwrap();
+            }
+        };
+        assert_eq!(seal().unwrap_err(), "studio_worker_missing");
+        write("studio.wasm", worker);
+        assert_eq!(seal().unwrap_err(), "studio_checksum_missing");
+        write("studio.wasm.sha256", b"wrong digest");
+        assert_eq!(seal().unwrap_err(), "studio_worker_invalid");
+        write(
+            "studio.wasm.sha256",
+            format!("{}\n", hash(worker)).as_bytes(),
+        );
+        assert_eq!(seal().unwrap_err(), "studio_worker_invalid");
+        write("studio.wasm.sha256", hash(worker).as_bytes());
+    }
     let pg = binary("forge-pg-proxy");
     let held = pg.with_extension("held");
     fs::rename(&pg, &held).unwrap();
@@ -622,7 +648,7 @@ fn release_inventory_round_trip(peers: bool) {
     }
     assert_eq!(body["roles"].as_object().unwrap().len(), 5);
     for (role, name, files) in [
-        ("portal", "forge-ide-web-host", 12),
+        ("portal", "forge-ide-web-host", if peers { 14 } else { 12 }),
         ("ci", "forge-ci-service", 1),
         ("source-agent", "forge-agent", 1),
         ("mcp", "forge-mcp-db", 1),

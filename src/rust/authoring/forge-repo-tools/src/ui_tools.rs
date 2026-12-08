@@ -98,10 +98,12 @@ where
 {
     let inventory = peers(fs, proc, rust_root)?;
     let manifest = manifest_for(inventory.as_ref(), rust_root, "forge-portal-web")?;
-    if manifest_for(inventory.as_ref(), rust_root, "forge-game-scout")? != manifest {
-        return Err(RepoToolError::Config(
-            "Portal and Scout must share the applications workspace".into(),
-        ));
+    for package in ["forge-game-scout", "forge-studio"] {
+        if manifest_for(inventory.as_ref(), rust_root, package)? != manifest {
+            return Err(RepoToolError::Config(format!(
+                "{package} must share the Portal applications workspace"
+            )));
+        }
     }
     run_checked(
         proc,
@@ -114,9 +116,13 @@ where
                 "forge-portal-web".into(),
                 "-p".into(),
                 "forge-game-scout".into(),
+                "-p".into(),
+                "forge-studio".into(),
                 "--features".into(),
                 "forge-game-scout/playtest-wasm".into(),
                 "--lib".into(),
+                "--example".into(),
+                "studio_worker".into(),
                 "--release".into(),
                 "--no-default-features".into(),
                 "--target".into(),
@@ -179,6 +185,11 @@ where
             output.to_string_lossy().into_owned(),
             "--playtest-wasm".into(),
             wasm.with_file_name("forge_game_scout.wasm")
+                .to_string_lossy()
+                .into_owned(),
+            "--studio-wasm".into(),
+            wasm.with_file_name("examples")
+                .join("studio_worker.wasm")
                 .to_string_lossy()
                 .into_owned(),
         ],
@@ -347,6 +358,10 @@ where
             assets.join("scout-playtest.wasm"),
         ),
         (
+            rust_root.join("applications/forge-studio/tests/wasm_abi.mjs"),
+            assets.join("studio.wasm"),
+        ),
+        (
             rust_root.join("applications/forge-portal-web/tests/worker_glue.mjs"),
             assets.clone(),
         ),
@@ -396,7 +411,7 @@ where
     Ok(assets)
 }
 
-/// Assemble and check the two independently compiled WASM pairs using the protected build's native tools.
+/// Assemble and check the two independently compiled sets of Portal, Scout and Studio WASM using the protected build's native tools.
 pub(crate) fn release_assets_prebuilt<F, P>(
     fs: &F,
     proc: &P,
@@ -415,7 +430,11 @@ where
     }
     let [a, b] = ["release-wasm-a", "release-wasm-b"]
         .map(|set| target.join(set).join("wasm32-unknown-unknown/release"));
-    for name in ["forge_portal_web.wasm", "forge_game_scout.wasm"] {
+    for name in [
+        "forge_portal_web.wasm",
+        "forge_game_scout.wasm",
+        "examples/studio_worker.wasm",
+    ] {
         let first = crate::ast_graph::read_bytes(fs, &a.join(name))?;
         let second = crate::ast_graph::read_bytes(fs, &b.join(name))?;
         if first.is_empty() || first != second {

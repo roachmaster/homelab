@@ -103,6 +103,29 @@ pub struct StudioArtifact {
 }
 
 impl StudioArtifact {
+    /// Display the UTC expiry carried by Studio's short-lived signed URL.
+    pub fn expiry_label(&self) -> Option<String> {
+        let (_, path) = self.preview_url.split_once("/preview/")?;
+        let (digest, suffix) = path.split_once('/')?;
+        let token = suffix.strip_suffix("/index.html")?;
+        let (expiry, signature) = token.split_once('.')?;
+        if digest != self.sha256
+            || signature.len() != 64
+            || !is_hex_digest(signature)
+            || expiry.len() > 12
+            || !expiry.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let second = expiry.parse::<u64>().ok()? % 86_400;
+        Some(format!(
+            "Preview link expires at {:02}:{:02}:{:02} UTC.",
+            second / 3600,
+            second / 60 % 60,
+            second % 60
+        ))
+    }
+
     pub fn is_valid(&self) -> bool {
         self.sha256.len() == 64
             && is_hex_digest(&self.sha256)

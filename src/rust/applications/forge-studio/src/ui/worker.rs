@@ -1,6 +1,6 @@
 //! Bounded safe worker cell wrapper for [`crate::ui::StudioModel`].
 //!
-//! Keeps `forge-studio` strictly under `unsafe_code = "forbid"` while exposing
+//! Uses safe Rust for all model and buffer operations and exposes
 //! the exact `forge_ui_web::WasmWorkerCell` framing path consumed by the
 //! `studio.wasm` worker ABI (`ABI_VERSION = 19`).
 

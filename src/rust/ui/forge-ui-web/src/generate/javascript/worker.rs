@@ -249,9 +249,12 @@ async function run(effect,localCheckpoint=null){
     let saved=null;
     let savedMail=null;
     let savedAgents=null;
-    if(decoded.csrf!==undefined && decoded.csrf!==null){
+    const acceptedSession=decoded.csrf!=null;
+    if(acceptedSession){
       if(typeof decoded.csrf!=='string'||!/^[-a-zA-Z0-9_]{16,128}$/.test(decoded.csrf))throw new Error('Invalid session metadata');
       csrf=decoded.csrf;
+    }
+    if(acceptedSession&&workspaceEndpoint){
       workspaceEpoch=decoded.event.catalog?.session_epoch??null;
       const restore=await restoreWorkspace();
       const cache=navigationCache;
@@ -273,7 +276,7 @@ async function run(effect,localCheckpoint=null){
       if(saved!==null)dispatch({kind:'restore_workspace',snapshot:saved});
       if(savedMail!==null)dispatch({kind:'restore_mail_navigation',snapshot:savedMail});
       if(savedAgents!==null)dispatch({kind:'restore_agents_navigation',snapshot:savedAgents});
-      if(decoded.csrf!==undefined&&decoded.csrf!==null){sessionRestored=true;applyEntryAction();}
+      if(acceptedSession){sessionRestored=true;applyEntryAction();}
     }catch(_){fatal('Invalid application ABI result. Reload to retry.');}
   }catch(e){failed(id,timedOut?'timeout':controller.signal.aborted?'cancelled':e instanceof TypeError?'unavailable':'invalid_response');}
   finally{clearTimeout(timer);pending.delete(id);}
@@ -299,6 +302,7 @@ onmessage=async({data})=>{if(closed)return;try{
     return;
   }
   if(typeof data?.workspace_navigation_cache==='string'){
+    if(!workspaceEndpoint)return;
     const text=data.workspace_navigation_cache;
     if(text.length<=NAVIGATION_CACHE_MAX&&encoder.encode(text).length<=NAVIGATION_CACHE_MAX){
       try{navigationCache=safeJson(text);}catch(_){}
