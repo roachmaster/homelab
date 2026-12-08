@@ -16,3 +16,12 @@ Steps 1–5 already PASSED on this same Rust code (the tree merged as PR #118; `
 
 ## Steps 6–8
 
+### Step 6: Boot check — PASS
+
+- **Command:** `cargo run --manifest-path src/rust/authoring/Cargo.toml --locked --offline -p forge-repo-tools --bin forge-repo -- boot-check`
+- **Status:** PASS (after `make fetch-locked` to populate empty pod Cargo registry and fix `112a6bbdb`)
+- **Duration:** `46s` (verified run; initial cold run took `722s` and surfaced `forge-mcp / forge_mcp did not pass the register/freeze/create/acquire/execute test`)
+- **Fix applied:** `112a6bbdb` (`fix(forge-mcp): mount api boot module under crate::boot for boot-check`) — `forge-mcp/src/boot/mod.rs` previously only re-exported `crate::api::boot::*`, so unit tests ran under `api::boot::` rather than `boot::`.
+- **Result:** `Forge boot check passed 45 suites and 206 tests`
+- **Logs:** `/workspace/step-logs/main-step6-boot-check.log` (initial failure), `/workspace/step-logs/main-step6-boot-check-run2.log` (PASS)
+
