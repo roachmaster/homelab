@@ -1,6 +1,6 @@
 # Ten peer Cargo workspaces
 
-**Status — proposed implementation plan.** The baseline is main at `fca9cba6`, after PR #112. It has 31 shipping packages, nine compartment directories and one shipping workspace. The first four PRs below deliver the workspace migration. The fifth supplies product-level acceptance evidence. Each PR should identify the revision, platform, Cargo features and checks used to close it. [Baseline manifest](https://github.com/roachmaster/homelab/blob/fca9cba6e2d777ffda1136a00e5909bfc04ccb26/src/rust/Cargo.toml) · [Current architecture and open acceptance work](sub-compartments.md)
+**Status.** PR #113 isolated the Studio relay. PR #114 moved twelve packages into their target directories. At `0af83d3e`, all 31 shipping packages still share the root manifest and lockfile. Step 3 adds verification for an isolated ten-workspace checkout. Step 4 is the shipping cutover and step 5 supplies product acceptance evidence. [PR #113](https://github.com/roachmaster/homelab/pull/113) · [PR #114](https://github.com/roachmaster/homelab/pull/114) · [Current inventory](sub-compartments.md)
 
 ## Target and ownership
 
@@ -76,6 +76,23 @@ Bind the standalone web dispatch, second-game cook/replay and signed Studio prev
 
 **Rollback.** Revert the Studio worker or its mount independently if product acceptance fails. Keep the verified workspace topology and its receipts available.
 
-## First implementation checkpoint
+## Rehearsing the peer layout before cutover
 
-Open the first implementation PR with only the relay split and its focused evidence. Capture the before/after Portal and Studio trees against the same toolchain and target. Use that accepted revision as the comparison point for all twelve directory moves.
+From a checkout with Rust 1.97.1 and the locked dependencies cached, run the repository tooling and the opt-in integration test below. The test clones the committed source into a temporary directory, splits the actual manifest into ten virtual manifests, seeds each from the shipping lockfile, then resolves each root offline. It checks the union of package versions, sources and checksums. It also runs Make's workspace validation and a package-scoped build check in the clone.
+
+```sh
+make check-workspaces
+cargo test --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --locked --offline \
+  -p forge-repo-tools --test consumer peer_layout::full_peer_checkout -- --ignored --exact
+```
+
+The 29 profiles in the Wave 2C companion plan produced identical Cargo trees across the single-root baseline and the ten-root rehearsal. Twenty-five matched the companion assertions. The remaining four retain the following differences for the separately owned policy update.
+
+| Profile | Observed locked normal-dependency tree on both layouts |
+| --- | --- |
+| `forge-web-host` | Omits `forge-ui`, `forge-ui-web`, Hyper and Tokio in this profile. |
+| `forge-studio/server` | Omits `forge-web-host`. |
+| `forge-portal-web/host` | Omits `forge-template` from normal dependencies. |
+| `forge-portal-web/host,playtest-mount` | Also omits `forge-template` from normal dependencies. |
+
+Use the merged graph as the comparison baseline for the migration. The dependency-policy owner must reconcile those four assertions and the stale membership list before activating the ten shipping roots. Protected release qualification still requires the installed verifier and actor, a five-role packet and the subsequent N-to-N+1 archive rehearsal.
