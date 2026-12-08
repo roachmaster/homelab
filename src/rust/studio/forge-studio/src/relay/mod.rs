@@ -1,8 +1,7 @@
-//! Studio loopback relay client, protocol admission, and factory (server-only).
+//! Studio loopback relay client, protocol admission, and factory.
 //!
-//! Moves the Studio `/v1/dispatch` relay out of `forge-ide-web-host` into
-//! `forge-studio` behind the `server` feature so the portal host delegates
-//! through a typed `Factory<StudioRelay>` without owning Studio wire validation.
+//! Portal selects the `relay` feature to dispatch through `StudioRelayFactory`.
+//! The Studio `server` feature also exposes this module.
 
 mod config;
 mod protocol;

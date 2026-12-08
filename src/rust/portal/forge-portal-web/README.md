@@ -11,7 +11,7 @@ worker for `/app.wasm`. Browser rendering and generic worker plumbing live in
 | `build-assets` | Routes, editor and transport declarations, theme validation, and the native `forge-portal-assets` and `forge-ui-assets` generators. |
 | `host` | The loopback HTTP service and its `forge-ide-web-host` executable. |
 | `playtest-mount` | The playtest page, verified game WASM at `/playtest/game.wasm`, and the cooked and archived Scout assets. |
-| `studio-mount` | Generated Studio pages and the server-side Studio relay. |
+| `studio-mount` | Generated Studio pages and the loopback dispatch client (`forge-studio/relay`). The Studio server owns the PostgreSQL connection. |
 
 From the repository root, `make ui-build` generates the Portal bundle and
 packages the separate Scout playtest WASM. `make game-cook` cooks the title's
