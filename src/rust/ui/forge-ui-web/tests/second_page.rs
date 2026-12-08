@@ -129,7 +129,7 @@ fn second_page_model_enforces_frame_clock_and_binding_traits() {
 #[cfg(feature = "build-assets")]
 mod asset_bundle {
     use super::status_page::assets::{build_status_bundle, STATUS_THEME};
-    use super::StatusPageModel;
+    use super::status_page::StatusPageModel;
     use forge_ui::{RenderView, ViewModelBindings};
     use forge_ui_web::{component, emit_html, Theme};
     use sha2::{Digest, Sha256};

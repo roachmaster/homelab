@@ -1,8 +1,6 @@
 //! Exercise the same Studio worker frame, service dispatch, build poll and signed-file path as the host.
-use super::{
-    memory::{Artifacts, Store},
-    preview_response, worker,
-};
+use super::memory::{Artifacts, Store};
+use crate::{preview_response, worker};
 use forge_clients::process::boot::memory::MemoryProcessClient;
 use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory};
 use forge_studio::{
