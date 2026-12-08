@@ -116,8 +116,11 @@ protected_paths:
   - Makefile
   - src/rust/Cargo.toml
   - src/rust/Cargo.lock
+  - src/rust/workspaces.yaml
   - src/rust/control-plane/forge-host/Cargo.toml
   - src/rust/control-plane/forge-host/src/lib.rs
+  - src/rust/infrastructure/forge-host/Cargo.toml
+  - src/rust/infrastructure/forge-host/src/lib.rs
 
 protected_prefixes:
   - .github/
@@ -129,6 +132,8 @@ protected_prefixes:
   - src/rust/control-plane/forge-ci/
   - src/rust/forge-ci-common/
   - src/rust/runtime/forge-ci-common/
+  - src/rust/ci/forge-ci/
+  - src/rust/ci/forge-ci-common/
   - src/rust/forge-work-publication/
   - src/rust/forge-work-worker/
   - src/rust/forge-work/
@@ -137,6 +142,7 @@ protected_prefixes:
   - src/rust/runtime/forge-postgres/
   - src/rust/forge-portal-release-actor/
   - src/rust/control-plane/forge-host/src/portal_release_actor/
+  - src/rust/infrastructure/forge-host/src/portal_release_actor/
   - src/resources/deploy/mission-control/sql/
   - src/resources/deploy/mission-control/jenkins/
 
