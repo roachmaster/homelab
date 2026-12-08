@@ -5,7 +5,7 @@ use crate::ports::DocError;
 use super::super::*;
 use super::canvas::Sheet;
 
-pub(super) fn heading(
+pub(in crate::wireframes) fn heading(
     s: &mut Sheet,
     letter: &str,
     title: &str,
@@ -58,7 +58,13 @@ pub(super) fn heading(
     )
 }
 
-pub(super) fn toolbar(s: &mut Sheet, x: f64, y: f64, w: f64, narrow: bool) -> Result<(), DocError> {
+pub(in crate::wireframes) fn toolbar(
+    s: &mut Sheet,
+    x: f64,
+    y: f64,
+    w: f64,
+    narrow: bool,
+) -> Result<(), DocError> {
     s.group("workbench-toolbar");
     s.rect(x, y, w, 48.0, C_CHROME, Some(C_LINE), 0.0, None);
     s.text(
@@ -123,7 +129,7 @@ pub(super) fn toolbar(s: &mut Sheet, x: f64, y: f64, w: f64, narrow: bool) -> Re
     Ok(())
 }
 
-pub(super) fn pane_header(
+pub(in crate::wireframes) fn pane_header(
     s: &mut Sheet,
     x: f64,
     y: f64,
@@ -156,7 +162,7 @@ pub(super) fn pane_header(
     )
 }
 
-pub(super) fn splitter(s: &mut Sheet, x: f64, y: f64, h: f64) {
+pub(in crate::wireframes) fn splitter(s: &mut Sheet, x: f64, y: f64, h: f64) {
     s.rect(x, y, 6.0, h, C_CHROME, None, 0.0, None);
     for i in 0..3 {
         let yy = y + h / 2.0 - 6.0 + (i as f64) * 5.0;
