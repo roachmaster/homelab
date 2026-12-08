@@ -8,7 +8,7 @@ mod kube_wire;
 
 pub(crate) use fixture::{done, grok_assignment, template, JOB, JOBS, MAP, OTHER, POD};
 pub(crate) use installed::PendingJobs;
-pub(crate) use kube_wire::Wire;
+use kube_wire::Wire;
 
 pub(super) use super::{
     api::{ApiReply, ApiRequest},

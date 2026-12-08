@@ -18,7 +18,7 @@ pub(super) struct Objects {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Wire(pub(super) Arc<Mutex<Objects>>);
+pub(super) struct Wire(pub(super) Arc<Mutex<Objects>>);
 
 impl Objects {
     fn list_pods(&self, path: &str) -> Value {
