@@ -279,7 +279,7 @@ GitHub CLI reference: [credential-helper setup](https://cli.github.com/manual/gh
 
 ## Mission Control Rust client
 
-The [`forge-ci-common` capability](../../../src/rust/ci/forge-ci-common/README.md) now
+The [`forge-ci-common` capability](../../../../rust/ci/forge-ci-common/README.md) now
 provides typed Jenkins I/O through exported factories and registrars. The
 [Forge CLI integration](../../../docs/architecture/forge-ci-common.md) adds bounded
 explicitly selected Jenkins commands and retains existing admission and provider

@@ -4,7 +4,7 @@ This directory contains deployment artifacts for Forge's `forge-k8s` capability 
 
 ## Architecture (Zero Shell Scripts)
 
-All cluster bootstrap (`k3s.install`, `helm.install_cli`, `k3s.kubeconfig`, `k3s.namespaces`, `k3s.status`, `k3s.resources`), Helm release management (`helm.template`, `helm.upgrade_install`, `helm.uninstall`, `helm.status`), static contract checks (`helm.contract_check`), and gated smoke verification (`k3s.service_health`, `k3s.live_smoke`) live inside [`src/rust/infrastructure/forge-k8s`](../../src/rust/infrastructure/forge-k8s) as synchronous `Task` implementations orchestrated over typed `IoClient` ports:
+All cluster bootstrap (`k3s.install`, `helm.install_cli`, `k3s.kubeconfig`, `k3s.namespaces`, `k3s.status`, `k3s.resources`), Helm release management (`helm.template`, `helm.upgrade_install`, `helm.uninstall`, `helm.status`), static contract checks (`helm.contract_check`), and gated smoke verification (`k3s.service_health`, `k3s.live_smoke`) live inside [`src/rust/infrastructure/forge-k8s`](../../../rust/infrastructure/forge-k8s) as synchronous `Task` implementations orchestrated over typed `IoClient` ports:
 
 - `CliK3sClient` and `CliHelmClient` build explicit `argv` vectors and execute bounded subprocesses through `forge_clients::process::ProcessOps` (`TimeoutPolicy::Bounded`, no `sh -c`, no shell pipes).
 - `PreparedGroup` bootstrap registration stages `K3sConfig` and `HelmConfig` (`src/resources/deploy/k8s/examples/k8s-config.example.yaml`) with zero I/O before `Registry::freeze()`.

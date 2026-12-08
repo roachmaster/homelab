@@ -125,7 +125,7 @@ separate delivery requirements.
 The recovered Jenkins event capability uses the same authenticated loopback
 `POST /v1/dispatch` front door. Its source and migration are review material;
 live activation is a separate operator step after independent review and CI.
-See [the event contract](../../../src/rust/ci/forge-ci-common/README.md).
+See [the event contract](../../../../rust/ci/forge-ci-common/README.md).
 
 An explicit `FORGE_RUNNER_JENKINS_CONFIG` absolute JSON path selects the frozen
 project, instance, job and consumer catalog. With the setting absent, startup
