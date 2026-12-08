@@ -179,7 +179,7 @@ Known limits:
 
 ## First installation on Mission Control
 
-The database gateway is the `db` feature of `src/rust/control-plane/forge-mcp`. Run these first-install steps from a checkout of the reviewed commit. An upgrade reuses the provisioned account, configuration, credentials and database grants. Steps 2 and 3 change the
+The database gateway is the `db` feature of `src/rust/interfaces/forge-mcp`. Run these first-install steps from a checkout of the reviewed commit. An upgrade reuses the provisioned account, configuration, credentials and database grants. Steps 2 and 3 change the
 live database, so take a backup first (`sudo src/resources/deploy/mission-control/backup-postgres.sh`).
 
 1. Create the service user and install the release:

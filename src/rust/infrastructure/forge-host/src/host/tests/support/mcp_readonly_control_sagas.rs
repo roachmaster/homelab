@@ -179,7 +179,7 @@ fn postgres_readonly_and_control_contracts_through_authenticated_mcp() {
             rejected(&w.replies[1],"conflicts with the current revision") && w.phase()==w.before,
             "decision changed phase, receipts or events on refusal"));
     let feature = include_str!(
-        "../../../../../../control-plane/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature"
+        "../../../../../../interfaces/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature"
     );
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 5);
 }

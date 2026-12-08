@@ -14,7 +14,7 @@ six core crates and optional `forge-clients` disk/node modules; do not start a n
 distributed scheduler or shell platform.
 
 **Current checkpoint — 18 November 2026:** local node/disk/terminal and the
-[volatile stepped counter](../../src/rust/control-plane/forge-local/JOBS.md) are implemented.
+[volatile stepped counter](../../src/rust/interfaces/forge-local/JOBS.md) are implemented.
 A separate [durable sum-job capability](../../src/rust/runtime/forge-jobs/README.md) owns a
 locked file store, restart-persistent receipts and leased worker attempts.
 [`forge_core::access`](../../src/rust/kernel/forge-core/src/access.rs) supplies verified
@@ -95,7 +95,7 @@ network reconfiguration and device management in these initial phases.
 
 ## Phase 1 Local node information and status
 
-**Implemented narrow checkpoint:** [`forge-clients::node`](../../src/rust/kernel/forge-clients/README.md), [`forge-local`](../../src/rust/control-plane/forge-local/README.md) and [`forge-terminal`](../../src/rust/control-plane/forge-local/TERMINAL.md) now provide the local runnable system. The terminal selects typed startup config, obtains admitted command discovery and invokes node/disk requests through the shared bridge. Node status means the observation client responded and reports its own uptime—not whole-host readiness. Actual selected route/version descriptors are returned by `system.commands`. Disk remains optional at Cargo feature and startup-selection boundaries. Generic readiness, resource telemetry and a managed lifecycle remain deferred.
+**Implemented narrow checkpoint:** [`forge-clients::node`](../../src/rust/kernel/forge-clients/README.md), [`forge-local`](../../src/rust/interfaces/forge-local/README.md) and [`forge-terminal`](../../src/rust/interfaces/forge-local/TERMINAL.md) now provide the local runnable system. The terminal selects typed startup config, obtains admitted command discovery and invokes node/disk requests through the shared bridge. Node status means the observation client responded and reports its own uptime—not whole-host readiness. Actual selected route/version descriptors are returned by `system.commands`. Disk remains optional at Cargo feature and startup-selection boundaries. Generic readiness, resource telemetry and a managed lifecycle remain deferred.
 
 **Original phase direction (broader than this checkpoint):** add one coherent node module to the consumer,
 with two typed request variants and two bridge bindings. No new core crate is
@@ -123,7 +123,7 @@ pure consumer still excludes optional clients. Keep calls local and read-only.
 
 ## Phase 2 One bounded application job lifecycle
 
-**Narrow implemented checkpoint:** [local counter jobs](../../src/rust/control-plane/forge-local/JOBS.md)
+**Narrow implemented checkpoint:** [local counter jobs](../../src/rust/interfaces/forge-local/JOBS.md)
 now provide volatile admission/history, local owner checks, manual bounded stepping
 and cooperative cancellation. The separate durable sum-job consumer now adds
 persistence and an owned worker with explicit shutdown. Generic program hosting

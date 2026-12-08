@@ -15,7 +15,7 @@ The workflow draws on the private Study Notes collection at revision `74c9214f92
 
 ## Worked example — bounded local counter jobs
 
-This trace uses the implemented behavior described in the local jobs contract. Keep the job’s state separate from a command's outcome and from the lifetime of the application that owns the job. [Local jobs contract](../../src/rust/control-plane/forge-local/JOBS.md)
+This trace uses the implemented behavior described in the local jobs contract. Keep the job’s state separate from a command's outcome and from the lifetime of the application that owns the job. [Local jobs contract](../../src/rust/interfaces/forge-local/JOBS.md)
 
 | Goal or invariant | Owner and operation | Observable check |
 |---|---|---|
@@ -44,7 +44,7 @@ To review a change, start with each goal or invariant in the table and locate th
 The manually stepped volatile counter above and the separate durable jobs
 consumer have different contracts. The latter is implemented in
 [`forge-jobs`](../../src/rust/runtime/forge-jobs/README.md) and selected by the optional
-[Unix executable](../../src/rust/control-plane/forge-local/src/bin/forge-jobs.rs).
+[Unix executable](../../src/rust/interfaces/forge-local/src/bin/forge-jobs.rs).
 
 | Interaction | Actual owner and ordering |
 | --- | --- |

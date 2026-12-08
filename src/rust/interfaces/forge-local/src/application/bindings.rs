@@ -9,7 +9,7 @@ use forge_core::ingress::RouteKey;
 use std::cell::Cell;
 
 forge_macros::render_template!(
-    "control-plane/forge-local/resources/discover_commands.yaml",
+    "interfaces/forge-local/resources/discover_commands.yaml",
     "kernel/forge-core/templates/command_catalog.tmpl",
     "kernel/forge-core/resources/command_catalog.schema.yaml",
 );

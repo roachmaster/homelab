@@ -7,7 +7,7 @@ use forge_mcp::db::{
     backend::{Cell, QueryOutcome, ToolError},
     task_read::{TaskRead, TaskSection},
 };
-#[path = "../../../control-plane/forge-mcp/src/db/tests/support/mod.rs"]
+#[path = "../../../interfaces/forge-mcp/src/db/tests/support/mod.rs"]
 mod support;
 use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::{json, Value};

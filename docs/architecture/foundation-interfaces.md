@@ -1,7 +1,7 @@
 # Foundation interfaces: jobs, access and remote calls
 
 **Current checkpoint — 18 November 2026:** the repository now includes the
-[volatile stepped counter](../../src/rust/control-plane/forge-local/JOBS.md), a separate
+[volatile stepped counter](../../src/rust/interfaces/forge-local/JOBS.md), a separate
 [durable sum-job store and worker](../../src/rust/runtime/forge-jobs/README.md),
 [verified access contexts and route grants](../../src/rust/kernel/forge-core/src/access.rs),
 and the [typed HTTPS boundary](remote-node-info.md) used by the configured agent.

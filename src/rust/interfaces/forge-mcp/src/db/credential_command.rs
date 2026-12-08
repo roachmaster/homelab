@@ -11,7 +11,7 @@ use crate::db::util::token_hex;
 
 forge_macros::render_template!(
     "contracts/mcp_credentials.yaml",
-    "control-plane/forge-mcp/src/db/templates/dispatch_routes.tmpl",
+    "interfaces/forge-mcp/src/db/templates/dispatch_routes.tmpl",
     "contracts/mcp_dispatch_routes.schema.yaml",
 );
 

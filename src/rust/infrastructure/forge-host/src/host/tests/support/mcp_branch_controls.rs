@@ -154,7 +154,7 @@ fn scoped_http_controls_reach_the_registered_runner_and_transaction_boundary() {
     assert_eq!(
         verify_scenarios(
             include_str!(
-                "../../../../../../control-plane/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature"
+                "../../../../../../interfaces/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature"
             ),
             &steps,
             &cases

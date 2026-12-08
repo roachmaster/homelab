@@ -23,7 +23,7 @@ use crate::db::auth::{header_get_all, Principal};
 
 forge_macros::render_template!(
     "contracts/mcp_postgres_admin.yaml",
-    "control-plane/forge-mcp/src/db/templates/dispatch_routes.tmpl",
+    "interfaces/forge-mcp/src/db/templates/dispatch_routes.tmpl",
     "contracts/mcp_dispatch_routes.schema.yaml",
 );
 

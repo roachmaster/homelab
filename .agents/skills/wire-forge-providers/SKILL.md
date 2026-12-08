@@ -55,7 +55,7 @@ pooling, request scope, lease constraints, and failure recovery. The
   It creates one managed writer per writable project after freeze.
 - **Host-scoped dependency** follows the [Portal host factory](../../../src/rust/portal/forge-portal-web/src/service/mod.rs).
   It owns the selected asset source and relay instances.
-- **Shared store and owned worker** follow the [durable jobs executable](../../../src/rust/control-plane/forge-local/src/bin/forge-jobs.rs).
+- **Shared store and owned worker** follow the [durable jobs executable](../../../src/rust/interfaces/forge-local/src/bin/forge-jobs.rs).
   It selects the verifier, store, and worker recipe through explicit startup wiring.
 - **Browser I/O** follows the [Playtest wiring](../../../src/rust/portal/forge-portal-web/HOST.md).
   Rust issues and verifies typed resource requests. The page-scoped JavaScript

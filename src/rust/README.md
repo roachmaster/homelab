@@ -36,8 +36,8 @@ payload fallback, transport library in core, global enum, global registry or ser
 
 ## Runnable local system
 
-- [`forge-local`](control-plane/forge-local/README.md) owns explicit node/disk/optional-jobs composition, per-application providers, typed command/result sums and registered command descriptors. It imports the forge-core contracts and selected system modules; no core imports it.
-- [`forge_local::terminal`](control-plane/forge-local/TERMINAL.md) supplies the ordinary `forge` binary using the local application and injected console I/O, with core-contract ownership. Its optional `durable-jobs` feature adds a separate Unix `forge-jobs` executable and the selected jobs/store/signal dependencies; those are not mandatory terminal or core dependencies.
+- [`forge-local`](interfaces/forge-local/README.md) owns explicit node/disk/optional-jobs composition, per-application providers, typed command/result sums and registered command descriptors. It imports the forge-core contracts and selected system modules; no core imports it.
+- [`forge_local::terminal`](interfaces/forge-local/TERMINAL.md) supplies the ordinary `forge` binary using the local application and injected console I/O, with core-contract ownership. Its optional `durable-jobs` feature adds a separate Unix `forge-jobs` executable and the selected jobs/store/signal dependencies; those are not mandatory terminal or core dependencies.
 
 ```bash
 cargo run -p forge-local -- --help
@@ -46,7 +46,7 @@ cargo run -p forge-local -- --session
 cargo run -p forge-local --no-default-features -- node.status
 ```
 
-The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them at assembly. `--no-default-features` omits both modules; add `--features jobs` or `--features disk` to select one. The node module is the `forge-clients` `node` feature. Discovery/help and commands all pass the same bridge. Status means the node client responded, not that all resources are healthy. [Local jobs](control-plane/forge-local/JOBS.md) are volatile pure counters, not OS processes; only explicit step advances computation. No network or destructive file operations are added.
+The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them at assembly. `--no-default-features` omits both modules; add `--features jobs` or `--features disk` to select one. The node module is the `forge-clients` `node` feature. Discovery/help and commands all pass the same bridge. Status means the node client responded, not that all resources are healthy. [Local jobs](interfaces/forge-local/JOBS.md) are volatile pure counters, not OS processes; only explicit step advances computation. No network or destructive file operations are added.
 
 ## Optional verified access and durable jobs
 
@@ -122,8 +122,8 @@ command remains structural analysis, not a shell or full compiler AST.
 The former demo packages were removed. Current small consumer proofs are the
 [`in_process`](kernel/forge-core/examples/in_process.rs) and
 [`task_clients`](kernel/forge-core/examples/task_clients.rs) core examples. Normal native
-composition is exercised by [forge-local](control-plane/forge-local/README.md) and the
-[terminal adapter](control-plane/forge-local/TERMINAL.md) front door.
+composition is exercised by [forge-local](interfaces/forge-local/README.md) and the
+[terminal adapter](interfaces/forge-local/TERMINAL.md) front door.
 
 The application selects configurations/registrars before constructing resources.
 `Registry<G>` owns metadata and typed groups together; a rejected complete group

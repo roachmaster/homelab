@@ -26,8 +26,8 @@ members = [
     "ci/forge-ci",
     "infrastructure/forge-host",
     "infrastructure/forge-k8s",
-    "control-plane/forge-local",
-    "control-plane/forge-mcp",
+    "interfaces/forge-local",
+    "interfaces/forge-mcp",
 
     "authoring/forge-agent",
     "authoring/forge-doc-tools",
@@ -62,14 +62,14 @@ forge-web-host = { path = "ui/forge-web-host" }
 forge-portal-web = { path = "portal/forge-portal-web" }
 forge-template = { path = "kernel/forge-template" }
 forge-macros = { path = "kernel/forge-macros" }
-forge-mcp = { path = "control-plane/forge-mcp" }
+forge-mcp = { path = "interfaces/forge-mcp" }
 forge-postgres = { path = "runtime/forge-postgres" }
 forge-work = { path = "runtime/forge-work" }
 forge-usage = { path = "runtime/forge-usage" }
 forge-studio = { path = "studio/forge-studio" }
 forge-host = { path = "infrastructure/forge-host" }
 
-forge-local = { path = "control-plane/forge-local", default-features = false }
+forge-local = { path = "interfaces/forge-local", default-features = false }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }

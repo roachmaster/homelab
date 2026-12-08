@@ -8,9 +8,9 @@ use forge_core::command::CommandDescriptor;
 use forge_core::ingress::{Payload, RouteKey};
 
 forge_macros::render_template!(
-    "control-plane/forge-local/resources/command_kinds.yaml",
-    "control-plane/forge-local/templates/command_kinds.tmpl",
-    "control-plane/forge-local/resources/command_kinds.schema.yaml",
+    "interfaces/forge-local/resources/command_kinds.yaml",
+    "interfaces/forge-local/templates/command_kinds.tmpl",
+    "interfaces/forge-local/resources/command_kinds.schema.yaml",
 );
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {

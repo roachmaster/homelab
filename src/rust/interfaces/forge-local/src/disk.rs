@@ -35,7 +35,7 @@ struct DiskTask<C> {
 }
 
 forge_macros::render_template!(
-    "control-plane/forge-local/resources/disk_commands.yaml",
+    "interfaces/forge-local/resources/disk_commands.yaml",
     "kernel/forge-core/templates/command_catalog.tmpl",
     "kernel/forge-core/resources/command_catalog.schema.yaml",
 );

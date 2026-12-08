@@ -81,7 +81,7 @@ navigation. Sharing one client intentionally shares its cwd; independently
 constructed clients never share it. Existing providers remain responsible for
 lifetime, not command routing.
 
-[`forge-local`](../../control-plane/forge-local/src/application.rs) calls `disk::register` and
+[`forge-local`](../../interfaces/forge-local/src/application.rs) calls `disk::register` and
 `node::register`, freezes the groups, and injects ready typed clients. A
 list-current task prepares `List { path: "." }`; a fake client can substitute
 without changing that task. The disk implementation has no envelope, bridge or

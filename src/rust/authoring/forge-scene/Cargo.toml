@@ -31,7 +31,7 @@ forge-core.workspace = true
 forge-foundation.workspace = true
 forge-jobs = { path = "../../runtime/forge-jobs", features = ["test-doubles"] }
 forge-ci-common = { path = "../../ci/forge-ci-common", features = ["test-doubles"] }
-forge-local = { path = "../../control-plane/forge-local" }
+forge-local = { path = "../../interfaces/forge-local" }
 forge-work = { workspace = true, features = ["publication", "test-doubles"] }
 forge-usage = { path = "../../runtime/forge-usage", features = ["test-doubles"] }
 forge-mcp = { workspace = true, features = ["db", "host", "test-doubles"] }

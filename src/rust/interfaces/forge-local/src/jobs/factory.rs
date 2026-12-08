@@ -84,7 +84,7 @@ pub fn register_with(
     .expect("fixed jobs group identifiers are valid"))
 }
 forge_macros::render_template!(
-    "control-plane/forge-local/resources/jobs_commands.yaml",
+    "interfaces/forge-local/resources/jobs_commands.yaml",
     "kernel/forge-core/templates/command_catalog.tmpl",
     "kernel/forge-core/resources/command_catalog.schema.yaml",
 );
