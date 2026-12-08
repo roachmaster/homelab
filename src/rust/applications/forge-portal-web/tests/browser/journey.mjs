@@ -1857,6 +1857,19 @@ async function studioWorkerJourney(page, visit) {
       projects: [{ node: 'lab', project: 'sample', revision, profiles: ['web'] }],
     } });
   };
+  // The page has a separate Studio checkpoint. Preserve a real Portal fallback
+  // if present, or seed one in this owned test tab for the duration of the visit.
+  const seeded = await page.evaluate(() => {
+    if (sessionStorage.getItem('forge-workspace-navigation') !== null) return false;
+    sessionStorage.setItem('forge-workspace-navigation', 'studio-visit-fixture');
+    return true;
+  });
+  const recoveryDigest = () => page.evaluate(async () => {
+    const cache = sessionStorage.getItem('forge-workspace-navigation');
+    if (cache === null) return null;
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(cache))));
+  });
+  const before = await recoveryDigest();
   await context.route(dispatchUrl, fixture);
   try {
     const [module] = await Promise.all([
@@ -1872,8 +1885,10 @@ async function studioWorkerJourney(page, visit) {
     await page.locator('#studio-submit').click();
     await check(page.locator('#studio-status')).toHaveText('Enter the full 40-character commit revision.');
     assert.equal(lists, 1);
+    assert.deepEqual(await recoveryDigest(), before, 'visiting Studio preserves Portal recovery state');
   } finally {
     await context.unroute(dispatchUrl, fixture);
+    if (seeded) await page.evaluate(() => sessionStorage.removeItem('forge-workspace-navigation'));
   }
 }
 

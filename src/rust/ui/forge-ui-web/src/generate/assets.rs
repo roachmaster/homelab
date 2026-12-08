@@ -227,6 +227,9 @@ fn render_shell(
         );
     }
     let mut html_attrs = String::new();
+    if transport.workspace_checkpoint.is_some() {
+        html_attrs.push_str(" data-workspace-navigation-cache=\"1\"");
+    }
     if !mount.asset_prefix.is_empty() {
         use std::fmt::Write;
         let _ = write!(

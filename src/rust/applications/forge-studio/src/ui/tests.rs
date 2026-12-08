@@ -359,6 +359,7 @@ mod asset_bundle_tests {
         assert_eq!(first.len(), 4);
 
         let html = std::str::from_utf8(&first["index.html"]).unwrap();
+        assert!(!html.contains("data-workspace-navigation-cache"));
         assert!(html.contains("data-worker=\"/studio/worker.js\""));
         assert!(html.contains("data-checkpoint-key=\"forge.studio.workspace\""));
         assert!(html.contains("href=\"/studio/style.css\""));

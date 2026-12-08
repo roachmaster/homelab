@@ -18,7 +18,7 @@ let leaving=false;
 let finishReload=null;
 let navigation=null;
 let navigationId=0;
-const NAVIGATION_CACHE_KEY='forge-workspace-navigation';
+const NAVIGATION_CACHE_KEY=document.documentElement.dataset.workspaceNavigationCache==='1'?'forge-workspace-navigation':null;
 const CHECKPOINT_KEY=document.documentElement.dataset.checkpointKey||null;
 const initialText=new Map([...document.querySelectorAll('[data-bind-text]')].map(n=>[n,n.textContent]));
 const draftFields=[...document.querySelectorAll('textarea[data-action],[data-workspace-draft]')].filter(n=>n!==activeEditor);
@@ -37,6 +37,7 @@ function updateSourceOverflow(source){
   frame.toggleAttribute('data-overflow-right',source.dataset.wrap!=='true'&&source.scrollWidth-source.clientWidth-source.scrollLeft>1);
 }
 function tabKey(){
+  if(!NAVIGATION_CACHE_KEY)return '';
   try{
     const key='forge-workspace-tab';
     const saved=sessionStorage.getItem(key);
@@ -65,9 +66,11 @@ function reloadPage(){
   worker.postMessage({flush_workspace:'reload'});
 }
 function readNavigationCache(){
+  if(!NAVIGATION_CACHE_KEY)return null;
   try{return sessionStorage.getItem(NAVIGATION_CACHE_KEY);}catch(_){return null;}
 }
 function writeNavigationCache(cache){
+  if(!NAVIGATION_CACHE_KEY)return cache==null;
   try{
     if(typeof cache==='string')sessionStorage.setItem(NAVIGATION_CACHE_KEY,cache);
     else sessionStorage.removeItem(NAVIGATION_CACHE_KEY);
