@@ -3,7 +3,7 @@
 
 mod checkout_coverage;
 mod coverage_inputs;
-pub use checkout_coverage::checkout_coverage;
+pub use checkout_coverage::measure_checkout_coverage;
 pub(crate) mod execution;
 mod lifecycle;
 mod peer_coverage;

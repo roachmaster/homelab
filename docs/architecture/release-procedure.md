@@ -83,6 +83,10 @@ store available through the rollout.
    `forge-repo release-assets --prebuilt`. Keep the main receipt, export and
    inventory together.
 5. Use the planner smoke entry point with that main action and CI binary.
+   The rebuild mounts its separate checkout, registry and target at the same
+   container-visible paths used by the native verifier. Rust embeds absolute
+   source and registry paths in the optimized executable. The runtime Job
+   validates the checkout and output mounts before using their digest.
    Confirm the independently rebuilt CI digest, the observed planner response
    and fixture cleanup. The actor must also validate the preceding release's
    cooked levels and replay archive before recording N-to-N+1 qualification.

@@ -784,6 +784,7 @@ fn smoke_round_trip(peers: bool) {
         &k3s,
         &input,
         &CompletedBuild {
+            canonical_paths: false,
             peers,
             uid: BUILD_UID.into(),
             image: image_ref(),
@@ -918,7 +919,8 @@ fn run_and_helpers_reject_bad_config_role_tampered_logs_and_helm_failures() {
         &bad_dry_helm,
         "ns-fixture",
         &release_name(),
-        BTreeMap::new()
+        BTreeMap::new(),
+        false
     )
     .is_err());
 

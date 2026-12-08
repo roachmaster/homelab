@@ -41,10 +41,12 @@ const CHART_FILES: [(&str, &[u8]); 3] = [
 
 // Retained template bytes preserve historical attestation fingerprints and
 // replay the chart that actually produced single-root evidence.
-fn chart_files(peers: bool) -> [(&'static str, &'static [u8]); 3] {
+fn chart_files(peers: bool, canonical_paths: bool) -> [(&'static str, &'static [u8]); 3] {
     let mut files = CHART_FILES;
     if !peers {
         files[2].1 = include_bytes!("../../../../../../resources/deploy/k8s/charts/forge-runtime-smoke/files/archived-ci-build-v1.yaml");
+    } else if !canonical_paths {
+        files[2].1 = include_bytes!("../../../../../../resources/deploy/k8s/charts/forge-runtime-smoke/files/archived-ci-build-peer-v2.yaml");
     }
     files
 }
@@ -136,7 +138,7 @@ impl BuildAttestation {
         let receipt = &main.receipt;
         let action = &main.action_id;
         let mut policy = Sha256::new();
-        for (name, bytes) in chart_files(build.peers) {
+        for (name, bytes) in chart_files(build.peers, build.canonical_paths) {
             policy.update(name.as_bytes());
             policy.update([0]);
             policy.update(format!("{:x}", Sha256::digest(bytes)).as_bytes());
@@ -521,6 +523,7 @@ pub(super) fn install(
     namespace: &str,
     release: &str,
     values: BTreeMap<String, String>,
+    canonical_paths: bool,
 ) -> Result<IssuedJob, K8sError> {
     let FsResponse::Path(staged) = fs.execute(FsRequest::CreateTempDir {
         parent: Some(SMOKE_RESULTS_ROOT.into()),
@@ -530,9 +533,10 @@ pub(super) fn install(
         return Err(invalid("could not stage the approved planner chart"));
     };
     let deploy = || -> Result<IssuedJob, K8sError> {
-        for (name, bytes) in
-            chart_files(values.get("workspaceLayout").is_some_and(|v| v == "peers"))
-        {
+        for (name, bytes) in chart_files(
+            values.get("workspaceLayout").is_some_and(|v| v == "peers"),
+            canonical_paths,
+        ) {
             let path = staged.join(name);
             fs.write_bytes(path.clone(), bytes.to_vec())?;
             if fs.execute(FsRequest::ReadRootOwnedFile {
@@ -673,6 +677,7 @@ where
                 &namespace,
                 &release,
                 bundle.values(input, &build.image, &registry),
+                build.canonical_paths,
             )?;
             Some(provenance::verify_rebuild(
                 k3s,
@@ -682,7 +687,7 @@ where
                 &build.image,
                 &bundle.sha256,
                 &registry.sha256,
-                build.peers,
+                &build,
                 &issued,
             )?)
         } else {
@@ -708,6 +713,7 @@ where
                 ("image".into(), build.image.clone()),
             ]
             .into(),
+            build.canonical_paths,
         )?;
         let (job, pod) = observe(k3s, &namespace, &release, input, &build.image, &smoke)?;
         Ok::<_, K8sError>((rebuild, job, pod))

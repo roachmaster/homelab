@@ -76,7 +76,7 @@ where
         }
     }
 
-    fn build_view(&self, row: &BuildRow) -> Value {
+    pub(super) fn build_view(&self, row: &BuildRow) -> Value {
         json!({
             "build_id": row.build_id,
             "project": {"node": row.node_alias, "project": row.project_alias},

@@ -1,8 +1,15 @@
 //! Submit intent replay, admission, and durable receipt projection through the work API.
 
-use super::*;
-use crate::work_actors::{Actor, ActorKind};
-use std::sync::Mutex;
+use super::fixtures::{service, submit_body, summary, StubCatalog, StubPorts};
+use crate::work_api::{decode, NoPolicyIdentity, WorkApiService, WorkDestination};
+use crate::work_config::rejected_reason;
+use crate::work_requests::{AcceptRequest, CancelRequest, ResumeRequest, SubmitRequest};
+use crate::{
+    Actor, ActorKind, ControlOutcome, PolicyIdentity, WorkAdmissionPort, WorkCatalog, WorkError,
+};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Call {

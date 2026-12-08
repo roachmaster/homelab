@@ -50,7 +50,7 @@ fn revision(process: &dyn ProcessOps) -> Result<String> {
 }
 
 /// Collect from the repository root into a new directory. A partial run never writes summary.json.
-pub fn checkout_coverage(output: &Path, expected: Option<&str>) -> Result<()> {
+pub fn measure_checkout_coverage(output: &Path, expected: Option<&str>) -> Result<()> {
     let process = ProcessService::from_io(SystemProcessClient::new(Config::allow_unbounded()));
     let source = std::env::current_dir()?.canonicalize()?;
     if !git(&process, &["rev-parse", "--show-prefix"])?

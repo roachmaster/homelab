@@ -2,7 +2,9 @@
 {{- $name := .Release.Name -}}
 {{- $layout := default "single" .Values.workspaceLayout -}}
 {{- if not (has $layout (list "single" "peers")) -}}{{ fail "unknown shipping workspace layout" }}{{- end -}}
-{{- $manifest := ternary "/source/src/rust/ci/Cargo.toml" "/source/src/rust/Cargo.toml" (eq $layout "peers") -}}
+{{- $active := "/mnt/data/forge-homelab/ci-work/active" -}}
+{{- $peers := eq $layout "peers" -}}
+{{- $manifest := ternary "src/rust/ci/Cargo.toml" "/source/src/rust/Cargo.toml" (eq $layout "peers") -}}
 {{- $commit := default "" .Values.sourceCommit -}}
 {{- $sha := default "" .Values.sha256 -}}
 {{- $bundle := default "" .Values.bundle -}}
@@ -132,16 +134,22 @@ spec:
           image: {{ $image | quote }}
           imagePullPolicy: Never
           command: ["/usr/local/cargo/bin/cargo"]
+          {{- if $peers }}
+          workingDir: {{ printf "%s/source" $active | quote }}
+          {{- end }}
           args: ["build", "--manifest-path", {{ $manifest | quote }}, "--locked", "--offline", "--release", "-p", "forge-ci", "--bin", "forge-ci-service"]
           env:
-            - {name: CARGO_TARGET_DIR, value: /out/target}
-            - {name: CARGO_HOME, value: /out/cargo}
+            - {name: CARGO_TARGET_DIR, value: {{ ternary (printf "%s/scratch/target" $active) "/out/target" $peers | quote }}}
+            - {name: CARGO_HOME, value: {{ ternary (printf "%s/scratch/cargo-home" $active) "/out/cargo" $peers | quote }}}
             - {name: CARGO_BUILD_JOBS, value: "4"}
             - {name: RUSTUP_HOME, value: /usr/local/rustup}
           securityContext: *restricted
           volumeMounts:
-            - {name: source, mountPath: /source, readOnly: true}
-            - {name: output, mountPath: /out}
+            - {name: source, mountPath: {{ ternary (printf "%s/source" $active) "/source" $peers | quote }}, readOnly: true}
+            - {name: output, mountPath: {{ ternary (printf "%s/scratch" $active) "/out" $peers | quote }}}
+            {{- if $peers }}
+            - {name: output, mountPath: {{ printf "%s/scratch/cargo-home" $active | quote }}, subPath: cargo}
+            {{- end }}
             - {name: tmp, mountPath: /tmp}
       containers:
         - name: sealed-input-digests

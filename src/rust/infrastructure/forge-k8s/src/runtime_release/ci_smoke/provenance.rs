@@ -209,7 +209,7 @@ pub(super) fn verify_rebuild(
     image: &str,
     bundle_sha256: &str,
     registry_sha256: &str,
-    peers: bool,
+    build: &super::super::CompletedBuild,
     issued: &IssuedJob,
 ) -> Result<(String, String), K8sError> {
     let name = format!("{release}-build");
@@ -263,13 +263,17 @@ pub(super) fn verify_rebuild(
             .and_then(|command| command.last())
             .and_then(Value::as_str)
             != Some(artifact.commit.as_str())
-        || (peers
+        || (build.peers
             && (init[8]["command"] != serde_json::json!(["/usr/local/cargo/bin/cargo"])
                 || init[8]["args"]
                     != serde_json::json!([
                         "build",
                         "--manifest-path",
-                        "/source/src/rust/ci/Cargo.toml",
+                        if build.canonical_paths {
+                            "src/rust/ci/Cargo.toml"
+                        } else {
+                            "/source/src/rust/ci/Cargo.toml"
+                        },
                         "--locked",
                         "--offline",
                         "--release",

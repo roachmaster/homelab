@@ -1,6 +1,6 @@
 use super::*;
 use crate::work_error::WorkError;
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::fixtures::{decode_body, invalid, submit_body};

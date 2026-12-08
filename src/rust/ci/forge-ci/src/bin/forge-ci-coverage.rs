@@ -12,7 +12,7 @@ fn main() -> ExitCode {
         eprintln!("usage: forge-ci-coverage <new-evidence-directory> [expected-commit]");
         return ExitCode::FAILURE;
     }
-    match forge_ci::verifier::checkout_coverage(Path::new(&output), revision.as_deref()) {
+    match forge_ci::verifier::measure_checkout_coverage(Path::new(&output), revision.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("checkout coverage: {err}");

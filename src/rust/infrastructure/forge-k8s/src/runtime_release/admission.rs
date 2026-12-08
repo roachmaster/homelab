@@ -189,7 +189,13 @@ pub(super) fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), 
     Ok(())
 }
 
+pub(super) const PEER_SOURCE: &str = "/mnt/data/forge-homelab/ci-work/active/source";
+const PEER_SCRATCH: &str = "/mnt/data/forge-homelab/ci-work/active/scratch";
+const PEER_TARGET: &str = "/mnt/data/forge-homelab/ci-work/active/scratch/target";
+const PEER_CARGO: &str = "/mnt/data/forge-homelab/ci-work/active/scratch/cargo-home";
+
 pub(super) struct CompletedBuild {
+    pub(super) canonical_paths: bool,
     pub(super) peers: bool,
     pub(super) uid: String,
     pub(super) image: String,
@@ -239,18 +245,41 @@ pub(super) fn completed_build(
                 .join(input.role.binary())
         });
     let container = &spec["containers"][0];
+    let canonical_paths = container["workingDir"] == PEER_SOURCE;
     let mounts = container["volumeMounts"].as_array().into_iter().flatten();
     let has_output = mounts.clone().any(|mount| {
-        mount["name"] == "output" && mount["mountPath"] == "/out" && mount["readOnly"] != true
+        mount["name"] == "output"
+            && mount["mountPath"]
+                == if canonical_paths {
+                    PEER_SCRATCH
+                } else {
+                    "/out"
+                }
+            && mount["readOnly"] != true
     });
     let has_source = mounts.clone().any(|mount| {
-        mount["name"] == "source" && mount["mountPath"] == "/source" && mount["readOnly"] == true
+        mount["name"] == "source"
+            && mount["mountPath"]
+                == if canonical_paths {
+                    PEER_SOURCE
+                } else {
+                    "/source"
+                }
+            && mount["readOnly"] == true
     });
     let target_matches = container["env"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|env| env["name"] == "CARGO_TARGET_DIR" && env["value"] == "/out/target");
+        .any(|env| {
+            env["name"] == "CARGO_TARGET_DIR"
+                && env["value"]
+                    == if canonical_paths {
+                        PEER_TARGET
+                    } else {
+                        "/out/target"
+                    }
+        });
     let source_dir_exists = spec["volumes"]
         .as_array()
         .into_iter()
@@ -262,6 +291,11 @@ pub(super) fn completed_build(
         RuntimeRole::WorkspaceControl | RuntimeRole::ProxyBootstrap => {
             "/source/src/rust/infrastructure/Cargo.toml"
         }
+    };
+    let peer_manifest = if canonical_paths {
+        peer_manifest.trim_start_matches("/source/")
+    } else {
+        peer_manifest
     };
     let peers = container["args"].get(2).is_some_and(|v| v == peer_manifest);
     let mut args = vec![
@@ -293,6 +327,40 @@ pub(super) fn completed_build(
                 .is_some_and(crate::base_image::sha256_digest)
         })
         .ok_or_else(|| invalid("runtime build Job has no digest-pinned Forge base image"))?;
+    if canonical_paths {
+        let source_path = input
+            .artifact
+            .ancestors()
+            .nth(4)
+            .ok_or_else(|| invalid("invalid build output path"))?
+            .join("source");
+        let expected_mounts = serde_json::json!([
+            {"name":"source","mountPath":PEER_SOURCE,"readOnly":true},
+            {"name":"output","mountPath":PEER_SCRATCH},
+            {"name":"output","mountPath":PEER_CARGO,"subPath":"cargo"}
+        ]);
+        let expected_env = serde_json::json!([
+            {"name":"CARGO_HOME","value":PEER_CARGO},
+            {"name":"CARGO_TARGET_DIR","value":PEER_TARGET},
+            {"name":"CARGO_BUILD_JOBS","value":"4"},
+            {"name":"RUSTUP_HOME","value":"/usr/local/rustup"}
+        ]);
+        let volumes = spec["volumes"]
+            .as_array()
+            .ok_or_else(|| invalid("missing build volumes"))?;
+        if !peers
+            || container["volumeMounts"] != expected_mounts
+            || container["env"] != expected_env
+            || !container["envFrom"].is_null()
+            || !volumes.iter().any(|v| {
+                v["name"] == "source" && v["hostPath"]["path"].as_str() == source_path.to_str()
+            })
+        {
+            return Err(invalid(
+                "peer builder must use its own source and output at the installed verifier paths",
+            ));
+        }
+    }
     if !complete
         || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
         || output.as_deref() != Some(input.artifact.as_path())
@@ -311,6 +379,7 @@ pub(super) fn completed_build(
         .as_str()
         .ok_or_else(|| invalid("completed main build Job has no UID"))?;
     Ok(CompletedBuild {
+        canonical_paths,
         peers,
         uid: uid.into(),
         image: image.into(),
