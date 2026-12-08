@@ -2,7 +2,7 @@
 //! The compact result points to the sealed portal file manifest for companion
 //! assets. Paths and package selections come from the installed verifier.
 use crate::verifier::artifacts::{
-    read_cargo_binary, seal_portal_artifacts, ArtifactExport, ArtifactSealRequest,
+    read_cargo_binary, seal_for_build, ArtifactExport, ArtifactSealRequest,
 };
 use crate::verifier::cargo_cache::CacheKey;
 use crate::verifier::filesystem::{canonical, digest, publish_immutable, read_owned};
@@ -166,7 +166,7 @@ pub fn capture_for_policy(
     {
         return Err("release_build_profile_invalid".into());
     }
-    let export = seal_portal_artifacts(request)?;
+    let export = seal_for_build(request, peers)?;
     let mut inputs = capture(source, target, &export, results, build_uid, profile, peers)?;
     if peers {
         inputs["build_commands"] = json!(actual_commands);

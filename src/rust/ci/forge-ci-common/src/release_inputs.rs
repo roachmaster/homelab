@@ -2,10 +2,10 @@
 //! consumers. Candidate input cannot select a package, executable or namespace.
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
-mod peer;
+pub(crate) mod peer;
 pub use peer::{
-    peer_build_steps, peer_command_witness, workspace_file_map, workspace_map_sha256,
-    WorkspaceFiles, INDEX_BYTES, PEER_INDEX, PEER_WORKSPACES,
+    command_witness, peer_build_steps, peer_command_witness, workspace_file_map,
+    workspace_map_sha256, PeerBuild, WorkspaceFiles, INDEX_BYTES, PEER_INDEX, PEER_WORKSPACES,
 };
 
 fn sha256(value: &str) -> bool {
@@ -108,13 +108,14 @@ pub fn verify_role(
         crate::strict_json::strict_parse(raw).map_err(|_| "invalid protected release inventory")?;
     let declared = roles();
     let policy = if version == Some(2) {
-        if main["policy_sha256"] != crate::native_policy::peer_policy_sha256()
-            || !peer::check_peer_inputs(&input, reference)
-            || reference["policy_sha256"] != crate::native_policy::peer_policy_sha256()
+        let digest = main["policy_sha256"].as_str().unwrap_or_default();
+        let build = PeerBuild::for_policy(digest).ok_or("unrecognized peer workspace policy")?;
+        if !peer::check_peer_inputs(build, &input, reference)
+            || reference["policy_sha256"] != digest
         {
             return Err("peer workspace inventory differs from its protected build");
         }
-        crate::native_policy::peer_policy_sha256()
+        digest.to_owned()
     } else {
         if main
             .get("policy_sha256")

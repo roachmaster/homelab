@@ -7,12 +7,28 @@ pub(super) fn bind(ci: &Path, job: &mut Value) {
     let packet_dir = ci.join(format!("{action}.artifacts"));
     let manifest_path = packet_dir.join("manifest.json");
     let mut manifest = decode(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let wasm = b"\0asm\x01\0\0\0\x00\x02\x01s";
+    let checksum = sha(wasm);
+    let mut additional_bytes = 0;
+    for (name, bytes) in [
+        ("assets/studio.wasm", wasm.as_slice()),
+        ("assets/studio.wasm.sha256", checksum.as_bytes()),
+    ] {
+        std::fs::write(packet_dir.join(name), bytes).unwrap();
+        manifest["files"].as_array_mut().unwrap().push(json!({
+            "path":name,"sha256":sha(bytes),"byte_count":bytes.len(),"executable":false
+        }));
+        additional_bytes += bytes.len();
+    }
     manifest["commands"] = json!(peer_command_witness());
     let manifest_raw = canonical(&manifest);
     std::fs::write(&manifest_path, &manifest_raw).unwrap();
     let portal_sha = sha(&manifest_raw);
     let receipt_path = ci.join(format!("{action}.json"));
     let mut receipt = decode(&std::fs::read(&receipt_path).unwrap()).unwrap();
+    receipt["artifact_export"]["file_count"] = json!(manifest["files"].as_array().unwrap().len());
+    let old_total = receipt["artifact_export"]["total_bytes"].as_u64().unwrap();
+    receipt["artifact_export"]["total_bytes"] = json!(old_total + additional_bytes as u64);
     receipt["artifact_export"]["manifest_sha256"] = json!(&portal_sha);
     let files = workspace_file_map(|path| {
         Ok(if path == PEER_INDEX {

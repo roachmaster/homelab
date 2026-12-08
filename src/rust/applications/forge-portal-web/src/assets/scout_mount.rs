@@ -14,29 +14,18 @@ const MAX_LEVEL_BYTES: usize = 16 * 1024;
 const MAX_ATLAS_BYTES: usize = 1024 * 1024;
 const MAX_PNG_BYTES: usize = 8 * 1024 * 1024;
 
-const WASM_FILE: &str = "scout-playtest.wasm";
-const WASM_DIGEST_FILE: &str = "scout-playtest.wasm.sha256";
-const WASM_LIMIT: usize = 8 * 1024 * 1024;
-
 pub(super) fn mount(inner: &mut CoreAssets, reader: &NativeAssetReader, alternate: Option<&Path>) {
     // A missing or invalid optional file leaves unrelated Portal routes usable.
     if let Ok(game) = load_game(reader, alternate) {
         inner.extend_files(game);
     }
-    if let Some(module) = verified_wasm(reader) {
+    if let Some(module) = super::bundle::verified_wasm(reader, "scout-playtest.wasm") {
         inner.insert(
             forge_playtest_web::WASM_ROUTE.trim_start_matches('/'),
             "application/wasm",
             module,
         );
     }
-}
-
-fn verified_wasm(reader: &impl AssetReader) -> Option<Vec<u8>> {
-    let expected = reader.read_file(WASM_DIGEST_FILE, 64).ok()??;
-    let digest = std::str::from_utf8(&expected).ok()?;
-    let bytes = reader.read_file(WASM_FILE, WASM_LIMIT).ok()??;
-    (bytes.starts_with(b"\0asm\x01\0\0\0") && matches_digest(&bytes, digest)).then_some(bytes)
 }
 
 #[derive(Deserialize)]

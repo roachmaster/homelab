@@ -101,9 +101,32 @@ fn peer_asset_args() -> Vec<String> {
     .collect()
 }
 
-/// Installed release commands. Both WASM outputs are independently compiled before the
-/// generator checks them. Prebuilt asset mode uses these outputs without invoking Cargo.
+/// Identifies the installed build command set that produced a peer-layout receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PeerBuild {
+    CargoCutover,
+    StudioWorker,
+}
+
+impl PeerBuild {
+    pub fn for_policy(digest: &str) -> Option<Self> {
+        use crate::native_policy::{cutover_policy_sha256, peer_policy_sha256};
+        if digest == peer_policy_sha256() {
+            Some(Self::StudioWorker)
+        } else if digest == cutover_policy_sha256() {
+            Some(Self::CargoCutover)
+        } else {
+            None
+        }
+    }
+}
+
+/// Compile all served WASM modules twice before the prebuilt asset step.
 pub fn peer_build_steps() -> Vec<Value> {
+    build_steps(PeerBuild::StudioWorker)
+}
+
+pub(crate) fn build_steps(build: PeerBuild) -> Vec<Value> {
     let mut steps = Vec::new();
     for (role, args) in super::build_arguments().into_iter().chain(std::iter::once((
         "portal".to_owned(),
@@ -121,12 +144,38 @@ pub fn peer_build_steps() -> Vec<Value> {
     }
     for pass in ["a", "b"] {
         let target_dir = format!("src/rust/target/release-wasm-{pass}");
-        steps.push(json!({"step":format!("wasm-{pass}"),"workspace":"applications",
-            "packages":["forge-portal-web","forge-game-scout"],"target":"wasm32-unknown-unknown","kind":"lib",
+        let mut packages = vec!["forge-portal-web", "forge-game-scout"];
+        if build == PeerBuild::StudioWorker {
+            packages.push("forge-studio");
+        }
+        let mut argv = vec![
+            "build",
+            "--manifest-path",
+            "src/rust/applications/Cargo.toml",
+            "--offline",
+            "--locked",
+            "--release",
+            "--no-default-features",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--target-dir",
+            &target_dir,
+        ];
+        for package in &packages {
+            argv.extend(["-p", *package]);
+        }
+        argv.extend(["--features", "forge-game-scout/playtest-wasm", "--lib"]);
+        if build == PeerBuild::StudioWorker {
+            argv.extend(["--example", "studio_worker"]);
+        }
+        let mut step = json!({"step":format!("wasm-{pass}"),"workspace":"applications",
+            "packages":packages,"target":"wasm32-unknown-unknown","kind":"lib",
             "features":["forge-game-scout/playtest-wasm"],"default_features":false,
-            "argv":["build","--manifest-path","src/rust/applications/Cargo.toml","--offline","--locked",
-            "--release","--no-default-features","--target","wasm32-unknown-unknown","--target-dir",target_dir,
-            "-p","forge-portal-web","-p","forge-game-scout","--features","forge-game-scout/playtest-wasm","--lib"]}));
+            "argv":argv});
+        if build == PeerBuild::StudioWorker {
+            step["examples"] = json!([{"package":"forge-studio","name":"studio_worker"}]);
+        }
+        steps.push(step);
     }
     for (package, feature, binary) in [
         ("forge-portal-web", "build-assets", "forge-ui-assets"),
@@ -145,7 +194,11 @@ pub fn peer_build_steps() -> Vec<Value> {
 /// Exact accepted evidence. Capture supplies actual runner argv after each successful
 /// exit. Verifiers reconstruct the installed commands for comparison with that evidence.
 pub fn peer_command_witness() -> Vec<Value> {
-    peer_build_steps()
+    command_witness(PeerBuild::StudioWorker)
+}
+
+pub fn command_witness(build: PeerBuild) -> Vec<Value> {
+    build_steps(build)
         .iter()
         .map(|step| {
             let mut argv = vec![json!("/opt/forge-ci/toolchain/bin/cargo")];
@@ -161,7 +214,7 @@ pub fn peer_command_witness() -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn check_peer_inputs(input: &Value, reference: &Value) -> bool {
+pub(super) fn check_peer_inputs(build: PeerBuild, input: &Value, reference: &Value) -> bool {
     let Ok(files) = serde_json::from_value::<BTreeMap<String, WorkspaceFiles>>(
         input["workspace_files"].clone(),
     ) else {
@@ -175,7 +228,7 @@ pub(super) fn check_peer_inputs(input: &Value, reference: &Value) -> bool {
         })
         && reference["workspace_map_sha256"] == workspace_map_sha256(&files)
         && input["workspace_map_sha256"] == reference["workspace_map_sha256"]
-        && input["build_steps"] == json!(peer_build_steps())
-        && input["build_commands"] == json!(peer_command_witness())
+        && input["build_steps"] == json!(build_steps(build))
+        && input["build_commands"] == json!(command_witness(build))
         && input.get("cargo_lock_sha256").is_none()
 }

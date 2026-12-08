@@ -21,6 +21,19 @@ pub(crate) struct Assets {
     replay_archive: Option<NativeAssetReader>,
 }
 
+#[cfg(any(feature = "studio-mount", feature = "playtest-mount"))]
+pub(super) fn verified_wasm(
+    reader: &impl forge_web_host::assets::AssetReader,
+    filename: &str,
+) -> Option<Vec<u8>> {
+    let expected = reader.read_file(&format!("{filename}.sha256"), 64).ok()??;
+    let digest = std::str::from_utf8(&expected).ok()?;
+    let bytes = reader.read_file(filename, 8 * 1024 * 1024).ok()??;
+    (bytes.starts_with(b"\0asm\x01\0\0\0")
+        && forge_web_host::assets::matches_digest(&bytes, digest))
+    .then_some(bytes)
+}
+
 #[derive(Clone)]
 pub(crate) struct AssetFactory {
     pub root: PathBuf,
@@ -45,6 +58,16 @@ impl Assets {
         let inner = {
             let mut inner = inner;
             scout_mount::mount(&mut inner, &reader, alternate_cooked);
+            inner
+        };
+        #[cfg(feature = "studio-mount")]
+        let inner = {
+            let mut inner = inner;
+            if let Some(module) =
+                verified_wasm(&reader, "studio.wasm").filter(|bytes| bytes.len() > 8)
+            {
+                inner.insert("studio/app.wasm", "application/wasm", module);
+            }
             inner
         };
         #[cfg(not(feature = "playtest-mount"))]
@@ -74,7 +97,12 @@ impl Assets {
         // A missing optional mount is an unavailable resource, including for
         // browser navigations which normally redirect unknown paths to '/'.
         let path = request.path.split('?').next().unwrap_or_default();
-        if response.location.is_some() && (path == "/playtest" || path.starts_with("/playtest/")) {
+        if response.location.is_some()
+            && (path == "/playtest"
+                || path.starts_with("/playtest/")
+                || path == "/studio"
+                || path.starts_with("/studio/"))
+        {
             return Response::error(404, "not_found");
         }
         response

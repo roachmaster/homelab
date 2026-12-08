@@ -332,7 +332,7 @@ fn model_enforces_clock_bounds_and_handles_resume_network_failure() {
 mod asset_bundle_tests {
     use super::StudioModel;
     use crate::ui::page::{
-        render_studio_assets, studio_mount, STUDIO_ASSET_PREFIX, STUDIO_CHECKPOINT_KEY,
+        render_studio_shell, studio_mount, STUDIO_ASSET_PREFIX, STUDIO_CHECKPOINT_KEY,
         STUDIO_THEME,
     };
     use forge_ui::{RenderView, ViewModelBindings};
@@ -347,12 +347,12 @@ mod asset_bundle_tests {
             Some(STUDIO_CHECKPOINT_KEY)
         );
 
-        let first = render_studio_assets().expect("first Studio bundle");
-        let second = render_studio_assets().expect("second Studio bundle");
+        let first = render_studio_shell().expect("first Studio bundle");
+        let second = render_studio_shell().expect("second Studio bundle");
         assert_eq!(first, second);
-        assert_eq!(first.files.len(), 5);
+        assert_eq!(first.len(), 4);
 
-        let html = std::str::from_utf8(&first.files["index.html"]).unwrap();
+        let html = std::str::from_utf8(&first["index.html"]).unwrap();
         assert!(html.contains("data-worker=\"/studio/worker.js\""));
         assert!(html.contains("data-checkpoint-key=\"forge.studio.workspace\""));
         assert!(html.contains("href=\"/studio/style.css\""));
@@ -378,11 +378,11 @@ mod asset_bundle_tests {
             );
         }
 
-        let main = std::str::from_utf8(&first.files["main.js"]).unwrap();
+        let main = std::str::from_utf8(&first["main.js"]).unwrap();
         assert!(!main.contains("fetch("));
         assert!(!main.contains("eval("));
 
-        let worker = std::str::from_utf8(&first.files["worker.js"]).unwrap();
+        let worker = std::str::from_utf8(&first["worker.js"]).unwrap();
         assert!(worker.contains("const WASM_PATH=\"/studio/app.wasm\";"));
         assert!(worker.contains("game.project.list"));
         assert!(worker.contains("game.build.submit"));

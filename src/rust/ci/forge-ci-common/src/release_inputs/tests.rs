@@ -28,3 +28,41 @@ fn archived_single_root_inventory_still_verifies_all_five_roles() {
     )
     .is_err());
 }
+
+#[test]
+fn phase_four_inventory_replays_only_under_its_two_module_policy() {
+    use crate::native_policy::{
+        cutover_policy_descriptor, cutover_policy_sha256, peer_policy_sha256,
+    };
+    let raw = include_bytes!("tests/v2/inventory.json");
+    let mut main =
+        crate::strict_json::strict_parse(include_bytes!("tests/v2/main-reference.json")).unwrap();
+    let input = crate::strict_json::strict_parse(raw).unwrap();
+    let descriptor = serde_json::to_vec(&cutover_policy_descriptor()).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(descriptor)),
+        cutover_policy_sha256()
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(raw)),
+        "d8c66693d907d534e8894ae717eab366847d4aae6a9c8f0611c2417ba1de76ca"
+    );
+    for role in roles() {
+        verify_role(
+            &main,
+            raw,
+            &role.name,
+            input["roles"][&role.name]["sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+    }
+    main["policy_sha256"] = serde_json::json!(peer_policy_sha256());
+    main["release_build_inputs"]["policy_sha256"] = serde_json::json!(peer_policy_sha256());
+    assert!(verify_role(
+        &main,
+        raw,
+        "ci",
+        input["roles"]["ci"]["sha256"].as_str().unwrap()
+    )
+    .is_err());
+}

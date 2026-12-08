@@ -194,7 +194,11 @@ impl PortalReleaseActor {
         }
         let profile = get_str(&result, "verification_profile").unwrap_or("");
         super::main_proof::verify(&result, job, ci_action, profile)?;
-        let peers = result["policy_sha256"] == forge_ci_common::native_policy::peer_policy_sha256();
+        use forge_ci_common::release_inputs::{command_witness, PeerBuild};
+        let build = result["policy_sha256"]
+            .as_str()
+            .and_then(PeerBuild::for_policy);
+        let peers = build.is_some();
         if peers != (result["release_build_inputs"]["schema_version"] == 2)
             || (peers && profile != forge_ci_common::native_policy::NATIVE_PROFILE)
         {
@@ -231,7 +235,10 @@ impl PortalReleaseActor {
             || get_str(&manifest, "source_commit") != get_str(job, "commit_sha")
             || get_str(&manifest, "source_tree") != get_str(job, "tree_sha")
             || manifest.get("commands")
-                != Some(&Value::Array(artifact_commands_for_layout(profile, peers)))
+                != Some(&Value::Array(build.map_or_else(
+                    || artifact_commands_for_layout(profile, false),
+                    command_witness,
+                )))
             || manifest.get("request_sha256") != result.get("request_sha256")
         {
             return Err("Artifact provenance mismatch".to_string());
@@ -319,6 +326,9 @@ impl PortalReleaseActor {
                 ]
                 .map(String::from),
             );
+        }
+        if build == Some(PeerBuild::StudioWorker) {
+            required.extend(["assets/studio.wasm", "assets/studio.wasm.sha256"].map(String::from));
         }
         if required.iter().any(|name| !inventory.contains_key(name)) {
             return Err("Incomplete portal packet".to_string());

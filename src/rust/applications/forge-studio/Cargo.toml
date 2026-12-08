@@ -5,6 +5,11 @@ edition.workspace = true
 publish.workspace = true
 description = "Forge Studio: private game-project build control, signed preview listener and build worker over the forge_game schema (Rust port of src/resources/deploy/mission-control/studio)."
 
+[[example]]
+name = "studio_worker"
+path = "examples/studio_worker.rs"
+crate-type = ["cdylib"]
+
 [features]
 default = []
 build-assets = ["forge-ui-web/build-assets"]
@@ -45,5 +50,6 @@ name = "forge-studio"
 path = "src/bin/forge-studio.rs"
 required-features = ["server"]
 
-[lints]
-workspace = true
+# The worker ABI macro allows only its unmangled symbol declarations.
+[lints.rust]
+unsafe_code = "deny"

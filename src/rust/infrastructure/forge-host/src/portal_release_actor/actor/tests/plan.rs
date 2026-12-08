@@ -522,7 +522,7 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
         .actor
         .proof(&job_n1)
         .expect("Release N+1 proof succeeds with make release-assets");
-    assert_eq!(inventory_n1.len(), 12);
+    assert_eq!(inventory_n1.len(), 14);
 
     let outcome_n1 = fixture
         .actor

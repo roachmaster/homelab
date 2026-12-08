@@ -13,8 +13,8 @@ mod transport;
 mod tests;
 
 pub use assets::{
-    register_assets, register_mounted_assets, AssetBundle, AssetConfig, AssetError, AssetFactory,
-    MountOptions,
+    register_assets, register_mounted_assets, render_mounted_shell, AssetBundle, AssetConfig,
+    AssetError, AssetFactory, MountOptions,
 };
 pub use component::{
     ButtonEmphasis, Component, Document, ListDetailNavigation, PanePosition, SiteRoute, TextStyle,

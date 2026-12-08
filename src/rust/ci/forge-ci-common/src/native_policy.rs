@@ -308,14 +308,25 @@ pub fn native_policy_descriptor() -> Value {
 }
 /// This descriptor is staged independently from the historical single-root policy.
 pub fn peer_policy_descriptor() -> Value {
+    peer_descriptor(crate::release_inputs::PeerBuild::StudioWorker)
+}
+
+pub fn cutover_policy_descriptor() -> Value {
+    peer_descriptor(crate::release_inputs::PeerBuild::CargoCutover)
+}
+
+fn peer_descriptor(build: crate::release_inputs::PeerBuild) -> Value {
     let mut descriptor = native_policy_descriptor();
-    descriptor["version"] = json!(3);
+    descriptor["version"] = json!(match build {
+        crate::release_inputs::PeerBuild::CargoCutover => 3,
+        crate::release_inputs::PeerBuild::StudioWorker => 4,
+    });
     descriptor["main_release_inputs"] = json!({
         "inventory_version": 2, "roles": crate::release_inputs::roles(),
         "workspaces": crate::release_inputs::PEER_WORKSPACES,
         "index_sha256": sha256_bytes(crate::release_inputs::INDEX_BYTES),
         "workspace_map": "SHA-256 of compact sorted JSON keyed by workspace, with lock_sha256 and manifest_sha256",
-        "steps": crate::release_inputs::peer_build_steps(),
+        "steps": crate::release_inputs::peer::build_steps(build),
     });
     descriptor["branch_workspace_measurement"] = crate::workspace_coverage::peer_policy();
     sorted_json(descriptor)
@@ -331,6 +342,13 @@ pub fn peer_policy_sha256() -> String {
         sha256_bytes(&serde_json::to_vec(&peer_policy_descriptor()).expect("closed peer policy"))
     });
     DIGEST.clone()
+}
+/// Immutable identity of the Phase 4 peer descriptor, used only to read past evidence.
+pub fn cutover_policy_sha256() -> &'static str {
+    include_str!(
+        "../../../../resources/deploy/k8s/charts/forge-native-ci/files/peer-policy-cutover.sha256"
+    )
+    .trim()
 }
 fn sorted_json(value: Value) -> Value {
     match value {
@@ -363,7 +381,9 @@ pub fn native_manifest_sha256_for_policy(
     policy_sha256: &str,
 ) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    if policy_sha256 != native_policy_sha256() && policy_sha256 != peer_policy_sha256() {
+    if policy_sha256 != native_policy_sha256()
+        && crate::release_inputs::PeerBuild::for_policy(policy_sha256).is_none()
+    {
         return Err("unrecognized installed policy".into());
     }
     let gate_profile_ref = native_gate_contract(branch_scope)?;

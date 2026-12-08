@@ -67,7 +67,7 @@ fn main() -> io::Result<()> {
     fs::write(output.join("playtest.css"), design::playtest::stylesheet())?;
     #[cfg(feature = "studio-mount")]
     {
-        let studio = forge_studio::ui::render_studio_assets()
+        let studio = forge_studio::ui::render_studio_shell()
             .map_err(|err| io::Error::other(err.to_string()))?;
         for (source, dest) in [
             ("index.html", "studio.html"),
@@ -76,7 +76,6 @@ fn main() -> io::Result<()> {
             ("worker.js", "studio-worker.js"),
         ] {
             let bytes = studio
-                .files
                 .get(source)
                 .ok_or_else(|| io::Error::other(format!("missing Studio asset {source}")))?;
             fs::write(output.join(dest), bytes)?;

@@ -5,7 +5,7 @@ pub(super) const OWNERSHIP: &[Node] = &[
         element!(H1; text("Forge worker and main-thread ownership")),
         element!(P;
             element!(Strong; text("Implemented repository slice.")),
-            text(" Reviewed 18 November 2026. IDE state runs in Rust/WASM inside its worker; the playtest runs Rust/WASM on the page with a separate I/O worker. Studio has a legacy JavaScript client and an implemented native admission/backend path."),
+            text(" IDE and Studio each run their Rust/WASM model inside a browser worker. The playtest runs Rust/WASM on the page with a separate I/O worker."),
         ),
         element!(Nav [Class = "section-nav", AriaLabel = "Worker flows"];
             element!(A [Href = "/design/forge-workers/playtest"]; text("Playtest worker flow")),
@@ -17,7 +17,7 @@ pub(super) const OWNERSHIP: &[Node] = &[
         element!(Dl [Class = "storage"];
             element!(Div;
                 element!(Dt; text("Main JavaScript")),
-                element!(Dd; text("Capture input, own browser focus and lifecycle, and draw committed DOM or Canvas views. IDE intent goes to its Rust/WASM worker; playtest input calls its page-hosted Rust instance.")),
+                element!(Dd; text("Capture input, own browser focus and lifecycle, and draw committed DOM or Canvas views. IDE and Studio send input to their Rust/WASM workers. Playtest input calls its page-hosted Rust instance.")),
             ),
             element!(Div;
                 element!(Dt; text("Rust main")),
@@ -36,7 +36,7 @@ pub(super) const OWNERSHIP: &[Node] = &[
             element!(Figure [Class = "wireframe"];
                 element!(Figcaption; element!(H3; text("Worker ownership and message boundaries"))),
                 element!(A [Class = "drawing", Href = "/design/forge-workers/ownership.svg"];
-                    element!(Img [Src = "/design/forge-workers/ownership.svg", Width = "590", Height = "1598", Alt = "IDE Rust runs inside a browser worker, playtest Rust runs on the page with an I/O worker, and Studio currently uses a legacy JavaScript client plus Rust host admission and Python durable services."]),
+                    element!(Img [Src = "/design/forge-workers/ownership.svg", Width = "590", Height = "1598", Alt = "Earlier worker ownership diagram showing the IDE browser worker, playtest I/O worker, Studio host admission and durable build services."]),
                     element!(Span [Class = "open-label"]; text("Open full-size ownership diagram")),
                 ),
             ),
@@ -45,7 +45,7 @@ pub(super) const OWNERSHIP: &[Node] = &[
     element!(Section [Class = "design-section", AriaLabelledby = "providers-title"];
         element!(H2 [Id = "providers-title"]; text("Factory and provider scope")),
         element!(P; text("The native web-host assembly stages effect-free registrars, freezes configuration, then creates and injects its asset source, agent tasks and optional Chat/Studio relays. Pure Room, Loader and replay values use ordinary Rust construction; they do not need empty registrars. Generated browser adapters own their page-scoped worker and teardown.")),
-        element!(P; text("The current Studio page is an explicit authoring-boundary exception: its MAIN/WORKER JavaScript strings still own client orchestration, polling and presentation state. Moving Studio intent into a typed Rust/WASM model remains future work. Do not describe a Browser Rust controller as implemented for Studio.")),
+        element!(P; text("The Studio worker loads its model from /studio/app.wasm. Rust selects projects, prepares builds and validates replies. Generated JavaScript performs the requested dispatches and polls, then applies the view returned by Rust.")),
         element!(Nav [Class = "section-nav", AriaLabel = "Related design references"];
             element!(A [Href = "/design/game-studio"]; text("Game engine design")),
             element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/docs/proposals/forge-worker-ownership.md"]; text("Full worker implementation reference")),
@@ -91,14 +91,14 @@ pub(super) const STUDIO: &[Node] = &[
         element!(H1; text("Studio build worker flow")),
         element!(P;
             element!(Strong; text("Implemented repository slice.")),
-            text(" The durable Studio build service is implemented for the static-web profile. Its JavaScript client, Rust host admission, Python API, PostgreSQL Store and packaging worker have separate responsibilities. Running it requires explicit service and preview-origin configuration."),
+            text(" The durable Studio build service is implemented for the static-web profile. Its browser worker submits typed requests through host admission to the configured API, store and packaging worker. Running it requires explicit service and preview-origin configuration."),
         ),
     ),
     element!(Section [Class = "design-section", AriaLabelledby = "studio-flow-title"];
         element!(H2 [Id = "studio-flow-title"]; text("From build action to artifact")),
         element!(Ol [Class = "contract-steps"];
             element!(Li;
-                text("The current Studio JavaScript client forwards the selected project, revision and profile to its I/O worker. The worker sends "),
+                text("The compiled Studio model prepares a request using the selected project, revision and profile. Its worker sends "),
                 element!(Code; text("game.build.submit")),
                 text(" to the shared Forge gateway at "),
                 element!(Code; text("/forge/v1/dispatch")),
@@ -106,7 +106,7 @@ pub(super) const STUDIO: &[Node] = &[
             ),
             element!(Li; text("The Rust host checks session, CSRF, destination/body correlation and project grants before its optional Studio relay. The Python API validates the configured project, exact revision and static-web profile; Store atomically commits the pinned job and first event. A matching retry gets the existing build ID.")),
             element!(Li; text("The Python Studio worker claims a 30-second lease and unique attempt token, reads the approved Git subtree without executing project scripts, and publishes a bounded digest-addressed artifact. Expired claims retry up to three attempts; cancellation invalidates the attempt. Only a current lease may attach the result.")),
-            element!(Li; text("After reconnect, the Studio client restores its tab-local project/revision/build ID and polls through the admitted host route with an event cursor. The current JavaScript client renders status. Artifact access uses a signed URL on the separately configured preview origin; a typed Rust Studio client is still future work.")),
+            element!(Li; text("After reconnect, the Studio client restores its tab-local project/revision/build ID and polls through the admitted host route with an event cursor. The Rust model updates the visible status and timeline. Artifact access uses a signed URL on the separately configured preview origin.")),
         ),
         element!(Div [Class = "gallery contract-sequences"];
             element!(Figure [Class = "wireframe"];

@@ -1799,7 +1799,11 @@ async function homeJourney(page, traffic) {
     const destination = homeMain.getByRole('link', { name: label, exact: true });
     await check(destination).toHaveAttribute('href', href);
     await check(destination).not.toHaveAttribute('target', /.+/);
-    await open(href, () => destination.click());
+    if (href === '/studio') {
+      await studioWorkerJourney(page, () => open(href, () => destination.click()));
+    } else {
+      await open(href, () => destination.click());
+    }
     if (href === '/') {
       await check(page.locator('#workspace-panel')).toBeVisible();
       await open('/home', () => homeLink.click());
@@ -1831,6 +1835,46 @@ async function homeJourney(page, traffic) {
   await check(page.locator('#workspace-panel')).toBeVisible();
   await assertRetiredChat(page, traffic);
   assert.equal(await tabKey(), originalTab, 'clicking the Forge name preserves the workspace');
+}
+
+// Only project listing is supplied by a fixture. The real mounted page, worker,
+// WASM, session resume, and presentation handlers execute in Chrome.
+async function studioWorkerJourney(page, visit) {
+  const context = page.context();
+  const origin = new URL(page.url()).origin;
+  const dispatchUrl = origin + '/forge/v1/dispatch';
+  const revision = 'a'.repeat(40);
+  let lists = 0;
+  const fixture = async route => {
+    const request = route.request();
+    if (request.headers()['forge-destination'] !== 'game.project.list') return route.fallback();
+    const effect = request.postDataJSON();
+    assert.equal(effect.kind, 'game_project_list');
+    assert.equal(request.headers()['forge-request-id'], effect.request_id);
+    lists++;
+    await route.fulfill({ json: {
+      kind: 'game_projects_listed', request_id: effect.request_id,
+      projects: [{ node: 'lab', project: 'sample', revision, profiles: ['web'] }],
+    } });
+  };
+  await context.route(dispatchUrl, fixture);
+  try {
+    const [module] = await Promise.all([
+      context.waitForEvent('response', r => r.url() === origin + '/studio/app.wasm'),
+      visit(),
+    ]);
+    assert.equal(module.status(), 200);
+    assert.equal(await module.headerValue('content-type'), 'application/wasm');
+    assert.equal(page.workers().some(w => w.url() === origin + '/studio/worker.js'), true);
+    await check(page.locator('#studio-project option')).toHaveText(['sample · lab']);
+    await check(page.locator('#studio-revision')).toHaveValue(revision);
+    await page.locator('#studio-revision').fill('short');
+    await page.locator('#studio-submit').click();
+    await check(page.locator('#studio-status')).toHaveText('Enter the full 40-character commit revision.');
+    assert.equal(lists, 1);
+  } finally {
+    await context.unroute(dispatchUrl, fixture);
+  }
 }
 
 async function designJourney(page, traffic) {
