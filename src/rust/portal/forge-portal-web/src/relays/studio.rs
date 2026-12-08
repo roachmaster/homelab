@@ -1,9 +1,5 @@
-//! Portal delegation shim over `forge_studio::relay`.
-//!
-//! Preserves `forge-ide-web-host`'s public `StudioConfig` re-export and
-//! internal `StudioRelay` / `StudioRelayFactory` / `is_destination` call sites
-//! while the Studio relay protocol, factory, and loopback HTTP transport live
-//! in `forge-studio` under the `server` feature.
+//! Adapts Portal's node grants and errors to the Studio loopback relay.
+//! The `studio-mount` feature selects `forge-studio/relay` for native dispatch.
 
 use crate::{service::Rejection, HostError, NodeConfig};
 use forge_core::ingress::Header;

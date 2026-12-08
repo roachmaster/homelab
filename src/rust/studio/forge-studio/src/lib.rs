@@ -5,7 +5,7 @@
 
 pub mod artifact;
 pub mod boot;
-#[cfg(feature = "server")]
+#[cfg(feature = "relay")]
 pub mod relay;
 pub mod service;
 pub mod store;

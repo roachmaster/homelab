@@ -8,7 +8,9 @@ description = "Forge Studio: private game-project build control, signed preview 
 [features]
 default = []
 build-assets = ["forge-ui-web/build-assets"]
+relay = []
 server = [
+    "relay",
     "dep:forge-postgres",
     "dep:forge-clients",
     "dep:sha2",

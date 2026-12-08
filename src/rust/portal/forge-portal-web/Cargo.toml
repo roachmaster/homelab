@@ -48,7 +48,7 @@ forge-web-host = { workspace = true, optional = true }
 forge-ide = { path = "../forge-ide", features = ["remote"], optional = true }
 forge-remote = { path = "../forge-remote", optional = true }
 forge-remote-https = { path = "../forge-remote-https", features = ["ide", "managed-writes"], optional = true }
-forge-studio = { workspace = true, features = ["server"], optional = true }
+forge-studio = { workspace = true, features = ["relay"], optional = true }
 hyper = { version = "1.7", features = ["http1", "client"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
