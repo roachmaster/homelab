@@ -682,7 +682,7 @@ fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
     .is_err());
 
     let admission = fs::read_to_string(
-        root.join("src/rust/control-plane/forge-ci/src/verifier/admission/admit.rs"),
+        root.join("src/rust/ci/forge-ci/src/verifier/admission/admit.rs"),
     )
     .unwrap();
     assert!(
@@ -690,7 +690,7 @@ fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
         "verifier admission must fail closed when main omits portal_artifact_export"
     );
     let host = fs::read_to_string(
-        root.join("src/rust/control-plane/forge-ci/src/verifier/host/lifecycle.rs"),
+        root.join("src/rust/ci/forge-ci/src/verifier/host/lifecycle.rs"),
     )
     .unwrap();
     assert!(
@@ -698,7 +698,7 @@ fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
         "verifier host must enforce portal_artifact_export on main"
     );
     let setup = fs::read_to_string(
-        root.join("src/rust/runtime/forge-ci-common/src/bin/forge-jenkins-setup-ci.rs"),
+        root.join("src/rust/ci/forge-ci-common/src/bin/forge-jenkins-setup-ci.rs"),
     )
     .unwrap();
     assert!(

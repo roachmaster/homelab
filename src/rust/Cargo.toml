@@ -6,7 +6,7 @@ members = [
     "kernel/forge-macros",
     "kernel/forge-template",
 
-    "runtime/forge-ci-common",
+    "ci/forge-ci-common",
     "runtime/forge-jobs",
     "runtime/forge-postgres",
     "runtime/forge-usage",
@@ -23,7 +23,7 @@ members = [
     "portal/forge-remote",
     "portal/forge-remote-https",
 
-    "control-plane/forge-ci",
+    "ci/forge-ci",
     "control-plane/forge-host",
     "control-plane/forge-k8s",
     "control-plane/forge-local",
@@ -50,9 +50,9 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
-forge-ci = { path = "control-plane/forge-ci" }
+forge-ci = { path = "ci/forge-ci" }
 forge-k8s = { path = "control-plane/forge-k8s" }
-forge-ci-common = { path = "runtime/forge-ci-common", default-features = false }
+forge-ci-common = { path = "ci/forge-ci-common", default-features = false }
 forge-core = { path = "kernel/forge-core" }
 forge-clients = { path = "kernel/forge-clients", default-features = false }
 forge-foundation = { path = "kernel/forge-foundation" }

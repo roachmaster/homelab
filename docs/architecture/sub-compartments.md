@@ -44,7 +44,7 @@ The UI builder packages the two WASM files independently. The playtest mount
 checks the Scout file against its digest before serving `/playtest/game.wasm`.
 Protected release capture also requires the Scout module, its digest and the
 three cooked files. The fixed production role selects the native host and both
-mounts. [UI and cook commands](../../src/rust/authoring/forge-repo-tools/src/ui_tools.rs) · [Portal package](../../src/rust/portal/forge-portal-web/README.md) · [Sealing requirements](../../src/rust/control-plane/forge-ci/src/verifier/artifacts/seal.rs)
+mounts. [UI and cook commands](../../src/rust/authoring/forge-repo-tools/src/ui_tools.rs) · [Portal package](../../src/rust/portal/forge-portal-web/README.md) · [Sealing requirements](../../src/rust/ci/forge-ci/src/verifier/artifacts/seal.rs)
 
 | Revision | Workspace packages | Internal normal/build edges | Deepest level, roots at L0 |
 | --- | ---: | ---: | ---: |
@@ -66,7 +66,7 @@ measured edge count and depth differ from its estimates.
 | Order | Surviving package | Source and caller changes | First included |
 | --- | --- | --- | --- |
 | 1 | [`runtime/forge-work`](../../src/rust/runtime/forge-work/Cargo.toml) | Admission remains at the crate root. `forge_work::worker` owns execution and its four binaries. `forge_work::publication` owns publishing. Cargo enables those components with `worker` and `publication`. | Main, [#110](https://github.com/roachmaster/homelab/pull/110) |
-| 2 | [`control-plane/forge-ci`](../../src/rust/control-plane/forge-ci/Cargo.toml) | `service` and `verifier` share one package. The service, native verifier, verifier CLI and build-child keep their binary names. Two CI BDD targets live with CI so Forge Scene can remain a dev dependency in one direction. | Main, [#110](https://github.com/roachmaster/homelab/pull/110) |
+| 2 | [`ci/forge-ci`](../../src/rust/ci/forge-ci/Cargo.toml) | `service` and `verifier` share one package. The service, native verifier, verifier CLI and build-child keep their binary names. Two CI BDD targets live with CI so Forge Scene can remain a dev dependency in one direction. | Main, [#110](https://github.com/roachmaster/homelab/pull/110) |
 | 3 | [`control-plane/forge-local`](../../src/rust/control-plane/forge-local/Cargo.toml) | The library, terminal parser and `forge` CLI share one package. The library Jenkins API, terminal Jenkins HTTP support and durable jobs retain separate feature selections. | Main, [#110](https://github.com/roachmaster/homelab/pull/110) |
 | 4 | [`control-plane/forge-mcp`](../../src/rust/control-plane/forge-mcp/Cargo.toml) | The default library exposes the portable contract. `db` adds the database gateway, token and OAuth binaries. `host` adds the stdio/HTTP server. Protected capture selects package `forge-mcp`, binary `forge-mcp-db`, feature `db`. | Main, [#110](https://github.com/roachmaster/homelab/pull/110) |
 | 5 | [`control-plane/forge-host`](../../src/rust/control-plane/forge-host/Cargo.toml) | Host processes, the portal release actor, service management and the hello service share one package. Four features preserve focused builds. The package retains ten binaries and sixteen integration targets. | Main, [#110](https://github.com/roachmaster/homelab/pull/110) |
@@ -80,11 +80,11 @@ the Local and terminal verification scopes. The changed descriptor has a new
 digest. Historical receipts belong to the verifier, actor and policy version
 that produced them. Matching trusted installations and an N-to-N+1 archive
 receipt remain operator work.
-[Protected paths and variants](../../src/rust/runtime/forge-ci-common/resources/native_policy.yaml)
+[Protected paths and variants](../../src/rust/ci/forge-ci-common/resources/native_policy.yaml)
 · [Release roles](../../src/resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json)
-· [Capture arguments](../../src/rust/runtime/forge-ci-common/src/release_inputs.rs)
-· [Policy descriptor](../../src/rust/runtime/forge-ci-common/src/native_policy.rs)
-· [Installed pin checks](../../src/rust/control-plane/forge-ci/src/verifier/host/lifecycle.rs)
+· [Capture arguments](../../src/rust/ci/forge-ci-common/src/release_inputs.rs)
+· [Policy descriptor](../../src/rust/ci/forge-ci-common/src/native_policy.rs)
+· [Installed pin checks](../../src/rust/ci/forge-ci/src/verifier/host/lifecycle.rs)
 
 ## Verification on the branch
 

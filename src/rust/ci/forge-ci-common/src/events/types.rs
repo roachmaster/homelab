@@ -9,9 +9,9 @@ pub const MAX_SUMMARY_BYTES: usize = 1024;
 pub const MAX_ERROR_BYTES: usize = 1024;
 
 forge_macros::render_template!(
-    "runtime/forge-ci-common/resources/event_types.yaml",
-    "runtime/forge-ci-common/templates/string_enums.tmpl",
-    "runtime/forge-ci-common/resources/string_enums.schema.yaml",
+    "ci/forge-ci-common/resources/event_types.yaml",
+    "ci/forge-ci-common/templates/string_enums.tmpl",
+    "ci/forge-ci-common/resources/string_enums.schema.yaml",
 );
 
 /// Python jenkins_events.coerce_event_kind: an event-kind value string

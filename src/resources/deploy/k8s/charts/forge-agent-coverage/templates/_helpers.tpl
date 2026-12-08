@@ -34,7 +34,7 @@
     "forge-asset-cook" "game/forge-asset-pipeline"
     "forge-studio" "studio/forge-studio"
     "forge-agent-driver" "authoring/forge-agent/src/driver"
-    "forge-ci-verifier" "control-plane/forge-ci/src/verifier"
+    "forge-ci-verifier" "ci/forge-ci/src/verifier"
     "forge-clients" "kernel/forge-clients"
     "forge-design-forge" "authoring/forge-doc-tools/src/design_forge"
     "forge-host" "control-plane/forge-host/src/host"

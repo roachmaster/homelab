@@ -90,9 +90,9 @@ const fn gate(name: &str) -> PipelineGate {
 }
 
 forge_macros::render_template!(
-    "runtime/forge-ci-common/resources/pipeline_policy.yaml",
-    "runtime/forge-ci-common/templates/pipeline_policy.tmpl",
-    "runtime/forge-ci-common/resources/pipeline_policy.schema.yaml",
+    "ci/forge-ci-common/resources/pipeline_policy.yaml",
+    "ci/forge-ci-common/templates/pipeline_policy.tmpl",
+    "ci/forge-ci-common/resources/pipeline_policy.schema.yaml",
 );
 
 /// The exact exclusive line threshold from the branch policy declaration.
