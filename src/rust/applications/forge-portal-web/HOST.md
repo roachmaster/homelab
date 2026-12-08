@@ -36,7 +36,7 @@ Build generated assets using the repository's UI asset target first. With existi
 configured DER credentials (the command does **not** provision or trust identities):
 
 ```sh
-cargo run --manifest-path src/rust/Cargo.toml -p forge-portal-web --features host,studio-mount,playtest-mount --bin forge-ide-web-host -- \
+cargo run --manifest-path src/rust/applications/Cargo.toml -p forge-portal-web --features host,studio-mount,playtest-mount --bin forge-ide-web-host -- \
   serve --config /absolute/path/ui-host.json
 ```
 
@@ -205,8 +205,9 @@ transport bounds do not impose a model output-token limit or alter Chat/Mail bud
 ### Disposable real-agent fixture
 
 ```sh
-cargo build --manifest-path src/rust/Cargo.toml -p forge-agent
-cargo run --manifest-path src/rust/Cargo.toml -p forge-portal-web --features host,studio-mount,playtest-mount \
+export CARGO_TARGET_DIR="$PWD/src/rust/target"
+cargo build --manifest-path src/rust/authoring/Cargo.toml -p forge-agent
+cargo run --manifest-path src/rust/applications/Cargo.toml -p forge-portal-web --features host,studio-mount,playtest-mount \
   --example loopback_fixture -- \
   /absolute/generated-ui /absolute/src/rust/target/debug/forge-agent
 ```
@@ -391,8 +392,9 @@ and a supported Linux desktop/CI browser environment:
 
 ```sh
 # Build the real WASM + generated bundle using the root UI targets first.
-cargo build --manifest-path src/rust/Cargo.toml -p forge-agent --bin forge-agent
-cargo build --manifest-path src/rust/Cargo.toml -p forge-portal-web --features host,studio-mount,playtest-mount --example loopback_fixture
+export CARGO_TARGET_DIR="$PWD/src/rust/target"
+cargo build --manifest-path src/rust/authoring/Cargo.toml -p forge-agent --bin forge-agent
+cargo build --manifest-path src/rust/applications/Cargo.toml -p forge-portal-web --features host,studio-mount,playtest-mount --example loopback_fixture
 cd src/rust/applications/forge-portal-web/tests/browser
 npm ci --ignore-scripts
 npx --no-install playwright install --with-deps chromium

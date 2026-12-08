@@ -33,7 +33,7 @@ Run from the repository root:
 ```bash
 make test PACKAGE=forge-template
 make lint PACKAGE=forge-template
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked \
+cargo run --manifest-path src/rust/kernel/Cargo.toml --offline --locked \
   -p forge-template --example registered_render
 make ci
 ```
@@ -115,7 +115,7 @@ literal/path arguments and an explicit custom `MethodRegistry`. Examples:
 See the [complete method inventory, grammar and trust contract](METHODS.md).
 
 ```bash
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked \
+cargo run --manifest-path src/rust/kernel/Cargo.toml --offline --locked \
   -p forge-template --example method_extensions
 ```
 

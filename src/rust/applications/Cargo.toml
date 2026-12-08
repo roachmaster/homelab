@@ -1,0 +1,26 @@
+[workspace]
+members = [
+    "forge-studio",
+    "forge-portal-web",
+    "forge-game-scout",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+forge-core = { path = "../kernel/forge-core" }
+forge-clients = { path = "../kernel/forge-clients", default-features = false }
+forge-ui = { path = "../ui/forge-ui" }
+forge-ui-web = { path = "../ui/forge-ui-web" }
+forge-web-host = { path = "../ui/forge-web-host" }
+forge-template = { path = "../kernel/forge-template" }
+forge-macros = { path = "../kernel/forge-macros" }
+forge-postgres = { path = "../runtime/forge-postgres" }
+forge-studio = { path = "forge-studio" }

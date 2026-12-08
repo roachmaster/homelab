@@ -124,7 +124,7 @@ impl SupervisorEngine {
         self.require_verification()?;
         let fs = self.fs()?;
         let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
-        let outcome = ledger.enqueue(
+        let outcome = ledger.enqueue_for_policy(
             fs,
             EnqueueRequest {
                 action_id,
@@ -133,6 +133,7 @@ impl SupervisorEngine {
                 supplied_manifest_sha256,
                 now_ms: now_ms(),
             },
+            &self.config.policy_sha256,
         )?;
         drop(ledger);
         if outcome.1 {
@@ -685,6 +686,15 @@ fn verify_result_receipt(
         if profile != record.verification_profile {
             return Some("receipt_profile_mismatch".to_string());
         }
+    }
+    let receipt_policy = parsed
+        .get("policy_sha256")
+        .and_then(serde_json::Value::as_str);
+    let legacy = forge_ci_common::native_policy::native_policy_sha256();
+    if parsed.get("policy_sha256").is_some() && receipt_policy.is_none()
+        || receipt_policy.unwrap_or(&legacy) != record.policy_sha256
+    {
+        return Some("receipt_policy_mismatch".to_string());
     }
     if parsed
         .get("cleanup_confirmed")

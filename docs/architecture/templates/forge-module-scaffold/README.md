@@ -1,6 +1,6 @@
 # Forge Module Starter Scaffold
 
-Copy-pasteable starter layout for a new Forge Rust module conforming to `forge-core` (and optionally `forge-foundation`). This directory is intentionally **outside** `src/rust/Cargo.toml` so it does not trip `src/rust/scripts/check_dependencies.py` until you stamp out a real crate.
+Copy-pasteable starter layout for a new Forge Rust module conforming to `forge-core` (and optionally `forge-foundation`). This directory is intentionally **outside** `src/rust/<set>/Cargo.toml` so it does not trip `src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml` until you stamp out a real crate.
 
 ## Files Included
 
@@ -14,13 +14,13 @@ Copy-pasteable starter layout for a new Forge Rust module conforming to `forge-c
 
 ## Stamp-Out Checklist
 
-1. Copy this directory to `src/rust/forge-<name>/` and add a `Cargo.toml` depending on `forge-core = { path = "../forge-core" }` (add `forge-foundation` only if you need `LazySingletonProvider`, `AssistedProvider`, `Slot`, or `EnvBuilder`).
+1. Copy this directory to `src/rust/<set>/forge-<name>/` and add a `Cargo.toml` depending on `forge-core = { path = "../../kernel/forge-core" }` (add `forge-foundation` only if you need `LazySingletonProvider`, `AssistedProvider`, `Slot`, or `EnvBuilder`).
 2. Delete `src/bridge.rs` (and its re-export in `src/lib.rs`) if this is an L2 capability-only crate (like `forge-template` or `forge-clients`).
 3. Replace `Example*` names and `"example.*"` binding/route IDs with your domain's canonical names.
-4. Register `forge-<name>` in `src/rust/Cargo.toml` and `src/rust/scripts/check_dependencies.py` (`ALLOWED` and `EXTERNAL`).
+4. Register `forge-<name>` in `src/rust/<set>/Cargo.toml` and `src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml` (`allowed_edges` and `external_allowed`).
 5. Run:
    ```bash
-   cargo test --manifest-path src/rust/Cargo.toml -p forge-<name>
-   python3 src/rust/scripts/check_core_layers.py
-   python3 src/rust/scripts/check_dependencies.py
+   cargo test --manifest-path src/rust/<set>/Cargo.toml -p forge-<name>
+   make check-imports
+   make check-deps
    ```

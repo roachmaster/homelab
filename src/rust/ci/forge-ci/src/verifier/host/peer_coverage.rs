@@ -5,6 +5,8 @@ use forge_ci_common::{release_inputs::WorkspaceFiles, strict_json::strict_parse}
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::{self, Write};
+use std::path::Path;
 
 type Lines = BTreeMap<u32, bool>;
 
@@ -18,7 +20,7 @@ struct PeerReport {
 }
 
 pub(super) struct LineUnion<'a> {
-    layout: &'a SealedSource,
+    source: &'a Path,
     sources: HashSet<&'a str>,
     manifests: &'a BTreeMap<String, WorkspaceFiles>,
     reports: BTreeMap<String, PeerReport>,
@@ -30,9 +32,17 @@ impl<'a> LineUnion<'a> {
         layout: &'a SealedSource,
         manifests: &'a BTreeMap<String, WorkspaceFiles>,
     ) -> Self {
+        Self::from_checkout(&layout.source, &layout.paths, manifests)
+    }
+
+    pub(super) fn from_checkout(
+        source: &'a Path,
+        paths: &'a [String],
+        manifests: &'a BTreeMap<String, WorkspaceFiles>,
+    ) -> Self {
         Self {
-            layout,
-            sources: layout.paths.iter().map(String::as_str).collect(),
+            source,
+            sources: paths.iter().map(String::as_str).collect(),
             manifests,
             reports: BTreeMap::new(),
             lines: BTreeMap::new(),
@@ -54,7 +64,7 @@ impl<'a> LineUnion<'a> {
             return Err("unexpected_coverage_workspace".into());
         }
         let manifest_path = format!("src/rust/{name}/Cargo.toml");
-        let manifest = self.layout.source.join(&manifest_path);
+        let manifest = self.source.join(&manifest_path);
         let report = strict_parse(summary).map_err(|_| "invalid_llvm_report")?;
         if report["type"] != "llvm.coverage.json.export"
             || report["cargo_llvm_cov"]["version"] != "0.9.2"
@@ -110,7 +120,7 @@ impl<'a> LineUnion<'a> {
     fn source(&self, file: &Value) -> Result<&'a str, String> {
         measured_path(
             file.as_str().ok_or("missing_coverage_filename")?,
-            &self.layout.source,
+            self.source,
             &self.sources,
         )
     }
@@ -133,7 +143,7 @@ impl<'a> LineUnion<'a> {
                 if file.is_some() {
                     return Err("unterminated_lcov_record".into());
                 }
-                let source = measured_path(name, &self.layout.source, &self.sources)?;
+                let source = measured_path(name, self.source, &self.sources)?;
                 if !expected.contains_key(source) {
                     return Err("unexpected_lcov_file".into());
                 }
@@ -186,6 +196,28 @@ impl<'a> LineUnion<'a> {
     }
 
     pub(super) fn finish(self, request: &ActionRequest) -> Result<(u64, u64, Vec<u8>), String> {
+        let (covered, measured, mut evidence) = self.evidence()?;
+        evidence["action_id"] = serde_json::json!(request.action_id);
+        evidence["candidate_commit"] = serde_json::json!(request.candidate_commit);
+        evidence["candidate_tree"] = serde_json::json!(request.candidate_tree);
+        let raw = serde_json::to_vec(&evidence).map_err(|_| "coverage_evidence_encode_failed")?;
+        Ok((covered, measured, raw))
+    }
+
+    pub(super) fn write_lcov(&self, mut output: impl Write) -> io::Result<()> {
+        for (path, lines) in &self.lines {
+            writeln!(output, "SF:{path}")?;
+            for (line, hit) in lines {
+                writeln!(output, "DA:{line},{}", u8::from(*hit))?;
+            }
+            writeln!(output, "LF:{}", lines.len())?;
+            writeln!(output, "LH:{}", lines.values().filter(|hit| **hit).count())?;
+            writeln!(output, "end_of_record")?;
+        }
+        output.flush()
+    }
+
+    pub(super) fn evidence(self) -> Result<(u64, u64, Value), String> {
         if self.manifests.is_empty() || self.reports.keys().ne(self.manifests.keys()) {
             return Err("missing_peer_coverage_report".into());
         }
@@ -218,12 +250,11 @@ impl<'a> LineUnion<'a> {
         if measured == 0 {
             return Err("empty_repository_coverage".into());
         }
-        let raw = serde_json::to_vec(&serde_json::json!({
-            "version":2, "metric":"tracked-source-executable-line-union-v1", "action_id":request.action_id,
-            "candidate_commit":request.candidate_commit, "candidate_tree":request.candidate_tree,
+        let evidence = serde_json::json!({
+            "version":2, "metric":"tracked-source-executable-line-union-v1",
             "workspaces":self.manifests,"reports":self.reports,"files":files,
             "covered_lines":covered,"measured_lines":measured,
-        })).map_err(|_|"coverage_evidence_encode_failed")?;
-        Ok((covered, measured, raw))
+        });
+        Ok((covered, measured, evidence))
     }
 }

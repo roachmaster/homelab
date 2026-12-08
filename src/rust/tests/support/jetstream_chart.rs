@@ -13,7 +13,7 @@ use std::{path::Path, sync::Arc};
 pub fn documents() -> Vec<serde_json::Value> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
-        .find(|dir| dir.join("src/rust/Cargo.toml").is_file())
+        .find(|dir| dir.join("src/rust/workspaces.yaml").is_file())
         .expect("repository root for the JetStream chart fixture");
     let mut helm = K8sConfig::default().helm;
     helm.chart_root = root.join("src/resources/deploy/k8s/charts");

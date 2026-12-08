@@ -2,7 +2,8 @@
 
 use super::fixtures::verify_negative_fixtures;
 use super::policy::{
-    ProfileCheckKind, CONSUMER_PROFILES, LOCAL_FEATURE_PROFILES, WASM_PLAYTEST_PROFILE,
+    ConsumerProfile, ProfileCheckKind, CONSUMER_PROFILES, LOCAL_FEATURE_PROFILES,
+    WASM_PLAYTEST_PROFILE,
 };
 use super::validate::{feature_list, validate_packages};
 use crate::error::RepoToolError;
@@ -84,138 +85,71 @@ fn set_of(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-fn intersects(a: &BTreeSet<String>, b: &[&str]) -> bool {
-    b.iter().any(|x| a.contains(*x))
+pub(super) fn validate_profile(
+    profile: &ConsumerProfile,
+    tree: &BTreeSet<String>,
+) -> Result<(), RepoToolError> {
+    if !tree.contains(profile.package) {
+        return Err(RepoToolError::Violation(format!(
+            "Missing root package {} in resolved consumer profile {:?}",
+            profile.package, profile.extra_args
+        )));
+    }
+    for check in profile.checks {
+        let expected = set_of(check.crates);
+        let actual = match check.kind {
+            ProfileCheckKind::ExactForgeSubset => tree
+                .iter()
+                .filter(|n| n.starts_with("forge-"))
+                .cloned()
+                .collect(),
+            _ => tree.clone(),
+        };
+        let mut missing = Vec::new();
+        let mut unexpected = Vec::new();
+        match check.kind {
+            ProfileCheckKind::Exact | ProfileCheckKind::ExactForgeSubset => {
+                missing.extend(expected.difference(&actual));
+                unexpected.extend(actual.difference(&expected));
+            }
+            ProfileCheckKind::RequireAll => missing.extend(expected.difference(&actual)),
+            ProfileCheckKind::ForbidAny => unexpected.extend(actual.intersection(&expected)),
+        }
+        if !missing.is_empty() || !unexpected.is_empty() {
+            return Err(RepoToolError::Violation(format!(
+                "{} {:?}: {} (missing {missing:?}, unexpected {unexpected:?})",
+                profile.package, profile.extra_args, check.message
+            )));
+        }
+    }
+    Ok(())
 }
 
-fn contains_all(a: &BTreeSet<String>, b: &[&str]) -> bool {
-    b.iter().all(|x| a.contains(*x))
-}
+pub(super) const PORTABLE_WEB_PACKAGES: &[&str] =
+    &["forge-ui-web", "forge-portal-web", "forge-studio"];
 
-fn forge_subset(tree: &BTreeSet<String>) -> BTreeSet<String> {
-    tree.iter()
-        .filter(|n| n.starts_with("forge-"))
-        .cloned()
-        .collect()
-}
-
-/// Declarative rule governing `--target wasm32-unknown-unknown` dependency
-/// expansion for a workspace crate when present in workspace metadata.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct WasmExpansionRule<'a> {
-    pub package: &'a str,
-    pub allowed_delta: &'a [&'a str],
-    pub forbidden_native: &'a [&'a str],
-    pub require_cdylib: bool,
-    pub violation_message: &'a str,
-}
-
-/// Crates that must have zero WASM dependency expansion (`wasm_tree == native_tree`)
-/// whenever present as WASM web crates in the active workspace policy.
-///
-/// `forge-studio` currently exists as a native server crate (`crate_types = ["lib"]`,
-/// no `cdylib`), so `require_cdylib: true` skips the native service cleanly while
-/// enforcing zero WASM expansion if a `cdylib` `forge-studio` (or `forge-studio-web`)
-/// crate is introduced in Wave 1.
-pub(super) const ZERO_WASM_EXPANSION_RULES: &[WasmExpansionRule<'static>] = &[
-    WasmExpansionRule {
-        package: "forge-ui-web",
-        allowed_delta: &[],
-        forbidden_native: &[],
-        require_cdylib: false,
-        violation_message: "forge-ui-web must have zero WASM dependency expansion",
-    },
-    WasmExpansionRule {
-        package: "forge-portal-web",
-        allowed_delta: &[],
-        forbidden_native: &[],
-        require_cdylib: false,
-        violation_message: "forge-portal-web must have zero WASM dependency expansion",
-    },
-    WasmExpansionRule {
-        package: "forge-studio-web",
-        allowed_delta: &[],
-        forbidden_native: &[],
-        require_cdylib: false,
-        violation_message: "forge-studio-web must have zero WASM dependency expansion",
-    },
-    WasmExpansionRule {
-        package: "forge-studio",
-        allowed_delta: &[],
-        forbidden_native: &[],
-        require_cdylib: true,
-        violation_message: "forge-studio must have zero WASM dependency expansion",
-    },
-];
-
-fn package_has_cdylib(pkg: &Value) -> bool {
-    pkg.get("targets")
-        .and_then(Value::as_array)
-        .is_some_and(|targets| {
-            targets.iter().any(|t| {
-                t.get("crate_types")
-                    .and_then(Value::as_array)
-                    .is_some_and(|types| types.iter().any(|ct| ct.as_str() == Some("cdylib")))
-            })
-        })
-}
-
-pub(super) fn playtest_wasm_rule(
-    packages: &BTreeMap<String, Value>,
-) -> Option<WasmExpansionRule<'static>> {
-    packages.get("forge-playtest-web")?;
-    Some(WasmExpansionRule {
-        package: "forge-playtest-web",
-        allowed_delta: WASM_PLAYTEST_PROFILE,
-        forbidden_native: &["forge-game-engine", "sha2"],
-        require_cdylib: false,
-        violation_message:
-            "Only the playtest runtime and digest verifier may expand the default WASM profile",
-    })
-}
-
-pub(super) fn verify_wasm_expansion_rule<P>(
+pub(super) fn verify_wasm_delta<P>(
     proc: &P,
     rust_root: &Path,
-    packages: &BTreeMap<String, Value>,
-    rule: WasmExpansionRule<'_>,
-) -> Result<Option<BTreeSet<String>>, RepoToolError>
-where
-    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
-{
-    let Some(pkg) = packages.get(rule.package) else {
-        return Ok(None);
-    };
-    if rule.require_cdylib && !package_has_cdylib(pkg) {
-        return Ok(None);
-    }
-    let rust_root = profile_root(rust_root, pkg);
-    let native = consumer_tree(proc, rust_root, rule.package, &[])?;
-    let wasm = consumer_tree(
-        proc,
-        rust_root,
-        rule.package,
-        &["--target", "wasm32-unknown-unknown"],
-    )?;
-    let mut expected_wasm = native.clone();
-    expected_wasm.extend(rule.allowed_delta.iter().map(|s| (*s).to_string()));
-    if intersects(&native, rule.forbidden_native) || wasm != expected_wasm {
-        return Err(RepoToolError::Violation(rule.violation_message.into()));
-    }
-    Ok(Some(wasm))
-}
-
-pub(super) fn verify_zero_wasm_expansion_rules<P>(
-    proc: &P,
-    rust_root: &Path,
-    packages: &BTreeMap<String, Value>,
-    rules: &[WasmExpansionRule<'_>],
+    package: &str,
+    delta: &[&str],
 ) -> Result<(), RepoToolError>
 where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
-    for &rule in rules {
-        verify_wasm_expansion_rule(proc, rust_root, packages, rule)?;
+    let native = consumer_tree(proc, rust_root, package, &[])?;
+    let wasm = consumer_tree(
+        proc,
+        rust_root,
+        package,
+        &["--target", "wasm32-unknown-unknown"],
+    )?;
+    let added = wasm.difference(&native).cloned().collect::<BTreeSet<_>>();
+    let removed = native.difference(&wasm).collect::<Vec<_>>();
+    if !native.contains(package) || added != set_of(delta) || !removed.is_empty() {
+        return Err(RepoToolError::Violation(format!(
+            "{package} WASM must add exactly {delta:?} to its native profile (added {added:?}, removed {removed:?})"
+        )));
     }
     Ok(())
 }
@@ -268,19 +202,15 @@ where
     let rejected = verify_negative_fixtures(&packages, rust_root)?;
 
     for profile in CONSUMER_PROFILES {
-        let root = profile_root(rust_root, &packages[profile.package]);
+        let package = packages.get(profile.package).ok_or_else(|| {
+            RepoToolError::Violation(format!(
+                "Unknown consumer profile package {}",
+                profile.package
+            ))
+        })?;
+        let root = profile_root(rust_root, package);
         let tree = consumer_tree(proc, root, profile.package, profile.extra_args)?;
-        for check in profile.checks {
-            let ok = match check.kind {
-                ProfileCheckKind::Exact => tree == set_of(check.crates),
-                ProfileCheckKind::ExactForgeSubset => forge_subset(&tree) == set_of(check.crates),
-                ProfileCheckKind::RequireAll => contains_all(&tree, check.crates),
-                ProfileCheckKind::ForbidAny => !intersects(&tree, check.crates),
-            };
-            if !ok {
-                return Err(RepoToolError::Violation(check.message.into()));
-            }
-        }
+        validate_profile(profile, &tree)?;
     }
 
     if feature_list(&packages["forge-local"], "durable-jobs")
@@ -291,19 +221,15 @@ where
         ));
     }
 
-    verify_zero_wasm_expansion_rules(proc, rust_root, &packages, ZERO_WASM_EXPANSION_RULES)?;
-
-    if let Some(playtest_rule) = playtest_wasm_rule(&packages) {
-        let Some(wasm) = verify_wasm_expansion_rule(proc, rust_root, &packages, playtest_rule)?
-        else {
-            unreachable!("playtest_wasm_rule only selects a present non-cdylib-gated package");
-        };
-        if intersects(&wasm, &["cap-std", "tokio", "rustls", "serde_yaml_ng"]) {
-            return Err(RepoToolError::Violation(
-                "Portable UI/WASM includes native/parser/generator dependencies".into(),
-            ));
-        }
+    for &name in PORTABLE_WEB_PACKAGES {
+        verify_wasm_delta(proc, profile_root(rust_root, &packages[name]), name, &[])?;
     }
+    verify_wasm_delta(
+        proc,
+        profile_root(rust_root, &packages["forge-playtest-web"]),
+        "forge-playtest-web",
+        WASM_PLAYTEST_PROFILE,
+    )?;
 
     let rust_root = profile_root(rust_root, &packages["forge-local"]);
     let features = run_cargo(
@@ -367,12 +293,11 @@ where
         workspace_packages: packages.len(),
         negative_fixtures_rejected: rejected,
         messages: vec![
+            format!("PASS: {} workspace packages satisfy the direct dependency policy and acyclic package graph", packages.len()),
             format!("PASS: {rejected} in-memory negative architecture fixtures rejected"),
-            "PASS: remote typed port is transport-free; HTTPS is absent from existing local/IDE/template consumers".into(),
-            "PASS: optional IDE parser/rooted native client isolated; YAML/CLI absent from library default".into(),
-            "PASS: one contract core + optional system clients + local application/terminal; local allowed DAG".into(),
-            "PASS: renderer default exposes only forge-core assembly; opt-in CLI adds no crate; terminal omits it".into(),
-            "PASS: node-only terminal omits disk/jobs; jobs-only omits disk".into(),
+            format!("PASS: {} independently resolved consumer profiles", CONSUMER_PROFILES.len()),
+            "PASS: UI, Portal and Studio have zero WASM expansion; playtest adds the engine and digest verifier".into(),
+            "PASS: node-only terminal omits native disk and process capabilities".into(),
         ],
     })
 }

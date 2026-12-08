@@ -1,0 +1,23 @@
+[workspace]
+members = [
+    "forge-ui",
+    "forge-ui-web",
+    "forge-web-host",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+forge-core = { path = "../kernel/forge-core" }
+forge-clients = { path = "../kernel/forge-clients", default-features = false }
+forge-ui = { path = "forge-ui" }
+forge-template = { path = "../kernel/forge-template" }
+forge-macros = { path = "../kernel/forge-macros" }
+serde_yaml_ng = "=0.10.0"

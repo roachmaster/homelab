@@ -1,0 +1,26 @@
+[workspace]
+members = [
+    "forge-agent",
+    "forge-doc-tools",
+    "forge-repo-tools",
+    "forge-scene",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+forge-core = { path = "../kernel/forge-core" }
+forge-foundation = { path = "../kernel/forge-foundation" }
+forge-portal-web = { path = "../applications/forge-portal-web" }
+forge-template = { path = "../kernel/forge-template" }
+forge-macros = { path = "../kernel/forge-macros" }
+forge-mcp = { path = "../interfaces/forge-mcp" }
+forge-postgres = { path = "../runtime/forge-postgres" }
+forge-work = { path = "../runtime/forge-work" }

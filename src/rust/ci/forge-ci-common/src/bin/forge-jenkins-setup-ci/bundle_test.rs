@@ -45,3 +45,14 @@ fn peer_descriptor_has_its_own_immutable_path_and_pinned_digest() {
         forge_ci_common::native_policy::native_policy_sha256()
     );
 }
+
+#[test]
+fn native_chart_stages_the_same_peer_descriptor_as_the_installer() {
+    let pin = include_str!(
+        "../../../../../../resources/deploy/k8s/charts/forge-native-ci/files/peer-policy.sha256"
+    );
+    assert_eq!(
+        pin.trim(),
+        forge_ci_common::native_policy::peer_policy_sha256()
+    );
+}

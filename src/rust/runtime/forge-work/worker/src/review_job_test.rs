@@ -101,11 +101,12 @@ fn protected_gate_paths() {
         "src/resources/deploy/mission-control/agent-runner/work_worker.py",
         EVENT_PROFILE
     ));
-    assert!(!protected_gate_path(
+    for path in [
         "src/rust/forge-work/src/lib.rs",
         "src/rust/runtime/forge-work/src/lib.rs",
-        EVENT_PROFILE
-    ));
+    ] {
+        assert!(!protected_gate_path(path, EVENT_PROFILE), "{path}");
+    }
 }
 
 #[test]

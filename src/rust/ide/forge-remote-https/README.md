@@ -10,10 +10,10 @@ config requires an explicit opt-in before binding a non-loopback address.
 
 ```bash
 # repository root; fetch locked dependencies once
-cargo fetch --manifest-path src/rust/Cargo.toml --locked
+make fetch-locked
 make remote
 # equivalent:
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked \
+cargo run --manifest-path src/rust/ide/Cargo.toml --offline --locked \
   -p forge-remote-https --example loopback
 ```
 

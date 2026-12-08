@@ -14,7 +14,12 @@
 {{- fail "pin the native launcher and policy" -}}
 {{- end -}}
 {{- $verifier := printf "/opt/forge-ci/native-verifier-%s" (substr 0 16 $native.verifier_sha256) -}}
-{{- if or (ne $native.policy_path (printf "%s/policy.json" $verifier)) (ne $native.toolchain "/opt/forge-ci/toolchain") (ne $native.node_modules "/opt/forge-ci/node_modules") (not (regexMatch "^/opt/forge-ci/cargo-registry-v4-[0-9a-f]{16}$" $native.cargo_registry)) -}}
+{{- $peers := eq $native.policy_sha256 (trim (.Files.Get "files/peer-policy.sha256")) -}}
+{{- if ne .Values.workspaceLayout (ternary "peers" "single" $peers) -}}
+{{- fail "native policy pin does not match workspaceLayout; supply the qualified peer bundle or select single for rollback" -}}
+{{- end -}}
+{{- $policyFile := ternary "peer-policy.json" "policy.json" $peers -}}
+{{- if or (ne $native.policy_path (printf "%s/%s" $verifier $policyFile)) (ne $native.toolchain "/opt/forge-ci/toolchain") (ne $native.node_modules "/opt/forge-ci/node_modules") (not (regexMatch "^/opt/forge-ci/cargo-registry-v4-[0-9a-f]{16}$" $native.cargo_registry)) -}}
 {{- fail "invalid native verifier input paths" -}}
 {{- end -}}
 {{- $state := "/var/lib/forge-ci-service" -}}
@@ -62,6 +67,9 @@ data:
   ci.json: |
     {
       "bind_addr":"127.0.0.1:8792",
+      {{- if $peers }}
+      "policy_sha256":{{ $native.policy_sha256 | quote }},
+      {{- end }}
       "state_dir":{{ $state | quote }},
       "results_root":{{ $native.results_root | quote }},
       "check_command":["/usr/bin/sudo","-n","--","/usr/local/libexec/forge-native-ci-check"],
@@ -168,7 +176,7 @@ spec:
         - name: stage-verifier-policy
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
-          command: ["/usr/bin/install", "-m", "0444", "/source/policy.json", "/verifier/policy.json"]
+          command: ["/usr/bin/install", "-m", "0444", {{ printf "/source/%s" $policyFile | quote }}, {{ printf "/verifier/%s" $policyFile | quote }}]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

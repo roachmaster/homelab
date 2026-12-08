@@ -188,8 +188,9 @@ live database, so take a backup first (`sudo src/resources/deploy/mission-contro
    sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin homelab_mcp
    release=/opt/homelab-forge/mcp/releases/$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)
    sudo install -d -m 0755 "$release"
-   cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-mcp --features db --bins
-   cargo build --manifest-path src/rust/Cargo.toml --locked --release -p forge-host --no-default-features --features services --bin forge-services
+   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/src/rust/target}"
+   cargo build --manifest-path src/rust/interfaces/Cargo.toml --locked --release -p forge-mcp --features db --bins
+   cargo build --manifest-path src/rust/infrastructure/Cargo.toml --locked --release -p forge-host --no-default-features --features services --bin forge-services
    sudo install -m 0755 "${CARGO_TARGET_DIR:-src/rust/target}"/release/{forge-mcp-db,forge-mcp-tokens,forge-mcp-oauth,forge-services} "$release"/
    sudo ln -sfn "$release" /opt/homelab-forge/mcp/current
    sudo install -d -m 0750 -o root -g homelab_mcp /etc/homelab-forge/mcp
@@ -452,7 +453,7 @@ before retrying.
 ## Tests
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml --locked -p forge-mcp --features db
+cargo test --manifest-path src/rust/interfaces/Cargo.toml --locked -p forge-mcp --features db
 ```
 
 The main backend suite runs a disposable PostgreSQL fixture. During a release,

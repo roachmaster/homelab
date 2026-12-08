@@ -110,7 +110,7 @@ jobs:
               return 0
             fi
             set +e
-            cargo run --quiet --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
+            cargo run --quiet --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
             local rc=$?
             set -e
             if [ "$rc" -eq 0 ]; then
@@ -118,7 +118,7 @@ jobs:
             fi
             if [ "$rc" -eq 3 ]; then
               set +e
-              cargo run --quiet --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
+              cargo run --quiet --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
               local check_rc=$?
               set -e
               if [ "$check_rc" -eq 4 ]; then

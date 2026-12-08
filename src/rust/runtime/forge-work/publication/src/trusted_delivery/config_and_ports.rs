@@ -401,8 +401,11 @@ impl ForgeJenkinsPort {
                 });
         }
         if let Some(ci_service) = &self.config.ci_service {
-            return CiServiceClient::new(ci_service.clone())
-                .find(&self.config.jenkins_job, expected);
+            return CiServiceClient::for_policy(
+                ci_service.clone(),
+                self.config.policy_sha256.as_deref(),
+            )
+            .find(&self.config.jenkins_job, expected);
         }
         let (queue, builds) = (|| -> DeliveryResult<(Value, Value)> {
             let queue = self.call("queue-list", &[], true)?;
@@ -488,7 +491,11 @@ impl ForgeJenkinsPort {
 
     pub fn submit(&mut self, parameters: &Value) -> DeliveryResult<i64> {
         if let Some(ci_service) = &self.config.ci_service {
-            return CiServiceClient::new(ci_service.clone()).submit(parameters);
+            return CiServiceClient::for_policy(
+                ci_service.clone(),
+                self.config.policy_sha256.as_deref(),
+            )
+            .submit(parameters);
         }
         let mut pairs: Vec<String> = parameters
             .as_object()
@@ -527,7 +534,11 @@ impl ForgeJenkinsPort {
 
     pub fn stop(&mut self, queue: Option<i64>, build: Option<i64>) -> DeliveryResult<Value> {
         if let Some(ci_service) = &self.config.ci_service {
-            return CiServiceClient::new(ci_service.clone()).stop(queue, build);
+            return CiServiceClient::for_policy(
+                ci_service.clone(),
+                self.config.policy_sha256.as_deref(),
+            )
+            .stop(queue, build);
         }
         if let Some(build) = build {
             return self.call(
@@ -547,8 +558,11 @@ impl ForgeJenkinsPort {
             let queue_id = queue_text.parse::<i64>().map_err(|_| {
                 DeliveryError::value("Invalid forge-ci-service queue ID".to_string())
             })?;
-            return CiServiceClient::new(ci_service.clone())
-                .queue_cancelled_without_build(queue_id);
+            return CiServiceClient::for_policy(
+                ci_service.clone(),
+                self.config.policy_sha256.as_deref(),
+            )
+            .queue_cancelled_without_build(queue_id);
         }
         let observation = self.call("queue", &[queue_text.to_string()], false)?;
         Ok(observation["queue_id"].as_str() == Some(queue_text)

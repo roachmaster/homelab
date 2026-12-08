@@ -189,10 +189,73 @@ pub(super) fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), 
     Ok(())
 }
 
+pub(super) const PEER_SOURCE: &str = "/mnt/data/forge-homelab/ci-work/active/source";
+const PEER_SCRATCH: &str = "/mnt/data/forge-homelab/ci-work/active/scratch";
+const PEER_TARGET: &str = "/mnt/data/forge-homelab/ci-work/active/scratch/target";
+const PEER_CARGO: &str = "/mnt/data/forge-homelab/ci-work/active/scratch/cargo-home";
+
 pub(super) struct CompletedBuild {
+    pub(super) canonical_paths: bool,
     pub(super) peers: bool,
     pub(super) uid: String,
     pub(super) image: String,
+}
+
+fn validate_canonical_builder(
+    spec: &serde_json::Value,
+    input: &Input,
+    peers: bool,
+) -> Result<(), K8sError> {
+    let suffix = format!("/output/target/release/{}", input.role.binary());
+    let name = input
+        .artifact
+        .to_str()
+        .and_then(|path| path.strip_prefix("/mnt/data/homelab-build/"))
+        .and_then(|path| path.strip_suffix(&suffix))
+        .filter(|name| {
+            name.as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        })
+        .ok_or_else(|| invalid("peer artifact is outside the provisioned build directory"))?;
+    let root = format!("/mnt/data/homelab-build/{name}");
+    let expected_volumes = serde_json::json!([
+        {"name":"source","hostPath":{"path":format!("{root}/source"),"type":"Directory"}},
+        {"name":"output","hostPath":{"path":format!("{root}/output"),"type":"Directory"}}
+    ]);
+    let container = &spec["containers"][0];
+    let expected_mounts = serde_json::json!([
+        {"name":"source","mountPath":PEER_SOURCE,"readOnly":true},
+        {"name":"output","mountPath":PEER_SCRATCH},
+        {"name":"output","mountPath":PEER_CARGO,"subPath":"cargo"}
+    ]);
+    let expected_env = serde_json::json!([
+        {"name":"CARGO_HOME","value":PEER_CARGO},
+        {"name":"CARGO_TARGET_DIR","value":PEER_TARGET},
+        {"name":"CARGO_BUILD_JOBS","value":"4"},
+        {"name":"RUSTUP_HOME","value":"/usr/local/rustup"}
+    ]);
+    if !peers
+        || spec["containers"].as_array().map(Vec::len) != Some(1)
+        || ["initContainers", "ephemeralContainers"]
+            .iter()
+            .any(|field| {
+                spec.get(field)
+                    .is_some_and(|value| value.as_array().is_none_or(|list| !list.is_empty()))
+            })
+        || spec["volumes"] != expected_volumes
+        || container["volumeMounts"] != expected_mounts
+        || container["env"] != expected_env
+        || ["envFrom", "volumeDevices", "lifecycle"]
+            .iter()
+            .any(|field| !container[field].is_null())
+    {
+        return Err(invalid("peer build Job differs from the isolated source, target or execution declared by the chart"));
+    }
+    Ok(())
 }
 
 pub(super) fn completed_build(
@@ -239,18 +302,41 @@ pub(super) fn completed_build(
                 .join(input.role.binary())
         });
     let container = &spec["containers"][0];
+    let canonical_paths = container["workingDir"] == PEER_SOURCE;
     let mounts = container["volumeMounts"].as_array().into_iter().flatten();
     let has_output = mounts.clone().any(|mount| {
-        mount["name"] == "output" && mount["mountPath"] == "/out" && mount["readOnly"] != true
+        mount["name"] == "output"
+            && mount["mountPath"]
+                == if canonical_paths {
+                    PEER_SCRATCH
+                } else {
+                    "/out"
+                }
+            && mount["readOnly"] != true
     });
     let has_source = mounts.clone().any(|mount| {
-        mount["name"] == "source" && mount["mountPath"] == "/source" && mount["readOnly"] == true
+        mount["name"] == "source"
+            && mount["mountPath"]
+                == if canonical_paths {
+                    PEER_SOURCE
+                } else {
+                    "/source"
+                }
+            && mount["readOnly"] == true
     });
     let target_matches = container["env"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|env| env["name"] == "CARGO_TARGET_DIR" && env["value"] == "/out/target");
+        .any(|env| {
+            env["name"] == "CARGO_TARGET_DIR"
+                && env["value"]
+                    == if canonical_paths {
+                        PEER_TARGET
+                    } else {
+                        "/out/target"
+                    }
+        });
     let source_dir_exists = spec["volumes"]
         .as_array()
         .into_iter()
@@ -262,6 +348,11 @@ pub(super) fn completed_build(
         RuntimeRole::WorkspaceControl | RuntimeRole::ProxyBootstrap => {
             "/source/src/rust/infrastructure/Cargo.toml"
         }
+    };
+    let peer_manifest = if canonical_paths {
+        peer_manifest.trim_start_matches("/source/")
+    } else {
+        peer_manifest
     };
     let peers = container["args"].get(2).is_some_and(|v| v == peer_manifest);
     let mut args = vec![
@@ -293,6 +384,9 @@ pub(super) fn completed_build(
                 .is_some_and(crate::base_image::sha256_digest)
         })
         .ok_or_else(|| invalid("runtime build Job has no digest-pinned Forge base image"))?;
+    if canonical_paths {
+        validate_canonical_builder(spec, input, peers)?;
+    }
     if !complete
         || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
         || output.as_deref() != Some(input.artifact.as_path())
@@ -311,6 +405,7 @@ pub(super) fn completed_build(
         .as_str()
         .ok_or_else(|| invalid("completed main build Job has no UID"))?;
     Ok(CompletedBuild {
+        canonical_paths,
         peers,
         uid: uid.into(),
         image: image.into(),

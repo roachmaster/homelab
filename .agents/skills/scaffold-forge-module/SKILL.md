@@ -13,7 +13,7 @@ Start with [Wire Forge Providers](../wire-forge-providers/SKILL.md) and the assi
 - Creating a new Rust crate or module in the Forge workspace
 - Deciding whether a crate should stay a stitch-free utility or adopt `PreparedGroup`, `IoClient`, `forge-foundation`, or `Bridge`
 - Reviewing an existing crate's public exports, dependency edges, and bootstrap wiring
-- Updating `src/rust/Cargo.toml` and `src/rust/authoring/forge-repo-tools/src/check_dependencies.rs` for a new module
+- Updating `src/rust/<set>/Cargo.toml` and `src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml` for a new module
 
 ## Steps
 
@@ -37,20 +37,20 @@ Do not force every crate into every trait. Choose the smallest layer that fits:
 
 ### 3. Register Dependencies and Verify
 
-1. Add the crate to `src/rust/Cargo.toml` and record its exact local and external edges in `src/rust/authoring/forge-repo-tools/src/check_dependencies.rs`. Gate optional transports or CLI deps behind non-default Cargo features.
+1. Add the crate to `src/rust/<set>/Cargo.toml` and record its exact local and external edges in `src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml`. Gate optional transports or CLI deps behind non-default Cargo features.
 2. Add an independent consumer test exercising `register -> freeze -> create/acquire -> execute` strictly through public exports, plus duplicate-binding rejection, missing-requirement freeze rejection, denied admission with zero side effects, and header/payload-variant mismatch rejection.
 3. Run workspace verification:
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml -p forge-<name>
-cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers
-cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec
+cargo test --manifest-path src/rust/<set>/Cargo.toml -p forge-<name>
+cargo run --quiet --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers
+cargo run --quiet --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec
 make check-deps
 ```
 
 ## Gotchas
 
-- Changing workspace membership without updating `ALLOWED_EDGES` / `WORKSPACE_MEMBERS` in `authoring/forge-repo-tools/src/check_dependencies.rs` fails the architecture guard immediately.
+- Changing workspace membership without updating `allowed_edges` / `workspace_members` in `authoring/forge-repo-tools/resources/dep_policy.yaml` fails the architecture guard immediately.
 - Putting `pub` helpers in a binary-only `main.rs` blocks other crates (including `forge-scene` BDD suites) from importing them. Always expose a thin `lib.rs`.
 - Never mix startup dependency binding (`PreparedGroup`) with inbound command routing (`Bridge`). They are separate registrations.
 

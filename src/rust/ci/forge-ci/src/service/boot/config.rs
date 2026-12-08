@@ -42,6 +42,8 @@ pub enum ServiceMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceConfig {
     pub mode: ServiceMode,
+    /// Installed verifier policy pin used for new verification runs.
+    pub policy_sha256: String,
     /// Must be IPv4 `127.0.0.1:<port>` (port `0` allowed for ephemeral test binds).
     pub bind_addr: SocketAddr,
     /// Bearer token for authenticated API requests (at least 16 bytes, no whitespace).
@@ -71,6 +73,8 @@ pub struct ServiceConfig {
 struct RawConfigFile {
     #[serde(default)]
     mode: ServiceMode,
+    #[serde(default = "forge_ci_common::native_policy::native_policy_sha256")]
+    policy_sha256: String,
     bind_addr: SocketAddr,
     state_dir: PathBuf,
     results_root: PathBuf,
@@ -142,6 +146,7 @@ pub fn load_config_file(fs: &dyn FsOps, path: &Path) -> Result<ServiceConfig, Co
     };
     let cfg = ServiceConfig {
         mode: file_cfg.mode,
+        policy_sha256: file_cfg.policy_sha256,
         bind_addr: file_cfg.bind_addr,
         bearer_token,
         state_dir: file_cfg.state_dir,
@@ -168,6 +173,7 @@ impl ServiceConfig {
         let results_root = state_dir.join("results");
         Self {
             mode: ServiceMode::Verification,
+            policy_sha256: forge_ci_common::native_policy::native_policy_sha256(),
             bind_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8792),
             bearer_token: bearer_token.into(),
             state_dir,
@@ -199,6 +205,12 @@ impl ServiceConfig {
             return Err(ConfigError::new(
                 "bearer_token must be at least 16 non-whitespace characters",
             ));
+        }
+        if self.mode == ServiceMode::Verification
+            && self.policy_sha256 != forge_ci_common::native_policy::peer_policy_sha256()
+            && self.policy_sha256 != forge_ci_common::native_policy::native_policy_sha256()
+        {
+            return Err(ConfigError::new("unrecognized installed verifier policy"));
         }
         validate_abs_clean_path(&self.state_dir, "state_dir")?;
         validate_abs_clean_path(&self.results_root, "results_root")?;

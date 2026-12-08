@@ -10,7 +10,7 @@ The Rust renderer runs through Scout's `cook` feature. From the Homelab root:
 scout=src/rust/applications/forge-game-scout/assets/art/room-one-scout.json
 out=/tmp/forge-pixel-art
 pixel_art() {
-  cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art "$@"
+  cargo run --manifest-path src/rust/applications/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art "$@"
 }
 
 pixel_art check "$scout"
@@ -75,7 +75,7 @@ export uses `gdk-pixbuf-thumbnailer` with its SVG loader and ImageMagick
 `convert` on the authoring machine.
 
 ```bash
-cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art export \
+cargo run --manifest-path src/rust/applications/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art export \
   src/rust/applications/forge-game-scout/assets/art/room-one-scout.json \
   --illustrated src/rust/applications/forge-game-scout/assets/art/room-one-scout-illustrated.json \
   --scale 4 --out /tmp/forge-pixel-art/illustrated
@@ -159,7 +159,7 @@ sits 12 pixels above the floor.
 ## Tests
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --test cook_consumer
+cargo test --manifest-path src/rust/applications/Cargo.toml -p forge-game-scout --features cook --test cook_consumer
 ```
 
 The [consumer tests](../../rust/applications/forge-game-scout/tests/cook_consumer.rs) exercise rasterization, cache reuse and the showcase through the cooker’s filesystem and process ports.

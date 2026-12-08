@@ -26,3 +26,13 @@ fn descriptor_requires_exact_native_policy_and_pin_without_ast_execution() {
     duplicate.extend_from_slice(b",\"version\":1}");
     assert!(verify_native_policy_descriptor(&duplicate, &pin).is_err());
 }
+
+#[test]
+fn publication_worker_requires_the_exact_pin_for_each_workspace_descriptor() {
+    use forge_ci_common::native_policy::*;
+    let peer = serde_json::to_vec(&peer_policy_descriptor()).unwrap();
+    let archived = serde_json::to_vec(&native_policy_descriptor()).unwrap();
+    verify_native_policy_descriptor(&peer, &peer_policy_sha256()).unwrap();
+    assert!(verify_native_policy_descriptor(&peer, &native_policy_sha256()).is_err());
+    assert!(verify_native_policy_descriptor(&archived, &peer_policy_sha256()).is_err());
+}

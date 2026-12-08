@@ -9,8 +9,8 @@ tools.
 Run the Rust cooker from the repository root with `gdk-pixbuf-thumbnailer` and ImageMagick on `PATH`. The Scout CLI supplies title rules to the shared [asset pipeline](../../rust/game/forge-asset-pipeline/src/cook/atlas.rs).
 
 ```bash
-cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- cook --out /tmp/forge-cooked
-cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- cook --clean --out /tmp/forge-cooked-clean
+cargo run --manifest-path src/rust/applications/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- cook --out /tmp/forge-cooked
+cargo run --manifest-path src/rust/applications/Cargo.toml -p forge-game-scout --features cook --bin forge-scout-cook -- cook --clean --out /tmp/forge-cooked-clean
 diff -r /tmp/forge-cooked /tmp/forge-cooked-clean
 ```
 

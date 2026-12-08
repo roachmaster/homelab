@@ -83,7 +83,7 @@ and reclamation are operational follow-up.
 Run the Rust unit and disposable integration tests (`src/rust/forge-studio`):
 
 ```sh
-cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-studio
+cargo test --manifest-path src/rust/applications/Cargo.toml --offline --locked -p forge-studio
 ```
 
 The suite can also exercise the Rust web host with the real Studio service.

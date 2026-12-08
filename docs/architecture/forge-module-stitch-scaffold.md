@@ -17,7 +17,7 @@ A crate conforms to Forge by implementing **only the stitches its role earns**â€
 
 ## 2. How Stitches Spread Across the 30 Workspace Crates
 
-Every crate in `src/rust/` belongs to one of five layers enforced by [`src/rust/scripts/check_dependencies.py`](../../src/rust/scripts/check_dependencies.py):
+Every crate in `src/rust/` belongs to one of five layers enforced by [`src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml`](../../src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml):
 
 | Archetype | Expected Stitches | Current Workspace Crates | Allowed Local Deps |
 | --- | --- | --- | --- |
@@ -36,13 +36,13 @@ Every crate in `src/rust/` belongs to one of five layers enforced by [`src/rust/
 ## 3. Adding a New Module (Standard Workflow)
 
 1. **Pick the smallest archetype** from Section 2 (L1 if pure utility/contract, L2 if reusable capability/adapter, L3 if it owns inbound commands, L4 only for a new binary host).
-2. **Copy the starter files** from [`templates/forge-module-scaffold/`](templates/forge-module-scaffold/README.md) into `src/rust/forge-<name>/` and keep only the files your archetype needs (`bridge.rs` is omitted for L2-only capabilities).
-3. **Register dependencies explicitly:** Add the crate to `src/rust/Cargo.toml` and update `ALLOWED` (and `EXTERNAL` if needed) in `src/rust/scripts/check_dependencies.py`. Keep optional transport/CLI dependencies behind non-default Cargo features.
+2. **Copy the starter files** from [`templates/forge-module-scaffold/`](templates/forge-module-scaffold/README.md) into `src/rust/<set>/forge-<name>/` and keep only the files your archetype needs (`bridge.rs` is omitted for L2-only capabilities).
+3. **Register dependencies explicitly:** Add the crate to `src/rust/<set>/Cargo.toml` and update `allowed_edges` (and `external_allowed` if needed) in `src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml`. Keep optional transport/CLI dependencies behind non-default Cargo features.
 4. **Prove public exports from an independent consumer:** Follow [`tests/consumer_smoke.rs`](templates/forge-module-scaffold/tests/consumer_smoke.rs) (or a separate consumer crate like `src/rust/kernel/forge-template/tests/consumer/Cargo.toml`) to verify `register -> freeze -> create/acquire -> use`, duplicate rejection, missing-requirement rejection, and (for L3/L4) header/variant mismatch + denied admission with zero side effects.
 5. **Run workspace guards:**
-   - `cargo test --manifest-path src/rust/Cargo.toml -p forge-<name>`
-   - `python3 src/rust/scripts/check_core_layers.py`
-   - `python3 src/rust/scripts/check_dependencies.py`
+   - `cargo test --manifest-path src/rust/<set>/Cargo.toml -p forge-<name>`
+   - `make check-imports`
+   - `make check-deps`
 
 ## 4. Explicit Classification of Standalone Crates
 
@@ -58,4 +58,4 @@ Not every crate should be forced into S2/S5 stitches. The five newer standalone 
 
 ### Process-Execution Guard
 
-Run `python3 src/rust/scripts/check_process_exec.py` alongside `check_core_layers.py` and `check_dependencies.py` to block new raw `std::process::Command::new` calls outside approved `IoClient` adapters (`forge-work-worker/src/process_exec.rs`) and documented streaming/CLI allowlist sites.
+Run `make check-process-exec` alongside `check_core_layers.py` and `check_dependencies.py` to block new raw `std::process::Command::new` calls outside approved `IoClient` adapters (`forge-work-worker/src/process_exec.rs`) and documented streaming/CLI allowlist sites.

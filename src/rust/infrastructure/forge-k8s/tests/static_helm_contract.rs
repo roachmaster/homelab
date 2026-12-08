@@ -577,24 +577,23 @@ fn codex_workspace_coverage_mounts_only_its_selected_checkout() {
     let step = |name: &str| steps.iter().find(|entry| entry["name"] == name).unwrap();
     let coverage = step("coverage");
     let args = coverage["command"].as_sequence().unwrap();
-    assert!(args.iter().any(|arg| arg == "--workspace"));
-    assert!(args.iter().any(|arg| arg == "--no-fail-fast"));
+    assert!(args.iter().any(|arg| arg == "src/rust/ci/Cargo.toml"));
+    assert!(args.iter().any(|arg| arg == "forge-ci-coverage"));
     assert!(args.iter().any(|arg| arg == "--offline"));
     assert!(args.iter().any(|arg| arg == "--locked"));
-    assert!(coverage["env"].as_sequence().unwrap().iter().any(|var| {
-        var["name"] == "FORGE_PUBLIC_CONSUMER_TARGET_DIR"
-            && var["value"] == "/workspace/coverage/public-consumer"
-    }));
+    assert_eq!(
+        args.last().unwrap().as_str(),
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    );
     assert!(coverage["volumeMounts"]
         .as_sequence()
         .unwrap()
         .iter()
         .any(|mount| mount["subPath"] == "homelab" && mount["readOnly"] == true));
-    assert!(step("summary")["command"]
-        .as_sequence()
-        .unwrap()
-        .iter()
-        .any(|arg| arg == "--summary-only"));
+    assert_eq!(
+        pod["containers"][0]["command"][1],
+        "/workspace/coverage/forge-codex-coverage-baseline-01/summary.json"
+    );
     assert_eq!(pod["automountServiceAccountToken"].as_bool(), Some(false));
     assert!(task
         .run(HelmTemplateInput {

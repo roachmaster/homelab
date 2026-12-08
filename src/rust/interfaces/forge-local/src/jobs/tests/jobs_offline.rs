@@ -1,5 +1,6 @@
 use super::super::*;
 use forge_core::bootstrap::Registry;
+use forge_core::provider::Factory;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,

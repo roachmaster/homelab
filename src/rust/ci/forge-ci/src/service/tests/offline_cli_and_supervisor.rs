@@ -85,6 +85,7 @@ fn ci_service_supervisor_and_http_serve_dispatch_history_and_errors_offline() {
     let token = "tok-0123456789abcdef0123456789abcdef".to_string();
     let cfg = ServiceConfig {
         mode: ServiceMode::Verification,
+        policy_sha256: forge_ci_common::native_policy::native_policy_sha256(),
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         bearer_token: token.clone(),
         state_dir: state_dir.clone(),

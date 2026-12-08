@@ -50,13 +50,13 @@ If the target crate is not yet a dev-dependency of `forge-scene`:
 
 1. Ensure the target crate has a library root (`src/lib.rs`); binary-only crates cannot be dev-depended on.
 2. Add the path dependency under `[dev-dependencies]` in `src/rust/authoring/forge-scene/Cargo.toml`.
-3. Add the dev edge to `"forge-scene"` in `ALLOWED_EDGES` (and any new external test crate in `external_allowed`) in `src/rust/authoring/forge-repo-tools/src/check_dependencies.rs`.
-4. If the manifest change requires it, update `src/rust/Cargo.lock` intentionally under the authorized task using `--manifest-path src/rust/Cargo.toml`; do not refresh unrelated pins or mutate a trusted CI cache. Verify the resulting tests with `--locked`.
+3. Add the dev edge to `"forge-scene"` in `allowed_edges` (and any new external test crate in `external_allowed`) in `src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml`.
+4. If the manifest change requires it, update `src/rust/<set>/Cargo.lock` intentionally under the authorized task using `--manifest-path src/rust/<set>/Cargo.toml`; do not refresh unrelated pins or mutate a trusted CI cache. Verify the resulting tests with `--locked`.
 
 ### 4. Verify
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml -p forge-scene --test bdd_<name>
+cargo test --manifest-path src/rust/authoring/Cargo.toml -p forge-scene --test bdd_<name>
 make check-deps
 ```
 

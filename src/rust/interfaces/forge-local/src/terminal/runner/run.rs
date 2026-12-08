@@ -26,7 +26,7 @@ Session Jenkins arguments use whitespace separation, without shell quoting or ex
 #[cfg(not(feature = "terminal-jenkins"))]
 const JENKINS_HELP: &str = "";
 
-struct Failure {
+pub(super) struct Failure {
     code: u8,
     message: String,
     stop_session: bool,

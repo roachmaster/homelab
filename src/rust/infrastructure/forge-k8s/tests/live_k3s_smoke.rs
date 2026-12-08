@@ -2,7 +2,7 @@
 //!
 //! Invoke with:
 //! `FORGE_K8S_LIVE_SMOKE=1 FORGE_HELLO_PROBE_HOST=<host> FORGE_HELLO_PROBE_PORT=<port> \
-//!  cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-k8s --test live_k3s_smoke -- --ignored`
+//!  cargo test --manifest-path src/rust/infrastructure/Cargo.toml --offline --locked -p forge-k8s --test live_k3s_smoke -- --ignored`
 
 use forge_clients::fs::{FsConfig, FsOps, FsService, MemoryFsClient, SystemFsClient};
 use forge_clients::process::boot::Config as ProcessConfig;

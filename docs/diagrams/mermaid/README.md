@@ -262,8 +262,8 @@ D=docs/diagrams/mermaid
 # Documentation tools only; neither modifies the application Cargo workspace.
 cargo install mermaid-rs-renderer --version 0.3.1 --locked --root "$D/.tools"
 npm --prefix "$D" ci --ignore-scripts --no-audit --no-fund
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-doc-tools --bin forge-doc-tools -- mermaid-render --renderer "$D/.tools/bin/mmdr" --png-dir "$D/previews"
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-doc-tools --bin forge-doc-tools -- mermaid-render --renderer "$D/.tools/bin/mmdr" --check
+cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-doc-tools --bin forge-doc-tools -- mermaid-render --renderer "$D/.tools/bin/mmdr" --png-dir "$D/previews"
+cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-doc-tools --bin forge-doc-tools -- mermaid-render --renderer "$D/.tools/bin/mmdr" --check
 ```
 
 `forge-doc-tools mermaid-render` first runs the official grammar validator, then generates all registered SVGs in a temporary directory. It rejects active/external SVG references before writing the images and [hash manifest](render-manifest.json). `--check` independently rerenders and compares exact bytes and input hashes without changing tracked files. Fonts/platform changes can change layout: review the difference, do not silently bless it. PNGs are local previews; scalable SVGs are committed. Keep sources, configuration, manifest and images in the same change. **Inspect every render** for lost labels, clipping, ordering and semantics; parser success and matching hashes alone cannot prove visual correctness. Do not hand-edit generated SVGs.

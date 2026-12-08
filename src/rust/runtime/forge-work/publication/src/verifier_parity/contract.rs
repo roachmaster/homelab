@@ -230,11 +230,14 @@ pub fn verify_native_policy_descriptor(raw: &[u8], expected_sha256: &str) -> Res
     }
     let parsed =
         crate::publication::strict_json::strict_parse(raw).map_err(|_| MISMATCH.to_string())?;
-    if raw.len() > 262144
-        || format!("{:x}", Sha256::digest(raw)) != expected_sha256
-        || expected_sha256 != forge_ci_common::native_policy::native_policy_sha256()
-        || parsed != forge_ci_common::native_policy::native_policy_descriptor()
-    {
+    let expected = if expected_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+        forge_ci_common::native_policy::peer_policy_descriptor()
+    } else if expected_sha256 == forge_ci_common::native_policy::native_policy_sha256() {
+        forge_ci_common::native_policy::native_policy_descriptor()
+    } else {
+        return Err(MISMATCH.into());
+    };
+    if format!("{:x}", Sha256::digest(raw)) != expected_sha256 || parsed != expected {
         return Err(MISMATCH.into());
     }
     Ok(())

@@ -40,11 +40,11 @@ directory. A contested store returns a busy error to CLI requests after a
 short wait. The worker retries contention and joins on `SIGINT` or `SIGTERM`.
 
 ```sh
-cargo build --manifest-path src/rust/Cargo.toml -p forge-local --features durable-jobs --bin forge-jobs
-src/rust/target/debug/forge-jobs JOB_DIRECTORY submit first 10
-src/rust/target/debug/forge-jobs JOB_DIRECTORY worker
+cargo build --manifest-path src/rust/interfaces/Cargo.toml -p forge-local --features durable-jobs --bin forge-jobs
+"${CARGO_TARGET_DIR:-src/rust/interfaces/target}"/debug/forge-jobs JOB_DIRECTORY submit first 10
+"${CARGO_TARGET_DIR:-src/rust/interfaces/target}"/debug/forge-jobs JOB_DIRECTORY worker
 # From another terminal while the worker is running
-src/rust/target/debug/forge-jobs JOB_DIRECTORY status 1
+"${CARGO_TARGET_DIR:-src/rust/interfaces/target}"/debug/forge-jobs JOB_DIRECTORY status 1
 ```
 
 Run the integration tests with a Rust toolchain that supports the
@@ -58,7 +58,7 @@ The runnable example keeps the same receipt and result across separate
 processes. Pass an existing private directory in place of `JOB_DIRECTORY`.
 
 ```sh
-cargo run --manifest-path src/rust/Cargo.toml -p forge-jobs --example sum -- JOB_DIRECTORY submit first 10
-cargo run --manifest-path src/rust/Cargo.toml -p forge-jobs --example sum -- JOB_DIRECTORY execute 1
-cargo run --manifest-path src/rust/Cargo.toml -p forge-jobs --example sum -- JOB_DIRECTORY status 1
+cargo run --manifest-path src/rust/runtime/Cargo.toml -p forge-jobs --example sum -- JOB_DIRECTORY submit first 10
+cargo run --manifest-path src/rust/runtime/Cargo.toml -p forge-jobs --example sum -- JOB_DIRECTORY execute 1
+cargo run --manifest-path src/rust/runtime/Cargo.toml -p forge-jobs --example sum -- JOB_DIRECTORY status 1
 ```

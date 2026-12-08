@@ -19,7 +19,7 @@ pub use boot::assembly;
 pub use boot::assembly::{register, HostFactory};
 pub(crate) use cargo::profile as cargo_profile;
 pub use cargo::{cache as cargo_cache, publication as cargo_publication, session as cargo_session};
-pub use host::{public_main, VerificationHost};
+pub use host::{measure_checkout_coverage, public_main, VerificationHost};
 pub(crate) use host_env::locks as host_locks;
 pub use host_env::{HostEnv, HostEnvRequest, HostEnvResponse, NativeHostEnv, ResolvedAccounts};
 pub use host_locks::{LockWait, RunLocks};

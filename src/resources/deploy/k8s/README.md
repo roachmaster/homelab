@@ -510,6 +510,12 @@ The preview uses pod loopback and its own Secret.
 
 ### Native CI execution role
 
+The native CI chart defaults to peer workspaces. Roll forward with the
+qualified service release and the installed peer pipeline pins, following the
+[protected release procedure](../../../../docs/architecture/release-procedure.md).
+The retained single-root pins require an explicit `workspaceLayout=single`
+when rehearsing or restoring that release.
+
 `environments/mission-control/forge-ci-native.yaml` declares
 `cicd/forge-ci`. Its Ubuntu-based execution image supports the released
 verifier and the reviewed toolchain. The pod stages and checks the

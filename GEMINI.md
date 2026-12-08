@@ -48,7 +48,7 @@ Playtest uses page-hosted Rust/WASM with an I/O-only JS worker. The earlier hand
 
 ## Rust sub-compartments
 
-The [workspace manifest](src/rust/Cargo.toml) lists the packages under the nine sub-compartments. The [source inventory and outstanding checks](docs/architecture/sub-compartments.md) track the consolidation.
+The [shipping index](src/rust/workspaces.yaml) lists the ten Cargo workspaces. The [source inventory and outstanding checks](docs/architecture/sub-compartments.md) track the consolidation.
 
 - **Repository guards.** `check_dependencies` resolves local dependency paths from Cargo metadata’s `manifest_path`. Its WASM rules compare native and WASM dependency sets. The recursive `boot_check` inventory handles nested packages and rejects duplicate names.
 - **Build and release.** `make ui-build` builds the UI. `make game-cook` runs Scout’s native cooker. Protected capture uses `/usr/bin/make release-assets` to compose UI verification and game cooking. `seal_portal_artifacts` requires `manifest.json`, `levels/room-one.json` and `levels/traversal-yard.json` under `assets/game-assets/`. Missing files fail sealing with `artifact_assets_incomplete`.

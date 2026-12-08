@@ -35,5 +35,5 @@ Keeping them here leaves core unchanged. `LazySingletonProvider` is the
 smallest candidate to move into `forge_core::provider` later if a host needs it.
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml -p forge-foundation
+cargo test --manifest-path src/rust/kernel/Cargo.toml -p forge-foundation
 ```

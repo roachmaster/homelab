@@ -134,7 +134,7 @@ The application is the composition boundary. Handler bindings and small feature-
 
 The contract layer is one crate, `forge-core`, with one module per
 contract: `ingress`, `bridge`, `provider`, `io_client`, `task`,
-`command`, `bootstrap`, and `access`. Optional `forge-clients` features `disk` and `node` are the hosted native system clients. Optional selection is proven by the local application's feature-gated disk client. The table below describes architectural roles, including the deferred general runtime; implemented capability/adaptor crates and their actual dependency edges are in the [workspace manifest](../../src/rust/Cargo.toml) and linked implementation checkpoint above.
+`command`, `bootstrap`, and `access`. Optional `forge-clients` features `disk` and `node` are the hosted native system clients. Optional selection is proven by the local application's feature-gated disk client. The table below describes architectural roles, including the deferred general runtime; implemented capability/adaptor crates and their actual dependency edges are in the [shipping workspace index](../../src/rust/workspaces.yaml) and linked implementation checkpoint above.
 
 | Unit | Owns | May depend on | Must not depend on |
 | --- | --- | --- | --- |

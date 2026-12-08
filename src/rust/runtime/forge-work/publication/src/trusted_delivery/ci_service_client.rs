@@ -7,7 +7,9 @@ use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use forge_ci_common::native_policy::{native_manifest_sha256, NATIVE_PROFILE};
+use forge_ci_common::native_policy::{
+    native_manifest_sha256_for_policy, native_policy_sha256, NATIVE_PROFILE,
+};
 use forge_ci_common::strict_json::strict_parse;
 use serde_json::{json, Value};
 
@@ -121,11 +123,21 @@ fn map_service_result(status: &str) -> Option<&'static str> {
 /// Loopback dispatcher talking directly to `forge-ci-service`'s `/forge/v1/dispatch`.
 pub struct CiServiceClient {
     config: CiServiceConfig,
+    policy_sha256: String,
 }
 
 impl CiServiceClient {
     pub fn new(config: CiServiceConfig) -> Self {
-        Self { config }
+        Self::for_policy(config, None)
+    }
+
+    pub(super) fn for_policy(config: CiServiceConfig, policy: Option<&str>) -> Self {
+        Self {
+            config,
+            policy_sha256: policy
+                .map(String::from)
+                .unwrap_or_else(native_policy_sha256),
+        }
     }
 
     pub fn submit(&self, parameters: &Value) -> DeliveryResult<i64> {
@@ -139,7 +151,10 @@ impl CiServiceClient {
             .ok_or_else(|| DeliveryError::value("Missing FORGE_GATE_MANIFEST"))?;
         let (profile, branch_scope) = parse_gate_manifest_ref(gate_ref)?;
         let manifest_sha = if profile == NATIVE_PROFILE {
-            Some(native_manifest_sha256(branch_scope).map_err(DeliveryError::value)?)
+            Some(
+                native_manifest_sha256_for_policy(branch_scope, &self.policy_sha256)
+                    .map_err(DeliveryError::value)?,
+            )
         } else {
             None
         };
@@ -211,7 +226,8 @@ impl CiServiceClient {
         }
         if run["verification_profile"].as_str() == Some(NATIVE_PROFILE) {
             let scope = run["branch_scope"].as_str().unwrap_or_default();
-            let expected_sha = native_manifest_sha256(scope).map_err(DeliveryError::value)?;
+            let expected_sha = native_manifest_sha256_for_policy(scope, &self.policy_sha256)
+                .map_err(DeliveryError::value)?;
             if run["gate_manifest_sha256"].as_str() != Some(expected_sha.as_str()) {
                 return Err(DeliveryError::value(
                     "forge-ci-service gate manifest digest mismatch",

@@ -75,9 +75,16 @@ pub fn validate_packages(
     let expected_members: BTreeSet<&str> = WORKSPACE_MEMBERS.iter().copied().collect();
     let actual_members: BTreeSet<&str> = packages.keys().map(String::as_str).collect();
     if actual_members != expected_members {
-        return Err(RepoToolError::Violation(
-            "Workspace membership changed; review the architecture guard explicitly.".into(),
-        ));
+        return Err(RepoToolError::Violation(format!(
+            "Workspace membership changed under {}: missing {:?}, unexpected {:?}",
+            rust_root.display(),
+            expected_members
+                .difference(&actual_members)
+                .collect::<Vec<_>>(),
+            actual_members
+                .difference(&expected_members)
+                .collect::<Vec<_>>()
+        )));
     }
 
     let mut allowed_map: BTreeMap<&str, BTreeSet<(&str, &str)>> = BTreeMap::new();
@@ -119,12 +126,10 @@ pub fn validate_packages(
                     "Dependency is not the intended local package: {name} -> {target}"
                 )));
             }
-            if let Some(target_key) = packages.keys().find(|k| k.as_str() == target) {
-                edges
-                    .entry(name.as_str())
-                    .or_default()
-                    .insert(target_key.as_str());
-            }
+            let (target_key, _) = packages.get_key_value(target).ok_or_else(|| {
+                RepoToolError::Violation(format!("Unknown local dependency: {name} -> {target}"))
+            })?;
+            edges.entry(name.as_str()).or_default().insert(target_key);
         }
     }
 
@@ -185,30 +190,44 @@ pub fn validate_packages(
         ));
     }
 
-    if let Some(web) = packages.get("forge-portal-web") {
-        if !feature_list(web, "default").is_empty() {
-            return Err(RepoToolError::Violation(
-                "Portal WASM must not enable native hosting or asset generation by default".into(),
-            ));
+    // Cargo tree runs with --no-default-features. Check the published defaults
+    // independently so they cannot enable a server, cook or generator unnoticed.
+    for name in [
+        "forge-ui",
+        "forge-ui-web",
+        "forge-web-host",
+        "forge-portal-web",
+        "forge-studio",
+        "forge-playtest-web",
+        "forge-game-engine",
+        "forge-game-scout",
+    ] {
+        if !feature_list(&packages[name], "default").is_empty() {
+            return Err(RepoToolError::Violation(format!(
+                "{name} must keep its portable or minimal default feature set empty"
+            )));
         }
-        for dep in deps_of(web) {
-            let name = dep.get("name").and_then(Value::as_str).unwrap_or("");
-            let normal = dep
-                .get("kind")
-                .and_then(Value::as_str)
-                .is_none_or(|k| k == "normal");
-            if normal
-                && matches!(
-                    name,
-                    "forge-core" | "forge-ide" | "forge-web-host" | "forge-playtest-web" | "sha2"
-                )
-                && dep.get("optional").and_then(Value::as_bool) != Some(true)
-            {
-                return Err(RepoToolError::Violation(
-                    "Native host or asset dependency leaked into the portable Portal default"
-                        .into(),
-                ));
-            }
+    }
+
+    let web = &packages["forge-portal-web"];
+    validate_portal_mount(web, "studio-mount", "forge-studio", &["relay"])?;
+    validate_portal_mount(web, "playtest-mount", "forge-playtest-web", &[])?;
+    for dep in deps_of(web) {
+        let name = dep.get("name").and_then(Value::as_str).unwrap_or("");
+        let normal = dep
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_none_or(|k| k == "normal");
+        if normal
+            && matches!(
+                name,
+                "forge-core" | "forge-ide" | "forge-web-host" | "forge-playtest-web" | "sha2"
+            )
+            && dep.get("optional").and_then(Value::as_bool) != Some(true)
+        {
+            return Err(RepoToolError::Violation(
+                "Native host or asset dependency leaked into the portable Portal default".into(),
+            ));
         }
     }
 
@@ -348,6 +367,52 @@ pub fn validate_packages(
         visit_dag(name.as_str(), &edges, &mut visiting, &mut visited)?;
     }
 
+    Ok(())
+}
+
+// A mount uses portable routes at runtime and asset generation at build time.
+// A normal-only tree cannot detect a changed build dependency or its feature flags.
+fn validate_portal_mount(
+    portal: &Value,
+    feature: &str,
+    package: &str,
+    runtime_features: &[&str],
+) -> Result<(), RepoToolError> {
+    let enabled: BTreeSet<_> = feature_list(portal, feature).into_iter().collect();
+    let capability = format!("dep:{package}");
+    if enabled != BTreeSet::from(["host", capability.as_str()]) {
+        return Err(RepoToolError::Violation(format!(
+            "Portal {feature} must enable its host and {package}"
+        )));
+    }
+    for (kind, expected) in [
+        ("normal", runtime_features),
+        ("build", &["build-assets"][..]),
+    ] {
+        let declarations: Vec<_> = deps_of(portal)
+            .iter()
+            .filter(|dep| {
+                dep["name"] == package && dep["kind"].as_str().unwrap_or("normal") == kind
+            })
+            .collect();
+        if let [dep] = declarations.as_slice() {
+            let features = dep["features"].as_array().map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<BTreeSet<_>>()
+            });
+            if dep["optional"] == true
+                && dep["target"].is_null()
+                && features == Some(expected.iter().copied().collect())
+            {
+                continue;
+            }
+        }
+        return Err(RepoToolError::Violation(format!(
+            "Portal {feature} requires one optional {kind} declaration of {package} with features {expected:?}"
+        )));
+    }
     Ok(())
 }
 

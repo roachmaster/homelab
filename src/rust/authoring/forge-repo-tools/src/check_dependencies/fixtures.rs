@@ -160,255 +160,78 @@ pub(super) fn verify_negative_fixtures(
             fixtures.push(("host capability enabled in portable Portal default", bad));
         }
     }
-    {
+    for (source, target, label) in [
+        ("forge-ui", "forge-ide", "UI to IDE edge"),
+        (
+            "forge-web-host",
+            "forge-postgres",
+            "generic host to database edge",
+        ),
+        (
+            "forge-asset-pipeline",
+            "forge-game-scout",
+            "asset cooker to game title edge",
+        ),
+        (
+            "forge-portal-web",
+            "forge-game-engine",
+            "Portal to game engine edge",
+        ),
+        ("forge-ui", "forge-game-engine", "UI to game engine edge"),
+        ("forge-game-engine", "forge-ui", "game engine to UI edge"),
+    ] {
         let mut bad = packages.clone();
-        if !bad.contains_key("forge-ui") {
-            bad.insert(
-                "forge-ui".into(),
-                json!({
-                    "name": "forge-ui",
-                    "manifest_path": rust_root.join("ui/forge-ui/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-ui", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-ui").unwrap()["dependencies"]
+        let target_path = packages[target]["manifest_path"]
+            .as_str()
+            .and_then(|p| Path::new(p).parent())
+            .ok_or_else(|| RepoToolError::Parse(format!("Missing manifest path for {target}")))?;
+        bad.get_mut(source).unwrap()["dependencies"]
             .as_array_mut()
             .unwrap()
             .push(json!({
-                "name": "forge-ide",
+                "name": target,
                 "kind": null,
-                "path": rust_root.join("ide/forge-ide").to_string_lossy(),
-                "optional": false
+                "path": target_path,
+                "optional": false,
             }));
-        fixtures.push(("forge-ui to forge-ide edge", bad));
+        fixtures.push((label, bad));
     }
-    {
+    for (source, target) in [
+        ("forge-web-host", "rustls"),
+        ("forge-game-engine", "serde"),
+        ("forge-portal-web", "sha2"),
+    ] {
         let mut bad = packages.clone();
-        if !bad.contains_key("forge-web-host") {
-            bad.insert(
-                "forge-web-host".into(),
-                json!({
-                    "name": "forge-web-host",
-                    "manifest_path": rust_root.join("ui/forge-web-host/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-web-host", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-web-host").unwrap()["dependencies"]
+        bad.get_mut(source).unwrap()["dependencies"]
             .as_array_mut()
             .unwrap()
             .push(json!({
-                "name": "forge-postgres",
-                "kind": null,
-                "path": rust_root.join("runtime/forge-postgres").to_string_lossy(),
-                "optional": false
-            }));
-        fixtures.push(("forge-web-host to forge-postgres edge", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        if !bad.contains_key("forge-web-host") {
-            bad.insert(
-                "forge-web-host".into(),
-                json!({
-                    "name": "forge-web-host",
-                    "manifest_path": rust_root.join("ui/forge-web-host/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-web-host", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-web-host").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": "rustls",
-                "kind": null,
-                "source": "registry+https://github.com/rust-lang/crates.io-index",
-                "optional": false
-            }));
-        fixtures.push(("forge-web-host to rustls edge", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        if !bad.contains_key("forge-game-engine") {
-            bad.insert(
-                "forge-game-engine".into(),
-                json!({
-                    "name": "forge-game-engine",
-                    "manifest_path": rust_root.join("game/forge-game-engine/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-game-engine", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-game-engine").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": "serde",
-                "kind": null,
-                "source": "registry+https://github.com/rust-lang/crates.io-index",
-                "optional": false
-            }));
-        fixtures.push(("forge-game-engine to serde edge", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        if !bad.contains_key("forge-asset-pipeline") {
-            bad.insert(
-                "forge-asset-pipeline".into(),
-                json!({
-                    "name": "forge-asset-pipeline",
-                    "manifest_path": rust_root.join("game/forge-asset-pipeline/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-asset-pipeline", "kind": ["lib"] }]
-                }),
-            );
-        }
-        if !bad.contains_key("forge-game-scout") {
-            bad.insert(
-                "forge-game-scout".into(),
-                json!({
-                    "name": "forge-game-scout",
-                    "manifest_path": rust_root.join("applications/forge-game-scout/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-game-scout", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-asset-pipeline").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": "forge-game-scout",
-                "kind": null,
-                "path": rust_root.join("applications/forge-game-scout").to_string_lossy(),
-                "optional": false
-            }));
-        fixtures.push(("forge-asset-pipeline to forge-game-scout edge", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        if !bad.contains_key("forge-portal-web") {
-            bad.insert(
-                "forge-portal-web".into(),
-                json!({
-                    "name": "forge-portal-web",
-                    "manifest_path": rust_root.join("applications/forge-portal-web/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-portal-web", "kind": ["lib"] }]
-                }),
-            );
-        }
-        if !bad.contains_key("forge-game-engine") {
-            bad.insert(
-                "forge-game-engine".into(),
-                json!({
-                    "name": "forge-game-engine",
-                    "manifest_path": rust_root.join("game/forge-game-engine/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-game-engine", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-portal-web").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": "forge-game-engine",
-                "kind": null,
-                "target": "cfg(target_arch = \"wasm32\")",
-                "path": rust_root.join("game/forge-game-engine").to_string_lossy(),
-                "optional": false
-            }));
-        fixtures.push(("forge-portal-web (wasm32) to forge-game-engine edge", bad));
-    }
-    {
-        let mut bad = packages.clone();
-        if !bad.contains_key("forge-portal-web") {
-            bad.insert(
-                "forge-portal-web".into(),
-                json!({
-                    "name": "forge-portal-web",
-                    "manifest_path": rust_root.join("applications/forge-portal-web/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-portal-web", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-portal-web").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": "sha2",
+                "name": target,
                 "kind": null,
                 "target": "cfg(target_arch = \"wasm32\")",
                 "source": "registry+https://github.com/rust-lang/crates.io-index",
-                "optional": false
+                "optional": false,
             }));
-        fixtures.push(("forge-portal-web (wasm32) to sha2 edge", bad));
+        fixtures.push(("unapproved target dependency", bad));
     }
-    {
+    for (kind, features, label) in [
+        ("build", json!([]), "missing Studio build-time generator"),
+        (
+            "normal",
+            json!(["server"]),
+            "private Studio server activated by Portal",
+        ),
+    ] {
         let mut bad = packages.clone();
-        if !bad.contains_key("forge-ui") {
-            bad.insert(
-                "forge-ui".into(),
-                json!({
-                    "name": "forge-ui",
-                    "manifest_path": rust_root.join("ui/forge-ui/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-ui", "kind": ["lib"] }]
-                }),
-            );
-        }
-        if !bad.contains_key("forge-game-engine") {
-            bad.insert(
-                "forge-game-engine".into(),
-                json!({
-                    "name": "forge-game-engine",
-                    "manifest_path": rust_root.join("game/forge-game-engine/Cargo.toml").to_string_lossy(),
-                    "dependencies": [],
-                    "features": { "default": [] },
-                    "targets": [{ "name": "forge-game-engine", "kind": ["lib"] }]
-                }),
-            );
-        }
-        bad.get_mut("forge-ui").unwrap()["dependencies"]
+        let deps = bad.get_mut("forge-portal-web").unwrap()["dependencies"]
             .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": "forge-game-engine",
-                "kind": null,
-                "path": rust_root.join("game/forge-game-engine").to_string_lossy(),
-                "optional": false
-            }));
-        bad.get_mut("forge-game-engine").unwrap()["dependencies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({
-                "name": "forge-ui",
-                "kind": null,
-                "path": rust_root.join("ui/forge-ui").to_string_lossy(),
-                "optional": false
-            }));
-        fixtures.push((
-            "bidirectional ui/game edge (forge-ui <-> forge-game-engine)",
-            bad,
-        ));
+            .unwrap();
+        let dep = deps
+            .iter_mut()
+            .find(|d| d["name"] == "forge-studio" && d["kind"].as_str().unwrap_or("normal") == kind)
+            .unwrap();
+        dep["features"] = features;
+        fixtures.push((label, bad));
     }
 
     let count = fixtures.len();

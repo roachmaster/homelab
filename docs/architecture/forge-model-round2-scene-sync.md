@@ -7,7 +7,7 @@
 
 1. **Pin generator input to `src/rust/authoring/forge-scene/`:**
    - Replace the standalone `Via<Provider, Value>` templates in `~/forge-model/distill/scene/templates/` with the workspace's canonical `src/rust/authoring/forge-scene/templates/scene.rs.forge` and `src/rust/authoring/forge-scene/schemas/scene.schema.json`.
-   - Render each of the 30 training domain YAMLs (and 7 held-out eval YAMLs: `sensors`, `tickets`, `weather`, `shipping`, `calendars`, `lab_instruments`, `drones`) using `cargo run --manifest-path src/rust/Cargo.toml -p forge-scene -- render <scene.yaml> <out.rs>`.
+   - Render each of the 30 training domain YAMLs (and 7 held-out eval YAMLs: `sensors`, `tickets`, `weather`, `shipping`, `calendars`, `lab_instruments`, `drones`) using `cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-scene -- render <scene.yaml> <out.rs>`.
 2. **Gate every rendered domain against real `forge-core` + `forge-foundation`:**
    - Compile and run `cargo test -D warnings` on each rendered domain against path dependencies `forge-core` and `forge-foundation` (matching `src/rust/authoring/forge-scene/generated/dog.rs`).
    - Require `30/30` pass before emitting rows into `data-scene-v2/`.

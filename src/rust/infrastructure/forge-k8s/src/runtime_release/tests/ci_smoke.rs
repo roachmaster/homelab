@@ -147,6 +147,7 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
         sha256: "d".repeat(64),
     };
     let build = CompletedBuild {
+        canonical_paths: false,
         peers: false,
         uid: "job-id".into(),
         image: format!("localhost/forge-base@sha256:{}", "e".repeat(64)),

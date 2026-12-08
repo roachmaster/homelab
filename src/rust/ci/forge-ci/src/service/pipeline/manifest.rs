@@ -5,8 +5,8 @@
 //! (`<profile>:<scope>`) for unmodified `forge-native-ci-check` interop.
 
 use forge_ci_common::native_policy::{
-    native_coverage, native_gate_contract, native_manifest_sha256, native_phases_for_scope,
-    native_policy_sha256, NATIVE_PROFILE,
+    native_coverage, native_gate_contract, native_manifest_sha256_for_policy,
+    native_phases_for_scope, native_policy_sha256, NATIVE_PROFILE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -93,6 +93,14 @@ pub fn build_manifest_contract(
     profile: &str,
     branch_scope: &str,
 ) -> Result<ManifestContract, ManifestError> {
+    build_manifest_for_policy(profile, branch_scope, &native_policy_sha256())
+}
+
+pub(crate) fn build_manifest_for_policy(
+    profile: &str,
+    branch_scope: &str,
+    policy_sha256: &str,
+) -> Result<ManifestContract, ManifestError> {
     if profile != NATIVE_PROFILE {
         return Err(ManifestError::UnsupportedProfile(profile.to_string()));
     }
@@ -102,17 +110,16 @@ pub fn build_manifest_contract(
         .map_err(|_| ManifestError::InvalidScope(branch_scope.into()))?;
     let coverage = native_coverage(branch_scope)
         .map_err(|_| ManifestError::InvalidScope(branch_scope.into()))?;
-    let policy_sha256 = native_policy_sha256();
     let requires_real_db = coverage["database"].as_str() == Some("required_zero_skips");
     let requires_browser = coverage["browser"].as_str() == Some("required");
-    let gate_manifest_sha256 = native_manifest_sha256(branch_scope)
-        .map_err(|_| ManifestError::InvalidScope(branch_scope.into()))?;
+    let gate_manifest_sha256 = native_manifest_sha256_for_policy(branch_scope, policy_sha256)
+        .map_err(ManifestError::InvalidDigest)?;
 
     Ok(ManifestContract {
         verification_profile: NATIVE_PROFILE.to_string(),
         branch_scope: branch_scope.to_string(),
         gate_profile_ref,
-        policy_sha256,
+        policy_sha256: policy_sha256.into(),
         gate_manifest_sha256,
         stage_count: phases.len(),
         requires_real_db,

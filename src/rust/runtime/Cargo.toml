@@ -1,0 +1,23 @@
+[workspace]
+members = [
+    "forge-jobs",
+    "forge-postgres",
+    "forge-usage",
+    "forge-work",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+forge-ci-common = { path = "../ci/forge-ci-common", default-features = false }
+forge-core = { path = "../kernel/forge-core" }
+forge-macros = { path = "../kernel/forge-macros" }
+forge-work = { path = "forge-work" }
+forge-usage = { path = "forge-usage" }

@@ -1,4 +1,5 @@
-# Production Forge CI v4. Apply as cicd/forge-ci.
+# Retained single-root Mission Control pins. For rollback select workspaceLayout=single.
+# Peer rollforward requires the qualified CI executable and installed native pipeline pins.
 image: localhost/forge-native-ci@sha256:653d2b38234750eb7e02d5368e8d40cf6c483957b2d2155c3bc1784e9ca25e95
 release:
   sourceRef: refs/heads/main

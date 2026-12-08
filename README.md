@@ -66,7 +66,7 @@ describes factory/provider assembly, token authentication and command admission.
 From the repository root with stable Rust, GNU Make and Python 3.9+. UI generation/CI also requires Node20+ and the `wasm32-unknown-unknown` Rust target:
 
 ```bash
-cargo fetch --manifest-path src/rust/Cargo.toml --locked # once for dependencies
+make fetch-locked # once for dependencies
 make                         # discover the available targets
 make run ARGS='node.info'
 make run ARGS='disk.list --help' # typed command arguments and defaults
@@ -155,7 +155,7 @@ task/description/bridge wiring without forcing I/O or transport:
 ```bash
 make test PACKAGE=forge-template
 make template ARGS='render --template "Hello, {{name.to_uppercase()}}!" --text name=Forge'
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-template --example registered_render
+cargo run --manifest-path src/rust/kernel/Cargo.toml --offline --locked -p forge-template --example registered_render
 ```
 
 ### Template architecture and render flow
@@ -179,7 +179,7 @@ methods, types, modules, spans and line counts are inspected with a real parser;
 this is not type checking or a full expression AST.
 
 ```bash
-cargo fetch --manifest-path src/rust/Cargo.toml --locked # first dependency setup
+make fetch-locked # first dependency setup
 make ide ARGS='inspect src/rust/kernel/forge-core'
 ```
 

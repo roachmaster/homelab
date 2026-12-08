@@ -1,14 +1,10 @@
 # Rust sub-compartment status
 
-The single Cargo workspace under `src/rust/` owns **31 packages in ten directories**.
-Twelve packages have moved since the PR #113 baseline. The root manifest
-and lockfile still govern every shipping package.
-The directory index records the ten intended workspace roots. Step 4 of the
-migration plan gives each root its own manifest and lockfile.
+The shipping Rust checkout has **31 packages in ten Cargo workspaces across four tiers**. Each peer owns its manifest and lockfile. The top-level Makefile selects all peers by default. The production graph has 20 direct cross-workspace pairs, including five whose declarations are exclusively optional.
 
 [Directory index](../../src/rust/workspaces.yaml) · [Migration plan](peer-workspace-migration-plan.md)
 
-[Workspace manifest](../../src/rust/Cargo.toml) · [Master plan](https://docs.google.com/document/d/1zBJfKS6j4k4ojddw8qufLsuYXlNMA5WfQFZ-NM1JV08/edit?usp=drivesdk) · [Target dependency profiles](https://drive.google.com/file/d/1Mf7Mva6Y4tU0HX1AyfpqzyKtHA7OHsIz/view?usp=drivesdk)
+[Master plan](https://docs.google.com/document/d/1zBJfKS6j4k4ojddw8qufLsuYXlNMA5WfQFZ-NM1JV08/edit?usp=drivesdk) · [Target dependency profiles](https://drive.google.com/file/d/1Mf7Mva6Y4tU0HX1AyfpqzyKtHA7OHsIz/view?usp=drivesdk)
 
 ## Workspace inventory
 
@@ -98,7 +94,7 @@ receipt remain operator work.
 
 ## Dependency policy and remaining acceptance work
 
-1. **Reconcile Wave 2C against the actual graph.** The master plan says 28 consumer profiles. Its companion YAML defines 29 distinct configurations. All 29 now resolve in locked, offline Cargo trees. Twenty-five satisfy their target assertions. In `forge-web-host`, the target expects `forge-ui`, `forge-ui-web`, Hyper and Tokio. In `forge-studio/server`, it expects `forge-web-host`. In both Portal native configurations (`host` and `host,playtest-mount`), it expects `forge-template` as a normal dependency. Those dependencies are absent in the measured profiles. Decide whether each belongs in its consumer, then update membership, edges, consumer checks and the playtest WASM delta in the separately maintained live policy. Its old membership currently prevents the repository dependency gate from passing. Re-run the negative fixtures and record the resulting graph. [Live dependency policy](../../src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml)
+1. **Keep the dependency gate green.** The live policy now covers all 31 members, 138 local declarations by dependency kind and 40 consumer profiles. The ten-root cutover preserves the locked dependency and feature trees. The migration plan records why the generic host, Studio server and two native Portal profiles exclude the four originally proposed dependencies. [Policy](../../src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml) · [Profile dispositions](peer-workspace-migration-plan.md#verify-the-shipping-checkout)
 2. **Prove game and browser compatibility.** Run both independent WASM harnesses and the browser journey, compare FGS1, FGT1, FGP1, FGC1 and FGR1 output and replay behavior with the pre-split implementation, and exercise the independent title through cooking and replay. The eight relocated Scout art and level inputs have identical Git blob contents to main. Static type checks and identical inputs do not establish replay parity. [Scout wire harness](../../src/rust/applications/forge-game-scout/tests/playtest-wire.mjs) · [Portal worker harness](../../src/rust/applications/forge-portal-web/tests/wasm_abi.mjs)
 3. **Complete the Studio worker and bind the three sagas.** Package and serve the compiled Studio WASM alongside its generated page, then exercise its browser flows. Record the standalone web dispatch, second-game replay and signed Studio preview scenarios against the same revision, with their observed assertions. [Studio bundle](../../src/rust/applications/forge-studio/src/ui/page.rs) · [FORGE_BDD receipt criteria](forge-bdd-saga-receipts.md)
 4. **Collect integrated Wave 3 evidence.** Run the offline Linux and macOS gates, locked workspace tests, dependency and boot checks, UI QA and branch backend suites. Record the source revision, flags, platform, failures or skips and artifacts for each run. PR #112 recorded type checks for selected targets.

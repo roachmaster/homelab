@@ -5,7 +5,7 @@
 use forge_ci::service::boot::{register as register_service, RunningCiService};
 use forge_ci::service::config::{load_config_file, ServiceMode};
 use forge_ci::service::http::token_fingerprint;
-use forge_ci_common::native_policy::{native_policy_sha256, NATIVE_PROFILE};
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 use forge_ci_common::pipeline_policy::PIPELINE_PROFILE;
 use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
 use forge_clients::fs::{FsConfig, FsService, SystemFsClient};
@@ -75,7 +75,7 @@ fn run_daemon() -> Result<(), String> {
             "mode": cfg.mode,
             "pipeline_plan_profile": PIPELINE_PROFILE,
             "verification_profile": verifies.then_some(NATIVE_PROFILE),
-            "policy_sha256": verifies.then(native_policy_sha256),
+            "policy_sha256": verifies.then_some(cfg.policy_sha256.as_str()),
         })
     );
 

@@ -2,7 +2,7 @@ use super::*;
 use crate::work_config::rejected_reason;
 use crate::work_error::WorkError;
 use crate::work_types::ControlOutcome;
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::fixtures::summary;

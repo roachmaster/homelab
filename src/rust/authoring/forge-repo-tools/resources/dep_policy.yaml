@@ -1,258 +1,268 @@
+# Declared edges are reviewed by dependency kind, including target-specific declarations.
 allowed_edges:
-  - { source: forge-ci-verifier, target: forge-core, kind: normal }
-  - { source: forge-ci-verifier, target: forge-ci-common, kind: normal }
-  - { source: forge-ci-verifier, target: forge-scene, kind: dev }
-  - { source: forge-ci-service, target: forge-core, kind: normal }
-  - { source: forge-mcp-db, target: forge-clients, kind: normal }
-  - { source: forge-ide-web-host, target: forge-clients, kind: normal }
-  - { source: forge-ci-service, target: forge-clients, kind: normal }
-  - { source: forge-ci-service, target: forge-clients, kind: dev }
-  - { source: forge-ci-service, target: forge-ci-common, kind: normal }
-  - { source: forge-ci-service, target: forge-scene, kind: dev }
-  - { source: forge-k8s, target: forge-core, kind: normal }
-  - { source: forge-k8s, target: forge-macros, kind: normal }
-  - { source: forge-k8s, target: forge-clients, kind: normal }
-  - { source: forge-k8s, target: forge-ci-common, kind: normal }
-  - { source: forge-k8s, target: forge-clients, kind: dev }
-  - { source: forge-ci-common, target: forge-core, kind: normal }
-  - { source: forge-ci-common, target: forge-macros, kind: normal }
-  - { source: forge-ci-common, target: forge-clients, kind: normal }
-  - { source: forge-ci-common, target: forge-clients, kind: dev }
-  - { source: forge-usage, target: forge-core, kind: normal }
-  - { source: forge-portal-release-actor, target: forge-core, kind: normal }
-  - { source: forge-portal-release-actor, target: forge-ci-common, kind: normal }
-  - { source: forge-portal-release-actor, target: forge-clients, kind: normal }
-  - { source: forge-portal-release-actor, target: forge-clients, kind: dev }
-  - { source: forge-portal-release-actor, target: forge-scene, kind: dev }
-  - { source: forge-agent-driver, target: forge-core, kind: normal }
-  - { source: forge-agent-driver, target: forge-clients, kind: normal }
-  - { source: forge-agent-driver, target: forge-clients, kind: dev }
-  - { source: forge-agent-driver, target: forge-scene, kind: dev }
-  - { source: forge-services, target: forge-core, kind: normal }
-  - { source: forge-services, target: forge-clients, kind: normal }
-  - { source: forge-services, target: forge-clients, kind: dev }
-  - { source: forge-services, target: forge-scene, kind: dev }
-  - { source: forge-studio, target: forge-core, kind: normal }
-  - { source: forge-studio, target: forge-postgres, kind: normal }
-  - { source: forge-studio, target: forge-clients, kind: normal }
-  - { source: forge-studio, target: forge-clients, kind: dev }
-  - { source: forge-studio, target: forge-scene, kind: dev }
-  - { source: forge-clients, target: forge-core, kind: normal }
-  - { source: forge-clients, target: forge-macros, kind: normal }
-  - { source: forge-mcp-db, target: forge-core, kind: normal }
-  - { source: forge-mcp-db, target: forge-mcp, kind: normal }
-  - { source: forge-mcp-db, target: forge-macros, kind: normal }
-  - { source: forge-mcp-db, target: forge-postgres, kind: normal }
-  - { source: forge-mcp-db, target: forge-postgres, kind: dev }
-  - { source: forge-ide-ui, target: forge-macros, kind: normal }
-  - { source: forge-ide-ui, target: forge-ui, kind: normal }
-  - { source: forge-ide-web, target: forge-ide-ui, kind: normal }
-  - { source: forge-ide-web, target: forge-ui-web, kind: normal }
-  - { source: forge-ide-web, target: forge-core, kind: normal }
-  - { source: forge-ide-web, target: forge-template, kind: normal }
-  - { source: forge-ide-web, target: forge-game-runtime, kind: normal }
-  - { source: forge-ui, target: forge-macros, kind: normal }
-  - { source: forge-ui-web, target: forge-ui, kind: normal }
-  - { source: forge-ui-web, target: forge-core, kind: normal }
-  - { source: forge-ui-web, target: forge-template, kind: normal }
-  - { source: forge-ide-web-host, target: forge-core, kind: normal }
-  - { source: forge-ide-web-host, target: forge-macros, kind: normal }
-  - { source: forge-ide-web-host, target: forge-ide, kind: normal }
-  - { source: forge-ide-web-host, target: forge-ide-ui, kind: normal }
-  - { source: forge-ide-web-host, target: forge-remote, kind: normal }
-  - { source: forge-ide-web-host, target: forge-remote-https, kind: normal }
-  - { source: forge-ide-web-host, target: forge-ide-ui, kind: build }
-  - { source: forge-ide-web-host, target: forge-scene, kind: dev }
-  - { source: forge-jobs, target: forge-core, kind: normal }
-  - { source: forge-foundation, target: forge-core, kind: normal }
-  - { source: forge-scene, target: forge-template, kind: normal }
-  - { source: forge-scene, target: forge-ci-service, kind: dev }
-  - { source: forge-scene, target: forge-k8s, kind: dev }
-  - { source: forge-scene, target: forge-mcp-db, kind: dev }
-  - { source: forge-scene, target: forge-postgres, kind: dev }
-  - { source: forge-scene, target: forge-core, kind: dev }
-  - { source: forge-scene, target: forge-foundation, kind: dev }
-  - { source: forge-scene, target: forge-jobs, kind: dev }
-  - { source: forge-scene, target: forge-ci-common, kind: dev }
-  - { source: forge-scene, target: forge-local, kind: dev }
-  - { source: forge-scene, target: forge-mcp, kind: dev }
-  - { source: forge-scene, target: forge-mcp-host, kind: dev }
-  - { source: forge-scene, target: forge-work-worker, kind: dev }
-  - { source: forge-scene, target: forge-work, kind: dev }
-  - { source: forge-scene, target: forge-work-publication, kind: dev }
-  - { source: forge-scene, target: forge-usage, kind: dev }
-  - { source: forge-scene, target: forge-repo-tools, kind: dev }
-  - { source: forge-scene, target: forge-clients, kind: dev }
-  - { source: forge-agent, target: forge-scene, kind: dev }
-  - { source: forge-agent, target: forge-ide-web-host, kind: dev }
-  - { source: forge-agent, target: forge-core, kind: normal }
-  - { source: forge-agent, target: forge-macros, kind: normal }
+  - { source: forge-agent, target: forge-clients, kind: dev }
   - { source: forge-agent, target: forge-clients, kind: normal }
+  - { source: forge-agent, target: forge-core, kind: normal }
   - { source: forge-agent, target: forge-ide, kind: normal }
+  - { source: forge-agent, target: forge-macros, kind: normal }
+  - { source: forge-agent, target: forge-portal-web, kind: dev }
   - { source: forge-agent, target: forge-remote, kind: normal }
   - { source: forge-agent, target: forge-remote-https, kind: normal }
-  - { source: forge-remote, target: forge-core, kind: normal }
-  - { source: forge-remote-https, target: forge-remote, kind: normal }
-  - { source: forge-remote-https, target: forge-core, kind: normal }
-  - { source: forge-remote-https, target: forge-ide, kind: normal }
-  - { source: forge-remote-https, target: forge-clients, kind: dev }
-  - { source: forge-remote-https, target: forge-core, kind: dev }
+  - { source: forge-agent, target: forge-scene, kind: dev }
+  - { source: forge-asset-pipeline, target: forge-clients, kind: dev }
+  - { source: forge-asset-pipeline, target: forge-clients, kind: normal }
+  - { source: forge-asset-pipeline, target: forge-core, kind: normal }
+  - { source: forge-asset-pipeline, target: forge-scene, kind: dev }
+  - { source: forge-ci, target: forge-ci-common, kind: normal }
+  - { source: forge-ci, target: forge-clients, kind: dev }
+  - { source: forge-ci, target: forge-clients, kind: normal }
+  - { source: forge-ci, target: forge-core, kind: normal }
+  - { source: forge-ci, target: forge-scene, kind: dev }
+  - { source: forge-ci, target: forge-work, kind: dev }
+  - { source: forge-ci-common, target: forge-clients, kind: dev }
+  - { source: forge-ci-common, target: forge-clients, kind: normal }
+  - { source: forge-ci-common, target: forge-core, kind: normal }
+  - { source: forge-ci-common, target: forge-macros, kind: normal }
+  - { source: forge-clients, target: forge-core, kind: normal }
+  - { source: forge-clients, target: forge-macros, kind: normal }
+  - { source: forge-doc-tools, target: forge-clients, kind: dev }
+  - { source: forge-doc-tools, target: forge-clients, kind: normal }
+  - { source: forge-doc-tools, target: forge-core, kind: normal }
+  - { source: forge-doc-tools, target: forge-scene, kind: dev }
+  - { source: forge-foundation, target: forge-core, kind: normal }
+  - { source: forge-game-scout, target: forge-asset-pipeline, kind: normal }
+  - { source: forge-game-scout, target: forge-core, kind: normal }
+  - { source: forge-game-scout, target: forge-game-engine, kind: normal }
+  - { source: forge-game-scout, target: forge-playtest-web, kind: normal }
+  - { source: forge-game-scout, target: forge-scene, kind: dev }
+  - { source: forge-host, target: forge-ci-common, kind: normal }
+  - { source: forge-host, target: forge-clients, kind: dev }
+  - { source: forge-host, target: forge-clients, kind: normal }
+  - { source: forge-host, target: forge-core, kind: normal }
+  - { source: forge-host, target: forge-mcp, kind: dev }
+  - { source: forge-host, target: forge-postgres, kind: dev }
+  - { source: forge-host, target: forge-postgres, kind: normal }
+  - { source: forge-host, target: forge-scene, kind: dev }
+  - { source: forge-host, target: forge-usage, kind: normal }
+  - { source: forge-host, target: forge-work, kind: dev }
+  - { source: forge-host, target: forge-work, kind: normal }
   - { source: forge-ide, target: forge-core, kind: normal }
   - { source: forge-ide, target: forge-macros, kind: normal }
   - { source: forge-ide, target: forge-remote, kind: normal }
-  - { source: forge-template, target: forge-core, kind: normal }
-  - { source: forge-template, target: forge-core, kind: dev }
-  - { source: forge-macros, target: forge-template, kind: normal }
+  - { source: forge-jobs, target: forge-core, kind: normal }
+  - { source: forge-k8s, target: forge-ci-common, kind: normal }
+  - { source: forge-k8s, target: forge-clients, kind: dev }
+  - { source: forge-k8s, target: forge-clients, kind: normal }
+  - { source: forge-k8s, target: forge-core, kind: normal }
+  - { source: forge-k8s, target: forge-macros, kind: normal }
   - { source: forge-local, target: forge-ci-common, kind: normal }
-  - { source: forge-local, target: forge-core, kind: normal }
-  - { source: forge-local, target: forge-macros, kind: normal }
   - { source: forge-local, target: forge-clients, kind: normal }
-  - { source: forge-terminal, target: forge-ci-common, kind: normal }
-  - { source: forge-terminal, target: forge-local, kind: normal }
-  - { source: forge-terminal, target: forge-core, kind: normal }
-  - { source: forge-terminal, target: forge-jobs, kind: normal }
+  - { source: forge-local, target: forge-core, kind: normal }
+  - { source: forge-local, target: forge-jobs, kind: normal }
+  - { source: forge-local, target: forge-macros, kind: normal }
+  - { source: forge-macros, target: forge-template, kind: normal }
+  - { source: forge-mcp, target: forge-clients, kind: normal }
   - { source: forge-mcp, target: forge-core, kind: normal }
-  - { source: forge-mcp-host, target: forge-core, kind: normal }
-  - { source: forge-mcp-host, target: forge-postgres, kind: normal }
-  - { source: forge-mcp-host, target: forge-mcp, kind: normal }
+  - { source: forge-mcp, target: forge-macros, kind: normal }
+  - { source: forge-mcp, target: forge-postgres, kind: dev }
+  - { source: forge-mcp, target: forge-postgres, kind: normal }
+  - { source: forge-playtest-web, target: forge-game-engine, kind: normal }
+  - { source: forge-playtest-web, target: forge-ui, kind: normal }
+  - { source: forge-playtest-web, target: forge-ui-web, kind: normal }
+  - { source: forge-portal-web, target: forge-clients, kind: normal }
+  - { source: forge-portal-web, target: forge-core, kind: normal }
+  - { source: forge-portal-web, target: forge-ide, kind: normal }
+  - { source: forge-portal-web, target: forge-macros, kind: normal }
+  - { source: forge-portal-web, target: forge-playtest-web, kind: build }
+  - { source: forge-portal-web, target: forge-playtest-web, kind: normal }
+  - { source: forge-portal-web, target: forge-remote, kind: normal }
+  - { source: forge-portal-web, target: forge-remote-https, kind: normal }
+  - { source: forge-portal-web, target: forge-scene, kind: dev }
+  - { source: forge-portal-web, target: forge-studio, kind: build }
+  - { source: forge-portal-web, target: forge-studio, kind: normal }
+  - { source: forge-portal-web, target: forge-template, kind: dev }
+  - { source: forge-portal-web, target: forge-ui, kind: build }
+  - { source: forge-portal-web, target: forge-ui, kind: normal }
+  - { source: forge-portal-web, target: forge-ui-web, kind: normal }
+  - { source: forge-portal-web, target: forge-web-host, kind: normal }
+  - { source: forge-postgres, target: forge-ci-common, kind: normal }
+  - { source: forge-postgres, target: forge-clients, kind: dev }
+  - { source: forge-postgres, target: forge-clients, kind: normal }
   - { source: forge-postgres, target: forge-core, kind: normal }
   - { source: forge-postgres, target: forge-macros, kind: normal }
-  - { source: forge-postgres, target: forge-clients, kind: normal }
-  - { source: forge-postgres, target: forge-clients, kind: dev }
-  - { source: forge-postgres, target: forge-work, kind: normal }
-  - { source: forge-postgres, target: forge-work-worker, kind: normal }
-  - { source: forge-postgres, target: forge-work-publication, kind: normal }
-  - { source: forge-postgres, target: forge-ci-common, kind: normal }
   - { source: forge-postgres, target: forge-usage, kind: normal }
-  - { source: forge-work, target: forge-core, kind: normal }
-  - { source: forge-work, target: forge-macros, kind: normal }
-  - { source: forge-work-worker, target: forge-core, kind: normal }
-  - { source: forge-work-worker, target: forge-macros, kind: normal }
-  - { source: forge-work-worker, target: forge-clients, kind: normal }
-  - { source: forge-work-worker, target: forge-clients, kind: dev }
-  - { source: forge-work-worker, target: forge-usage, kind: normal }
-  - { source: forge-work-worker, target: forge-ci-common, kind: normal }
-  - { source: forge-work-publication, target: forge-core, kind: normal }
-  - { source: forge-work-publication, target: forge-macros, kind: normal }
-  - { source: forge-work-publication, target: forge-clients, kind: normal }
-  - { source: forge-work-publication, target: forge-clients, kind: dev }
-  - { source: forge-work-publication, target: forge-work, kind: normal }
-  - { source: forge-work-publication, target: forge-work-worker, kind: normal }
-  - { source: forge-work-publication, target: forge-ci-common, kind: normal }
-  - { source: forge-host, target: forge-clients, kind: normal }
-  - { source: forge-host, target: forge-core, kind: normal }
-  - { source: forge-host, target: forge-work, kind: normal }
-  - { source: forge-host, target: forge-work-worker, kind: normal }
-  - { source: forge-host, target: forge-work-publication, kind: normal }
-  - { source: forge-host, target: forge-ci-common, kind: normal }
-  - { source: forge-host, target: forge-usage, kind: normal }
-  - { source: forge-host, target: forge-postgres, kind: normal }
-  - { source: forge-host, target: forge-postgres, kind: dev }
-  - { source: forge-host, target: forge-mcp-db, kind: dev }
-  - { source: forge-host, target: forge-work, kind: dev }
-  - { source: forge-host, target: forge-scene, kind: dev }
-  - { source: forge-design-forge, target: forge-core, kind: normal }
-  - { source: forge-design-forge, target: forge-scene, kind: dev }
-  - { source: forge-doc-tools, target: forge-core, kind: normal }
-  - { source: forge-doc-tools, target: forge-clients, kind: normal }
-  - { source: forge-doc-tools, target: forge-clients, kind: dev }
-  - { source: forge-doc-tools, target: forge-scene, kind: dev }
-  - { source: forge-asset-cook, target: forge-core, kind: normal }
-  - { source: forge-asset-cook, target: forge-clients, kind: normal }
-  - { source: forge-asset-cook, target: forge-clients, kind: dev }
-  - { source: forge-asset-cook, target: forge-scene, kind: dev }
+  - { source: forge-postgres, target: forge-work, kind: normal }
+  - { source: forge-remote, target: forge-core, kind: normal }
+  - { source: forge-remote-https, target: forge-clients, kind: dev }
+  - { source: forge-remote-https, target: forge-core, kind: dev }
+  - { source: forge-remote-https, target: forge-core, kind: normal }
+  - { source: forge-remote-https, target: forge-ide, kind: normal }
+  - { source: forge-remote-https, target: forge-remote, kind: normal }
+  - { source: forge-repo-tools, target: forge-clients, kind: dev }
+  - { source: forge-repo-tools, target: forge-clients, kind: normal }
   - { source: forge-repo-tools, target: forge-core, kind: normal }
   - { source: forge-repo-tools, target: forge-macros, kind: normal }
-  - { source: forge-repo-tools, target: forge-clients, kind: normal }
-  - { source: forge-repo-tools, target: forge-clients, kind: dev }
-  - { source: forge-hello-service, target: forge-core, kind: normal }
+  - { source: forge-scene, target: forge-ci-common, kind: dev }
+  - { source: forge-scene, target: forge-clients, kind: dev }
+  - { source: forge-scene, target: forge-core, kind: dev }
+  - { source: forge-scene, target: forge-foundation, kind: dev }
+  - { source: forge-scene, target: forge-jobs, kind: dev }
+  - { source: forge-scene, target: forge-k8s, kind: dev }
+  - { source: forge-scene, target: forge-local, kind: dev }
+  - { source: forge-scene, target: forge-mcp, kind: dev }
+  - { source: forge-scene, target: forge-postgres, kind: dev }
+  - { source: forge-scene, target: forge-repo-tools, kind: dev }
+  - { source: forge-scene, target: forge-template, kind: normal }
+  - { source: forge-scene, target: forge-usage, kind: dev }
+  - { source: forge-scene, target: forge-work, kind: dev }
+  - { source: forge-studio, target: forge-clients, kind: dev }
+  - { source: forge-studio, target: forge-clients, kind: normal }
+  - { source: forge-studio, target: forge-core, kind: normal }
+  - { source: forge-studio, target: forge-postgres, kind: normal }
+  - { source: forge-studio, target: forge-scene, kind: dev }
+  - { source: forge-studio, target: forge-ui, kind: normal }
+  - { source: forge-studio, target: forge-ui-web, kind: normal }
+  - { source: forge-template, target: forge-core, kind: dev }
+  - { source: forge-template, target: forge-core, kind: normal }
+  - { source: forge-ui, target: forge-macros, kind: normal }
+  - { source: forge-ui-web, target: forge-core, kind: normal }
+  - { source: forge-ui-web, target: forge-template, kind: normal }
+  - { source: forge-ui-web, target: forge-ui, kind: normal }
+  - { source: forge-usage, target: forge-core, kind: normal }
+  - { source: forge-web-host, target: forge-clients, kind: dev }
+  - { source: forge-web-host, target: forge-clients, kind: normal }
+  - { source: forge-web-host, target: forge-core, kind: normal }
+  - { source: forge-work, target: forge-ci-common, kind: normal }
+  - { source: forge-work, target: forge-clients, kind: dev }
+  - { source: forge-work, target: forge-clients, kind: normal }
+  - { source: forge-work, target: forge-core, kind: normal }
+  - { source: forge-work, target: forge-macros, kind: normal }
+  - { source: forge-work, target: forge-usage, kind: normal }
 
 workspace_members:
-  - forge-ci-verifier
-  - forge-ci-service
-  - forge-k8s
-  - forge-hello-service
-  - forge-ci-common
-  - forge-usage
-  - forge-agent-driver
-  - forge-services
-  - forge-portal-release-actor
-  - forge-studio
-  - forge-mcp-db
-  - forge-ide-ui
-  - forge-ide-web
-  - forge-ide-web-host
-  - forge-ui
-  - forge-ui-web
-  - forge-game-runtime
-  - forge-jobs
-  - forge-core
-  - forge-clients
-  - forge-foundation
-  - forge-scene
   - forge-agent
+  - forge-asset-pipeline
+  - forge-ci
+  - forge-ci-common
+  - forge-clients
+  - forge-core
+  - forge-doc-tools
+  - forge-foundation
+  - forge-game-engine
+  - forge-game-scout
+  - forge-host
+  - forge-ide
+  - forge-jobs
+  - forge-k8s
+  - forge-local
+  - forge-macros
+  - forge-mcp
+  - forge-playtest-web
+  - forge-portal-web
+  - forge-postgres
   - forge-remote
   - forge-remote-https
-  - forge-ide
-  - forge-template
-  - forge-macros
-  - forge-local
-  - forge-terminal
-  - forge-mcp
-  - forge-mcp-host
-  - forge-postgres
-  - forge-work
-  - forge-work-worker
-  - forge-work-publication
-  - forge-host
-  - forge-design-forge
-  - forge-doc-tools
-  - forge-asset-cook
   - forge-repo-tools
+  - forge-scene
+  - forge-studio
+  - forge-template
+  - forge-ui
+  - forge-ui-web
+  - forge-usage
+  - forge-web-host
+  - forge-work
 
 external_allowed:
+  - kind: dev
+    package: forge-agent
+    crates: [nix, rcgen, rustls]
   - kind: normal
-    package: forge-ci-verifier
-    crates: [serde, serde_json, sha2, uuid, nix, ctrlc]
+    package: forge-agent
+    crates: [ctrlc, nix, serde, serde_json, serde_yaml_ng]
   - kind: normal
-    package: forge-ci-service
-    crates: [serde, serde_json, sha2, uuid, ctrlc]
-  - kind: normal
-    package: forge-k8s
-    crates: [serde, serde_json, serde_yaml_ng, sha2, ureq]
-  - kind: normal
-    package: forge-hello-service
-    crates: [serde, serde_json, ctrlc]
-  - kind: normal
-    package: forge-ci-common
-    crates: [serde, serde_json, sha2, url, base64, ureq, nix, serde_yaml_ng]
-  - kind: normal
-    package: forge-usage
+    package: forge-asset-pipeline
     crates: [serde, serde_json, sha2]
   - kind: normal
-    package: forge-agent-driver
-    crates: [serde, serde_json, serde_yaml_ng, nix]
+    package: forge-ci
+    crates: [ctrlc, nix, serde, serde_json, sha2, uuid]
   - kind: normal
-    package: forge-services
-    crates: [serde, serde_yaml_ng, nix]
+    package: forge-ci-common
+    crates: [base64, nix, serde, serde_json, serde_yaml_ng, sha2, ureq, url]
   - kind: normal
-    package: forge-portal-release-actor
-    crates: [serde_json, sha2, nix]
+    package: forge-clients
+    crates: [async-nats, base64, futures-util, nix, ring, serde, serde_json, tokio]
   - kind: normal
-    package: forge-studio
-    crates: [serde, serde_json, sha2, tokio, tokio-postgres, uuid]
+    package: forge-doc-tools
+    crates: [serde, serde_json, sha2, ureq]
   - kind: normal
-    package: forge-mcp-db
-    crates: [serde, serde_json, sha2, base64, tokio, tokio-postgres, rusqlite, nix, uuid, chrono, ureq]
-  - kind: normal
-    package: forge-host
-    crates: [serde_json, ctrlc, ureq]
+    package: forge-game-scout
+    crates: [serde, serde_json]
   - kind: dev
     package: forge-host
     crates: [tokio]
   - kind: normal
-    package: forge-ide-ui
-    crates: [serde]
+    package: forge-host
+    crates: [ctrlc, nix, serde, serde_json, serde_yaml_ng, sha2, ureq]
+  - kind: normal
+    package: forge-ide
+    crates: [cap-fs-ext, cap-std, nix, proc-macro2, quote, serde, serde_json, serde_yaml_ng, sha2, syn]
+  - kind: normal
+    package: forge-jobs
+    crates: [cap-std, serde, serde_json]
+  - kind: normal
+    package: forge-k8s
+    crates: [serde, serde_json, serde_yaml_ng, sha2, ureq]
+  - kind: normal
+    package: forge-local
+    crates: [ctrlc, nix, serde, serde_json]
+  - kind: dev
+    package: forge-macros
+    crates: [trybuild]
+  - kind: normal
+    package: forge-macros
+    crates: [proc-macro2, quote, serde_yaml_ng, syn]
+  - kind: normal
+    package: forge-mcp
+    crates: [axum, base64, chrono, nix, reqwest, rmcp, rusqlite, serde, serde_json, sha2, tokio, tokio-postgres, ureq, uuid]
+  - kind: normal
+    package: forge-playtest-web
+    crates: [serde, serde_json, sha2]
+  - kind: build
+    package: forge-portal-web
+    crates: [serde, serde_json, sha2]
+  - kind: dev
+    package: forge-portal-web
+    crates: [rcgen, serde_yaml_ng]
+  - kind: normal
+    package: forge-portal-web
+    crates: [ctrlc, getrandom, http-body-util, hyper, hyper-util, serde, serde_json, sha2, tokio]
+  - kind: normal
+    package: forge-postgres
+    crates: [bytes, chrono, ctrlc, futures-util, nix, serde_json, sha2, tokio, tokio-postgres, uuid]
+  - kind: dev
+    package: forge-remote-https
+    crates: [rcgen]
+  - kind: normal
+    package: forge-remote-https
+    crates: [http-body-util, hyper, hyper-util, rustls, serde, serde_json, tokio, tokio-rustls]
+  - kind: dev
+    package: forge-repo-tools
+    crates: [toml]
+  - kind: normal
+    package: forge-repo-tools
+    crates: [proc-macro2, quote, serde, serde_json, serde_yaml_ng, sha2, syn, toml]
+  - kind: dev
+    package: forge-scene
+    crates: [base64, rusqlite, tokio, tokio-postgres, uuid]
+  - kind: normal
+    package: forge-scene
+    crates: [serde, serde_json, serde_yaml_ng]
+  - kind: normal
+    package: forge-studio
+    crates: [serde, serde_json, sha2, tokio-postgres, uuid]
+  - kind: dev
+    package: forge-ui
+    crates: [serde_json]
   - kind: normal
     package: forge-ui
     crates: [serde]
@@ -260,92 +270,17 @@ external_allowed:
     package: forge-ui-web
     crates: [serde, serde_json, serde_yaml_ng, sha2]
   - kind: normal
-    package: forge-terminal
-    crates: [ctrlc, nix, serde, serde_json]
+    package: forge-usage
+    crates: [serde, serde_json, sha2]
   - kind: normal
-    package: forge-jobs
-    crates: [cap-std, serde, serde_json]
-  - kind: normal
-    package: forge-scene
-    crates: [serde, serde_json, serde_yaml_ng]
-  - kind: normal
-    package: forge-ide-web
-    crates: [serde, serde_json, serde_yaml_ng, sha2]
-  - kind: normal
-    package: forge-ide-web-host
-    crates: [serde, serde_json, httparse, getrandom, subtle, sha2, ctrlc, hyper, hyper-util, http-body-util, tokio]
-  - kind: normal
-    package: forge-agent
-    crates: [serde, serde_json, ctrlc]
-  - kind: normal
-    package: forge-remote-https
-    crates: [hyper, hyper-util, http-body-util, tokio, tokio-rustls, rustls, serde, serde_json]
-  - kind: normal
-    package: forge-ide
-    crates: [cap-std, cap-fs-ext, syn, proc-macro2, quote, serde, serde_yaml_ng, sha2, nix, serde_json]
-  - kind: normal
-    package: forge-mcp
-    crates: [serde, serde_json]
-  - kind: normal
-    package: forge-mcp-host
-    crates: [tokio, rmcp, serde, serde_json, reqwest, tokio-postgres, uuid, axum]
-  - kind: normal
-    package: forge-postgres
-    crates: [bytes, ctrlc, futures-util, chrono, nix, serde_json, sha2, tokio, tokio-postgres, uuid]
+    package: forge-web-host
+    crates: [getrandom, httparse, serde, serde_json, sha2, subtle]
   - kind: normal
     package: forge-work
-    crates: [serde_json, sha2, uuid]
-  - kind: normal
-    package: forge-clients
-    crates: [async-nats, base64, futures-util, nix, ring, serde, serde_json, tokio]
-  - kind: normal
-    package: forge-work-worker
-    crates: [serde, serde_json, sha2, uuid, nix]
-  - kind: normal
-    package: forge-work-publication
-    crates: [serde, serde_json, sha2, uuid, base64, rustpython-parser]
-  - kind: normal
-    package: forge-design-forge
-    crates: [serde, serde_json, ureq]
-  - kind: normal
-    package: forge-doc-tools
-    crates: [serde, serde_json, sha2]
-  - kind: normal
-    package: forge-asset-cook
-    crates: [serde, serde_json, sha2]
-  - kind: normal
-    package: forge-repo-tools
-    crates: [proc-macro2, quote, serde, serde_json, serde_yaml_ng, sha2, syn]
-  - kind: normal
-    package: forge-macros
-    crates: [proc-macro2, quote, syn, serde_yaml_ng]
-  - kind: dev
-    package: forge-macros
-    crates: [trybuild]
-  - kind: dev
-    package: forge-scene
-    crates: [uuid, tokio, tokio-postgres, base64, rusqlite]
-  - kind: dev
-    package: forge-ide-ui
-    crates: [serde_json]
-  - kind: dev
-    package: forge-ui
-    crates: [serde_json]
-  - kind: dev
-    package: forge-ide-web-host
-    crates: [rcgen]
-  - kind: dev
-    package: forge-agent
-    crates: [rcgen, nix, rustls]
-  - kind: dev
-    package: forge-remote-https
-    crates: [rcgen]
-  - kind: build
-    package: forge-ide-web-host
-    crates: [serde, serde_json, sha2]
+    crates: [base64, nix, rustpython-parser, serde, serde_json, sha2, uuid]
 
 wasm_playtest_profile:
-  - forge-game-runtime
+  - forge-game-engine
   - sha2
   - cfg-if
   - digest
@@ -354,11 +289,7 @@ wasm_playtest_profile:
   - typenum
   - crypto-common
 
-# Consumer profiles: ACTIVE entries below guard crates that exist on current
-# main (39 original crates plus ui/forge-ui and ui/forge-ui-web). Target is 28
-# profiles; this step activates 18 and stages the rest as comments after the
-# active list (see STAGED / PENDING block). Staged crates are never listed as
-# active until they land on main.
+# Target runtime edges are resolved one profile at a time, excluding proc macros.
 consumer_profiles:
   - package: forge-template
     extra_args: []
@@ -372,12 +303,198 @@ consumer_profiles:
       - kind: Exact
         crates: [forge-template, forge-core]
         message: Template CLI must add no crate beyond the core contracts
+  - package: forge-ui
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-ui]
+        message: Portable UI model core must not depend on any runtime, IDE, game, or host Forge crate
+      - kind: RequireAll
+        crates: [serde]
+        message: Portable UI model core requires serde serialization contracts
+      - kind: ForbidAny
+        crates: [serde_json, serde_yaml_ng, sha2, syn, cap-std, tokio, hyper, rustls, tokio-postgres]
+        message: Portable UI model core leaked codec, parser, native I/O, TLS, or database dependencies
+  - package: forge-ui-web
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-ui-web, forge-ui]
+        message: Portable UI WASM worker default must contain only forge-ui-web and forge-ui
+      - kind: RequireAll
+        crates: [serde, serde_json]
+        message: Portable UI WASM worker requires JSON message boundary codecs
+      - kind: ForbidAny
+        crates: [forge-core, forge-template, forge-game-engine, forge-ide, forge-studio, serde_yaml_ng, sha2, cap-std, tokio, hyper, rustls, syn]
+        message: Asset generator, game runtime, or native/IDE dependencies leaked into UI WASM default
+  - package: forge-ui-web
+    extra_args: [--target, wasm32-unknown-unknown]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-ui-web, forge-ui]
+        message: Reusable UI WASM target must not pull game runtime or host crates
+      - kind: ForbidAny
+        crates: [forge-game-engine, forge-playtest-web, forge-game-scout, sha2, serde_yaml_ng, cap-std, tokio, hyper, rustls, syn]
+        message: Reusable UI WASM target leaked playtest digest/engine or native dependencies
+  - package: forge-ui-web
+    extra_args: [--features, build-assets]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-ui-web, forge-ui, forge-core, forge-template]
+        message: UI static asset builder must add only forge-core and forge-template
+      - kind: RequireAll
+        crates: [serde_yaml_ng, sha2]
+        message: UI static asset builder requires YAML schema loader and SHA-256 asset hashing
+      - kind: ForbidAny
+        crates: [forge-ide, forge-game-engine, forge-asset-pipeline, forge-studio, cap-std, tokio, hyper, rustls, syn]
+        message: UI static asset builder leaked IDE, game, or network runtime crates
+  - package: forge-web-host
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-web-host, forge-core, forge-clients]
+        message: Loopback HTTP and session handling require only kernel contracts and system clients
+      - kind: RequireAll
+        crates: [httparse, sha2, subtle, getrandom]
+        message: Loopback HTTP parsing and session tokens require their parser, digest, comparison and entropy primitives
+      - kind: ForbidAny
+        crates: [forge-ide, forge-remote, forge-remote-https, forge-portal-web, forge-game-engine, forge-playtest-web, forge-game-scout, forge-studio, forge-postgres, syn, rustls, tokio-postgres, hyper, tokio]
+        message: Generic web host acquired an application, async transport, TLS or database dependency
+  - package: forge-game-engine
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-game-engine]
+        message: L0 2D game engine must remain std-only with zero external or Forge dependencies
+  - package: forge-game-engine
+    extra_args: [--target, wasm32-unknown-unknown]
+    checks:
+      - kind: Exact
+        crates: [forge-game-engine]
+        message: L0 2D game engine WASM target must remain std-only with zero dependencies
+  - package: forge-asset-pipeline
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-asset-pipeline, forge-core, forge-clients]
+        message: Reusable 2D asset pipeline must depend only on forge-core and forge-clients
+      - kind: RequireAll
+        crates: [serde, serde_json, sha2]
+        message: Asset pipeline requires canonical JSON and SHA-256 manifest digesting
+      - kind: ForbidAny
+        crates: [forge-game-scout, forge-playtest-web, forge-ui, forge-ide, forge-portal-web, forge-studio, forge-postgres, hyper, rustls, syn, tokio-postgres]
+        message: Asset pipeline leaked game title rules, UI, IDE, Studio, or database dependencies
+  - package: forge-playtest-web
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-playtest-web, forge-ui, forge-ui-web]
+        message: Playtest web portable default must depend only on forge-ui and forge-ui-web
+      - kind: RequireAll
+        crates: [serde, serde_json]
+        message: Playtest web portable default requires JSON wire contracts
+      - kind: ForbidAny
+        crates: [forge-game-engine, forge-game-scout, forge-asset-pipeline, forge-ide, forge-portal-web, forge-studio, forge-clients, sha2, serde_yaml_ng, tokio, hyper, rustls, cap-std]
+        message: Playtest web portable default leaked native host, game title, IDE, or WASM-only crates
+  - package: forge-playtest-web
+    extra_args: [--target, wasm32-unknown-unknown]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-playtest-web, forge-ui, forge-ui-web, forge-game-engine]
+        message: Playtest WASM runtime must add only forge-game-engine to portable UI contracts
+      - kind: RequireAll
+        crates: [forge-game-engine, sha2]
+        message: Playtest WASM runtime requires deterministic engine and SHA-256 asset verifier
+      - kind: ForbidAny
+        crates: [forge-game-scout, forge-asset-pipeline, forge-ide, forge-portal-web, forge-studio, forge-clients, serde_yaml_ng, tokio, hyper, rustls, cap-std, syn]
+        message: Playtest WASM runtime leaked title business logic, IDE, or native OS crates
+  - package: forge-playtest-web
+    extra_args: [--features, build-assets]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-playtest-web, forge-ui, forge-ui-web, forge-core, forge-template]
+        message: Playtest static asset emitter must add only forge-core and forge-template
+      - kind: RequireAll
+        crates: [sha2]
+        message: Playtest static asset emitter requires SHA-256 asset integrity digests
+      - kind: ForbidAny
+        crates: [forge-game-scout, forge-ide, forge-portal-web, forge-studio, forge-clients, tokio, hyper, rustls, syn]
+        message: Playtest static asset emitter leaked title rules, IDE, or network crates
+  - package: forge-game-scout
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-game-scout, forge-game-engine]
+        message: Scout default simulation library must remain pure std and forge-game-engine
+  - package: forge-game-scout
+    extra_args: [--features, playtest-wasm, --target, wasm32-unknown-unknown]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-game-scout, forge-game-engine, forge-playtest-web, forge-ui, forge-ui-web]
+        message: Scout playtest WASM target must link only game engine, playtest web, and portable UI
+      - kind: RequireAll
+        crates: [sha2]
+        message: Scout playtest WASM target requires SHA-256 cooked-asset verification
+      - kind: ForbidAny
+        crates: [forge-asset-pipeline, forge-clients, forge-ide, forge-portal-web, forge-studio, forge-postgres, tokio, hyper, rustls, cap-std, nix, syn]
+        message: Scout playtest WASM target leaked native asset cooker, OS clients, IDE, or Studio crates
+  - package: forge-game-scout
+    extra_args: [--features, cook]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-game-scout, forge-game-engine, forge-asset-pipeline, forge-core, forge-clients]
+        message: Scout asset-cook CLI profile must link only engine, asset pipeline, core, and clients
+      - kind: RequireAll
+        crates: [serde, serde_json, sha2]
+        message: Scout asset-cook CLI profile requires recipe JSON and SHA-256 manifest codecs
+      - kind: ForbidAny
+        crates: [forge-ide, forge-portal-web, forge-web-host, forge-studio, forge-postgres, hyper, rustls, syn, tokio-postgres]
+        message: Scout asset-cook CLI profile leaked web host, IDE, Studio, or PostgreSQL crates
+  - package: forge-studio
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-studio, forge-core, forge-ui, forge-ui-web]
+        message: Studio default library must remain portable for studio.wasm worker compilation
+      - kind: RequireAll
+        crates: [serde, serde_json]
+        message: Studio portable UI worker requires JSON command/render contracts
+      - kind: ForbidAny
+        crates: [forge-clients, forge-web-host, forge-postgres, forge-ide, forge-portal-web, forge-game-engine, forge-game-scout, tokio, tokio-postgres, hyper, rustls, syn]
+        message: Studio portable UI default leaked native server, Postgres, IDE, or game crates
+  - package: forge-studio
+    extra_args: [--target, wasm32-unknown-unknown]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-studio, forge-core, forge-ui, forge-ui-web]
+        message: Studio WASM worker target must link only forge-core and ui/ crates
+      - kind: ForbidAny
+        crates: [forge-clients, forge-web-host, forge-postgres, forge-game-engine, forge-game-scout, sha2, tokio, tokio-postgres, hyper, rustls]
+        message: Studio WASM worker target leaked native server, digest, Postgres, or game crates
+  - package: forge-studio
+    extra_args: [--features, server]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-studio, forge-core, forge-clients, forge-ui, forge-ui-web, forge-postgres, forge-work, forge-usage, forge-ci-common]
+        message: Studio server profile has unexpected Forge dependencies
+      - kind: RequireAll
+        crates: [forge-postgres, sha2, tokio, tokio-postgres]
+        message: Studio server requires its PostgreSQL runtime and signed-preview digest
+      - kind: ForbidAny
+        crates: [forge-ide, forge-remote, forge-remote-https, forge-portal-web, forge-game-engine, forge-asset-pipeline, forge-playtest-web, forge-game-scout, syn, rustls, forge-web-host]
+        message: Studio server profile leaked Portal IDE, mTLS remote, 2D engine, or title-specific crates
+  - package: forge-remote
+    extra_args: []
+    checks:
+      - kind: Exact
+        crates: [forge-remote, forge-core]
+        message: Remote conversation port includes a transport/codec or implementation
   - package: forge-ide
     extra_args: []
     checks:
       - kind: ForbidAny
-        crates: [serde, serde_yaml_ng]
-        message: IDE default library includes presentation
+        crates: [serde, serde_yaml_ng, forge-ui, forge-ui-web, forge-web-host, forge-game-engine, forge-game-scout, forge-studio]
+        message: IDE default library includes presentation, UI infrastructure, game, or Studio crates
       - kind: RequireAll
         crates: [syn, cap-std, cap-fs-ext]
         message: IDE lacks real parser/rooted native boundary
@@ -390,21 +507,6 @@ consumer_profiles:
       - kind: RequireAll
         crates: [serde_yaml_ng]
         message: IDE CLI lacks required YAML contract
-  - package: forge-remote
-    extra_args: []
-    checks:
-      - kind: Exact
-        crates: [forge-remote, forge-core]
-        message: Remote conversation port includes a transport/codec or implementation
-  - package: forge-remote-https
-    extra_args: []
-    checks:
-      - kind: RequireAll
-        crates: [rustls, hyper, tokio, serde_json]
-        message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
-      - kind: ForbidAny
-        crates: [rcgen, forge-clients, forge-ide, forge-agent]
-        message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
   - package: forge-ide
     extra_args: [--features, remote]
     checks:
@@ -412,46 +514,106 @@ consumer_profiles:
         crates: [forge-remote]
         message: IDE remote contract must remain transport and presentation free
       - kind: ForbidAny
-        crates: [serde_json, rustls, hyper, forge-agent, serde_yaml_ng]
-        message: IDE remote contract must remain transport and presentation free
+        crates: [serde_json, rustls, hyper, forge-agent, serde_yaml_ng, forge-ui, forge-web-host, forge-game-engine, forge-studio]
+        message: IDE remote contract must remain transport, UI, and game free
+  - package: forge-remote-https
+    extra_args: []
+    checks:
+      - kind: RequireAll
+        crates: [rustls, hyper, tokio, serde_json]
+        message: HTTPS normal profile must own TLS/HTTP only; identity issuance/system clients stay dev-only
+      - kind: ForbidAny
+        crates: [rcgen, forge-clients, forge-ide, forge-agent, forge-ui, forge-web-host, forge-game-engine, forge-studio]
+        message: HTTPS normal profile must own TLS/HTTP only; UI, game, Studio, and system clients stay out
+  - package: forge-portal-web
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-portal-web, forge-ui, forge-ui-web]
+        message: Portal IDE portable UI default must depend only on forge-ui and forge-ui-web
+      - kind: ForbidAny
+        crates: [forge-game-engine, forge-playtest-web, forge-game-scout, forge-studio, forge-ide, forge-web-host, sha2, serde_yaml_ng, tokio, hyper, rustls, cap-std, syn]
+        message: Portal IDE portable UI default leaked game runtime, sha2, or native host/IDE crates
+  - package: forge-portal-web
+    extra_args: [--target, wasm32-unknown-unknown]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-portal-web, forge-ui, forge-ui-web]
+        message: Portal IDE app.wasm must match native portable UI with zero game or playtest expansion
+      - kind: ForbidAny
+        crates: [forge-game-engine, forge-playtest-web, forge-game-scout, forge-asset-pipeline, forge-studio, forge-ide, forge-clients, sha2, serde_yaml_ng, tokio, hyper, rustls, cap-std, syn]
+        message: Portal IDE app.wasm leaked game runtime, sha2 playtest verifier, or native IDE/host crates
+  - package: forge-portal-web
+    extra_args: [--features, build-assets]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-portal-web, forge-ui, forge-ui-web, forge-core, forge-template]
+        message: Portal IDE static asset builder must add only forge-core and forge-template
+      - kind: RequireAll
+        crates: [serde_yaml_ng, sha2]
+        message: Portal IDE static asset builder requires YAML schema loader and SHA-256 asset hashing
+      - kind: ForbidAny
+        crates: [forge-game-engine, forge-playtest-web, forge-game-scout, forge-asset-pipeline, forge-studio, forge-ide, tokio, hyper, rustls, syn]
+        message: Portal IDE static asset builder leaked game, Studio, or native IDE crates
+  - package: forge-portal-web
+    extra_args: [--features, host]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-portal-web, forge-ui, forge-ui-web, forge-web-host, forge-core, forge-clients, forge-ide, forge-remote, forge-remote-https]
+        message: Portal host must compose the IDE, remote transport and generic web host
+      - kind: RequireAll
+        crates: [forge-web-host, forge-ide, forge-remote-https, syn, rustls, cap-std, hyper, tokio]
+        message: Portal IDE host requires generic web host, rooted IDE workspace, and mTLS remote adapter
+      - kind: ForbidAny
+        crates: [forge-game-engine, forge-asset-pipeline, forge-playtest-web, forge-game-scout, forge-studio, forge-postgres, tokio-postgres]
+        message: Portal IDE default host leaked game engine, Scout title, Studio, or PostgreSQL crates
+  - package: forge-portal-web
+    extra_args: [--features, "host,playtest-mount"]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-portal-web, forge-ui, forge-ui-web, forge-web-host, forge-core, forge-clients, forge-ide, forge-remote, forge-remote-https, forge-playtest-web]
+        message: Portal playtest mount may add only the portable playtest routes to its host
+      - kind: ForbidAny
+        crates: [forge-game-scout, forge-asset-pipeline, forge-studio, forge-postgres, tokio-postgres]
+        message: Portal playtest mount leaked Scout title rules, asset cooker, Studio, or PostgreSQL
   - package: forge-agent
     extra_args: []
     checks:
       - kind: RequireAll
         crates: [forge-ide, forge-remote-https, ctrlc]
         message: Agent must explicitly select its capabilities
-  - package: forge-terminal
+  - package: forge-local
     extra_args: []
     checks:
       - kind: Exact
-        crates: [forge-core, forge-clients, forge-local, forge-terminal]
+        crates: [forge-core, forge-clients, forge-local]
         message: Local terminal consumer has unexpected package dependencies
-  - package: forge-terminal
+  - package: forge-local
     extra_args: [--features, disk]
     checks:
       - kind: Exact
-        crates: [forge-core, forge-clients, forge-local, forge-terminal]
+        crates: [forge-core, forge-clients, forge-local]
         message: Local terminal consumer has unexpected package dependencies
-  - package: forge-terminal
+  - package: forge-local
     extra_args: [--features, jobs]
     checks:
       - kind: Exact
-        crates: [forge-core, forge-clients, forge-local, forge-terminal]
+        crates: [forge-core, forge-clients, forge-local]
         message: Local terminal consumer has unexpected package dependencies
-  - package: forge-terminal
+  - package: forge-local
     extra_args: [--features, durable-jobs]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs]
+        crates: [forge-core, forge-clients, forge-local, forge-jobs]
         message: Durable jobs terminal consumer has unexpected Forge dependencies
       - kind: RequireAll
         crates: [ctrlc, nix]
         message: Durable terminal must select native operator and worker shutdown adapters
-  - package: forge-terminal
+  - package: forge-local
     extra_args: [--all-features]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-jobs, forge-ci-common]
+        crates: [forge-core, forge-clients, forge-local, forge-jobs, forge-ci-common]
         message: Durable jobs terminal consumer has unexpected Forge dependencies
       - kind: RequireAll
         crates: [ctrlc, nix]
@@ -462,71 +624,45 @@ consumer_profiles:
       - kind: ForbidAny
         crates: [ureq]
         message: Jenkins default library unexpectedly requires native HTTP
-  - package: forge-terminal
-    extra_args: [--features, jenkins]
+  - package: forge-local
+    extra_args: [--features, terminal-jenkins]
     checks:
       - kind: RequireAll
         crates: [forge-ci-common, ureq]
         message: Selected Jenkins terminal must include its chosen HTTP adapter
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-local, forge-terminal, forge-ci-common]
+        crates: [forge-core, forge-clients, forge-local, forge-ci-common]
         message: Jenkins terminal changed unrelated Forge dependency edges
-  - package: forge-ui
-    extra_args: []
+  - package: forge-studio
+    extra_args: [--features, relay]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-ui]
-        message: Portable UI view-model must depend on no Forge crate beyond its proc-macro boundary
-      - kind: RequireAll
-        crates: [serde]
-        message: Portable UI view-model must keep its serde contract
-      - kind: ForbidAny
-        crates: [serde_json, forge-core, forge-ide, forge-game-engine]
-        message: Portable UI view-model must stay IDE- and generator-free; JSON stays dev-only
-  - package: forge-ui-web
-    extra_args: []
-    checks:
-      - kind: ExactForgeSubset
-        crates: [forge-ui, forge-ui-web]
-        message: Web worker default has unexpected Forge dependencies; asset generation stays opt-in
+        crates: [forge-studio, forge-core, forge-ui, forge-ui-web]
+        message: Studio default library must remain portable for studio.wasm worker compilation
       - kind: RequireAll
         crates: [serde, serde_json]
-        message: Web worker default must keep its portable serde contracts
+        message: Studio portable UI worker requires JSON command/render contracts
       - kind: ForbidAny
-        crates: [forge-core, forge-template, serde_yaml_ng, sha2]
-        message: Web worker default must exclude native asset-generation dependencies
-  - package: forge-ui-web
-    extra_args: [--features, build-assets]
+        crates: [forge-clients, forge-web-host, forge-postgres, forge-ide, forge-portal-web, forge-game-engine, forge-game-scout, tokio, tokio-postgres, hyper, rustls, syn]
+        message: Studio portable UI default leaked native server, Postgres, IDE, or game crates
+  - package: forge-portal-web
+    extra_args: [--features, "host,studio-mount"]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-template, forge-ui, forge-ui-web]
-        message: Web asset generation has unexpected Forge dependencies
-      - kind: RequireAll
-        crates: [serde_yaml_ng, sha2]
-        message: Web asset generation must select its YAML and digest contracts
+        crates: [forge-portal-web, forge-ui, forge-ui-web, forge-web-host, forge-core, forge-clients, forge-ide, forge-remote, forge-remote-https, forge-studio]
+        message: Portal mounts must add only the selected portable route packages
       - kind: ForbidAny
-        crates: [forge-game-runtime, forge-ide, forge-ide-ui, forge-ide-web]
-        message: Web asset generation must stay reusable without IDE or playtest crates
-
-# STAGED / PENDING consumer profiles — NOT active. Existence was checked at
-# source level on current main (Cargo.toml present = active-eligible; absent
-# = staged; no cargo commands). No staged subject below has an entry in
-# consumer_profiles, workspace_members, allowed_edges, or external_allowed.
-# A staged line moves into the active lists only after its crate lands on
-# main and is verified against its Cargo.toml (Wave 2C step 2). Do not move
-# a staged line into the active lists early.
-# Target accounting: 28 consumer profiles total = 18 ACTIVE above + 10
-# staged slots below. The wasm_playtest_profile above stays ACTIVE: it is
-# enforced today through the forge-ide-web fallback until forge-playtest-web
-# lands (see playtest_wasm_rule in check_dependencies/check.rs).
-# - forge-web-host (runtime/forge-web-host): PENDING — crate absent on main; runtime host extraction still in flight (distinct from existing forge-ide-web-host).
-# - forge-portal-web (portal/forge-portal-web): PENDING — crate absent on main; portal/ moves have not landed.
-# - forge-game-engine (game/forge-game-engine): PENDING — crate absent on main; game/ has not moved (distinct from existing forge-game-runtime).
-# - forge-asset-pipeline (authoring/forge-asset-pipeline): PENDING — crate absent on main; authoring/ cooker has not landed (distinct from existing forge-asset-cook).
-# - forge-playtest-web: PENDING — crate absent on main; playtest still lives in forge-ide-web/src/playtest.
-# - forge-game-scout (games/forge-game-scout): PENDING — crate absent on main; games/ has not landed.
-# - forge-studio-web (studio/): PENDING — web crate absent on main; studio/ migration and studio.wasm have not landed (existing native forge-studio stays active and is not this entry).
-# - Wave 2B merged crates (names not fixed on main): PENDING — remaining staged slots; no names invented here until Wave 2B lands and each crate's Cargo.toml can be read.
+        crates: [tokio-postgres]
+        message: A Portal mount enabled the private Studio database runtime
+  - package: forge-portal-web
+    extra_args: [--features, "host,studio-mount,playtest-mount"]
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-portal-web, forge-ui, forge-ui-web, forge-web-host, forge-core, forge-clients, forge-ide, forge-remote, forge-remote-https, forge-studio, forge-playtest-web]
+        message: Portal mounts must add only the selected portable route packages
+      - kind: ForbidAny
+        crates: [tokio-postgres]
+        message: A Portal mount enabled the private Studio database runtime
 
 local_feature_profiles:
   - extra_args: []

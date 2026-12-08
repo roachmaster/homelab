@@ -1,4 +1,5 @@
-use super::*;
+use super::merge_sha;
+use serde_json::json;
 
 #[test]
 fn merge_sha_matches_git_object_hashing() {

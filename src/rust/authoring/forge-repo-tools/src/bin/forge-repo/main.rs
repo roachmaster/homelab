@@ -62,6 +62,8 @@ pub(crate) enum RootParse {
 
 fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
     Some(match subcmd {
+        "check-cargo-locks" => "usage: forge-repo check-cargo-locks <rust-root>",
+        "workspace-set" => "usage: forge-repo workspace-set <rust-root> <set> [<package>]",
         "workspace-features" => "usage: forge-repo workspace-features <rust-root> <features>",
         "workspace-manifests" => "usage: forge-repo workspace-manifests <rust-root> [<package>]",
         "check-workspaces" => "usage: forge-repo check-workspaces <rust-root>",
@@ -242,6 +244,26 @@ fn run() -> Result<i32, CliError> {
     let svc = provider.acquire().map_err(|e| e.to_string())?;
 
     match subcmd {
+        "workspace-set" => {
+            if !(2..=3).contains(&rest.len()) {
+                return Err(CliError::Usage(subcmd_usage(subcmd).unwrap().into()));
+            }
+            let root = std::fs::canonicalize(&rest[0]).map_err(|e| format!("{}: {e}", rest[0]))?;
+            let manifest = svc
+                .workspace_set(&root, &rest[1], rest.get(2).map(String::as_str))
+                .map_err(|e| e.to_string())?;
+            println!("{}", manifest.display());
+            Ok(0)
+        }
+        "check-cargo-locks" => {
+            let [root] = rest else {
+                return Err(CliError::Usage(subcmd_usage(subcmd).unwrap().into()));
+            };
+            let root = std::fs::canonicalize(root).map_err(|e| format!("{root}: {e}"))?;
+            let count = svc.check_cargo_locks(&root).map_err(|e| e.to_string())?;
+            println!("{count} distinct package identities across the ten shipping locks");
+            Ok(0)
+        }
         "workspace-features" => {
             let [root, features] = rest else {
                 return Err(CliError::Usage(subcmd_usage(subcmd).unwrap().into()));
@@ -456,7 +478,7 @@ fn run() -> Result<i32, CliError> {
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <workspace-manifests|workspace-features|check-workspaces|rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
+    "usage: forge-repo <workspace-manifests|workspace-set|workspace-features|check-cargo-locks|check-workspaces|rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
 }
 
 fn main() -> ExitCode {

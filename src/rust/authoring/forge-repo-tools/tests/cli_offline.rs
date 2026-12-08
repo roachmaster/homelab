@@ -13,6 +13,26 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
+fn check_deps_verifies_the_shipping_metadata_and_isolated_profiles_offline() {
+    let out = bin()
+        .arg("check-deps")
+        .arg(repo_root().join("src/rust"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("31 workspace packages"), "{stdout}");
+    assert!(
+        stdout.contains("40 independently resolved consumer profiles"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn forge_repo_cli_offline_subcommands_cover_help_checks_and_delivery_errors() {
     let help = bin().arg("--help").output().unwrap();
     assert!(help.status.success());
