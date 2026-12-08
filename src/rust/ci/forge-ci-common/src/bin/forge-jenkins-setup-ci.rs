@@ -439,7 +439,7 @@ fn execute(
         0,
         0o700,
     )?;
-    let bundle = bundle::Bundle::load(&exe_dir(), false)?;
+    let bundle = bundle::Bundle::load(&exe_dir(), false, false)?;
     let digest = bundle.digest();
     bundle.stage()?;
     // The cache-clear helper installed from this package's sibling bin
@@ -578,6 +578,7 @@ fn qualify_stage_token() -> Result<String, String> {
 }
 
 fn execute_native(
+    peers: bool,
     operator_name: &str,
     registry: Option<&registry::Selection>,
 ) -> Result<Map<String, Value>, String> {
@@ -591,7 +592,7 @@ fn execute_native(
     let operator_home = PathBuf::from(&operator.dir);
     let http = client(&operator_home)?;
     let config = pipeline_config(operator_name, true, registry)?;
-    let bundle = bundle::Bundle::load(&exe_dir(), true)?;
+    let bundle = bundle::Bundle::load(&exe_dir(), true, peers)?;
     let digest = bundle.digest();
     bundle.stage()?;
     directory(Path::new(NATIVE_RESULTS), 0, operator.gid.as_raw(), 0o750)?;
@@ -647,12 +648,14 @@ fn main() -> ExitCode {
     let mut operator = "lrocha".to_string();
     let mut execute_flag = false;
     let mut native_only = false;
+    let mut peers = false;
     let mut deferral_only = false;
     let mut registry_path = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "--execute" => execute_flag = true,
+            "--peer-workspaces" => peers = true,
             "--native-only" => native_only = true,
             "--agent-restart-deferral-only" => deferral_only = true,
             "--cargo-registry" => {
@@ -676,7 +679,10 @@ fn main() -> ExitCode {
         }
         index += 1;
     }
-    if !execute_flag || (deferral_only && native_only) || (deferral_only && registry_path.is_some())
+    if (peers && !native_only)
+        || !execute_flag
+        || (deferral_only && native_only)
+        || (deferral_only && registry_path.is_some())
     {
         eprintln!("Choose one scope and specify --execute");
         return ExitCode::from(2);
@@ -694,7 +700,7 @@ fn main() -> ExitCode {
     let result = if deferral_only {
         install_agent_restart_deferral()
     } else if native_only {
-        execute_native(&operator, registry.as_ref())
+        execute_native(peers, &operator, registry.as_ref())
     } else if execute_flag {
         execute(&operator, registry.as_ref())
     } else {

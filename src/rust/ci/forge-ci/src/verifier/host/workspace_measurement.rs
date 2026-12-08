@@ -26,10 +26,10 @@ pub(super) fn counts(lines: &Value) -> Result<(u64, u64), String> {
 
 /// LLVM retains the spelling of Rust path attributes. Normalize inside the
 /// sealed workspace only; aliases must still refer to one tracked Rust source.
-fn measured_path<'a>(
+pub(super) fn measured_path<'a>(
     name: &str,
     source: &Path,
-    inventory: &'a HashSet<&'a str>,
+    inventory: &HashSet<&'a str>,
 ) -> Result<&'a str, String> {
     let workspace = source.join("src/rust");
     let local = Path::new(name)
@@ -123,22 +123,46 @@ pub(super) fn collect(
     mut execute: impl FnMut(usize, &str, &[&str]) -> Result<ExecutionResult, String>,
     persist: impl FnOnce(&str, &[u8]) -> Result<(), String>,
 ) -> Result<WorkspaceCoverage, String> {
-    let compile = execute(0, "prebuild", BUILD_AND_TEST)?;
+    run_suite(&mut execute, BUILD_AND_TEST)?;
+    let raw = report_output(execute(2, "report", REPORT)?)?;
+    let (covered_lines, measured_lines) = inspect_summary(&raw, &layout.source, &layout.paths)?;
+    let report_sha256 = digest(&raw);
+    persist(&report_sha256, &raw)?;
+    measurement(
+        request,
+        covered_lines,
+        measured_lines,
+        report_sha256,
+        &forge_ci_common::native_policy::native_policy_sha256(),
+    )
+}
+
+fn run_suite(execute: &mut ExecuteCoverage<'_>, args: &[&str]) -> Result<(), String> {
+    let compile = execute(0, "prebuild", args)?;
     if compile.interrupted || compile.code != 0 {
         return Err("coverage_precompile_failed".into());
     }
-    let test = execute(1, "test", BUILD_AND_TEST)?;
+    let test = execute(1, "test", args)?;
     if test.interrupted || test.code != 0 {
         return Err("coverage_test_failed".into());
     }
-    let report = execute(2, "report", REPORT)?;
-    if report.interrupted || report.code != 0 {
+    Ok(())
+}
+
+fn report_output(result: ExecutionResult) -> Result<Vec<u8>, String> {
+    if result.interrupted || result.code != 0 {
         return Err("coverage_report_failed".into());
     }
-    let (covered_lines, measured_lines) =
-        inspect_summary(&report.stdout, &layout.source, &layout.paths)?;
-    let report_sha256 = digest(&report.stdout);
-    persist(&report_sha256, &report.stdout)?;
+    Ok(result.stdout)
+}
+
+fn measurement(
+    request: &ActionRequest,
+    covered_lines: u64,
+    measured_lines: u64,
+    report_sha256: String,
+    policy: &str,
+) -> Result<WorkspaceCoverage, String> {
     Ok(WorkspaceCoverage {
         action_id: request.action_id.clone(),
         candidate_commit: request.candidate_commit.clone(),
@@ -148,8 +172,9 @@ pub(super) fn collect(
         covered_lines,
         measured_lines,
         report_sha256,
-        policy_manifest_sha256: forge_ci_common::native_policy::native_manifest_sha256(
+        policy_manifest_sha256: forge_ci_common::native_policy::native_manifest_sha256_for_policy(
             &request.branch_scope,
+            policy,
         )?,
     })
 }
@@ -197,99 +222,237 @@ impl<
             std::os::unix::fs::PermissionsExt::from_mode(0o711),
         )
         .map_err(|_| "coverage_root_permissions_failed")?;
+        let tools = Instruments {
+            collector: tool,
+            cargo,
+            cov,
+            profdata,
+        };
+        let persist = |hash: &str, bytes: &[u8]| {
+            let destination = self
+                .config
+                .results_root
+                .join(format!("{}.{hash}.coverage.json", request.action_id));
+            crate::verifier::filesystem::atomic_bytes(
+                &destination,
+                bytes,
+                job.fs_root_uid,
+                reader_gid,
+            )
+        };
+        if self.config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+            let manifests = forge_ci_common::release_inputs::workspace_file_map(|relative| {
+                if !job.layout.paths.iter().any(|path| path == relative) {
+                    return Err("untracked_coverage_manifest".into());
+                }
+                crate::verifier::filesystem::read_owned(
+                    &job.layout.source.join(relative),
+                    job.fs_root_uid,
+                    16 * 1024 * 1024,
+                )
+            })?;
+            let mut union = super::peer_coverage::LineUnion::new(job.layout, &manifests);
+            for (index, name) in manifests.keys().enumerate() {
+                let directory = scratch.join(name);
+                fs::DirBuilder::new()
+                    .mode(0o711)
+                    .create(&directory)
+                    .map_err(|_| "coverage_peer_scratch_failed")?;
+                fs::set_permissions(
+                    &directory,
+                    std::os::unix::fs::PermissionsExt::from_mode(0o711),
+                )
+                .map_err(|_| "coverage_peer_scratch_failed")?;
+                let manifest = format!("src/rust/{name}/Cargo.toml");
+                let mut inputs = VerifiedInputs::default();
+                let (summary, lcov) = self.with_instruments(
+                    &job,
+                    &directory,
+                    &tools,
+                    &manifest,
+                    index * 4,
+                    &mut inputs,
+                    |run| {
+                        use forge_ci_common::workspace_coverage::{
+                            PEER_BUILD_AND_TEST, PEER_LINES, PEER_SUMMARY,
+                        };
+                        run_suite(run, PEER_BUILD_AND_TEST)?;
+                        let summary = report_output(run(2, "report", PEER_SUMMARY)?)?;
+                        let lcov = report_output(run(3, "lines", PEER_LINES)?)?;
+                        Ok((summary, lcov))
+                    },
+                )?;
+                let identity = inputs
+                    .objects
+                    .as_ref()
+                    .ok_or("empty_coverage_object_inventory")?
+                    .digest()?;
+                let raw_profiles = inputs.raw_profiles.ok_or("no_coverage_profiles")?;
+                union.add(name, identity, raw_profiles, &summary, &lcov)?;
+            }
+            let (covered_lines, measured_lines, raw) = union.finish(request)?;
+            let report_sha256 = digest(&raw);
+            persist(&report_sha256, &raw)?;
+            return measurement(
+                request,
+                covered_lines,
+                measured_lines,
+                report_sha256,
+                &self.config.policy_sha256,
+            );
+        }
+        self.with_instruments(
+            &job,
+            &scratch,
+            &tools,
+            "src/rust/Cargo.toml",
+            0,
+            &mut VerifiedInputs::default(),
+            |run| collect(request, job.layout, run, persist),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_instruments<T>(
+        &self,
+        job: &BuildCommand<'_>,
+        scratch: &Path,
+        tools: &Instruments,
+        manifest: &str,
+        offset: usize,
+        inputs: &mut VerifiedInputs,
+        measure: impl FnOnce(&mut ExecuteCoverage<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
         let cargo_target = scratch.join("target");
-        // The official branch profile keeps Cargo-spawned fixtures (including
-        // trybuild) outside the directory used for the instrumented test objects.
         let target = scratch.join("llvm-cov-target");
         fresh(&cargo_target, job.uid, job.gid, &self.env)?;
         fresh(&target, job.uid, job.gid, &self.env)?;
         let layout = job.layout;
-        let mut expected_objects = None;
-        collect(
-            request,
-            layout,
-            |phase, name, args| {
-                let mut isolated = layout.clone();
-                let root_name = if phase == 2 { name } else { "compile" };
-                let home = scratch.join(format!("{root_name}-home"));
-                let cargo_home = scratch.join(format!("{root_name}-cargo"));
-                if phase == 1 {
-                    inputs::retire(&home)?;
-                    inputs::retire(&cargo_home)?;
-                }
-                fresh(&home, job.uid, job.gid, &self.env)?;
-                fresh(&cargo_home, job.uid, job.gid, &self.env)?;
-                symlink(&self.config.cargo_registry, cargo_home.join("registry"))
-                    .map_err(|_| "coverage_registry_unavailable")?;
-                for (key, path) in [
-                    ("HOME", &home),
-                    ("CARGO_HOME", &cargo_home),
-                    ("CARGO", &cargo),
-                    ("CARGO_TARGET_DIR", &cargo_target),
-                    ("CARGO_LLVM_COV_TARGET_DIR", &target),
-                    ("LLVM_COV", &cov),
-                    ("LLVM_PROFDATA", &profdata),
-                ] {
-                    isolated.environment.insert(
-                        key.into(),
-                        path.to_str().ok_or("invalid_coverage_path")?.into(),
-                    );
-                }
-                isolated.environment.remove("CARGO_PROFILE_DEV_DEBUG");
-                isolated
-                    .environment
-                    .insert("FORGE_DISABLE_DISPOSABLE_POSTGRES".into(), "1".into());
-                isolated
-                    .environment
-                    .insert("LLVM_PROFILE_FILE_NAME".into(), RAW_PROFILE.into());
+        measure(&mut |phase, name, args| {
+            let mut isolated = layout.clone();
+            let root_name = if phase >= 2 { name } else { "compile" };
+            let home = scratch.join(format!("{root_name}-home"));
+            let cargo_home = scratch.join(format!("{root_name}-cargo"));
+            if phase == 1 {
+                inputs::retire(&home)?;
+                inputs::retire(&cargo_home)?;
+            }
+            fresh(&home, job.uid, job.gid, &self.env)?;
+            fresh(&cargo_home, job.uid, job.gid, &self.env)?;
+            symlink(&self.config.cargo_registry, cargo_home.join("registry"))
+                .map_err(|_| "coverage_registry_unavailable")?;
+            for (key, path) in [
+                ("HOME", home.as_path()),
+                ("CARGO_HOME", &cargo_home),
+                ("CARGO", tools.cargo.as_path()),
+                ("CARGO_TARGET_DIR", &cargo_target),
+                ("CARGO_LLVM_COV_TARGET_DIR", &target),
+                ("LLVM_COV", tools.cov.as_path()),
+                ("LLVM_PROFDATA", tools.profdata.as_path()),
+            ] {
+                isolated.environment.insert(
+                    key.into(),
+                    path.to_str().ok_or("invalid_coverage_path")?.into(),
+                );
+            }
+            isolated.environment.remove("CARGO_PROFILE_DEV_DEBUG");
+            isolated
+                .environment
+                .insert("FORGE_DISABLE_DISPOSABLE_POSTGRES".into(), "1".into());
+            isolated
+                .environment
+                .insert("LLVM_PROFILE_FILE_NAME".into(), RAW_PROFILE.into());
+            if phase == 0 {
+                isolated.environment.insert(
+                    "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER".into(),
+                    PREBUILD_RUNNER.into(),
+                );
+            }
+            let mut argv = vec![
+                tools
+                    .collector
+                    .to_str()
+                    .ok_or("invalid_coverage_path")?
+                    .into(),
+                "llvm-cov".into(),
+            ];
+            argv.extend(args.iter().map(|a| a.to_string()));
+            if phase >= 2 && manifest != "src/rust/Cargo.toml" {
+                let ignore = peer_ignore(
+                    &layout.source.join("src/rust"),
+                    &scratch.join("compile-cargo/registry/src"),
+                )?;
+                argv.extend(["--ignore-filename-regex".into(), ignore]);
+            }
+            argv.extend(["--manifest-path".into(), manifest.to_owned()]);
+            let result = self.build_output(BuildCommand {
+                argv,
+                layout: &isolated,
+                index: job.index + offset + phase,
+                cancellation: job.cancellation.clone(),
+                ..*job
+            })?;
+            if !result.interrupted && result.code == 0 {
                 if phase == 0 {
-                    isolated.environment.insert(
-                        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER".into(),
-                        PREBUILD_RUNNER.into(),
-                    );
-                }
-                let mut argv = vec![
-                    tool.to_str().ok_or("invalid_coverage_path")?.into(),
-                    "llvm-cov".into(),
-                ];
-                argv.extend(args.iter().map(|a| a.to_string()));
-                argv.extend(["--manifest-path".into(), "src/rust/Cargo.toml".into()]);
-                let result = self.build_output(BuildCommand {
-                    argv,
-                    layout: &isolated,
-                    index: job.index + phase,
-                    cancellation: job.cancellation.clone(),
-                    ..job
-                })?;
-                if !result.interrupted && result.code == 0 {
-                    if phase == 0 {
-                        inputs::profiles(&target, job.fs_build_uid, true)?;
-                        expected_objects = Some(inputs::ObjectInventory::capture(&target)?);
-                    } else {
-                        if phase == 1 {
-                            inputs::profiles(&target, job.fs_build_uid, false)?;
+                    inputs::profiles(&target, job.fs_build_uid, true)?;
+                    inputs.objects = Some(inputs::ObjectInventory::capture(&target)?);
+                } else {
+                    if phase == 1 {
+                        inputs::profiles(&target, job.fs_build_uid, false)?;
+                        if manifest != "src/rust/Cargo.toml" {
+                            inputs.raw_profiles = Some(inputs::raw_identity(&target)?);
                         }
-                        if expected_objects.as_ref()
-                            != Some(&inputs::ObjectInventory::capture(&target)?)
-                        {
-                            return Err("coverage_object_inventory_changed".into());
+                    } else if let Some(identity) = &inputs.raw_profiles {
+                        if &inputs::raw_identity(&target)? != identity {
+                            return Err("coverage_profile_inventory_changed".into());
                         }
                     }
+                    if inputs.objects.as_ref() != Some(&inputs::ObjectInventory::capture(&target)?)
+                    {
+                        return Err("coverage_object_inventory_changed".into());
+                    }
                 }
-                Ok(result)
-            },
-            |hash, bytes| {
-                let destination = self
-                    .config
-                    .results_root
-                    .join(format!("{}.{hash}.coverage.json", request.action_id));
-                crate::verifier::filesystem::atomic_bytes(
-                    &destination,
-                    bytes,
-                    job.fs_root_uid,
-                    reader_gid,
-                )
-            },
-        )
+            }
+            Ok(result)
+        })
     }
+}
+
+struct Instruments {
+    collector: PathBuf,
+    cargo: PathBuf,
+    cov: PathBuf,
+    profdata: PathBuf,
+}
+
+type ExecuteCoverage<'a> = dyn FnMut(usize, &str, &[&str]) -> Result<ExecutionResult, String> + 'a;
+
+#[derive(Default)]
+struct VerifiedInputs {
+    objects: Option<inputs::ObjectInventory>,
+    raw_profiles: Option<String>,
+}
+
+fn peer_ignore(root: &Path, registry: &Path) -> Result<String, String> {
+    fn literal(path: &Path) -> Result<String, String> {
+        let mut value = String::new();
+        for c in path.to_str().ok_or("invalid_coverage_path")?.chars() {
+            if r"\.^$|?*+()[]{}".contains(c) {
+                value.push('\\');
+            }
+            value.push(c);
+        }
+        Ok(value)
+    }
+    // Split before substitution: placeholder text inside an actual path must
+    // never be recursively expanded.
+    let (registry_prefix, source_patterns) = forge_ci_common::workspace_coverage::PEER_IGNORE
+        .split_once("{compile_registry}")
+        .expect("fixed filter");
+    Ok(format!(
+        "{}{}{}",
+        registry_prefix,
+        literal(registry)?,
+        source_patterns.replace("{source_root}", &literal(root)?)
+    ))
 }

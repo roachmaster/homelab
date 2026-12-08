@@ -9,12 +9,20 @@ use std::{
 
 /// Device, inode, ctime and size are observed by the privileged supervisor after the
 /// entire build UID quiesces. The child cannot restore an inode's kernel change time.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 struct FileIdentity(u64, u64, i64, i64, u64);
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ObjectInventory(BTreeMap<PathBuf, FileIdentity>);
 
 impl ObjectInventory {
+    /// Bind the same sorted object names and kernel identities used for the
+    /// before/after quiescence checks to the retained workspace report.
+    pub(super) fn digest(&self) -> Result<String, String> {
+        serde_json::to_vec(&self.0)
+            .map(|raw| crate::verifier::filesystem::digest(&raw))
+            .map_err(|_| "coverage_inventory_path".into())
+    }
+
     pub(super) fn capture(target: &Path) -> Result<Self, String> {
         let mut files = BTreeMap::new();
         let mut directories = vec![target.to_owned()];
@@ -65,6 +73,31 @@ impl ObjectInventory {
         }
         Ok(Self(files))
     }
+}
+
+/// After the test phase quiesces, bind the exact raw inputs used by both
+/// reporters. The reporter may create its merged .profdata in the same target.
+pub(super) fn raw_identity(target: &Path) -> Result<String, String> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(target).map_err(|_| "coverage_profiles_unavailable")? {
+        let entry = entry.map_err(|_| "coverage_profiles_unavailable")?;
+        let path = entry.path();
+        if path.extension() != Some(OsStr::new("profraw")) {
+            continue;
+        }
+        let m = fs::symlink_metadata(path).map_err(|_| "coverage_profiles_unavailable")?;
+        if !m.is_file() {
+            return Err("invalid_coverage_profile".into());
+        }
+        files.insert(
+            PathBuf::from(entry.file_name()),
+            FileIdentity(m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len()),
+        );
+    }
+    if files.is_empty() {
+        return Err("no_coverage_profiles".into());
+    }
+    ObjectInventory(files).digest()
 }
 
 /// The reporter merges all top-level raw profiles or falls back to a prior indexed

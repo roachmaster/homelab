@@ -56,6 +56,7 @@ pub const GLOBAL_TRACKED_FILES: &[&str] = &[
     "Makefile",
     "rust-toolchain.toml",
     "src/rust/Cargo.toml",
+    "src/rust/workspaces.yaml",
     "src/rust/Cargo.lock",
     "src/rust/rustfmt.toml",
 ];
@@ -144,7 +145,7 @@ where
     }
 }
 
-fn read_bytes<F>(fs: &F, path: &Path) -> Result<Vec<u8>, RepoToolError>
+pub(crate) fn read_bytes<F>(fs: &F, path: &Path) -> Result<Vec<u8>, RepoToolError>
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
 {
@@ -390,142 +391,8 @@ where
     Ok((modules, edges))
 }
 
-fn finalize_graph(
-    mut modules: Vec<Value>,
-    edges: Vec<Value>,
-    complete: bool,
-    workspace_root: &str,
-    global_files: &BTreeMap<String, String>,
-    unsupported_paths: Vec<Value>,
-    incomplete_reasons: Vec<String>,
-) -> Value {
-    let mod_ids: BTreeSet<String> = modules
-        .iter()
-        .filter_map(|m| m.get("id").and_then(Value::as_str).map(String::from))
-        .collect();
-
-    let mut dedup: BTreeMap<(String, String, String, bool, String), Value> = BTreeMap::new();
-    for edge in edges {
-        let Some(from) = edge.get("from").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(to) = edge.get("to").and_then(Value::as_str) else {
-            continue;
-        };
-        if from == to || !mod_ids.contains(from) || !mod_ids.contains(to) {
-            continue;
-        }
-        let kind = edge
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("normal")
-            .to_string();
-        let optional = edge
-            .get("optional")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let target_cfg = edge.get("target_cfg").cloned().unwrap_or(Value::Null);
-        let cfg_key = target_cfg.as_str().unwrap_or("").to_string();
-        dedup.insert(
-            (
-                from.to_string(),
-                to.to_string(),
-                kind.clone(),
-                optional,
-                cfg_key,
-            ),
-            json!({
-                "from": from,
-                "to": to,
-                "kind": kind,
-                "optional": optional,
-                "target_cfg": target_cfg,
-            }),
-        );
-    }
-
-    let sorted_edges: Vec<Value> = dedup.into_values().collect();
-    let mut deps_map: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
-    let mut rev_map: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
-    for mid in &mod_ids {
-        deps_map.insert(mid.clone(), BTreeMap::new());
-        rev_map.insert(mid.clone(), BTreeMap::new());
-    }
-    for edge in &sorted_edges {
-        let from = edge["from"].as_str().unwrap_or("");
-        let to = edge["to"].as_str().unwrap_or("");
-        let kind = edge["kind"].as_str().unwrap_or("");
-        deps_map
-            .entry(from.to_string())
-            .or_default()
-            .entry(to.to_string())
-            .or_default()
-            .insert(kind.to_string());
-        rev_map
-            .entry(to.to_string())
-            .or_default()
-            .entry(from.to_string())
-            .or_default()
-            .insert(kind.to_string());
-    }
-
-    modules.sort_by(|a, b| {
-        a.get("id")
-            .and_then(Value::as_str)
-            .cmp(&b.get("id").and_then(Value::as_str))
-    });
-    for m in &mut modules {
-        let mid = m["id"].as_str().unwrap_or("").to_string();
-        let direct_deps: Vec<Value> = deps_map
-            .get(&mid)
-            .into_iter()
-            .flat_map(|d| d.iter())
-            .map(|(dst, kinds)| {
-                json!({
-                    "id": dst,
-                    "edge_kinds": kinds.iter().cloned().collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-        let direct_rev: Vec<Value> = rev_map
-            .get(&mid)
-            .into_iter()
-            .flat_map(|d| d.iter())
-            .map(|(src, kinds)| {
-                json!({
-                    "id": src,
-                    "edge_kinds": kinds.iter().cloned().collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-        if let Some(obj) = m.as_object_mut() {
-            obj.insert("direct_dependencies".into(), Value::Array(direct_deps));
-            obj.insert("direct_dependents".into(), Value::Array(direct_rev));
-        }
-    }
-
-    let reasons: Vec<String> = incomplete_reasons
-        .into_iter()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let final_complete = complete && unsupported_paths.is_empty() && reasons.is_empty();
-    let mut gf_obj = Map::new();
-    for (k, v) in global_files {
-        gf_obj.insert(k.clone(), Value::String(v.clone()));
-    }
-
-    json!({
-        "format_version": 1,
-        "workspace_root": workspace_root,
-        "complete": final_complete,
-        "incomplete_reasons": reasons,
-        "global_files": Value::Object(gf_obj),
-        "unsupported_paths": unsupported_paths,
-        "modules": modules,
-        "edges": sorted_edges,
-    })
-}
+mod finalize;
+use finalize::finalize_graph;
 
 fn rel_posix_from_repo(repo_root: &Path, path: &Path) -> Option<String> {
     let repo_canon = repo_root
@@ -551,14 +418,16 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
-    workspace_graph(
+    let mut graph = workspace_graph(
         fs,
         proc,
         repo_root,
         metadata_override,
         rust_ast_override,
         true,
-    )
+    )?;
+    compiler_inputs::add(fs, repo_root, &mut graph)?;
+    Ok(graph)
 }
 
 /// Build the dependency graph needed for a Cargo build without requiring
@@ -592,13 +461,30 @@ where
 {
     let rust_root = repo_root.join("src/rust");
     let manifest = rust_root.join("Cargo.toml");
-    let metadata = match metadata_override {
-        Some(m) => m,
-        None => run_cargo_metadata(proc, &manifest)?,
+    let peers = if metadata_override.is_none() {
+        crate::workspaces::peers(fs, proc, &rust_root)?
+    } else {
+        None
+    };
+    let metadata = match (&peers, metadata_override) {
+        (_, Some(m)) => m,
+        (Some(inventory), None) => {
+            json!({"packages": inventory.members.values().map(|m| &m.package).collect::<Vec<_>>() })
+        }
+        (None, None) => run_cargo_metadata(proc, &manifest)?,
+    };
+    let ide_manifest = if include_rust_index {
+        peers
+            .as_ref()
+            .map(|i| i.owner("forge-ide"))
+            .transpose()?
+            .unwrap_or(&manifest)
+    } else {
+        &manifest
     };
     let rust_ast = match (include_rust_index, rust_ast_override) {
         (true, Some(report)) => report,
-        (true, None) => run_forge_ide_ast_graph(proc, &rust_root, &manifest)?,
+        (true, None) => run_forge_ide_ast_graph(proc, &rust_root, ide_manifest)?,
         (false, _) => Value::Null,
     };
 
@@ -819,6 +705,8 @@ where
             "id": mod_id,
             "kind": "rust_crate",
             "path": crate_rel,
+            "workspace_manifest": if let Some(inventory)=&peers {rel_posix_from_repo(repo_root,inventory.owner(name)?)} else {Some("src/rust/Cargo.toml".to_owned())},
+            "features":pkg["features"],
             "content_sha256": aggregate_sha256(&digest_inputs),
             "targets": target_kinds.into_iter().collect::<Vec<_>>(),
             "target_src_paths": target_src_paths.into_iter().collect::<Vec<_>>(),
@@ -837,7 +725,7 @@ where
             let Some(dep_name) = dep.get("name").and_then(Value::as_str) else {
                 continue;
             };
-            if !include_rust_index && dep.get("source").is_some_and(|source| !source.is_null()) {
+            if dep.get("source").is_some_and(|source| !source.is_null()) {
                 continue;
             }
             if !workspace_crate_names.contains(dep_name) {
@@ -848,6 +736,9 @@ where
                 "to": format!("crate:{dep_name}"),
                 "kind": dep.get("kind").and_then(Value::as_str).unwrap_or("normal"),
                 "optional": dep.get("optional").and_then(Value::as_bool).unwrap_or(false),
+                "features": dep.get("features").cloned().unwrap_or_else(||json!([])),
+                "uses_default_features": dep["uses_default_features"].as_bool().unwrap_or(true),
+                "rename": dep["rename"],
                 "target_cfg": dep.get("target").cloned().unwrap_or(Value::Null),
             }));
         }
@@ -934,7 +825,15 @@ where
         }));
     }
 
-    let global_digests = collect_global_file_digests(fs, repo_root)?;
+    let mut global_digests = collect_global_file_digests(fs, repo_root)?;
+    for manifest in peers.iter().flat_map(|i| &i.manifests) {
+        for path in [manifest.clone(), manifest.with_file_name("Cargo.lock")] {
+            let key = rel_posix_from_repo(repo_root, &path).ok_or_else(|| {
+                RepoToolError::Config(format!("foreign manifest {}", path.display()))
+            })?;
+            global_digests.insert(key, sha256_hex(&read_bytes(fs, &path)?));
+        }
+    }
     Ok(finalize_graph(
         modules,
         edges,

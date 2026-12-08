@@ -31,6 +31,7 @@ pub mod style_check;
 pub mod takeover;
 pub mod ui_qa;
 pub mod ui_tools;
+pub mod workspaces;
 pub mod yaml_io;
 
 pub use affected_build::{

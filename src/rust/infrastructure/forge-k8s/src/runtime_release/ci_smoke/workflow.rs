@@ -1,21 +1,21 @@
 //! Isolated CI planner smoke: verify the protected main action, install, observe, and record.
 
-use super::issued_job::IssuedJob;
-use super::provenance;
 use super::super::{
     completed_build, require_current_main, validate_artifact, verify, CompletedBuild, Input,
     RuntimeRole, SMOKE_RECEIPT_LIMIT, SMOKE_RESULTS_ROOT,
 };
+use super::issued_job::IssuedJob;
+use super::provenance;
 use crate::config::K8sConfig;
 use crate::error::K8sError;
 use crate::mcp_release::{invalid, read_json};
 use crate::port::{
     HelmRequest, HelmResponse, K3sRequest, K3sResponse, KubectlOutput, WorkloadLogTarget,
 };
-use forge_clients::fs::{FsOps, FsRequest, FsResponse};
-use forge_core::io_client::IoClient;
 use forge_ci_common::native_policy::verify_main_release_receipt;
 use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
+use forge_clients::fs::{FsOps, FsRequest, FsResponse};
+use forge_core::io_client::IoClient;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -38,6 +38,16 @@ const CHART_FILES: [(&str, &[u8]); 3] = [
         ),
     ),
 ];
+
+// Retained template bytes preserve historical attestation fingerprints and
+// replay the chart that actually produced single-root evidence.
+fn chart_files(peers: bool) -> [(&'static str, &'static [u8]); 3] {
+    let mut files = CHART_FILES;
+    if !peers {
+        files[2].1 = include_bytes!("../../../../../../resources/deploy/k8s/charts/forge-runtime-smoke/files/archived-ci-build-v1.yaml");
+    }
+    files
+}
 
 /// Exact planner binary and the protected main verification action for its source.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,7 +136,7 @@ impl BuildAttestation {
         let receipt = &main.receipt;
         let action = &main.action_id;
         let mut policy = Sha256::new();
-        for (name, bytes) in CHART_FILES {
+        for (name, bytes) in chart_files(build.peers) {
             policy.update(name.as_bytes());
             policy.update([0]);
             policy.update(format!("{:x}", Sha256::digest(bytes)).as_bytes());
@@ -176,7 +186,7 @@ impl BuildAttestation {
             "smoke_job_uid":job, "smoke_pod_uid":pod, "namespace":namespace})
     }
 
-    fn confirm(&self, fs: &dyn FsOps) -> Result<(), K8sError> {
+    pub(super) fn confirm(&self, fs: &dyn FsOps) -> Result<(), K8sError> {
         let FsResponse::Bytes(raw) = fs
             .execute(FsRequest::ReadConfirmedProtectedReport {
                 path: self.path.clone(),
@@ -242,6 +252,11 @@ pub(in crate::runtime_release) fn require_planner_attestation(
     verified: &MainVerification,
 ) -> Result<String, K8sError> {
     provenance::require_role_input(fs, verified, input)?;
+    if build.peers != (verified.receipt["release_build_inputs"]["schema_version"] == 2) {
+        return Err(invalid(
+            "runtime build workspace differs from protected inventory",
+        ));
+    }
     provenance::require_approved_image(&build.image)?;
     let bundle = provenance::bundle(fs, &verified.receipt)?;
     let registry = provenance::registry(k3s)?;
@@ -261,7 +276,11 @@ pub(super) fn checked(response: K3sResponse, operation: &str) -> Result<K3sRespo
     Ok(response)
 }
 
-pub(super) fn ready_pod(pods: &Value, job_uid: &str, job_spec: &Value) -> Result<(String, String), K8sError> {
+pub(super) fn ready_pod(
+    pods: &Value,
+    job_uid: &str,
+    job_spec: &Value,
+) -> Result<(String, String), K8sError> {
     let pods = pods["items"]
         .as_array()
         .ok_or_else(|| invalid("expected the planner smoke pod list"))?;
@@ -511,7 +530,9 @@ pub(super) fn install(
         return Err(invalid("could not stage the approved planner chart"));
     };
     let deploy = || -> Result<IssuedJob, K8sError> {
-        for (name, bytes) in CHART_FILES {
+        for (name, bytes) in
+            chart_files(values.get("workspaceLayout").is_some_and(|v| v == "peers"))
+        {
             let path = staged.join(name);
             fs.write_bytes(path.clone(), bytes.to_vec())?;
             if fs.execute(FsRequest::ReadRootOwnedFile {
@@ -616,6 +637,11 @@ where
     let verified = require_main_verification(fs, &request.action_id, &input.commit)?;
     provenance::require_role_input(fs, &verified, input)?;
     let build = completed_build(k3s, input)?;
+    if build.peers != (verified.receipt["release_build_inputs"]["schema_version"] == 2) {
+        return Err(invalid(
+            "runtime build workspace differs from protected inventory",
+        ));
+    }
     provenance::require_approved_image(&build.image)?;
     let bundle = provenance::bundle(fs, &verified.receipt)?;
     let registry = provenance::registry(k3s)?;
@@ -656,6 +682,7 @@ where
                 &build.image,
                 &bundle.sha256,
                 &registry.sha256,
+                build.peers,
                 &issued,
             )?)
         } else {
@@ -668,6 +695,10 @@ where
             &release,
             [
                 ("role".into(), "ci".into()),
+                (
+                    "workspaceLayout".into(),
+                    if build.peers { "peers" } else { "single" }.into(),
+                ),
                 ("sourceCommit".into(), input.commit.clone()),
                 ("sha256".into(), input.sha256.clone()),
                 (

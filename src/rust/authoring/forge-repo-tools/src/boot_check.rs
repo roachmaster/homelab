@@ -3,6 +3,7 @@
 use crate::check_test_summary::parse_and_check_test_summary;
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse};
+use crate::workspaces::{manifest_for, peers};
 use forge_core::io_client::IoClient;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -166,11 +167,11 @@ where
     Ok(())
 }
 
-fn build_request(rust_root: &Path, suites: &[Suite]) -> RepoProcRequest {
+fn build_request(manifest: &Path, suites: &[Suite]) -> RepoProcRequest {
     let mut args = vec![
         "test".into(),
         "--manifest-path".into(),
-        rust_root.join("Cargo.toml").display().to_string(),
+        manifest.display().to_string(),
         "--offline".into(),
         "--locked".into(),
         "--all-features".into(),
@@ -300,15 +301,24 @@ where
 {
     verify_inventory(fs, rust_root)?;
     let suites = plan();
-    let build = process.execute(build_request(rust_root, &suites))?;
-    if build.exit_code != 0 {
-        return Err(RepoToolError::Process(format!(
-            "build boot suites exited with {}\n{}",
-            build.exit_code,
-            build.stderr_str(),
-        )));
+    let inventory = peers(fs, process, rust_root)?;
+    let mut groups = BTreeMap::<PathBuf, Vec<Suite>>::new();
+    for suite in &suites {
+        let owner = manifest_for(inventory.as_ref(), rust_root, &suite.package)?;
+        groups.entry(owner).or_default().push(suite.clone());
     }
-    let artifacts = test_artifacts(&build.stdout_str(), &suites)?;
+    let mut artifacts = BTreeMap::new();
+    for (manifest, group) in groups {
+        let build = process.execute(build_request(&manifest, &group))?;
+        if build.exit_code != 0 {
+            return Err(RepoToolError::Process(format!(
+                "build boot suites exited with {}\n{}",
+                build.exit_code,
+                build.stderr_str(),
+            )));
+        }
+        artifacts.extend(test_artifacts(&build.stdout_str(), &group)?);
+    }
     suites
         .iter()
         .map(|suite| {

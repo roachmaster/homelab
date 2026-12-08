@@ -241,16 +241,17 @@ pub(super) fn run_other_subcmd(
             Ok(0)
         }
         "release-assets" => {
-            if !rest.is_empty() {
-                return Err(format!(
-                    "release-assets: unexpected argument {:?}\nusage: forge-repo release-assets",
-                    rest[0]
-                ));
-            }
             let archive = env::var("FORGE_COOKED_REPLAY_ARCHIVE").ok();
-            let assets = svc
-                .build_release_assets(archive.as_deref())
-                .map_err(|e| e.to_string())?;
+            let assets = match rest {
+                [] => svc.build_release_assets(archive.as_deref()),
+                [mode] if mode == "--prebuilt" => {
+                    let target = env_opt_path("CARGO_TARGET_DIR")
+                        .ok_or("release-assets --prebuilt requires CARGO_TARGET_DIR")?;
+                    svc.release_assets_prebuilt(&target, archive.as_deref())
+                }
+                _ => return Err("usage: forge-repo release-assets [--prebuilt]".into()),
+            }
+            .map_err(|e| e.to_string())?;
             println!("PASS: deterministic generated assets, JavaScript grammar, real WASM ABI, isolated worker faults, input-presentation checks and cooked game-assets bundle");
             println!("ASSETS {}", assets.display());
             Ok(0)

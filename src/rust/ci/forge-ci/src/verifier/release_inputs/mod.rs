@@ -11,4 +11,4 @@ mod capture;
 mod tests;
 
 pub(crate) use capture::build;
-pub use capture::capture_release_artifacts;
+pub use capture::{capture_for_policy, capture_release_artifacts};

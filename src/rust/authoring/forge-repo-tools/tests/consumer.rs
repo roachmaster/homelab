@@ -315,3 +315,6 @@ fn process_exec_and_style_check_run_through_injected_ports() {
 
 #[path = "ast_graph_cases/mod.rs"]
 mod ast_graph_cases;
+
+#[path = "peer_layout/mod.rs"]
+mod peer_layout;

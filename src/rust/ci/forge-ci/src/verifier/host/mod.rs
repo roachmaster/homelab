@@ -4,6 +4,7 @@
 mod coverage_inputs;
 pub(crate) mod execution;
 mod lifecycle;
+mod peer_coverage;
 mod phases;
 mod test_evidence;
 mod workspace_measurement;

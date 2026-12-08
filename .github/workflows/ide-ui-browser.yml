@@ -30,11 +30,11 @@ jobs:
       - name: Prepare supported Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
-          cargo fetch --manifest-path src/rust/Cargo.toml --locked
+          make fetch-locked
           node --version
       - name: Verify QA reporting and failure handling
         run: |
-          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools
+          cargo test --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --offline --locked -p forge-repo-tools
           make ui-qa-check
 
   real-browser:
@@ -54,7 +54,7 @@ jobs:
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
           rustup target add wasm32-unknown-unknown
-          cargo fetch --manifest-path src/rust/Cargo.toml --locked
+          make fetch-locked
           node --version
       - name: Install pinned browser test dependency and verify supported Chrome
         working-directory: src/rust/applications/forge-portal-web/tests/browser

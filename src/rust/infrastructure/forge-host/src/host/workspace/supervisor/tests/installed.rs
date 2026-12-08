@@ -2,6 +2,7 @@
 use super::super::{cluster::Cluster, service::compose};
 use super::fixture::{done, grok_assignment, template, JOB, OTHER, POD};
 use super::kube_wire::Wire;
+use forge_core::{io_client::IoClient, provider::Factory, task::Task};
 use forge_postgres::{
     boot::{installed_workspace_proxy_with, DatabaseSessionFactory},
     io_client::workspace_fixture::{SupervisorWire, WorkspaceDatabase},

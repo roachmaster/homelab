@@ -120,6 +120,15 @@ where
 
 fn file_hashes_from_graph(graph: &Value) -> BTreeMap<String, String> {
     let mut hashes = BTreeMap::new();
+    for (path, digest) in graph["embedded_input_digests"]
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(sha) = digest.as_str() {
+            hashes.insert(path.clone(), sha.to_owned());
+        }
+    }
     for m in graph
         .get("modules")
         .and_then(Value::as_array)

@@ -7,6 +7,8 @@ use forge_clients::disk::{DiskError, DiskRequest, DiskResponse};
 use forge_clients::node::{NodeCommand, NodeError, NodeRequest, NodeResponse, NodeTask};
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
+#[cfg(feature = "jobs")]
+use forge_core::provider::Factory;
 use forge_core::provider::{InstanceProvider, Singleton};
 use forge_core::task::Task;
 use std::rc::Rc;

@@ -179,3 +179,38 @@ fn build_release_assets_composes_ui_check_and_game_cook_into_assets_game_assets(
         )));
     }
 }
+
+#[test]
+fn protected_prebuilt_assets_require_both_wasm_pairs_before_running_native_tools() {
+    let fs = MemoryRepoFs::new();
+    let proc = MemoryRepoProcess::default();
+    let root = Path::new("/repo/src/rust");
+    let target = Path::new("/protected/target");
+    let first = target.join("release-wasm-a/wasm32-unknown-unknown/release");
+    let second = target.join("release-wasm-b/wasm32-unknown-unknown/release");
+    for wasm in ["forge_portal_web.wasm", "forge_game_scout.wasm"] {
+        fs.seed(first.join(wasm), b"wasm");
+        fs.seed(second.join(wasm), b"wasm");
+    }
+    fs.seed(second.join("forge_game_scout.wasm"), b"other");
+    assert!(release_assets_prebuilt(&fs, &proc, root, target, None)
+        .unwrap_err()
+        .to_string()
+        .contains("forge_game_scout.wasm"));
+    assert_eq!(proc.call_count(), 0);
+    fs.seed(second.join("forge_game_scout.wasm"), b"wasm");
+    release_assets_prebuilt(&fs, &proc, root, target, None).unwrap();
+    let calls = proc.recorded_requests();
+    assert_eq!(calls.len(), 9);
+    for (call, dir) in calls[..2].iter().zip([first, second]) {
+        assert_eq!(call.program, "/protected/target/debug/forge-ui-assets");
+        assert!(call
+            .args
+            .contains(&dir.join("forge_portal_web.wasm").display().to_string()));
+        assert!(call
+            .args
+            .contains(&dir.join("forge_game_scout.wasm").display().to_string()));
+    }
+    assert!(calls[2..8].iter().all(|call| call.program == "node"));
+    assert_eq!(calls[8].program, "/protected/target/debug/forge-scout-cook");
+}

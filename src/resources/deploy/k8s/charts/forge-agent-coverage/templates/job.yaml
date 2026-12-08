@@ -6,6 +6,13 @@
 {{- fail "coverage scope must be crate or workspace" -}}
 {{- end -}}
 {{- $workspace := eq $scope "workspace" -}}
+{{- $layout := default "root" .Values.workspaceLayout -}}
+{{- if not (has $layout (list "root" "peers")) -}}
+{{- fail "workspaceLayout must be root or peers" -}}
+{{- end -}}
+{{- if and $workspace (eq $layout "peers") -}}
+{{- fail "peer repository-wide coverage requires the protected verifier's line-union collector" -}}
+{{- end -}}
 {{- $sourceRevision := default "" .Values.sourceRevision -}}
 {{- if $workspace -}}
 {{- if or (ne $agent "codex") (ne $phase "baseline") .Values.crate .Values.candidate (not (regexMatch "^[0-9a-f]{40}$" $sourceRevision)) -}}
@@ -41,7 +48,12 @@
 {{- $summary := printf "%s/%s.json" $root .Release.Name -}}
 {{- $lcov := printf "%s/%s.lcov" $root .Release.Name -}}
 {{- $jobs := ternary "4" "2" $workspace -}}
-{{- $manifest := list "--manifest-path" "src/rust/Cargo.toml" -}}
+{{- $manifestPath := "src/rust/Cargo.toml" -}}
+{{- if eq $layout "peers" -}}
+{{- $owner := first (splitList "/" (include "forge-agent-coverage.sourceDir" $crate)) -}}
+{{- $manifestPath = printf "src/rust/%s/Cargo.toml" $owner -}}
+{{- end -}}
+{{- $manifest := list "--manifest-path" $manifestPath -}}
 {{- $common := concat $manifest (list "--offline" "--locked" "--jobs" $jobs) -}}
 {{- if $workspace -}}
 {{- $common = concat $common (list "--workspace" "--no-fail-fast") -}}

@@ -33,7 +33,7 @@ use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, Porta
 use crate::takeover::{record_takeover_in_checkpoint, TakeoverRecord, TakeoverRequest};
 use crate::ui_qa::{run_qa, QaRunOutcome};
 use crate::ui_tools::{
-    build_release_assets, build_ui_assets, check_ui_assets, cook_game_assets, serve_ui,
+    build_release_assets, build_ui_assets, check_ui_assets, cook_game_assets, serve_ui_with_fs,
 };
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::io_client::IoClient;
@@ -114,6 +114,41 @@ where
         &self.rust_root
     }
 
+    pub fn workspace_manifests(
+        &self,
+        root: &Path,
+        package: Option<&str>,
+    ) -> Result<Vec<PathBuf>, RepoToolError> {
+        let paths = crate::workspaces::manifests(&self.fs, root)?;
+        match package {
+            None => Ok(paths),
+            Some(name) => Ok(vec![crate::workspaces::Inventory::load(
+                &self.proc, root, paths,
+            )?
+            .owner(name)?
+            .to_owned()]),
+        }
+    }
+
+    pub fn workspace_features(
+        &self,
+        root: &Path,
+        features: &str,
+    ) -> Result<Vec<(PathBuf, String)>, RepoToolError> {
+        let paths = crate::workspaces::manifests(&self.fs, root)?;
+        let inventory = crate::workspaces::Inventory::load(&self.proc, root, paths)?;
+        let rows = inventory.feature_rows(features)?;
+        crate::workspaces::validate_rows(&self.proc, &rows)?;
+        Ok(rows)
+    }
+
+    pub fn check_workspaces(&self, root: &Path) -> Result<usize, RepoToolError> {
+        let paths = crate::workspaces::manifests(&self.fs, root)?;
+        Ok(crate::workspaces::Inventory::load(&self.proc, root, paths)?
+            .members
+            .len())
+    }
+
     pub fn build_rust_ast(&self, root: Option<&Path>) -> Result<WorkspaceGraph, RepoToolError> {
         build_workspace_graph(&self.fs, root.unwrap_or(&self.rust_root))
     }
@@ -134,6 +169,18 @@ where
         root: Option<&Path>,
     ) -> Result<DependencyCheckReport, RepoToolError> {
         let target = root.unwrap_or(&self.rust_root);
+        if let Some(inventory) = crate::workspaces::peers(&self.fs, &self.proc, target)? {
+            let packages = inventory
+                .members
+                .into_iter()
+                .map(|(name, member)| {
+                    let mut package = member.package;
+                    package["workspace_manifest"] = serde_json::json!(member.owner);
+                    (name, package)
+                })
+                .collect();
+            return crate::check_dependencies::check_packages(&self.proc, target, packages);
+        }
         match self
             .fs
             .execute(RepoFsRequest::IsFile(target.join("Cargo.toml")))?
@@ -300,8 +347,22 @@ where
         build_release_assets(&self.fs, &self.proc, &self.rust_root, archive)
     }
 
+    pub fn release_assets_prebuilt(
+        &self,
+        target: &Path,
+        archive: Option<&str>,
+    ) -> Result<PathBuf, RepoToolError> {
+        crate::ui_tools::release_assets_prebuilt(
+            &self.fs,
+            &self.proc,
+            &self.rust_root,
+            target,
+            archive,
+        )
+    }
+
     pub fn serve_ui(&self, args_raw: &str) -> Result<i32, RepoToolError> {
-        serve_ui(&self.proc, &self.rust_root, args_raw)
+        serve_ui_with_fs(&self.fs, &self.proc, &self.rust_root, args_raw)
     }
 
     pub fn run_ui_qa<D>(&self, driver: &D, output: &Path) -> Result<QaRunOutcome, RepoToolError>

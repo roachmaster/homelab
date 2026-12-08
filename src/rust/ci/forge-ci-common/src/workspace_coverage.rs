@@ -15,6 +15,36 @@ pub const REPORT: &[&str] = &["report", "--json", "--summary-only"];
 pub const PREBUILD_RUNNER: &str = "/usr/bin/true";
 pub const RAW_PROFILE: &str = "forge-%p-%m.profraw";
 
+// The default wrapper instruments only the invoking workspace. Instrument
+// sibling dependencies so calls from a consumer contribute to their line hits.
+pub const PEER_BUILD_AND_TEST: &[&str] = &[
+    "--workspace",
+    "--offline",
+    "--locked",
+    "--jobs",
+    "4",
+    "--no-report",
+    "--no-rustc-wrapper",
+];
+// Tokens expand to escaped absolute paths fixed by the installed verifier.
+pub const PEER_IGNORE: &str = r"^{compile_registry}/|^{source_root}/(.*/)?(tests|examples|benches)/|^{source_root}/(.*/)?(tests\.rs|[0-9a-zA-Z_-]+[_-]tests\.rs)$";
+pub const PEER_SUMMARY: &[&str] = &["report", "--json", "--summary-only"];
+pub const PEER_LINES: &[&str] = &["report", "--lcov", "--skip-functions"];
+
+pub fn peer_policy() -> serde_json::Value {
+    serde_json::json!({
+        "version": 2, "collector": "cargo-llvm-cov", "collector_version": "0.9.2",
+        "workspaces": crate::release_inputs::PEER_WORKSPACES,
+        "prebuild_runner": PREBUILD_RUNNER, "test": PEER_BUILD_AND_TEST,
+        "fresh_raw_profile": RAW_PROFILE, "separate_auxiliary_target": true,
+        "precompiled_object_inventory": 1, "disable_disposable_postgres": true,
+        "summary": PEER_SUMMARY, "lines": PEER_LINES, "ignore_filename_regex": PEER_IGNORE,
+        "object_and_profile_identities": "sorted-relative-path-dev-inode-ctime-size",
+        "aggregate": "tracked-source-executable-line-union-v1",
+        "exclusive_line_percent": branch_line_threshold().exclusive_percent()
+    })
+}
+
 /// The verifier constructs this from the reporter's own stdout. A delivery
 /// consumer accepts it only inside the protected receipt for the same action.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -69,8 +99,13 @@ pub fn measured_receipt(result: &serde_json::Value) -> Option<WorkspaceCoverage>
         serde_json::from_value(result.get("workspace_line_coverage")?.clone()).ok()?;
     let scope = result["branch_scope"].as_str()?;
     (crate::native_policy::requires_workspace_line_coverage(scope) == Ok(true)
-        && crate::native_policy::native_manifest_sha256(scope).ok()?
-            == proof.policy_manifest_sha256
+        && (match result.get("policy_sha256") {
+            None => crate::native_policy::native_manifest_sha256(scope).ok()?,
+            Some(policy) => {
+                crate::native_policy::native_manifest_sha256_for_policy(scope, policy.as_str()?)
+                    .ok()?
+            }
+        }) == proof.policy_manifest_sha256
         && proof.bound_to(
             result["action_id"].as_str()?,
             result["candidate_commit"].as_str()?,

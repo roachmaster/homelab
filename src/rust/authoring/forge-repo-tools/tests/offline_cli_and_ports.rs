@@ -40,6 +40,13 @@ fn forge_repo_cli_subcommands_cover_parsing_validation_and_static_checks_offline
         "[workspace]\nmembers = [\"kernel/forge-core\", \"forge-demo\"]\n",
     )
     .unwrap();
+    for (src, name) in [(&core_src, "forge-core"), (&demo_src, "forge-demo")] {
+        std::fs::write(
+            src.parent().unwrap().join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        )
+        .unwrap();
+    }
     std::fs::write(
         core_src.join("lib.rs"),
         "pub mod io_client {}\npub fn ok() -> i32 { 1 }\n",

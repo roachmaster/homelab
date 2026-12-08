@@ -26,5 +26,5 @@ pub use host_locks::{LockWait, RunLocks};
 pub use process::{
     private_child_main, ExecutionRequest, ExecutionResult, NativeProcess, ProcessAuthority,
 };
-pub use release_inputs::capture_release_artifacts;
+pub use release_inputs::{capture_for_policy, capture_release_artifacts};
 pub use stage::StageRequest;

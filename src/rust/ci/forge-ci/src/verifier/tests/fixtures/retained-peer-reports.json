@@ -1,0 +1,220 @@
+{
+  "kernel": {
+    "summary": {
+      "data": [
+        {
+          "files": [
+            {
+              "filename": "/sealed/src/rust/kernel/src/lib.rs",
+              "summary": {
+                "branches": {
+                  "count": 0,
+                  "covered": 0,
+                  "notcovered": 0,
+                  "percent": 0.0
+                },
+                "mcdc": {
+                  "count": 0,
+                  "covered": 0,
+                  "notcovered": 0,
+                  "percent": 0.0
+                },
+                "functions": {
+                  "count": 2,
+                  "covered": 1,
+                  "percent": 50.0
+                },
+                "instantiations": {
+                  "count": 4,
+                  "covered": 1,
+                  "percent": 25.0
+                },
+                "lines": {
+                  "count": 2,
+                  "covered": 1,
+                  "percent": 50.0
+                },
+                "regions": {
+                  "count": 6,
+                  "covered": 3,
+                  "notcovered": 3,
+                  "percent": 50.0
+                }
+              }
+            }
+          ],
+          "totals": {
+            "branches": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "functions": {
+              "count": 2,
+              "covered": 1,
+              "percent": 50
+            },
+            "instantiations": {
+              "count": 4,
+              "covered": 1,
+              "percent": 25
+            },
+            "lines": {
+              "count": 2,
+              "covered": 1,
+              "percent": 50
+            },
+            "mcdc": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "regions": {
+              "count": 6,
+              "covered": 3,
+              "notcovered": 3,
+              "percent": 50
+            }
+          }
+        }
+      ],
+      "type": "llvm.coverage.json.export",
+      "version": "3.1.0",
+      "cargo_llvm_cov": {
+        "version": "0.9.2",
+        "manifest_path": "/sealed/src/rust/kernel/Cargo.toml"
+      }
+    },
+    "lcov": "SF:/sealed/src/rust/kernel/src/lib.rs\nFNF:2\nFNH:1\nDA:1,1\nDA:2,0\nBRF:0\nBRH:0\nLF:2\nLH:1\nend_of_record\n"
+  },
+  "client": {
+    "summary": {
+      "data": [
+        {
+          "files": [
+            {
+              "filename": "/sealed/src/rust/client/src/lib.rs",
+              "summary": {
+                "branches": {
+                  "count": 0,
+                  "covered": 0,
+                  "notcovered": 0,
+                  "percent": 0.0
+                },
+                "mcdc": {
+                  "count": 0,
+                  "covered": 0,
+                  "notcovered": 0,
+                  "percent": 0.0
+                },
+                "functions": {
+                  "count": 1,
+                  "covered": 1,
+                  "percent": 100.0
+                },
+                "instantiations": {
+                  "count": 2,
+                  "covered": 1,
+                  "percent": 50.0
+                },
+                "lines": {
+                  "count": 1,
+                  "covered": 1,
+                  "percent": 100.0
+                },
+                "regions": {
+                  "count": 3,
+                  "covered": 3,
+                  "notcovered": 0,
+                  "percent": 100.0
+                }
+              }
+            },
+            {
+              "filename": "/sealed/src/rust/kernel/src/lib.rs",
+              "summary": {
+                "branches": {
+                  "count": 0,
+                  "covered": 0,
+                  "notcovered": 0,
+                  "percent": 0.0
+                },
+                "mcdc": {
+                  "count": 0,
+                  "covered": 0,
+                  "notcovered": 0,
+                  "percent": 0.0
+                },
+                "functions": {
+                  "count": 2,
+                  "covered": 2,
+                  "percent": 100.0
+                },
+                "instantiations": {
+                  "count": 2,
+                  "covered": 2,
+                  "percent": 100.0
+                },
+                "lines": {
+                  "count": 2,
+                  "covered": 2,
+                  "percent": 100.0
+                },
+                "regions": {
+                  "count": 6,
+                  "covered": 6,
+                  "notcovered": 0,
+                  "percent": 100.0
+                }
+              }
+            }
+          ],
+          "totals": {
+            "branches": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "functions": {
+              "count": 3,
+              "covered": 3,
+              "percent": 100
+            },
+            "instantiations": {
+              "count": 4,
+              "covered": 3,
+              "percent": 75
+            },
+            "lines": {
+              "count": 3,
+              "covered": 3,
+              "percent": 100
+            },
+            "mcdc": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "regions": {
+              "count": 9,
+              "covered": 9,
+              "notcovered": 0,
+              "percent": 100
+            }
+          }
+        }
+      ],
+      "type": "llvm.coverage.json.export",
+      "version": "3.1.0",
+      "cargo_llvm_cov": {
+        "version": "0.9.2",
+        "manifest_path": "/sealed/src/rust/client/Cargo.toml"
+      }
+    },
+    "lcov": "SF:/sealed/src/rust/client/src/lib.rs\nFNF:1\nFNH:1\nDA:1,1\nBRF:0\nBRH:0\nLF:1\nLH:1\nend_of_record\nSF:/sealed/src/rust/kernel/src/lib.rs\nFNF:2\nFNH:2\nDA:1,1\nDA:2,1\nBRF:0\nBRH:0\nLF:2\nLH:2\nend_of_record\n"
+  }
+}

@@ -2,6 +2,18 @@
 //! consumers. Candidate input cannot select a package, executable or namespace.
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
+mod peer;
+pub use peer::{
+    peer_build_steps, peer_command_witness, workspace_file_map, workspace_map_sha256,
+    WorkspaceFiles, INDEX_BYTES, PEER_INDEX, PEER_WORKSPACES,
+};
+
+fn sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -83,37 +95,52 @@ pub fn verify_role(
     binary_sha256: &str,
 ) -> Result<(), &'static str> {
     use sha2::{Digest, Sha256};
-    let hex = |value: &str| {
-        value.len() == 64
-            && value
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-    };
     let reference = &main["release_build_inputs"];
-    if reference["schema_version"] != 1
+    let version = reference["schema_version"].as_u64();
+    if !matches!(version, Some(1 | 2))
         || reference["role_count"].as_u64() != Some(roles().len() as u64)
         || reference["manifest_sha256"] != format!("{:x}", Sha256::digest(raw))
-        || !hex(binary_sha256)
+        || !sha256(binary_sha256)
     {
         return Err("release inventory is absent or its digest differs from main");
     }
     let input =
         crate::strict_json::strict_parse(raw).map_err(|_| "invalid protected release inventory")?;
     let declared = roles();
-    if input["schema_version"] != 1
+    let policy = if version == Some(2) {
+        if main["policy_sha256"] != crate::native_policy::peer_policy_sha256()
+            || !peer::check_peer_inputs(&input, reference)
+            || reference["policy_sha256"] != crate::native_policy::peer_policy_sha256()
+        {
+            return Err("peer workspace inventory differs from its protected build");
+        }
+        crate::native_policy::peer_policy_sha256()
+    } else {
+        if main
+            .get("policy_sha256")
+            .is_some_and(|policy| policy != &crate::native_policy::native_policy_sha256())
+            || reference.get("workspace_map_sha256").is_some()
+            || reference.get("policy_sha256").is_some()
+            || input.get("workspace_files").is_some()
+            || input.get("build_steps").is_some()
+            || input.get("build_commands").is_some()
+            || input.get("workspace_map_sha256").is_some()
+            || !input["cargo_lock_sha256"].as_str().is_some_and(sha256)
+        {
+            return Err("invalid single-workspace release inventory");
+        }
+        crate::native_policy::native_policy_sha256()
+    };
+    if input["schema_version"] != reference["schema_version"]
         || input["action_id"] != main["action_id"]
         || input["source_tree"] != main["candidate_tree"]
         || input["source_commit"] != main["candidate_commit"]
-        || input["policy_sha256"] != crate::native_policy::native_policy_sha256()
+        || input["policy_sha256"] != policy
         || input["portal_manifest_sha256"] != reference["portal_manifest_sha256"]
         || input["portal_manifest_sha256"] != main["artifact_export"]["manifest_sha256"]
-        || ![
-            "cargo_lock_sha256",
-            "toolchain_sha256",
-            "portal_manifest_sha256",
-        ]
-        .iter()
-        .all(|key| input[key].as_str().is_some_and(hex))
+        || !["toolchain_sha256", "portal_manifest_sha256"]
+            .iter()
+            .all(|key| input[key].as_str().is_some_and(sha256))
         || !input["compiler_env"].is_object()
         || !input["build_config"].is_object()
         || input["host_platform"].as_str().is_none_or(str::is_empty)
@@ -137,7 +164,7 @@ pub fn verify_role(
             })
             || !["sha256", "files_sha256"]
                 .iter()
-                .all(|key| item[key].as_str().is_some_and(hex))
+                .all(|key| item[key].as_str().is_some_and(sha256))
         {
             return Err("protected release inventory has an incomplete role");
         }
@@ -147,3 +174,6 @@ pub fn verify_role(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

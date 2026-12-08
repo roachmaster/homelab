@@ -11,4 +11,3 @@ pub use text::estimate_text_width;
 
 pub(super) use chrome::{heading, pane_header, splitter, toolbar};
 pub(super) use explorer::{explorer, DECL};
-pub(super) use text::fmt_num;

@@ -1,7 +1,7 @@
 use super::detect::{detect_ast_baseline_changed_files, detect_git_changes};
+use super::options::str_list;
 use super::schema::validate_graph_schema;
 use super::select::{select_main_affected, select_one_hop_affected};
-use super::options::str_list;
 use super::{default_plan_output_path, AffectedOptions};
 use crate::ast_graph::{build_compilation_graph, default_ast_output_path, write_ast_graph};
 use crate::error::RepoToolError;
@@ -20,6 +20,49 @@ pub struct AffectedRunOutcome {
     pub plan: Value,
     pub stdout_lines: Vec<String>,
     pub stderr_lines: Vec<String>,
+}
+
+fn cached_owners_match<F, P>(
+    fs: &F,
+    proc: &P,
+    repo: &Path,
+    graph: &Value,
+) -> Result<bool, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let peers = crate::workspaces::peers(fs, proc, &repo.join("src/rust"))?;
+    let mut seen = BTreeSet::new();
+    for module in graph["modules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["kind"] == "rust_crate")
+    {
+        let Some(name) = module["id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("crate:"))
+        else {
+            return Ok(false);
+        };
+        let manifest = module["workspace_manifest"]
+            .as_str()
+            .unwrap_or("src/rust/Cargo.toml");
+        if !seen.insert(name) {
+            return Ok(false);
+        }
+        match &peers {
+            Some(index) if index.owner(name).ok() != Some(repo.join(manifest).as_path()) => {
+                return Ok(false)
+            }
+            None if manifest != "src/rust/Cargo.toml" => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(peers
+        .as_ref()
+        .is_none_or(|index| seen.len() == index.members.len()))
 }
 
 /// Execute the full affected-build workflow through `IoClient` ports.
@@ -80,7 +123,18 @@ where
             RepoFsResponse::Bytes(b) => b,
             _ => return Err(RepoToolError::Io("unexpected ReadBytes response".into())),
         };
-        load_yaml_strict(&String::from_utf8_lossy(&ast_bytes))?
+        let cached = load_yaml_strict(&String::from_utf8_lossy(&ast_bytes))?;
+        if !opts.refresh_ast && exists && !cached_owners_match(fs, proc, repo_root, &cached)? {
+            write_ast_graph(fs, proc, repo_root, Some(&ast_path))?;
+            let RepoFsResponse::Bytes(bytes) =
+                fs.execute(RepoFsRequest::ReadBytes(ast_path.clone()))?
+            else {
+                return Err(RepoToolError::Io("unexpected AST read".into()));
+            };
+            load_yaml_strict(&String::from_utf8_lossy(&bytes))?
+        } else {
+            cached
+        }
     };
     validate_graph_schema(&graph, &ast_path.to_string_lossy())?;
 

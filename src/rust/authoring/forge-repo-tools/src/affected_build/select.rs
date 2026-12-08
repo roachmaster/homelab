@@ -36,6 +36,17 @@ fn build_ownership_index(graph: &Value) -> OwnershipIndex {
         let Some(mid) = m.get("id").and_then(Value::as_str) else {
             continue;
         };
+        for input in m["embedded_repository_inputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            exact
+                .entry(input.to_string())
+                .or_default()
+                .insert(mid.to_string());
+        }
         for f in m
             .get("files")
             .and_then(Value::as_array)
@@ -103,7 +114,10 @@ pub fn map_files_to_modules(
     let mut unmapped = BTreeSet::new();
 
     for rel in changed_files {
-        if GLOBAL_INVALIDATION_FILES.contains(&rel.as_str()) {
+        if GLOBAL_INVALIDATION_FILES.contains(&rel.as_str())
+            || graph["global_files"].get(rel).is_some()
+            || baseline_graph.is_some_and(|g| g["global_files"].get(rel).is_some())
+        {
             global_files.insert(rel.clone());
             continue;
         }
@@ -439,8 +453,17 @@ fn select(
         .filter(|(package, _)| rust_crates.iter().any(|c| c.as_str() == *package))
         .collect();
 
+    let manifests = rust_crates
+        .iter()
+        .filter_map(|name| {
+            by_id_cur[&format!("crate:{name}")]["workspace_manifest"]
+                .as_str()
+                .map(|m| (name.as_str(), m))
+        })
+        .collect();
     let commands = build_execution_commands(
         repo_root,
+        &manifests,
         mode,
         &rust_crates,
         &python_modules,
@@ -532,6 +555,7 @@ fn main_verification_input(path: &str) -> bool {
 
 fn build_execution_commands(
     repo_root: &Path,
+    manifests: &BTreeMap<&str, &str>,
     mode: &str,
     rust_crates: &[String],
     python_modules: &[String],
@@ -541,12 +565,26 @@ fn build_execution_commands(
     if mode == "check-portal-ui" {
         return Vec::new();
     }
-    let manifest = repo_root
-        .join("src/rust/Cargo.toml")
-        .to_string_lossy()
-        .into_owned();
+    let manifest_for = |package: &str| {
+        repo_root
+            .join(
+                manifests
+                    .get(package)
+                    .copied()
+                    .unwrap_or("src/rust/Cargo.toml"),
+            )
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut groups = BTreeMap::<String, Vec<&String>>::new();
+    for package in rust_crates {
+        groups
+            .entry(manifest_for(package))
+            .or_default()
+            .push(package);
+    }
     let mut commands = Vec::new();
-    if !rust_crates.is_empty() {
+    for (manifest, group) in groups {
         let mut argv: Vec<String> = vec![
             "cargo".into(),
             mode.to_string(),
@@ -558,7 +596,7 @@ fn build_execution_commands(
         if mode == "build" || mode == "check" {
             argv.push("--all-targets".into());
         }
-        for c in rust_crates {
+        for c in group {
             argv.push("-p".into());
             argv.push(c.clone());
         }
@@ -573,7 +611,7 @@ fn build_execution_commands(
             "cargo".into(),
             mode.to_string(),
             "--manifest-path".into(),
-            manifest.clone(),
+            manifest_for(package),
             "--offline".into(),
             "--locked".into(),
             "-p".into(),

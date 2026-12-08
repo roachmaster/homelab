@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod peer_packet;
+
 struct FixtureDirectory(PathBuf);
 
 impl FixtureDirectory {
@@ -496,7 +498,7 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
     let tree_n1 = "4".repeat(40);
     let room_n1: &[u8] = br#"{"level":"room-one","release":"n+1"}"#;
     let yard_n1: &[u8] = br#"{"level":"traversal-yard","release":"n+1"}"#;
-    let (job_n1, game_manifest_n1_raw) = write_native_v4_release_packet(
+    let (mut job_n1, game_manifest_n1_raw) = write_native_v4_release_packet(
         &ci,
         &NativeReleaseSpec {
             abi: 18,
@@ -510,6 +512,7 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
         },
     );
 
+    peer_packet::bind(&ci, &mut job_n1);
     fixture.actor.system = Box::new(FakeSystem {
         current: live_n,
         commit: commit_n1,
@@ -637,6 +640,35 @@ pub(super) fn release_fixture(version: i64, abi: i64) -> ReleaseFixture {
         "executable": false,
     }));
     total += assets_raw.len() as i64;
+    if version == 4 {
+        let wasm = b"\0asm\x01\0\0\0";
+        let room = b"{}";
+        let game = canonical(&json!({"entries":{
+            "room-one":{"path":"levels/room-one.json","sha256":sha(room)},
+            "traversal-yard":{"path":"levels/traversal-yard.json","sha256":sha(room)}
+        }}));
+        let wasm_sha = sha(wasm);
+        for (name, fixture_bytes) in [
+            ("scout-playtest.wasm", wasm.as_slice()),
+            ("scout-playtest.wasm.sha256", wasm_sha.as_bytes()),
+            ("game-assets/manifest.json", game.as_slice()),
+            ("game-assets/levels/room-one.json", room.as_slice()),
+            ("game-assets/levels/traversal-yard.json", room.as_slice()),
+        ] {
+            let rel = format!("assets/{name}");
+            let raw = built.as_ref().map_or_else(
+                || fixture_bytes.to_vec(),
+                |root| std::fs::read(root.join(&rel)).unwrap(),
+            );
+            let dest = packet.join(&rel);
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            std::fs::write(dest, &raw).unwrap();
+            packet_files.push(
+                json!({"path":rel,"sha256":sha(&raw),"byte_count":raw.len(),"executable":false}),
+            );
+            total += raw.len() as i64;
+        }
+    }
     let manifest = json!({
         "version": 1, "policy": "forge-portal-artifact-v1",
         "action_id": action, "source_commit": commit, "source_tree": tree,

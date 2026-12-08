@@ -493,18 +493,52 @@ fn normal_producer_wire_envelopes_are_accepted_and_db_inputs_are_not_spool_reque
 
 #[test]
 fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_asset() {
-    use forge_ci::verifier::{capture_release_artifacts, cargo_cache::CacheKey};
+    release_inventory_round_trip(false);
+}
+
+#[test]
+fn peer_inventory_binds_source_and_every_workspace_command_before_accepting_role_bytes() {
+    release_inventory_round_trip(true);
+}
+
+fn release_inventory_round_trip(peers: bool) {
+    use forge_ci::verifier::{capture_for_policy, cargo_cache::CacheKey};
+    use forge_ci_common::{native_policy, release_inputs};
     use sha2::{Digest, Sha256};
     let (temp, target, assets, results, id) = fixture();
     let source = temp.0.join("source");
     fs::create_dir_all(source.join("src/rust")).unwrap();
-    fs::write(source.join("src/rust/Cargo.lock"), "pinned release inputs").unwrap();
-    fs::set_permissions(
-        source.join("src/rust/Cargo.lock"),
-        fs::Permissions::from_mode(0o440),
-    )
-    .unwrap();
-    let profile_data = json!({"compiler_and_feature_env":{"CARGO_INCREMENTAL":"0"},"toolchain":{"cargo":"pinned"},"repo_build_config":{},"host_platform":"fixture"});
+    let mut profile_data = json!({"compiler_and_feature_env":{"CARGO_INCREMENTAL":"0"},"toolchain":{"cargo":"pinned"},"repo_build_config":{},"host_platform":"fixture"});
+    let (policy, commands) = if peers {
+        fs::write(
+            source.join(release_inputs::PEER_INDEX),
+            release_inputs::INDEX_BYTES,
+        )
+        .unwrap();
+        for &owner in release_inputs::PEER_WORKSPACES {
+            let dir = source.join("src/rust").join(owner);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("Cargo.toml"), format!("[workspace]\n# {owner}")).unwrap();
+            fs::write(dir.join("Cargo.lock"), format!("version = 4\n# {owner}")).unwrap();
+        }
+        let files = release_inputs::workspace_file_map(|path| {
+            fs::read(source.join(path)).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        profile_data["workspace_map_sha256"] = json!(release_inputs::workspace_map_sha256(&files));
+        (
+            native_policy::peer_policy_sha256(),
+            release_inputs::peer_command_witness(),
+        )
+    } else {
+        fs::write(source.join("src/rust/Cargo.lock"), "pinned release inputs").unwrap();
+        fs::set_permissions(
+            source.join("src/rust/Cargo.lock"),
+            fs::Permissions::from_mode(0o440),
+        )
+        .unwrap();
+        (native_policy::native_policy_sha256(), Vec::new())
+    };
     let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let profile = CacheKey {
         project_alias: "homelab".into(),
@@ -515,12 +549,12 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
     let group = nix::unistd::getegid().as_raw();
     let cancelled = AtomicBool::new(false);
     let seal = || {
-        capture_release_artifacts(
+        capture_for_policy(
             ArtifactSealRequest {
                 identity: &id,
                 target: &target,
                 assets: &assets,
-                commands: &[],
+                commands: &commands,
                 build_uid: test_build_uid(),
                 results: &results,
                 reader_group: group,
@@ -528,6 +562,7 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
             },
             &source,
             &profile,
+            &policy,
         )
     };
     let receipt_path = results.join(format!("{}.release-inputs.json", id.action_id));
@@ -572,7 +607,19 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
     assert_eq!(body["portal_manifest_sha256"], portal.manifest_sha256);
     assert_eq!(body["source_commit"], id.source_commit);
     assert_eq!(body["source_tree"], id.source_tree);
-    assert_eq!(body["cargo_lock_sha256"], hash(b"pinned release inputs"));
+    if peers {
+        assert!(body.get("cargo_lock_sha256").is_none());
+        assert_eq!(body["workspace_files"].as_object().unwrap().len(), 10);
+        assert_eq!(body["build_commands"], json!(commands));
+        assert_eq!(
+            body["workspace_map_sha256"],
+            receipt["workspace_map_sha256"]
+        );
+        assert_eq!(body["schema_version"], 2);
+    } else {
+        assert_eq!(body["cargo_lock_sha256"], hash(b"pinned release inputs"));
+        assert_eq!(body["schema_version"], 1);
+    }
     assert_eq!(body["roles"].as_object().unwrap().len(), 5);
     for (role, name, files) in [
         ("portal", "forge-ide-web-host", 12),
@@ -586,8 +633,41 @@ fn protected_main_inventory_requires_every_declared_binary_and_sealed_portal_ass
         assert_eq!(found["binary"], format!("bin/{name}"));
         assert_eq!(found["file_count"], files);
     }
-    let main = json!({"action_id":id.action_id,"candidate_commit":id.source_commit,"candidate_tree":id.source_tree,
+    let mut main = json!({"action_id":id.action_id,"candidate_commit":id.source_commit,"candidate_tree":id.source_tree,
         "artifact_export":portal,"release_build_inputs":receipt});
+    if peers {
+        main["policy_sha256"] = json!(&policy);
+        // The main receipt authenticates the manifest bytes. Rebind the outer packet
+        // hash for these negative cases to exercise its independent semantic checks.
+        for pointer in [
+            "/workspace_files/kernel/lock_sha256",
+            "/build_steps/0/workspace",
+            "/build_commands/0/argv/3",
+            "/build_commands/0/returncode",
+            "/policy_sha256",
+        ] {
+            let mut changed = body.clone();
+            *changed.pointer_mut(pointer).unwrap() = json!("substituted");
+            let raw = serde_json::to_vec(&changed).unwrap();
+            let mut main = main.clone();
+            main["release_build_inputs"]["manifest_sha256"] = json!(hash(&raw));
+            assert!(
+                release_inputs::verify_role(&main, &raw, "ci", &hash(b"forge-ci-service")).is_err(),
+                "{pointer}"
+            );
+        }
+        let lock = source.join("src/rust/interfaces/Cargo.lock");
+        let original = fs::read(&lock).unwrap();
+        fs::write(&lock, b"changed lock").unwrap();
+        assert!(seal().is_err());
+        fs::write(&lock, original).unwrap();
+        let mut mixed = main.clone();
+        mixed["release_build_inputs"]["schema_version"] = json!(1);
+        assert!(
+            release_inputs::verify_role(&mixed, &raw, "ci", &hash(b"forge-ci-service")).is_err()
+        );
+        assert!(release_inputs::verify_role(&main, &raw, "ci", &hash(b"other binary")).is_err());
+    }
     for role in forge_ci_common::release_inputs::roles() {
         forge_ci_common::release_inputs::verify_role(
             &main,

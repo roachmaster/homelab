@@ -10,7 +10,7 @@ use std::time::{Instant, SystemTime};
 use serde_json::{json, Map, Value};
 
 use crate::portal_release_actor::config::{
-    artifact_commands_for_profile, canonical, decode, is_gate_ref, is_sha40, is_sha64, read_root,
+    artifact_commands_for_layout, canonical, decode, is_gate_ref, is_sha40, is_sha64, read_root,
     safe_relative, sha, write_root, ActorConfig, CORE, IDENTITY, POLICY, UNIT,
 };
 use crate::portal_release_actor::system::{portal_probe_factory, SystemPort};
@@ -194,6 +194,12 @@ impl PortalReleaseActor {
         }
         let profile = get_str(&result, "verification_profile").unwrap_or("");
         super::main_proof::verify(&result, job, ci_action, profile)?;
+        let peers = result["policy_sha256"] == forge_ci_common::native_policy::peer_policy_sha256();
+        if peers != (result["release_build_inputs"]["schema_version"] == 2)
+            || (peers && profile != forge_ci_common::native_policy::NATIVE_PROFILE)
+        {
+            return Err("release layout does not match main policy".into());
+        }
         let export = result
             .get("artifact_export")
             .ok_or_else(|| "Main verification has no trusted deployment artifacts".to_string())?;
@@ -225,7 +231,7 @@ impl PortalReleaseActor {
             || get_str(&manifest, "source_commit") != get_str(job, "commit_sha")
             || get_str(&manifest, "source_tree") != get_str(job, "tree_sha")
             || manifest.get("commands")
-                != Some(&Value::Array(artifact_commands_for_profile(profile)))
+                != Some(&Value::Array(artifact_commands_for_layout(profile, peers)))
             || manifest.get("request_sha256") != result.get("request_sha256")
         {
             return Err("Artifact provenance mismatch".to_string());
@@ -277,6 +283,20 @@ impl PortalReleaseActor {
                     "executable": executable_expected,
                 }),
             );
+        }
+        if peers {
+            let packet = (self.read)(
+                &self
+                    .config
+                    .ci_results_root
+                    .join(format!("{ci_action}.release-inputs.json")),
+                128 * 1024,
+            )?;
+            let binary = inventory
+                .get("bin/forge-ide-web-host")
+                .and_then(|row| row["sha256"].as_str())
+                .ok_or("missing Portal executable")?;
+            forge_ci_common::release_inputs::verify_role(&result, &packet, "portal", binary)?;
         }
         if export.get("file_count") != Some(&json!(inventory.len()))
             || export.get("total_bytes") != Some(&json!(total))

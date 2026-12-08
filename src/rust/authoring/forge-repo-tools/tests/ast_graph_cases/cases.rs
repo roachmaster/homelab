@@ -247,7 +247,7 @@ fn graph_preserves_dependency_kinds_target_conditions_and_workspace_cycles() {
             "forge-a",
             "forge-a",
             json!([
-                {"name": "forge-b", "rename": "renamed-b", "kind": null},
+                {"name": "forge-b", "rename": "renamed-b", "kind": null, "features":["browse"], "uses_default_features":false},
                 {"name": "forge-b", "kind": "build"},
                 {"name": "forge-b", "kind": "dev", "target": "cfg(unix)", "optional": false},
                 {"name": "forge-b", "kind": "dev", "target": "cfg(windows)", "optional": false},
@@ -272,12 +272,12 @@ fn graph_preserves_dependency_kinds_target_conditions_and_workspace_cycles() {
     assert_eq!(
         graph["edges"],
         json!([
-            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "build", "optional": false, "target_cfg": null},
-            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "dev", "optional": false, "target_cfg": "cfg(unix)"},
-            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "dev", "optional": false, "target_cfg": "cfg(windows)"},
-            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "dev", "optional": true, "target_cfg": "cfg(unix)"},
-            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "normal", "optional": false, "target_cfg": null},
-            {"from": "crate:forge-b", "to": "crate:forge-a", "kind": "dev", "optional": false, "target_cfg": null},
+            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "build", "optional": false, "uses_default_features":true, "features":[], "rename":null, "target_cfg": null},
+            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "dev", "optional": false, "uses_default_features":true, "features":[], "rename":null, "target_cfg": "cfg(unix)"},
+            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "dev", "optional": false, "uses_default_features":true, "features":[], "rename":null, "target_cfg": "cfg(windows)"},
+            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "dev", "optional": true, "uses_default_features":true, "features":[], "rename":null, "target_cfg": "cfg(unix)"},
+            {"from": "crate:forge-a", "to": "crate:forge-b", "kind": "normal", "optional": false, "uses_default_features":false, "features":["browse"], "rename":"renamed-b", "target_cfg": null},
+            {"from": "crate:forge-b", "to": "crate:forge-a", "kind": "dev", "optional": false, "uses_default_features":true, "features":[], "rename":null, "target_cfg": null},
         ])
     );
     let a = module(&graph, "crate:forge-a");
@@ -321,8 +321,16 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
             "game/forge-asset-pipeline",
             json!([]),
         ),
-        package("forge-portal-web", "applications/forge-portal-web", json!([])),
-        package("forge-game-scout", "applications/forge-game-scout", json!([])),
+        package(
+            "forge-portal-web",
+            "applications/forge-portal-web",
+            json!([]),
+        ),
+        package(
+            "forge-game-scout",
+            "applications/forge-game-scout",
+            json!([]),
+        ),
     ]);
 
     let graph = build_ast_graph(
@@ -754,4 +762,78 @@ fn graph_analysis_follows_module_overrides_includes_and_cycles_and_flags_unreach
             "disposition": "advisory", "kind": "function", "name": "stub", "line": 1,
         }])
     );
+}
+
+#[test]
+fn shared_template_change_between_snapshots_selects_all_owners_and_test_only_consumer() {
+    let fs = MemFs::default();
+    let proc = GraphProcesses::new([]);
+    let shared = "src/rust/contracts/work_api.yaml";
+    let source = r#"forge_macros::render_template!("contracts/work_api.yaml","templates/schema","templates/run");"#;
+    let write = |path: &str, value: &str| {
+        fs.execute(RepoFsRequest::WriteBytes {
+            path: Path::new(ROOT).join(path),
+            bytes: value.as_bytes().to_vec(),
+        })
+        .unwrap()
+    };
+    write("src/rust/runtime/forge-work/src/lib.rs", source);
+    write("src/rust/applications/forge-portal-web/src/lib.rs", source);
+    write(
+        "src/rust/kernel/forge-standalone/tests/fixture/Cargo.toml",
+        "[workspace]",
+    );
+    write(
+        "src/rust/kernel/forge-standalone/tests/fixture/src/lib.rs",
+        source,
+    );
+    let meta = metadata(vec![
+        package("forge-work", "runtime/forge-work", json!([])),
+        package(
+            "forge-portal-web",
+            "applications/forge-portal-web",
+            json!([]),
+        ),
+        package(
+            "forge-scene",
+            "authoring/forge-scene",
+            json!([{"name":"forge-work","kind":"dev"}]),
+        ),
+        package("forge-standalone", "kernel/forge-standalone", json!([])),
+    ]);
+    let snapshot = || {
+        build_ast_graph(
+            &fs,
+            &proc,
+            Path::new(ROOT),
+            Some(meta.clone()),
+            Some(json!({"complete":true})),
+        )
+        .unwrap()
+    };
+    write(shared, "revision: 1");
+    let baseline = snapshot();
+    write(shared, "revision: 2");
+    let current = snapshot();
+    let changes = forge_repo_tools::detect_ast_baseline_changed_files(&baseline, &current).unwrap();
+    assert_eq!(changes, [shared]);
+    let plan = forge_repo_tools::select_one_hop_affected(
+        &current,
+        &changes,
+        Some(&baseline),
+        "test",
+        "all",
+        false,
+        Path::new(ROOT),
+    )
+    .unwrap();
+    assert_eq!(
+        plan["changed_modules"],
+        json!(["crate:forge-portal-web", "crate:forge-work"])
+    );
+    assert!(plan["direct_dependents"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("crate:forge-scene")));
+    assert_eq!(plan["unmapped_files"], json!([]));
 }

@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use forge_ci_common::native_policy::{
-    native_policy_descriptor, native_policy_sha256, NATIVE_PROFILE,
+    native_policy_descriptor, peer_policy_descriptor, NATIVE_PROFILE,
 };
 use forge_ci_common::provisioning::{directory, install_file, read_owned, run, sha256_hex};
 use forge_ci_common::strict_json::strict_parse;
@@ -49,7 +49,7 @@ fn read_elf(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 impl Bundle {
-    pub(super) fn load(package: &Path, native: bool) -> Result<Self, String> {
+    pub(super) fn load(package: &Path, native: bool, peers: bool) -> Result<Self, String> {
         trusted_directory(package)?;
         let (binary_name, prefix) = if native {
             ("forge-native-ci-check", "native-verifier")
@@ -68,12 +68,21 @@ impl Bundle {
                 "--no-new-privs".into(),
                 "--".into(),
                 binary.to_string_lossy().into_owned(),
-                "--describe-policy".into(),
+                if peers {
+                    "--describe-peer-policy"
+                } else {
+                    "--describe-policy"
+                }
+                .into(),
             ],
             10,
         )?;
         let value = strict_parse(descriptor.as_bytes()).map_err(|e| e.to_string())?;
-        let expected = native_policy_descriptor();
+        let expected = if peers {
+            peer_policy_descriptor()
+        } else {
+            native_policy_descriptor()
+        };
         if value != expected {
             return Err("Verifier policy does not match the selected installer".into());
         }
@@ -89,6 +98,14 @@ impl Bundle {
         })
     }
 
+    fn policy_name(&self) -> &'static str {
+        if sha256_hex(&self.policy) == forge_ci_common::native_policy::peer_policy_sha256() {
+            "peer-policy.json"
+        } else {
+            "policy.json"
+        }
+    }
+
     pub(super) fn bind(&self, pipeline: &mut Value) -> Result<(), String> {
         let config = pipeline
             .as_object_mut()
@@ -98,9 +115,9 @@ impl Bundle {
         config.insert("verifier_sha256".into(), json!(self.digest()));
         config.insert(
             "policy_path".into(),
-            json!(self.release.join("policy.json")),
+            json!(self.release.join(self.policy_name())),
         );
-        config.insert("policy_sha256".into(), json!(native_policy_sha256()));
+        config.insert("policy_sha256".into(), json!(sha256_hex(&self.policy)));
         config.insert("child_sha256".into(), json!(sha256_hex(&self.child)));
         Ok(())
     }
@@ -120,7 +137,7 @@ impl Bundle {
         }
         for (name, bytes, mode) in [
             (self.binary_name, self.public.as_slice(), 0o755),
-            ("policy.json", self.policy.as_slice(), 0o444),
+            (self.policy_name(), self.policy.as_slice(), 0o444),
             (PRIVATE_CHILD, self.child.as_slice(), 0o700),
         ] {
             let path = self.release.join(name);

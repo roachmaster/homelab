@@ -53,8 +53,10 @@ impl IoClient for ScriptedHostProcess {
         if cmd == "/usr/bin/git" {
             if let Some(pos) = req.argv.iter().position(|a| a == "init") {
                 let source = PathBuf::from(&req.argv[pos + 2]);
-                fs::create_dir_all(source.join("src/rust/applications/forge-portal-web/tests/browser"))
-                    .map_err(|e| e.to_string())?;
+                fs::create_dir_all(
+                    source.join("src/rust/applications/forge-portal-web/tests/browser"),
+                )
+                .map_err(|e| e.to_string())?;
                 fs::create_dir_all(source.join("src/rust/sub/src")).map_err(|e| e.to_string())?;
                 fs::write(source.join("src/rust/Cargo.toml"), b"[workspace]\n")
                     .map_err(|e| e.to_string())?;
@@ -176,7 +178,10 @@ impl IoClient for ScriptedHostProcess {
                         fs::set_permissions(&bin, Permissions::from_mode(0o755))
                             .map_err(|e| e.to_string())?;
                     }
-                    if index == 2001 {
+                    if !spec
+                        .env
+                        .contains_key("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER")
+                    {
                         fs::write(target_dir.join("forge-123-456_789.profraw"), b"profraw")
                             .map_err(|e| e.to_string())?;
                     }
@@ -188,7 +193,14 @@ impl IoClient for ScriptedHostProcess {
                             interrupted: false,
                         });
                     }
-                    let manifest = spec.cwd.join("src/rust/Cargo.toml");
+                    let manifest = spec.cwd.join(spec.argv.last().unwrap());
+                    if manifest != spec.cwd.join("src/rust/Cargo.toml") {
+                        return Ok(ExecutionResult {
+                            code: 0,
+                            interrupted: false,
+                            stdout: peer_measurement::report(&spec)?,
+                        });
+                    }
                     let lib_rs = spec.cwd.join("src/rust/sub/src/lib.rs");
                     let covered = if self.low_coverage { 70_000 } else { 86_000 };
                     let pct = if self.low_coverage { 70.0 } else { 86.0 };
@@ -743,3 +755,6 @@ fn host_run_covers_pins_accounts_replay_main_export_coverage_and_cache_fallback(
     .unwrap();
     assert_eq!(cov_err_res["failure"], "verification_unavailable");
 }
+
+#[path = "peer_measurement.rs"]
+mod peer_measurement;

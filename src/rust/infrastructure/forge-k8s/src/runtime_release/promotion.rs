@@ -144,6 +144,9 @@ where
     if input.role == RuntimeRole::Ci {
         ci_smoke::require_planner_attestation(fs, k3s, &input, &build, &verified)?;
     } else {
+        if input.role == RuntimeRole::PgProxy {
+            ci_smoke::require_peer_role(fs, &verified, &input, build.peers)?;
+        }
         require_smoke(fs, &input)?;
     }
     verify(fs, &input.artifact, &input.sha256)?;

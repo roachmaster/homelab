@@ -291,6 +291,12 @@ pub(crate) fn prepare<
     )
     .map_err(|_| "registry_link_failed")?;
     let target = scratch.join("target");
+    // The asset generator writes to src/rust/target in both layouts.
+    if !paths.iter().any(|p| p == "src/rust/Cargo.toml")
+        && p.config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256()
+    {
+        symlink(&target, source.join("src/rust/target")).map_err(|_| "candidate_output_path")?;
+    }
     for path in paths
         .iter()
         .filter(|p| p.rsplit('/').next() == Some("Cargo.toml"))

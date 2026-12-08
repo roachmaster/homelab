@@ -32,7 +32,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
           node --version
       - name: Fetch locked optional capability dependencies
-        run: cargo fetch --manifest-path src/rust/Cargo.toml --locked
+        run: make fetch-locked
       - name: Install game asset cooker prerequisites
         run: |
           sudo apt-get update
@@ -51,7 +51,7 @@ jobs:
           command -v pg_config
       - name: Verify game asset cooking and pixel-art exports
         run: |
-          cargo test --manifest-path src/rust/Cargo.toml --offline --locked -p forge-asset-pipeline -p forge-game-scout --features forge-game-scout/cook
+          make ci-game-tests
       - name: Authoritative shared repository quality gates
         run: make ci
       - name: Verify Mission Control portal backend suites (zero silent skips)
@@ -77,7 +77,7 @@ jobs:
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component rustfmt --component clippy
           rustup target add wasm32-unknown-unknown
-          cargo fetch --manifest-path src/rust/Cargo.toml --locked
+          make fetch-locked
           node --version
       - name: Install game asset cooker prerequisites
         run: |
@@ -110,7 +110,7 @@ jobs:
               return 0
             fi
             set +e
-            cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
+            cargo run --quiet --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected "$mode"
             local rc=$?
             set -e
             if [ "$rc" -eq 0 ]; then
@@ -118,7 +118,7 @@ jobs:
             fi
             if [ "$rc" -eq 3 ]; then
               set +e
-              cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
+              cargo run --quiet --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- affected-plan-check "$CARGO_TARGET_DIR/ast/affected-plan.yaml" "$mode"
               local check_rc=$?
               set -e
               if [ "$check_rc" -eq 4 ]; then
@@ -171,7 +171,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the released Forge microservices for the shared base image
-        run: cargo build --manifest-path src/rust/Cargo.toml --locked --release --target-dir /tmp/forge-runtime-target -p forge-postgres -p forge-ci -p forge-host --no-default-features --features forge-host/jetstream --bin forge-pg-proxy --bin forge-ci-service --bin forge-event-relay --bin forge-coding-worker
+        env:
+          CARGO_TARGET_DIR: /tmp/forge-runtime-target
+        run: |
+          make fetch-locked
+          make ci-runtime-binaries
       - name: Package the binaries with their executable modes
         run: tar -C /tmp/forge-runtime-target/release -czf forge-runtime-linux-amd64.tar.gz forge-pg-proxy forge-ci-service forge-event-relay forge-coding-worker
       - name: Publish the main runtime bundle

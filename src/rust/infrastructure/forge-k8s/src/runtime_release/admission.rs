@@ -1,5 +1,6 @@
 //! Admit a locally verified main role build without changing the active host selector.
 
+use super::ci_smoke;
 use crate::error::K8sError;
 use crate::mcp_release::{invalid, read_json, small_file};
 use crate::port::{K3sRequest, K3sResponse, KubectlOutput};
@@ -189,6 +190,7 @@ pub(super) fn verify(fs: &dyn FsOps, path: &Path, expected: &str) -> Result<(), 
 }
 
 pub(super) struct CompletedBuild {
+    pub(super) peers: bool,
     pub(super) uid: String,
     pub(super) image: String,
 }
@@ -254,10 +256,22 @@ pub(super) fn completed_build(
         .into_iter()
         .flatten()
         .any(|volume| volume["name"] == "source" && volume["hostPath"]["type"] == "Directory");
+    let peer_manifest = match input.role {
+        RuntimeRole::PgProxy | RuntimeRole::EventRelay => "/source/src/rust/runtime/Cargo.toml",
+        RuntimeRole::Ci => "/source/src/rust/ci/Cargo.toml",
+        RuntimeRole::WorkspaceControl | RuntimeRole::ProxyBootstrap => {
+            "/source/src/rust/infrastructure/Cargo.toml"
+        }
+    };
+    let peers = container["args"].get(2).is_some_and(|v| v == peer_manifest);
     let mut args = vec![
         "build",
         "--manifest-path",
-        "/source/src/rust/Cargo.toml",
+        if peers {
+            peer_manifest
+        } else {
+            "/source/src/rust/Cargo.toml"
+        },
         "--locked",
         "--offline",
         "--release",
@@ -297,6 +311,7 @@ pub(super) fn completed_build(
         .as_str()
         .ok_or_else(|| invalid("completed main build Job has no UID"))?;
     Ok(CompletedBuild {
+        peers,
         uid: uid.into(),
         image: image.into(),
     })
@@ -360,6 +375,14 @@ pub(crate) fn stage(
         let identity = ci_smoke::require_planner_attestation(fs, client, &input, &build, &main)?;
         root.join(format!("forge-runtime-ci-{}-{identity}", input.commit))
     } else {
+        if input.role == RuntimeRole::PgProxy && (build.peers || request.main_action.is_some()) {
+            let action = request
+                .main_action
+                .as_deref()
+                .ok_or_else(|| invalid("peer proxy staging requires a protected main action"))?;
+            let main = ci_smoke::require_main_verification(fs, action, &input.commit)?;
+            ci_smoke::require_peer_role(fs, &main, &input, build.peers)?;
+        }
         require_smoke(fs, &input)?;
         if input.role == RuntimeRole::PgProxy {
             root.join(format!("forge-runtime-{}", input.commit))

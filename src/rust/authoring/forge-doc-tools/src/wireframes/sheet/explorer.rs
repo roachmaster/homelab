@@ -6,7 +6,7 @@ use super::super::*;
 use super::canvas::Sheet;
 use super::chrome::pane_header;
 
-pub(super) fn explorer(
+pub(in crate::wireframes) fn explorer(
     s: &mut Sheet,
     x: f64,
     y: f64,
@@ -144,7 +144,7 @@ pub(super) fn explorer(
     Ok(())
 }
 
-pub(super) const DECL: &[(&str, &str, &str, u32)] = &[
+pub(in crate::wireframes) const DECL: &[(&str, &str, &str, u32)] = &[
     ("model", "module", "3:0–3:10", 0),
     ("transport", "module", "4:0–4:14", 0),
     ("Workspace", "struct", "7:0–10:1", 0),

@@ -384,6 +384,7 @@ pub fn register_provisioning_with_facade(
 ) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
     let limits = config.client.limits();
+    #[cfg(feature = "http")]
     let http = HttpFactory::new(limits).map_err(|e| BootError::Configuration(e.to_string()))?;
     let requires: &[&str] = if config.require_store {
         &[STORE_BINDING, FACADE_BINDING, CLIENT_PROCESS_BINDING]
@@ -412,6 +413,7 @@ pub fn register_provisioning_with_facade(
             provisioning: ProvisioningFsFactory {
                 config_path: config.config_path,
             },
+            #[cfg(feature = "http")]
             http,
             limits,
         },

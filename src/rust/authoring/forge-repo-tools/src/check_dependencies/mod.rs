@@ -6,6 +6,7 @@ mod fixtures;
 mod policy;
 mod validate;
 
+pub(crate) use check::check_packages;
 pub use check::{check_dependencies, DependencyCheckReport};
 pub use policy::ALLOWED_EDGES;
 pub use validate::validate_packages;

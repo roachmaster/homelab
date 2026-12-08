@@ -2,6 +2,7 @@ use super::*;
 use crate::provider::{system_clock, UsageProviderConfig};
 use crate::rpc::ProviderFailure;
 use serde_json::json;
+use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
 
 struct StubProvider {

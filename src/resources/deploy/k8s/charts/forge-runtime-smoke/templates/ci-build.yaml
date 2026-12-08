@@ -1,5 +1,8 @@
 {{- if eq .Values.role "ci-build" -}}
 {{- $name := .Release.Name -}}
+{{- $layout := default "single" .Values.workspaceLayout -}}
+{{- if not (has $layout (list "single" "peers")) -}}{{ fail "unknown shipping workspace layout" }}{{- end -}}
+{{- $manifest := ternary "/source/src/rust/ci/Cargo.toml" "/source/src/rust/Cargo.toml" (eq $layout "peers") -}}
 {{- $commit := default "" .Values.sourceCommit -}}
 {{- $sha := default "" .Values.sha256 -}}
 {{- $bundle := default "" .Values.bundle -}}
@@ -129,7 +132,7 @@ spec:
           image: {{ $image | quote }}
           imagePullPolicy: Never
           command: ["/usr/local/cargo/bin/cargo"]
-          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", "forge-ci", "--bin", "forge-ci-service"]
+          args: ["build", "--manifest-path", {{ $manifest | quote }}, "--locked", "--offline", "--release", "-p", "forge-ci", "--bin", "forge-ci-service"]
           env:
             - {name: CARGO_TARGET_DIR, value: /out/target}
             - {name: CARGO_HOME, value: /out/cargo}

@@ -73,7 +73,7 @@ function sourceNode(tag = 'span') {
   };
 }
 const document = {
-  body, activeElement: body, visibilityState: 'visible',
+  documentElement: { dataset: {} }, body, activeElement: body, visibilityState: 'visible',
   addEventListener(name, fn) { documentLifecycle.set(name, fn); },
   createElement(tag) { return sourceNode(tag); },
   createElementNS(ns, tag) { const node = sourceNode(tag); node.namespaceURI = ns; return node; },
