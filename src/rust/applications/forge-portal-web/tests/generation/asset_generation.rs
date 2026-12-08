@@ -370,11 +370,17 @@ fn presentation_adapter_is_generic_and_recovery_clears_before_resume() {
             "application semantics/unsafe storage in primitive: {forbidden}"
         );
     }
-    assert_eq!(main.matches("sessionStorage.").count(), 5);
-    assert!(main.contains("const NAVIGATION_CACHE_KEY='forge-workspace-navigation'"));
+    assert_eq!(main.matches("sessionStorage.").count(), 8);
+    assert!(main.contains(
+        "const NAVIGATION_CACHE_KEY=document.documentElement.dataset.workspaceNavigationCache==='1'?'forge-workspace-navigation':null;"
+    ));
+    assert!(main.contains("const CHECKPOINT_KEY=document.documentElement.dataset.checkpointKey||null;"));
     assert!(main.contains("sessionStorage.getItem(NAVIGATION_CACHE_KEY)"));
     assert!(main.contains("sessionStorage.setItem(NAVIGATION_CACHE_KEY,cache)"));
     assert!(main.contains("sessionStorage.removeItem(NAVIGATION_CACHE_KEY)"));
+    assert!(main.contains("sessionStorage.getItem(CHECKPOINT_KEY)"));
+    assert!(main.contains("sessionStorage.setItem(CHECKPOINT_KEY,value)"));
+    assert!(main.contains("sessionStorage.removeItem(CHECKPOINT_KEY)"));
     assert!(main.contains("sessionStorage.getItem(key)"));
     assert!(main.contains("sessionStorage.setItem(key,tab)"));
     assert!(main.contains("const key='forge-workspace-tab'"));
