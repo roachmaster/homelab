@@ -45,3 +45,29 @@ Replace `--dry-run` with `--execute` for the live run. The written JSON record
 captures `checkpoint_sha256`, `merged_commit`, `cleaned_branches`,
 `restarts_recorded`, and per-step status for downstream audit and takeover
 records.
+
+## Peer-workspace rehearsal
+
+The default installed policy continues to use the single shipping Cargo root.
+On an isolated ten-workspace candidate, `forge-native-ci-check --describe-peer-policy`
+prints the alternative descriptor without installing it. The native setup tool
+selects that descriptor with `--native-only --peer-workspaces` during an authorized
+installation. The bundle stores it as `peer-policy.json` alongside the historical
+`policy.json`. The configuration pins its digest and the verifier and child binaries.
+
+A peer main receipt binds inventory version 2 to the candidate commit and tree,
+the Portal export and all five role binaries. Its `workspace_map_sha256` is the
+SHA-256 of the compact, sorted JSON map from each of the ten approved workspace
+names to its `lock_sha256` and `manifest_sha256`. The verifier reads the index
+and files from the sealed checkout. It records the successful Cargo argv for
+each role, two independently compiled WASM pairs, the asset generator, the
+Scout cooker and the authoring workspace's `forge-repo release-assets --prebuilt`.
+The actor and planner smoke compare the packet with the authenticated main
+receipt. Planner smoke also compares the observed build manifest with the CI
+workspace selected by that receipt. For a local Helm rehearsal,
+`--set-string workspaceLayout=peers` selects that layout in the runtime build
+and planner rebuild charts.
+
+The peer rehearsal supplies candidate evidence. Production installation,
+promotion and the protected archive handoff use the ordered release procedure
+above.

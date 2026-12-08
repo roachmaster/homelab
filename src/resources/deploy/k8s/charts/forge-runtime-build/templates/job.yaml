@@ -4,6 +4,9 @@
 {{- $roles := dict "pg-proxy" (dict "job" (printf "forge-proxy-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-pg-proxy") "ci" (dict "job" (printf "forge-ci-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-ci" "binary" "forge-ci-service") "event-relay" (dict "job" (printf "forge-relay-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-event-relay")
     "proxy-bootstrap" (dict "job" (printf "forge-boot-build-%s" .Values.sourceCommit) "package" "forge-k8s" "binary" "forge-proxy-bootstrap")
     "workspace-control" (dict "job" (printf "forge-control-build-%s" .Values.sourceCommit) "package" "forge-host" "binary" "forge-workspace-control") -}}
+{{- $layout := default "single" .Values.workspaceLayout -}}
+{{- if not (has $layout (list "single" "peers")) -}}{{ fail "unknown shipping workspace layout" }}{{- end -}}
+{{- $workspaces := dict "forge-postgres" "runtime" "forge-ci" "ci" "forge-k8s" "infrastructure" "forge-host" "infrastructure" -}}
 {{- $role := get $roles (default "pg-proxy" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported Forge runtime build role" -}}
@@ -20,6 +23,7 @@
 {{- if ne .Values.outputPath (printf "%s/output" (dir .Values.sourcePath)) -}}
 {{- fail "build output must be beside the source snapshot" -}}
 {{- end -}}
+{{- $manifest := ternary (printf "/source/src/rust/%s/Cargo.toml" (get $workspaces $role.package)) "/source/src/rust/Cargo.toml" (eq $layout "peers") -}}
 {{- $job := $role.job -}}
 {{- if .Values.preview -}}
 {{- if or (ne .Values.role "ci") (ne .Release.Name "forge-ci-preview-build") (not (regexMatch "^/mnt/data/homelab-build/forge-ci-preview-[a-zA-Z0-9-]+/source$" .Values.sourcePath)) -}}
@@ -50,7 +54,7 @@ spec:
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
           command: ["/usr/local/cargo/bin/cargo"]
-          args: ["build", "--manifest-path", "/source/src/rust/Cargo.toml", "--locked", "--offline", "--release", "-p", {{ $role.package | quote }}, "--bin", {{ $role.binary | quote }}{{ if eq .Values.role "event-relay" }}, "--features", "jetstream"{{ else if eq .Values.role "workspace-control" }}, "--no-default-features", "--features", "host"{{ end }}]
+          args: ["build", "--manifest-path", {{ $manifest | quote }}, "--locked", "--offline", "--release", "-p", {{ $role.package | quote }}, "--bin", {{ $role.binary | quote }}{{ if eq .Values.role "event-relay" }}, "--features", "jetstream"{{ else if eq .Values.role "workspace-control" }}, "--no-default-features", "--features", "host"{{ end }}]
           env:
             - {name: CARGO_HOME, value: /out/cargo}
             - {name: CARGO_TARGET_DIR, value: /out/target}

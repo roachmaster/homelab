@@ -20,3 +20,28 @@ fn binding_keeps_operator_paths_and_cache_settings_and_pins_each_artifact() {
     assert_eq!(config["policy_path"], "/opt/forge-ci/fixture/policy.json");
     assert_eq!(config["verification_profile"], NATIVE_PROFILE);
 }
+
+#[test]
+fn peer_descriptor_has_its_own_immutable_path_and_pinned_digest() {
+    let bundle = Bundle {
+        public: b"verifier".to_vec(),
+        child: b"child".to_vec(),
+        policy: serde_json::to_vec(&peer_policy_descriptor()).unwrap(),
+        binary_name: "forge-native-ci-check",
+        release: PathBuf::from("/opt/forge-ci/fixture"),
+    };
+    let mut config = json!({});
+    bundle.bind(&mut config).unwrap();
+    assert_eq!(
+        config["policy_path"],
+        "/opt/forge-ci/fixture/peer-policy.json"
+    );
+    assert_eq!(
+        config["policy_sha256"],
+        forge_ci_common::native_policy::peer_policy_sha256()
+    );
+    assert_ne!(
+        config["policy_sha256"],
+        forge_ci_common::native_policy::native_policy_sha256()
+    );
+}

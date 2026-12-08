@@ -136,7 +136,16 @@ pub(crate) fn compatibility<
         .into_iter()
         .map(|p| p.argv)
         .collect();
-    let inputs = json!({"cache_schema_version":1,"native_format":1,"project_alias":request.project_alias,"verification_profile":config.verification_profile,"branch_checks":branch,"main_checks":main,"toolchain":{"rustc_vv":rustc_vv,"cargo_v":cargo_v,"binaries":binaries,"rustlib_manifests":manifests},"host_platform":host,"compiler_and_feature_env":compiler,"repo_build_config":repo,"canonical_build_root":source.source});
+    let mut inputs = json!({"cache_schema_version":1,"native_format":1,"project_alias":request.project_alias,"verification_profile":config.verification_profile,"branch_checks":branch,"main_checks":main,"toolchain":{"rustc_vv":rustc_vv,"cargo_v":cargo_v,"binaries":binaries,"rustlib_manifests":manifests},"host_platform":host,"compiler_and_feature_env":compiler,"repo_build_config":repo,"canonical_build_root":source.source});
+    if config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+        let files = forge_ci_common::release_inputs::workspace_file_map(|path| {
+            read_owned(&source.source.join(path), 0, 16 * 1024 * 1024)
+                .map_err(|err| format!("{path}: {err}"))
+        })?;
+        inputs["workspace_map_sha256"] = json!(
+            forge_ci_common::release_inputs::workspace_map_sha256(&files)
+        );
+    }
     Ok(CacheKey {
         project_alias: request.project_alias.clone(),
         branch_scope: request.branch_scope.clone(),

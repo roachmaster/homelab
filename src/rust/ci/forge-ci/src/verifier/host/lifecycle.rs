@@ -14,8 +14,7 @@ use crate::verifier::{
     ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, NativeProcess,
 };
 use forge_ci_common::native_policy::{
-    native_coverage, native_phases_for_scope, native_policy_descriptor, native_policy_sha256,
-    native_stage_evidence,
+    native_coverage, native_phases_for_scope, native_policy_descriptor, native_stage_evidence,
 };
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
@@ -96,9 +95,13 @@ fn validate_pins<E: HostEnv>(config: &Config, env: &E) -> Result<(), String> {
     }
     let raw = read_owned(&policy_path, root_uid, 1024 * 1024)?;
     let actual: Value = strict(&raw)?;
-    if actual != native_policy_descriptor()
+    let expected = if config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+        forge_ci_common::native_policy::peer_policy_descriptor()
+    } else {
+        native_policy_descriptor()
+    };
+    if actual != expected
         || digest(&crate::verifier::filesystem::canonical(&actual)) != config.policy_sha256
-        || config.policy_sha256 != native_policy_sha256()
     {
         return Err("native_policy_pin_mismatch".into());
     }
@@ -510,6 +513,8 @@ impl<
                     return Err("portal_artifact_export_required_on_main".into());
                 }
                 let built = crate::verifier::release_inputs::build(
+                    self.config.policy_sha256
+                        == forge_ci_common::native_policy::peer_policy_sha256(),
                     &self.config.toolchain,
                     &log_path,
                     &mut stages,
@@ -557,7 +562,7 @@ impl<
                         cancellation.clone(),
                     )?,
                 };
-                let (export, inputs) = crate::verifier::release_inputs::capture_release_artifacts(
+                let (export, inputs) = crate::verifier::release_inputs::capture_for_policy(
                     crate::verifier::ArtifactSealRequest {
                         identity: &request.artifact_identity(&raw),
                         target: &layout.target,
@@ -570,6 +575,7 @@ impl<
                     },
                     &layout.source,
                     &profile,
+                    &self.config.policy_sha256,
                 )?;
                 release_inputs = Some(inputs);
                 sealed = Some(export);
@@ -665,6 +671,9 @@ impl<
         let evidence =
             native_stage_evidence(&request.branch_scope, &json!(checks), failure.as_deref())?;
         let mut result = json!({"version":4,"action_id":action,"workflow_id":request.workflow_id,"candidate_commit":request.candidate_commit,"candidate_tree":request.candidate_tree,"expected_main":request.expected_main,"gate_manifest_sha256":request.gate_manifest_sha256,"verification_profile":request.verification_profile,"correlation_id":request.correlation_id,"branch_scope":request.branch_scope,"request_sha256":digest(&raw),"checks":checks,"stages":stages,"status":if failure.is_none()&&checks.len()==checked{"passed"}else{"failed"},"failure":failure,"cleanup_confirmed":cleanup_confirmed,"log_sha256":digest(&read_owned(&log_path,accounts.fs_root_uid,64*1024*1024)?),"elapsed_ms":started.elapsed().as_millis(),"coverage":native_coverage(&request.branch_scope)?,"cache":{"enabled":false,"provider":"null","restore_status":"disabled","publish_status":"disabled","compat_key":null}});
+        if self.config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+            result["policy_sha256"] = json!(self.config.policy_sha256);
+        }
         if let Some(counts) = workspace_lines {
             result["workspace_line_coverage"] = json!(counts);
         }
@@ -748,6 +757,13 @@ pub fn public_main() -> Result<i32, String> {
                 .map_err(|_| "invalid_launcher_arguments".to_string())
         })
         .collect::<Result<_, _>>()?;
+    if args == ["--describe-peer-policy"] {
+        println!(
+            "{}",
+            forge_ci_common::native_policy::peer_policy_descriptor()
+        );
+        return Ok(0);
+    }
     if args == ["--describe-policy"] {
         println!("{}", native_policy_descriptor());
         return Ok(0);

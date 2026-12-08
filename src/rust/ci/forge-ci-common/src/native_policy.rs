@@ -306,6 +306,32 @@ pub fn native_policy_descriptor() -> Value {
         "branch_coverage":native_coverage("branch/descriptor").expect("fixed scope"),
         "main_coverage":native_coverage("main").expect("fixed scope")}))
 }
+/// This descriptor is staged independently from the historical single-root policy.
+pub fn peer_policy_descriptor() -> Value {
+    let mut descriptor = native_policy_descriptor();
+    descriptor["version"] = json!(3);
+    descriptor["main_release_inputs"] = json!({
+        "inventory_version": 2, "roles": crate::release_inputs::roles(),
+        "workspaces": crate::release_inputs::PEER_WORKSPACES,
+        "index_sha256": sha256_bytes(crate::release_inputs::INDEX_BYTES),
+        "workspace_map": "SHA-256 of compact sorted JSON keyed by workspace, with lock_sha256 and manifest_sha256",
+        "steps": crate::release_inputs::peer_build_steps(),
+    });
+    descriptor["branch_workspace_measurement"] = crate::workspace_coverage::peer_policy();
+    sorted_json(descriptor)
+}
+
+fn sha256_bytes(raw: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(raw))
+}
+
+pub fn peer_policy_sha256() -> String {
+    static DIGEST: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        sha256_bytes(&serde_json::to_vec(&peer_policy_descriptor()).expect("closed peer policy"))
+    });
+    DIGEST.clone()
+}
 fn sorted_json(value: Value) -> Value {
     match value {
         Value::Object(object) => {
@@ -329,7 +355,17 @@ pub fn native_policy_sha256() -> String {
 }
 /// Compute the real canonical SHA-256 gate manifest digest for `branch_scope`.
 pub fn native_manifest_sha256(branch_scope: &str) -> Result<String, String> {
+    native_manifest_sha256_for_policy(branch_scope, &native_policy_sha256())
+}
+
+pub fn native_manifest_sha256_for_policy(
+    branch_scope: &str,
+    policy_sha256: &str,
+) -> Result<String, String> {
     use sha2::{Digest, Sha256};
+    if policy_sha256 != native_policy_sha256() && policy_sha256 != peer_policy_sha256() {
+        return Err("unrecognized installed policy".into());
+    }
     let gate_profile_ref = native_gate_contract(branch_scope)?;
     let phases = native_phases_for_scope(branch_scope)?;
     let coverage = native_coverage(branch_scope)?;
@@ -338,7 +374,7 @@ pub fn native_manifest_sha256(branch_scope: &str) -> Result<String, String> {
         "verification_profile": NATIVE_PROFILE,
         "branch_scope": branch_scope,
         "gate_profile_ref": gate_profile_ref,
-        "policy_sha256": native_policy_sha256(),
+        "policy_sha256": policy_sha256,
         "coverage": coverage,
         "phases": phases,
     }));

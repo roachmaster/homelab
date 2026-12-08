@@ -172,7 +172,7 @@ fn build_pod_spec(image: &str, artifact: &Path) -> Value {
     })
 }
 
-fn rebuild_pod_spec(image: &str) -> Value {
+fn rebuild_pod_spec(image: &str, peers: bool) -> Value {
     let mut init = Vec::new();
     for idx in 0..9 {
         let name = match idx {
@@ -181,6 +181,21 @@ fn rebuild_pod_spec(image: &str) -> Value {
             _ => "stage",
         };
         let mut obj = json!({"name": name, "image": image});
+        if idx == 8 && peers {
+            obj["command"] = json!(["/usr/local/cargo/bin/cargo"]);
+            obj["args"] = json!([
+                "build",
+                "--manifest-path",
+                "/source/src/rust/ci/Cargo.toml",
+                "--locked",
+                "--offline",
+                "--release",
+                "-p",
+                "forge-ci",
+                "--bin",
+                "forge-ci-service"
+            ]);
+        }
         if idx == 5 {
             obj["command"] = json!(["/usr/bin/git", "checkout", COMMIT]);
         }
@@ -257,7 +272,10 @@ impl IoClient for FakeHelm {
                         REBUILD_JOB_UID,
                         &labels,
                         json!({}),
-                        rebuild_pod_spec(&image_ref()),
+                        rebuild_pod_spec(
+                            &image_ref(),
+                            values.get("workspaceLayout").is_some_and(|v| v == "peers"),
+                        ),
                     )
                 } else {
                     job_manifest(
@@ -294,6 +312,7 @@ impl IoClient for FakeHelm {
 }
 
 struct DynamicK3s {
+    peers: bool,
     ci_sha: String,
     tamper_plan_log: bool,
     tamper_verify_binary_log: bool,
@@ -304,6 +323,7 @@ struct DynamicK3s {
 impl Default for DynamicK3s {
     fn default() -> Self {
         Self {
+            peers: false,
             ci_sha: String::new(),
             tamper_plan_log: false,
             tamper_verify_binary_log: false,
@@ -357,7 +377,11 @@ impl IoClient for DynamicK3s {
                     let args = [
                         "build",
                         "--manifest-path",
-                        "/source/src/rust/Cargo.toml",
+                        if self.peers {
+                            "/source/src/rust/ci/Cargo.toml"
+                        } else {
+                            "/source/src/rust/Cargo.toml"
+                        },
                         "--locked",
                         "--offline",
                         "--release",
@@ -447,7 +471,7 @@ impl IoClient for DynamicK3s {
                             "forge.thedevex.com/cargo-registry-sha256": hex64(b'd'),
                             "forge.thedevex.com/artifact-sha256": self.ci_sha,
                         }),
-                        rebuild_pod_spec(&image_ref()),
+                        rebuild_pod_spec(&image_ref(), self.peers),
                     );
                     job["metadata"]["namespace"] = json!(ns);
                     return Ok(ok(job));
@@ -559,7 +583,7 @@ impl IoClient for FullK3s {
                         format!("{rel}-build-pod"),
                         REBUILD_POD_UID,
                         REBUILD_JOB_UID,
-                        rebuild_pod_spec(&image_ref()),
+                        rebuild_pod_spec(&image_ref(), self.inner.peers),
                     )
                 } else {
                     (
@@ -680,9 +704,53 @@ fn seed_full_fs() -> (
 
 #[test]
 fn run_end_to_end_builds_publishes_attestation_and_reuses_it_on_second_run() {
-    let (_mem, fs, ci_sha, cfg) = seed_full_fs();
+    smoke_round_trip(false);
+}
+
+#[test]
+fn peer_smoke_binds_the_ci_workspace_before_rebuild_and_reuses_only_matching_attestation() {
+    smoke_round_trip(true);
+}
+
+fn smoke_round_trip(peers: bool) {
+    let (mem, fs, ci_sha, cfg) = seed_full_fs();
+    if peers {
+        use forge_ci_common::{native_policy::peer_policy_sha256, release_inputs::*};
+        let portal = hex64(b'3');
+        let root = Path::new(SMOKE_RESULTS_ROOT);
+        let mut packet: Value =
+            serde_json::from_slice(&release_inputs_bytes(&ci_sha, &portal)).unwrap();
+        let files = workspace_file_map(|path| {
+            Ok(if path == PEER_INDEX {
+                INDEX_BYTES.to_vec()
+            } else {
+                path.as_bytes().to_vec()
+            })
+        })
+        .unwrap();
+        let digest = workspace_map_sha256(&files);
+        packet.as_object_mut().unwrap().remove("cargo_lock_sha256");
+        packet["schema_version"] = json!(2);
+        packet["policy_sha256"] = json!(peer_policy_sha256());
+        packet["workspace_files"] = json!(files);
+        packet["workspace_map_sha256"] = json!(digest);
+        packet["build_steps"] = json!(peer_build_steps());
+        packet["build_commands"] = json!(peer_command_witness());
+        let raw = serde_json::to_vec(&packet).unwrap();
+        let mut receipt = receipt_json(&sha256_hex(&captured_request_bytes()), &raw, &portal);
+        receipt["policy_sha256"] = json!(peer_policy_sha256());
+        receipt["release_build_inputs"]["schema_version"] = json!(2);
+        receipt["release_build_inputs"]["policy_sha256"] = json!(peer_policy_sha256());
+        receipt["release_build_inputs"]["workspace_map_sha256"] = json!(digest);
+        mem.seed_root_owned_file(
+            root.join(format!("{ACTION}.json")),
+            serde_json::to_vec(&receipt).unwrap(),
+        );
+        mem.seed_root_owned_file(root.join(format!("{ACTION}.release-inputs.json")), raw);
+    }
     let k3s = FullK3s {
         inner: DynamicK3s {
+            peers,
             ci_sha: ci_sha.clone(),
             ..DynamicK3s::default()
         },
@@ -702,11 +770,21 @@ fn run_end_to_end_builds_publishes_attestation_and_reuses_it_on_second_run() {
     assert!(first.cleanup_confirmed);
 
     let verified = super::require_main_verification(&fs, ACTION, COMMIT).unwrap();
+    if peers {
+        let mut proxy = input.clone();
+        proxy.role = RuntimeRole::PgProxy;
+        proxy.sha256 = hex64(b'7');
+        provenance::require_peer_role(&fs, &verified, &proxy, true).unwrap();
+        assert!(provenance::require_peer_role(&fs, &verified, &proxy, false).is_err());
+        proxy.sha256 = hex64(b'8');
+        assert!(provenance::require_peer_role(&fs, &verified, &proxy, true).is_err());
+    }
     let attestation_id = require_planner_attestation(
         &fs,
         &k3s,
         &input,
         &CompletedBuild {
+            peers,
             uid: BUILD_UID.into(),
             image: image_ref(),
         },

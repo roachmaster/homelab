@@ -6,11 +6,11 @@ use crate::error::K8sError;
 use crate::k3s::args::build_k3s_process_request;
 use crate::port::{K3sRequest, K3sResponse, KubectlOutput};
 use crate::runtime_release::{CompletedBuild, Input, RuntimeRole, SMOKE_RESULTS_ROOT};
+use forge_ci_common::native_policy::{native_coverage, native_phases_for_scope};
+use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use forge_clients::fs::{FsService, MemoryFsClient};
 use forge_clients::process::{StdinPolicy, TimeoutPolicy};
 use forge_core::io_client::IoClient;
-use forge_ci_common::native_policy::{native_coverage, native_phases_for_scope};
-use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -147,6 +147,7 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
         sha256: "d".repeat(64),
     };
     let build = CompletedBuild {
+        peers: false,
         uid: "job-id".into(),
         image: format!("localhost/forge-base@sha256:{}", "e".repeat(64)),
     };

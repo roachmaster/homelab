@@ -125,6 +125,7 @@ pub(super) fn registry(
 }
 
 pub(super) struct Bundle {
+    peers: bool,
     path: PathBuf,
     pub(super) sha256: String,
 }
@@ -138,6 +139,10 @@ impl Bundle {
     ) -> BTreeMap<String, String> {
         [
             ("role".into(), "ci-build".into()),
+            (
+                "workspaceLayout".into(),
+                if self.peers { "peers" } else { "single" }.into(),
+            ),
             ("sourceCommit".into(), artifact.commit.clone()),
             ("sha256".into(), artifact.sha256.clone()),
             ("image".into(), image.into()),
@@ -190,6 +195,7 @@ pub(super) fn bundle(fs: &dyn FsOps, verified: &Value) -> Result<Bundle, K8sErro
         .filter(|value| digest(value))
         .ok_or_else(|| invalid("captured main request has no source bundle digest"))?;
     Ok(Bundle {
+        peers: verified["release_build_inputs"]["schema_version"] == 2,
         path: Path::new(SUBMISSIONS).join(action).join("candidate.bundle"),
         sha256: sha256.into(),
     })
@@ -203,6 +209,7 @@ pub(super) fn verify_rebuild(
     image: &str,
     bundle_sha256: &str,
     registry_sha256: &str,
+    peers: bool,
     issued: &IssuedJob,
 ) -> Result<(String, String), K8sError> {
     let name = format!("{release}-build");
@@ -256,6 +263,21 @@ pub(super) fn verify_rebuild(
             .and_then(|command| command.last())
             .and_then(Value::as_str)
             != Some(artifact.commit.as_str())
+        || (peers
+            && (init[8]["command"] != serde_json::json!(["/usr/local/cargo/bin/cargo"])
+                || init[8]["args"]
+                    != serde_json::json!([
+                        "build",
+                        "--manifest-path",
+                        "/source/src/rust/ci/Cargo.toml",
+                        "--locked",
+                        "--offline",
+                        "--release",
+                        "-p",
+                        "forge-ci",
+                        "--bin",
+                        "forge-ci-service"
+                    ])))
         || init[8]["name"] != "build"
         || tests[0]["name"] != "sealed-input-digests"
         || tests[0]["command"]
@@ -351,4 +373,24 @@ pub(super) fn require_role_input(
         &input.sha256,
     )
     .map_err(invalid)
+}
+
+/// Match the observed Cargo root to the authenticated main packet before staging
+/// or promotion of a role named by the peer distribution inventory.
+pub(in crate::runtime_release) fn require_peer_role(
+    fs: &dyn FsOps,
+    verified: &super::MainVerification,
+    input: &Input,
+    peer_build: bool,
+) -> Result<(), K8sError> {
+    let peer_receipt = verified.receipt["release_build_inputs"]["schema_version"] == 2;
+    if peer_receipt != peer_build {
+        return Err(invalid(
+            "runtime build workspace differs from protected inventory",
+        ));
+    }
+    if peer_receipt {
+        require_role_input(fs, verified, input)?;
+    }
+    Ok(())
 }

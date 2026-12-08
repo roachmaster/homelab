@@ -69,7 +69,14 @@ fn native_profile_artifact_commands_match_release_assets_argv() {
     let native = artifact_commands_for_profile(forge_ci_common::native_policy::NATIVE_PROFILE);
     let legacy = artifact_commands();
     assert_eq!(native.len(), 2);
-    assert_eq!(native[0], legacy[0]);
+    assert_eq!(
+        native[0],
+        json!({"argv": [
+        "/opt/forge-ci/toolchain/bin/cargo","build","--manifest-path","src/rust/Cargo.toml",
+        "--offline","--locked","--release","-p","forge-portal-web","--bin","forge-ide-web-host",
+        "--features","host,playtest-mount,studio-mount","--jobs","2"
+    ],"returncode":0})
+    );
     assert_eq!(
         native[1],
         json!({"argv": ["/usr/bin/make", "release-assets"], "returncode": 0})

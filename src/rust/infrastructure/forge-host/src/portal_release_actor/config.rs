@@ -584,6 +584,13 @@ pub fn is_gate_ref(value: &str) -> bool {
 
 /// V4 export records the native host's actual fixed Make invocation.
 pub fn artifact_commands_for_profile(profile: &str) -> Vec<Value> {
+    artifact_commands_for_layout(profile, false)
+}
+
+pub fn artifact_commands_for_layout(profile: &str, peers: bool) -> Vec<Value> {
+    if peers {
+        return forge_ci_common::release_inputs::peer_command_witness();
+    }
     let mut commands = artifact_commands();
     if profile == forge_ci_common::native_policy::NATIVE_PROFILE {
         let mut argv = vec!["/opt/forge-ci/toolchain/bin/cargo"];

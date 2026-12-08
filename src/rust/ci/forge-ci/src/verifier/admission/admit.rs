@@ -91,10 +91,13 @@ impl Config {
             .or_else(|| name.strip_prefix("verifier-"))
             .ok_or("invalid_policy_path")?;
         if parent.parent() != Some(Path::new("/opt/forge-ci"))
-            || self
-                .policy_path
-                .file_name()
-                .is_none_or(|n| n != "policy.json")
+            || self.policy_path.file_name().is_none_or(|n| {
+                n != if self.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+                    "peer-policy.json"
+                } else {
+                    "policy.json"
+                }
+            })
             || !hex(hash, 16)
             || !self.verifier_sha256.starts_with(hash)
         {

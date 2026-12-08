@@ -1,0 +1,21 @@
+{
+  "action_id": "c1283630-e628-4bcc-8b60-1210419d5de2",
+  "artifact_export": {
+    "action_id": "c1283630-e628-4bcc-8b60-1210419d5de2",
+    "file_count": 12,
+    "manifest_sha256": "b8616cefad6e400705d058fcb354bf9a806b0a31471acdbaf93dac6ce661cbc4",
+    "policy": "forge-portal-artifact-v1",
+    "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "total_bytes": 489,
+    "version": 1
+  },
+  "candidate_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidate_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "release_build_inputs": {
+    "manifest_sha256": "4919b9e1b06fc08ab2e819dfe83c26f8197ff4fc33d471e797136f10a95b7dcc",
+    "portal_manifest_sha256": "b8616cefad6e400705d058fcb354bf9a806b0a31471acdbaf93dac6ce661cbc4",
+    "role_count": 5,
+    "schema_version": 1
+  }
+}

@@ -22,8 +22,30 @@ enum BuildStep {
     Assets,
 }
 
-fn commands(toolchain: &Path) -> Vec<(BuildStep, Vec<String>)> {
+fn commands(toolchain: &Path, peers: bool) -> Vec<(BuildStep, Vec<String>)> {
     let cargo = toolchain.join("bin/cargo").to_string_lossy().into_owned();
+    if peers {
+        return forge_ci_common::release_inputs::peer_build_steps()
+            .into_iter()
+            .map(|step| {
+                let name = step["step"].as_str().expect("installed step name");
+                let kind = match name {
+                    "portal" => BuildStep::Portal,
+                    "release-assets" => BuildStep::Assets,
+                    name => BuildStep::Role(name.into()),
+                };
+                let mut argv = vec![cargo.clone()];
+                argv.extend(
+                    step["argv"]
+                        .as_array()
+                        .expect("installed arguments")
+                        .iter()
+                        .map(|arg| arg.as_str().expect("installed argument").to_owned()),
+                );
+                (kind, argv)
+            })
+            .collect();
+    }
     let mut commands: Vec<_> = build_arguments()
         .into_iter()
         .map(|(role, args)| {
@@ -36,8 +58,7 @@ fn commands(toolchain: &Path) -> Vec<(BuildStep, Vec<String>)> {
     portal.extend(
         forge_ci_common::release_inputs::PORTAL_BUILD_ARGS
             .iter()
-            .copied()
-            .map(String::from),
+            .map(|arg| arg.to_string()),
     );
     commands.push((BuildStep::Portal, portal));
     commands.push((
@@ -55,6 +76,7 @@ pub(crate) struct BuildOutput {
 /// Only a successful UI operation can supply its bounded asset-location hint.
 /// The private host still checks containment and contents after UID quiescence.
 pub(crate) fn build(
+    peers: bool,
     toolchain: &Path,
     log: &Path,
     stages: &mut Vec<Value>,
@@ -62,7 +84,7 @@ pub(crate) fn build(
 ) -> Result<BuildOutput, String> {
     let owner = nix::unistd::geteuid().as_raw();
     let mut portal_commands = Vec::new();
-    for (index, (step, argv)) in commands(toolchain).into_iter().enumerate() {
+    for (index, (step, argv)) in commands(toolchain, peers).into_iter().enumerate() {
         let stage = match &step {
             BuildStep::Role(role) => format!("release_build_{role}"),
             BuildStep::Portal => "portal_artifact_0".into(),
@@ -75,7 +97,7 @@ pub(crate) fn build(
         if code != 0 {
             return Err("artifact_build_failed".into());
         }
-        if !matches!(step, BuildStep::Role(_)) {
+        if peers || !matches!(step, BuildStep::Role(_)) {
             portal_commands.push(json!({"argv":argv,"returncode":code}));
         }
         if matches!(step, BuildStep::Assets) {
@@ -108,6 +130,28 @@ pub fn capture_release_artifacts(
     source: &Path,
     profile: &CacheKey,
 ) -> Result<(ArtifactExport, Value), String> {
+    capture_for_policy(
+        request,
+        source,
+        profile,
+        &forge_ci_common::native_policy::native_policy_sha256(),
+    )
+}
+
+pub fn capture_for_policy(
+    request: ArtifactSealRequest<'_>,
+    source: &Path,
+    profile: &CacheKey,
+    policy: &str,
+) -> Result<(ArtifactExport, Value), String> {
+    let peers = policy == forge_ci_common::native_policy::peer_policy_sha256();
+    if !peers && policy != forge_ci_common::native_policy::native_policy_sha256() {
+        return Err("unrecognized installed release policy".into());
+    }
+    let actual_commands = request.commands;
+    if peers && actual_commands != forge_ci_common::release_inputs::peer_command_witness() {
+        return Err("peer Cargo command evidence does not match installed policy".into());
+    }
     let results = request.results;
     let target = request.target;
     let build_uid = request.build_uid;
@@ -123,7 +167,10 @@ pub fn capture_release_artifacts(
         return Err("release_build_profile_invalid".into());
     }
     let export = seal_portal_artifacts(request)?;
-    let inputs = capture(source, target, &export, results, build_uid, profile)?;
+    let mut inputs = capture(source, target, &export, results, build_uid, profile, peers)?;
+    if peers {
+        inputs["build_commands"] = json!(actual_commands);
+    }
     let mut raw = canonical(&inputs);
     raw.push(b'\n');
     if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
@@ -135,7 +182,11 @@ pub fn capture_release_artifacts(
         &raw,
         reader,
     )?;
-    let receipt = json!({"schema_version":1,"manifest_sha256":digest(&raw),"role_count":roles().len(),"portal_manifest_sha256":export.manifest_sha256});
+    let mut receipt = json!({"schema_version":inputs["schema_version"],"manifest_sha256":digest(&raw),"role_count":roles().len(),"portal_manifest_sha256":export.manifest_sha256});
+    if peers {
+        receipt["workspace_map_sha256"] = inputs["workspace_map_sha256"].clone();
+        receipt["policy_sha256"] = inputs["policy_sha256"].clone();
+    }
     Ok((export, receipt))
 }
 
@@ -146,6 +197,7 @@ fn capture(
     results: &Path,
     build_uid: u32,
     profile: &CacheKey,
+    peers: bool,
 ) -> Result<Value, String> {
     let owner = nix::unistd::geteuid().as_raw();
     let protected = results.join(format!("{}.artifacts/manifest.json", portal.action_id));
@@ -179,16 +231,32 @@ fn capture(
         );
     }
     let inputs = &profile.compat_inputs;
-    let lock = digest(&read_owned(
-        &source.join("src/rust/Cargo.lock"),
-        owner,
-        16 * 1024 * 1024,
-    )?);
-    Ok(
-        json!({"schema_version":1,"source_commit":portal.source_commit,"source_tree":portal.source_tree,
-        "action_id":portal.action_id,"policy_sha256":forge_ci_common::native_policy::native_policy_sha256(),
-        "cargo_lock_sha256":lock,"toolchain_sha256":digest(&canonical(&inputs["toolchain"])),"compiler_env":inputs["compiler_and_feature_env"],
+    let mut body = json!({"source_commit":portal.source_commit,"source_tree":portal.source_tree,
+        "action_id":portal.action_id,"toolchain_sha256":digest(&canonical(&inputs["toolchain"])),"compiler_env":inputs["compiler_and_feature_env"],
         "host_platform":inputs["host_platform"],"build_config":inputs["repo_build_config"],
-        "portal_manifest_sha256":portal.manifest_sha256,"roles":inventory}),
-    )
+        "portal_manifest_sha256":portal.manifest_sha256,"roles":inventory});
+    if peers {
+        let files = forge_ci_common::release_inputs::workspace_file_map(|path| {
+            read_owned(&source.join(path), owner, 16 * 1024 * 1024)
+                .map_err(|err| format!("{path}: {err}"))
+        })?;
+        let map_digest = forge_ci_common::release_inputs::workspace_map_sha256(&files);
+        if inputs["workspace_map_sha256"] != map_digest {
+            return Err("release workspace inputs differ from the build profile".into());
+        }
+        body["schema_version"] = json!(2);
+        body["policy_sha256"] = json!(forge_ci_common::native_policy::peer_policy_sha256());
+        body["workspace_map_sha256"] = json!(map_digest);
+        body["workspace_files"] = json!(files);
+        body["build_steps"] = json!(forge_ci_common::release_inputs::peer_build_steps());
+    } else {
+        body["schema_version"] = json!(1);
+        body["policy_sha256"] = json!(forge_ci_common::native_policy::native_policy_sha256());
+        body["cargo_lock_sha256"] = json!(digest(&read_owned(
+            &source.join("src/rust/Cargo.lock"),
+            owner,
+            16 * 1024 * 1024
+        )?));
+    }
+    Ok(body)
 }
