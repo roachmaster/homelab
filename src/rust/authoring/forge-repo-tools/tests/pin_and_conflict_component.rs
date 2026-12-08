@@ -219,20 +219,14 @@ fn pin_check_and_conflict_scan_run_over_boot_registered_doubles() {
         "deadbeef\nsrc/rust/target/ui-assets/app.js\nsrc/rust/runtime/forge-work/src/policy.rs\nsrc/rust/runtime/forge-work/src/owned.rs\n",
         "",
     ); // merge-tree
-       // git log per conflicted path (sorted):
-       // 1. assets/app.js
-    proc.push_ok(
-        0,
-        &format!("{}\x1fforge-bot\x1fbot@forge\x1fRebuild UI\n", sha('1')),
-        "",
-    );
-    // 2. owned.rs
+       // merge-tree paths sort runtime/ before target/. Script the histories in that order.
+       // owned.rs
     proc.push_ok(
         0,
         &format!("{}\x1fcodex-worker\x1fcodex@forge\x1fFormat\n", sha('2')),
         "",
     );
-    // 3. policy.rs
+    // policy.rs
     proc.push_ok(
         0,
         &format!(
@@ -242,23 +236,36 @@ fn pin_check_and_conflict_scan_run_over_boot_registered_doubles() {
         "",
     );
 
+    // ui-assets/app.js
+    proc.push_ok(
+        0,
+        &format!("{}\x1fforge-bot\x1fbot@forge\x1fRebuild UI\n", sha('1')),
+        "",
+    );
+
     let mut scan_in = ConflictScanInput::new("main", "feature/task-7").unwrap();
     scan_in.task_id = Some("task-7".into());
     scan_in.task_owned_paths = vec!["src/rust/runtime/forge-work/src/owned.rs".into()];
     let ctx = svc.conflict_scan(&scan_in).unwrap();
     assert_eq!(ctx.verdict, ScanVerdict::MechanicallyResolvable);
     assert_eq!(ctx.conflicts.len(), 3);
-    assert_eq!(ctx.conflicts[0].class, ConflictClass::Generated);
+    let by_path = |path: &str| {
+        ctx.conflicts
+            .iter()
+            .find(|entry| entry.path == path)
+            .expect("fixture path")
+    };
+    let generated = by_path("src/rust/target/ui-assets/app.js");
+    let owned = by_path("src/rust/runtime/forge-work/src/owned.rs");
+    let manual = by_path("src/rust/runtime/forge-work/src/policy.rs");
+    assert_eq!(generated.class, ConflictClass::Generated);
+    assert_eq!(generated.action, ConflictAction::RegenerateNeverHandMerge);
+    assert_eq!(owned.class, ConflictClass::TaskOwned);
+    assert_eq!(owned.action, ConflictAction::ReplayTask);
+    assert_eq!(manual.class, ConflictClass::ManualChange);
+    assert_eq!(manual.action, ConflictAction::Preserve);
     assert_eq!(
-        ctx.conflicts[0].action,
-        ConflictAction::RegenerateNeverHandMerge
-    );
-    assert_eq!(ctx.conflicts[1].class, ConflictClass::TaskOwned);
-    assert_eq!(ctx.conflicts[1].action, ConflictAction::ReplayTask);
-    assert_eq!(ctx.conflicts[2].class, ConflictClass::ManualChange);
-    assert_eq!(ctx.conflicts[2].action, ConflictAction::Preserve);
-    assert_eq!(
-        ctx.conflicts[2]
+        manual
             .evidence
             .last_human_edit
             .as_ref()

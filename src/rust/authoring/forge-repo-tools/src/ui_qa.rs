@@ -7,6 +7,7 @@ use crate::ports::{
     RepoProcResponse,
 };
 use crate::ui_tools::{build_ui_assets, cook_game_assets};
+use crate::workspaces::{manifest_for, peers};
 use forge_core::io_client::IoClient;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -282,16 +283,23 @@ where
     Ok(())
 }
 
-fn build_endpoints<P>(proc: &P, rust_root: &Path) -> Result<(PathBuf, PathBuf), RepoToolError>
+fn build_endpoints<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+) -> Result<(PathBuf, PathBuf), RepoToolError>
 where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
-    let manifest = rust_root.join("Cargo.toml").to_string_lossy().into_owned();
+    let inventory = peers(fs, proc, rust_root)?;
+    let agent = manifest_for(inventory.as_ref(), rust_root, "forge-agent")?;
+    let portal = manifest_for(inventory.as_ref(), rust_root, "forge-portal-web")?;
     for args in [
         vec![
             "build".into(),
             "--manifest-path".into(),
-            manifest.clone(),
+            agent.display().to_string(),
             "--offline".into(),
             "--locked".into(),
             "-p".into(),
@@ -302,7 +310,7 @@ where
         vec![
             "build".into(),
             "--manifest-path".into(),
-            manifest.clone(),
+            portal.display().to_string(),
             "--offline".into(),
             "--locked".into(),
             "-p".into(),
@@ -321,12 +329,19 @@ where
         }
     }
 
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    if let Some(inventory) = inventory {
+        return Ok((
+            inventory.targets[&agent].join(format!("debug/forge-agent{suffix}")),
+            inventory.targets[&portal].join(format!("debug/examples/loopback_fixture{suffix}")),
+        ));
+    }
     let meta_resp = proc.execute(RepoProcRequest::captured(
         "cargo",
         vec![
             "metadata".into(),
             "--manifest-path".into(),
-            manifest,
+            agent.display().to_string(),
             "--offline".into(),
             "--locked".into(),
             "--format-version".into(),
@@ -344,7 +359,6 @@ where
             .as_str()
             .ok_or_else(|| RepoToolError::Parse("missing target_directory".into()))?,
     );
-    let suffix = if cfg!(windows) { ".exe" } else { "" };
     Ok((
         target.join(format!("debug/forge-agent{suffix}")),
         target.join(format!("debug/examples/loopback_fixture{suffix}")),
@@ -445,7 +459,7 @@ where
                 }
                 Err(e) => Err((None, e)),
             },
-            "agent-and-fixture" => match build_endpoints(proc, &rust_root) {
+            "agent-and-fixture" => match build_endpoints(fs, proc, &rust_root) {
                 Ok(ep) => {
                     endpoints = Some(ep);
                     Ok(())

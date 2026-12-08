@@ -34,6 +34,24 @@ export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
 
+# The tool's package manifest bootstraps Cargo before repository discovery.
+forge_repo_manifest := $(FORGE_RUST_ROOT)/authoring/forge-repo-tools/Cargo.toml
+forge_repo = cargo run --quiet --manifest-path "$(forge_repo_manifest)" --offline --locked -p forge-repo-tools --bin forge-repo --
+single_root := $(shell test -f "$(FORGE_RUST_ROOT)/Cargo.toml" && echo yes)
+ifeq ($(single_root),)
+# Builders and consumers of generated binaries must agree on the output path.
+export CARGO_TARGET_DIR ?= $(FORGE_RUST_ROOT)/target
+manifest_for = "$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT" $(1))"
+selected_rows = if [ -n "$$PACKAGE" ]; then \
+	manifest=$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT" "$$PACKAGE") || exit $$?; \
+	printf '%s\t%s\n' "$$manifest" "$$FEATURES"; \
+	elif [ -n "$$FEATURES" ]; then $(forge_repo) workspace-features "$$FORGE_RUST_ROOT" "$$FEATURES"; \
+	else $(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"; fi
+else
+manifest_for = "$$FORGE_RUST_ROOT/Cargo.toml"
+selected_rows = printf '%s\t%s\n' "$$FORGE_RUST_ROOT/Cargo.toml" "$$FEATURES"
+endif
+
 .PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
 
 help:
@@ -92,8 +110,14 @@ define cargo-selected
 	if [ -n "$$PACKAGE" ]; then set -- --package "$$PACKAGE"; fi; \
 	if [ "$$ALL_FEATURES" = 1 ]; then set -- "$$@" --all-features; fi; \
 	if [ "$$NO_DEFAULT_FEATURES" = 1 ]; then set -- "$$@" --no-default-features; fi; \
-	if [ -n "$$FEATURES" ]; then set -- "$$@" --features "$$FEATURES"; fi; \
-	$(1) cargo $(2) --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" $(3)
+	rows=$$($(selected_rows)); \
+	run_selected() { \
+		if [ -n "$$features" ]; then set -- "$$@" --features "$$features"; fi; \
+		$(1) cargo $(2) --manifest-path "$$manifest" --offline --locked "$$@" $(3); \
+	}; \
+	{ printf '%s\n' "$$rows" | while IFS="$$(printf '\t')" read -r manifest features; do \
+		run_selected "$$@" <&9 9<&- || exit $$?; \
+	done; } 9<&0
 endef
 
 # The two historical Make selectors own different integration tests and binaries.
@@ -141,48 +165,49 @@ test-compile:
 test-release-compile:
 	$(call cargo-selected,,test,--release --no-run $(if $(local_component),$(selected_targets)))
 ci-ui-compile:
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-portal-web -p forge-game-scout --features forge-game-scout/playtest-wasm --lib --release --no-default-features --target wasm32-unknown-unknown
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-portal-web --features build-assets --bin forge-ui-assets
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --bin forge-agent
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-portal-web --features host,playtest-mount,studio-mount --example loopback_fixture
+	@cargo build --manifest-path $(call manifest_for,forge-portal-web) --offline --locked -p forge-portal-web -p forge-game-scout --features forge-game-scout/playtest-wasm --lib --release --no-default-features --target wasm32-unknown-unknown
+	@cargo build --manifest-path $(call manifest_for,forge-portal-web) --offline --locked -p forge-portal-web --features build-assets --bin forge-ui-assets
+	@cargo build --manifest-path $(call manifest_for,forge-agent) --offline --locked -p forge-agent --bin forge-agent
+	@cargo build --manifest-path $(call manifest_for,forge-portal-web) --offline --locked -p forge-portal-web --features host,playtest-mount,studio-mount --example loopback_fixture
 doc:
 	$(call cargo-selected,RUSTDOCFLAGS="-D warnings",doc,--no-deps $(if $(local_component),--lib $(component_bins)))
 fmt:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- fmt
+	@$(forge_repo) fmt
 fmt-check:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- fmt-check
+	@$(forge_repo) fmt-check
 portal-style-check:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- portal-style-check
+	@$(forge_repo) portal-style-check
 dead-code:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- dead-code
+	@$(forge_repo) dead-code
 ast-yaml:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ast-yaml
+	@$(forge_repo) ast-yaml
 rust-ast:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT"
+	@$(forge_repo) rust-ast "$$FORGE_RUST_ROOT"
 check-imports:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-imports --strict "$$FORGE_RUST_ROOT"
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers "$$FORGE_RUST_ROOT"
+	@$(forge_repo) check-imports --strict "$$FORGE_RUST_ROOT"
+	@$(forge_repo) check-core-layers "$$FORGE_RUST_ROOT"
 build-affected:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected build
+	@$(forge_repo) affected build
 check-affected:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected check
+	@$(forge_repo) affected check
 test-affected:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- affected test
+	@$(forge_repo) affected test
 pre-ci-gate:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- pre-ci-gate --base origin/main --candidate HEAD
+	@$(forge_repo) pre-ci-gate --base origin/main --candidate HEAD
 check-deps:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-deps "$$FORGE_RUST_ROOT"
+	@$(forge_repo) check-deps "$$FORGE_RUST_ROOT"
 check-file-lines:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
+	@$(forge_repo) rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
 check-process-exec:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec "$$FORGE_RUST_ROOT"
+	@$(forge_repo) check-process-exec "$$FORGE_RUST_ROOT"
 
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:
-	@cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools
+	@cargo test --manifest-path $(call manifest_for,forge-repo-tools) --offline --locked -p forge-repo-tools
 	$(MAKE) fmt-check PACKAGE= CHANGED_ONLY=0
 	$(MAKE) check-imports
 	$(MAKE) check-deps
+	$(MAKE) check-workspaces
 	$(MAKE) check-file-lines
 	$(MAKE) check-process-exec
 	$(MAKE) build check lint test test-release doc PACKAGE= FEATURES= ALL_FEATURES=1 NO_DEFAULT_FEATURES=0
@@ -202,7 +227,18 @@ ci:
 
 # Exercise node staging with real read-only mounts, without cluster credentials.
 node-runtime-mount-test:
-	FORGE_SCENE_BDD_EVIDENCE=1 cargo test --manifest-path "$(FORGE_RUST_ROOT)/Cargo.toml" --offline --locked -p forge-scene --test bdd_node_runtime_mounts -- --ignored --nocapture
+	FORGE_SCENE_BDD_EVIDENCE=1 cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --test bdd_node_runtime_mounts -- --ignored --nocapture
+
+# The legacy command unifies features in one Cargo invocation. In the peer
+# layout each invocation uses the owning workspace's lockfile.
+ifneq ($(single_root),)
+backend_packages = cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" -p forge-work --features forge-work/publication -p forge-postgres -p forge-ci-common -p forge-usage -p forge-studio -p forge-mcp --features forge-mcp/db -p forge-ci
+else
+backend_packages = cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked "$$@" -p forge-work --features forge-work/publication -p forge-postgres -p forge-usage && \
+	cargo test --manifest-path $(call manifest_for,forge-ci) --offline --locked "$$@" -p forge-ci-common -p forge-ci && \
+	cargo test --manifest-path $(call manifest_for,forge-studio) --offline --locked "$$@" -p forge-studio && \
+	cargo test --manifest-path $(call manifest_for,forge-mcp) --offline --locked "$$@" -p forge-mcp --features forge-mcp/db
+endif
 
 # Run the backend crates against this checkout. The main gate requires the
 # disposable PostgreSQL fixture to start and verify the candidate SQL.
@@ -218,13 +254,10 @@ backend-suites:
 	host_features=host,portal-release-actor,services; \
 	if [ "$$SCOPE" != branch ]; then host_features=$$host_features,jetstream,test-doubles; fi; \
 	driver_test() { \
-		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-agent --features driver "$$@"; \
+		cargo test --manifest-path $(call manifest_for,forge-agent) --offline --locked -p forge-agent --features driver "$$@"; \
 	}; \
-	{ cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" \
-		-p forge-work --features forge-work/publication -p forge-postgres \
-		-p forge-ci-common -p forge-usage \
-		-p forge-studio -p forge-mcp --features forge-mcp/db -p forge-ci && \
-	  cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-host --no-default-features --features "$$host_features" && \
+	{ $(backend_packages) && \
+	  cargo test --manifest-path $(call manifest_for,forge-host) --offline --locked -p forge-host --no-default-features --features "$$host_features" && \
 	  driver_test "$$@" --lib -- driver:: && \
 	  driver_test "$$@" --doc -- driver:: && \
 	  { if [ "$$SCOPE" != branch ]; then set -- "$$@" --test bdd_boot; fi; } && \
@@ -235,42 +268,47 @@ backend-suites:
 	cat "$$log"; \
 	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
 	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
-		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		$(forge_repo) check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
 	fi; \
 	if [ "$$SCOPE" = main ] || [ "$$SCOPE" = all ]; then \
-		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_schema_rollout_safety -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --test bdd_schema_rollout_safety -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
-		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
-		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test protected_main_merge_lock -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		$(forge_repo) check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --test protected_main_merge_lock -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
-		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 3 --max-ignored 0; \
-		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --features protected-jetstream-postgres --test bdd_jetstream_consumer_bounds -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		$(forge_repo) check-test-summary --file "$$log" --min-passed 3 --max-ignored 0; \
+		cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --features protected-jetstream-postgres --test bdd_jetstream_consumer_bounds -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
-		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
-		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --test protected_jetstream -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		$(forge_repo) check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path $(call manifest_for,forge-k8s) --offline --locked -p forge-k8s --test protected_jetstream -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
-		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
-		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test protected_planner_rebuild -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		$(forge_repo) check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --test protected_planner_rebuild -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
-		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
-		cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --test release_subscriber_manifest -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
+		$(forge_repo) check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		cargo test --manifest-path $(call manifest_for,forge-k8s) --offline --locked -p forge-k8s --test release_subscriber_manifest -- --ignored >"$$log" 2>&1 || { cat "$$log"; exit 1; }; \
 		cat "$$log"; \
-		cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
+		$(forge_repo) check-test-summary --file "$$log" --min-passed 1 --max-ignored 0; \
 	fi; \
 	set +e; \
-	cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-scene --test bdd_forge_postgres_boot --test bdd_jetstream_consumer_bounds >"$$log" 2>&1; \
+	cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --test bdd_forge_postgres_boot --test bdd_jetstream_consumer_bounds >"$$log" 2>&1; \
 	rc=$$?; \
 	set -e; \
 	cat "$$log"; \
 	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; \
-	cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- check-test-summary --file "$$log" --min-passed 2 --max-ignored 0
+	$(forge_repo) check-test-summary --file "$$log" --min-passed 2 --max-ignored 0
 
 ci-preflight:
+ifneq ($(single_root),)
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
 		-p forge-work --features forge-work/publication -p forge-ci-common -p forge-ci
-	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
+else
+	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked --lib -p forge-work --features forge-work/publication
+	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-ci) --offline --locked --lib -p forge-ci-common -p forge-ci
+endif
+	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-host) --offline --locked --lib \
 		-p forge-host --no-default-features --features portal-release-actor
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-k8s --bin forge-k8s -- \
+	@cargo run --quiet --manifest-path $(call manifest_for,forge-k8s) --offline --locked -p forge-k8s --bin forge-k8s -- \
 		postgres-schema-check --sql-root "$(ROOT)/src/resources/deploy/mission-control/sql"
 
 ci-verified:
@@ -285,19 +323,53 @@ ci-main:
 session: ARGS =
 
 run session template ide remote agent asm:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- cargo $@
+	@$(forge_repo) cargo $@
 
 ui:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui serve
+	@$(forge_repo) ui serve
 ui-build:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui build
+	@$(forge_repo) ui build
 game-cook:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- game-cook
+	@$(forge_repo) game-cook
 ui-check:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui check
+	@$(forge_repo) ui check
 release-assets:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- release-assets
+	@$(forge_repo) release-assets
 ui-qa:
-	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui-qa
+	@$(forge_repo) ui-qa
 ui-qa-check:
 	@node --test "$$FORGE_RUST_ROOT/applications/forge-portal-web/tests/browser/"*.test.mjs
+
+# Runners can start with an empty registry. Fetch the bootstrap workspace
+# before using the offline repository tool to enumerate the remaining roots.
+.PHONY: fetch-locked ci-game-tests ci-runtime-binaries check-workspaces
+fetch-locked:
+ifneq ($(single_root),)
+	@cargo fetch --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --locked
+else
+	@cargo fetch --manifest-path "$(forge_repo_manifest)" --locked
+	@set -eu; manifests=$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"); \
+	printf '%s\n' "$$manifests" | while IFS= read -r manifest; do \
+		cargo fetch --manifest-path "$$manifest" --locked </dev/null || exit $$?; \
+	done
+endif
+
+check-workspaces:
+	@$(forge_repo) check-workspaces "$$FORGE_RUST_ROOT"
+
+ci-game-tests:
+ifneq ($(single_root),)
+	@cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-asset-pipeline -p forge-game-scout --features forge-game-scout/cook
+else
+	@cargo test --manifest-path $(call manifest_for,forge-asset-pipeline) --offline --locked -p forge-asset-pipeline
+	@cargo test --manifest-path $(call manifest_for,forge-game-scout) --offline --locked -p forge-game-scout --features forge-game-scout/cook
+endif
+
+ci-runtime-binaries:
+ifneq ($(single_root),)
+	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --locked --release -p forge-postgres -p forge-ci -p forge-host --no-default-features --features forge-host/jetstream --bin forge-pg-proxy --bin forge-ci-service --bin forge-event-relay --bin forge-coding-worker
+else
+	@cargo build --manifest-path $(call manifest_for,forge-postgres) --locked --release -p forge-postgres --no-default-features --bin forge-pg-proxy
+	@cargo build --manifest-path $(call manifest_for,forge-ci) --locked --release -p forge-ci --no-default-features --bin forge-ci-service
+	@cargo build --manifest-path $(call manifest_for,forge-host) --locked --release -p forge-host --no-default-features --features jetstream --bin forge-event-relay --bin forge-coding-worker
+endif

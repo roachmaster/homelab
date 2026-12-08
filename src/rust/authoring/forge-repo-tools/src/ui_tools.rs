@@ -5,15 +5,16 @@ use crate::ast_graph::sha256_hex;
 use crate::cargo_tools::split_shell_words;
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse};
+use crate::workspaces::{manifest_for, peers};
 use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-fn cargo_cmd(rust_root: &Path, subcmd: &str, extra: Vec<String>) -> Vec<String> {
+fn cargo_cmd(manifest: &Path, subcmd: &str, extra: Vec<String>) -> Vec<String> {
     let mut args = vec![
         subcmd.to_string(),
         "--manifest-path".into(),
-        rust_root.join("Cargo.toml").to_string_lossy().into_owned(),
+        manifest.to_string_lossy().into_owned(),
         "--offline".into(),
         "--locked".into(),
     ];
@@ -38,6 +39,49 @@ where
     Ok(())
 }
 
+enum AssetTool<'a> {
+    Cargo(&'a Path),
+    Prebuilt(&'a Path),
+}
+
+impl AssetTool<'_> {
+    fn run<P>(
+        &self,
+        proc: &P,
+        package: &str,
+        feature: &str,
+        binary: &str,
+        args: Vec<String>,
+    ) -> Result<(), RepoToolError>
+    where
+        P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+    {
+        match self {
+            Self::Cargo(manifest) => {
+                let mut flags = vec![
+                    "-p".into(),
+                    package.into(),
+                    "--features".into(),
+                    feature.into(),
+                    "--bin".into(),
+                    binary.into(),
+                    "--".into(),
+                ];
+                flags.extend(args);
+                run_checked(proc, "cargo", cargo_cmd(manifest, "run", flags))
+            }
+            Self::Prebuilt(target) => run_checked(
+                proc,
+                &target
+                    .join("debug")
+                    .join(format!("{binary}{}", std::env::consts::EXE_SUFFIX))
+                    .to_string_lossy(),
+                args,
+            ),
+        }
+    }
+}
+
 /// Build the WASM bundle and generated HTML/CSS/JS UI assets into a fresh directory under
 /// `src/rust/target/ui-assets/build-*`, returning `(assets_dir, wasm_path)`.
 ///
@@ -52,11 +96,18 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
+    let inventory = peers(fs, proc, rust_root)?;
+    let manifest = manifest_for(inventory.as_ref(), rust_root, "forge-portal-web")?;
+    if manifest_for(inventory.as_ref(), rust_root, "forge-game-scout")? != manifest {
+        return Err(RepoToolError::Config(
+            "Portal and Scout must share the applications workspace".into(),
+        ));
+    }
     run_checked(
         proc,
         "cargo",
         cargo_cmd(
-            rust_root,
+            &manifest,
             "build",
             vec![
                 "-p".into(),
@@ -74,15 +125,34 @@ where
         ),
     )?;
 
-    let target_base = std::env::var("CARGO_TARGET_DIR")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
+    let target_base = inventory
+        .as_ref()
+        .and_then(|i| i.targets.get(&manifest).cloned())
+        .or_else(|| {
+            std::env::var("CARGO_TARGET_DIR")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        })
         .unwrap_or_else(|| rust_root.join("target"));
     let target_base = target_base.canonicalize().unwrap_or(target_base);
     let wasm = target_base.join("wasm32-unknown-unknown/release/forge_portal_web.wasm");
 
+    generate_ui_assets(fs, proc, rust_root, wasm, AssetTool::Cargo(&manifest))
+}
+
+fn generate_ui_assets<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    wasm: PathBuf,
+    tool: AssetTool<'_>,
+) -> Result<(PathBuf, PathBuf), RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
     let parent = rust_root.join("target/ui-assets");
     let workspace = match fs.execute(RepoFsRequest::CreateTempDir {
         parent,
@@ -97,32 +167,22 @@ where
     };
     let output = workspace.join("assets");
 
-    run_checked(
+    tool.run(
         proc,
-        "cargo",
-        cargo_cmd(
-            rust_root,
-            "run",
-            vec![
-                "-p".into(),
-                "forge-portal-web".into(),
-                "--features".into(),
-                "build-assets".into(),
-                "--bin".into(),
-                "forge-ui-assets".into(),
-                "--".into(),
-                "--wasm".into(),
-                wasm.to_string_lossy().into_owned(),
-                "--output".into(),
-                output.to_string_lossy().into_owned(),
-                "--playtest-wasm".into(),
-                wasm.with_file_name("forge_game_scout.wasm")
-                    .to_string_lossy()
-                    .into_owned(),
-            ],
-        ),
+        "forge-portal-web",
+        "build-assets",
+        "forge-ui-assets",
+        vec![
+            "--wasm".into(),
+            wasm.to_string_lossy().into_owned(),
+            "--output".into(),
+            output.to_string_lossy().into_owned(),
+            "--playtest-wasm".into(),
+            wasm.with_file_name("forge_game_scout.wasm")
+                .to_string_lossy()
+                .into_owned(),
+        ],
     )?;
-
     Ok((output, wasm))
 }
 
@@ -135,6 +195,30 @@ pub fn cook_game_assets<F, P>(
     rust_root: &Path,
     out_dir: Option<&Path>,
     archive: Option<&str>,
+) -> Result<PathBuf, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let inventory = peers(fs, proc, rust_root)?;
+    let manifest = manifest_for(inventory.as_ref(), rust_root, "forge-game-scout")?;
+    cook_assets(
+        fs,
+        proc,
+        rust_root,
+        out_dir,
+        archive,
+        AssetTool::Cargo(&manifest),
+    )
+}
+
+fn cook_assets<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    out_dir: Option<&Path>,
+    archive: Option<&str>,
+    tool: AssetTool<'_>,
 ) -> Result<PathBuf, RepoToolError>
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
@@ -158,13 +242,6 @@ where
     };
     let cooked = workspace.join("cooked-game");
     let mut cook_extra = vec![
-        "-p".into(),
-        "forge-game-scout".into(),
-        "--features".into(),
-        "cook".into(),
-        "--bin".into(),
-        "forge-scout-cook".into(),
-        "--".into(),
         "cook".into(),
         "--out".into(),
         cooked.to_string_lossy().into_owned(),
@@ -173,8 +250,13 @@ where
         cook_extra.push("--archive".into());
         cook_extra.push(arch.to_string());
     }
-    run_checked(proc, "cargo", cargo_cmd(rust_root, "run", cook_extra))?;
-
+    tool.run(
+        proc,
+        "forge-game-scout",
+        "cook",
+        "forge-scout-cook",
+        cook_extra,
+    )?;
     let dest = out_dir
         .map(Path::to_path_buf)
         .unwrap_or_else(|| workspace.join("game-assets"));
@@ -223,6 +305,21 @@ where
 {
     let (assets, wasm) = build_ui_assets(fs, proc, rust_root)?;
     let (second, _) = build_ui_assets(fs, proc, rust_root)?;
+    verify_ui_assets(fs, proc, rust_root, assets, second, wasm)
+}
+
+fn verify_ui_assets<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    assets: PathBuf,
+    second: PathBuf,
+    wasm: PathBuf,
+) -> Result<PathBuf, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
     if asset_inventory(fs, &assets)? != asset_inventory(fs, &second)? {
         return Err(RepoToolError::Violation(
             "generated assets are not reproducible".into(),
@@ -299,11 +396,76 @@ where
     Ok(assets)
 }
 
+/// Assemble and check the two independently compiled WASM pairs using the protected build's native tools.
+pub(crate) fn release_assets_prebuilt<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    target: &Path,
+    archive: Option<&str>,
+) -> Result<PathBuf, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    if !target.is_absolute() {
+        return Err(RepoToolError::Config(
+            "prebuilt release-assets requires an absolute CARGO_TARGET_DIR".into(),
+        ));
+    }
+    let [a, b] = ["release-wasm-a", "release-wasm-b"]
+        .map(|set| target.join(set).join("wasm32-unknown-unknown/release"));
+    for name in ["forge_portal_web.wasm", "forge_game_scout.wasm"] {
+        let first = crate::ast_graph::read_bytes(fs, &a.join(name))?;
+        let second = crate::ast_graph::read_bytes(fs, &b.join(name))?;
+        if first.is_empty() || first != second {
+            return Err(RepoToolError::Violation(format!(
+                "independent WASM builds disagree or are empty for {name}"
+            )));
+        }
+    }
+    let generate = |dir: &Path| {
+        generate_ui_assets(
+            fs,
+            proc,
+            rust_root,
+            dir.join("forge_portal_web.wasm"),
+            AssetTool::Prebuilt(target),
+        )
+    };
+    let (assets, wasm) = generate(&a)?;
+    let (second, _) = generate(&b)?;
+    let assets = verify_ui_assets(fs, proc, rust_root, assets, second, wasm)?;
+    cook_assets(
+        fs,
+        proc,
+        rust_root,
+        Some(&assets.join("game-assets")),
+        archive,
+        AssetTool::Prebuilt(target),
+    )?;
+    Ok(assets)
+}
+
 /// Launch `forge-ide-web-host` with POSIX-tokenized `ARGS`.
 pub fn serve_ui<P>(proc: &P, rust_root: &Path, args_raw: &str) -> Result<i32, RepoToolError>
 where
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
+    serve_ui_with_fs(&crate::ports::SystemRepoFs, proc, rust_root, args_raw)
+}
+pub(crate) fn serve_ui_with_fs<F, P>(
+    fs: &F,
+    proc: &P,
+    rust_root: &Path,
+    args_raw: &str,
+) -> Result<i32, RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
+    let inventory = peers(fs, proc, rust_root)?;
+    let manifest = manifest_for(inventory.as_ref(), rust_root, "forge-portal-web")?;
     let user_args = split_shell_words(args_raw)?;
     let mut extra = vec![
         "-p".into(),
@@ -315,7 +477,7 @@ where
         "--".into(),
     ];
     extra.extend(user_args);
-    let mut req = RepoProcRequest::captured("cargo", cargo_cmd(rust_root, "run", extra));
+    let mut req = RepoProcRequest::captured("cargo", cargo_cmd(&manifest, "run", extra));
     req.inherit_stdio = true;
     let resp = proc.execute(req)?;
     Ok(if resp.exit_code == 0 {

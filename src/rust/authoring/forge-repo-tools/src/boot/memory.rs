@@ -79,11 +79,13 @@ impl IoClient for MemoryRepoFs {
                 let mut entries: Vec<String> = files
                     .keys()
                     .filter_map(|p| {
-                        if p.parent() == Some(dir.as_path()) {
-                            p.file_name().and_then(|n| n.to_str()).map(str::to_string)
-                        } else {
-                            None
-                        }
+                        p.strip_prefix(&dir)
+                            .ok()?
+                            .components()
+                            .next()?
+                            .as_os_str()
+                            .to_str()
+                            .map(str::to_owned)
                     })
                     .collect();
                 entries.sort();

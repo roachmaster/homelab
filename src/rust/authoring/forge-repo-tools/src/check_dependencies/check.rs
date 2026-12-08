@@ -41,6 +41,13 @@ where
     Ok(resp.stdout_str())
 }
 
+fn profile_root<'a>(default: &'a Path, package: &'a Value) -> &'a Path {
+    package["workspace_manifest"]
+        .as_str()
+        .and_then(|p| Path::new(p).parent())
+        .unwrap_or(default)
+}
+
 fn consumer_tree<P>(
     proc: &P,
     rust_root: &Path,
@@ -182,6 +189,7 @@ where
     if rule.require_cdylib && !package_has_cdylib(pkg) {
         return Ok(None);
     }
+    let rust_root = profile_root(rust_root, pkg);
     let native = consumer_tree(proc, rust_root, rule.package, &[])?;
     let wasm = consumer_tree(
         proc,
@@ -238,6 +246,17 @@ where
             .to_string();
         packages.insert(name, pkg.clone());
     }
+    check_packages(proc, rust_root, packages)
+}
+
+pub(crate) fn check_packages<P>(
+    proc: &P,
+    rust_root: &Path,
+    packages: BTreeMap<String, Value>,
+) -> Result<DependencyCheckReport, RepoToolError>
+where
+    P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
+{
     if packages.is_empty() {
         return Err(RepoToolError::Violation(format!(
             "vacuous scan: 0 workspace packages found under {}",
@@ -249,7 +268,8 @@ where
     let rejected = verify_negative_fixtures(&packages, rust_root)?;
 
     for profile in CONSUMER_PROFILES {
-        let tree = consumer_tree(proc, rust_root, profile.package, profile.extra_args)?;
+        let root = profile_root(rust_root, &packages[profile.package]);
+        let tree = consumer_tree(proc, root, profile.package, profile.extra_args)?;
         for check in profile.checks {
             let ok = match check.kind {
                 ProfileCheckKind::Exact => tree == set_of(check.crates),
@@ -285,6 +305,7 @@ where
         }
     }
 
+    let rust_root = profile_root(rust_root, &packages["forge-local"]);
     let features = run_cargo(
         proc,
         rust_root,

@@ -3,6 +3,7 @@
 
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse, RepoProcRequest, RepoProcResponse};
+use crate::workspaces::{manifest_for, peers};
 use forge_core::io_client::IoClient;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -170,6 +171,23 @@ where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
     P: IoClient<Request = RepoProcRequest, Response = RepoProcResponse, Error = RepoToolError>,
 {
+    let package = match mode {
+        "run" | "session" => "forge-local",
+        "template" => "forge-template",
+        "ide" => "forge-ide",
+        "agent" => "forge-agent",
+        "remote" => "forge-remote-https",
+        "asm" if !opts.package.is_empty() => &opts.package,
+        "asm" => "forge-clients",
+        other => {
+            return Err(RepoToolError::Config(format!(
+                "unknown Cargo helper {other}"
+            )))
+        }
+    };
+    let inventory = peers(fs, proc, rust_root)?;
+    let manifest = manifest_for(inventory.as_ref(), rust_root, package)?;
+    let cargo_root = manifest.parent().expect("workspace manifest parent");
     match mode {
         "run" | "session" => {
             let mut argv = split_shell_words(&opts.args_raw)?;
@@ -199,7 +217,7 @@ where
             extra.extend(fargs);
             extra.push("--".into());
             extra.extend(argv);
-            run_inherited(proc, cargo_args(rust_root, "run", extra), false)
+            run_inherited(proc, cargo_args(cargo_root, "run", extra), false)
         }
         "template" => {
             let argv = split_shell_words(&opts.args_raw)?;
@@ -214,7 +232,7 @@ where
                 "--".into(),
             ];
             extra.extend(argv);
-            run_inherited(proc, cargo_args(rust_root, "run", extra), true)
+            run_inherited(proc, cargo_args(cargo_root, "run", extra), true)
         }
         "ide" => {
             let argv = split_shell_words(&opts.args_raw)?;
@@ -229,7 +247,7 @@ where
                 "--".into(),
             ];
             extra.extend(argv);
-            run_inherited(proc, cargo_args(rust_root, "run", extra), true)
+            run_inherited(proc, cargo_args(cargo_root, "run", extra), true)
         }
         "agent" => {
             let argv = split_shell_words(&opts.args_raw)?;
@@ -241,7 +259,7 @@ where
                 "--".into(),
             ];
             extra.extend(argv);
-            run_inherited(proc, cargo_args(rust_root, "run", extra), true)
+            run_inherited(proc, cargo_args(cargo_root, "run", extra), true)
         }
         "remote" => {
             let extra = vec![
@@ -250,9 +268,9 @@ where
                 "--example".into(),
                 "loopback".into(),
             ];
-            run_inherited(proc, cargo_args(rust_root, "run", extra), true)
+            run_inherited(proc, cargo_args(cargo_root, "run", extra), true)
         }
-        "asm" => run_assembly(fs, proc, rust_root, opts),
+        "asm" => run_assembly(fs, proc, cargo_root, opts),
         other => Err(RepoToolError::Config(format!(
             "expected run, session, template, ide, remote, agent or asm; got {other:?}"
         ))),

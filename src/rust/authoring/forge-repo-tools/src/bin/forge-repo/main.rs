@@ -14,6 +14,9 @@ use std::process::ExitCode;
 use subcmds::run_other_subcmd;
 
 fn default_repo_root() -> PathBuf {
+    if let Some(root) = env::var_os("FORGE_REPO_ROOT") {
+        return PathBuf::from(root);
+    }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest_dir
         .ancestors()
@@ -59,6 +62,9 @@ pub(crate) enum RootParse {
 
 fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
     Some(match subcmd {
+        "workspace-features" => "usage: forge-repo workspace-features <rust-root> <features>",
+        "workspace-manifests" => "usage: forge-repo workspace-manifests <rust-root> [<package>]",
+        "check-workspaces" => "usage: forge-repo check-workspaces <rust-root>",
         "rust-ast" => "usage: forge-repo rust-ast [--root <PATH> | <PATH>] [--format json|text] [--min-lines <N>] [--max-lines <N>] [--spans] [--all-files]",
         "check-imports" => {
             "usage: forge-repo check-imports [--root <PATH> | <PATH>] [--strict] [--format json|text]"
@@ -83,7 +89,7 @@ fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
         "cargo" => "usage: forge-repo cargo <run|session|template|ide|remote|agent|asm>",
         "ui" => "usage: forge-repo ui <build|check|serve>",
         "game-cook" => "usage: forge-repo game-cook [--out <PATH>] [--archive <PATH>]",
-        "release-assets" => "usage: forge-repo release-assets",
+        "release-assets" => "usage: forge-repo release-assets [--prebuilt]",
         "ui-qa" => "usage: forge-repo ui-qa",
         "pin-check" => "usage: forge-repo pin-check --task-base <sha> (--main-tip <sha> | --main-ref <ref>) --workflow-digest <sha256> --recipe-digest <sha256> [--generation <n>] [--format json|text]",
         "conflict-scan" => "usage: forge-repo conflict-scan --base <ref> --candidate <ref> [--task-id <id>] [--task-owned <path>]... [--generated-rule <pattern>=<cmd>]... [--human-author <name>]... [--format json|text]",
@@ -210,7 +216,9 @@ fn run() -> Result<i32, CliError> {
             .ancestors()
             .find(|p| p.join(".git").exists())
             .ok_or_else(|| "main selection requires a Git checkout".to_string())?;
-        if !checkout.join("src/rust/Cargo.toml").is_file() {
+        if !checkout.join("src/rust/Cargo.toml").is_file()
+            && !checkout.join("src/rust/workspaces.yaml").is_file()
+        {
             return Err(CliError::Runtime(
                 "main checkout has no Forge Rust workspace".into(),
             ));
@@ -234,6 +242,37 @@ fn run() -> Result<i32, CliError> {
     let svc = provider.acquire().map_err(|e| e.to_string())?;
 
     match subcmd {
+        "workspace-features" => {
+            let [root, features] = rest else {
+                return Err(CliError::Usage(subcmd_usage(subcmd).unwrap().into()));
+            };
+            let root = std::fs::canonicalize(root).map_err(|e| format!("{root}: {e}"))?;
+            let rows = svc
+                .workspace_features(&root, features)
+                .map_err(|e| e.to_string())?;
+            for (manifest, features) in rows {
+                println!("{}\t{}", manifest.display(), features);
+            }
+            Ok(0)
+        }
+        "workspace-manifests" | "check-workspaces" => {
+            if rest.is_empty() || rest.len() > if subcmd == "check-workspaces" { 1 } else { 2 } {
+                return Err(CliError::Usage(subcmd_usage(subcmd).unwrap().into()));
+            }
+            let root = std::fs::canonicalize(&rest[0]).map_err(|e| format!("{}: {e}", rest[0]))?;
+            if subcmd == "check-workspaces" {
+                let count = svc.check_workspaces(&root).map_err(|e| e.to_string())?;
+                println!("{count} shipping packages checked");
+            } else {
+                for manifest in svc
+                    .workspace_manifests(&root, rest.get(1).map(String::as_str))
+                    .map_err(|e| e.to_string())?
+                {
+                    println!("{}", manifest.display());
+                }
+            }
+            Ok(0)
+        }
         "rust-ast" => {
             let u = subcmd_usage("rust-ast").unwrap();
             let opts = match parse_rust_ast_args(rest, u)? {
@@ -417,7 +456,7 @@ fn run() -> Result<i32, CliError> {
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
+    "usage: forge-repo <workspace-manifests|workspace-features|check-workspaces|rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
 }
 
 fn main() -> ExitCode {

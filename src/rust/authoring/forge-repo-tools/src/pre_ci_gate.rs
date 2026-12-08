@@ -430,8 +430,27 @@ where
         }
     };
 
-    let focused_packages = plan_focused_packages(&stats, graph, repo_root)?;
-    let focused_commands = build_focused_commands(&focused_packages);
+    let peers = crate::workspaces::peers(fs, proc, &repo_root.join("src/rust"))?;
+    let compilation = if graph.is_none() && peers.is_some() {
+        Some(crate::ast_graph::build_compilation_graph(
+            fs, proc, repo_root,
+        )?)
+    } else {
+        None
+    };
+    let focused_packages =
+        plan_focused_packages(&stats, graph.or(compilation.as_ref()), repo_root)?;
+    let mut focused_commands = build_focused_commands(&focused_packages);
+    if let Some(inventory) = &peers {
+        for (pkg, cmd) in focused_packages.iter().zip(&mut focused_commands) {
+            cmd[3] = inventory
+                .owner(pkg)?
+                .strip_prefix(repo_root)
+                .map_err(|e| RepoToolError::Config(e.to_string()))?
+                .display()
+                .to_string();
+        }
+    }
 
     let checklist_ok = checklist.as_ref().is_none_or(|c| c.passed);
     let mut focused_tests_passed = None;

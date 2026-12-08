@@ -152,32 +152,45 @@ where
         return Ok(format!("+ rustfmt {}", args.join(" ")));
     }
 
-    let manifest = repo_root.join("src/rust/Cargo.toml");
-    let mut args = vec![
-        "fmt".to_string(),
-        "--manifest-path".to_string(),
-        manifest.to_string_lossy().into_owned(),
-    ];
-    if !opts.package.is_empty() {
-        args.push("--package".into());
-        args.push(opts.package.clone());
-    } else {
-        args.push("--all".into());
+    let root = repo_root.join("src/rust");
+    let peers = crate::workspaces::peers(fs, proc, &root)?;
+    let manifests = match peers {
+        Some(inventory) if opts.package.is_empty() => inventory.manifests,
+        index => vec![crate::workspaces::manifest_for(
+            index.as_ref(),
+            &root,
+            &opts.package,
+        )?],
+    };
+    let mut invocations = Vec::new();
+    for manifest in manifests {
+        let mut args = vec![
+            "fmt".to_string(),
+            "--manifest-path".to_string(),
+            manifest.to_string_lossy().into_owned(),
+        ];
+        if !opts.package.is_empty() {
+            args.push("--package".into());
+            args.push(opts.package.clone());
+        } else {
+            args.push("--all".into());
+        }
+        if opts.check {
+            args.push("--".into());
+            args.push("--check".into());
+        }
+        let mut req = RepoProcRequest::captured("cargo", args.clone());
+        req.inherit_stdio = true;
+        let resp = proc.execute(req)?;
+        if resp.exit_code != 0 {
+            return Err(RepoToolError::Process(format!(
+                "cargo fmt failed (exit {})",
+                resp.exit_code
+            )));
+        }
+        invocations.push(format!("+ cargo {}", args.join(" ")));
     }
-    if opts.check {
-        args.push("--".into());
-        args.push("--check".into());
-    }
-    let mut req = RepoProcRequest::captured("cargo", args.clone());
-    req.inherit_stdio = true;
-    let resp = proc.execute(req)?;
-    if resp.exit_code != 0 {
-        return Err(RepoToolError::Process(format!(
-            "cargo fmt failed (exit {})",
-            resp.exit_code
-        )));
-    }
-    Ok(format!("+ cargo {}", args.join(" ")))
+    Ok(invocations.join("\n"))
 }
 
 /// Read-only UTF-8, NUL-byte, LF line-ending, and strict JSON/YAML parse check.
