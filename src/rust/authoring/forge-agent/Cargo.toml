@@ -14,9 +14,9 @@ test-doubles = ["driver", "forge-clients/test-doubles"]
 forge-core.workspace = true
 forge-macros.workspace = true
 forge-clients = { path = "../../kernel/forge-clients", features = ["node"] }
-forge-ide = { path = "../../portal/forge-ide", default-features = false, features = ["remote", "yaml"] }
-forge-remote = { path = "../../portal/forge-remote" }
-forge-remote-https = { path = "../../portal/forge-remote-https", features = ["ide", "managed-writes"] }
+forge-ide = { path = "../../ide/forge-ide", default-features = false, features = ["remote", "yaml"] }
+forge-remote = { path = "../../ide/forge-remote" }
+forge-remote-https = { path = "../../ide/forge-remote-https", features = ["ide", "managed-writes"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = { version = "=0.10.0", optional = true }
@@ -24,7 +24,7 @@ ctrlc = { version = "=3.5.2", features = ["termination"] }
 
 [target.'cfg(unix)'.dependencies]
 driver-nix = { package = "nix", version = "0.30", features = ["fs", "user", "hostname"], optional = true }
-forge-ide = { path = "../../portal/forge-ide", default-features = false, features = ["managed-writes"] }
+forge-ide = { path = "../../ide/forge-ide", default-features = false, features = ["managed-writes"] }
 
 [dev-dependencies]
 forge-clients = { path = "../../kernel/forge-clients", features = ["test-doubles"] }

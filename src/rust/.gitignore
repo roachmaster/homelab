@@ -1,8 +1,8 @@
 # Workspace builds and standalone acceptance-consumer builds.
 **/target/
 # forge-remote's target identity module is source, not a Cargo build directory.
-!portal/forge-remote/src/target/
-!portal/forge-remote/src/target/**
+!ide/forge-remote/src/target/
+!ide/forge-remote/src/target/**
 
 # Local browser-test dependencies; never application assets.
 **/node_modules/

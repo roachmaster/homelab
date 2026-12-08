@@ -86,7 +86,7 @@ the initial loopback example is not physical-host validation.
 
 ## Forge IDE initial capability — implemented
 
-The optional [IDE inspector](../../src/rust/portal/forge-ide/README.md) assembles a rooted
+The optional [IDE inspector](../../src/rust/ide/forge-ide/README.md) assembles a rooted
 native filesystem client and inspection task through public config/registrar/factory
 exports. A feature-gated CLI uses typed shared ingress and emits YAML for the typed
 file tree, text line counts and Rust declaration hierarchy. Real syntax parsing is

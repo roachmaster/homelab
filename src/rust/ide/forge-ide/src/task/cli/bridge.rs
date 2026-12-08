@@ -16,7 +16,7 @@ pub(super) const AST_GRAPH_ROUTE: &str = "ide.ast_graph";
 pub(super) const HELP_ROUTE: &str = "ide.help";
 
 forge_macros::render_template!(
-    "portal/forge-ide/resources/cli_commands.yaml",
+    "ide/forge-ide/resources/cli_commands.yaml",
     "kernel/forge-core/templates/command_catalog.tmpl",
     "kernel/forge-core/resources/command_catalog.schema.yaml",
 );

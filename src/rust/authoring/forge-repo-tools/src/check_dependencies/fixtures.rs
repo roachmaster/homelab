@@ -180,7 +180,7 @@ pub(super) fn verify_negative_fixtures(
             .push(json!({
                 "name": "forge-ide",
                 "kind": null,
-                "path": rust_root.join("portal/forge-ide").to_string_lossy(),
+                "path": rust_root.join("ide/forge-ide").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("forge-ui to forge-ide edge", bad));

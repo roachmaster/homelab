@@ -113,7 +113,7 @@ make remote   # ephemeral in-memory demo identities; one read, then exit
 
 HTTP/TLS/JSON and the private runtime stay outside core contracts. The client port,
 task and typed results remain replaceable; gRPC or Bitwave is not required.
-[Public adapter API and limits](src/rust/portal/forge-remote-https/README.md) ·
+[Public adapter API and limits](src/rust/ide/forge-remote-https/README.md) ·
 [Mermaid source](docs/diagrams/mermaid/m12-remote-node-info.mmd) ·
 [SVG](docs/diagrams/mermaid/images/m12-remote-node-info.svg).
 
@@ -173,7 +173,7 @@ is documented alongside usage.
 
 ## Forge IDE — project inspection
 
-The first [Forge IDE capability](src/rust/portal/forge-ide/README.md) emits a read-only
+The first [Forge IDE capability](src/rust/ide/forge-ide/README.md) emits a read-only
 project tree and Rust AST-derived declaration hierarchy as YAML. Traits, impls,
 methods, types, modules, spans and line counts are inspected with a real parser;
 this is not type checking or a full expression AST.
@@ -186,7 +186,7 @@ make ide ARGS='inspect src/rust/kernel/forge-core'
 ![Implemented Forge IDE inspection flow](docs/diagrams/mermaid/images/m11-ide-inspection.svg)
 
 [Mermaid source](docs/diagrams/mermaid/m11-ide-inspection.mmd) ·
-[Scope, output, limits and public integration](src/rust/portal/forge-ide/README.md).
+[Scope, output, limits and public integration](src/rust/ide/forge-ide/README.md).
 
 ## Framework diagrams
 

@@ -66,8 +66,8 @@ This is distinct from `forge-local`'s volatile manually stepped counter.
 
 ## Optional authenticated node-info boundary
 
-[`forge-remote`](portal/forge-remote/README.md) owns the synchronous typed client/task,
-addressed call/reply and destination policy/bridge. [`forge-remote-https`](portal/forge-remote-https/README.md)
+[`forge-remote`](ide/forge-remote/README.md) owns the synchronous typed client/task,
+addressed call/reply and destination policy/bridge. [`forge-remote-https`](ide/forge-remote-https/README.md)
 is a separately selected implementation owning standard HTTP/mTLS, private JSON
 DTOs and a per-owner runtime. Public config/registrars stage its factories before
 freeze and explicit construction. `make remote` runs one actual loopback call using
@@ -109,7 +109,7 @@ subset and differences from the historical renderer.
 
 ## Forge IDE inspection
 
-[`forge-ide`](portal/forge-ide/README.md) is an optional application capability with a
+[`forge-ide`](ide/forge-ide/README.md) is an optional application capability with a
 rooted native client, injected inspection task, real Rust parser and public
 config/factory/registrar. Its default library omits YAML/CLI; `cli` opts in to
 `forge-ide inspect ROOT`. Internal reports are typed. `make ide ARGS='inspect .'`

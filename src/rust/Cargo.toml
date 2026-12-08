@@ -18,10 +18,10 @@ members = [
 
     "studio/forge-studio",
 
-    "portal/forge-ide",
+    "ide/forge-ide",
     "portal/forge-portal-web",
-    "portal/forge-remote",
-    "portal/forge-remote-https",
+    "ide/forge-remote",
+    "ide/forge-remote-https",
 
     "ci/forge-ci",
     "control-plane/forge-host",
