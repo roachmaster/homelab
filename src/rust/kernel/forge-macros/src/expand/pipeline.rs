@@ -1,9 +1,10 @@
 use super::args::{MacroArgs, non_empty_path};
-use super::workspace::{find_workspace_root, read_utf8};
+use super::workspace::{read_utf8, template_workspace};
 use crate::yaml;
 use forge_template::TemplateError;
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
+use std::path::PathBuf;
 
 pub(crate) fn render_template(input: TokenStream) -> TokenStream {
     match expand(input) {
@@ -19,7 +20,15 @@ fn expand(input: TokenStream) -> Result<TokenStream, (Span, String)> {
     let template_rel = non_empty_path(&args.template_path)?;
     let schema_rel = non_empty_path(&args.schema_path)?;
 
-    let root = find_workspace_root().map_err(|msg| (args.data_path.span(), msg))?;
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| {
+        (
+            args.data_path.span(),
+            "missing CARGO_MANIFEST_DIR".to_owned(),
+        )
+    })?;
+    let workspace =
+        template_workspace(&PathBuf::from(manifest)).map_err(|msg| (args.data_path.span(), msg))?;
+    let root = workspace.root;
 
     let (data_abs, data_src) = read_utf8(&root, &data_rel, args.data_path.span())?;
     let (template_abs, template_src) = read_utf8(&root, &template_rel, args.template_path.span())?;
@@ -64,7 +73,11 @@ fn expand(input: TokenStream) -> Result<TokenStream, (Span, String)> {
 
     // Track the three input files for incremental rebuilds on stable Rust
     // (`proc_macro::tracked::path` is gated behind unstable `proc_macro_tracked_path`).
+    let track_index = workspace
+        .index
+        .map(|path| quote! { const _: &[u8] = include_bytes!(#path); });
     Ok(quote! {
+        #track_index
         const _: [&[u8]; 3] = [
             include_bytes!(#data_abs),
             include_bytes!(#template_abs),
