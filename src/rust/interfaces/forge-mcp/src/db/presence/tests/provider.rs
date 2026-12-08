@@ -19,12 +19,40 @@ fn subject_and_agent_patterns() {
     assert!(!is_agent_id("Claude"));
     assert!(!is_agent_id(""));
 }
+fn has_trusted_ancestors(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let euid = nix::unistd::geteuid().as_raw();
+    path.is_absolute()
+        && path.ancestors().all(|dir| {
+            let Ok(info) = std::fs::symlink_metadata(dir) else {
+                return false;
+            };
+            let writable = info.mode() & 0o022 != 0;
+            let sticky = info.uid() == 0 && info.mode() & 0o1000 != 0;
+            info.is_dir() && (info.uid() == 0 || info.uid() == euid) && (!writable || sticky)
+        })
+}
+
+fn trusted_temp_dir() -> std::path::PathBuf {
+    let default = std::env::temp_dir();
+    let candidate = std::fs::canonicalize(&default).unwrap_or_else(|_| default.clone());
+    if has_trusted_ancestors(&candidate) {
+        return candidate;
+    }
+    let var_tmp = std::path::PathBuf::from("/var/tmp");
+    let var_tmp_canon = std::fs::canonicalize(&var_tmp).unwrap_or(var_tmp);
+    if has_trusted_ancestors(&var_tmp_canon) {
+        return var_tmp_canon;
+    }
+    default
+}
+
 struct PrivatePresence(std::path::PathBuf);
 
 impl PrivatePresence {
     fn new() -> Self {
         use std::os::unix::fs::DirBuilderExt;
-        let dir = std::env::temp_dir().join(format!(
+        let dir = trusted_temp_dir().join(format!(
             "forge-presence-fixture-{}",
             crate::db::util::token_hex(16)
         ));
