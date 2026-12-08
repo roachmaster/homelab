@@ -25,3 +25,14 @@ Steps 1–5 already PASSED on this same Rust code (the tree merged as PR #118; `
 - **Result:** `Forge boot check passed 45 suites and 206 tests`
 - **Logs:** `/workspace/step-logs/main-step6-boot-check.log` (initial failure), `/workspace/step-logs/main-step6-boot-check-run2.log` (PASS)
 
+### Step 7: In-memory backend integrations — PASS
+
+- **Command:** `FORGE_DISABLE_DISPOSABLE_POSTGRES=1 make backend-suites SCOPE=branch`
+- **Status:** PASS (after fixes `2823ad5b2` and `086806c67`)
+- **Duration:** `411s` (`6m51s`; initial run failed at `133s` on `worker::cooldown::tests::record_withholds_then_expires` because the pod `/tmp` mount is `02777` without the sticky bit)
+- **Fixes applied:**
+  - `2823ad5b2` (`fix(forge-work): pick trusted temp dir for cooldown test when /tmp lacks sticky bit`)
+  - `086806c67` (`fix(forge-mcp): pick trusted temp dir for presence tests when /tmp lacks sticky bit`)
+- **Disk check:** `/` had `94G` available (`50%` used; threshold `>= 15G`).
+- **Logs:** `/workspace/step-logs/main-step7-backend-suites-run2.log` (initial failure), `/workspace/step-logs/main-step7-backend-suites-run3.log` (PASS)
+
