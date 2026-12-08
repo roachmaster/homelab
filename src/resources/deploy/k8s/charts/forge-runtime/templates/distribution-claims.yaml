@@ -1,0 +1,14 @@
+{{- range $stage, $claim := .Values.proxyInfrastructure.distributionClaims }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  annotations: {helm.sh/resource-policy: keep}
+  labels: {forge.dev/distribution-stage: {{ $stage | quote }}}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $.Values.proxyInfrastructure.storageClass | quote }}
+  resources:
+    requests: {storage: {{ $.Values.proxyInfrastructure.distributionSize | quote }}}
+{{- end }}

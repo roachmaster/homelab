@@ -103,5 +103,9 @@
 {{- if regexMatch "^forge-(agy|codex|grok|muse)-(proxy-smoke-workspace|writer-evidence)$" $claim -}}
 {{- fail "agent-owned claims cannot provide the shared binary distribution" -}}
 {{- end -}}
+{{- $declared := values (.Values.proxyInfrastructure.distributionClaims | default dict) -}}
+{{- if not (has $claim $declared) -}}
+{{- fail "distributionClaim must name one of the declared distribution stage claims (proxyInfrastructure.distributionClaims)" -}}
+{{- end -}}
 {{- $claim -}}
 {{- end -}}
