@@ -1,0 +1,16 @@
+# Forge Build & Test Results
+
+- Branch: `feature/agy`
+- Base revision: `a71e91c5`
+- Environment: Mission Control pod (`/workspace/homelab`), `rustc 1.97.1 (8bab26f4f 2026-07-14)`
+- Scope: compile, build, unit tests, and in-memory component tests across the ten workspaces
+
+## Carried-over steps (already passed on `a71e91c5`)
+
+1. `make check-deps` — **PASS** (carried over)
+2. `make build ALL_FEATURES=1` — **PASS** (carried over, `13m 12s`)
+3. `make check ALL_FEATURES=1` — **PASS** (carried over, `5m 42s`)
+3b. `make test-compile ALL_FEATURES=1` — **PASS** (carried over, `1m 5s`)
+
+## Resumed steps
+
