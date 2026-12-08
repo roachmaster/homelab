@@ -23,7 +23,7 @@ mod tests;
 #[cfg(feature = "server")]
 pub use archive::{archive_request, read_archive_with, read_archive_with_facade};
 #[cfg(feature = "server")]
-pub use build::{build, build_with_facade};
+pub use build::{build, build_from_archive, build_with_facade};
 pub use limits::{
     content_type, path_ok, BUILD_SECONDS, CSP, LINK_SECONDS, MAX_ARCHIVE, MAX_ARTIFACT, MAX_ENTRIES,
 };

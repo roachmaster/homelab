@@ -1,6 +1,5 @@
 # Wave 1C saga 1: standalone (non-IDE) web page over ui/ in-memory doubles.
-# Specification only — no step bindings yet. A future binding assembles the
-# page and dispatch doubles in memory; no IDE host, network, or database runs.
+# Executed by the bdd_standalone_web consumer of the shared status page and HTTP bridge.
 
 Feature: A standalone web page renders and completes a dispatch round-trip without the IDE
   A single non-IDE page renders from in-memory ui doubles and completes one

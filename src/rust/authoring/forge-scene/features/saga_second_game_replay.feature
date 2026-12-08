@@ -1,6 +1,5 @@
 # Wave 1C saga 2: minimal second 2D test game on game/ without Scout.
-# Specification only — no step bindings yet. A future binding steps the
-# engine and cooker in memory; no forge-game-scout import is permitted.
+# The game workspace binds this feature against its shared engine, cooker, and archive reader.
 
 Feature: A second test game ticks, cooks, and replays on the shared engine without Scout
   A minimal 2D test game with its own entities and clip lengths steps at a

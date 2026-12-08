@@ -414,6 +414,16 @@ fn write_native_v4_release_packet(ci: &Path, spec: &NativeReleaseSpec<'_>) -> (V
 
 #[test]
 fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_assets() {
+    exercise_native_archive(false);
+}
+
+#[test]
+fn studio_worker_release_replays_prior_two_module_peer_archive() {
+    exercise_native_archive(true);
+}
+
+fn exercise_native_archive(prior_peers: bool) {
+    use forge_ci_common::release_inputs::PeerBuild;
     let mut fixture = release_fixture(4, 18);
     let ci = fixture.actor.config.ci_results_root.clone();
 
@@ -421,7 +431,7 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
     let tree_n = "3".repeat(40);
     let room_n: &[u8] = br#"{"level":"room-one","release":"n"}"#;
     let yard_n: &[u8] = br#"{"level":"traversal-yard","release":"n"}"#;
-    let (job_n, game_manifest_n_raw) = write_native_v4_release_packet(
+    let (mut job_n, game_manifest_n_raw) = write_native_v4_release_packet(
         &ci,
         &NativeReleaseSpec {
             abi: 18,
@@ -435,6 +445,9 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
         },
     );
 
+    if prior_peers {
+        peer_packet::bind(&ci, &mut job_n, PeerBuild::CargoCutover);
+    }
     let initial_current = fixture.actor.system.current().unwrap();
     fixture.actor.system = Box::new(FakeSystem {
         current: initial_current,
@@ -512,7 +525,7 @@ fn native_release_n_to_n_plus_1_proof_plan_and_archive_succeed_with_release_asse
         },
     );
 
-    peer_packet::bind(&ci, &mut job_n1);
+    peer_packet::bind(&ci, &mut job_n1, PeerBuild::StudioWorker);
     fixture.actor.system = Box::new(FakeSystem {
         current: live_n,
         commit: commit_n1,

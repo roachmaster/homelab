@@ -5,8 +5,8 @@ pub const WASM_ROUTE: &str = "/playtest/game.wasm";
 #[cfg(feature = "build-assets")]
 pub mod browser;
 pub mod replay;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 mod runtime;
 pub mod wire;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 pub use runtime::{AssetBinding, AssetRole, AssetSlotId, Host, PlaytestGame};

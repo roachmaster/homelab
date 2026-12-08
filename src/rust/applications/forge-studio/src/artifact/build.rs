@@ -9,7 +9,8 @@ use super::limits::{content_type, path_ok, MAX_ARTIFACT, MAX_ENTRIES};
 use super::tar::parse_tar;
 use super::zip::zip_write;
 
-pub(super) fn build_from_archive(archive: &[u8], directory: &str) -> Result<Vec<u8>, String> {
+/// Package a bounded source archive already supplied by the selected transport.
+pub fn build_from_archive(archive: &[u8], directory: &str) -> Result<Vec<u8>, String> {
     let entries = parse_tar(archive)?;
     let prefix = format!("{directory}/");
     let mut total = 0usize;

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { checkWireParity } from './wire-parity.mjs';
 
 const path = process.argv[2];
 assert.ok(path, 'supply the built forge_game_scout.wasm path');
@@ -610,3 +611,4 @@ assert.equal(readSession(fullJournal).segments.length, 128);
 fullJournal.forge_playtest_step();
 assert.equal(tick(snapshot(fullJournal)), 1, 'simulation continues after the recorder reaches capacity');
 console.log('Playtest WASM: pause gate, bounded session recorder, and two authored room replay pass.');
+await checkWireParity(path);

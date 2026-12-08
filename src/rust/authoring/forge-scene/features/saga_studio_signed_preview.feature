@@ -1,6 +1,5 @@
 # Wave 1C saga 3: declarative Studio build and signed preview over memory doubles.
-# Specification only — no step bindings yet. A future binding assembles Studio
-# from boot memory doubles; no handwritten JavaScript or disk build runs.
+# Executed by the forge-studio signed_preview::studio_signed_preview binary test.
 
 Feature: A declarative Studio build publishes a signed preview without handwritten JavaScript
   An author declares a Studio build in typed declarations, the build completes

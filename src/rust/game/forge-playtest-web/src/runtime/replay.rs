@@ -331,3 +331,6 @@ fn parse_digest(hex: &str) -> Option<[u32; 8]> {
     }
     Some(words)
 }
+
+#[cfg(test)]
+mod second_game_saga;

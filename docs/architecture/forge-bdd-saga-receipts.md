@@ -1,18 +1,8 @@
 # FORGE_BDD receipts for the three Wave 1C sagas
 
-All three feature files on [main at `a6f6d985`](https://github.com/roachmaster/homelab/tree/a6f6d98589b3fa43bf72c8701f62a76234afa533/src/rust/forge-scene/features)
-are specifications awaiting step bindings. Each defines four scenarios.
-Closure requires a successful bound run for each of the twelve scenarios
-and its matching `FORGE_BDD` receipt.
+Run `make migration-sagas` in the candidate checkout to execute all three features against their Rust bindings. The command emits twelve `FORGE_BDD` JSON lines. Each identifies the commit, working-tree state, feature path, scenario line, Cargo target, test thread and asserted outcomes. It checks the feature files for missing or duplicate scenarios before printing the receipts. A clean checkout gives reviewers a reproducible source revision.
 
-The Forge Scene runner emits one `FORGE_BDD` JSON line to stderr per executed
-scenario when `FORGE_SCENE_BDD_EVIDENCE=1` and the selected steps succeed.
-The record contains `feature`, `scenario`, `line`, `test` (the test thread
-name) and `assertions` (the declared outcome text). Retain the run's commit
-and feature path alongside the receipts so reviewers can locate the binding
-and the exact scenario. A run using `verify_scenarios` covers only the
-selected titles. The bindings must assert the values below against the system
-under test and its doubles. [Receipt emitter](../../src/rust/authoring/forge-scene/src/bdd/execution.rs)
+The bindings use the Portal HTTP bridge, the shared game cooker and replay reader, and Studio’s worker, build service and preview signer. The Forge Scene runner emits a scenario only after its typed bindings succeed. [Runner](../../src/rust/authoring/forge-scene/src/bdd/execution.rs) · [Receipt collection](../../src/rust/authoring/forge-scene/tests/migration-sagas.mjs)
 
 ## Standalone web dispatch
 

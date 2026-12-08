@@ -44,6 +44,7 @@ pub fn studio_document() -> Document {
                             ),
                             component!(button "studio-cancel", "Cancel build", "cancel_build"),
                             component!(button "studio-preview", "Open preview", "open_preview"),
+                            component!(text "studio-preview-expiry", ""),
                         ]),
                     ]),
                     component!(timeline "studio-events", "Build progress"),

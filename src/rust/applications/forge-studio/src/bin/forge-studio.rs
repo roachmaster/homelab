@@ -303,28 +303,33 @@ struct PreviewServer {
 
 fn preview_handle(server: &PreviewServer, request: &Request, stream: &mut TcpStream) {
     let head_only = request.method == "HEAD";
-    let parts: Vec<&str> = request.path.splitn(5, '/').collect();
-    let mut preview: Option<(String, Vec<u8>)> = None;
-    if parts.len() == 5
-        && parts[0].is_empty()
-        && parts[1] == "preview"
-        && artifact::valid_signature(&server.signing_key, parts[2], parts[3], None)
-        && artifact::path_ok(parts[4])
-    {
-        if let Some(content) = artifact::read_artifact(&server.artifact_directory, parts[2]) {
-            preview = artifact::asset(&content, parts[4]);
+    let (status, kind, body) =
+        preview_response(&request.path, &server.signing_key, None, |digest| {
+            artifact::read_artifact(&server.artifact_directory, digest)
+        });
+    write_response(stream, status, &kind, &body, true, head_only);
+}
+
+// Both HEAD and GET validate the capability before opening the artifact.
+fn preview_response(
+    path: &str,
+    signing_key: &[u8],
+    now: Option<i64>,
+    read: impl FnOnce(&str) -> Option<Vec<u8>>,
+) -> (u16, String, Vec<u8>) {
+    let mut parts = path.strip_prefix("/preview/").unwrap_or("").splitn(3, '/');
+    let preview = match (parts.next(), parts.next(), parts.next()) {
+        (Some(digest), Some(token), Some(file))
+            if artifact::valid_signature(signing_key, digest, token, now)
+                && artifact::path_ok(file) =>
+        {
+            read(digest).and_then(|zip| artifact::asset(&zip, file))
         }
-    }
+        _ => None,
+    };
     match preview {
-        Some((kind, payload)) => write_response(stream, 200, &kind, &payload, true, head_only),
-        None => write_response(
-            stream,
-            404,
-            "text/plain",
-            b"Preview unavailable",
-            true,
-            head_only,
-        ),
+        Some((kind, body)) => (200, kind, body),
+        None => (404, "text/plain".into(), b"Preview unavailable".to_vec()),
     }
 }
 
@@ -468,3 +473,7 @@ mod wire_tests;
 #[cfg(test)]
 #[path = "forge-studio/config_test.rs"]
 mod config_test;
+
+#[cfg(all(test, feature = "build-assets", feature = "test-doubles"))]
+#[path = "forge-studio/signed_preview/mod.rs"]
+mod signed_preview;

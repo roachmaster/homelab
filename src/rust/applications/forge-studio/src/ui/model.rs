@@ -323,6 +323,17 @@ impl RenderView for StudioModel {
 
         view.set_visible("studio-cancel", self.is_active());
         view.set_visible("studio-preview", self.has_artifact());
+        let expiry = self
+            .build
+            .as_ref()
+            .and_then(|b| b.artifact.as_ref())
+            .and_then(|a| a.expiry_label());
+        view.set_visible("studio-preview-expiry", expiry.is_some());
+        view.set_text(
+            "studio-preview-expiry",
+            expiry.unwrap_or_default(),
+            Tone::Neutral,
+        );
 
         let event_rows: Vec<TimelineRow<StudioAction>> = self
             .build
@@ -636,6 +647,11 @@ impl WasmModel for StudioModel {
                 {
                     self.in_flight_action = None;
                     if artifact.is_valid() && is_preview_url(&artifact.preview_url) {
+                        if let Some(current) = self.build.as_mut().and_then(|b| b.artifact.as_mut()) {
+                            if current.sha256 == artifact.sha256 {
+                                current.preview_url.clone_from(&artifact.preview_url);
+                            }
+                        }
                         self.last_preview_url = Some(artifact.preview_url.clone());
                         emit_checkpoint = true;
                         effects.push(StudioEffect::Navigate {

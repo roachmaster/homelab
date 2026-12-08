@@ -294,7 +294,13 @@ fn checkpoint_restores_selection_intent_and_build_poll_after_projects_load() {
 fn model_enforces_clock_bounds_and_handles_resume_network_failure() {
     let mut model = StudioModel::default();
     let initial = model.render_view();
-    assert_eq!(initial.texts().len(), 1);
+    assert!(initial.texts().iter().any(|binding| binding.id == "studio-status"));
+    assert!(initial.texts().iter().any(|binding| {
+        binding.id == "studio-preview-expiry" && binding.text.is_empty()
+    }));
+    assert!(initial.visibility().iter().any(|binding| {
+        binding.id == "studio-preview-expiry" && !binding.visible
+    }));
     assert_eq!(initial.choices().len(), 2);
 
     let bad = InputFrame {

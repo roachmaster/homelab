@@ -108,7 +108,10 @@ dependencies = [
 name = "forge-playtest-web"
 version = "0.1.0"
 dependencies = [
+ "forge-asset-pipeline",
+ "forge-core",
  "forge-game-engine",
+ "forge-scene",
  "forge-ui",
  "forge-ui-web",
  "serde",
