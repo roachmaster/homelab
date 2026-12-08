@@ -30,7 +30,7 @@ Start Forge capability and adapter work with [Wire Forge Providers](.agents/skil
 - [16 repository reviews](docs/reviews/README.md): reusable ideas, risks, and boundaries.
 - [Framework blueprint and assembly model](docs/architecture/forge-framework-blueprint.md).
 - [C4 and supporting diagrams](docs/diagrams/README.md).
-- [Forge IDE UI proposal](docs/proposals/forge-ide-ui.md) · [earlier PDF snapshot](docs/proposals/forge-ide-ui.pdf) · [six Mermaid/SVG views](docs/diagrams/mermaid/README.md#forge-ide-ui-proposal) — original proposal, now followed by the [generated inspection UI](src/rust/portal/forge-portal-web/README.md).
+- [Forge IDE UI proposal](docs/proposals/forge-ide-ui.md) · [earlier PDF snapshot](docs/proposals/forge-ide-ui.pdf) · [six Mermaid/SVG views](docs/diagrams/mermaid/README.md#forge-ide-ui-proposal) — original proposal, now followed by the [generated inspection UI](src/rust/applications/forge-portal-web/README.md).
 - [Remote Forge IDE: implementation and original proposal](docs/proposals/remote-ide.md) · [visual PDF](docs/proposals/remote-ide-proposal.pdf) · [five Mermaid/SVG views](docs/diagrams/mermaid/README.md#remote-ide-proposal).
 - [Detailed future jobs, access and remote interfaces](docs/architecture/foundation-interfaces.md) — proposed modules, typed contracts and ownership/state diagrams.
 - [Implementation roadmap](docs/roadmap/forge-framework.md).
@@ -44,17 +44,17 @@ The [Mission Control runner](src/resources/deploy/mission-control/agent-runner/R
 
 ## Forge IDE read-only workbench
 
-[![Current generated Workbench fixture](src/rust/portal/forge-portal-web/design/forge-ide-workbench-desktop.png)](docs/design/forge-ide-wireframes/README.md)
+[![Current generated Workbench fixture](src/rust/applications/forge-portal-web/design/forge-ide-workbench-desktop.png)](docs/design/forge-ide-wireframes/README.md)
 
-The [generated workbench](src/rust/portal/forge-portal-web/WORKBENCH.md) opens a single allowed project automatically and provides project-wide file/symbol search, Explorer, Outline and a read-only source viewer. Opening a file reads bounded source through the admitted host and agent; its SHA-256 must match the bytes used for inspection. Selecting a symbol reveals its numbered source lines, including on phones. Problems, metadata and source-shape analysis remain supporting tools. The [original wireframes](docs/design/forge-ide-wireframes/README.md) above are design images, not screenshots. Managed editing/saving are implemented behind explicit project opt-in and revision checks; LSP and general Run/Debug remain future capabilities.
+The [generated workbench](src/rust/applications/forge-portal-web/WORKBENCH.md) opens a single allowed project automatically and provides project-wide file/symbol search, Explorer, Outline and a read-only source viewer. Opening a file reads bounded source through the admitted host and agent; its SHA-256 must match the bytes used for inspection. Selecting a symbol reveals its numbered source lines, including on phones. Problems, metadata and source-shape analysis remain supporting tools. The [original wireframes](docs/design/forge-ide-wireframes/README.md) above are design images, not screenshots. Managed editing/saving are implemented behind explicit project opt-in and revision checks; LSP and general Run/Debug remain future capabilities.
 
-[Component, page and transition contracts](docs/design/forge-ide-components/README.md) describe current compositions and state ownership, including the mobile controls. The [generated IDE](src/rust/portal/forge-portal-web/README.md) opens to Agents; the consolidated source uses local WASM ABI19. Deploy matching host and HTML/CSS/JS/WASM assets atomically. The native gateway admits `ide.source` separately and validates inspected-content digests; an unchanged agent can remain running only after its wire compatibility is verified. Native/WASM checks and real-browser desktop/narrow acceptance remain distinct gates.
+[Component, page and transition contracts](docs/design/forge-ide-components/README.md) describe current compositions and state ownership, including the mobile controls. The [generated IDE](src/rust/applications/forge-portal-web/README.md) opens to Agents; the consolidated source uses local WASM ABI19. Deploy matching host and HTML/CSS/JS/WASM assets atomically. The native gateway admits `ide.source` separately and validates inspected-content digests; an unchanged agent can remain running only after its wire compatibility is verified. Native/WASM checks and real-browser desktop/narrow acceptance remain distinct gates.
 
 ## Forge IDE generated browser boundary
 
-[![Generated UI build and runtime ownership](docs/diagrams/mermaid/images/m25-ui-implementation.svg)](src/rust/portal/forge-portal-web/README.md)
+[![Generated UI build and runtime ownership](docs/diagrams/mermaid/images/m25-ui-implementation.svg)](src/rust/applications/forge-portal-web/README.md)
 
-The [earlier UI report snapshot](docs/proposals/forge-ide-ui.pdf) uses Mission Control as a guide, not a source of truth: Rust-owned state, thin worker/DOM adapters, and an explicitly secured host bridge to the existing agent. The [new implementation](src/rust/portal/forge-portal-web/README.md) adds a generated inspection UI and loopback-bound host. Explicit HTTPS-origin configuration supports an access-controlled proxy with Secure cookies and optional automatic sessions using the proxy's existing sign-in; see [deployment and rollback](src/rust/portal/forge-portal-web/deploy/README.md). It remains single-operator; source is read-only by default and managed writes require explicit opt-in. The [current UI skill](.agents/skills/design-forge-ui/SKILL.md) and [updated proposal](docs/proposals/forge-ide-ui.md) supersede its manual-asset authoring advice: application HTML/CSS/JS must be generated from declarations.
+The [earlier UI report snapshot](docs/proposals/forge-ide-ui.pdf) uses Mission Control as a guide, not a source of truth: Rust-owned state, thin worker/DOM adapters, and an explicitly secured host bridge to the existing agent. The [new implementation](src/rust/applications/forge-portal-web/README.md) adds a generated inspection UI and loopback-bound host. Explicit HTTPS-origin configuration supports an access-controlled proxy with Secure cookies and optional automatic sessions using the proxy's existing sign-in; see [deployment and rollback](src/rust/applications/forge-portal-web/deploy/README.md). It remains single-operator; source is read-only by default and managed writes require explicit opt-in. The [current UI skill](.agents/skills/design-forge-ui/SKILL.md) and [updated proposal](docs/proposals/forge-ide-ui.md) supersede its manual-asset authoring advice: application HTML/CSS/JS must be generated from declarations.
 
 ## Run the local Forge system
 
@@ -88,7 +88,7 @@ deploy services. The separately configured [Jenkins delivery workflow](docs/arch
 owns trusted verification/publication. GitHub Actions remain disabled. New CI
 profiles and this documentation require explicit qualification and rollout.
 
-[Headless IDE QA](src/rust/portal/forge-portal-web/tests/browser/README.md) reuses the 28-group
+[Headless IDE QA](src/rust/applications/forge-portal-web/tests/browser/README.md) reuses the 28-group
 real-browser workbench suite with stable scenario IDs, JSON/Markdown/JUnit results,
 sanitized screenshots and independent cleanup reporting. Install its documented
 browser prerequisites first; `make ui-qa` does not install or weaken browser security.

@@ -279,7 +279,7 @@ pub(super) fn verify_negative_fixtures(
                 "forge-game-scout".into(),
                 json!({
                     "name": "forge-game-scout",
-                    "manifest_path": rust_root.join("games/forge-game-scout/Cargo.toml").to_string_lossy(),
+                    "manifest_path": rust_root.join("applications/forge-game-scout/Cargo.toml").to_string_lossy(),
                     "dependencies": [],
                     "features": { "default": [] },
                     "targets": [{ "name": "forge-game-scout", "kind": ["lib"] }]
@@ -292,7 +292,7 @@ pub(super) fn verify_negative_fixtures(
             .push(json!({
                 "name": "forge-game-scout",
                 "kind": null,
-                "path": rust_root.join("games/forge-game-scout").to_string_lossy(),
+                "path": rust_root.join("applications/forge-game-scout").to_string_lossy(),
                 "optional": false
             }));
         fixtures.push(("forge-asset-pipeline to forge-game-scout edge", bad));
@@ -304,7 +304,7 @@ pub(super) fn verify_negative_fixtures(
                 "forge-portal-web".into(),
                 json!({
                     "name": "forge-portal-web",
-                    "manifest_path": rust_root.join("portal/forge-portal-web/Cargo.toml").to_string_lossy(),
+                    "manifest_path": rust_root.join("applications/forge-portal-web/Cargo.toml").to_string_lossy(),
                     "dependencies": [],
                     "features": { "default": [] },
                     "targets": [{ "name": "forge-portal-web", "kind": ["lib"] }]
@@ -342,7 +342,7 @@ pub(super) fn verify_negative_fixtures(
                 "forge-portal-web".into(),
                 json!({
                     "name": "forge-portal-web",
-                    "manifest_path": rust_root.join("portal/forge-portal-web/Cargo.toml").to_string_lossy(),
+                    "manifest_path": rust_root.join("applications/forge-portal-web/Cargo.toml").to_string_lossy(),
                     "dependencies": [],
                     "features": { "default": [] },
                     "targets": [{ "name": "forge-portal-web", "kind": ["lib"] }]

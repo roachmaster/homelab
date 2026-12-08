@@ -411,7 +411,7 @@ fn execute(
             "toolchain",
         ),
         (
-            "repos/homelab/src/rust/portal/forge-portal-web/tests/browser/node_modules",
+            "repos/homelab/src/rust/applications/forge-portal-web/tests/browser/node_modules",
             "node_modules",
             "node_modules",
         ),

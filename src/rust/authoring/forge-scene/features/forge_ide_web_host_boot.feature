@@ -1,5 +1,5 @@
 # IDE web host boot module registration, upstream binding checks, and relay doubles.
-# Bindings: portal/forge-portal-web/tests/bdd_boot.rs.
+# Bindings: applications/forge-portal-web/tests/bdd_boot.rs.
 
 Feature: IDE web host boot module stages assets and relays cleanly
   The IDE web host boot module validates loopback configuration without I/O,

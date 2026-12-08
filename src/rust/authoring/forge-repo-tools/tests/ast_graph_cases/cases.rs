@@ -307,7 +307,7 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
         ("/forge-repo-tools-graph-fixture/Makefile", "check:\n"),
         (MANIFEST, "[workspace]\n"),
         ("/forge-repo-tools-graph-fixture/docs/design/implementation-status.md", "Implementation status"),
-        ("/forge-repo-tools-graph-fixture/src/rust/portal/forge-portal-web/ui/theme.yaml", "theme: dark"),
+        ("/forge-repo-tools-graph-fixture/src/rust/applications/forge-portal-web/ui/theme.yaml", "theme: dark"),
         ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/helpers.py", "import helpers\nVALUE = 1\n"),
         ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/tests/test_tasks.py", "import helpers as task_helpers\nfrom ..helpers import VALUE\nimport external\n"),
         ("/forge-repo-tools-graph-fixture/src/resources/deploy/mission-control/service/tests/__pycache__/ignored.py", "import helpers\n"),
@@ -321,8 +321,8 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
             "game/forge-asset-pipeline",
             json!([]),
         ),
-        package("forge-portal-web", "portal/forge-portal-web", json!([])),
-        package("forge-game-scout", "games/forge-game-scout", json!([])),
+        package("forge-portal-web", "applications/forge-portal-web", json!([])),
+        package("forge-game-scout", "applications/forge-game-scout", json!([])),
     ]);
 
     let graph = build_ast_graph(
@@ -345,7 +345,7 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
     assert_eq!(
         assets["files"],
         json!([{
-            "path": "src/rust/portal/forge-portal-web/ui/theme.yaml", "sha256": sha256_hex(b"theme: dark"), "status": "asset",
+            "path": "src/rust/applications/forge-portal-web/ui/theme.yaml", "sha256": sha256_hex(b"theme: dark"), "status": "asset",
         }])
     );
     assert_eq!(
@@ -405,7 +405,7 @@ fn graph_records_portal_assets_and_legacy_imports_as_build_inputs() {
     assert_eq!(graph["modules"].as_array().unwrap().len(), 9);
 
     let updated = MemFs::with_files(&[(
-        "/forge-repo-tools-graph-fixture/src/rust/portal/forge-portal-web/ui/theme.yaml",
+        "/forge-repo-tools-graph-fixture/src/rust/applications/forge-portal-web/ui/theme.yaml",
         "theme: light",
     )]);
     let changed = build_ast_graph(

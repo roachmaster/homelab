@@ -227,7 +227,7 @@ fn setup_qa_world(w: &mut World, outcome: QaDriverOutcome, mutate_mid_run: bool)
     w.fs.add_exe("node");
     w.fs.add_exe("git");
     w.fs.put(
-        "/repo/src/rust/portal/forge-portal-web/tests/browser/node_modules/@playwright/test/package.json",
+        "/repo/src/rust/applications/forge-portal-web/tests/browser/node_modules/@playwright/test/package.json",
         "{}",
     );
     w.fs.put("/repo/src/a.rs", "fn main() {}");

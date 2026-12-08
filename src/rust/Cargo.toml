@@ -16,10 +16,10 @@ members = [
     "ui/forge-ui-web",
     "ui/forge-web-host",
 
-    "studio/forge-studio",
+    "applications/forge-studio",
 
     "ide/forge-ide",
-    "portal/forge-portal-web",
+    "applications/forge-portal-web",
     "ide/forge-remote",
     "ide/forge-remote-https",
 
@@ -37,7 +37,7 @@ members = [
     "game/forge-game-engine",
     "game/forge-asset-pipeline",
     "game/forge-playtest-web",
-    "games/forge-game-scout",
+    "applications/forge-game-scout",
 ]
 resolver = "2"
 
@@ -59,14 +59,14 @@ forge-foundation = { path = "kernel/forge-foundation" }
 forge-ui = { path = "ui/forge-ui" }
 forge-ui-web = { path = "ui/forge-ui-web" }
 forge-web-host = { path = "ui/forge-web-host" }
-forge-portal-web = { path = "portal/forge-portal-web" }
+forge-portal-web = { path = "applications/forge-portal-web" }
 forge-template = { path = "kernel/forge-template" }
 forge-macros = { path = "kernel/forge-macros" }
 forge-mcp = { path = "interfaces/forge-mcp" }
 forge-postgres = { path = "runtime/forge-postgres" }
 forge-work = { path = "runtime/forge-work" }
 forge-usage = { path = "runtime/forge-usage" }
-forge-studio = { path = "studio/forge-studio" }
+forge-studio = { path = "applications/forge-studio" }
 forge-host = { path = "infrastructure/forge-host" }
 
 forge-local = { path = "interfaces/forge-local", default-features = false }

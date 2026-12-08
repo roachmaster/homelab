@@ -26,9 +26,9 @@ compliance with an upstream product is claimed.
 The initial wireframes are grounded in public homelab
 [`2913393e24556313ce0f63d86b65022ec6d2aa21`](https://github.com/roachmaster/homelab/tree/2913393e24556313ce0f63d86b65022ec6d2aa21):
 
-- [Portable report/event types](../../../../src/rust/portal/forge-portal-web/src/protocol/mod.rs):
+- [Portable report/event types](../../../../src/rust/applications/forge-portal-web/src/protocol/mod.rs):
   real file/declaration metadata, native-name variants and bounded request tokens.
-- [Existing authored component document](../../../../src/rust/portal/forge-portal-web/src/generate/application/mod.rs):
+- [Existing authored component document](../../../../src/rust/applications/forge-portal-web/src/generate/application/mod.rs):
   current selection, Inspect/Cancel, trees and details—not a source editor.
 - [UI authoring skill](../../design-forge-ui/SKILL.md): user-required YAML/Rust
   declarations, generated assets and worker/WASM ownership.

@@ -44,7 +44,7 @@ before claiming the rendered behavior works.
 
 Use actual ownership: IDE application state is in worker-hosted Rust/WASM; main JS
 owns DOM/presentation/lifecycle and generated worker glue performs admitted I/O.
-Playtest uses page-hosted Rust/WASM with an I/O-only JS worker. The earlier handwritten Studio adapter in `design/studio.rs` has been retired. The [Studio UI](src/rust/studio/forge-studio/src/ui/mod.rs) supplies the Rust model, worker and declarative page.
+Playtest uses page-hosted Rust/WASM with an I/O-only JS worker. The earlier handwritten Studio adapter in `design/studio.rs` has been retired. The [Studio UI](src/rust/applications/forge-studio/src/ui/mod.rs) supplies the Rust model, worker and declarative page.
 
 ## Rust sub-compartments
 
@@ -53,7 +53,7 @@ The [workspace manifest](src/rust/Cargo.toml) lists the packages under the nine 
 - **Repository guards.** `check_dependencies` resolves local dependency paths from Cargo metadata’s `manifest_path`. Its WASM rules compare native and WASM dependency sets. The recursive `boot_check` inventory handles nested packages and rejects duplicate names.
 - **Build and release.** `make ui-build` builds the UI. `make game-cook` runs Scout’s native cooker. Protected capture uses `/usr/bin/make release-assets` to compose UI verification and game cooking. `seal_portal_artifacts` requires `manifest.json`, `levels/room-one.json` and `levels/traversal-yard.json` under `assets/game-assets/`. Missing files fail sealing with `artifact_assets_incomplete`.
 - **UI and portal.** `ui/forge-ui` owns the shared view model, WASM model and Markdown. `ui/forge-ui-web` owns declarative emitters and `SiteRoute`. `ui/forge-web-host` owns loopback HTTP, session and dispatch primitives. Under `portal/`, `forge-portal-web` combines the portal model, WASM facade, native generators and feature-gated host. The executable retains the name `forge-ide-web-host`.
-- **Studio and games.** `studio/forge-studio` owns the Studio UI and optional native server/relay. Under `game/`, `forge-game-engine`, `forge-asset-pipeline` and `forge-playtest-web` own reusable mechanics, cooking and the browser playtest boundary. `games/forge-game-scout` supplies the two rooms, Scout rules, art and title bindings. Scout’s `playtest-wasm` and `cook` features select its browser and native targets independently.
+- **Studio and games.** `applications/forge-studio` owns the Studio UI and optional native server/relay. Under `game/`, `forge-game-engine`, `forge-asset-pipeline` and `forge-playtest-web` own reusable mechanics, cooking and the browser playtest boundary. `applications/forge-game-scout` supplies the two rooms, Scout rules, art and title bindings. Scout’s `playtest-wasm` and `cook` features select its browser and native targets independently.
 - **Policy.** The [dependency policy](src/rust/authoring/forge-repo-tools/resources/dep_policy.yaml) retains its active and staged profiles. Synchronizing those profiles to the final package names is a separate change.
 
 The three Wave 1C saga files specify future bound scenarios. See the

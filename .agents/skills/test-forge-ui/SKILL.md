@@ -7,7 +7,7 @@ description: Test or review the generated Forge IDE in a real browser, reuse its
 
 Test the actual generated application and real WASM, not a handwritten substitute.
 The repository already has a sandboxed headless Chrome suite and structured reports.
-Read its [current guide](../../../src/rust/portal/forge-portal-web/tests/browser/README.md)
+Read its [current guide](../../../src/rust/applications/forge-portal-web/tests/browser/README.md)
 before running or extending it; its catalog and evidence scopes are authoritative.
 This skill adapts [Playwright MCP guidance](../../../docs/design/skill-sources.md)
 to that existing workflow. It installs no server, extension, browser or service.

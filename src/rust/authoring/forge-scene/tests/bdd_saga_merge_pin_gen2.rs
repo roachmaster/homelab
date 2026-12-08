@@ -238,7 +238,7 @@ fn saga_merge_pin_gen2_feature() {
         .given(
             "a pull can conflict on a generated web asset file",
             |w, _| {
-                let path = "src/rust/portal/forge-portal-web/assets/app.js";
+                let path = "src/rust/applications/forge-portal-web/assets/app.js";
                 w.target_path = Some(path.to_string());
                 // 1. Read-only conflict-scan sequence.
                 w.repo_proc

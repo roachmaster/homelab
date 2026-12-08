@@ -437,7 +437,7 @@ impl SystemdSupervisor {
             ));
         }
         if verification {
-            let browser = Path::new("src/rust/portal/forge-portal-web/tests/browser");
+            let browser = Path::new("src/rust/applications/forge-portal-web/tests/browser");
             let source_repository = invocation
                 .workspace
                 .source_repository

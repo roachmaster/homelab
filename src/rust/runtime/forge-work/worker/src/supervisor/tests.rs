@@ -30,7 +30,7 @@ fn utc_now_shape() {
 }
 
 const ATTEMPT: &str = "22222222-2222-2222-2222-222222222222";
-const BROWSER: &str = "src/rust/portal/forge-portal-web/tests/browser";
+const BROWSER: &str = "src/rust/applications/forge-portal-web/tests/browser";
 
 struct NoCommands;
 

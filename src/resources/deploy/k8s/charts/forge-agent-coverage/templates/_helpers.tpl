@@ -32,7 +32,7 @@
 {{- define "forge-agent-coverage.sourceDir" -}}
 {{- $directories := dict
     "forge-asset-cook" "game/forge-asset-pipeline"
-    "forge-studio" "studio/forge-studio"
+    "forge-studio" "applications/forge-studio"
     "forge-agent-driver" "authoring/forge-agent/src/driver"
     "forge-ci-verifier" "ci/forge-ci/src/verifier"
     "forge-clients" "kernel/forge-clients"

@@ -300,4 +300,4 @@ release-assets:
 ui-qa:
 	@cargo run --quiet --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-repo-tools --bin forge-repo -- ui-qa
 ui-qa-check:
-	@node --test "$$FORGE_RUST_ROOT/portal/forge-portal-web/tests/browser/"*.test.mjs
+	@node --test "$$FORGE_RUST_ROOT/applications/forge-portal-web/tests/browser/"*.test.mjs

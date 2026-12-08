@@ -269,7 +269,7 @@ revision or timestamps. Manual and context_limit reasons remain distinct. The
 native `chat.mail_archive_enabled` flag defaults to false. Registered migration
 0008, matching runner/host and ABI 5 assets require a coordinated rollout with
 session rotation; once Manual records exist, rollback needs a compatible reader.
-See [host compatibility](../../../../rust/portal/forge-portal-web/HOST.md#workbench-asset-compatibility).
+See [host compatibility](../../../../rust/applications/forge-portal-web/HOST.md#workbench-asset-compatibility).
 No running configuration or schema is changed by this repository work.
 
 Current Rust UI requests optional bounded previews and per-message dates with

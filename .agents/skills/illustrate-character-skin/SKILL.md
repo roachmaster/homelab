@@ -7,8 +7,8 @@ description: Draw a clean illustrated 2D skin over approved character poses and 
 
 Start from an approved recipe made with
 [build-pixel-character-base](../build-pixel-character-base/SKILL.md).
-Use the [Room One Scout rig](../../../src/rust/games/forge-game-scout/assets/art/room-one-scout.json)
-and the [illustrated idle SVG](../../../src/rust/games/forge-game-scout/assets/art/room-one-scout-illustrated-idle.svg)
+Use the [Room One Scout rig](../../../src/rust/applications/forge-game-scout/assets/art/room-one-scout.json)
+and the [illustrated idle SVG](../../../src/rust/applications/forge-game-scout/assets/art/room-one-scout-illustrated-idle.svg)
 as the pose and visual references. Keep the skeleton, part IDs, poses, views,
 clip names, frame order and durations, logical pivot, and collision boxes as
 the baseline. Keep the illustrated part drawings editable and separate from
@@ -63,7 +63,7 @@ From the Homelab root, generate the knee-tuck drawing steps with the current too
 
 ```bash
 cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art steps \
-  src/rust/games/forge-game-scout/assets/art/room-one-scout.json \
+  src/rust/applications/forge-game-scout/assets/art/room-one-scout.json \
   --stage greybox --clip jump --frame 5 --out src/python/pixel-art/out/knee-tuck
 ```
 
@@ -71,7 +71,7 @@ cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-game-s
 
 Use the [Homelab export command](../../../src/python/pixel-art/README.md)
 with `--illustrated` and `--scale 4`. The
-[Scout skin index](../../../src/rust/games/forge-game-scout/assets/art/room-one-scout-illustrated.json)
+[Scout skin index](../../../src/rust/applications/forge-game-scout/assets/art/room-one-scout-illustrated.json)
 maps views to their editable SVGs, selects alternate gloves for contact frames,
 and stows the probe during the ledge climb.
 

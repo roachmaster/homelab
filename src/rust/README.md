@@ -227,7 +227,7 @@ can also affect output. See [rustc code-generation options](https://doc.rust-lan
 
 Actual sandboxed browser execution remains a separate gate: `make ui-qa` locally
 or the [browser workflow](../../.github/workflows/ide-ui-browser.yml). See the
-[QA guide](portal/forge-portal-web/tests/browser/README.md) for prerequisites, stable scenario
+[QA guide](applications/forge-portal-web/tests/browser/README.md) for prerequisites, stable scenario
 inventory, safe artifacts, failure categories and real-versus-injected evidence.
 
 The retained [GitHub Actions definition](../../.github/workflows/rust.yml) is
@@ -391,7 +391,7 @@ larger proposed model and the [source-set guide](../README.md) for organization.
 
 ## Generated IDE and portal
 
-[`forge-portal-web`](portal/forge-portal-web/README.md) owns the [portable event/view/effect model](portal/forge-portal-web/MODEL.md), the WASM worker facade and optional native asset generation. Its [native host](portal/forge-portal-web/HOST.md) owns session, static-asset and command handling with mTLS credentials. The three packages under `ui/` provide the shared model, declarative web emitters and loopback host primitives.
+[`forge-portal-web`](applications/forge-portal-web/README.md) owns the [portable event/view/effect model](applications/forge-portal-web/MODEL.md), the WASM worker facade and optional native asset generation. Its [native host](applications/forge-portal-web/HOST.md) owns session, static-asset and command handling with mTLS credentials. The three packages under `ui/` provide the shared model, declarative web emitters and loopback host primitives.
 The browser gets portable report metadata, never native paths as authority or keys.
 Application HTML/CSS/JS is generated from Rust/YAML declarations. Chat, Mail,
 Workbench and same-tab portal/design navigation are implemented. Workbench's

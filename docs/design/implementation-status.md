@@ -397,8 +397,8 @@ The live source agent is an older deployed release; repository improvements do n
 
 Implementation authority is the code and its configuration, not the older diagrams:
 
-- [UI declarations and transport map](https://github.com/roachmaster/homelab/blob/main/src/rust/portal/forge-portal-web/src/generate/application/mod.rs), [Rust UI model](https://github.com/roachmaster/homelab/blob/main/src/rust/portal/forge-portal-web/src/model/mod.rs), [Workbench guide](https://github.com/roachmaster/homelab/blob/main/src/rust/portal/forge-portal-web/WORKBENCH.md).
-- [Native host](https://github.com/roachmaster/homelab/tree/main/src/rust/portal/forge-portal-web/src), [managed agent](https://github.com/roachmaster/homelab/tree/main/src/rust/authoring/forge-agent/src).
+- [UI declarations and transport map](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-portal-web/src/generate/application/mod.rs), [Rust UI model](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-portal-web/src/model/mod.rs), [Workbench guide](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-portal-web/WORKBENCH.md).
+- [Native host](https://github.com/roachmaster/homelab/tree/main/src/rust/applications/forge-portal-web/src), [managed agent](https://github.com/roachmaster/homelab/tree/main/src/rust/authoring/forge-agent/src).
 - [Chat/Mail runner](https://github.com/roachmaster/homelab/tree/main/src/resources/deploy/mission-control/agent-runner), [Mail profile](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/agent-runner/mail_tokenizer.py), [Studio service](https://github.com/roachmaster/homelab/tree/main/src/resources/deploy/mission-control/studio).
 - [Framework roadmap](https://github.com/roachmaster/homelab/blob/main/docs/roadmap/forge-framework.md), [service inventory](https://github.com/roachmaster/homelab/blob/main/docs/architecture/forge-ide-system-inventory.yaml).
 

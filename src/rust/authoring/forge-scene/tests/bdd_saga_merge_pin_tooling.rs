@@ -341,7 +341,7 @@ fn saga_merge_pin_tooling_feature() {
         .given(
             "a pull candidate can conflict on a generated asset file",
             |w, _| {
-                let path = "src/rust/portal/forge-portal-web/assets/app.js";
+                let path = "src/rust/applications/forge-portal-web/assets/app.js";
                 w.scan_target_path = Some(path.to_string());
                 w.repo_proc
                     .push_response(0, format!("{MERGE_BASE}\n").as_bytes(), b"");
