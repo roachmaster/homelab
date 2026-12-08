@@ -5,6 +5,9 @@ Every member has a path of the form `src/rust/<compartment>/<crate>`. The
 workspace root still owns the Cargo manifest and lockfile. All nine directories
 now contain real packages, so the placeholder files can go.
 
+The [ten peer-workspace migration plan](peer-workspace-migration-plan.md)
+describes the proposed next layout and the checks for retiring this root.
+
 [Workspace manifest](../../src/rust/Cargo.toml) · [Master plan](https://docs.google.com/document/d/1zBJfKS6j4k4ojddw8qufLsuYXlNMA5WfQFZ-NM1JV08/edit?usp=drivesdk) · [Target dependency profiles](https://drive.google.com/file/d/1Mf7Mva6Y4tU0HX1AyfpqzyKtHA7OHsIz/view?usp=drivesdk)
 
 ## Workspace inventory
