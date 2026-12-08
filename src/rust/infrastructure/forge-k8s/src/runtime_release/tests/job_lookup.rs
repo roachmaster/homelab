@@ -129,4 +129,32 @@ fn peer_job_uses_its_own_checkout_registry_and_target_at_the_verifiers_paths() {
         );
         *job.pointer_mut(pointer).unwrap() = original;
     }
+    for extra in ["initContainers", "ephemeralContainers"] {
+        let mut changed = job.clone();
+        changed["spec"]["template"]["spec"][extra] = json!([{"name":"other","image":"foreign"}]);
+        assert!(
+            completed_build(&Observed(changed), &input).is_err(),
+            "{extra}"
+        );
+    }
+    let mut sidecar = job.clone();
+    sidecar["spec"]["template"]["spec"]["containers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"other"}));
+    assert!(completed_build(&Observed(sidecar), &input).is_err());
+    for (prefix, output) in [
+        ("/mnt/data/forge-homelab/ci-work/active", "output"),
+        ("/mnt/data/homelab-build/isolated", "other"),
+        ("/mnt/data/homelab-build/../isolated", "output"),
+    ] {
+        let mut changed = job.clone();
+        let mut misplaced = input.clone();
+        misplaced.artifact = format!("{prefix}/{output}/target/release/forge-ci-service").into();
+        changed["spec"]["template"]["spec"]["volumes"][0]["hostPath"]["path"] =
+            json!(format!("{prefix}/source"));
+        changed["spec"]["template"]["spec"]["volumes"][1]["hostPath"]["path"] =
+            json!(format!("{prefix}/{output}"));
+        assert!(completed_build(&Observed(changed), &misplaced).is_err());
+    }
 }

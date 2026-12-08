@@ -353,4 +353,5 @@ ci-game-tests:
 ci-runtime-binaries:
 	@cargo build --manifest-path $(call manifest_for,forge-postgres) --locked --release -p forge-postgres --no-default-features --bin forge-pg-proxy
 	@cargo build --manifest-path $(call manifest_for,forge-ci) --locked --release -p forge-ci --no-default-features --bin forge-ci-service
-	@cargo build --manifest-path $(call manifest_for,forge-host) --locked --release -p forge-host --no-default-features --features jetstream --bin forge-event-relay --bin forge-coding-worker
+	@cargo build --manifest-path $(call manifest_for,forge-postgres) --locked --release -p forge-postgres --no-default-features --features jetstream --bin forge-event-relay
+	@cargo build --manifest-path $(call manifest_for,forge-host) --locked --release -p forge-host --no-default-features --features jetstream --bin forge-coding-worker

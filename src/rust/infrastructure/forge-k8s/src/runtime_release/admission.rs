@@ -201,6 +201,63 @@ pub(super) struct CompletedBuild {
     pub(super) image: String,
 }
 
+fn validate_canonical_builder(
+    spec: &serde_json::Value,
+    input: &Input,
+    peers: bool,
+) -> Result<(), K8sError> {
+    let suffix = format!("/output/target/release/{}", input.role.binary());
+    let name = input
+        .artifact
+        .to_str()
+        .and_then(|path| path.strip_prefix("/mnt/data/homelab-build/"))
+        .and_then(|path| path.strip_suffix(&suffix))
+        .filter(|name| {
+            name.as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        })
+        .ok_or_else(|| invalid("peer artifact is outside the provisioned build directory"))?;
+    let root = format!("/mnt/data/homelab-build/{name}");
+    let expected_volumes = serde_json::json!([
+        {"name":"source","hostPath":{"path":format!("{root}/source"),"type":"Directory"}},
+        {"name":"output","hostPath":{"path":format!("{root}/output"),"type":"Directory"}}
+    ]);
+    let container = &spec["containers"][0];
+    let expected_mounts = serde_json::json!([
+        {"name":"source","mountPath":PEER_SOURCE,"readOnly":true},
+        {"name":"output","mountPath":PEER_SCRATCH},
+        {"name":"output","mountPath":PEER_CARGO,"subPath":"cargo"}
+    ]);
+    let expected_env = serde_json::json!([
+        {"name":"CARGO_HOME","value":PEER_CARGO},
+        {"name":"CARGO_TARGET_DIR","value":PEER_TARGET},
+        {"name":"CARGO_BUILD_JOBS","value":"4"},
+        {"name":"RUSTUP_HOME","value":"/usr/local/rustup"}
+    ]);
+    if !peers
+        || spec["containers"].as_array().map(Vec::len) != Some(1)
+        || ["initContainers", "ephemeralContainers"]
+            .iter()
+            .any(|field| {
+                spec.get(field)
+                    .is_some_and(|value| value.as_array().is_none_or(|list| !list.is_empty()))
+            })
+        || spec["volumes"] != expected_volumes
+        || container["volumeMounts"] != expected_mounts
+        || container["env"] != expected_env
+        || ["envFrom", "volumeDevices", "lifecycle"]
+            .iter()
+            .any(|field| !container[field].is_null())
+    {
+        return Err(invalid("peer build Job differs from the isolated source, target or execution declared by the chart"));
+    }
+    Ok(())
+}
+
 pub(super) fn completed_build(
     client: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
     input: &Input,
@@ -328,38 +385,7 @@ pub(super) fn completed_build(
         })
         .ok_or_else(|| invalid("runtime build Job has no digest-pinned Forge base image"))?;
     if canonical_paths {
-        let source_path = input
-            .artifact
-            .ancestors()
-            .nth(4)
-            .ok_or_else(|| invalid("invalid build output path"))?
-            .join("source");
-        let expected_mounts = serde_json::json!([
-            {"name":"source","mountPath":PEER_SOURCE,"readOnly":true},
-            {"name":"output","mountPath":PEER_SCRATCH},
-            {"name":"output","mountPath":PEER_CARGO,"subPath":"cargo"}
-        ]);
-        let expected_env = serde_json::json!([
-            {"name":"CARGO_HOME","value":PEER_CARGO},
-            {"name":"CARGO_TARGET_DIR","value":PEER_TARGET},
-            {"name":"CARGO_BUILD_JOBS","value":"4"},
-            {"name":"RUSTUP_HOME","value":"/usr/local/rustup"}
-        ]);
-        let volumes = spec["volumes"]
-            .as_array()
-            .ok_or_else(|| invalid("missing build volumes"))?;
-        if !peers
-            || container["volumeMounts"] != expected_mounts
-            || container["env"] != expected_env
-            || !container["envFrom"].is_null()
-            || !volumes.iter().any(|v| {
-                v["name"] == "source" && v["hostPath"]["path"].as_str() == source_path.to_str()
-            })
-        {
-            return Err(invalid(
-                "peer builder must use its own source and output at the installed verifier paths",
-            ));
-        }
+        validate_canonical_builder(spec, input, peers)?;
     }
     if !complete
         || job["metadata"]["annotations"]["forge.thedevex.com/source-commit"] != input.commit
