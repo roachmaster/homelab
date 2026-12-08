@@ -14,3 +14,5 @@
 
 ## Resumed steps
 
+4. `CARGO_HOME=/workspace/coverage/cargo make ci-ui-compile` — **PASS** (`2m 28s` / `148s`, log: `/workspace/step-logs/step4-ci-ui-compile.log`)
+   - Note: `/usr/local/cargo/registry` is empty in this pod; using warm offline cache `CARGO_HOME=/workspace/coverage/cargo`.
