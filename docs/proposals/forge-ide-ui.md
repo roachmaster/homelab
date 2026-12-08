@@ -1,6 +1,6 @@
 # Forge IDE UI: implemented browser boundary
 
-**Current repository reference — reviewed 19 November 2026.** The original proposal was implemented and extended. Use the [implementation status](../design/implementation-status.md), [application guide](../../src/rust/portal/forge-portal-web/README.md) and [Workbench contract](../../src/rust/portal/forge-portal-web/WORKBENCH.md) for current behavior. The retained [PDF](forge-ide-ui.pdf) and M19–M24 diagrams are historical proposal snapshots, not current authoring or API instructions.
+**Current repository reference — reviewed 19 November 2026.** The original proposal was implemented and extended. Use the [implementation status](../design/implementation-status.md), [application guide](../../src/rust/applications/forge-portal-web/README.md) and [Workbench contract](../../src/rust/applications/forge-portal-web/WORKBENCH.md) for current behavior. The retained [PDF](forge-ide-ui.pdf) and M19–M24 diagrams are historical proposal snapshots, not current authoring or API instructions.
 
 ## 1. Current application
 
@@ -36,7 +36,7 @@ Local filtering, pane switches and line paging do not issue inspection requests.
 
 The repository browser/WASM ABI is **5**, and the native HTTP protocol remains **1**. The separately dated 18 November live portal checkpoint used ABI 4; this source update does not deploy or enable the new capability. Replace the five generated assets and matching WASM atomically with a verified manifest. The source agent and its configured feature set have an independent release lifecycle.
 
-Manual Mail archive requires the native `chat.mail_archive_enabled` opt-in (false by default), the matching runner/schema migration 0008, and coordinated host/ABI 5 asset rollout with session rotation. The terminal operation records a Manual reason and replays a matching owner/thread/base receipt without advancing its revision again. Older readers cannot decode that reason, so rollback after Manual records exist requires a compatible reader. See [host compatibility](../../src/rust/portal/forge-portal-web/HOST.md#workbench-asset-compatibility).
+Manual Mail archive requires the native `chat.mail_archive_enabled` opt-in (false by default), the matching runner/schema migration 0008, and coordinated host/ABI 5 asset rollout with session rotation. The terminal operation records a Manual reason and replays a matching owner/thread/base receipt without advancing its revision again. Older readers cannot decode that reason, so rollback after Manual records exist requires a compatible reader. See [host compatibility](../../src/rust/applications/forge-portal-web/HOST.md#workbench-asset-compatibility).
 
 Report-local integer IDs are not filesystem authority or stable bookmarks. Prepared source requests carry accepted report context; source bytes must match the inspected digest. Managed writes additionally require native revision fencing and a durable operation receipt. Unknown write outcomes remain reconcilable rather than being reported as a successful save.
 

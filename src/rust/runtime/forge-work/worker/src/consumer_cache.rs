@@ -18,8 +18,8 @@ use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 
 pub const CONSUMER_TARGETS: [&str; 3] = [
-    "src/rust/portal/forge-remote-https/target",
-    "src/rust/portal/forge-ide/target",
+    "src/rust/ide/forge-remote-https/target",
+    "src/rust/ide/forge-ide/target",
     "src/rust/kernel/forge-template/target",
 ];
 

@@ -334,7 +334,7 @@ fn steps() -> Steps<World> {
             "a caller can supply an in-memory portal YAML file with duplicate keys and CRLF endings",
             |w, _| {
                 w.fs.insert(
-                    "/repo/src/rust/portal/forge-portal-web/ui/theme.yaml",
+                    "/repo/src/rust/applications/forge-portal-web/ui/theme.yaml",
                     "color: blue\r\ncolor: red\r\n",
                 );
                 Ok(())

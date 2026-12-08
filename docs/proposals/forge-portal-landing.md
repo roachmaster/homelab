@@ -27,10 +27,10 @@ Home uses scoped Rust style declarations, typed nodes and the shared native shel
 3. Returning starts a new owned worker, resumes native admission and restores supported snapshots. Workbench source is inspected/read again.
 4. A declared target view runs after restore. Its fragment is consumed, so a later browser Back does not reapply obsolete view intent.
 
-Credentials and report IDs are not route state. Chat history, Chat tab drafts, Mail navigation drafts and presentation geometry have different persistence scopes; see the [workspace contract](../../src/rust/portal/forge-portal-web/README.md) and [current implementation](../design/implementation-status.md).
+Credentials and report IDs are not route state. Chat history, Chat tab drafts, Mail navigation drafts and presentation geometry have different persistence scopes; see the [workspace contract](../../src/rust/applications/forge-portal-web/README.md) and [current implementation](../design/implementation-status.md).
 
 ## Availability and evidence
 
 The checked live host has no Studio relay, although the static-web backend exists in the repository. Its source project has not opted into managed writes. Launchers remain links, not readiness indicators. Broader game export, arbitrary build scripts and a unified Rust/WASM Studio controller remain outside the current configured portal.
 
-[Home source](../../src/rust/portal/forge-portal-web/src/design/home.rs), [docs shell](../../src/rust/portal/forge-portal-web/src/design/mod.rs), [fixed asset routes](../../src/rust/portal/forge-portal-web/src/assets/mod.rs), [navigation declarations](../../src/rust/portal/forge-portal-web/src/generate/application/mod.rs) and the [browser acceptance guide](../../src/rust/portal/forge-portal-web/tests/browser/README.md) define the implemented behavior. Native route/CSP tests and same-tab browser journeys remain distinct evidence.
+[Home source](../../src/rust/applications/forge-portal-web/src/design/home.rs), [docs shell](../../src/rust/applications/forge-portal-web/src/design/mod.rs), [fixed asset routes](../../src/rust/applications/forge-portal-web/src/assets/mod.rs), [navigation declarations](../../src/rust/applications/forge-portal-web/src/generate/application/mod.rs) and the [browser acceptance guide](../../src/rust/applications/forge-portal-web/tests/browser/README.md) define the implemented behavior. Native route/CSP tests and same-tab browser journeys remain distinct evidence.

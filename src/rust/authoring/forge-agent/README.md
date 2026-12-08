@@ -92,7 +92,7 @@ An empty project list supports node-only serving with the same registry type.
 
 ## Public composition and dependency direction
 
-- [`forge_ide::assembly::register_projects`](../../portal/forge-ide/src/boot/registration.rs) validates
+- [`forge_ide::assembly::register_projects`](../../ide/forge-ide/src/boot/registration.rs) validates
   a whole runtime-length alias catalog and stages **one `ProjectFactories` group**.
   It does not loop a type-growing `Registry<G>` at runtime, read roots or construct
   instances. `register_ide` is unchanged for individual consumers.
@@ -109,13 +109,13 @@ An empty project list supports node-only serving with the same registry type.
   inspection/source effects. Managed writes additionally require both configured
   project grants; their owner key is namespaced by the verified transport subject
   before invoking the retained writer.
-- [`forge_ide::remote`](../../portal/forge-ide/src/task/remote/mod.rs) owns the optional typed
+- [`forge_ide::remote`](../../ide/forge-ide/src/task/remote/mod.rs) owns the optional typed
   `RemoteIdeClient`, `RemoteInspectTask`, `InspectCall`, `InspectReply` and report
   validator. The task prepares a typed call and validates the response. It receives
   no endpoint/config-file lookup or wire JSON. `Task` itself is unchanged.
-- [`forge_remote_https::gateway`](../../portal/forge-remote-https/src/gateway.rs) owns generic
+- [`forge_remote_https::gateway`](../../ide/forge-remote-https/src/gateway.rs) owns generic
   `GatewayCodec`, bounded serving and an externally unconstructible
-  `VerifiedContext`. Its optional [`ide`](../../portal/forge-remote-https/src/ide.rs) module
+  `VerifiedContext`. Its optional [`ide`](../../ide/forge-remote-https/src/ide.rs) module
   owns private report DTOs and `HttpsIdeClient`, selected via a public registrar.
   The adapter imports capability contracts, never the application.
 - The CLI's own commands/help use a [local bridge](src/boot/host/local.rs) binding; local admission is not
@@ -139,7 +139,7 @@ unknown fields reject before effects. Unsupported methods return
 405 with `Allow: POST`; GET/PUT/PATCH/DELETE are not implemented.
 
 This is a command gateway over HTTPS, not resource-oriented REST. See the
-[wire contract](../../portal/forge-remote-https/README.md) and
+[wire contract](../../ide/forge-remote-https/README.md) and
 [single-front-door skill](../../../../.agents/skills/design-forge-front-door/SKILL.md).
 
 ## Bounds and lifecycle
@@ -151,8 +151,8 @@ This is a command gateway over HTTPS, not resource-oriented REST. See the
 | Gateway request / response | default 4 KiB / 4 MiB; configurable hard caps 64 KiB / 16 MiB |
 | Connection / accept polling | default 5 s / 100 ms; maximum 30 s / 1 s |
 | Serving | one synchronous owner, one accepted connection/request at a time; no task queue or per-request thread |
-| Report acceptance | bounded tree/declaration/string/source-byte counts; [exact defaults](../../portal/forge-ide/src/task/remote/mod.rs) |
-| Source inspection | existing [IDE traversal/parser limits](../../portal/forge-ide/README.md), `.git`/`target` excluded |
+| Report acceptance | bounded tree/declaration/string/source-byte counts; [exact defaults](../../ide/forge-ide/src/task/remote/mod.rs) |
+| Source inspection | existing [IDE traversal/parser limits](../../ide/forge-ide/README.md), `.git`/`target` excluded |
 
 For the IDE client, `response_bytes` caps the received report independently of
 `request_bytes`. The preserved node-only client uses its legacy symmetric
@@ -242,7 +242,7 @@ operations until the workspace is taken offline and its journal is archived.
 - [Command sums](src/dispatch/command.rs) and [dispatch](src/dispatch/service.rs) own typed
   request/reply sums and independent route/project checks; focused tests reject a write
   missing either grant.
-- [Managed writer](../../portal/forge-ide/src/io_client/strategies/managed_write.rs) owns no-follow
+- [Managed writer](../../ide/forge-ide/src/io_client/strategies/managed_write.rs) owns no-follow
   paths, revision fences, durable receipts, recovery and Undo limits.
 - [Process fixtures](tests/process.rs) cover the configured read path and startup/
   shutdown behavior; they do not by themselves establish every managed-write

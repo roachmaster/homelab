@@ -36,8 +36,8 @@ payload fallback, transport library in core, global enum, global registry or ser
 
 ## Runnable local system
 
-- [`forge-local`](control-plane/forge-local/README.md) owns explicit node/disk/optional-jobs composition, per-application providers, typed command/result sums and registered command descriptors. It imports the forge-core contracts and selected system modules; no core imports it.
-- [`forge_local::terminal`](control-plane/forge-local/TERMINAL.md) supplies the ordinary `forge` binary using the local application and injected console I/O, with core-contract ownership. Its optional `durable-jobs` feature adds a separate Unix `forge-jobs` executable and the selected jobs/store/signal dependencies; those are not mandatory terminal or core dependencies.
+- [`forge-local`](interfaces/forge-local/README.md) owns explicit node/disk/optional-jobs composition, per-application providers, typed command/result sums and registered command descriptors. It imports the forge-core contracts and selected system modules; no core imports it.
+- [`forge_local::terminal`](interfaces/forge-local/TERMINAL.md) supplies the ordinary `forge` binary using the local application and injected console I/O, with core-contract ownership. Its optional `durable-jobs` feature adds a separate Unix `forge-jobs` executable and the selected jobs/store/signal dependencies; those are not mandatory terminal or core dependencies.
 
 ```bash
 cargo run -p forge-local -- --help
@@ -46,7 +46,7 @@ cargo run -p forge-local -- --session
 cargo run -p forge-local --no-default-features -- node.status
 ```
 
-The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them at assembly. `--no-default-features` omits both modules; add `--features jobs` or `--features disk` to select one. The node module is the `forge-clients` `node` feature. Discovery/help and commands all pass the same bridge. Status means the node client responded, not that all resources are healthy. [Local jobs](control-plane/forge-local/JOBS.md) are volatile pure counters, not OS processes; only explicit step advances computation. No network or destructive file operations are added.
+The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them at assembly. `--no-default-features` omits both modules; add `--features jobs` or `--features disk` to select one. The node module is the `forge-clients` `node` feature. Discovery/help and commands all pass the same bridge. Status means the node client responded, not that all resources are healthy. [Local jobs](interfaces/forge-local/JOBS.md) are volatile pure counters, not OS processes; only explicit step advances computation. No network or destructive file operations are added.
 
 ## Optional verified access and durable jobs
 
@@ -66,8 +66,8 @@ This is distinct from `forge-local`'s volatile manually stepped counter.
 
 ## Optional authenticated node-info boundary
 
-[`forge-remote`](portal/forge-remote/README.md) owns the synchronous typed client/task,
-addressed call/reply and destination policy/bridge. [`forge-remote-https`](portal/forge-remote-https/README.md)
+[`forge-remote`](ide/forge-remote/README.md) owns the synchronous typed client/task,
+addressed call/reply and destination policy/bridge. [`forge-remote-https`](ide/forge-remote-https/README.md)
 is a separately selected implementation owning standard HTTP/mTLS, private JSON
 DTOs and a per-owner runtime. Public config/registrars stage its factories before
 freeze and explicit construction. `make remote` runs one actual loopback call using
@@ -109,7 +109,7 @@ subset and differences from the historical renderer.
 
 ## Forge IDE inspection
 
-[`forge-ide`](portal/forge-ide/README.md) is an optional application capability with a
+[`forge-ide`](ide/forge-ide/README.md) is an optional application capability with a
 rooted native client, injected inspection task, real Rust parser and public
 config/factory/registrar. Its default library omits YAML/CLI; `cli` opts in to
 `forge-ide inspect ROOT`. Internal reports are typed. `make ide ARGS='inspect .'`
@@ -122,8 +122,8 @@ command remains structural analysis, not a shell or full compiler AST.
 The former demo packages were removed. Current small consumer proofs are the
 [`in_process`](kernel/forge-core/examples/in_process.rs) and
 [`task_clients`](kernel/forge-core/examples/task_clients.rs) core examples. Normal native
-composition is exercised by [forge-local](control-plane/forge-local/README.md) and the
-[terminal adapter](control-plane/forge-local/TERMINAL.md) front door.
+composition is exercised by [forge-local](interfaces/forge-local/README.md) and the
+[terminal adapter](interfaces/forge-local/TERMINAL.md) front door.
 
 The application selects configurations/registrars before constructing resources.
 `Registry<G>` owns metadata and typed groups together; a rejected complete group
@@ -227,7 +227,7 @@ can also affect output. See [rustc code-generation options](https://doc.rust-lan
 
 Actual sandboxed browser execution remains a separate gate: `make ui-qa` locally
 or the [browser workflow](../../.github/workflows/ide-ui-browser.yml). See the
-[QA guide](portal/forge-portal-web/tests/browser/README.md) for prerequisites, stable scenario
+[QA guide](applications/forge-portal-web/tests/browser/README.md) for prerequisites, stable scenario
 inventory, safe artifacts, failure categories and real-versus-injected evidence.
 
 The retained [GitHub Actions definition](../../.github/workflows/rust.yml) is
@@ -391,7 +391,7 @@ larger proposed model and the [source-set guide](../README.md) for organization.
 
 ## Generated IDE and portal
 
-[`forge-portal-web`](portal/forge-portal-web/README.md) owns the [portable event/view/effect model](portal/forge-portal-web/MODEL.md), the WASM worker facade and optional native asset generation. Its [native host](portal/forge-portal-web/HOST.md) owns session, static-asset and command handling with mTLS credentials. The three packages under `ui/` provide the shared model, declarative web emitters and loopback host primitives.
+[`forge-portal-web`](applications/forge-portal-web/README.md) owns the [portable event/view/effect model](applications/forge-portal-web/MODEL.md), the WASM worker facade and optional native asset generation. Its [native host](applications/forge-portal-web/HOST.md) owns session, static-asset and command handling with mTLS credentials. The three packages under `ui/` provide the shared model, declarative web emitters and loopback host primitives.
 The browser gets portable report metadata, never native paths as authority or keys.
 Application HTML/CSS/JS is generated from Rust/YAML declarations. Chat, Mail,
 Workbench and same-tab portal/design navigation are implemented. Workbench's

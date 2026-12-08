@@ -24,7 +24,7 @@ struct World {
 
 fn sample_qa_request() -> QaDriverRequest {
     QaDriverRequest {
-        script: PathBuf::from("/repo/src/rust/portal/forge-portal-web/tests/browser/journey.mjs"),
+        script: PathBuf::from("/repo/src/rust/applications/forge-portal-web/tests/browser/journey.mjs"),
         assets: PathBuf::from("/repo/assets"),
         agent: PathBuf::from("/repo/bin/forge-agent"),
         fixture: PathBuf::from("/repo/fixture"),

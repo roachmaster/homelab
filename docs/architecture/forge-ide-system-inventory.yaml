@@ -53,7 +53,7 @@ components:
   - Mail visibility follows the admitted catalog.
   - Mail drafts are not durable cross-device drafts; same-tab handoff is separate from PostgreSQL messages.
   - Queued run results are polled; the IDE does not stream model tokens.
-  source: ../../src/rust/portal/forge-portal-web/README.md
+  source: ../../src/rust/applications/forge-portal-web/README.md
 - id: cloudflare-access
   status: deployed
   placement: cloudflare
@@ -94,7 +94,7 @@ components:
   - Route source inspection to the source agent and chat to the authenticated Mission Control runner.
   - Serve Home and focused Design readers with checkpointed same-tab view entry.
   - Gate optional managed editing and Studio routes by explicit host/agent configuration.
-  source: ../../src/rust/portal/forge-portal-web/HOST.md
+  source: ../../src/rust/applications/forge-portal-web/HOST.md
   release_tracking: See local_checkpoint and active ExecStart/SOURCE_SHA256; old registered lifecycle bundles below
     are historical service tooling inputs.
 - id: workbench-source-agent

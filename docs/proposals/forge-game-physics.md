@@ -14,11 +14,11 @@ actual APIs; the broader dynamic-body design remains future work.
 | Animation | `Animator` derives Idle, Walk, Rise, Fall and Land from the resolved `MotionFrame`. |
 | Publication | Existing FGS1 world snapshot plus same-epoch/tick/player FGP1 pose and separate FGC1 collision diagnostics. |
 
-Source: [runtime](../../src/rust/games/forge-game-scout/src/lib.rs),
+Source: [runtime](../../src/rust/applications/forge-game-scout/src/lib.rs),
 [controller and sweeps](../../src/rust/game/forge-game-engine/src/physics/mod.rs),
-[room queries](../../src/rust/games/forge-game-scout/src/queries/mod.rs),
-[animation](../../src/rust/games/forge-game-scout/src/animation/mod.rs),
-[publication](../../src/rust/games/forge-game-scout/src/playtest/mod.rs).
+[room queries](../../src/rust/applications/forge-game-scout/src/queries/mod.rs),
+[animation](../../src/rust/applications/forge-game-scout/src/animation/mod.rs),
+[publication](../../src/rust/applications/forge-game-scout/src/playtest/mod.rs).
 
 ## Fixed tick and motion
 
@@ -94,7 +94,7 @@ recipe, preserves limb poses, and materializes timing/collider data in each
 level. Optional atlas failure uses primitive drawing without changing physics
 or animation timing. The 4x illustrated atlas retains the same logical footprint.
 
-Source: [level validation](../../src/rust/games/forge-game-scout/src/level/mod.rs) ·
+Source: [level validation](../../src/rust/applications/forge-game-scout/src/level/mod.rs) ·
 [cooker](../../src/python/game-assets/README.md)
 
 ## Factory/provider boundary
@@ -120,7 +120,7 @@ No new physics dependency is required by the implemented tile controller.
 
 [Engine reference](forge-game-engine.md) ·
 [Asset pipeline](forge-game-asset-pipeline.md) ·
-[Actual-WASM tests](../../src/rust/games/forge-game-scout/tests/playtest-wire.mjs)
+[Actual-WASM tests](../../src/rust/applications/forge-game-scout/tests/playtest-wire.mjs)
 
 The design rationale draws on Gregory, *Game Engine Architecture*, second
 edition, chapter 12 and the study collection retained in Study Notes.

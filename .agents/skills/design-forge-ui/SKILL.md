@@ -14,9 +14,9 @@ authoring and execution rules.
 **Application authors do not hand-write HTML, CSS or JavaScript.** This is the
 user's Forge authoring constraint, not a universal web-development rule. Read the
 [current UI proposal](../../../docs/proposals/forge-ide-ui.md#5-build-output-is-not-runtime-behavior)
-for context. Its older PDF/diagram snapshot does not override this rule. The [initial implementation](../../../src/rust/portal/forge-portal-web/README.md) now supplies
+for context. Its older PDF/diagram snapshot does not override this rule. The [initial implementation](../../../src/rust/applications/forge-portal-web/README.md) now supplies
 `component!`, strict YAML tokens and generated assets, with a portable Rust model
-and native host. The [workbench](../../../src/rust/portal/forge-portal-web/WORKBENCH.md) also
+and native host. The [workbench](../../../src/rust/applications/forge-portal-web/WORKBENCH.md) also
 provides typed filters, pane geometry/narrow switches and guarded local actions;
 inspect actual exports instead of inventing broader docking/widget APIs. Native/Node tests do not substitute for actual browser acceptance.
 
@@ -81,9 +81,9 @@ startup is not a business API call.
 ## When an editor host is requested
 
 The generated Workbench already has a bounded textarea editor. Use its
-[direct-edit contract](../../../src/rust/portal/forge-portal-web/WORKBENCH.md#direct-file-editing),
-[typed declarations](../../../src/rust/portal/forge-portal-web/src/generate/application/mod.rs)
-and [Rust editor model](../../../src/rust/portal/forge-portal-web/src/model/edit.rs) as the
+[direct-edit contract](../../../src/rust/applications/forge-portal-web/WORKBENCH.md#direct-file-editing),
+[typed declarations](../../../src/rust/applications/forge-portal-web/src/generate/application/mod.rs)
+and [Rust editor model](../../../src/rust/applications/forge-portal-web/src/model/edit.rs) as the
 implementation reference. Do not describe all source writes or editor bindings
 as unimplemented merely because a third-party widget is not installed.
 

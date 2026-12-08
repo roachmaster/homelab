@@ -18,9 +18,9 @@ a general registry remain future work.
 
 Source: [cooker guide](../../src/python/game-assets/README.md),
 [cook implementation](../../src/rust/game/forge-asset-pipeline/src/cook/atlas.rs),
-[host asset source](../../src/rust/portal/forge-portal-web/src/assets/mod.rs),
+[host asset source](../../src/rust/applications/forge-portal-web/src/assets/mod.rs),
 [Rust asset admission](../../src/rust/game/forge-playtest-web/src/runtime/asset.rs),
-[level loader](../../src/rust/games/forge-game-scout/src/playtest/level.rs).
+[level loader](../../src/rust/applications/forge-game-scout/src/playtest/level.rs).
 
 ## Cooking and identity
 
@@ -41,7 +41,7 @@ relative `--out` symlink. Existing readers can retain the old resolved generatio
 bundle. A reader must not re-resolve the symlink between files.
 
 [Cook sequence](../diagrams/mermaid/images/game-asset-pipeline-cook.svg) ·
-[Cooker tests](../../src/rust/games/forge-game-scout/tests/cook_consumer.rs)
+[Cooker tests](../../src/rust/applications/forge-game-scout/tests/cook_consumer.rs)
 
 ## Level and atlas contract
 
@@ -57,9 +57,9 @@ physics owns travel. Timing and collider data stay available even if cosmetic
 loading fails. Atlas metadata requires its PNG, while levels treat the art as
 optional.
 
-Source: [authored levels](../../src/rust/games/forge-game-scout/assets/levels),
-[level decoder](../../src/rust/games/forge-game-scout/src/playtest/level.rs),
-[logical geometry validation](../../src/rust/games/forge-game-scout/src/level/mod.rs).
+Source: [authored levels](../../src/rust/applications/forge-game-scout/assets/levels),
+[level decoder](../../src/rust/applications/forge-game-scout/src/playtest/level.rs),
+[logical geometry validation](../../src/rust/applications/forge-game-scout/src/level/mod.rs).
 
 ## Bytes, readiness and lifetime
 

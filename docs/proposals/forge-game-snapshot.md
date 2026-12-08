@@ -7,7 +7,7 @@ fallback. Current game publication also includes a 32-byte FGP1 player pose and
 5,216-byte FGC1 collision diagnostic buffer; they preserve the v1 world layout.
 
 Source: [wire writer](../../src/rust/game/forge-playtest-web/src/wire.rs),
-[pose writer/exports](../../src/rust/games/forge-game-scout/src/playtest/mod.rs),
+[pose writer/exports](../../src/rust/applications/forge-game-scout/src/playtest/mod.rs),
 [collision writer](../../src/rust/game/forge-playtest-web/src/wire/collision.rs),
 [generated reader](../../src/rust/game/forge-playtest-web/src/browser/snapshot.rs).
 The [engine reference](forge-game-engine.md) distinguishes this shipped slice

@@ -1,5 +1,5 @@
 # Jenkins boot module registration, optional store ordering, and in-memory doubles.
-# Bindings: runtime/forge-ci-common/tests/bdd_boot.rs.
+# Bindings: ci/forge-ci-common/tests/bdd_boot.rs.
 
 Feature: Jenkins boot module validates config and wires in-memory doubles
   The Jenkins boot module validates endpoints and loopback bounds without I/O,

@@ -46,7 +46,7 @@ this documentation review does not certify a fresh test run or a new deployment.
 
 ## Earlier framework delivery checkpoints
 
-The [initial implementation](../../src/rust/portal/forge-portal-web/README.md) contains typed
+The [initial implementation](../../src/rust/applications/forge-portal-web/README.md) contains typed
 Rust component declarations, YAML style tokens, generated semantic assets, a real
 worker/WASM model and an explicitly admitted loopback host to the existing agent.
 It includes file/source inspection, guarded editing for explicitly writable
@@ -56,7 +56,7 @@ controls are recorded separately in the service inventory.
 Native checks, real WASM ABI tests and generated-worker fault tests are distinct
 from real-browser end-to-end acceptance; never promote one into the other.
 
-The [workbench follow-on](../../src/rust/portal/forge-portal-web/WORKBENCH.md) adds the compact
+The [workbench follow-on](../../src/rust/applications/forge-portal-web/WORKBENCH.md) adds the compact
 header project/view sheets, a unified report-local entry/symbol query, Problems
 counts/navigation, reusable pane geometry/narrow controls and protected
 DOM teardown. Every local action carries accepted report context; stale integer
@@ -65,7 +65,7 @@ ABI5; consolidated source is ABI16. Older ABI diagrams describe their own checkp
 remains separate. Mail remains inactive in the current portal. Manual Mail archive is a retained repository capability behind the
 native `chat.mail_archive_enabled` opt-in, false by default. It requires matching
 runner/schema and host support; the dated live ABI 4 checkpoint has not been
-upgraded by this source change. See [archive compatibility and rollout](../../src/rust/portal/forge-portal-web/HOST.md#workbench-asset-compatibility).
+upgraded by this source change. See [archive compatibility and rollout](../../src/rust/applications/forge-portal-web/HOST.md#workbench-asset-compatibility).
 The original UI milestone required same-head Rust and sandboxed desktop/narrow
 browser evidence plus visual review. Current branch/main acceptance follows the
 selected scoped CI contract described above. Bounded source and managed-edit operations now have
@@ -86,7 +86,7 @@ the initial loopback example is not physical-host validation.
 
 ## Forge IDE initial capability — implemented
 
-The optional [IDE inspector](../../src/rust/portal/forge-ide/README.md) assembles a rooted
+The optional [IDE inspector](../../src/rust/ide/forge-ide/README.md) assembles a rooted
 native filesystem client and inspection task through public config/registrar/factory
 exports. A feature-gated CLI uses typed shared ingress and emits YAML for the typed
 file tree, text line counts and Rust declaration hierarchy. Real syntax parsing is
@@ -112,7 +112,7 @@ bootstrap registry into an automatic graph executor.
 
 Proof covers node-provider replacement without task edits, missing/conflicting group failures before creation, earlier-client cleanup after later startup failure, unknown/mismatched routing before effects, per-session native cwd and failed-cd preservation, actual terminal process execution, error codes and safe output. Compile-time node-only builds omit the disk module; the earlier pure consumer still omits the whole kernel package. No six-core-library API changed.
 
-This is **not** production health, authentication, bounded directory listings, networking, remote execution or a bootable Pi OS. Node status reports only this client's response and instance uptime. The local jobs checkpoint below follows this; an authenticated remote boundary remains separately scoped. [Run instructions](../../src/rust/control-plane/forge-local/TERMINAL.md) · [Assembly contract](../../src/rust/control-plane/forge-local/README.md).
+This is **not** production health, authentication, bounded directory listings, networking, remote execution or a bootable Pi OS. Node status reports only this client's response and instance uptime. The local jobs checkpoint below follows this; an authenticated remote boundary remains separately scoped. [Run instructions](../../src/rust/interfaces/forge-local/TERMINAL.md) · [Assembly contract](../../src/rust/interfaces/forge-local/README.md).
 
 ## Independent command description checkpoint — implemented
 
@@ -128,7 +128,7 @@ schema/parser or automatic execution. Pure tasks remain metadata-free. See the
 
 ## Bounded local jobs checkpoint — implemented
 
-The optional [forge-local jobs module](../../src/rust/control-plane/forge-local/JOBS.md) provides
+The optional [forge-local jobs module](../../src/rust/interfaces/forge-local/JOBS.md) provides
 submit/inspect/list/step/cancel for a pure counter. Typed configuration and registrar
 stage its factory before freeze; a singleton owns the ready service. Bounded
 volatile records, owner isolation, intent replay/conflict/retention, time checkpoints

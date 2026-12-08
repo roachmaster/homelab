@@ -401,7 +401,7 @@ where
     D: IoClient<Request = QaDriverRequest, Response = QaDriverOutcome, Error = RepoToolError>,
 {
     let rust_root = repo_root.join("src/rust");
-    let browser_dir = rust_root.join("portal/forge-portal-web/tests/browser");
+    let browser_dir = rust_root.join("applications/forge-portal-web/tests/browser");
 
     let mut report = QaReport {
         schema_version: 1,

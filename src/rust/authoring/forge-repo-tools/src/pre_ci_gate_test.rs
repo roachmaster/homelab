@@ -106,7 +106,7 @@ fn pre_ci_gate_plans_focused_tests_and_fails_on_missing_config_or_test_error() {
         "global_files": {},
         "modules": [
             {"id": "crate:forge-work", "kind": "rust_crate", "path": "src/rust/runtime/forge-work", "portal_member": false, "files": [{"path": "src/rust/runtime/forge-work/src/queue.rs", "sha256": "1"}]},
-            {"id": "crate:forge-host", "kind": "rust_crate", "path": "src/rust/control-plane/forge-host", "portal_member": false, "files": [{"path": "src/rust/control-plane/forge-host/src/lib.rs", "sha256": "2"}]}
+            {"id": "crate:forge-host", "kind": "rust_crate", "path": "src/rust/infrastructure/forge-host", "portal_member": false, "files": [{"path": "src/rust/infrastructure/forge-host/src/lib.rs", "sha256": "2"}]}
         ],
         "edges": [{"from": "crate:forge-host", "to": "crate:forge-work", "kind": "normal"}]
     });

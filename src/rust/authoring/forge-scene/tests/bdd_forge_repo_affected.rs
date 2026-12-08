@@ -315,12 +315,12 @@ fn steps() -> Steps<World> {
                     "modules": [{
                         "id": "crate:forge-portal-web",
                         "kind": "rust_crate",
-                        "path": "src/rust/portal/forge-portal-web",
+                        "path": "src/rust/applications/forge-portal-web",
                         "portal_member": true,
-                        "target_src_paths": ["src/rust/portal/forge-portal-web/src/lib.rs"],
+                        "target_src_paths": ["src/rust/applications/forge-portal-web/src/lib.rs"],
                         "files": [
                             {
-                                "path": "src/rust/portal/forge-portal-web/src/lib.rs",
+                                "path": "src/rust/applications/forge-portal-web/src/lib.rs",
                                 "status": "parsed",
                                 "modules": [],
                                 "includes": [],
@@ -335,7 +335,7 @@ fn steps() -> Steps<World> {
                                 }]
                             },
                             {
-                                "path": "src/rust/portal/forge-portal-web/src/orphan.rs",
+                                "path": "src/rust/applications/forge-portal-web/src/orphan.rs",
                                 "status": "parsed",
                                 "modules": [],
                                 "includes": [],

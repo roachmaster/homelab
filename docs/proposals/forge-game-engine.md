@@ -17,14 +17,14 @@ as the current API.
 | `forge-scout-cook` | Validated authored levels, a 4x illustrated Scout atlas, canonical JSON, dependency/digest manifest and atomic generation publication. |
 | Optional Studio service | PostgreSQL jobs/events, pinned static-web packaging, lease/attempt guards, cancellation and signed preview links. |
 
-Source: [runtime](https://github.com/roachmaster/homelab/tree/main/src/rust/games/forge-game-scout/src),
-[playtest boundary](https://github.com/roachmaster/homelab/blob/main/src/rust/games/forge-game-scout/src/playtest/mod.rs),
+Source: [runtime](https://github.com/roachmaster/homelab/tree/main/src/rust/applications/forge-game-scout/src),
+[playtest boundary](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-game-scout/src/playtest/mod.rs),
 [cooker](https://github.com/roachmaster/homelab/blob/main/src/python/game-assets/README.md),
 [Studio](https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/studio/README.md).
 
 ## Package layout and ownership
 
-The reusable clock, entity storage, fixed-point physics and collision queries live in `game/forge-game-engine`. Scout owns game rules, its two rooms and the WASM entry point in `games/forge-game-scout`. The wire codecs, browser adapters and publication boundary live in `game/forge-playtest-web`.
+The reusable clock, entity storage, fixed-point physics and collision queries live in `game/forge-game-engine`. Scout owns game rules, its two rooms and the WASM entry point in `applications/forge-game-scout`. The wire codecs, browser adapters and publication boundary live in `game/forge-playtest-web`.
 
 Room One is the four-direction key-and-exit puzzle. Traversal Yard exercises
 gravity, jumping and swept tile contacts. Both use the same fixed clock and
@@ -67,9 +67,9 @@ public API to copy.
 | `physics::Character`, `MotionFrame`, `Room` queries | Q16 y-down platform motion, X/Y tile sweeps, bounded step-up, grounded/contact edges, filtered ray queries and phantom overlap. |
 | `PlayerPose`, FGS1, FGP1, FGC1 | Publish Q8 y-up world data, a same-epoch/tick/player 32-byte pose, and separate collision diagnostics. Keep the version-1 world entity record stable. |
 
-Source: [runtime API](https://github.com/roachmaster/homelab/blob/main/src/rust/games/forge-game-scout/src/lib.rs),
+Source: [runtime API](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-game-scout/src/lib.rs),
 [physics](https://github.com/roachmaster/homelab/blob/main/src/rust/game/forge-game-engine/src/physics/mod.rs),
-[queries](https://github.com/roachmaster/homelab/blob/main/src/rust/games/forge-game-scout/src/queries/mod.rs),
+[queries](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-game-scout/src/queries/mod.rs),
 [wire layout](https://github.com/roachmaster/homelab/blob/main/src/rust/game/forge-playtest-web/src/wire.rs).
 
 ## Platform and library APIs
@@ -143,10 +143,10 @@ sequenceDiagram
 Here “build and verify” means the bounded static-web packaging operation above.
 The preview listener verifies recorded artifact bytes and a signed link valid
 for 15 minutes. API, worker and preview are separate processes with scoped
-credentials. Source: [service](https://github.com/roachmaster/homelab/blob/main/src/rust/studio/forge-studio/src/service/mod.rs),
-[Store](https://github.com/roachmaster/homelab/blob/main/src/rust/studio/forge-studio/src/store/mod.rs),
-[artifacts](https://github.com/roachmaster/homelab/blob/main/src/rust/studio/forge-studio/src/artifact/mod.rs),
-[host relay](https://github.com/roachmaster/homelab/blob/main/src/rust/studio/forge-studio/src/relay/mod.rs).
+credentials. Source: [service](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-studio/src/service/mod.rs),
+[Store](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-studio/src/store/mod.rs),
+[artifacts](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-studio/src/artifact/mod.rs),
+[host relay](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-studio/src/relay/mod.rs).
 
 ## Portal integration
 
@@ -155,7 +155,7 @@ credentials. Source: [service](https://github.com/roachmaster/homelab/blob/main/
 optional private API, database and preview origin are configured on the live host.
 
 Studio’s portable Rust model owns client state and emits typed effects. The Studio crate’s native `build-assets` feature generates the page and its browser adapters. The mounted portal host admits Studio requests before invoking the private API.
-[Studio client source](https://github.com/roachmaster/homelab/blob/main/src/rust/studio/forge-studio/src/ui/mod.rs).
+[Studio client source](https://github.com/roachmaster/homelab/blob/main/src/rust/applications/forge-studio/src/ui/mod.rs).
 
 Studio revalidates its catalog after reconnect and retains its selected project,
 revision and build ID in the tab. Executable previews use a separate configured

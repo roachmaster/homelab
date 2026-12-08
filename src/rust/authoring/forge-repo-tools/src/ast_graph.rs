@@ -40,7 +40,7 @@ pub(crate) const PORTAL_WASM_TARGETS: &[(&str, Option<&str>)] = &[
 ];
 
 pub const UI_ASSET_FILES: &[&str] = &[
-    "src/rust/portal/forge-portal-web/ui/theme.yaml",
+    "src/rust/applications/forge-portal-web/ui/theme.yaml",
     "src/rust/ui/forge-ui-web/ui/styles.yaml",
     "src/rust/ui/forge-ui-web/ui/stylesheet.forge",
     "src/rust/ui/forge-ui-web/ui/document.forge",
@@ -877,7 +877,7 @@ where
         modules.push(json!({
             "id": "portal:ui-assets",
             "kind": "ui_asset_group",
-            "path": "src/rust/portal/forge-portal-web/ui",
+            "path": "src/rust/applications/forge-portal-web/ui",
             "content_sha256": aggregate_sha256(&ui_digests),
             "targets": ["ui-assets"],
             "portal_member": true,

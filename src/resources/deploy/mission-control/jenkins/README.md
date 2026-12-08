@@ -33,7 +33,7 @@ The numbered phase plan expands these stages to 45 branch or 46 main checks.
 The v4 backend commands are `make backend-suites SCOPE=branch` and
 `make backend-suites SCOPE=main`. Profiles v1–v3 remain available to validate
 prior receipts. Records below describe their installation and measurements.
-The [native verifier](../../../../rust/control-plane/forge-ci/VERIFIER.md) and
+The [native verifier](../../../../rust/ci/forge-ci/VERIFIER.md) and
 [agent work log](../../../AGENT_WORK.md) record the qualification and rollout state.
 
 ## Earlier Jenkins profiles and operating records
@@ -279,7 +279,7 @@ GitHub CLI reference: [credential-helper setup](https://cli.github.com/manual/gh
 
 ## Mission Control Rust client
 
-The [`forge-ci-common` capability](../../../src/rust/runtime/forge-ci-common/README.md) now
+The [`forge-ci-common` capability](../../../../rust/ci/forge-ci-common/README.md) now
 provides typed Jenkins I/O through exported factories and registrars. The
 [Forge CLI integration](../../../docs/architecture/forge-ci-common.md) adds bounded
 explicitly selected Jenkins commands and retains existing admission and provider

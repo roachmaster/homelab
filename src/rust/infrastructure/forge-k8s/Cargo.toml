@@ -1,0 +1,32 @@
+[package]
+name = "forge-k8s"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.89"
+description = "Kubernetes (k3s) and Helm capability over typed IoClient ports, pure synchronous Tasks, PreparedGroup bootstrap, and header-routed Bridge admission."
+
+[[bin]]
+name = "forge-k8s"
+path = "src/bin/forge-k8s.rs"
+
+[features]
+default = []
+test-doubles = ["forge-clients/test-doubles"]
+
+[dependencies]
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+forge-core.workspace = true
+forge-macros.workspace = true
+forge-clients = { path = "../../kernel/forge-clients", features = ["process", "fs", "jetstream"] }
+forge-ci-common = { path = "../../ci/forge-ci-common" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "=0.10.0"
+sha2 = "0.10"
+
+[dev-dependencies]
+forge-clients = { path = "../../kernel/forge-clients", features = ["process-streaming", "fs", "test-doubles"] }
+
+[lints]
+workspace = true

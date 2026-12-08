@@ -1,5 +1,5 @@
 # Host L4 composition root registration, freeze ordering, and cross-crate memory swap.
-# Bindings: control-plane/forge-host/src/host/tests/bdd_boot.rs.
+# Bindings: infrastructure/forge-host/src/host/tests/bdd_boot.rs.
 
 Feature: Host composition root freezes all seven crates and swaps storage doubles cleanly
   The forge-host boot module enforces upstream capability bindings at freeze

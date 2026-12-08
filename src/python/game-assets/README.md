@@ -14,7 +14,7 @@ cargo run --manifest-path src/rust/Cargo.toml -p forge-game-scout --features coo
 diff -r /tmp/forge-cooked /tmp/forge-cooked-clean
 ```
 
-The defaults select Scout's [authored levels](../../rust/games/forge-game-scout/assets/levels) and [recipe and illustrated skin](../../rust/games/forge-game-scout/assets/art). Supply `--levels`, `--recipe` or `--skin` to override their paths.
+The defaults select Scout's [authored levels](../../rust/applications/forge-game-scout/assets/levels) and [recipe and illustrated skin](../../rust/applications/forge-game-scout/assets/art). Supply `--levels`, `--recipe` or `--skin` to override their paths.
 
 ## Runtime contract
 

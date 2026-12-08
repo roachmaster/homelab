@@ -271,7 +271,7 @@ let (((), client_recipe), task_recipe) = plan.into_factories();
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-The closures above only illustrate typed storage. The [local application](../../control-plane/forge-local/README.md)
+The closures above only illustrate typed storage. The [local application](../../interfaces/forge-local/README.md)
 demonstrates actual existing `Factory`, `Singleton`, lazy `Transient`, `IoClient`, `Task` and
 bridge composition with the node and optional disk clients.
 

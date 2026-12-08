@@ -15,8 +15,8 @@ The engine supplies the bounded generational `EntityTable`. Scout supplies `Scou
 | Table storage | Fixed array of 256 slots with optional entity records. | Bounded to one room; iteration follows stable slot order. |
 | Supported level content | Player, key, exit and optional guard. | The current `Level::validate` accepts 3–4 spawns, despite the generic table capacity of 256. |
 
-Source: [entity table](../../src/rust/games/forge-game-scout/src/entity/mod.rs) ·
-[level validation](../../src/rust/games/forge-game-scout/src/level/mod.rs)
+Source: [entity table](../../src/rust/applications/forge-game-scout/src/entity/mod.rs) ·
+[level validation](../../src/rust/applications/forge-game-scout/src/level/mod.rs)
 
 ## Construction and lifecycle
 
@@ -51,7 +51,7 @@ Within `Room::apply_tick`, fixed methods execute a stable sequence:
 - Publication exposes one completed room epoch/tick. Presentation reads that
   result and cannot change simulation ordering.
 
-Source: [`Room` tick paths](../../src/rust/games/forge-game-scout/src/lib.rs) ·
+Source: [`Room` tick paths](../../src/rust/applications/forge-game-scout/src/lib.rs) ·
 [physics](forge-game-physics.md)
 
 ## Events and presentation
@@ -83,8 +83,8 @@ same pure `LevelSpec`/`Level` values. It is no longer a future loading seam.
 Game saves, arbitrary entity kinds, script behavior, multiple simultaneous
 objectives and playable combat/climbing remain future contracts.
 
-[Cooked level decoder](../../src/rust/games/forge-game-scout/src/playtest/level.rs) ·
-[query implementation](../../src/rust/games/forge-game-scout/src/queries/mod.rs)
+[Cooked level decoder](../../src/rust/applications/forge-game-scout/src/playtest/level.rs) ·
+[query implementation](../../src/rust/applications/forge-game-scout/src/queries/mod.rs)
 
 ## Forge ownership and verification
 

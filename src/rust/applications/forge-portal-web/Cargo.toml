@@ -1,0 +1,113 @@
+[package]
+name = "forge-portal-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+test-doubles = ["host"]
+host = [
+    "dep:forge-core",
+    "dep:forge-ui",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:forge-clients",
+    "dep:forge-web-host",
+    "dep:forge-ide",
+    "dep:forge-remote",
+    "dep:forge-remote-https",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http-body-util",
+    "dep:tokio",
+    "dep:getrandom",
+    "dep:sha2",
+    "dep:ctrlc",
+]
+studio-mount = ["host", "dep:forge-studio"]
+playtest-mount = ["host", "dep:forge-playtest-web"]
+build-assets = [
+    "forge-ui-web/build-assets",
+    "dep:sha2",
+    "dep:forge-core",
+]
+
+[dependencies]
+forge-ui.workspace = true
+forge-macros.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+forge-ui-web.workspace = true
+forge-core = { workspace = true, optional = true }
+forge-clients = { workspace = true, features = ["cloudflare-access"], optional = true }
+forge-web-host = { workspace = true, optional = true }
+forge-ide = { path = "../../ide/forge-ide", features = ["remote"], optional = true }
+forge-remote = { path = "../../ide/forge-remote", optional = true }
+forge-remote-https = { path = "../../ide/forge-remote-https", features = ["ide", "managed-writes"], optional = true }
+forge-studio = { workspace = true, features = ["relay"], optional = true }
+hyper = { version = "1.7", features = ["http1", "client"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+tokio = { version = "1.48", features = ["rt", "net", "time"], optional = true }
+getrandom = { version = "0.4", optional = true }
+sha2 = { version = "0.10", optional = true }
+ctrlc = { version = "=3.5.2", features = ["termination"], optional = true }
+forge-playtest-web = { path = "../../game/forge-playtest-web", optional = true }
+
+[build-dependencies]
+forge-ui = { workspace = true, optional = true }
+forge-studio = { workspace = true, features = ["build-assets"], optional = true }
+forge-playtest-web = { path = "../../game/forge-playtest-web", features = ["build-assets"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+
+[dev-dependencies]
+forge-template.workspace = true
+serde_yaml_ng = "=0.10.0"
+forge-scene = { path = "../../authoring/forge-scene" }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
+
+[[bin]]
+name = "forge-ide-web-host"
+path = "src/bin/forge-ide-web-host.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-ui-assets"
+path = "src/bin/forge-ui-assets.rs"
+required-features = ["build-assets"]
+
+[[example]]
+name = "loopback_fixture"
+required-features = ["host", "studio-mount", "playtest-mount"]
+
+[[bin]]
+name = "forge-portal-assets"
+path = "src/bin/forge-portal-assets.rs"
+required-features = ["build-assets"]
+
+# Raw WASM export attributes require a documented allow at each export. All
+# ordinary code remains deny; no unchecked pointer dereference is permitted.
+[lints.rust]
+unsafe_code = "deny"
+
+[[test]]
+name = "bdd_boot"
+required-features = ["test-doubles", "studio-mount"]
+
+[[test]]
+name = "consumer"
+required-features = ["host", "studio-mount", "playtest-mount"]
+
+[[test]]
+name = "offline_projection_and_studio"
+required-features = ["host", "studio-mount"]
+
+[[test]]
+name = "document_markup"
+required-features = ["host"]

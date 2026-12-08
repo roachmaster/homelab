@@ -242,19 +242,19 @@ where
 
     let checks = [
         (
-            rust_root.join("portal/forge-portal-web/tests/wasm_abi.mjs"),
+            rust_root.join("applications/forge-portal-web/tests/wasm_abi.mjs"),
             wasm.clone(),
         ),
         (
-            rust_root.join("games/forge-game-scout/tests/playtest-wire.mjs"),
+            rust_root.join("applications/forge-game-scout/tests/playtest-wire.mjs"),
             assets.join("scout-playtest.wasm"),
         ),
         (
-            rust_root.join("portal/forge-portal-web/tests/worker_glue.mjs"),
+            rust_root.join("applications/forge-portal-web/tests/worker_glue.mjs"),
             assets.clone(),
         ),
         (
-            rust_root.join("portal/forge-portal-web/tests/input-presentation.mjs"),
+            rust_root.join("applications/forge-portal-web/tests/input-presentation.mjs"),
             assets.join("main.js"),
         ),
     ];

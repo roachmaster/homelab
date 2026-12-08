@@ -371,7 +371,7 @@ roles and optional usage credentials. Nothing auto-enables from the presence of
 a UI link or an installed CLI.
 
 See the [runner guide](../../src/resources/deploy/mission-control/agent-runner/README.md),
-[host guide](../../src/rust/portal/forge-portal-web/HOST.md),
+[host guide](../../src/rust/applications/forge-portal-web/HOST.md),
 [worker](../../src/resources/deploy/mission-control/agent-runner/work_worker.py),
 [executor](../../src/resources/deploy/mission-control/agent-runner/work_executor.py) and
 [current implementation reference](../design/implementation-status.md).

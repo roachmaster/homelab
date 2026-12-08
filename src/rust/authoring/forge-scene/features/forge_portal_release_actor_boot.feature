@@ -1,5 +1,5 @@
 # Portal release actor boot module registration and FakeSystem/MemoryProbe doubles.
-# Bindings: control-plane/forge-host/src/portal_release_actor/tests/bdd_boot.rs.
+# Bindings: infrastructure/forge-host/src/portal_release_actor/tests/bdd_boot.rs.
 
 Feature: Portal release actor boot module enforces Jenkins client ordering and doubles
   The portal release actor boot module validates release roots purely, enforces

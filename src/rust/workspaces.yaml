@@ -1,0 +1,13 @@
+# Shipping package directories in dependency-tier order.
+# Cargo membership stays in the root manifest until the peer workspace cutover.
+workspaces:
+  - kernel
+  - ci
+  - ui
+  - ide
+  - runtime
+  - game
+  - authoring
+  - infrastructure
+  - interfaces
+  - applications

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 const SQL: &str = "SELECT id FROM fixture ORDER BY id";
 const FEATURE: &str = include_str!(
-    "../../../control-plane/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature"
+    "../../../interfaces/forge-mcp/src/db/features/readonly_sql_and_control_sagas.feature"
 );
 
 #[derive(Default)]

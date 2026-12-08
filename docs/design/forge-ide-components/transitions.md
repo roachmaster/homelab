@@ -1,6 +1,6 @@
 # Current Forge IDE transitions
 
-Reviewed 18 November 2026. Exact event/DTO names are defined by [the portal protocol](../../../src/rust/portal/forge-portal-web/src/protocol/mod.rs) and accepted by [UiModel](../../../src/rust/portal/forge-portal-web/src/model/mod.rs). This table summarizes the implemented path; it does not create additional public APIs.
+Reviewed 18 November 2026. Exact event/DTO names are defined by [the portal protocol](../../../src/rust/applications/forge-portal-web/src/protocol/mod.rs) and accepted by [UiModel](../../../src/rust/applications/forge-portal-web/src/model/mod.rs). This table summarizes the implemented path; it does not create additional public APIs.
 
 | Trigger | Guard and accepted change | Effect / recovery |
 | --- | --- | --- |

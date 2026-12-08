@@ -1,7 +1,7 @@
 //! Run the real MCP tool and receipt admission over a scripted runner client.
 
 #[allow(dead_code)]
-#[path = "../../../control-plane/forge-mcp/src/db/tests/support/mod.rs"]
+#[path = "../../../interfaces/forge-mcp/src/db/tests/support/mod.rs"]
 mod support;
 
 use forge_core::io_client::IoClient;
@@ -22,7 +22,7 @@ use std::{
 };
 
 const FEATURE: &str =
-    include_str!("../../../control-plane/forge-mcp/src/db/features/task_submission.feature");
+    include_str!("../../../interfaces/forge-mcp/src/db/features/task_submission.feature");
 const SUBJECT: &str = "static:0123456789ab";
 const TASK: &str = "ef9990ba-a143-4807-9fa3-c8c0302bc601";
 const UNCERTAIN: &str = "runner receipt unavailable. Retry with the same idempotency key";

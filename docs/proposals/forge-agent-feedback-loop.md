@@ -211,7 +211,7 @@ push, merge main or recreate a PR after an uncertain acknowledgement.
 | Real agent pilot | No new included-account repair pilot is claimed by this source implementation. Run an explicitly authorized broken-fixture repair after qualification; review evidence before coordinator source edits. |
 
 Run full browser acceptance through `make ui-qa` from the repository root; see
-[its prerequisites and report contract](../../src/rust/portal/forge-portal-web/tests/browser/README.md).
+[its prerequisites and report contract](../../src/rust/applications/forge-portal-web/tests/browser/README.md).
 `make ui-qa-check`, native tests and generated-JS fixtures support that gate but do
 not substitute for it. Keep run output and Cargo caches outside the source tree,
 record the exact source identity and do not edit the checkout during validation.

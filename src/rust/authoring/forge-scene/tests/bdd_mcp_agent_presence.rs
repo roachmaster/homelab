@@ -530,7 +530,7 @@ fn authenticated_presence_and_credentials_over_loopback() {
         .when("two callers invoke MCP tools concurrently under different principals", concurrent_calls)
         .then("each request executes strictly under its own subject scope and idempotency namespace", check_subject_binding);
     let feature = include_str!(
-        "../../../control-plane/forge-mcp/src/db/features/agent_presence_and_auth.feature"
+        "../../../interfaces/forge-mcp/src/db/features/agent_presence_and_auth.feature"
     );
     assert_eq!(verify(feature, &steps).unwrap().scenarios, 6);
 }

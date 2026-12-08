@@ -16,7 +16,7 @@ This is a local game debugger, not a new remote Forge command endpoint.
 | Debug drawing | Canvas overlays body boxes, contacts, ray hits and event/location information without mutating the game. |
 | Capture and replay | Separate trace/timing JSON exports and the Rust-owned full session recorder/import/playback path. |
 
-Source: [runtime trace](../../src/rust/games/forge-game-scout/src/lib.rs),
+Source: [runtime trace](../../src/rust/applications/forge-game-scout/src/lib.rs),
 [wire writer](../../src/rust/game/forge-playtest-web/src/wire.rs),
 [debug adapter](../../src/rust/game/forge-playtest-web/src/browser/debug.rs),
 [typed adapter declarations](../../src/rust/game/forge-playtest-web/src/browser/mod.rs).
@@ -71,7 +71,7 @@ named capture actions. Its bounded command vocabulary includes `pause`,
 execute arbitrary source or expose an `eval`/script console. Input while paused
 can be applied by Step without allowing background frame time to run ticks.
 
-[Playtest host](../../src/rust/games/forge-game-scout/src/playtest/mod.rs) ·
+[Playtest host](../../src/rust/applications/forge-game-scout/src/playtest/mod.rs) ·
 [collision diagnostics](../../src/rust/game/forge-playtest-web/src/wire/collision.rs)
 
 ## Full replay and historical assets

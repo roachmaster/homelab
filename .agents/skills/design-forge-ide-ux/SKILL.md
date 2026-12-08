@@ -38,9 +38,9 @@ rules are not usability or browser-test evidence.
 
 ## Shape a Chat layout
 
-Use the existing [component declarations](../../../src/rust/portal/forge-portal-web/src/generate/application/mod.rs)
+Use the existing [component declarations](../../../src/rust/applications/forge-portal-web/src/generate/application/mod.rs)
 as the source of labels, actions and order. For visual polish, start with the
-[YAML theme](../../../src/rust/portal/forge-portal-web/ui/theme.yaml) and the reusable
+[YAML theme](../../../src/rust/applications/forge-portal-web/ui/theme.yaml) and the reusable
 [style generator](../../../src/rust/ui/forge-ui-web/src/generate/css.rs). Scope
 viewport and overflow rules to active Chat so Workbench keeps its own scrolling.
 
@@ -153,9 +153,9 @@ with a real inspected file.
 
 ## Establish what the screen can truthfully show
 
-Inspect the actual [portable protocol](../../../src/rust/portal/forge-portal-web/src/protocol/mod.rs),
-[view bindings](../../../src/rust/portal/forge-portal-web/src/view.rs),
-[component declarations](../../../src/rust/portal/forge-portal-web/src/generate/application/mod.rs)
+Inspect the actual [portable protocol](../../../src/rust/applications/forge-portal-web/src/protocol/mod.rs),
+[view bindings](../../../src/rust/applications/forge-portal-web/src/view.rs),
+[component declarations](../../../src/rust/applications/forge-portal-web/src/generate/application/mod.rs)
 and a current screenshot when available. Record **existing data/actions**, **new
 presentation**, and **new capability requirements** separately.
 
@@ -207,7 +207,7 @@ presentation**, and **new capability requirements** separately.
 
 When source display/editing is requested, use the UI skill's
 [editor-host boundary](../design-forge-ui/SKILL.md#when-an-editor-host-is-requested)
-and the [future lifecycle contract](../../../src/rust/portal/forge-portal-web/WORKBENCH.md#proposed-unimplemented-editor-host-lifecycle).
+and the [future lifecycle contract](../../../src/rust/applications/forge-portal-web/WORKBENCH.md#proposed-unimplemented-editor-host-lifecycle).
 WASM orchestrates the document and requests display through typed effects/view
 bindings; a generated main-thread JavaScript host mounts the real widget and
 returns typed events. This is compatible with Forge, not a reason to stay an
@@ -232,7 +232,7 @@ are implementation gaps—not permission to hide app-specific JS in an emitter.
 Use the [first workbench wireframes](../../../docs/design/forge-ide-wireframes/README.md)
 as a concrete status-labeled example, not a permanent pixel specification.
 For a component/page breakdown, consult the [decomposition](../../../docs/design/forge-ide-components/README.md): separate screen compositions from local panes and asynchronous states, identify typed inputs/events and their owner, and make navigation/history policy explicit without inventing stable report IDs or backend routes.
-The [current workbench guide](../../../src/rust/portal/forge-portal-web/WORKBENCH.md) distinguishes
+The [current workbench guide](../../../src/rust/applications/forge-portal-web/WORKBENCH.md) distinguishes
 implemented controls from the earlier wireframe notation. Verify actual desktop
 and narrow browser behavior when implementing; do not call new layout accepted
 from native model tests or static visuals alone. Keep focus distinct from selection,

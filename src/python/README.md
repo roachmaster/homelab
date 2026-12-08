@@ -2,7 +2,7 @@
 
 Put each Python capability or tool under `src/python/<purpose>/`.
 
-The former Python tools now run through the Rust Scout cooker. The [pixel-art guide](pixel-art/README.md) covers authoring and [the game asset guide](game-assets/README.md) covers cooking and publication. Scout owns the [level and art sources](../rust/games/forge-game-scout/assets).
+The former Python tools now run through the Rust Scout cooker. The [pixel-art guide](pixel-art/README.md) covers authoring and [the game asset guide](game-assets/README.md) covers cooking and publication. Scout owns the [level and art sources](../rust/applications/forge-game-scout/assets).
 
 - For a real packaged project, keep `pyproject.toml` at that project's root and
   importable code under `<purpose>/src/<import_name>/`; use underscores for Python
