@@ -380,13 +380,17 @@ impl PinnedBinaryProof {
 /// _immutable_binary_sha256: read the explicitly selected
 /// root-owned versioned executable through a dirfd walk, no
 /// spawn, verifying the file did not change while read.
-fn immutable_binary_sha256(path: &Path, expected_uid: u32) -> Result<String, WorkError> {
+fn immutable_binary_sha256_under(
+    anchor_root: &Path,
+    path: &Path,
+    expected_uid: u32,
+) -> Result<String, WorkError> {
     use nix::fcntl::{open, openat, OFlag};
     use nix::sys::stat::{fstat, Mode};
     use sha2::Digest;
 
     let root = open(
-        "/",
+        anchor_root,
         OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW,
         Mode::empty(),
     )
@@ -553,13 +557,25 @@ impl BinaryProofPort for PinnedBinaryProof {
             return Err(invalid("Invalid immutable binary-pin evidence"));
         }
         #[cfg(test)]
-        let disk_path = match &self.binary_root_override {
-            Some(root) => root.join(evidence.binary_path.trim_start_matches('/')),
-            None => PathBuf::from(&evidence.binary_path),
+        let actual_sha256 = match &self.binary_root_override {
+            Some(root) => immutable_binary_sha256_under(
+                root,
+                Path::new(evidence.binary_path.trim_start_matches('/')),
+                self.expected_root_uid,
+            )?,
+            None => immutable_binary_sha256_under(
+                Path::new("/"),
+                Path::new(&evidence.binary_path),
+                self.expected_root_uid,
+            )?,
         };
         #[cfg(not(test))]
-        let disk_path = PathBuf::from(&evidence.binary_path);
-        if immutable_binary_sha256(&disk_path, self.expected_root_uid)? != evidence.binary_sha256 {
+        let actual_sha256 = immutable_binary_sha256_under(
+            Path::new("/"),
+            Path::new(&evidence.binary_path),
+            self.expected_root_uid,
+        )?;
+        if actual_sha256 != evidence.binary_sha256 {
             return Err(invalid("Immutable binary digest changed"));
         }
         let selected = PathBuf::from(worker["config_path"].as_str().unwrap_or(""));
