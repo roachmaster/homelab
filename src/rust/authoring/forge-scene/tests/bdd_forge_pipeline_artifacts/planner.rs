@@ -107,7 +107,7 @@ pub(super) fn seed_action(fs: &MemoryFsClient, current: bool, action: &str) -> S
         (
             "templates/ci-build.yaml",
             include_bytes!(
-                "../../../../../resources/deploy/k8s/charts/forge-runtime-smoke/templates/ci-build.yaml"
+                "../../../../../resources/deploy/k8s/charts/forge-runtime-smoke/files/archived-ci-build-v1.yaml"
             )
             .as_slice(),
         ),
