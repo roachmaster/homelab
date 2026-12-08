@@ -36,3 +36,19 @@ Steps 1–5 already PASSED on this same Rust code (the tree merged as PR #118; `
 - **Disk check:** `/` had `94G` available (`50%` used; threshold `>= 15G`).
 - **Logs:** `/workspace/step-logs/main-step7-backend-suites-run2.log` (initial failure), `/workspace/step-logs/main-step7-backend-suites-run3.log` (PASS)
 
+### Step 8: UI check — FAIL
+
+- **Command:** `make ui-check`
+- **Status:** FAIL (missing `node` binary in pod image)
+- **Duration:** `55s`
+- **Disk check:** `/` had `94G` available (`50%` used; threshold `>= 15G`).
+- **Notes:** Both WASM/asset build passes (`forge_portal_web.wasm`, `forge_game_scout.wasm`, `studio_worker.wasm`, `forge-ui-assets` emitting 5 Portal assets twice) and the generated-asset reproducibility check succeeded; failure occurred at the first JS/ABI check (`node --check main.js`) because `node` is not installed anywhere in this pod container.
+- **First error excerpt:**
+  ```text
+  forge-repo: process error: spawn node: failed to spawn node: No such file or directory (os error 2)
+  make: *** [Makefile:325: ui-check] Error 1
+  ```
+- **Log:** `/workspace/step-logs/main-step8-ui-check.log`
+
+Verdict: NOT GREEN — Step 8 (make ui-check) failed because node is not installed in the Mission Control pod image.
+
