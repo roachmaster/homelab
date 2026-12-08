@@ -1,4 +1,3 @@
-//! Portable MCP contracts and registrar.
+//! Portable MCP contracts.
 
-pub mod boot;
 pub mod contract;
