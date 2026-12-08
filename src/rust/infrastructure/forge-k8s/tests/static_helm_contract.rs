@@ -621,7 +621,7 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
             chart_dir: "forge-agent-coverage".into(),
             values_files: vec![
                 root.join("src/resources/deploy/k8s/environments/mission-control/forge-grok-coverage.yaml"),
-                root.join("src/rust/control-plane/forge-k8s/tests/fixtures/grok-coverage-job.yaml"),
+                root.join("src/rust/infrastructure/forge-k8s/tests/fixtures/grok-coverage-job.yaml"),
             ],
             set_string_values: Default::default(),
             set_values: Default::default(),

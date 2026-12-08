@@ -348,7 +348,7 @@ pub(super) const BODY: &[Node] = &[
             text(" · "),
             element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/resources/deploy/mission-control/sql/migrations/0004_ide_chat_default_expiration.sql"]; text("default expiration policy")),
             text(" · "),
-            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/control-plane/forge-host/src/host/bin/forge-runner.rs"]; text("Rust runner host")),
+            element!(A [Href = "https://github.com/roachmaster/homelab/blob/main/src/rust/infrastructure/forge-host/src/host/bin/forge-runner.rs"]; text("Rust runner host")),
         ),
     ),
 ];

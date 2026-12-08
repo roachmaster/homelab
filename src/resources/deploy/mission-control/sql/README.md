@@ -18,7 +18,7 @@ This directory holds the SQL for the Forge agent database on Mission Control.
 
 ## K3s schema rollout with Forge
 
-The [schema declaration](../../../src/rust/control-plane/forge-k8s/resources/mission_control_schema.yaml)
+The [schema declaration](../../../src/rust/infrastructure/forge-k8s/resources/mission_control_schema.yaml)
 defines the provision, migrate, and verification phases. Forge compiles the YAML
 against its schema with `forge_macros::render_template!`. Phase scripts resolve
 relative to this directory, including nested SQL fragments. The numbered SQL

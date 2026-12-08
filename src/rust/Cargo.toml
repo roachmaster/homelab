@@ -24,8 +24,8 @@ members = [
     "ide/forge-remote-https",
 
     "ci/forge-ci",
-    "control-plane/forge-host",
-    "control-plane/forge-k8s",
+    "infrastructure/forge-host",
+    "infrastructure/forge-k8s",
     "control-plane/forge-local",
     "control-plane/forge-mcp",
 
@@ -51,7 +51,7 @@ unsafe_code = "forbid"
 
 [workspace.dependencies]
 forge-ci = { path = "ci/forge-ci" }
-forge-k8s = { path = "control-plane/forge-k8s" }
+forge-k8s = { path = "infrastructure/forge-k8s" }
 forge-ci-common = { path = "ci/forge-ci-common", default-features = false }
 forge-core = { path = "kernel/forge-core" }
 forge-clients = { path = "kernel/forge-clients", default-features = false }
@@ -67,7 +67,7 @@ forge-postgres = { path = "runtime/forge-postgres" }
 forge-work = { path = "runtime/forge-work" }
 forge-usage = { path = "runtime/forge-usage" }
 forge-studio = { path = "studio/forge-studio" }
-forge-host = { path = "control-plane/forge-host" }
+forge-host = { path = "infrastructure/forge-host" }
 
 forge-local = { path = "control-plane/forge-local", default-features = false }
 proc-macro2 = "1"
