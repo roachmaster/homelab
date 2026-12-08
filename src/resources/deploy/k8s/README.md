@@ -362,8 +362,13 @@ socket. The role deployment does not require migration 55.
 The four existing cicd releases retain their agent workspace claims. Each
 environment declaration supplies the identity and its persistent feature branch.
 The chart supplies the shared digest-pinned base image and mounts
-`forge-global-binaries` read-only in the init container. The distribution claim
-exposes an atomically published `latest` symlink. Both trusted startup tools
+the main stage distribution claim read-only in the init container. Each
+pipeline stage has its own distribution PersistentVolumeClaim, declared in
+`proxyInfrastructure.distributionClaims` and rendered by the chart:
+`forge-main-binaries` (main), `forge-release-candidate-binaries`
+(release candidate), and `forge-release-binaries` (release). Promotion
+copies qualified binaries main -> release candidate -> release. The mounted
+claim exposes an atomically published `latest` symlink. Both trusted startup tools
 come from the shared OCI image. Forge builds that image using
 `environments/mission-control/forge-proxy-base.yaml`. It admits each binary
 only with its protected main smoke receipt and a matching, root-owned

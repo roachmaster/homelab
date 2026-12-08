@@ -343,7 +343,7 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         assert!(volumes.iter().all(|v| v.get("hostPath").is_none()
             || (v["name"] == "database-socket" && v["hostPath"]["path"] == "/run/postgresql")));
         assert!(volumes.iter().any(|v| v["name"] == "distribution"
-            && v["persistentVolumeClaim"]["claimName"] == "forge-global-binaries"
+            && v["persistentVolumeClaim"]["claimName"] == "forge-main-binaries"
             && v["persistentVolumeClaim"]["readOnly"].as_bool() == Some(true)));
         assert!(run["volumeMounts"]
             .as_sequence()

@@ -1,6 +1,15 @@
 proxyInfrastructure:
   image: localhost/forge-base@sha256:a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050
-  distributionClaim: forge-global-binaries
+  distributionClaim: forge-main-binaries
+  # Declarative stage claims: one PVC per pipeline stage. The chart renders
+  # one PersistentVolumeClaim per entry; promotion copies qualified binaries
+  # main -> releaseCandidate -> release. distributionClaim must name one of
+  # these claims (the proxies mount the publishing stage, main).
+  distributionClaims:
+    main: forge-main-binaries
+    releaseCandidate: forge-release-candidate-binaries
+    release: forge-release-binaries
+  distributionSize: 8Gi
   storageClass: forge-workspace-local
   workspaceSize: 64Gi
 # Designate approved Kubernetes API and Git HTTPS endpoint addresses at installation.
