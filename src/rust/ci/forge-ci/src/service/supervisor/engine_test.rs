@@ -247,3 +247,75 @@ fn real_subprocess_timeout_is_reaped_and_marked_failed() {
     engine.stop();
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn installed_peer_pin_rejects_a_single_root_submission_and_a_mixed_receipt() {
+    use forge_ci_common::native_policy::{
+        native_manifest_sha256, native_manifest_sha256_for_policy, peer_policy_sha256,
+    };
+    let mem = MemoryFsClient::new();
+    let sessions = MemoryProcessSession::new();
+    let mut cfg = ServiceConfig::default_for_state_dir(
+        "/var/lib/forge-ci-service",
+        "token-secret-0123456789",
+    );
+    cfg.policy_sha256 = peer_policy_sha256();
+    let mut ids = Vec::new();
+    for index in 1..=2 {
+        let id = format!("00000000-0000-4000-8000-{index:012}");
+        sessions.push_session(vec![], forge_clients::process::ExitStatus::Exited(0));
+        let mut result =
+            serde_json::json!({"action_id":id,"status":"passed","cleanup_confirmed":true});
+        if index == 1 {
+            result["policy_sha256"] = serde_json::json!(cfg.policy_sha256);
+        }
+        mem.seed_file(
+            cfg.results_root.join(format!("{id}.json")),
+            serde_json::to_vec(&result).unwrap(),
+        );
+        ids.push(id);
+    }
+    let expected = native_manifest_sha256_for_policy("main", &cfg.policy_sha256).unwrap();
+    let facade_cfg = FacadeConfig::empty()
+        .with_fs(CoreMode::Memory(mem))
+        .with_process_session(CoreMode::Memory(sessions));
+    let ((), factory) = Registry::new()
+        .register(register_clients(facade_cfg).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap()
+        .into_factories();
+    let engine = SupervisorEngine::start(cfg, factory.create().unwrap()).unwrap();
+    assert!(engine
+        .submit(
+            ids[0].clone(),
+            "main".into(),
+            NATIVE_PROFILE.into(),
+            Some(native_manifest_sha256("main").unwrap())
+        )
+        .is_err());
+    let (first, _) = engine
+        .submit(
+            ids[0].clone(),
+            "main".into(),
+            NATIVE_PROFILE.into(),
+            Some(expected.clone()),
+        )
+        .unwrap();
+    assert_eq!(first.gate_manifest_sha256, expected);
+    assert_eq!(first.policy_sha256, peer_policy_sha256());
+    assert_eq!(
+        wait_until_terminal(&engine, first.run_number).status,
+        RunStatus::Passed
+    );
+    let (second, _) = engine
+        .submit(ids[1].clone(), "main".into(), NATIVE_PROFILE.into(), None)
+        .unwrap();
+    assert_eq!(
+        wait_until_terminal(&engine, second.run_number)
+            .failure_reason
+            .as_deref(),
+        Some("receipt_policy_mismatch")
+    );
+    engine.stop();
+}

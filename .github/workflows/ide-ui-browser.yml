@@ -34,7 +34,7 @@ jobs:
           node --version
       - name: Verify QA reporting and failure handling
         run: |
-          cargo test --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --offline --locked -p forge-repo-tools
+          cargo test --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools
           make ui-qa-check
 
   real-browser:

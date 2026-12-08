@@ -1,0 +1,19 @@
+[workspace]
+members = [
+    "forge-ide",
+    "forge-remote",
+    "forge-remote-https",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+forge-core = { path = "../kernel/forge-core" }
+forge-macros = { path = "../kernel/forge-macros" }

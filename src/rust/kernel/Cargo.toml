@@ -1,0 +1,27 @@
+[workspace]
+members = [
+    "forge-clients",
+    "forge-core",
+    "forge-foundation",
+    "forge-macros",
+    "forge-template",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+forge-core = { path = "forge-core" }
+forge-template = { path = "forge-template" }
+forge-macros = { path = "forge-macros" }
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+serde_yaml_ng = "=0.10.0"
+trybuild = "1"

@@ -36,6 +36,14 @@ fn unfiltered_manifest_discovery_rejects_unknown_missing_and_duplicate_peer_name
     }
     fs.seed(root.join("workspaces.yaml"), index);
     assert_eq!(manifests(&fs, root).unwrap().len(), 10);
+    let mixed = MemoryRepoFs::new();
+    mixed.seed(root.join("workspaces.yaml"), index);
+    mixed.seed(root.join("Cargo.toml"), "[workspace]");
+    mixed.seed(root.join("kernel/Cargo.toml"), "[workspace]");
+    assert!(manifests(&mixed, root)
+        .unwrap_err()
+        .to_string()
+        .contains("coexists"));
     for replacement in ["invented", "kernel"] {
         fs.seed(
             root.join("workspaces.yaml"),

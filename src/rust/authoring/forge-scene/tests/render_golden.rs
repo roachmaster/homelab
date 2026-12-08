@@ -136,22 +136,18 @@ fn feature_files_parse_into_the_feature_schema() {
         .expect("Forge Scene workspace root");
     let mut paths = Vec::new();
     let mut owners = Vec::new();
-    for entry in fs::read_dir(rust_root).unwrap() {
-        let entry = entry.unwrap();
-        if !entry.file_type().unwrap().is_dir() || entry.file_name() == "target" {
-            continue;
-        }
-        let dir = entry.path();
-        if dir.join("Cargo.toml").is_file() {
-            owners.push(dir);
-        } else {
-            owners.extend(
-                fs::read_dir(dir)
-                    .unwrap()
-                    .map(|child| child.unwrap().path())
-                    .filter(|path| path.join("Cargo.toml").is_file()),
-            );
-        }
+    #[derive(serde::Deserialize)]
+    struct Index {
+        workspaces: Vec<String>,
+    }
+    let index: Index = serde_yaml_ng::from_str(include_str!("../../../workspaces.yaml")).unwrap();
+    for set in index.workspaces {
+        owners.extend(
+            fs::read_dir(rust_root.join(set))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.join("Cargo.toml").is_file()),
+        );
     }
     owners.push(rust_root.join("runtime/forge-work/worker"));
     for owner in owners {
@@ -168,6 +164,12 @@ fn feature_files_parse_into_the_feature_schema() {
             );
         }
     }
+    assert!(
+        paths
+            .iter()
+            .any(|path| path.starts_with(env!("CARGO_MANIFEST_DIR"))),
+        "the schema test must discover Forge Scene's own feature files"
+    );
     paths.sort();
     assert!(!paths.is_empty(), "workspace feature files must exist");
 

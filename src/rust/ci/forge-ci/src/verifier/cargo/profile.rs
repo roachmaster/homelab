@@ -127,6 +127,15 @@ pub(crate) fn compatibility<
             );
         }
     }
+    let peer_policy = config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256();
+    if peer_policy {
+        // Cargo also discovers configuration relative to the working directory of nested
+        // package builds. Bind tracked peer and member overrides, including their paths.
+        for path in source.paths.iter().filter(|path| peer_build_config(path)) {
+            let bytes = read_owned(&source.source.join(path), 0, 256 * 1024 * 1024)?;
+            repo.insert(path.clone(), json!({"sha256": digest(&bytes)}));
+        }
+    }
     let branch: Vec<_> =
         forge_ci_common::native_policy::native_phases_for_scope("branch/compatibility")?
             .into_iter()
@@ -137,7 +146,8 @@ pub(crate) fn compatibility<
         .map(|p| p.argv)
         .collect();
     let mut inputs = json!({"cache_schema_version":1,"native_format":1,"project_alias":request.project_alias,"verification_profile":config.verification_profile,"branch_checks":branch,"main_checks":main,"toolchain":{"rustc_vv":rustc_vv,"cargo_v":cargo_v,"binaries":binaries,"rustlib_manifests":manifests},"host_platform":host,"compiler_and_feature_env":compiler,"repo_build_config":repo,"canonical_build_root":source.source});
-    if config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+    if peer_policy {
+        inputs["policy_sha256"] = json!(config.policy_sha256);
         let files = forge_ci_common::release_inputs::workspace_file_map(|path| {
             read_owned(&source.source.join(path), 0, 16 * 1024 * 1024)
                 .map_err(|err| format!("{path}: {err}"))
@@ -152,4 +162,49 @@ pub(crate) fn compatibility<
         compat_key: digest(&canonical(&inputs)),
         compat_inputs: inputs,
     })
+}
+
+fn peer_build_config(path: &str) -> bool {
+    let Some(relative) = path.strip_prefix("src/rust/") else {
+        return false;
+    };
+    let Some((root, rest)) = relative.split_once('/') else {
+        return false;
+    };
+    forge_ci_common::release_inputs::PEER_WORKSPACES.contains(&root)
+        && [
+            ".cargo/config",
+            ".cargo/config.toml",
+            "rust-toolchain",
+            "rust-toolchain.toml",
+        ]
+        .iter()
+        .any(|name| Path::new(rest).ends_with(name))
+}
+
+#[cfg(test)]
+mod peer_tests {
+    use super::peer_build_config;
+
+    #[test]
+    fn cache_tracks_cargo_and_toolchain_overrides_for_every_peer() {
+        for root in forge_ci_common::release_inputs::PEER_WORKSPACES {
+            for path in [
+                ".cargo/config",
+                ".cargo/config.toml",
+                "member/.cargo/config.toml",
+                "member/rust-toolchain.toml",
+            ] {
+                assert!(peer_build_config(&format!("src/rust/{root}/{path}")));
+            }
+        }
+        for path in [
+            "src/rust/kernel/not.cargo/config",
+            "src/rust/docs/.cargo/config.toml",
+            "src/rust/kernel/src/config",
+            "src/rust/kernel/README.md",
+        ] {
+            assert!(!peer_build_config(path));
+        }
+    }
 }

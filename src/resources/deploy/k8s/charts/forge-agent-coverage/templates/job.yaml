@@ -6,13 +6,11 @@
 {{- fail "coverage scope must be crate or workspace" -}}
 {{- end -}}
 {{- $workspace := eq $scope "workspace" -}}
-{{- $layout := default "root" .Values.workspaceLayout -}}
+{{- $layout := default "peers" .Values.workspaceLayout -}}
 {{- if not (has $layout (list "root" "peers")) -}}
 {{- fail "workspaceLayout must be root or peers" -}}
 {{- end -}}
-{{- if and $workspace (eq $layout "peers") -}}
-{{- fail "peer repository-wide coverage requires the protected verifier's line-union collector" -}}
-{{- end -}}
+{{- $peerWorkspace := and $workspace (eq $layout "peers") -}}
 {{- $sourceRevision := default "" .Values.sourceRevision -}}
 {{- if $workspace -}}
 {{- if or (ne $agent "codex") (ne $phase "baseline") .Values.crate .Values.candidate (not (regexMatch "^[0-9a-f]{40}$" $sourceRevision)) -}}
@@ -48,9 +46,12 @@
 {{- $summary := printf "%s/%s.json" $root .Release.Name -}}
 {{- $lcov := printf "%s/%s.lcov" $root .Release.Name -}}
 {{- $jobs := ternary "4" "2" $workspace -}}
+{{- $cratePeer := and (not $workspace) (eq $layout "peers") -}}
+{{- $instrumented := printf "%s/%s-llvm-target" $root .Release.Name -}}
 {{- $manifestPath := "src/rust/Cargo.toml" -}}
-{{- if eq $layout "peers" -}}
-{{- $owner := first (splitList "/" (include "forge-agent-coverage.sourceDir" $crate)) -}}
+{{- $owner := "" -}}
+{{- if $cratePeer -}}
+{{- $owner = first (splitList "/" (include "forge-agent-coverage.sourceDir" $crate)) -}}
 {{- $manifestPath = printf "src/rust/%s/Cargo.toml" $owner -}}
 {{- end -}}
 {{- $manifest := list "--manifest-path" $manifestPath -}}
@@ -121,11 +122,17 @@
     (dict "name" "test" "command" (concat (list $cargo "test") $testArgs))
 ) -}}
 {{- end -}}
-{{- $steps = concat $steps (list
-    (dict "name" "coverage-tool" "command" (list $cargo "install" "cargo-llvm-cov" "--version" "0.9.2" "--offline" "--locked" "--jobs" $jobs "--root" (printf "%s/tools" $root)))
-    (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $testArgs))
-) -}}
-{{- if $workspace -}}
+{{- $steps = append $steps (dict "name" "coverage-tool" "command" (list $cargo "install" "cargo-llvm-cov" "--version" "0.9.2" "--offline" "--locked" "--jobs" $jobs "--root" (printf "%s/tools" $root))) -}}
+{{- if $peerWorkspace -}}
+{{- $steps = append $steps (dict "name" "coverage" "command" (list $cargo "run" "--manifest-path" "src/rust/ci/Cargo.toml" "--offline" "--locked" "--jobs" $jobs "-p" "forge-ci" "--bin" "forge-ci-coverage" "--" (printf "%s/%s" $root .Release.Name) $sourceRevision)) -}}
+{{- $summary = printf "%s/%s/summary.json" $root .Release.Name -}}
+{{- else -}}
+{{- $steps = append $steps (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $testArgs)) -}}
+{{- end -}}
+{{- if $cratePeer -}}
+{{- $steps = append $steps (dict "name" "clean-instrumented-target" "command" (list "/usr/bin/rm" "-r" "--" $instrumented)) -}}
+{{- end -}}
+{{- if and $workspace (not $peerWorkspace) -}}
 {{- $steps = concat $steps (list
     (dict "name" "summary" "command" (concat (list $cargo "llvm-cov" "report" "--json" "--summary-only" "--output-path" $summary) $manifest))
     (dict "name" "lcov" "command" (concat (list $cargo "llvm-cov" "report" "--lcov" "--output-path" $lcov) $manifest))
@@ -195,8 +202,11 @@ spec:
             - {name: HOME, value: {{ $root | quote }}}
             - {name: TMPDIR, value: {{ printf "%s/tmp" $root | quote }}}
             - {name: CARGO_HOME, value: {{ printf "%s/cargo" $root | quote }}}
-            - {name: CARGO_TARGET_DIR, value: {{ printf "%s/target" $root | quote }}}
-            {{- if and $workspace (eq .name "coverage") }}
+            - {name: CARGO_TARGET_DIR, value: {{ ternary (printf "%s/target/%s" $root (default "ci" $owner)) (printf "%s/target" $root) (eq $layout "peers") | quote }}}
+            {{- if and $cratePeer (eq .name "coverage") }}
+            - {name: CARGO_LLVM_COV_TARGET_DIR, value: {{ $instrumented | quote }}}
+            {{- end }}
+            {{- if and $workspace (not $peerWorkspace) (eq .name "coverage") }}
             - {name: FORGE_PUBLIC_CONSUMER_TARGET_DIR, value: {{ printf "%s/public-consumer" $root | quote }}}
             {{- end }}
             - {name: LLVM_COV, value: /forge-rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov}

@@ -1,6 +1,6 @@
 //! Durable single-slot FIFO queue and monotonic run-number ledger over `FsOps`.
 
-use crate::service::manifest::{build_manifest_contract, validate_manifest_hash};
+use crate::service::manifest::{build_manifest_for_policy, validate_manifest_hash};
 use forge_clients::fs::{FsError, FsOps, FsRequest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -246,6 +246,19 @@ impl DurableLedger {
         fs: &dyn FsOps,
         req: EnqueueRequest,
     ) -> Result<(RunRecord, bool), LedgerError> {
+        self.enqueue_for_policy(
+            fs,
+            req,
+            &forge_ci_common::native_policy::native_policy_sha256(),
+        )
+    }
+
+    pub(crate) fn enqueue_for_policy(
+        &mut self,
+        fs: &dyn FsOps,
+        req: EnqueueRequest,
+        policy_sha256: &str,
+    ) -> Result<(RunRecord, bool), LedgerError> {
         let parsed = Uuid::parse_str(&req.action_id).map_err(|_| {
             LedgerError::InvalidRequest("action_id must be a canonical UUID".into())
         })?;
@@ -256,8 +269,9 @@ impl DurableLedger {
             ));
         }
 
-        let contract = build_manifest_contract(&req.verification_profile, &req.branch_scope)
-            .map_err(|err| LedgerError::InvalidRequest(err.to_string()))?;
+        let contract =
+            build_manifest_for_policy(&req.verification_profile, &req.branch_scope, policy_sha256)
+                .map_err(|err| LedgerError::InvalidRequest(err.to_string()))?;
         validate_manifest_hash(&contract, req.supplied_manifest_sha256.as_deref())
             .map_err(|err| LedgerError::InvalidRequest(err.to_string()))?;
 

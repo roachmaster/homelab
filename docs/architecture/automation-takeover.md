@@ -25,7 +25,7 @@ escalation checkpoint with verified work already ready, implemented in
 Every takeover writes an immutable `TakeoverRecord` into the checkpoint JSON via:
 
 ```sh
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- \
+cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- \
   record-takeover --checkpoint path/to/checkpoint.json --request path/to/takeover-request.json
 ```
 

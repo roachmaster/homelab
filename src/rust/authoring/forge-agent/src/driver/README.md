@@ -6,5 +6,5 @@ translates to fixed argv vectors (command_policy) and a benchmark
 that compares independent Forge chat responses on fixed command
 fixtures (benchmark). Runs on Mission Control as root under the
 dedicated forge-agent-driver account. Build the Unix CLI with
-`cargo build --manifest-path src/rust/Cargo.toml -p forge-agent --features driver --bin forge-agent-driver`.
+`cargo build --manifest-path src/rust/authoring/Cargo.toml -p forge-agent --features driver --bin forge-agent-driver`.
 The default binary for the package remains `forge-agent`.

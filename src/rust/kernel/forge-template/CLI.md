@@ -14,12 +14,12 @@ make template ARGS='methods'           # the 41 builtins, sorted
 make template ARGS='render --template "Hello, {{name.trim().pascal_case()}}!" --text "name=ada lovelace"'
 
 # Direct Cargo equivalent:
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked \
+cargo run --manifest-path src/rust/kernel/Cargo.toml --offline --locked \
   -p forge-template --features cli --bin forge-template -- \
   render --template 'Total: {{price.multiply(2).round()}}' --float price=12.75
 
 # Load an existing UTF-8 template without modifying it:
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked \
+cargo run --manifest-path src/rust/kernel/Cargo.toml --offline --locked \
   -p forge-template --features cli --bin forge-template -- \
   render --template-file greeting.forge --text name=Forge
 ```
@@ -29,7 +29,7 @@ The first render prints `Hello, AdaLovelace!`; the numeric example prints
 prints its command diagnostic on stderr, leaving stdout for the result. Your
 invoking shell performs its own quoting; the program never evaluates shell syntax.
 
-Build once with `cargo build --manifest-path src/rust/Cargo.toml -p forge-template
+Build once with `cargo build --manifest-path src/rust/kernel/Cargo.toml -p forge-template
 --features cli --bin forge-template --offline --locked`, then invoke
 `src/rust/target/debug/forge-template`. The binary's main only passes OS arguments
 to `forge_template::cli::run` and maps the returned exit code.

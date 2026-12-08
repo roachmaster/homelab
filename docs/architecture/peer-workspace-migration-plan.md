@@ -1,6 +1,6 @@
 # Ten peer Cargo workspaces
 
-**Status.** PR #113 isolated the Studio relay. PR #114 moved twelve packages into their target directories. At `0af83d3e`, all 31 shipping packages still share the root manifest and lockfile. Step 3 adds verification for an isolated ten-workspace checkout. Step 4 is the shipping cutover and step 5 supplies product acceptance evidence. [PR #113](https://github.com/roachmaster/homelab/pull/113) · [PR #114](https://github.com/roachmaster/homelab/pull/114) · [Current inventory](sub-compartments.md)
+**Status.** The shipping source now uses ten independent Cargo workspaces. PR #113 isolated the Studio relay, #114 moved twelve packages, and #115 added verification for both layouts. The protected operator rollout and step 5 product acceptance require their own evidence. [PR #115](https://github.com/roachmaster/homelab/pull/115) · [Current inventory](sub-compartments.md)
 
 ## Target and ownership
 
@@ -76,23 +76,28 @@ Bind the standalone web dispatch, second-game cook/replay and signed Studio prev
 
 **Rollback.** Revert the Studio worker or its mount independently if product acceptance fails. Keep the verified workspace topology and its receipts available.
 
-## Rehearsing the peer layout before cutover
+## Verify the shipping checkout
 
-From a checkout with Rust 1.97.1 and the locked dependencies cached, run the repository tooling and the opt-in integration test below. The test clones the committed source into a temporary directory, splits the actual manifest into ten virtual manifests, seeds each from the shipping lockfile, then resolves each root offline. It checks the union of package versions, sources and checksums. It also runs Make's workspace validation and a package-scoped build check in the clone.
+The top-level Makefile runs Cargo against all ten owning manifests by default. The scoped build targets accept an indexed set and an optional package within it. Set `CARGO_TARGET_DIR` to an absolute path to reuse an existing build cache. With no override, Make shares `src/rust/target` across its invocations. Standalone Cargo commands use the owning peer’s target directory by default.
 
 ```sh
-make check-workspaces
-cargo test --manifest-path src/rust/authoring/forge-repo-tools/Cargo.toml --locked --offline \
+make fetch-locked
+make check-deps
+make check SET=interfaces
+make check SET=kernel PACKAGE=forge-core
+cargo test --manifest-path src/rust/authoring/Cargo.toml --offline --locked \
   -p forge-repo-tools --test consumer peer_layout::full_peer_checkout -- --ignored --exact
 ```
 
-The 29 profiles in the Wave 2C companion plan produced identical Cargo trees across the single-root baseline and the ten-root rehearsal. Twenty-five matched the companion assertions. The remaining four retain the following differences for the separately owned policy update.
+The checkout integration test clones the committed revision, checks locked offline metadata for every peer and asserts 31 distinct members. It tests valid and mismatched selectors on a fresh Cargo target. The protected `check-deps` entry point also runs workspace validation and `check-cargo-locks`. The latter requires one version, source and checksum per compatible release series across the ten shipping locks. Independent consumer-fixture locks remain under their fixture directories. `pin-check` and `pin-refresh` continue to operate on Git and task pins.
 
-| Profile | Observed locked normal-dependency tree on both layouts |
+The cutover preserves the 392 package identities from the merged single-root lock, including the distinct compatible-release series for `nix` and `sha2`. Forty isolated Cargo profiles produced identical dependency and feature trees on the two layouts. The package policy covers 31 members and 138 direct local declarations by package pair and dependency kind, with 29 rejection cases. The four original profile discrepancies have the following dispositions.
+
+| Profile | Shipping dependency contract |
 | --- | --- |
-| `forge-web-host` | Omits `forge-ui`, `forge-ui-web`, Hyper and Tokio in this profile. |
-| `forge-studio/server` | Omits `forge-web-host`. |
-| `forge-portal-web/host` | Omits `forge-template` from normal dependencies. |
-| `forge-portal-web/host,playtest-mount` | Also omits `forge-template` from normal dependencies. |
+| `forge-web-host` | The generic HTTP host uses synchronous networking and `httparse`. Its minimal profile excludes UI, Hyper and Tokio. |
+| `forge-studio/server` | Studio owns its API and preview listeners. Its server retains its store and excludes the generic web host. |
+| `forge-portal-web/host` | Portal’s direct renderer dependency is for markup tests. The native host’s normal graph excludes `forge-template`. |
+| `forge-portal-web/host,playtest-mount` | The mount adds the game engine and digest verification. The normal runtime graph still excludes the renderer. Asset generation selects it separately through `forge-ui-web/build-assets`. |
 
-Use the merged graph as the comparison baseline for the migration. The dependency-policy owner must reconcile those four assertions and the stale membership list before activating the ten shipping roots. Protected release qualification still requires the installed verifier and actor, a five-role packet and the subsequent N-to-N+1 archive rehearsal.
+The bytes of `workspaces.yaml`, including its transitional comment, preserve the identity authenticated by the v2 verifier shipped in #115. The ten sibling manifest and lockfile pairs define the current shipping layout. The installed verifier, actor, qualified binary/image pins, protected five-role smoke receipt and N-to-N+1 replay determine production readiness. [Release procedure](release-procedure.md)

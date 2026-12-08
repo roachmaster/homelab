@@ -217,7 +217,8 @@ pub fn run_cleared_with_facade(
     run_cleared_with(client.raw().as_ref(), request, expected_codes)
 }
 
-pub(crate) const fn o_nofollow() -> i32 {
+/// No-follow flag used by the provisioning binaries when opening credential files.
+pub const fn o_nofollow() -> i32 {
     #[cfg(target_os = "macos")]
     {
         0x0100

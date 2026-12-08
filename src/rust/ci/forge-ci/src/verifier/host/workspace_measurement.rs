@@ -433,7 +433,7 @@ struct VerifiedInputs {
     raw_profiles: Option<String>,
 }
 
-fn peer_ignore(root: &Path, registry: &Path) -> Result<String, String> {
+pub(super) fn peer_ignore(root: &Path, registry: &Path) -> Result<String, String> {
     fn literal(path: &Path) -> Result<String, String> {
         let mut value = String::new();
         for c in path.to_str().ok_or("invalid_coverage_path")?.chars() {

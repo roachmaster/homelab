@@ -1,9 +1,6 @@
 //! Offline dependency-check tests over scripted process responses.
 
-use super::super::check::{
-    playtest_wasm_rule, verify_wasm_expansion_rule, verify_zero_wasm_expansion_rules,
-    ZERO_WASM_EXPANSION_RULES,
-};
+use super::super::check::{validate_profile, verify_wasm_delta, PORTABLE_WEB_PACKAGES};
 use super::super::policy::{
     ProfileCheckKind, CONSUMER_PROFILES, LOCAL_FEATURE_PROFILES, WASM_PLAYTEST_PROFILE,
     WORKSPACE_MEMBERS,
@@ -85,11 +82,22 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
             "targets": [{ "name": "forge-clients", "kind": ["lib"] }],
         }),
     );
-    if let Some(portal) = pkgs.get_mut("forge-portal-web") {
-        portal["dependencies"] = json!([
-            local_dep(rust_root, "forge-core", true),
-            { "name": "sha2", "kind": null, "source": "registry+https://crates.io", "optional": true },
-        ]);
+    let portal = pkgs.get_mut("forge-portal-web").unwrap();
+    portal["dependencies"] = json!([
+        local_dep(rust_root, "forge-core", true),
+        { "name": "sha2", "kind": null, "source": "registry+https://crates.io", "optional": true },
+    ]);
+    for (feature, package, runtime) in [
+        ("studio-mount", "forge-studio", vec!["relay"]),
+        ("playtest-mount", "forge-playtest-web", vec![]),
+    ] {
+        portal["features"][feature] = json!(["host", format!("dep:{package}")]);
+        for (kind, features) in [(None, runtime), (Some("build"), vec!["build-assets"])] {
+            let mut dep = local_dep(rust_root, package, true);
+            dep["kind"] = json!(kind);
+            dep["features"] = json!(features);
+            portal["dependencies"].as_array_mut().unwrap().push(dep);
+        }
     }
     pkgs.insert(
         "forge-ide".into(),
@@ -151,7 +159,7 @@ pub(crate) fn full_check_dependencies_passes_with_scripted_trees() {
     proc.push_response(0, meta.as_bytes(), b"");
 
     for profile in CONSUMER_PROFILES {
-        let mut lines: BTreeSet<String> = BTreeSet::new();
+        let mut lines = BTreeSet::from([profile.package.to_owned()]);
         for check in profile.checks {
             if matches!(
                 check.kind,
@@ -166,19 +174,15 @@ pub(crate) fn full_check_dependencies_passes_with_scripted_trees() {
         proc.push_response(0, body.as_bytes(), b"");
     }
 
-    for rule in ZERO_WASM_EXPANSION_RULES {
-        if pkgs.contains_key(rule.package) && !rule.require_cdylib {
-            for _ in 0..2 {
-                proc.push_response(0, rule.package.as_bytes(), b"");
-            }
+    for &pkg in PORTABLE_WEB_PACKAGES {
+        for _ in 0..2 {
+            proc.push_response(0, pkg.as_bytes(), b"");
         }
     }
-    if let Some(rule) = playtest_wasm_rule(&pkgs) {
-        proc.push_response(0, rule.package.as_bytes(), b"");
-        let mut wasm_tree = vec![rule.package];
-        wasm_tree.extend_from_slice(rule.allowed_delta);
-        proc.push_response(0, wasm_tree.join("\n").as_bytes(), b"");
-    }
+    proc.push_response(0, b"forge-playtest-web", b"");
+    let mut wasm_tree = vec!["forge-playtest-web"];
+    wasm_tree.extend_from_slice(WASM_PLAYTEST_PROFILE);
+    proc.push_response(0, wasm_tree.join("\n").as_bytes(), b"");
     proc.push_response(0, b"forge-clients feature \"node\"\n", b"");
     for (_extra, expected) in LOCAL_FEATURE_PROFILES {
         let line = format!("forge-local |{}", expected.join(","));
@@ -188,7 +192,10 @@ pub(crate) fn full_check_dependencies_passes_with_scripted_trees() {
     let report = check_dependencies(&proc, root).unwrap();
     assert_eq!(report.workspace_packages, WORKSPACE_MEMBERS.len());
     assert!(report.negative_fixtures_rejected > 10);
-    assert_eq!(report.messages.len(), 6);
+    assert!(report
+        .messages
+        .iter()
+        .any(|s| s.contains("40 independently resolved consumer profiles")));
 }
 
 #[test]
@@ -263,94 +270,96 @@ pub(crate) fn validate_packages_resolves_nested_sub_compartment_manifest_paths()
 }
 
 #[test]
-pub(crate) fn zero_wasm_expansion_rules_skip_absent_and_native_and_enforce_present_web_crates() {
+fn wasm_delta_checks_both_targets_and_rejects_native_leakage() {
     let root = Path::new("/repo/src/rust");
-
-    let mut base = BTreeMap::new();
-    base.insert(
-        "forge-studio".into(),
-        json!({
-            "targets": [{"kind": ["lib"], "crate_types": ["lib"]}]
-        }),
-    );
-    let proc_skip = MemoryRepoProcess::default();
-    verify_zero_wasm_expansion_rules(&proc_skip, root, &base, ZERO_WASM_EXPANSION_RULES).unwrap();
-    assert_eq!(proc_skip.call_count(), 0);
-
-    // When forge-ui-web, forge-portal-web, and cdylib forge-studio are present,
-    // identical native and wasm32 trees pass.
-    let mut with_web = base.clone();
-    for pkg in ["forge-ui-web", "forge-portal-web"] {
-        with_web.insert(
-            pkg.into(),
-            json!({
-                "name": pkg,
-                "targets": [{ "name": pkg, "kind": ["cdylib"], "crate_types": ["rlib", "cdylib"] }],
-            }),
-        );
+    let proc = MemoryRepoProcess::default();
+    for name in ["forge-studio", "forge-portal-web", "forge-ui-web"] {
+        proc.push_response(0, name.as_bytes(), b"");
+        proc.push_response(0, name.as_bytes(), b"");
+        verify_wasm_delta(&proc, root, name, &[]).unwrap();
     }
-    with_web.insert(
-        "forge-studio".into(),
-        json!({
-            "name": "forge-studio",
-            "targets": [{ "name": "forge-studio", "kind": ["cdylib"], "crate_types": ["rlib", "cdylib"] }],
-        }),
-    );
-
-    let proc_ok = MemoryRepoProcess::default();
-    for pkg in ["forge-ui-web", "forge-portal-web", "forge-studio"] {
-        let tree = format!("{pkg}\nserde\n");
-        proc_ok.push_response(0, tree.as_bytes(), b"");
-        proc_ok.push_response(0, tree.as_bytes(), b"");
+    let wasm = ["forge-playtest-web", "forge-game-engine", "sha2"].join("\n");
+    for native in [
+        "forge-playtest-web\nforge-game-engine",
+        "forge-playtest-web\nunexpected",
+    ] {
+        proc.push_response(0, native.as_bytes(), b"");
+        proc.push_response(0, wasm.as_bytes(), b"");
+        assert!(verify_wasm_delta(
+            &proc,
+            root,
+            "forge-playtest-web",
+            &["forge-game-engine", "sha2"]
+        )
+        .is_err());
     }
-    verify_zero_wasm_expansion_rules(&proc_ok, root, &with_web, ZERO_WASM_EXPANSION_RULES).unwrap();
-    assert_eq!(proc_ok.call_count(), 6);
-
-    // Any extra crate in the wasm32 tree is rejected.
-    let proc_bad = MemoryRepoProcess::default();
-    proc_bad.push_response(0, b"forge-ui-web\nserde\n", b"");
-    proc_bad.push_response(0, b"forge-ui-web\nserde\nsha2\n", b"");
-    let err =
-        verify_zero_wasm_expansion_rules(&proc_bad, root, &with_web, ZERO_WASM_EXPANSION_RULES)
-            .unwrap_err();
-    assert!(err.to_string().contains("forge-ui-web"), "got: {err}");
 }
 
 #[test]
-pub(crate) fn playtest_wasm_delta_rule_prefers_forge_playtest_web_and_enforces_exact_delta() {
+fn host_and_mount_profiles_reject_wider_runtime_ownership() {
+    for (package, args, leaks) in [
+        (
+            "forge-web-host",
+            &[][..],
+            &["forge-ui", "forge-ui-web", "hyper", "tokio"][..],
+        ),
+        (
+            "forge-studio",
+            &["--features", "server"],
+            &["forge-web-host"],
+        ),
+        (
+            "forge-portal-web",
+            &["--features", "host"],
+            &["forge-template", "forge-playtest-web"],
+        ),
+        (
+            "forge-portal-web",
+            &["--features", "host,playtest-mount"],
+            &["forge-template", "forge-studio"],
+        ),
+    ] {
+        let profile = CONSUMER_PROFILES
+            .iter()
+            .find(|p| p.package == package && p.extra_args == args)
+            .unwrap();
+        let mut runtime = BTreeSet::from([package.to_owned()]);
+        for check in profile.checks {
+            if !matches!(check.kind, ProfileCheckKind::ForbidAny) {
+                runtime.extend(check.crates.iter().map(|s| (*s).to_owned()));
+            }
+        }
+        validate_profile(profile, &runtime).unwrap();
+        for leak in leaks {
+            runtime.insert((*leak).into());
+            let err = validate_profile(profile, &runtime).unwrap_err().to_string();
+            assert!(err.contains(leak), "{package} {args:?}: {err}");
+            runtime.remove(*leak);
+        }
+    }
+}
+
+#[test]
+fn dev_only_edges_require_the_approved_kind_and_direction() {
     let root = Path::new("/repo/src/rust");
-
-    let mut with_playtest = BTreeMap::new();
-    assert!(playtest_wasm_rule(&with_playtest).is_none());
-    with_playtest.insert(
-        "forge-playtest-web".into(),
-        json!({
-            "name": "forge-playtest-web",
-            "targets": [{ "name": "forge-playtest-web", "kind": ["cdylib"], "crate_types": ["rlib", "cdylib"] }],
-        }),
-    );
-    let rule = playtest_wasm_rule(&with_playtest).expect("playtest rule");
-    assert_eq!(rule.package, "forge-playtest-web");
-
-    // Exact WASM_PLAYTEST_PROFILE delta passes.
-    let proc_ok = MemoryRepoProcess::default();
-    proc_ok.push_response(0, b"forge-playtest-web\n", b"");
-    let mut wasm_tree = vec!["forge-playtest-web"];
-    wasm_tree.extend_from_slice(WASM_PLAYTEST_PROFILE);
-    proc_ok.push_response(0, wasm_tree.join("\n").as_bytes(), b"");
-    verify_wasm_expansion_rule(&proc_ok, root, &with_playtest, rule).unwrap();
-
-    // Native leak of the game engine fails.
-    let proc_leak = MemoryRepoProcess::default();
-    proc_leak.push_response(0, b"forge-playtest-web\nforge-game-engine\n", b"");
-    proc_leak.push_response(0, wasm_tree.join("\n").as_bytes(), b"");
-    assert!(verify_wasm_expansion_rule(&proc_leak, root, &with_playtest, rule).is_err());
-
-    // Unexpected extra WASM crate fails.
-    let proc_extra = MemoryRepoProcess::default();
-    proc_extra.push_response(0, b"forge-playtest-web\n", b"");
-    let mut extra_wasm = wasm_tree;
-    extra_wasm.push("unexpected-crate");
-    proc_extra.push_response(0, extra_wasm.join("\n").as_bytes(), b"");
-    assert!(verify_wasm_expansion_rule(&proc_extra, root, &with_playtest, rule).is_err());
+    let mut packages = valid_packages(root);
+    let mut dep = local_dep(root, "forge-scene", false);
+    dep["kind"] = json!("dev");
+    packages.get_mut("forge-ci").unwrap()["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(dep);
+    validate_packages(&packages, root).unwrap();
+    packages.get_mut("forge-ci").unwrap()["dependencies"][0]["kind"] = Value::Null;
+    let err = validate_packages(&packages, root).unwrap_err().to_string();
+    assert!(err.contains("forge-ci -> forge-scene (normal)"), "{err}");
+    packages.get_mut("forge-ci").unwrap()["dependencies"][0]["kind"] = json!("dev");
+    let mut reverse = local_dep(root, "forge-ci", false);
+    reverse["kind"] = json!("dev");
+    packages.get_mut("forge-scene").unwrap()["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(reverse);
+    let err = validate_packages(&packages, root).unwrap_err().to_string();
+    assert!(err.contains("forge-scene -> forge-ci (dev)"), "{err}");
 }

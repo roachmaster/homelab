@@ -83,14 +83,14 @@ covered by the edge features.
 
 ```bash
 # regenerate after changing the scene, schema or template
-cargo run --manifest-path src/rust/Cargo.toml -p forge-scene -- \
+cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-scene -- \
   render src/rust/authoring/forge-scene/scenes/dog.yaml src/rust/authoring/forge-scene/generated/dog.rs
 # fail if the checked-in file is stale (also covered by tests/render_golden.rs)
-cargo run --manifest-path src/rust/Cargo.toml -p forge-scene -- \
+cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-scene -- \
   check src/rust/authoring/forge-scene/scenes/dog.yaml src/rust/authoring/forge-scene/generated/dog.rs
 # the client example (container + providers only)
-cargo run --manifest-path src/rust/Cargo.toml -p forge-scene --example dog_client
-cargo test --manifest-path src/rust/Cargo.toml -p forge-scene
+cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-scene --example dog_client
+cargo test --manifest-path src/rust/authoring/Cargo.toml -p forge-scene
 ```
 
 The generated file is excluded from rustfmt (`#[rustfmt::skip]` at its include

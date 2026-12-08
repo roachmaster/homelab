@@ -99,7 +99,7 @@ impl Bundle {
     }
 
     fn policy_name(&self) -> &'static str {
-        if sha256_hex(&self.policy) == forge_ci_common::native_policy::peer_policy_sha256() {
+        if self.policy_sha256() == forge_ci_common::native_policy::peer_policy_sha256() {
             "peer-policy.json"
         } else {
             "policy.json"
@@ -117,9 +117,13 @@ impl Bundle {
             "policy_path".into(),
             json!(self.release.join(self.policy_name())),
         );
-        config.insert("policy_sha256".into(), json!(sha256_hex(&self.policy)));
+        config.insert("policy_sha256".into(), json!(self.policy_sha256()));
         config.insert("child_sha256".into(), json!(sha256_hex(&self.child)));
         Ok(())
+    }
+
+    pub(super) fn policy_sha256(&self) -> String {
+        sha256_hex(&self.policy)
     }
 
     pub(super) fn digest(&self) -> String {

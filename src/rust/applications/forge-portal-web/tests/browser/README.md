@@ -11,7 +11,7 @@ phases through reviewed merge, using deterministic owned runner fixtures.
 
 ```sh
 # One-time prerequisites in your development environment (not run by make ui-qa):
-cargo fetch --manifest-path src/rust/Cargo.toml --locked
+make fetch-locked
 rustup target add wasm32-unknown-unknown
 npm ci --ignore-scripts --prefix src/rust/applications/forge-portal-web/tests/browser
 # An installed, sandbox-capable Google Chrome, Node20+, Python3, Git and stable Rust.
@@ -268,7 +268,7 @@ A new artifact filename requires explicit workflow allowlisting and a privacy re
 ```sh
 make ui-qa-check  # reporting/orchestration unit tests, no browser required
 node --check src/rust/applications/forge-portal-web/tests/browser/journey.mjs
-cargo test --manifest-path src/rust/Cargo.toml \
+cargo test --manifest-path src/rust/applications/Cargo.toml \
   -p forge-portal-web --features host,studio-mount,playtest-mount --example loopback_fixture --locked
 ```
 

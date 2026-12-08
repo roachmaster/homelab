@@ -42,9 +42,9 @@ Make every consumer testable without spawning real binaries:
 - Run the guards:
 
 ```bash
-cargo test --manifest-path src/rust/Cargo.toml -p forge-work --features publication
-cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec
-cargo run --quiet --manifest-path src/rust/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers
+cargo test --manifest-path src/rust/runtime/Cargo.toml -p forge-work --features publication
+cargo run --quiet --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-process-exec
+cargo run --quiet --manifest-path src/rust/authoring/Cargo.toml --offline --locked -p forge-repo-tools --bin forge-repo -- check-core-layers
 ```
 
 ## Gotchas

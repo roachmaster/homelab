@@ -3,6 +3,7 @@
 SHELL := /bin/sh
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 export FORGE_RUST_ROOT := $(ROOT)/src/rust
+export SET ?=
 export PACKAGE ?=
 # Protected v3/v4 recipes retain the terminal selector. Translate it before
 # handing package and feature selection to the merged Cargo package.
@@ -37,20 +38,17 @@ export AFFECTED_PLAN_OUT ?=
 # The tool's package manifest bootstraps Cargo before repository discovery.
 forge_repo_manifest := $(FORGE_RUST_ROOT)/authoring/forge-repo-tools/Cargo.toml
 forge_repo = cargo run --quiet --manifest-path "$(forge_repo_manifest)" --offline --locked -p forge-repo-tools --bin forge-repo --
-single_root := $(shell test -f "$(FORGE_RUST_ROOT)/Cargo.toml" && echo yes)
-ifeq ($(single_root),)
 # Builders and consumers of generated binaries must agree on the output path.
 export CARGO_TARGET_DIR ?= $(FORGE_RUST_ROOT)/target
 manifest_for = "$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT" $(1))"
-selected_rows = if [ -n "$$PACKAGE" ]; then \
+selected_rows = if [ -n "$$SET" ]; then \
+	manifest=$$($(forge_repo) workspace-set "$$FORGE_RUST_ROOT" "$$SET" "$$PACKAGE") || exit $$?; \
+	printf '%s\t%s\n' "$$manifest" "$$FEATURES"; \
+	elif [ -n "$$PACKAGE" ]; then \
 	manifest=$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT" "$$PACKAGE") || exit $$?; \
 	printf '%s\t%s\n' "$$manifest" "$$FEATURES"; \
 	elif [ -n "$$FEATURES" ]; then $(forge_repo) workspace-features "$$FORGE_RUST_ROOT" "$$FEATURES"; \
 	else $(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"; fi
-else
-manifest_for = "$$FORGE_RUST_ROOT/Cargo.toml"
-selected_rows = printf '%s\t%s\n' "$$FORGE_RUST_ROOT/Cargo.toml" "$$FEATURES"
-endif
 
 .PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
 
@@ -74,6 +72,7 @@ help:
 	  '  make test              Debug tests (including doctests)' \
 	  '  make test-release      Release tests (including doctests)' \
 	  '  make doc               Rustdoc, no dependencies, warnings denied' \
+	  '  make check-cargo-locks Audit the ten shipping locks for version and source drift' \
 	  '  make check-deps        Package DAG and optional-feature regression guard' \
 	  '  make ci                Fixed full + minimal-feature quality gates; no deploy' \
 	  '  make ci-main           Branch gates (make ci) + headless browser QA + live-DB backend suites; main only' \
@@ -94,7 +93,8 @@ help:
 	  '  make remote            One-shot mutual-TLS node.info loopback demo' \
 	  '  make asm               Release assembly for forge-clients library' \
 	  '' \
-	  'Selections: PACKAGE=forge-local FEATURES=disk NO_DEFAULT_FEATURES=1' \
+	  'Selections: SET=interfaces checks one shipping workspace; PACKAGE can select a member.' \
+	  '            PACKAGE=forge-local FEATURES=disk NO_DEFAULT_FEATURES=1' \
 	  '            ALL_FEATURES=1 (exclusive with FEATURES/NO_DEFAULT_FEATURES)' \
 	  'Assembly:   PACKAGE=forge-local ASM_TARGET=bin:forge [NATIVE=1]' \
 	  'run/session select the forge-local terminal; template selects forge-template + cli.' \
@@ -194,7 +194,8 @@ test-affected:
 	@$(forge_repo) affected test
 pre-ci-gate:
 	@$(forge_repo) pre-ci-gate --base origin/main --candidate HEAD
-check-deps:
+# The installed native verifier invokes check-deps directly on protected runs.
+check-deps: check-workspaces check-cargo-locks
 	@$(forge_repo) check-deps "$$FORGE_RUST_ROOT"
 check-file-lines:
 	@$(forge_repo) rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
@@ -204,41 +205,35 @@ check-process-exec:
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:
 	@cargo test --manifest-path $(call manifest_for,forge-repo-tools) --offline --locked -p forge-repo-tools
-	$(MAKE) fmt-check PACKAGE= CHANGED_ONLY=0
-	$(MAKE) check-imports
-	$(MAKE) check-deps
-	$(MAKE) check-workspaces
-	$(MAKE) check-file-lines
-	$(MAKE) check-process-exec
-	$(MAKE) build check lint test test-release doc PACKAGE= FEATURES= ALL_FEATURES=1 NO_DEFAULT_FEATURES=0
-	$(MAKE) lint PACKAGE= FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=0
-	$(MAKE) test lint PACKAGE=forge-remote-https FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-ide FEATURES=remote ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-ide FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-template FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-terminal FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=jobs ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=disk ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-clients FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) test lint PACKAGE=forge-portal-web FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1
-	$(MAKE) ui-check
-	$(MAKE) ui-qa-check
+	$(MAKE) fmt-check PACKAGE= CHANGED_ONLY=0 SET=
+	$(MAKE) check-imports SET=
+	$(MAKE) check-deps SET=
+	$(MAKE) check-file-lines SET=
+	$(MAKE) check-process-exec SET=
+	$(MAKE) build check lint test test-release doc PACKAGE= FEATURES= ALL_FEATURES=1 NO_DEFAULT_FEATURES=0 SET=
+	$(MAKE) lint PACKAGE= FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=0 SET=
+	$(MAKE) test lint PACKAGE=forge-remote-https FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-ide FEATURES=remote ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-ide FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-template FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-terminal FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-local FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=jobs ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-terminal FEATURES=disk ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-clients FEATURES=node ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) test lint PACKAGE=forge-portal-web FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=
+	$(MAKE) ui-check SET=
+	$(MAKE) ui-qa-check SET=
 
 # Exercise node staging with real read-only mounts, without cluster credentials.
 node-runtime-mount-test:
 	FORGE_SCENE_BDD_EVIDENCE=1 cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --test bdd_node_runtime_mounts -- --ignored --nocapture
 
-# The legacy command unifies features in one Cargo invocation. In the peer
-# layout each invocation uses the owning workspace's lockfile.
-ifneq ($(single_root),)
-backend_packages = cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked "$$@" -p forge-work --features forge-work/publication -p forge-postgres -p forge-ci-common -p forge-usage -p forge-studio -p forge-mcp --features forge-mcp/db -p forge-ci
-else
+# Group each backend invocation under its owning workspace lockfile.
 backend_packages = cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked "$$@" -p forge-work --features forge-work/publication -p forge-postgres -p forge-usage && \
 	cargo test --manifest-path $(call manifest_for,forge-ci) --offline --locked "$$@" -p forge-ci-common -p forge-ci && \
 	cargo test --manifest-path $(call manifest_for,forge-studio) --offline --locked "$$@" -p forge-studio && \
 	cargo test --manifest-path $(call manifest_for,forge-mcp) --offline --locked "$$@" -p forge-mcp --features forge-mcp/db
-endif
 
 # Run the backend crates against this checkout. The main gate requires the
 # disposable PostgreSQL fixture to start and verify the candidate SQL.
@@ -299,13 +294,8 @@ backend-suites:
 	$(forge_repo) check-test-summary --file "$$log" --min-passed 2 --max-ignored 0
 
 ci-preflight:
-ifneq ($(single_root),)
-	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked --lib \
-		-p forge-work --features forge-work/publication -p forge-ci-common -p forge-ci
-else
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked --lib -p forge-work --features forge-work/publication
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-ci) --offline --locked --lib -p forge-ci-common -p forge-ci
-endif
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-host) --offline --locked --lib \
 		-p forge-host --no-default-features --features portal-release-actor
 	@cargo run --quiet --manifest-path $(call manifest_for,forge-k8s) --offline --locked -p forge-k8s --bin forge-k8s -- \
@@ -342,34 +332,25 @@ ui-qa-check:
 
 # Runners can start with an empty registry. Fetch the bootstrap workspace
 # before using the offline repository tool to enumerate the remaining roots.
-.PHONY: fetch-locked ci-game-tests ci-runtime-binaries check-workspaces
+.PHONY: fetch-locked ci-game-tests ci-runtime-binaries check-workspaces check-cargo-locks
 fetch-locked:
-ifneq ($(single_root),)
-	@cargo fetch --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --locked
-else
 	@cargo fetch --manifest-path "$(forge_repo_manifest)" --locked
 	@set -eu; manifests=$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"); \
 	printf '%s\n' "$$manifests" | while IFS= read -r manifest; do \
 		cargo fetch --manifest-path "$$manifest" --locked </dev/null || exit $$?; \
 	done
-endif
+
+check-cargo-locks:
+	@$(forge_repo) check-cargo-locks "$$FORGE_RUST_ROOT"
 
 check-workspaces:
 	@$(forge_repo) check-workspaces "$$FORGE_RUST_ROOT"
 
 ci-game-tests:
-ifneq ($(single_root),)
-	@cargo test --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --offline --locked -p forge-asset-pipeline -p forge-game-scout --features forge-game-scout/cook
-else
 	@cargo test --manifest-path $(call manifest_for,forge-asset-pipeline) --offline --locked -p forge-asset-pipeline
 	@cargo test --manifest-path $(call manifest_for,forge-game-scout) --offline --locked -p forge-game-scout --features forge-game-scout/cook
-endif
 
 ci-runtime-binaries:
-ifneq ($(single_root),)
-	@cargo build --manifest-path "$$FORGE_RUST_ROOT/Cargo.toml" --locked --release -p forge-postgres -p forge-ci -p forge-host --no-default-features --features forge-host/jetstream --bin forge-pg-proxy --bin forge-ci-service --bin forge-event-relay --bin forge-coding-worker
-else
 	@cargo build --manifest-path $(call manifest_for,forge-postgres) --locked --release -p forge-postgres --no-default-features --bin forge-pg-proxy
 	@cargo build --manifest-path $(call manifest_for,forge-ci) --locked --release -p forge-ci --no-default-features --bin forge-ci-service
 	@cargo build --manifest-path $(call manifest_for,forge-host) --locked --release -p forge-host --no-default-features --features jetstream --bin forge-event-relay --bin forge-coding-worker
-endif

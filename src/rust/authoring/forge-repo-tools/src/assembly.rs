@@ -130,6 +130,39 @@ where
         }
     }
 
+    /// Select an indexed shipping set, optionally checking a package belongs to it.
+    pub fn workspace_set(
+        &self,
+        root: &Path,
+        set: &str,
+        package: Option<&str>,
+    ) -> Result<PathBuf, RepoToolError> {
+        let paths = self.workspace_manifests(root, None)?;
+        let manifest = paths
+            .iter()
+            .find(|path| {
+                path.parent()
+                    .and_then(Path::file_name)
+                    .and_then(|s| s.to_str())
+                    == Some(set)
+                    && path.parent() != Some(root)
+            })
+            .ok_or_else(|| RepoToolError::Config(format!("unknown shipping workspace {set:?}")))?;
+        if let Some(name) = package.filter(|name| !name.is_empty()) {
+            let inventory = crate::workspaces::Inventory::load(&self.proc, root, paths.clone())?;
+            if inventory.owner(name)? != manifest {
+                return Err(RepoToolError::Config(format!(
+                    "package {name} does not belong to workspace {set}"
+                )));
+            }
+        }
+        Ok(manifest.clone())
+    }
+
+    pub fn check_cargo_locks(&self, root: &Path) -> Result<usize, RepoToolError> {
+        crate::workspaces::locks::audit(&self.fs, root)
+    }
+
     pub fn workspace_features(
         &self,
         root: &Path,

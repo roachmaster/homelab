@@ -1,7 +1,9 @@
 //! Normal protected execution lifecycle: admit, lock, capture, prepare, execute,
 //! quiesce, seal actual artifacts, clean up, then durably commit the receipt.
 
+mod checkout_coverage;
 mod coverage_inputs;
+pub use checkout_coverage::checkout_coverage;
 pub(crate) mod execution;
 mod lifecycle;
 mod peer_coverage;

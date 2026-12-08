@@ -10,7 +10,7 @@ use crate::service::config::ServiceMode;
 use crate::service::ledger::{RunRecord, RunStatus};
 use crate::service::manifest::sha256_hex;
 use crate::service::supervisor::SupervisorEngine;
-use forge_ci_common::native_policy::{native_policy_sha256, NATIVE_PROFILE};
+use forge_ci_common::native_policy::NATIVE_PROFILE;
 use forge_ci_common::pipeline_policy::PIPELINE_PROFILE;
 use forge_ci_common::strict_json::strict_parse;
 use forge_core::bridge::DispatchError;
@@ -601,7 +601,7 @@ fn handle_connection(mut stream: TcpStream, engine: Arc<SupervisorEngine>, token
                     "mode": engine.config().mode,
                     "pipeline_plan_profile": PIPELINE_PROFILE,
                     "verification_profile": verifies.then_some(NATIVE_PROFILE),
-                    "policy_sha256": verifies.then(native_policy_sha256),
+                    "policy_sha256": verifies.then_some(engine.config().policy_sha256.as_str()),
                     "active_run": stats.active_run,
                     "queue_depth": stats.queue_depth,
                     "next_run_number": stats.next_run_number,

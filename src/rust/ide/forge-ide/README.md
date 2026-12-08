@@ -8,12 +8,12 @@ request/value-map fallback.
 
 ```bash
 # Repository root; fetch the locked dependencies once, then use offline targets.
-cargo fetch --manifest-path src/rust/Cargo.toml --locked
+make fetch-locked
 make ide ARGS='inspect src/rust/kernel/forge-core'
 make ide ARGS='--help'
 
 # Equivalent Cargo command:
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked \
+cargo run --manifest-path src/rust/ide/Cargo.toml --offline --locked \
   -p forge-ide --features cli --bin forge-ide -- inspect src/rust/kernel/forge-core
 ```
 
@@ -183,7 +183,7 @@ defines the YAML boundary. The package design and policies above are Forge choic
 not claims those dependencies provide an IDE or fully sandbox arbitrary source.
 
 Run `make ci` for full/default profiles, strict lints/docs and dependency guard;
-`cargo test --manifest-path src/rust/Cargo.toml -p forge-ide --all-features` selects
+`cargo test --manifest-path src/rust/ide/Cargo.toml -p forge-ide --all-features` selects
 this slice. Coverage includes real temporary-filesystem traversal, symlink swaps,
 native names, bounds, syntax hierarchy/spans, fake-client substitution/failure,
 public consumer import/provider/conflict checks, real CLI YAML and rejected ingress.

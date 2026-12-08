@@ -208,6 +208,15 @@ fn real_peer_exports_keep_cross_workspace_hits_and_reject_incomplete_or_foreign_
     let mut union = LineUnion::new(&layout, &manifests);
     add(&mut union, "client", &real["client"]).unwrap();
     add(&mut union, "kernel", &real["kernel"]).unwrap();
+    let mut lcov = Vec::new();
+    union.write_lcov(&mut lcov).unwrap();
+    assert_eq!(
+        String::from_utf8(lcov).unwrap(),
+        concat!(
+            "SF:src/rust/client/src/lib.rs\nDA:1,1\nLF:1\nLH:1\nend_of_record\n",
+            "SF:src/rust/kernel/src/lib.rs\nDA:1,1\nDA:2,1\nLF:2\nLH:2\nend_of_record\n",
+        )
+    );
     let (hit, total, raw) = union.finish(&request).unwrap();
     assert_eq!((hit, total), (3, 3));
     let evidence: Value = serde_json::from_slice(&raw).unwrap();

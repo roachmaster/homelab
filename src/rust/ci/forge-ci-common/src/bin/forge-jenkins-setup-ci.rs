@@ -378,6 +378,7 @@ fn groovy(http: &JenkinsHttp, source: &Path) -> Result<Value, String> {
 }
 
 fn execute(
+    peers: bool,
     operator_name: &str,
     registry: Option<&registry::Selection>,
 ) -> Result<Map<String, Value>, String> {
@@ -439,7 +440,7 @@ fn execute(
         0,
         0o700,
     )?;
-    let bundle = bundle::Bundle::load(&exe_dir(), false, false)?;
+    let bundle = bundle::Bundle::load(&exe_dir(), false, peers)?;
     let digest = bundle.digest();
     bundle.stage()?;
     // The cache-clear helper installed from this package's sibling bin
@@ -539,6 +540,7 @@ fn execute(
     let receipt = json!({
         "status": "provisioned",
         "verifier_sha256": digest,
+        "policy_sha256": bundle.policy_sha256(),
         "agent": "forge-mission-control-ci",
         "controller_executors": 0,
     });
@@ -623,6 +625,7 @@ fn execute_native(
         "status": "provisioned",
         "profile": forge_ci_common::native_policy::NATIVE_PROFILE,
         "verifier_sha256": digest,
+        "policy_sha256": bundle.policy_sha256(),
         "stage_token_source": token_source,
         "agent_restart_deferral": deferral,
         "job": job,
@@ -648,14 +651,22 @@ fn main() -> ExitCode {
     let mut operator = "lrocha".to_string();
     let mut execute_flag = false;
     let mut native_only = false;
-    let mut peers = false;
+    let mut workspace_mode = None;
     let mut deferral_only = false;
     let mut registry_path = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "--execute" => execute_flag = true,
-            "--peer-workspaces" => peers = true,
+            flag @ ("--peer-workspaces" | "--single-workspace") => {
+                if workspace_mode
+                    .replace(flag == "--peer-workspaces")
+                    .is_some()
+                {
+                    eprintln!("Choose one workspace layout");
+                    return ExitCode::from(2);
+                }
+            }
             "--native-only" => native_only = true,
             "--agent-restart-deferral-only" => deferral_only = true,
             "--cargo-registry" => {
@@ -679,8 +690,9 @@ fn main() -> ExitCode {
         }
         index += 1;
     }
-    if (peers && !native_only)
-        || !execute_flag
+    let peers = workspace_mode.unwrap_or(true);
+    if !execute_flag
+        || (deferral_only && workspace_mode.is_some())
         || (deferral_only && native_only)
         || (deferral_only && registry_path.is_some())
     {
@@ -702,7 +714,7 @@ fn main() -> ExitCode {
     } else if native_only {
         execute_native(peers, &operator, registry.as_ref())
     } else if execute_flag {
-        execute(&operator, registry.as_ref())
+        execute(peers, &operator, registry.as_ref())
     } else {
         eprintln!("--execute is required");
         return ExitCode::from(2);

@@ -62,7 +62,7 @@ the approved rig.
 From the Homelab root, generate the knee-tuck drawing steps with the current tool.
 
 ```bash
-cargo run --manifest-path src/rust/Cargo.toml --offline --locked -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art steps \
+cargo run --manifest-path src/rust/applications/Cargo.toml --offline --locked -p forge-game-scout --features cook --bin forge-scout-cook -- pixel-art steps \
   src/rust/applications/forge-game-scout/assets/art/room-one-scout.json \
   --stage greybox --clip jump --frame 5 --out src/python/pixel-art/out/knee-tuck
 ```

@@ -13,15 +13,14 @@ Start with [Wire Forge Providers](../wire-forge-providers/SKILL.md). For new exe
 2. Export the Forge Rust AST and LLVM line data from that run. Join by repository-relative path and source span. Rank crates and modules by uncovered executable lines, then identify the enclosing function or method and its uncovered ranges. Keep unmeasured AST spans visible. Keep file-level evidence for lines outside mapped items.
 3. Read the production entry point and the tests for the selected span. Choose a complete behavior that reaches the branch. Check which injected port the existing tests use and which production decisions their call path reaches.
 
-Set `coverage_evidence` to an evidence directory outside the checkout and use the workspace's normal branch coverage settings.
+From a clean repository root, set `coverage_evidence` to a new directory outside the checkout. Use cargo-llvm-cov 0.9.2 and the pinned toolchain with its matching LLVM tools.
 
 ```sh
-FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo llvm-cov --manifest-path src/rust/Cargo.toml --workspace --offline --locked --jobs 4
-cargo llvm-cov report --manifest-path src/rust/Cargo.toml --lcov --output-path "$coverage_evidence/lines.lcov"
+cargo run --manifest-path src/rust/ci/Cargo.toml --offline --locked -p forge-ci --bin forge-ci-coverage -- "$coverage_evidence" "$(git rev-parse HEAD)"
 forge-repo rust-ast src/rust --format json > "$coverage_evidence/ast.json"
 ```
 
-Use the same toolchain, coverage target directory, and report settings for the export. Run the repository's Forge binary from the assigned build cache or its normal Cargo entry point.
+The collector writes `summary.json`, a union of tracked executable source lines in `lines.lcov`, the source and report digests in `evidence.json`, and each peer’s LLVM exports. The protected verifier issues the action-bound receipt used by delivery. Run the repository's Forge binary from the assigned build cache or its normal Cargo entry point.
 
 ## Infinitesimal IO Client Factory Provider Design Pattern
 

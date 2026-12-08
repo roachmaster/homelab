@@ -33,8 +33,8 @@ make agent                            # help: no config/project/network access
 make agent ARGS='serve --config /path/to/server.json'
 make agent ARGS='node.info --config /path/to/client.json --node lab'
 make agent ARGS='inspect --config /path/to/client.json --node lab --project workspace'
-# Or after cargo build --manifest-path src/rust/Cargo.toml -p forge-agent:
-src/rust/target/debug/forge-agent --help
+# Or after cargo build --manifest-path src/rust/authoring/Cargo.toml -p forge-agent:
+"${CARGO_TARGET_DIR:-src/rust/authoring/target}"/debug/forge-agent --help
 ```
 
 Cargo/Make diagnostics go to stderr. Client success writes one complete YAML

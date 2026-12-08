@@ -23,7 +23,7 @@ fields are `verification_profile`, `verifier_sha256`, `child_sha256`,
 `spool_root`, `results_root`, `work_root`, `toolchain`, `cargo_registry`,
 `node_modules` and `timeout_seconds`. Optional `jenkins_instance` defaults to `ci-primary`. Optional operator booleans are
 `require_main_ancestor` (defaulttrue) and `portal_artifact_export` (defaultfalse; required `true` for `main` scope).
-`policy_path` is `/opt/forge-ci/{native-verifier-|verifier-}<binary-digest16>/policy.json`.
+`policy_path` selects `peer-policy.json` in the immutable verifier directory for the ten-workspace policy. The retained single-root descriptor uses `policy.json` in its original directory.
 The descriptor is compared with the compiled policy and independently pinned.
 
 The host captures the bounded submitter-owned request/bundle before untrusted

@@ -70,6 +70,15 @@ where
         }
     }
     if legacy {
+        for set in &index.workspaces {
+            let peer = root.join(set).join("Cargo.toml");
+            if file(fs, &peer)? {
+                return Err(violation(
+                    &manifest,
+                    format!("single-root manifest coexists with {}", peer.display()),
+                ));
+            }
+        }
         return Ok(vec![manifest]);
     }
     let RepoFsResponse::Entries(entries) = fs.execute(RepoFsRequest::ListDir(root.into()))? else {
@@ -315,6 +324,7 @@ pub(crate) fn manifest_for(
 
 mod commands;
 mod features;
+pub(crate) mod locks;
 pub(crate) use commands::route_profiles;
 pub(crate) use features::validate_rows;
 

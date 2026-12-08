@@ -1,11 +1,10 @@
 # Rust source sets — Forge implementations
 
-**Current source guide: 23 November 2026.** The execution and command-description
+The execution and command-description
 contracts are modules of `forge-core`. Optional source sets
 include native tools, templates, remote adapters, verified access, durable jobs,
 IDE inspection and managed editing, generated browser assets, the portal host,
-and game runtime. The [workspace manifest](Cargo.toml) is the current
-package inventory; it is not a deployment manifest.
+and game runtime. The [shipping index](workspaces.yaml) lists ten Cargo workspaces. Each owns its package manifest list and a committed lockfile.
 
 Typed registrars/freeze and explicit factory/provider injection are implemented
 in normal consumer paths. The core remains std-only. Concrete capabilities own
@@ -135,11 +134,10 @@ forced client for pure tasks or concrete transport is introduced.
 ## Root Makefile
 
 From the repository root, run `make` for help. Requirements: **GNU Make**, a
-current stable Rust toolchain with `rustfmt`/`clippy`, and **Python 3.9+** (standard-library scripts only). UI generation/CI also needs Node20+ and the `wasm32-unknown-unknown` Rust target. The Makefile uses the workspace manifest
-explicitly; no global Cargo configuration is changed or tooling installed locally.
+current stable Rust toolchain with `rustfmt`/`clippy`, and **Python 3.9+** (standard-library scripts only). UI generation/CI also needs Node20+ and the `wasm32-unknown-unknown` Rust target. Make routes each Cargo invocation through its owning workspace and defaults to a shared build directory at `src/rust/target`. An explicit `CARGO_TARGET_DIR` overrides it.
 All Cargo build/check/run commands use `--offline --locked`. Run
-`cargo fetch --manifest-path src/rust/Cargo.toml --locked` once from repository root
-to fetch the IDE capability's locked third-party dependencies (CI does this explicitly). Toolchain installation itself needs network
+`make fetch-locked` once from repository root
+to populate the dependency cache for all ten workspaces. Use `make check SET=interfaces` to check one workspace, or `make check-cargo-locks` to audit compatible pins, sources and registry checksums across all ten. Toolchain installation itself needs network
 access when the selected toolchain is not already available.
 
 | Target | Behavior |
