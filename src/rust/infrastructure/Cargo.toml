@@ -22,3 +22,18 @@ forge-postgres = { path = "../runtime/forge-postgres" }
 forge-work = { path = "../runtime/forge-work" }
 forge-usage = { path = "../runtime/forge-usage" }
 serde_yaml_ng = "=0.10.0"
+
+# Keep file:line panic backtraces and cargo-llvm-cov precision for workspace
+# crates while omitting full DWARF variable/type tables and third-party
+# dependency debug symbols (~70% smaller .rlib and linked test executables).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false

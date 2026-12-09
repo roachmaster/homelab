@@ -1,0 +1,211 @@
+{{- if ne .Release.Namespace "cicd" -}}
+{{- fail "Forge Cargo target GC belongs in cicd" -}}
+{{- end -}}
+{{- $image := required "specify the shared Forge base image" .Values.image -}}
+{{- if or (hasSuffix ":latest" $image) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image) (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image))) -}}
+{{- fail "image must reference an immutable tag or manifest digest on localhost/forge-base (never :latest)" -}}
+{{- end -}}
+{{- $claim := required "specify distributionClaim" .Values.distributionClaim -}}
+{{- if regexMatch "^forge-(agy|codex|grok|muse)-(proxy-smoke-workspace|writer-evidence)$" $claim -}}
+{{- fail "agent-owned PVCs cannot supply the reviewed reaper binary" -}}
+{{- end -}}
+{{- $binarySubPath := required "specify binarySubPath inside distributionClaim" .Values.binarySubPath -}}
+{{- if or (hasPrefix "/" $binarySubPath) (contains ".." $binarySubPath) -}}
+{{- fail "binarySubPath must be a clean relative path under /distribution" -}}
+{{- end -}}
+{{- $agents := .Values.agents | default list -}}
+{{- if eq (len $agents) 0 -}}
+{{- fail "agents must list at least one workspace owner" -}}
+{{- end -}}
+{{- range $agents -}}
+{{- if not (has . (list "codex" "grok" "agy" "muse")) -}}
+{{- fail (printf "unsupported workspace agent %q" .) -}}
+{{- end -}}
+{{- end -}}
+{{- $homelabMax := int64 .Values.homelabMaxBytes -}}
+{{- $homelabLow := int64 .Values.homelabLowWaterBytes -}}
+{{- if or (le $homelabMax 0) (le $homelabLow 0) (gt $homelabLow $homelabMax) -}}
+{{- fail "homelabLowWaterBytes must be in 1..=homelabMaxBytes" -}}
+{{- end -}}
+{{- $coverageMax := int64 .Values.coverageMaxBytes -}}
+{{- $coverageLow := int64 .Values.coverageLowWaterBytes -}}
+{{- if or (le $coverageMax 0) (le $coverageLow 0) (gt $coverageLow $coverageMax) -}}
+{{- fail "coverageLowWaterBytes must be in 1..=coverageMaxBytes" -}}
+{{- end -}}
+{{- $grace := printf "%d" (int64 .Values.activeGraceSecs) -}}
+{{- $testTtl := printf "%d" (int64 .Values.testBinTtlSecs) -}}
+{{- $incTtl := printf "%d" (int64 .Values.incrementalTtlSecs) -}}
+{{- $maxAge := printf "%d" (int64 .Values.maxAgeSecs) -}}
+{{- $modeFlag := ternary "--dry-run" "--enforce" ( default false .Values.dryRun ) -}}
+{{- $needsRootForMuse := has "muse" $agents -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  schedule: {{ required "set the Cargo target GC schedule" .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 2
+  successfulJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: {{ int (default 600 .Values.activeDeadlineSeconds) }}
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ .Release.Name | quote }}
+            forge.thedevex.com/maintenance-role: cargo-target-gc
+        spec:
+          nodeSelector: {kubernetes.io/hostname: mission-control}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            {{- if $needsRootForMuse }}
+            runAsNonRoot: false
+            {{- else }}
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            {{- end }}
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: stage-reaper
+              image: {{ $image | quote }}
+              imagePullPolicy: Never
+              command:
+                - /usr/bin/install
+                - -m
+                - "0555"
+                - {{ printf "/distribution/%s" $binarySubPath | quote }}
+                - /run/forge-reaper/forge-repo
+              env:
+                - {name: FORGE_ROLE, value: cargo-target-gc}
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 200m, memory: 128Mi}
+              securityContext: &nonrootRestricted
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: distribution, mountPath: /distribution, readOnly: true}
+                - {name: reaper-bin, mountPath: /run/forge-reaper}
+            {{- range $agent := $agents }}
+            - name: {{ printf "reap-%s-homelab" $agent }}
+              image: {{ $image | quote }}
+              imagePullPolicy: Never
+              command:
+                - /run/forge-reaper/forge-repo
+                - reap-cargo-targets
+                - --scan-root
+                - /workspace/homelab/src/rust
+                - --canonical-target
+                - /workspace/homelab/src/rust/target
+                - --max-bytes
+                - {{ printf "%d" $homelabMax | quote }}
+                - --low-water-bytes
+                - {{ printf "%d" $homelabLow | quote }}
+                - --active-grace-secs
+                - {{ $grace | quote }}
+                - --test-bin-ttl-secs
+                - {{ $testTtl | quote }}
+                - --incremental-ttl-secs
+                - {{ $incTtl | quote }}
+                - --max-age-secs
+                - {{ $maxAge | quote }}
+                - {{ $modeFlag | quote }}
+              env:
+                - {name: FORGE_ROLE, value: cargo-target-gc}
+                - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+              resources:
+                requests: {cpu: 25m, memory: 32Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              {{- if eq $agent "muse" }}
+              securityContext:
+                runAsNonRoot: false
+                runAsUser: 0
+                runAsGroup: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+                  add: [DAC_OVERRIDE, FOWNER]
+              {{- else }}
+              securityContext: *nonrootRestricted
+              {{- end }}
+              volumeMounts:
+                - {name: reaper-bin, mountPath: /run/forge-reaper, readOnly: true}
+                - {name: {{ printf "workspace-%s" $agent }}, mountPath: /workspace/homelab, subPath: homelab}
+            - name: {{ printf "reap-%s-coverage" $agent }}
+              image: {{ $image | quote }}
+              imagePullPolicy: Never
+              command:
+                - /run/forge-reaper/forge-repo
+                - reap-cargo-targets
+                - --scan-root
+                - /workspace/coverage
+                - --canonical-target
+                - /workspace/coverage/target
+                - --max-bytes
+                - {{ printf "%d" $coverageMax | quote }}
+                - --low-water-bytes
+                - {{ printf "%d" $coverageLow | quote }}
+                - --active-grace-secs
+                - {{ $grace | quote }}
+                - --test-bin-ttl-secs
+                - {{ $testTtl | quote }}
+                - --incremental-ttl-secs
+                - {{ $incTtl | quote }}
+                - --max-age-secs
+                - {{ $maxAge | quote }}
+                - {{ $modeFlag | quote }}
+              env:
+                - {name: FORGE_ROLE, value: cargo-target-gc}
+                - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+              resources:
+                requests: {cpu: 25m, memory: 32Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              {{- if eq $agent "muse" }}
+              securityContext:
+                runAsNonRoot: false
+                runAsUser: 0
+                runAsGroup: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+                  add: [DAC_OVERRIDE, FOWNER]
+              {{- else }}
+              securityContext: *nonrootRestricted
+              {{- end }}
+              volumeMounts:
+                - {name: reaper-bin, mountPath: /run/forge-reaper, readOnly: true}
+                - {name: {{ printf "workspace-%s" $agent }}, mountPath: /workspace/coverage, subPath: coverage}
+            {{- end }}
+          containers:
+            - name: complete
+              image: {{ $image | quote }}
+              imagePullPolicy: Never
+              command: ["/run/forge-reaper/forge-repo", "reap-cargo-targets", "--help"]
+              env:
+                - {name: FORGE_ROLE, value: cargo-target-gc}
+              resources:
+                requests: {cpu: 5m, memory: 8Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+              securityContext: *nonrootRestricted
+              volumeMounts:
+                - {name: reaper-bin, mountPath: /run/forge-reaper, readOnly: true}
+          volumes:
+            - name: distribution
+              persistentVolumeClaim: {claimName: {{ $claim | quote }}, readOnly: true}
+            - name: reaper-bin
+              emptyDir: {sizeLimit: 64Mi}
+            {{- range $agent := $agents }}
+            - name: {{ printf "workspace-%s" $agent }}
+              persistentVolumeClaim: {claimName: {{ printf "forge-%s-proxy-smoke-workspace" $agent | quote }}}
+            {{- end }}

@@ -120,6 +120,7 @@
 {{- $steps = concat $steps (list
     (dict "name" "build" "command" (concat (list $cargo "build") $buildTargets $common))
     (dict "name" "test" "command" (concat (list $cargo "test") $testArgs))
+    (dict "name" "clean-test-binaries" "command" (list "/usr/bin/find" (printf "%s/target/debug/deps" $root) "-maxdepth" "1" "-type" "f" "-executable" "-regextype" "posix-extended" "-regex" ".*/[^./]+-[0-9a-f]{16}" "-delete"))
 ) -}}
 {{- end -}}
 {{- $steps = append $steps (dict "name" "coverage-tool" "command" (list $cargo "install" "cargo-llvm-cov" "--version" "0.9.2" "--offline" "--locked" "--jobs" $jobs "--root" (printf "%s/tools" $root))) -}}
@@ -129,8 +130,8 @@
 {{- else -}}
 {{- $steps = append $steps (dict "name" "coverage" "command" (concat (list $cargo "llvm-cov" "--output-path" $report) $testArgs)) -}}
 {{- end -}}
-{{- if $cratePeer -}}
-{{- $steps = append $steps (dict "name" "clean-instrumented-target" "command" (list "/usr/bin/rm" "-r" "--" $instrumented)) -}}
+{{- if not $workspace -}}
+{{- $steps = append $steps (dict "name" "clean-instrumented-target" "command" (list "/usr/bin/rm" "-rf" "--" $instrumented)) -}}
 {{- end -}}
 {{- if and $workspace (not $peerWorkspace) -}}
 {{- $steps = concat $steps (list
@@ -202,8 +203,8 @@ spec:
             - {name: HOME, value: {{ $root | quote }}}
             - {name: TMPDIR, value: {{ printf "%s/tmp" $root | quote }}}
             - {name: CARGO_HOME, value: {{ printf "%s/cargo" $root | quote }}}
-            - {name: CARGO_TARGET_DIR, value: {{ ternary (printf "%s/target/%s" $root (default "ci" $owner)) (printf "%s/target" $root) (eq $layout "peers") | quote }}}
-            {{- if and $cratePeer (eq .name "coverage") }}
+            - {name: CARGO_TARGET_DIR, value: {{ printf "%s/target" $root | quote }}}
+            {{- if and (not $workspace) (eq .name "coverage") }}
             - {name: CARGO_LLVM_COV_TARGET_DIR, value: {{ $instrumented | quote }}}
             {{- end }}
             {{- if and $workspace (not $peerWorkspace) (eq .name "coverage") }}
