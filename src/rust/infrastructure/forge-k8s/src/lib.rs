@@ -15,6 +15,7 @@ pub mod error;
 pub mod helm;
 pub mod jetstream;
 pub mod k3s;
+pub mod mac_node;
 mod manager_draft;
 pub mod port;
 mod postgres_host_migration;
@@ -36,6 +37,12 @@ pub use bridge::{
 pub use config::{HelmConfig, K3sConfig, K8sConfig};
 pub use describe::K8sCommandCatalog;
 pub use error::K8sError;
+pub use mac_node::{
+    register_mac_node, MacKubeClientFactory, MacKubeClientRecipe, MacKubeRequest, MacKubeResponse,
+    MacNodeConfig, MacNodeFactories, MacNodeServer, MacNodeServerFactory, MacNodeServerRecipe,
+    MacRepoEgressConfig, MemoryMacKubeClient, TlsMacKubeClient, MAC_KUBE_CLIENT_BINDING,
+    MAC_NODE_GROUP_ID, MAC_NODE_SERVER_BINDING,
+};
 pub use port::{
     CliHelmClient, CliK3sClient, HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse,
     K3sRequest, K3sResponse, KubectlOutput, MemoryHttpProbeClient, NoopSleeper, Sleeper,

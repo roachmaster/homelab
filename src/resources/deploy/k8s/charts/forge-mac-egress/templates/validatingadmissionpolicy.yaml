@@ -1,0 +1,31 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: forge-mac-node-pod-scope-{{ .Values.nodeName }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/status"]
+  matchConditions:
+    - name: only-mac-node-principal
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:{{ .Values.namespace }}:{{ .Values.nodeServiceAccountName }}'
+  validations:
+    - expression: "object.spec.nodeName == '{{ .Values.nodeName }}'"
+      message: "B9 violation: mac-mini credential may only mutate status on pods assigned to spec.nodeName == mac-mini."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: forge-mac-node-pod-scope-{{ .Values.nodeName }}
+spec:
+  policyName: forge-mac-node-pod-scope-{{ .Values.nodeName }}
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Values.namespace }}

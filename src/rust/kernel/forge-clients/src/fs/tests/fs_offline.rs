@@ -1,4 +1,4 @@
-use crate::fs::{FsConfig, FsRequest, FsResponse, MemoryFsClient, SystemFsClient};
+use crate::fs::{FsConfig, FsError, FsRequest, FsResponse, MemoryFsClient, SystemFsClient};
 use forge_core::io_client::IoClient;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -173,4 +173,92 @@ fn offline_fs_clients_cover_memory_and_system_branches() {
         .execute(FsRequest::IsSymlink(dir.join("a/b/f.txt")))
         .unwrap();
     let _ = sys.execute(FsRequest::RemoveDirAll(dir)).unwrap();
+}
+
+#[test]
+fn rooted_fs_clients_contain_paths_and_refuse_traversal_or_symlink_escapes() {
+    let outbox = PathBuf::from("/Volumes/ForgeSSD/ide/bundles");
+    let mem = MemoryFsClient::with_config(FsConfig::with_root(&outbox));
+
+    // Relative paths resolve cleanly inside outbox.
+    mem.execute(FsRequest::WriteBytes {
+        path: PathBuf::from(".staging/homelab.part"),
+        bytes: b"bundle".to_vec(),
+    })
+    .unwrap();
+    mem.execute(FsRequest::Rename {
+        from: PathBuf::from(".staging/homelab.part"),
+        to: outbox.join("homelab-2ac697d8.bundle"),
+    })
+    .unwrap();
+    assert_eq!(
+        mem.execute(FsRequest::ReadBytes(PathBuf::from(
+            "homelab-2ac697d8.bundle"
+        )))
+        .unwrap(),
+        FsResponse::Bytes(b"bundle".to_vec())
+    );
+
+    // Temp dir with parent: None stays rooted inside outbox.
+    let FsResponse::Path(tmp) = mem
+        .execute(FsRequest::CreateTempDir {
+            parent: None,
+            prefix: "stage".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected FsResponse::Path");
+    };
+    assert!(tmp.starts_with(&outbox));
+
+    // Parent traversal, outside absolute path, and FindExecutable fail closed.
+    assert!(matches!(
+        mem.execute(FsRequest::ReadBytes(PathBuf::from("../homelab/Cargo.toml"))),
+        Err(FsError::Configuration(_))
+    ));
+    assert!(matches!(
+        mem.execute(FsRequest::WriteBytes {
+            path: PathBuf::from("/etc/passwd"),
+            bytes: b"no".to_vec(),
+        }),
+        Err(FsError::Configuration(_))
+    ));
+    assert!(matches!(
+        mem.execute(FsRequest::FindExecutable("git".into())),
+        Err(FsError::Configuration(_))
+    ));
+
+    // Symlinked subdirectory traversal fails closed in both MemoryFsClient and SystemFsClient.
+    mem.execute(FsRequest::SymlinkDir {
+        target: outbox.join("real_sub"),
+        link: outbox.join("link_sub"),
+    })
+    .unwrap();
+    assert!(matches!(
+        mem.execute(FsRequest::WriteBytes {
+            path: outbox.join("link_sub/escaped.txt"),
+            bytes: b"blocked".to_vec(),
+        }),
+        Err(FsError::Io(_))
+    ));
+
+    let scratch = temp_dir("forge-rooted-sys-fs");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let sys = SystemFsClient::new(FsConfig::with_root(&scratch));
+    sys.execute(FsRequest::WriteBytes {
+        path: PathBuf::from("mappings.txt"),
+        bytes: b"ok\n".to_vec(),
+    })
+    .unwrap();
+    assert_eq!(
+        sys.execute(FsRequest::ReadBytes(scratch.join("mappings.txt")))
+            .unwrap(),
+        FsResponse::Bytes(b"ok\n".to_vec())
+    );
+    assert!(matches!(
+        sys.execute(FsRequest::ReadBytes(PathBuf::from("/etc/hosts"))),
+        Err(FsError::Configuration(_))
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
 }

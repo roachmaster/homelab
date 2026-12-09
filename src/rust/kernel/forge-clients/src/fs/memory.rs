@@ -1,6 +1,6 @@
 //! In-memory filesystem `IoClient` test double for `forge-clients::fs`.
 
-use super::types::{valid_protected_report_path, FsError, FsRequest, FsResponse};
+use super::types::{valid_protected_report_path, FsConfig, FsError, FsRequest, FsResponse};
 use forge_core::io_client::IoClient;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -23,12 +23,24 @@ struct MemoryFsState {
 /// In-memory `FsRequest` `IoClient` double for deterministic testing without disk I/O.
 #[derive(Clone, Default, Debug)]
 pub struct MemoryFsClient {
+    config: FsConfig,
     state: Arc<Mutex<MemoryFsState>>,
 }
 
 impl MemoryFsClient {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_config(config: FsConfig) -> Self {
+        Self {
+            config,
+            state: Arc::new(Mutex::new(MemoryFsState::default())),
+        }
+    }
+
+    pub fn config(&self) -> &FsConfig {
+        &self.config
     }
 
     pub fn seed_file(&self, path: impl Into<PathBuf>, bytes: impl Into<Vec<u8>>) {
@@ -112,7 +124,10 @@ impl IoClient for MemoryFsClient {
     type Error = FsError;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let request = self.config.scope_request(request)?;
         let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        self.config
+            .check_request_symlinks(&request, |p| st.symlinks.contains_key(p))?;
         st.recorded.push(request.clone());
         match request {
             FsRequest::ReadBytes(path) => st
@@ -198,19 +213,25 @@ impl IoClient for MemoryFsClient {
                 max_bytes,
             } => publish_protected_report(&mut st, path, bytes, max_bytes),
             FsRequest::WriteBytes { path, bytes } => {
-                if let Some(parent) = path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        st.dirs.insert(parent.to_path_buf());
+                let mut cur = path.parent();
+                while let Some(parent) = cur {
+                    if parent.as_os_str().is_empty() {
+                        break;
                     }
+                    st.dirs.insert(parent.to_path_buf());
+                    cur = parent.parent();
                 }
                 st.files.insert(path, bytes);
                 Ok(FsResponse::Unit)
             }
             FsRequest::AppendBytes { path, bytes } => {
-                if let Some(parent) = path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        st.dirs.insert(parent.to_path_buf());
+                let mut cur = path.parent();
+                while let Some(parent) = cur {
+                    if parent.as_os_str().is_empty() {
+                        break;
                     }
+                    st.dirs.insert(parent.to_path_buf());
+                    cur = parent.parent();
                 }
                 st.files.entry(path).or_default().extend(bytes);
                 Ok(FsResponse::Unit)
@@ -230,11 +251,26 @@ impl IoClient for MemoryFsClient {
                     .files
                     .remove(&from)
                     .ok_or_else(|| FsError::NotFound(from.display().to_string()))?;
+                let mut cur = to.parent();
+                while let Some(parent) = cur {
+                    if parent.as_os_str().is_empty() {
+                        break;
+                    }
+                    st.dirs.insert(parent.to_path_buf());
+                    cur = parent.parent();
+                }
                 st.files.insert(to, bytes);
                 Ok(FsResponse::Unit)
             }
             FsRequest::CreateDirAll(path) => {
-                st.dirs.insert(path);
+                let mut cur = Some(path.as_path());
+                while let Some(dir) = cur {
+                    if dir.as_os_str().is_empty() {
+                        break;
+                    }
+                    st.dirs.insert(dir.to_path_buf());
+                    cur = dir.parent();
+                }
                 Ok(FsResponse::Unit)
             }
             FsRequest::RemoveFile(path) => {

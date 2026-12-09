@@ -1,0 +1,58 @@
+{{- if .Values.job.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Values.job.name }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: forge-mac-egress
+    forge/egress: google-drive
+spec:
+  backoffLimit: {{ .Values.job.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.job.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: {{ .Values.job.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: forge-mac-egress
+        forge/egress: google-drive
+      annotations:
+        forge.mac-egress/repos: {{ .Values.repos | quote }}
+    spec:
+      serviceAccountName: {{ .Values.workloadServiceAccountName }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
+      restartPolicy: Never
+      nodeSelector:
+        forge/node: {{ .Values.nodeName }}
+        forge/egress: google-drive
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: mac-egress
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: egress
+          image: {{ .Values.roleImage | quote }}
+          imagePullPolicy: Never
+          env:
+            - name: FORGE_EGRESS_REPOS
+              value: {{ .Values.repos | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: {{ .Values.readOnlyRootFilesystem }}
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+{{- end }}

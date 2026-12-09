@@ -10,6 +10,10 @@ description = "Kubernetes (k3s) and Helm capability over typed IoClient ports, p
 name = "forge-k8s"
 path = "src/bin/forge-k8s.rs"
 
+[[bin]]
+name = "forge-mac-node"
+path = "src/bin/forge-mac-node.rs"
+
 [features]
 default = []
 test-doubles = ["forge-clients/test-doubles"]

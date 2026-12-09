@@ -1,0 +1,34 @@
+createNamespace: true
+namespace: mac-egress
+leaseNamespace: kube-node-lease
+nodeName: mac-mini
+precreateNode: true
+
+nodeServiceAccountName: mac-mini-node
+workloadServiceAccountName: mac-egress-workload
+automountServiceAccountToken: false
+readOnlyRootFilesystem: true
+
+# Declarative role placeholder pinned by immutable sha256 digest (no container pull occurs on mac-mini).
+roleImage: "ghcr.io/homelab-forge/forge-mac-egress-role@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+# Comma-separated repository slugs configured on mac-mini (empty runs all node-configured repos).
+repos: "homelab,software-rf"
+
+job:
+  enabled: true
+  name: mac-egress-refresh
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+
+cronjob:
+  enabled: false
+  name: mac-egress-scheduled
+  schedule: "0 */6 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 0
+  activeDeadlineSeconds: 600

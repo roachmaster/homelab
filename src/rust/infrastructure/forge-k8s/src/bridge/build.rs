@@ -25,6 +25,7 @@ use crate::k3s::tasks::{
     K3sStatusTask, BASELINE_NAMESPACES,
 };
 use crate::load_balancer;
+use crate::mac_node::MacValidateConfigTask;
 use crate::mcp_release;
 use crate::port::{HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse, K3sRequest};
 use crate::verify::contract::HelmContractCheckTask;
@@ -623,6 +624,22 @@ where
             )
             .run(input)
             .map(K8sResponse::K3sLiveSmoke),
+            _ => unreachable!("bridge guarantees variant match"),
+        },
+    )?;
+    builder.register(
+        RouteKey::new(ROUTE_MAC_NODE_VALIDATE_CONFIG, CONTRACT_VERSION)?,
+        K8sKind::MacNodeValidateConfig,
+        |payload, ctx| match payload {
+            K8sPayload::MacNodeValidateConfig(path) => {
+                let cfg = MacValidateConfigTask::new(Arc::clone(&ctx.state.fs)).run(path)?;
+                Ok(K8sResponse::MacNodeConfigValidated {
+                    node_name: cfg.node_name,
+                    egress_namespace: cfg.egress_namespace,
+                    outbox_dir: cfg.outbox_dir,
+                    repos: cfg.repos.into_iter().map(|r| r.name).collect(),
+                })
+            }
             _ => unreachable!("bridge guarantees variant match"),
         },
     )?;

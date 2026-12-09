@@ -31,6 +31,12 @@ impl IoClient for SystemFsClient {
     type Error = FsError;
 
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let request = self.config.scope_request(request)?;
+        self.config.check_request_symlinks(&request, |p| {
+            fs::symlink_metadata(p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+        })?;
         match request {
             FsRequest::ReadBytes(path) => match fs::read(&path) {
                 Ok(bytes) => Ok(FsResponse::Bytes(bytes)),
