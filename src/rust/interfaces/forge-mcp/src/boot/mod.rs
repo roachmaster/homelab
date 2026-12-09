@@ -1,2 +1,6 @@
 //! Public registrar for the portable contract.
-pub use crate::api::boot::*;
+
+#[path = "../api/boot/mod.rs"]
+mod api_boot;
+
+pub use api_boot::*;

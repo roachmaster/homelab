@@ -63,9 +63,37 @@ fn diagnostic() -> Value {
     })
 }
 
+fn has_trusted_ancestors(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let euid = geteuid().as_raw();
+    path.is_absolute()
+        && path.ancestors().all(|dir| {
+            let Ok(info) = std::fs::symlink_metadata(dir) else {
+                return false;
+            };
+            let writable = info.mode() & 0o022 != 0;
+            let sticky = info.uid() == 0 && info.mode() & 0o1000 != 0;
+            info.is_dir() && (info.uid() == 0 || info.uid() == euid) && (!writable || sticky)
+        })
+}
+
+fn trusted_temp_dir() -> PathBuf {
+    let default = std::env::temp_dir();
+    let candidate = std::fs::canonicalize(&default).unwrap_or_else(|_| default.clone());
+    if has_trusted_ancestors(&candidate) {
+        return candidate;
+    }
+    let var_tmp = PathBuf::from("/var/tmp");
+    let var_tmp_canon = std::fs::canonicalize(&var_tmp).unwrap_or(var_tmp);
+    if has_trusted_ancestors(&var_tmp_canon) {
+        return var_tmp_canon;
+    }
+    default
+}
+
 #[test]
 fn record_withholds_then_expires() {
-    let root = std::env::temp_dir().join(format!("forge-cooldown-{}", Uuid::new_v4().simple()));
+    let root = trusted_temp_dir().join(format!("forge-cooldown-{}", Uuid::new_v4().simple()));
     let now = Arc::new(std::sync::Mutex::new(1_000.0f64));
     let clock: CooldownClock = {
         let now = Arc::clone(&now);
