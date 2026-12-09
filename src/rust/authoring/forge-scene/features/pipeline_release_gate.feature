@@ -11,25 +11,25 @@ Feature: Release is gated on a full end-to-end test of the shipped artifact
   source-tree pass.
 
   Scenario: The full end-to-end test runs against the built portal
-    Given a release candidate can enter the release gate after passing the real-external stage
+    Given a release candidate has passed the real-external stage
     When the release gate runs
     Then the full end-to-end test exercises the built portal
     And the source tree is not the thing under test
 
   Scenario: The full end-to-end test runs against the binaries used in the PATH
-    Given a release candidate can enter the release gate after passing the real-external stage
+    Given a release candidate has passed the real-external stage
     When the release gate runs
     Then the full end-to-end test exercises the binaries as installed in the PATH
     And it invokes them the way a user of the release would
 
   Scenario: A failing artifact end-to-end test blocks the release
-    Given the full end-to-end test can fail against the built artifact
+    Given the full end-to-end test fails against the built artifact
     When the release gate reports its result
     Then the release does not proceed
     And a green source tree does not override the artifact failure
 
   Scenario: The release proceeds only after the artifact end-to-end passes
-    Given the full end-to-end test can pass against the portal build and the PATH binaries
+    Given the full end-to-end test passes against the portal build and the PATH binaries
     When the release gate completes
     Then the release proceeds
     And the passing artifact is the artifact that ships
