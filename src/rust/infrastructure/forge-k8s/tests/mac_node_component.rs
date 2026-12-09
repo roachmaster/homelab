@@ -12,17 +12,19 @@ use forge_clients::{register as register_clients, FacadeConfig};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
+use forge_k8s::error::K8sError;
 use forge_k8s::mac_node::{
     parse_mappings_txt, register_mac_node, BundleMappingEntry, FixedMacClock, MacAssignedPod,
-    MacEventType, MacKubeRequest, MacNodeCapacity, MacNodeConfig, MacNodeLeaseSpec, MacNodeServer,
-    MacPodOutcome, MacPodPhase, MacPodStatusPatch, MacRepoEgressConfig, MemoryMacKubeClient,
-    EGRESS_GOOGLE_DRIVE, LABEL_FORGE_EGRESS, LABEL_FORGE_NODE, MAC_NODE_GROUP_ID,
-    MAPPINGS_FILENAME, STAGING_DIRNAME, TAINT_DEDICATED_EFFECT, TAINT_DEDICATED_KEY,
-    TAINT_DEDICATED_VALUE,
+    MacEventType, MacKubeRequest, MacKubeResponse, MacNodeCapacity, MacNodeConfig,
+    MacNodeLeaseSpec, MacNodeServer, MacPodOutcome, MacPodPhase, MacPodStatusPatch,
+    MacRepoEgressConfig, MemoryMacKubeClient, EGRESS_GOOGLE_DRIVE, LABEL_FORGE_EGRESS,
+    LABEL_FORGE_NODE, MAC_NODE_GROUP_ID, MAPPINGS_FILENAME, STAGING_DIRNAME,
+    TAINT_DEDICATED_EFFECT, TAINT_DEDICATED_KEY, TAINT_DEDICATED_VALUE,
 };
 use forge_k8s::port::NoopSleeper;
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const HOMELAB_SHA: &str = "2ac697d817193f7350b7e19fe3cded453d66d8b3";
@@ -779,4 +781,151 @@ fn lease_renews_independently_during_slow_egress_execution() {
         mid_flight_renewals >= 1,
         "expected >= 1 independent RenewLease while egress pod was Running, got {mid_flight_renewals}"
     );
+}
+
+#[derive(Clone)]
+struct FlakyKubeClient {
+    inner: MemoryMacKubeClient,
+    injected_errors: Arc<Mutex<VecDeque<K8sError>>>,
+}
+
+impl IoClient for FlakyKubeClient {
+    type Request = MacKubeRequest;
+    type Response = MacKubeResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        if let Some(err) = self
+            .injected_errors
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pop_front()
+        {
+            return Err(err);
+        }
+        self.inner.execute(request)
+    }
+}
+
+#[test]
+fn serve_resilient_recovers_from_transient_http_probe_blips_and_fails_closed_on_admission() {
+    let cfg = sample_config();
+    let base_kube = MemoryMacKubeClient::new();
+    let flaky = FlakyKubeClient {
+        inner: base_kube.clone(),
+        injected_errors: Arc::new(Mutex::new(VecDeque::from([
+            K8sError::HttpProbe("transient LAN link down during startup".into()),
+            K8sError::HttpProbe("transient K3s API restart during lease renewal".into()),
+        ]))),
+    };
+    let proc = MemoryProcessClient::new();
+    let outbox_fs = MemoryFsClient::with_config(FsConfig::with_root(cfg.resolved_outbox_dir()));
+    let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(MemoryFsClient::new()));
+    let server = MacNodeServer::with_clock(
+        cfg.clone(),
+        flaky,
+        Arc::new(ProcessService::from_io(proc)),
+        Arc::new(FsService::from_io(outbox_fs)),
+        host_fs.clone(),
+        Arc::new(FixedMacClock::new(1_796_739_339)),
+    );
+
+    let (startup, turns) = server.serve_resilient(Some(1), 3, &NoopSleeper).unwrap();
+    assert_eq!(startup.node_name, "mac-mini");
+    assert_eq!(turns.len(), 1);
+    assert!(base_kube.is_node_ready("mac-mini"));
+
+    // Permanent Admission error must NEVER be retried silently.
+    let denied_kube = FlakyKubeClient {
+        inner: MemoryMacKubeClient::new(),
+        injected_errors: Arc::new(Mutex::new(VecDeque::from([K8sError::Admission(
+            "403 Forbidden".into(),
+        )]))),
+    };
+    let denied_server = MacNodeServer::new(
+        cfg,
+        denied_kube,
+        Arc::new(ProcessService::from_io(MemoryProcessClient::new())),
+        Arc::new(FsService::from_io(MemoryFsClient::new())),
+        host_fs,
+    );
+    let err = denied_server
+        .serve_resilient(Some(1), 5, &NoopSleeper)
+        .unwrap_err();
+    assert!(matches!(err, K8sError::Admission(_)));
+}
+
+#[derive(Clone)]
+struct FailOnceOnStartedEventKubeClient {
+    inner: MemoryMacKubeClient,
+    fail_once: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl IoClient for FailOnceOnStartedEventKubeClient {
+    type Request = MacKubeRequest;
+    type Response = MacKubeResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        if matches!(&request, MacKubeRequest::EmitEvent(ev) if ev.reason == "Started")
+            && self
+                .fail_once
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(K8sError::HttpProbe(
+                "transient K3s API disconnect after patching Running".into(),
+            ));
+        }
+        self.inner.execute(request)
+    }
+}
+
+#[test]
+fn serve_resilient_recovers_orphaned_running_pod_after_transient_mid_pod_api_blip() {
+    let cfg = sample_config();
+    let base_kube = MemoryMacKubeClient::scoped(
+        cfg.node_name.clone(),
+        cfg.egress_namespace.clone(),
+        cfg.lease_namespace.clone(),
+    );
+    base_kube.seed_pod(MacAssignedPod {
+        name: "mid-pod-blip".into(),
+        namespace: "mac-egress".into(),
+        uid: "uid-mid-blip".into(),
+        resource_version: "1".into(),
+        node_name: "mac-mini".into(),
+        container_name: "egress".into(),
+        phase: MacPodPhase::Pending,
+        deletion_timestamp: None,
+        tolerates_mac_egress: true,
+        requested_repos: vec!["homelab".into()],
+    });
+    let flaky = FailOnceOnStartedEventKubeClient {
+        inner: base_kube.clone(),
+        fail_once: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    };
+    let outbox_fs = MemoryFsClient::with_config(FsConfig::with_root(cfg.resolved_outbox_dir()));
+    let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(MemoryFsClient::new()));
+    let server = MacNodeServer::with_clock(
+        cfg,
+        flaky,
+        Arc::new(ProcessService::from_io(MemoryProcessClient::new())),
+        Arc::new(FsService::from_io(outbox_fs)),
+        host_fs,
+        Arc::new(FixedMacClock::new(1_796_739_339)),
+    );
+
+    let (_startup, turns) = server.serve_resilient(Some(1), 3, &NoopSleeper).unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        base_kube.pod("mac-egress", "mid-pod-blip").unwrap().phase,
+        MacPodPhase::Failed
+    );
+    let patches = base_kube.status_patches();
+    assert_eq!(patches.len(), 2);
+    assert!(matches!(patches[0].outcome, MacPodOutcome::Running { .. }));
+    assert!(matches!(
+        &patches[1].outcome,
+        MacPodOutcome::Failed { reason, .. } if reason == "NodeRestarted"
+    ));
 }

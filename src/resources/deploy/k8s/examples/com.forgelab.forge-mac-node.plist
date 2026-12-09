@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.forgelab.forge-mac-node</string>
+  <key>UserName</key>
+  <string>leonardorocha</string>
+  <key>GroupName</key>
+  <string>staff</string>
+  <key>InitGroups</key>
+  <true/>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/forge-mac-node</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>/Users/leonardorocha/.config/forge-mac-node/mac-node.yaml</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Volumes/ForgeSSD/ide/bundles</string>
+  <key>KeepAlive</key>
+  <dict>
+    <key>PathState</key>
+    <dict>
+      <key>/Volumes/ForgeSSD/ide/bundles</key>
+      <true/>
+    </dict>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/leonardorocha/.local/state/forge-mac-node/stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/leonardorocha/.local/state/forge-mac-node/stderr.log</string>
+</dict>
+</plist>

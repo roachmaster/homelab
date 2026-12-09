@@ -445,6 +445,25 @@ fn bridge_route_validates_mac_node_config_and_denies_unauthorized_callers_with_z
 }
 
 #[test]
+fn checked_in_launchdaemon_plist_enforces_tn3179_system_daemon_and_outbox_pathstate() {
+    let plist_path =
+        repo_root().join("src/resources/deploy/k8s/examples/com.forgelab.forge-mac-node.plist");
+    let raw = std::fs::read_to_string(&plist_path).expect("LaunchDaemon plist example must exist");
+
+    // Must target root-owned /usr/local/bin binary, explicit UserName/GroupName/InitGroups,
+    // expanded absolute paths (no `~`), and KeepAlive PathState on /Volumes/ForgeSSD/ide/bundles.
+    assert!(raw.contains("<string>com.forgelab.forge-mac-node</string>"));
+    assert!(raw.contains("<key>UserName</key>"));
+    assert!(raw.contains("<key>GroupName</key>"));
+    assert!(raw.contains("<key>InitGroups</key>\n  <true/>"));
+    assert!(raw.contains("<string>/usr/local/bin/forge-mac-node</string>"));
+    assert!(raw.contains("<key>PathState</key>"));
+    assert!(raw.contains("<key>/Volumes/ForgeSSD/ide/bundles</key>\n      <true/>"));
+    assert!(!raw.contains("~/."));
+    assert!(!raw.contains("LaunchAgents"));
+}
+
+#[test]
 fn build_node_object_json_preserves_pod_cidrs_and_metadata_on_update_and_is_minimal_on_create() {
     let spec = MacNodeSpec {
         node_name: "mac-mini".into(),
