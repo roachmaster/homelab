@@ -103,7 +103,7 @@ pub(crate) fn containerfile(
     validate_image(base, image, workdir)?;
     let mut builder = String::new();
     let steps = match recipe {
-        ImageRecipe::Base => "",
+        ImageRecipe::Base => "RUN [\"apt-get\", \"update\"]\nRUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\"]\nRUN [\"apt-get\", \"clean\"]\n",
         ImageRecipe::ProxyBase
             if base.starts_with("docker.io/library/rust@")
                 && image.starts_with("localhost/forge-base:") =>
@@ -497,8 +497,11 @@ mod tests {
         };
         let rendered = String::from_utf8(bytes).unwrap();
         assert!(rendered.starts_with(&format!("FROM {}\n", image.from)));
-        assert!(rendered.ends_with("WORKDIR /workspace\n"));
-        assert!(!rendered.contains("RUN "));
+        assert!(rendered.contains("WORKDIR /workspace\n"));
+        assert!(rendered.contains(
+            "RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\"]"
+        ));
+        assert!(!rendered.contains("RUN apt"));
         assert!(validate_image(&image.from, &image.name, "/workspace\nRUN id").is_err());
         assert!(validate_image("docker.io/library/rust", &image.name, "/workspace").is_err());
     }
