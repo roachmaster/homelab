@@ -356,8 +356,9 @@ impl IoClient for TlsMacKubeClient {
     }
 }
 
-/// Construct or merge a Kubernetes `v1/Node` JSON document preserving `resourceVersion`.
-pub(crate) fn build_node_object_json(spec: &MacNodeSpec, existing: Option<&Value>) -> Value {
+/// Construct or merge a Kubernetes `v1/Node` JSON document preserving `resourceVersion`,
+/// existing annotations, and immutable `spec.podCIDR` / `spec.podCIDRs` when updating.
+pub fn build_node_object_json(spec: &MacNodeSpec, existing: Option<&Value>) -> Value {
     let mut labels = existing
         .and_then(|v| v["metadata"]["labels"].as_object())
         .cloned()
@@ -381,23 +382,38 @@ pub(crate) fn build_node_object_json(spec: &MacNodeSpec, existing: Option<&Value
     let mut metadata = serde_json::Map::new();
     metadata.insert("name".into(), Value::String(spec.node_name.clone()));
     metadata.insert("labels".into(), Value::Object(labels));
+    if let Some(annotations) = existing.and_then(|v| v["metadata"]["annotations"].as_object()) {
+        metadata.insert("annotations".into(), Value::Object(annotations.clone()));
+    }
     if let Some(rv) = existing.and_then(|v| v["metadata"]["resourceVersion"].as_str()) {
         metadata.insert("resourceVersion".into(), Value::String(rv.to_string()));
     }
+
+    let mut node_spec = serde_json::Map::new();
+    if let Some(existing_spec) = existing.and_then(|v| v["spec"].as_object()) {
+        if let Some(pod_cidr) = existing_spec.get("podCIDR").filter(|v| !v.is_null()) {
+            node_spec.insert("podCIDR".into(), pod_cidr.clone());
+        }
+        if let Some(pod_cidrs) = existing_spec.get("podCIDRs").filter(|v| !v.is_null()) {
+            node_spec.insert("podCIDRs".into(), pod_cidrs.clone());
+        }
+    }
+    node_spec.insert(
+        "taints".into(),
+        json!([
+            {
+                "key": spec.taint.key,
+                "value": spec.taint.value,
+                "effect": spec.taint.effect,
+            }
+        ]),
+    );
 
     json!({
         "apiVersion": "v1",
         "kind": "Node",
         "metadata": Value::Object(metadata),
-        "spec": {
-            "taints": [
-                {
-                    "key": spec.taint.key,
-                    "value": spec.taint.value,
-                    "effect": spec.taint.effect,
-                }
-            ]
-        }
+        "spec": Value::Object(node_spec),
     })
 }
 

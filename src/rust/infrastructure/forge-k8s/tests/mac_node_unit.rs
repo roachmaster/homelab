@@ -20,13 +20,16 @@ use forge_k8s::bridge::{
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
-use forge_k8s::mac_node::kube_api::parse_assigned_pods_json;
+use forge_k8s::mac_node::kube_api::{build_node_object_json, parse_assigned_pods_json};
 use forge_k8s::mac_node::{
     format_mappings_txt, format_unix_rfc3339, format_unix_rfc3339_micro, parse_mappings_txt,
-    BundleMappingEntry, MacNodeCapacity, MacNodeConfig, MacPodPhase, MacRepoEgressConfig,
-    DEFAULT_MAC_EGRESS_NAMESPACE, DEFAULT_MAC_NODE_NAME,
+    BundleMappingEntry, MacNodeCapacity, MacNodeConfig, MacNodeSpec, MacNodeTaint, MacPodPhase,
+    MacRepoEgressConfig, DEFAULT_MAC_EGRESS_NAMESPACE, DEFAULT_MAC_NODE_NAME,
+    EGRESS_GOOGLE_DRIVE, LABEL_FORGE_EGRESS, LABEL_FORGE_NODE,
 };
 use forge_k8s::port::MemoryHttpProbeClient;
+use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -438,5 +441,108 @@ fn bridge_route_validates_mac_node_config_and_denies_unauthorized_callers_with_z
             outbox_dir: PathBuf::from("/Volumes/ForgeSSD/ide/bundles"),
             repos: vec!["homelab".into(), "software-rf".into()],
         }
+    );
+}
+
+#[test]
+fn build_node_object_json_preserves_pod_cidrs_and_metadata_on_update_and_is_minimal_on_create() {
+    let spec = MacNodeSpec {
+        node_name: "mac-mini".into(),
+        labels: BTreeMap::from([
+            (LABEL_FORGE_NODE.to_string(), "mac-mini".to_string()),
+            (
+                LABEL_FORGE_EGRESS.to_string(),
+                EGRESS_GOOGLE_DRIVE.to_string(),
+            ),
+        ]),
+        taint: MacNodeTaint::dedicated_mac_egress(),
+        capacity: MacNodeCapacity::default(),
+        os: "darwin".into(),
+        arch: "arm64".into(),
+        kubelet_version: "v1.31.0-forge-mac-stage1".into(),
+        timestamp_rfc3339: "2026-12-09T12:00:00Z".into(),
+    };
+
+    // Case 1: Precreated Node with Helm labels/annotations and node-controller podCIDRs.
+    let existing = json!({
+        "apiVersion": "v1",
+        "kind": "Node",
+        "metadata": {
+            "name": "mac-mini",
+            "resourceVersion": "42",
+            "labels": {
+                "app.kubernetes.io/managed-by": "Helm",
+                "forge/node": "mac-mini"
+            },
+            "annotations": {
+                "meta.helm.sh/release-name": "forge-mac-egress",
+                "meta.helm.sh/release-namespace": "mac-egress"
+            }
+        },
+        "spec": {
+            "podCIDR": "10.42.1.0/24",
+            "podCIDRs": ["10.42.1.0/24"],
+            "taints": [
+                {
+                    "key": "dedicated",
+                    "value": "mac-egress",
+                    "effect": "NoSchedule"
+                }
+            ]
+        }
+    });
+
+    let put_doc = build_node_object_json(&spec, Some(&existing));
+    assert_eq!(put_doc["metadata"]["resourceVersion"], "42");
+    assert_eq!(
+        put_doc["metadata"]["labels"]["app.kubernetes.io/managed-by"],
+        "Helm"
+    );
+    assert_eq!(put_doc["metadata"]["labels"]["forge/node"], "mac-mini");
+    assert_eq!(
+        put_doc["metadata"]["labels"]["forge/egress"],
+        EGRESS_GOOGLE_DRIVE
+    );
+    assert_eq!(
+        put_doc["metadata"]["labels"]["kubernetes.io/os"],
+        "darwin"
+    );
+    assert_eq!(
+        put_doc["metadata"]["annotations"]["meta.helm.sh/release-name"],
+        "forge-mac-egress"
+    );
+    assert_eq!(
+        put_doc["metadata"]["annotations"]["meta.helm.sh/release-namespace"],
+        "mac-egress"
+    );
+    assert_eq!(put_doc["spec"]["podCIDR"], "10.42.1.0/24");
+    assert_eq!(put_doc["spec"]["podCIDRs"], json!(["10.42.1.0/24"]));
+    assert_eq!(
+        put_doc["spec"]["taints"],
+        json!([{
+            "key": "dedicated",
+            "value": "mac-egress",
+            "effect": "NoSchedule",
+        }])
+    );
+
+    // Case 2: No existing Node -> minimal POST body without resourceVersion, annotations, or podCIDR(s).
+    let post_doc = build_node_object_json(&spec, None);
+    assert!(post_doc["metadata"].get("resourceVersion").is_none());
+    assert!(post_doc["metadata"].get("annotations").is_none());
+    assert!(post_doc["spec"].get("podCIDR").is_none());
+    assert!(post_doc["spec"].get("podCIDRs").is_none());
+    assert_eq!(post_doc["metadata"]["labels"]["forge/node"], "mac-mini");
+    assert_eq!(
+        post_doc["metadata"]["labels"]["kubernetes.io/hostname"],
+        "mac-mini"
+    );
+    assert_eq!(
+        post_doc["spec"]["taints"],
+        json!([{
+            "key": "dedicated",
+            "value": "mac-egress",
+            "effect": "NoSchedule",
+        }])
     );
 }
