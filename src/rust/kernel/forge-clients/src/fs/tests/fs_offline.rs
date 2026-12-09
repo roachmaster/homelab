@@ -262,3 +262,75 @@ fn rooted_fs_clients_contain_paths_and_refuse_traversal_or_symlink_escapes() {
     ));
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+#[test]
+fn rooted_copy_tree_refuses_descendant_destination_symlinks_in_memory_and_system() {
+    // 1. MemoryFsClient refuses CopyTreeFollowRoot when a descendant destination file or dir is symlinked.
+    let mem_root = PathBuf::from("/virt/outbox");
+    let mem = MemoryFsClient::with_config(FsConfig::with_root(&mem_root));
+    mem.execute(FsRequest::WriteBytes {
+        path: PathBuf::from("src/sub/file.txt"),
+        bytes: b"new-bytes".to_vec(),
+    })
+    .unwrap();
+    mem.execute(FsRequest::SymlinkDir {
+        target: mem_root.join("outside_target.txt"),
+        link: mem_root.join("dst/sub/file.txt"),
+    })
+    .unwrap();
+    assert!(matches!(
+        mem.execute(FsRequest::CopyTreeFollowRoot {
+            from: PathBuf::from("src"),
+            to: PathBuf::from("dst"),
+            skip_names: vec![],
+        }),
+        Err(FsError::Io(_))
+    ));
+
+    // 2. SystemFsClient refuses descendant file and directory symlinks pointing outside fs.root.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let base = temp_dir("forge-rooted-copy-tree");
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("src/nested")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("src/nested/payload.txt"), b"overwrite-attempt").unwrap();
+
+        let outside_file = outside.join("secret.txt");
+        std::fs::write(&outside_file, b"protected").unwrap();
+
+        // Case A: descendant destination file is a symlink pointing outside fs.root.
+        std::fs::create_dir_all(root.join("dst_file/nested")).unwrap();
+        symlink(&outside_file, root.join("dst_file/nested/payload.txt")).unwrap();
+
+        let sys = SystemFsClient::new(FsConfig::with_root(&root));
+        assert!(matches!(
+            sys.execute(FsRequest::CopyTreeFollowRoot {
+                from: PathBuf::from("src"),
+                to: PathBuf::from("dst_file"),
+                skip_names: vec![],
+            }),
+            Err(FsError::Io(_))
+        ));
+        assert_eq!(std::fs::read(&outside_file).unwrap(), b"protected");
+
+        // Case B: descendant destination subdirectory is a symlink pointing outside fs.root.
+        std::fs::create_dir_all(root.join("dst_dir")).unwrap();
+        symlink(&outside, root.join("dst_dir/nested")).unwrap();
+        assert!(matches!(
+            sys.execute(FsRequest::CopyTreeFollowRoot {
+                from: PathBuf::from("src"),
+                to: PathBuf::from("dst_dir"),
+                skip_names: vec![],
+            }),
+            Err(FsError::Io(_))
+        ));
+        assert!(!outside.join("payload.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

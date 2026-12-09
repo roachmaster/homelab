@@ -10,7 +10,7 @@ use forge_clients::process::{
 };
 use forge_core::task::Task;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -147,12 +147,14 @@ fn cleared_git_env(ssh_command: Option<String>) -> EnvPolicy {
     }
 }
 
-pub(crate) fn build_ssh_command(ssh_program: &str, repo: &MacRepoEgressConfig) -> String {
+pub(crate) fn build_ssh_command(config: &MacNodeConfig, repo: &MacRepoEgressConfig) -> String {
+    let key_path = config.resolved_repo_ssh_deploy_key_path(repo);
+    let known_hosts_path = config.resolved_repo_known_hosts_path(repo);
     format!(
         "{} -i {} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={}",
-        ssh_program,
-        repo.ssh_deploy_key_path.display(),
-        repo.known_hosts_path.display()
+        config.ssh_program,
+        key_path.display(),
+        known_hosts_path.display()
     )
 }
 
@@ -254,24 +256,28 @@ impl Task for EgressFetchTask {
     type Error = K8sError;
 
     fn run(&self, repo: Self::Input) -> Result<Self::Output, Self::Error> {
-        if !self.host_fs.is_file(repo.ssh_deploy_key_path.clone())? {
+        let ssh_deploy_key_path = self.config.resolved_repo_ssh_deploy_key_path(&repo);
+        let known_hosts_path = self.config.resolved_repo_known_hosts_path(&repo);
+        let mirror_path = self.config.resolved_repo_mirror_path(&repo);
+
+        if !self.host_fs.is_file(ssh_deploy_key_path.clone())? {
             return Err(K8sError::Config(format!(
                 "missing Mac-local SSH deploy key for `{}` at `{}`",
                 repo.name,
-                repo.ssh_deploy_key_path.display()
+                ssh_deploy_key_path.display()
             )));
         }
-        if !self.host_fs.is_file(repo.known_hosts_path.clone())? {
+        if !self.host_fs.is_file(known_hosts_path.clone())? {
             return Err(K8sError::Config(format!(
                 "missing Mac-local SSH known_hosts for `{}` at `{}`",
                 repo.name,
-                repo.known_hosts_path.display()
+                known_hosts_path.display()
             )));
         }
-        let ssh_cmd = build_ssh_command(&self.config.ssh_program, &repo);
+        let ssh_cmd = build_ssh_command(&self.config, &repo);
         let fetch_req = build_git_process_request(
             &self.config.git_program,
-            &repo.mirror_path,
+            &mirror_path,
             &[
                 "fetch",
                 "--prune",
@@ -292,7 +298,7 @@ impl Task for EgressFetchTask {
 
         let rev_req = build_git_process_request(
             &self.config.git_program,
-            &repo.mirror_path,
+            &mirror_path,
             &["rev-parse", "HEAD"],
             None,
             self.config.git_timeout_secs,
@@ -361,11 +367,12 @@ impl Task for EgressBundleTask {
         };
         let staged_name = format!("{}-{short_sha}-{safe_token}.bundle.part", input.repo.name);
         let staged_rel_path = PathBuf::from(STAGING_DIRNAME).join(staged_name);
-        let staged_abs_path = self.config.outbox_dir.join(&staged_rel_path);
+        let staged_abs_path = self.config.resolved_outbox_dir().join(&staged_rel_path);
+        let mirror_path = self.config.resolved_repo_mirror_path(&input.repo);
 
         let bundle_req = build_git_process_request(
             &self.config.git_program,
-            &input.repo.mirror_path,
+            &mirror_path,
             &[
                 "--no-replace-objects",
                 "-c",
@@ -437,9 +444,10 @@ impl EgressVerifyTask {
 
     fn verify_inner(&self, staged: &EgressBundleOutput) -> Result<(), String> {
         let staged_arg = staged.staged_abs_path.to_string_lossy().into_owned();
+        let quarantine_dir = self.config.resolved_quarantine_dir();
         let verify_req = build_git_process_request(
             &self.config.git_program,
-            &self.config.quarantine_dir,
+            &quarantine_dir,
             &["bundle", "verify", &staged_arg],
             None,
             self.config.git_timeout_secs,
@@ -453,7 +461,7 @@ impl EgressVerifyTask {
 
         let heads_req = build_git_process_request(
             &self.config.git_program,
-            &self.config.quarantine_dir,
+            &quarantine_dir,
             &["bundle", "list-heads", &staged_arg],
             None,
             self.config.git_timeout_secs,
@@ -603,18 +611,20 @@ impl Task for EgressMappingsTask {
             to: mappings_path,
         })?;
 
-        // Prune superseded `<repo>-*.bundle` files only AFTER `mappings.txt` points at the new bundle.
+        // Prune superseded `<repo>-<8-hex>.bundle` files only AFTER `mappings.txt` points at
+        // the new bundle, and never delete any bundle still referenced by merged `mappings.txt`.
+        let active_bundles: BTreeSet<&str> = ordered.iter().map(|e| e.bundle.as_str()).collect();
         if let Ok(entries) = self.outbox_fs.list_dir(PathBuf::from(".")) {
             for file in entries {
-                if !file.ends_with(".bundle") {
+                if active_bundles.contains(file.as_str()) {
                     continue;
                 }
                 for (repo, active_bundle) in &updated_names {
-                    let prefix = format!("{repo}-");
-                    if file.starts_with(&prefix) && &file != active_bundle {
+                    if is_repo_bundle_filename(&file, repo) && &file != active_bundle {
                         let _ = self
                             .outbox_fs
                             .execute(FsRequest::RemoveFile(PathBuf::from(&file)));
+                        break;
                     }
                 }
             }
@@ -622,6 +632,19 @@ impl Task for EgressMappingsTask {
 
         Ok(ordered)
     }
+}
+
+fn is_repo_bundle_filename(file: &str, repo: &str) -> bool {
+    let Some(rest) = file.strip_prefix(repo) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_prefix('-') else {
+        return false;
+    };
+    let Some(sha8) = rest.strip_suffix(".bundle") else {
+        return false;
+    };
+    sha8.len() == 8 && sha8.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Full Stage-0 egress role (`fetch` -> `bundle` -> `verify` -> `publish` -> `mappings`)

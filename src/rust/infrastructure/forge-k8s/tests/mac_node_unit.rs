@@ -38,13 +38,15 @@ fn repo_root() -> PathBuf {
 fn valid_sample_config() -> MacNodeConfig {
     MacNodeConfig {
         api_server_url: "https://192.168.4.162:6443".to_string(),
-        ca_cert_path: PathBuf::from("/Users/leonardo/.config/forge-mac-node/k3s-ca.crt"),
-        bearer_token_path: PathBuf::from("/Users/leonardo/.config/forge-mac-node/mac-mini.token"),
+        mac_base_path: PathBuf::from("/Users/leonardo"),
+        volume_base_path: PathBuf::from("/Volumes/ForgeSSD"),
+        ca_cert_path: PathBuf::from(".config/forge-mac-node/k3s-ca.crt"),
+        bearer_token_path: PathBuf::from(".config/forge-mac-node/mac-mini.token"),
         node_name: DEFAULT_MAC_NODE_NAME.to_string(),
         egress_namespace: DEFAULT_MAC_EGRESS_NAMESPACE.to_string(),
         lease_namespace: "kube-node-lease".to_string(),
-        outbox_dir: PathBuf::from("/Volumes/ForgeSSD/ide/bundles"),
-        quarantine_dir: PathBuf::from("/Volumes/ForgeSSD/ide/quarantine/empty-verify.git"),
+        outbox_dir: PathBuf::from("ide/bundles"),
+        quarantine_dir: PathBuf::from("ide/quarantine/empty-verify.git"),
         git_program: "/usr/bin/git".to_string(),
         ssh_program: "/usr/bin/ssh".to_string(),
         arch: "arm64".to_string(),
@@ -58,20 +60,16 @@ fn valid_sample_config() -> MacNodeConfig {
             MacRepoEgressConfig {
                 name: "homelab".to_string(),
                 remote_url: "git@github.com:roachmaster/homelab.git".to_string(),
-                mirror_path: PathBuf::from("/Volumes/ForgeSSD/ide/mirrors/homelab.git"),
-                ssh_deploy_key_path: PathBuf::from(
-                    "/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519",
-                ),
-                known_hosts_path: PathBuf::from("/Users/leonardo/.ssh/known_hosts"),
+                mirror_path: PathBuf::from("ide/mirrors/homelab.git"),
+                ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_homelab_ed25519"),
+                known_hosts_path: PathBuf::from(".ssh/known_hosts"),
             },
             MacRepoEgressConfig {
                 name: "software-rf".to_string(),
                 remote_url: "git@github.com:roachmaster/software-rf.git".to_string(),
-                mirror_path: PathBuf::from("/Volumes/ForgeSSD/ide/mirrors/software-rf.git"),
-                ssh_deploy_key_path: PathBuf::from(
-                    "/Users/leonardo/.ssh/forge_mac_egress_software_rf_ed25519",
-                ),
-                known_hosts_path: PathBuf::from("/Users/leonardo/.ssh/known_hosts"),
+                mirror_path: PathBuf::from("ide/mirrors/software-rf.git"),
+                ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_software_rf_ed25519"),
+                known_hosts_path: PathBuf::from(".ssh/known_hosts"),
             },
         ],
     }
@@ -84,29 +82,87 @@ fn mac_node_example_yaml_validates_and_enforces_per_repo_ssh_deploy_key_rules() 
     let parsed = MacNodeConfig::from_yaml_str(&raw).expect("example mac-node YAML must validate");
     assert_eq!(parsed, valid_sample_config());
 
-    // Missing ssh_deploy_key_path in YAML must fail deserialization immediately.
-    let missing_key_yaml = raw.replace(
-        "ssh_deploy_key_path: \"/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519\"\n",
-        "",
+    // Base path + relative path resolution for Mac-local and external-volume paths.
+    assert_eq!(
+        parsed.resolved_ca_cert_path(),
+        PathBuf::from("/Users/leonardo/.config/forge-mac-node/k3s-ca.crt")
     );
+    assert_eq!(
+        parsed.resolved_bearer_token_path(),
+        PathBuf::from("/Users/leonardo/.config/forge-mac-node/mac-mini.token")
+    );
+    assert_eq!(
+        parsed.resolved_outbox_dir(),
+        PathBuf::from("/Volumes/ForgeSSD/ide/bundles")
+    );
+    assert_eq!(
+        parsed.resolved_quarantine_dir(),
+        PathBuf::from("/Volumes/ForgeSSD/ide/quarantine/empty-verify.git")
+    );
+    assert_eq!(
+        parsed.resolved_repo_mirror_path(&parsed.repos[0]),
+        PathBuf::from("/Volumes/ForgeSSD/ide/mirrors/homelab.git")
+    );
+    assert_eq!(
+        parsed.resolved_repo_ssh_deploy_key_path(&parsed.repos[0]),
+        PathBuf::from("/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519")
+    );
+    assert_eq!(
+        parsed.resolved_repo_known_hosts_path(&parsed.repos[0]),
+        PathBuf::from("/Users/leonardo/.ssh/known_hosts")
+    );
+
+    // Missing ssh_deploy_key_path in YAML must fail deserialization immediately.
+    let missing_key_yaml =
+        raw.replace("ssh_deploy_key_path: \".ssh/forge_mac_egress_homelab_ed25519\"\n", "");
     assert!(MacNodeConfig::from_yaml_str(&missing_key_yaml).is_err());
 
-    // Deploy key inside Google Drive outbox must fail closed so private keys never sync to Drive.
+    // Deploy key resolving inside Google Drive outbox must fail closed so private keys never sync to Drive.
     let mut key_in_outbox = valid_sample_config();
-    key_in_outbox.repos[0].ssh_deploy_key_path =
-        PathBuf::from("/Volumes/ForgeSSD/ide/bundles/homelab_id_ed25519");
+    key_in_outbox.mac_base_path = PathBuf::from("/Volumes/ForgeSSD");
+    key_in_outbox.repos[0].ssh_deploy_key_path = PathBuf::from("ide/bundles/homelab_id_ed25519");
     assert!(key_in_outbox.validate().is_err());
 
-    // Shell metacharacters, spaces, or `..` in ssh_deploy_key_path must fail closed.
-    for bad_path in [
-        "/Users/leonardo/.ssh/key with space",
-        "/Users/leonardo/.ssh/key;rm",
-        "/Users/leonardo/.ssh/../id_ed25519",
-        "relative/id_ed25519",
+    // Absolute paths, `..`, `.`, trailing slashes, spaces, or shell metacharacters in relative fields fail closed.
+    for bad_rel_path in [
+        "/Users/leonardo/.ssh/id_ed25519",
+        ".ssh/key with space",
+        ".ssh/key;rm",
+        ".ssh/../id_ed25519",
+        "./id_ed25519",
+        ".ssh/sub/",
+        "",
     ] {
-        let mut bad = valid_sample_config();
-        bad.repos[0].ssh_deploy_key_path = PathBuf::from(bad_path);
-        assert!(bad.validate().is_err(), "expected {bad_path} to be rejected");
+        let mut bad_key = valid_sample_config();
+        bad_key.repos[0].ssh_deploy_key_path = PathBuf::from(bad_rel_path);
+        assert!(
+            bad_key.validate().is_err(),
+            "expected ssh_deploy_key_path `{bad_rel_path}` to be rejected"
+        );
+
+        let mut bad_outbox = valid_sample_config();
+        bad_outbox.outbox_dir = PathBuf::from(bad_rel_path);
+        assert!(
+            bad_outbox.validate().is_err(),
+            "expected outbox_dir `{bad_rel_path}` to be rejected"
+        );
+    }
+
+    // Relative paths or traversal in mac_base_path / volume_base_path must fail closed.
+    for bad_base in ["relative/base", "/Users/../etc", "/Volumes/ForgeSSD/"] {
+        let mut bad_mac = valid_sample_config();
+        bad_mac.mac_base_path = PathBuf::from(bad_base);
+        assert!(
+            bad_mac.validate().is_err(),
+            "expected mac_base_path `{bad_base}` to be rejected"
+        );
+
+        let mut bad_vol = valid_sample_config();
+        bad_vol.volume_base_path = PathBuf::from(bad_base);
+        assert!(
+            bad_vol.validate().is_err(),
+            "expected volume_base_path `{bad_base}` to be rejected"
+        );
     }
 
     // Non-SSH remote URL must fail closed when SSH deploy keys are mandatory.

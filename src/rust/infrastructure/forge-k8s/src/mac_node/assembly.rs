@@ -111,7 +111,7 @@ impl<K> fmt::Debug for MacNodeServerFactory<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MacNodeServerFactory")
             .field("node_name", &self.config.node_name)
-            .field("outbox_dir", &self.config.outbox_dir)
+            .field("outbox_dir", &self.config.resolved_outbox_dir())
             .finish_non_exhaustive()
     }
 }

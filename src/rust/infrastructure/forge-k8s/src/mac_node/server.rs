@@ -20,7 +20,7 @@ use forge_core::task::Task;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 const KUBELET_VERSION: &str = "v1.31.0-forge-mac-stage1";
@@ -59,6 +59,7 @@ pub struct MacNodeServer<K> {
     outbox_fs: Arc<dyn FsOps>,
     host_fs: Arc<dyn FsOps>,
     clock: Arc<dyn MacClock>,
+    heartbeat_interval: Duration,
 }
 
 impl<K: Clone> Clone for MacNodeServer<K> {
@@ -70,6 +71,7 @@ impl<K: Clone> Clone for MacNodeServer<K> {
             outbox_fs: Arc::clone(&self.outbox_fs),
             host_fs: Arc::clone(&self.host_fs),
             clock: Arc::clone(&self.clock),
+            heartbeat_interval: self.heartbeat_interval,
         }
     }
 }
@@ -100,6 +102,7 @@ impl<K> MacNodeServer<K> {
         host_fs: Arc<dyn FsOps>,
         clock: Arc<dyn MacClock>,
     ) -> Self {
+        let heartbeat_interval = Duration::from_secs(config.heartbeat_interval_secs.max(1));
         Self {
             config,
             kube,
@@ -107,7 +110,14 @@ impl<K> MacNodeServer<K> {
             outbox_fs,
             host_fs,
             clock,
+            heartbeat_interval,
         }
+    }
+
+    /// Override the NodeLease renewal cadence (e.g., sub-second intervals for deterministic tests).
+    pub fn with_heartbeat_interval(mut self, interval: Duration) -> Self {
+        self.heartbeat_interval = interval.max(Duration::from_millis(1));
+        self
     }
 
     pub fn config(&self) -> &MacNodeConfig {
@@ -117,7 +127,7 @@ impl<K> MacNodeServer<K> {
 
 impl<K> MacNodeServer<K>
 where
-    K: IoClient<Request = MacKubeRequest, Response = MacKubeResponse, Error = K8sError>,
+    K: IoClient<Request = MacKubeRequest, Response = MacKubeResponse, Error = K8sError> + Sync,
 {
     /// Register/claim Node `mac-mini` (`B1`), renew `NodeLease` (`B2`), purge orphaned
     /// `.staging/` files (`B7`), and fail any interrupted `Running` pods honestly (`B8`).
@@ -194,7 +204,7 @@ where
             if pod.phase != MacPodPhase::Pending {
                 continue;
             }
-            let outcome = self.execute_pending_pod(&pod)?;
+            let outcome = self.run_with_background_heartbeat(|| self.execute_pending_pod(&pod))?;
             let _ = self.renew_lease()?;
             processed_pods.push(outcome);
         }
@@ -206,6 +216,33 @@ where
         })
     }
 
+    fn run_with_background_heartbeat<T: Send>(&self, work: impl FnOnce() -> T) -> T {
+        let stop = (Mutex::new(false), Condvar::new());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (lock, cvar) = &stop;
+                let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*done {
+                    let (guard, _) = cvar
+                        .wait_timeout_while(done, self.heartbeat_interval, |finished| !*finished)
+                        .unwrap_or_else(|e| e.into_inner());
+                    done = guard;
+                    if *done {
+                        break;
+                    }
+                    drop(done);
+                    let _ = self.renew_lease();
+                    done = lock.lock().unwrap_or_else(|e| e.into_inner());
+                }
+            });
+            let result = work();
+            let (lock, cvar) = &stop;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cvar.notify_all();
+            result
+        })
+    }
+
     /// Run `startup()` followed by bounded or continuous `reconcile_once()` heartbeat turns.
     pub fn serve_bounded(
         &self,
@@ -214,7 +251,6 @@ where
     ) -> Result<(MacStartupReport, Vec<MacReconcileReport>), K8sError> {
         let startup = self.startup()?;
         let mut turns = Vec::new();
-        let interval = Duration::from_secs(self.config.heartbeat_interval_secs);
         let mut count = 0usize;
         loop {
             let report = self.reconcile_once()?;
@@ -223,7 +259,7 @@ where
             if max_turns.is_some_and(|limit| count >= limit) {
                 break;
             }
-            sleeper.sleep(interval);
+            sleeper.sleep(self.heartbeat_interval);
         }
         Ok((startup, turns))
     }
