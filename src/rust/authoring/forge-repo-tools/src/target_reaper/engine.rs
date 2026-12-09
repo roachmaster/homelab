@@ -5,9 +5,7 @@ use super::policy::{
     is_hashed_linked_test_binary, is_source_module_target_path, ReapActionRecord, ReapMode,
     ReapTier, SkippedTargetReason, SkippedTargetRecord, TargetReapConfig, TargetReapReport,
 };
-use super::port::{
-    ReapEntryKind, ReapEntryStat, TargetReapFsRequest, TargetReapFsResponse,
-};
+use super::port::{ReapEntryKind, ReapEntryStat, TargetReapFsRequest, TargetReapFsResponse};
 use crate::error::RepoToolError;
 use forge_core::io_client::IoClient;
 use std::cmp::Reverse;
@@ -62,14 +60,7 @@ where
     let mut candidate_paths = BTreeSet::new();
     let mut skipped = Vec::new();
     for root in &config.scan_roots {
-        discover_candidates(
-            fs,
-            root,
-            0,
-            true,
-            &mut candidate_paths,
-            &mut skipped,
-        )?;
+        discover_candidates(fs, root, 0, true, &mut candidate_paths, &mut skipped)?;
     }
 
     let mut verified_candidates = Vec::new();
@@ -243,7 +234,10 @@ where
                 files_removed += 1;
             }
             removed_paths.insert(unit.path.clone());
-            if let Some(tree) = surviving_trees.iter().find(|t| unit.path.starts_with(&t.root)) {
+            if let Some(tree) = surviving_trees
+                .iter()
+                .find(|t| unit.path.starts_with(&t.root))
+            {
                 reaped_roots.insert(tree.root.clone());
             }
             bytes_reclaimed = bytes_reclaimed.saturating_add(unit.bytes);

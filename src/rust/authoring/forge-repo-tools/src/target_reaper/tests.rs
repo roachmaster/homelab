@@ -3,8 +3,7 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
-const TAG_BYTES: &[u8] =
-    b"Signature: 8a477f597d28d172789f06886806bc55\n# Created by cargo.\n";
+const TAG_BYTES: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55\n# Created by cargo.\n";
 
 #[test]
 fn classifiers_distinguish_linked_test_binaries_from_libraries_and_source_modules() {
@@ -47,9 +46,11 @@ fn classifiers_distinguish_linked_test_binaries_from_libraries_and_source_module
 #[test]
 fn config_validation_rejects_relative_parent_and_inverted_watermarks() {
     assert!(TargetReapConfig::default().validate().is_err());
-    assert!(TargetReapConfig::for_scan_root("relative/path", ReapMode::DryRun)
-        .validate()
-        .is_err());
+    assert!(
+        TargetReapConfig::for_scan_root("relative/path", ReapMode::DryRun)
+            .validate()
+            .is_err()
+    );
     assert!(
         TargetReapConfig::for_scan_root("/workspace/../escape", ReapMode::DryRun)
             .validate()
@@ -248,18 +249,12 @@ fn dry_run_and_enforce_reap_four_tiers_and_enforce_low_water_ceiling() {
     assert!(!fs.exists("/repo/src/rust/target/debug/deps/forge_k8s-0123456789abcdef"));
     assert!(!fs.exists("/repo/src/rust/target/debug/deps/forge_k8s-0123456789abcdef.d"));
     assert!(!fs.exists("/repo/src/rust/target/debug/incremental"));
-    assert!(!fs.exists(
-        "/repo/src/rust/target/debug/deps/libold_dep-2222222222222222.rlib"
-    ));
+    assert!(!fs.exists("/repo/src/rust/target/debug/deps/libold_dep-2222222222222222.rlib"));
 
     // Preserved warm cache below low-water mark:
     assert!(fs.exists("/repo/src/rust/target/CACHEDIR.TAG"));
-    assert!(fs.exists(
-        "/repo/src/rust/target/debug/deps/libwarm_core-3333333333333333.rlib"
-    ));
-    assert!(fs.exists(
-        "/repo/src/rust/target/debug/deps/libforge_macros-4444444444444444.so"
-    ));
+    assert!(fs.exists("/repo/src/rust/target/debug/deps/libwarm_core-3333333333333333.rlib"));
+    assert!(fs.exists("/repo/src/rust/target/debug/deps/libforge_macros-4444444444444444.so"));
 
     // Second pass is idempotent.
     let second = reap_cargo_targets(&fs, &dry_cfg).unwrap();
@@ -298,21 +293,26 @@ fn system_target_reap_fs_executes_against_real_tempdir_fixture() {
 
 #[test]
 fn reaps_legacy_nested_per_owner_coverage_targets_without_double_counting_unified_target() {
-    let fs = MemoryTargetReapFs::new(100_000);
-    fs.add_file("/workspace/coverage/target/CACHEDIR.TAG", TAG_BYTES, 80_000, false);
-    fs.add_file(
+    let fs = MemoryTargetReapFs::with_now_secs(100_000);
+    fs.seed_file(
+        "/workspace/coverage/target/CACHEDIR.TAG",
+        TAG_BYTES,
+        80_000,
+        false,
+    );
+    fs.seed_file(
         "/workspace/coverage/target/debug/deps/libshared-1111111111111111.rlib",
         vec![b'S'; 4_096],
         90_000,
         false,
     );
-    fs.add_file(
+    fs.seed_file(
         "/workspace/coverage/target/authoring/CACHEDIR.TAG",
         TAG_BYTES,
         70_000,
         false,
     );
-    fs.add_file(
+    fs.seed_file(
         "/workspace/coverage/target/authoring/debug/deps/libold-2222222222222222.rlib",
         vec![b'O'; 8_192],
         70_000,
@@ -327,9 +327,7 @@ fn reaps_legacy_nested_per_owner_coverage_targets_without_double_counting_unifie
     assert_eq!(report.targets_discovered, 2);
     assert!(!fs.exists("/workspace/coverage/target/authoring"));
     assert!(fs.exists("/workspace/coverage/target/debug/deps/libshared-1111111111111111.rlib"));
-    assert!(report
-        .actions
-        .iter()
-        .any(|a| a.path == Path::new("/workspace/coverage/target/authoring")
-            && a.tier == ReapTier::RedundantTargetDir));
+    assert!(report.actions.iter().any(|a| a.path
+        == Path::new("/workspace/coverage/target/authoring")
+        && a.tier == ReapTier::RedundantTargetDir));
 }

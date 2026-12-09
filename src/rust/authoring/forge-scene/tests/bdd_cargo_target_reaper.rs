@@ -59,39 +59,39 @@ fn steps() -> Steps<ReaperWorld> {
         .given(
             "a persistent workspace volume can accumulate redundant peer targets and stale coverage directories",
             |w: &mut ReaperWorld, _| {
-                w.fs = MemoryTargetReapFs::new(100_000);
+                w.fs = MemoryTargetReapFs::with_now_secs(100_000);
                 let tag = cargo_tag_bytes();
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/CACHEDIR.TAG",
                     tag.clone(),
                     80_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/deps/libforge_core-1111111111111111.rlib",
                     vec![b'C'; 4_096],
                     95_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/authoring/target/CACHEDIR.TAG",
                     tag.clone(),
                     70_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/authoring/target/debug/deps/libforge_agent-2222222222222222.rlib",
                     vec![b'A'; 8_192],
                     70_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/coverage/forge-codex-coverage-baseline-01-llvm-target/CACHEDIR.TAG",
                     tag,
                     60_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/coverage/forge-codex-coverage-baseline-01-llvm-target/debug/deps/instrumented.o",
                     vec![b'I'; 16_384],
                     60_000,
@@ -113,7 +113,7 @@ fn steps() -> Steps<ReaperWorld> {
         )
         .then(
             "redundant peer targets and stale coverage directories disappear while the canonical cache remains intact",
-            |w: &ReaperWorld, _| {
+            |w: &mut ReaperWorld, _| {
                 let Some(report) = w.report.as_ref() else {
                     return ensure(false, "reaper report missing");
                 };
@@ -140,20 +140,20 @@ fn steps() -> Steps<ReaperWorld> {
         .given(
             "a Rust checkout may contain a tracked target source module alongside an active build",
             |w: &mut ReaperWorld, _| {
-                w.fs = MemoryTargetReapFs::new(100_000);
-                w.fs.add_file(
+                w.fs = MemoryTargetReapFs::with_now_secs(100_000);
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/ide/forge-remote/src/target/mod.rs",
                     b"pub struct RemoteTarget;\n".to_vec(),
                     99_990,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/CACHEDIR.TAG",
                     cargo_tag_bytes(),
                     99_950,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/deps/active_test-0123456789abcdef",
                     vec![b'T'; 32_768],
                     99_950,
@@ -175,7 +175,7 @@ fn steps() -> Steps<ReaperWorld> {
         )
         .then(
             "both the source module and the active build tree stay untouched with recorded skip reasons",
-            |w: &ReaperWorld, _| {
+            |w: &mut ReaperWorld, _| {
                 let Some(report) = w.report.as_ref() else {
                     return ensure(false, "reaper report missing");
                 };
@@ -202,26 +202,26 @@ fn steps() -> Steps<ReaperWorld> {
         .given(
             "a shared target cache needs periodic pruning of linked test binaries and incremental sessions",
             |w: &mut ReaperWorld, _| {
-                w.fs = MemoryTargetReapFs::new(100_000);
-                w.fs.add_file(
+                w.fs = MemoryTargetReapFs::with_now_secs(100_000);
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/CACHEDIR.TAG",
                     cargo_tag_bytes(),
                     50_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/deps/bdd_runner-abcdef0123456789",
                     vec![b'X'; 30_000],
                     80_000,
                     true,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/incremental/forge_scene-123/s-abc/dep-graph.bin",
                     vec![b'G'; 12_000],
                     60_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/deps/libforge_scene-abcdef0123456789.rlib",
                     vec![b'R'; 10_000],
                     80_000,
@@ -245,7 +245,7 @@ fn steps() -> Steps<ReaperWorld> {
         )
         .then(
             "fat test executables and incremental directories vanish while compiled library rlibs survive",
-            |w: &ReaperWorld, _| {
+            |w: &mut ReaperWorld, _| {
                 let Some(report) = w.report.as_ref() else {
                     return ensure(false, "reaper report missing");
                 };
@@ -273,26 +273,26 @@ fn steps() -> Steps<ReaperWorld> {
         .given(
             "a quiescent shared target cache can exceed its configured byte ceiling",
             |w: &mut ReaperWorld, _| {
-                w.fs = MemoryTargetReapFs::new(100_000);
-                w.fs.add_file(
+                w.fs = MemoryTargetReapFs::with_now_secs(100_000);
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/CACHEDIR.TAG",
                     cargo_tag_bytes(),
                     50_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/deps/liboldest-1111111111111111.rlib",
                     vec![b'1'; 20_000],
                     90_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/deps/libmiddle-2222222222222222.rlib",
                     vec![b'2'; 20_000],
                     94_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/target/debug/deps/libwarmest-3333333333333333.rlib",
                     vec![b'3'; 15_000],
                     98_000,
@@ -315,7 +315,7 @@ fn steps() -> Steps<ReaperWorld> {
         )
         .then(
             "oldest build artifacts evict down to the low-water mark while preserving warm core artifacts",
-            |w: &ReaperWorld, _| {
+            |w: &mut ReaperWorld, _| {
                 let Some(report) = w.report.as_ref() else {
                     return ensure(false, "reaper report missing");
                 };
@@ -342,14 +342,14 @@ fn steps() -> Steps<ReaperWorld> {
         .given(
             "an operator may audit reclaimable Cargo cache bytes before enabling enforcement",
             |w: &mut ReaperWorld, _| {
-                w.fs = MemoryTargetReapFs::new(100_000);
-                w.fs.add_file(
+                w.fs = MemoryTargetReapFs::with_now_secs(100_000);
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/kernel/target/CACHEDIR.TAG",
                     cargo_tag_bytes(),
                     70_000,
                     false,
                 );
-                w.fs.add_file(
+                w.fs.seed_file(
                     "/workspace/homelab/src/rust/kernel/target/debug/deps/libforge_core-9999999999999999.rlib",
                     vec![b'K'; 12_345],
                     70_000,
@@ -370,7 +370,7 @@ fn steps() -> Steps<ReaperWorld> {
         )
         .then(
             "the report totals every reclaimable byte while leaving all files on disk",
-            |w: &ReaperWorld, _| {
+            |w: &mut ReaperWorld, _| {
                 let Some(report) = w.report.as_ref() else {
                     return ensure(false, "reaper report missing");
                 };

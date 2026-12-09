@@ -113,7 +113,10 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
     assert_eq!(cron["spec"]["concurrencyPolicy"], "Forbid");
     let pod = &cron["spec"]["jobTemplate"]["spec"]["template"]["spec"];
     assert_eq!(pod["automountServiceAccountToken"], false);
-    assert_eq!(pod["nodeSelector"]["kubernetes.io/hostname"], "mission-control");
+    assert_eq!(
+        pod["nodeSelector"]["kubernetes.io/hostname"],
+        "mission-control"
+    );
 
     let init = pod["initContainers"].as_array().unwrap();
     assert_eq!(init[0]["name"], "stage-reaper");
@@ -124,7 +127,10 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
             .iter()
             .find(|c| c["name"] == format!("reap-{agent}-homelab"))
             .unwrap();
-        assert_eq!(homelab_step["securityContext"]["readOnlyRootFilesystem"], true);
+        assert_eq!(
+            homelab_step["securityContext"]["readOnlyRootFilesystem"],
+            true
+        );
         if agent == "muse" {
             assert_eq!(homelab_step["securityContext"]["runAsUser"], 0);
         } else {

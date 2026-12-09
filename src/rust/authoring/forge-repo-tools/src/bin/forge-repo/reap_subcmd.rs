@@ -196,8 +196,8 @@ where
         .map_err(|e| CliError::Runtime(e.to_string()))?;
 
     if format == "json" {
-        let rendered = serde_json::to_string_pretty(&report)
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        let rendered =
+            serde_json::to_string_pretty(&report).map_err(|e| CliError::Runtime(e.to_string()))?;
         println!("{rendered}");
     } else {
         println!("{}", render_text_report(&report));
