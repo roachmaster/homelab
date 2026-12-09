@@ -1,0 +1,4 @@
+Forge Cargo target GC CronJob ({{ .Release.Name }}) installed in namespace {{ .Release.Namespace }}.
+Schedule: {{ .Values.schedule }}
+Mode: {{ ternary "dry-run" "enforce" (default false .Values.dryRun) }}
+Agents: {{ join ", " .Values.agents }}

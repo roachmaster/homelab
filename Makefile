@@ -34,6 +34,8 @@ export DRY_RUN ?= 0
 export ALLOW_GLOBAL ?= 0
 export REFRESH_AST ?= 1
 export AFFECTED_PLAN_OUT ?=
+export CARGO_TARGET_MAX_BYTES ?= 25769803776
+export CARGO_TARGET_LOW_WATER_BYTES ?= 19327352832
 
 # The tool's package manifest bootstraps Cargo before repository discovery.
 forge_repo_manifest := $(FORGE_RUST_ROOT)/authoring/forge-repo-tools/Cargo.toml
@@ -50,7 +52,7 @@ selected_rows = if [ -n "$$SET" ]; then \
 	elif [ -n "$$FEATURES" ]; then $(forge_repo) workspace-features "$$FORGE_RUST_ROOT" "$$FEATURES"; \
 	else $(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"; fi
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate reap-targets reap-targets-dry-run lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -68,6 +70,7 @@ help:
 	  '  make check-affected    Type-check changed + strictly 1-hop direct dependents' \
 	  '  make test-affected     Test changed + strictly 1-hop direct dependents (includes dev edges)' \
 	  '  make pre-ci-gate       Run diff-size split check, focused test plan, and deploy checklist' \
+	  '  make reap-targets      Reap redundant peer targets, fat test bins, and enforce byte ceiling' \
 	  '  make lint              Clippy with warnings denied' \
 	  '  make test              Debug tests (including doctests)' \
 	  '  make test-release      Release tests (including doctests)' \
@@ -194,6 +197,10 @@ test-affected:
 	@$(forge_repo) affected test
 pre-ci-gate:
 	@$(forge_repo) pre-ci-gate --base origin/main --candidate HEAD
+reap-targets:
+	@$(forge_repo) reap-cargo-targets --scan-root "$$FORGE_RUST_ROOT" --canonical-target "$$CARGO_TARGET_DIR" --max-bytes "$$CARGO_TARGET_MAX_BYTES" --low-water-bytes "$$CARGO_TARGET_LOW_WATER_BYTES" $(if $(filter 1,$(DRY_RUN)),--dry-run,--enforce)
+reap-targets-dry-run:
+	@$(forge_repo) reap-cargo-targets --scan-root "$$FORGE_RUST_ROOT" --canonical-target "$$CARGO_TARGET_DIR" --max-bytes "$$CARGO_TARGET_MAX_BYTES" --low-water-bytes "$$CARGO_TARGET_LOW_WATER_BYTES" --dry-run
 # The installed native verifier invokes check-deps directly on protected runs.
 check-deps: check-workspaces check-cargo-locks
 	@$(forge_repo) check-deps "$$FORGE_RUST_ROOT"

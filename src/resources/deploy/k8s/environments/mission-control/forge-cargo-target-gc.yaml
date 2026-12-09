@@ -1,0 +1,21 @@
+# Mission Control values for forge-cargo-target-gc: hourly Cargo target cache
+# reaper across persistent agent workspace PVCs in cicd, keeping every 64Gi
+# checkout + coverage PVC bounded well below the 120G Mission Control disk watch.
+image: localhost/forge-base:rust-1.97.1-bookworm-v1
+schedule: "15 * * * *"
+distributionClaim: forge-main-binaries
+binarySubPath: current/bin/forge-repo
+agents:
+  - codex
+  - grok
+  - agy
+  - muse
+homelabMaxBytes: 19327352832
+homelabLowWaterBytes: 12884901888
+coverageMaxBytes: 12884901888
+coverageLowWaterBytes: 8589934592
+activeGraceSecs: 900
+testBinTtlSecs: 3600
+incrementalTtlSecs: 21600
+maxAgeSecs: 259200
+dryRun: false

@@ -17,3 +17,18 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 forge-core = { path = "../kernel/forge-core" }
 forge-macros = { path = "../kernel/forge-macros" }
+
+# Keep file:line panic backtraces and cargo-llvm-cov precision for workspace
+# crates while omitting full DWARF variable/type tables and third-party
+# dependency debug symbols (~70% smaller .rlib and linked test executables).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: forge-cargo-target-gc
+description: Enforce Cargo target cache ceilings and reap stale build artifacts across persistent agent workspace PVCs.
+type: application
+version: 0.1.0
+appVersion: "1.0"

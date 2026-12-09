@@ -18,7 +18,7 @@ Nothing committed to Git contains credentials, tokens, private keys, or personal
 
 *Note on Forge repository rules:* `src/rust/infrastructure/forge-k8s/tests/static_helm_contract.rs` forbids `.sh` files anywhere under `src/resources/deploy/k8s/`. Host operator tooling lives outside the K8s chart tree under `tools/macos/install-forge-mac-node` without a `.sh` suffix.
 
-## 2. Four Live Bring-Up Findings & Permanent Fixes
+## 2. Five Live Bring-Up Findings & Permanent Fixes
 
 ### Finding 1 — K3s `PUT /api/v1/nodes/<node>` HTTP 422 (`spec.podCIDRs` Immutability)
 - **Symptom**: `forge-mac-node once` failed on initial claim of the Helm-precreated `Node` object with:
@@ -53,6 +53,11 @@ Nothing committed to Git contains credentials, tokens, private keys, or personal
 - **Resolution**:
   1. `tools/macos/install-forge-mac-node` registers every configured `mirror_path` idempotently in `/etc/gitconfig`, `git config --system` (covering both `/usr/bin/git` and Homebrew `git`), and `HOME=/var/root git config --global`, then verifies both `env -i` daemon-mode and `HOME=/var/root` Git probes plus `diskutil info` `Owners: Disabled`.
   2. For defense-in-depth inside `forge_k8s::mac_node::egress::build_git_process_request`, pass `-c safe.directory=<repo_dir>` before `-C <repo_dir>` so `forge-mac-node` authorizes its own validated mirror path even on a host with an empty `/etc/gitconfig`.
+
+### Finding 5 — macOS TCC (`SystemPolicyRemovableVolumes`) Denies the Daemon's Git Fetch (`Operation not permitted`)
+- **Symptom**: With the node `Ready` and heartbeating, every `mac-egress-refresh` Job failed at its first egress step: pod status `FetchFailed` with `fetch failed for homelab: fatal: Unable to read current working directory: Operation not permitted`.
+- **Root Cause**: The `UID 0` `LaunchDaemon`'s working directory sat in a TCC-protected location and the daemon binary held no removable-volume consent, so the spawned `git` could not even resolve its current working directory for a fetch against the mirrors on `/Volumes/ForgeSSD`.
+- **Resolution**: Grant Full Disk Access to `/usr/local/bin/forge-mac-node` (System Settings -> Privacy & Security -> Full Disk Access; re-toggle after any rebuild of the ad-hoc-signed binary, because TCC keys consent to the binary identity) and set `<key>WorkingDirectory</key>` to `<string>/var/tmp</string>` in the `LaunchDaemon` plist. Restart the daemon; the next `mac-egress-refresh` Job then fetched, bundled, verified, and published cleanly.
 
 ## 3. One-Command Installation & Verification on macOS
 

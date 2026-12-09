@@ -1,0 +1,6 @@
+# Unify ad-hoc Cargo commands across the ten peer workspaces onto one shared
+# target directory so direct `cargo --manifest-path src/rust/<peer>/Cargo.toml`
+# invocations do not multiply ten separate `target/` trees. Explicit
+# `CARGO_TARGET_DIR` in K3s coverage, writer, or native CI pods overrides this.
+[build]
+target-dir = "src/rust/target"

@@ -1,7 +1,8 @@
 //! Repository architecture guards, pre-compile Rust syntax/import/layer checkers,
 //! deterministic YAML AST graph, 1-hop affected planner, layered dead-code analysis,
-//! Cargo/UI asset tooling, headless UI QA orchestration, and style helpers wired over
-//! `forge-core` `IoClient` ports and effect-free `PreparedGroup` bootstrap registration.
+//! Cargo/UI asset tooling, bounded Cargo target cache reaping, headless UI QA orchestration,
+//! and style helpers wired over `forge-core` `IoClient` ports and effect-free `PreparedGroup`
+//! bootstrap registration.
 
 pub mod affected_build;
 pub mod assembly;
@@ -29,6 +30,7 @@ pub mod release_procedure;
 pub mod rust_syntax;
 pub mod style_check;
 pub mod takeover;
+pub mod target_reaper;
 pub mod ui_qa;
 pub mod ui_tools;
 pub mod workspaces;
@@ -112,6 +114,14 @@ pub use takeover::{
     evaluate_muse_wait_action, record_takeover_in_checkpoint, validate_and_build_takeover,
     MuseWaitAction, MuseWaitInput, TakeoverActorRole, TakeoverRecord, TakeoverRequest,
     TakeoverRoute, TakeoverTrigger, WorkflowStateAfter,
+};
+pub use target_reaper::{
+    is_authentic_cargo_target_header, is_hashed_linked_test_binary, reap_cargo_targets,
+    MemoryTargetReapFs, ReapActionRecord, ReapEntryKind, ReapEntryStat, ReapMode, ReapTier,
+    SkippedTargetReason, SkippedTargetRecord, SystemTargetReapFs, TargetReapConfig,
+    TargetReapFsRequest, TargetReapFsResponse, TargetReapReport, CACHEDIR_TAG_SIGNATURE,
+    DEFAULT_ACTIVE_GRACE_SECS, DEFAULT_INCREMENTAL_TTL_SECS, DEFAULT_LOW_WATER_BYTES,
+    DEFAULT_MAX_AGE_SECS, DEFAULT_MAX_TOTAL_BYTES, DEFAULT_TEST_BIN_TTL_SECS,
 };
 pub use ui_qa::{
     fingerprint_source, run_qa, save_qa_report, QaReport, QaRunOutcome, QaStageRecord,

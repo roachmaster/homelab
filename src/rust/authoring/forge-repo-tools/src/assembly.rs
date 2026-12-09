@@ -31,6 +31,10 @@ use crate::release_procedure::{run_release_procedure, ReleaseMode, ReleaseProced
 use crate::rust_syntax::{build_workspace_graph, WorkspaceGraph};
 use crate::style_check::{run_portal_style_check, run_rust_fmt, FmtOptions, PortalStyleReport};
 use crate::takeover::{record_takeover_in_checkpoint, TakeoverRecord, TakeoverRequest};
+use crate::target_reaper::{
+    reap_cargo_targets, SystemTargetReapFs, TargetReapConfig, TargetReapFsRequest,
+    TargetReapFsResponse, TargetReapReport,
+};
 use crate::ui_qa::{run_qa, QaRunOutcome};
 use crate::ui_tools::{
     build_release_assets, build_ui_assets, check_ui_assets, cook_game_assets, serve_ui_with_fs,
@@ -282,6 +286,30 @@ where
         request: &TakeoverRequest,
     ) -> Result<TakeoverRecord, RepoToolError> {
         record_takeover_in_checkpoint(&self.fs, &self.repo_root, checkpoint_path, request)
+    }
+
+    /// Execute the four-tier Cargo target cache reaper using `SystemTargetReapFs`.
+    pub fn reap_cargo_targets(
+        &self,
+        config: &TargetReapConfig,
+    ) -> Result<TargetReapReport, RepoToolError> {
+        reap_cargo_targets(&SystemTargetReapFs, config)
+    }
+
+    /// Execute the four-tier Cargo target cache reaper over a caller-supplied `IoClient` port.
+    pub fn reap_cargo_targets_with<R>(
+        &self,
+        reap_fs: &R,
+        config: &TargetReapConfig,
+    ) -> Result<TargetReapReport, RepoToolError>
+    where
+        R: IoClient<
+            Request = TargetReapFsRequest,
+            Response = TargetReapFsResponse,
+            Error = RepoToolError,
+        >,
+    {
+        reap_cargo_targets(reap_fs, config)
     }
 
     /// Read-only pin freshness check over a validated `PinCheckInput`.

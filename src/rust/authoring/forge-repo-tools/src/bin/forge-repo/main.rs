@@ -1,12 +1,14 @@
 //! Thin CLI entrypoint for `forge-repo` (composition root over `forge-repo-tools`).
 
 mod delivery_subcmds;
+mod reap_subcmd;
 mod rust_ast;
 mod subcmds;
 
 use forge_core::bootstrap::Registry;
 use forge_core::provider::InstanceProvider;
 use forge_repo_tools::{register_repo_tools, RepoToolsConfig};
+use reap_subcmd::{run_reap_cargo_targets_subcmd, REAP_USAGE};
 use rust_ast::{parse_rust_ast_args, run_rust_ast_report};
 use std::env;
 use std::path::PathBuf;
@@ -100,6 +102,7 @@ fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
         "pre-ci-gate" => "usage: forge-repo pre-ci-gate [--base <ref>] [--candidate <ref>] [--max-files <n>] [--max-lines <n>] [--checklist <json>] [--run-tests] [--format json|text]",
         "release-procedure" => "usage: forge-repo release-procedure --checkpoint <path> [--out <path>] [--dry-run | --execute] [--format json|text]",
         "record-takeover" => "usage: forge-repo record-takeover --checkpoint <path> --request <path.json> [--format json|text]",
+        "reap-cargo-targets" => REAP_USAGE,
         _ => return None,
     })
 }
@@ -473,12 +476,13 @@ fn run() -> Result<i32, CliError> {
             );
             Ok(0)
         }
+        "reap-cargo-targets" => run_reap_cargo_targets_subcmd(svc, rest),
         other => run_other_subcmd(svc, other, rest).map_err(CliError::Runtime),
     }
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <workspace-manifests|workspace-set|workspace-features|check-cargo-locks|check-workspaces|rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover> [args]".into()
+    "usage: forge-repo <workspace-manifests|workspace-set|workspace-features|check-cargo-locks|check-workspaces|rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover|reap-cargo-targets> [args]".into()
 }
 
 fn main() -> ExitCode {
