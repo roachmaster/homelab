@@ -36,19 +36,23 @@ Steps 1–5 already PASSED on this same Rust code (the tree merged as PR #118; `
 - **Disk check:** `/` had `94G` available (`50%` used; threshold `>= 15G`).
 - **Logs:** `/workspace/step-logs/main-step7-backend-suites-run2.log` (initial failure), `/workspace/step-logs/main-step7-backend-suites-run3.log` (PASS)
 
-### Step 8: UI check — FAIL
+### Step 8: UI check — FAIL (native CI image re-run; supersedes forge-base run)
 
+- **Environment (re-run):** Mission Control pod (`localhost/forge-native-ci:noble-v1`, Ubuntu 24.04.5 LTS)
+  - `node --version`: `v18.19.1` (`/usr/bin/node`)
+  - `cargo --version`: not found (`bash: line 11: cargo: command not found`; no `cargo` or `rustc` installed or mounted in the pod; `/usr/local/cargo/bin` does not exist)
+  - `CARGO_HOME`: `/workspace/coverage/cargo`
 - **Command:** `make ui-check`
-- **Status:** FAIL (missing `node` binary in pod image)
-- **Duration:** `55s`
-- **Disk check:** `/` had `94G` available (`50%` used; threshold `>= 15G`).
-- **Notes:** Both WASM/asset build passes (`forge_portal_web.wasm`, `forge_game_scout.wasm`, `studio_worker.wasm`, `forge-ui-assets` emitting 5 Portal assets twice) and the generated-asset reproducibility check succeeded; failure occurred at the first JS/ABI check (`node --check main.js`) because `node` is not installed anywhere in this pod container.
+- **Status:** FAIL (missing `cargo` / Rust toolchain in native CI pod image)
+- **Duration:** `0s` (`RC=2`)
+- **Disk check:** `/` had `86G` available (`54%` used; threshold `>= 15G`).
+- **Supersedes prior run:** This run supersedes the earlier `forge-base` pod run (`/workspace/step-logs/main-step8-ui-check.log`, `55s`, FAIL) which had `rustc 1.97.1`/`cargo` and passed both WASM/asset builds (`forge_portal_web.wasm`, `forge_game_scout.wasm`, `studio_worker.wasm`, `forge-ui-assets`) and the generated-asset reproducibility check, but lacked `node`. The `localhost/forge-native-ci:noble-v1` image (`native-ci-image.containerfile`) provides `node v18.19.1` (plus `postgresql-16`, `nats-server`, `helm`, and `cargo-llvm-cov`) but does not bake in `cargo`/`rustc` and no Rust toolchain was mounted into this pod. Because `make ui-check` invokes `cargo run ... -p forge-repo-tools --bin forge-repo -- ui check` (and `forge-repo ui check` itself runs `cargo` builds before `node --check`), Step 8 requires both `cargo`/`rustc` (with `wasm32-unknown-unknown`) and `node` in the same pod. No code defect was exposed.
 - **First error excerpt:**
   ```text
-  forge-repo: process error: spawn node: failed to spawn node: No such file or directory (os error 2)
-  make: *** [Makefile:325: ui-check] Error 1
+  /bin/sh: 1: cargo: not found
+  make: *** [Makefile:325: ui-check] Error 127
   ```
-- **Log:** `/workspace/step-logs/main-step8-ui-check.log`
+- **Log:** `/workspace/step-logs/main-step8-uicheck-nativeci.log`
 
-Step 8 re-run in progress (native CI image)
+Step 8 re-run in progress (node-base image)
 
