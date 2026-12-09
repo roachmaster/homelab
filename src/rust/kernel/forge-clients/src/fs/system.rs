@@ -207,7 +207,7 @@ impl IoClient for SystemFsClient {
                 to,
                 skip_names,
             } => {
-                copy_tree_impl(&from, &to, &skip_names)?;
+                copy_tree_impl(&from, &to, &skip_names, self.config.root.as_deref())?;
                 Ok(FsResponse::Unit)
             }
             FsRequest::FindExecutable(name) => {
@@ -542,9 +542,129 @@ fn walk_files_rec(dir: &Path, skip_dirs: &[String], out: &mut Vec<PathBuf>) -> R
     Ok(())
 }
 
-fn copy_tree_impl(from: &Path, to: &Path, skip_names: &[String]) -> Result<(), FsError> {
-    fs::create_dir_all(to)
-        .map_err(|err| FsError::Io(format!("create_dir_all {}: {err}", to.display())))?;
+fn refuse_if_rooted_symlink(path: &Path, root: &Path) -> Result<(), FsError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(FsError::Io(format!(
+            "refusing symlink traversal at {} under fs.root {}",
+            path.display(),
+            root.display()
+        ))),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(FsError::Io(format!(
+            "symlink_metadata {}: {err}",
+            path.display()
+        ))),
+    }
+}
+
+fn ensure_copy_tree_dir(to: &Path, rooted: Option<&Path>) -> Result<(), FsError> {
+    let Some(root) = rooted else {
+        return fs::create_dir_all(to)
+            .map_err(|err| FsError::Io(format!("create_dir_all {}: {err}", to.display())));
+    };
+    refuse_if_rooted_symlink(root, root)?;
+    let rel = to.strip_prefix(root).map_err(|_| {
+        FsError::Configuration(format!(
+            "path {} escapes configured fs.root {}",
+            to.display(),
+            root.display()
+        ))
+    })?;
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp.as_os_str());
+        refuse_if_rooted_symlink(&cur, root)?;
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_dir() => {}
+            Ok(_) => {
+                return Err(FsError::Io(format!(
+                    "copy_tree destination {} exists and is not a directory",
+                    cur.display()
+                )));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).map_err(|err| {
+                    FsError::Io(format!("create_dir {}: {err}", cur.display()))
+                })?;
+            }
+            Err(err) => {
+                return Err(FsError::Io(format!(
+                    "symlink_metadata {}: {err}",
+                    cur.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree_file(src_path: &Path, dst_path: &Path, rooted: Option<&Path>) -> Result<(), FsError> {
+    let Some(root) = rooted else {
+        fs::copy(src_path, dst_path).map_err(|err| {
+            FsError::Io(format!(
+                "copy {} -> {}: {err}",
+                src_path.display(),
+                dst_path.display()
+            ))
+        })?;
+        return Ok(());
+    };
+    refuse_if_rooted_symlink(dst_path, root)?;
+    #[cfg(unix)]
+    {
+        use nix::fcntl::{open, OFlag};
+        use nix::sys::stat::Mode;
+        let mut src = fs::File::open(src_path).map_err(|err| {
+            FsError::Io(format!(
+                "copy {} -> {}: {err}",
+                src_path.display(),
+                dst_path.display()
+            ))
+        })?;
+        let fd = open(
+            dst_path,
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::from_bits_truncate(0o666),
+        )
+        .map_err(|err| {
+            FsError::Io(format!(
+                "copy {} -> {}: {err}",
+                src_path.display(),
+                dst_path.display()
+            ))
+        })?;
+        let mut dst = fs::File::from(fd);
+        std::io::copy(&mut src, &mut dst).map_err(|err| {
+            FsError::Io(format!(
+                "copy {} -> {}: {err}",
+                src_path.display(),
+                dst_path.display()
+            ))
+        })?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = root;
+        fs::copy(src_path, dst_path).map_err(|err| {
+            FsError::Io(format!(
+                "copy {} -> {}: {err}",
+                src_path.display(),
+                dst_path.display()
+            ))
+        })?;
+        Ok(())
+    }
+}
+
+fn copy_tree_impl(
+    from: &Path,
+    to: &Path,
+    skip_names: &[String],
+    rooted: Option<&Path>,
+) -> Result<(), FsError> {
+    ensure_copy_tree_dir(to, rooted)?;
     let rd = fs::read_dir(from)
         .map_err(|err| FsError::Io(format!("read_dir {}: {err}", from.display())))?;
     for item in rd {
@@ -559,15 +679,9 @@ fn copy_tree_impl(from: &Path, to: &Path, skip_names: &[String]) -> Result<(), F
             .file_type()
             .map_err(|err| FsError::Io(err.to_string()))?;
         if ft.is_dir() {
-            copy_tree_impl(&src_path, &dst_path, skip_names)?;
+            copy_tree_impl(&src_path, &dst_path, skip_names, rooted)?;
         } else if ft.is_file() {
-            fs::copy(&src_path, &dst_path).map_err(|err| {
-                FsError::Io(format!(
-                    "copy {} -> {}: {err}",
-                    src_path.display(),
-                    dst_path.display()
-                ))
-            })?;
+            copy_tree_file(&src_path, &dst_path, rooted)?;
         }
     }
     Ok(())

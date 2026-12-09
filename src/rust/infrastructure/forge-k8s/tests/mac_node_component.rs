@@ -5,7 +5,9 @@
 use forge_clients::boot::{FsCoreMode, ProcessCoreMode};
 use forge_clients::fs::{FsConfig, FsOps, FsService, MemoryFsClient};
 use forge_clients::process::boot::memory::MemoryProcessClient;
-use forge_clients::process::{EnvPolicy, ProcessOps, ProcessService};
+use forge_clients::process::{
+    EnvPolicy, ProcessError, ProcessOps, ProcessRequest, ProcessResponse, ProcessService,
+};
 use forge_clients::{register as register_clients, FacadeConfig};
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
 use forge_core::io_client::IoClient;
@@ -21,6 +23,7 @@ use forge_k8s::mac_node::{
 use forge_k8s::port::NoopSleeper;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const HOMELAB_SHA: &str = "2ac697d817193f7350b7e19fe3cded453d66d8b3";
 const SOFTWARE_RF_SHA: &str = "484ec859a6ce6e80b45e95f7857773ad0a46c392";
@@ -28,13 +31,15 @@ const SOFTWARE_RF_SHA: &str = "484ec859a6ce6e80b45e95f7857773ad0a46c392";
 fn sample_config() -> MacNodeConfig {
     MacNodeConfig {
         api_server_url: "https://192.168.4.162:6443".to_string(),
-        ca_cert_path: PathBuf::from("/Users/leonardo/.config/forge-mac-node/k3s-ca.crt"),
-        bearer_token_path: PathBuf::from("/Users/leonardo/.config/forge-mac-node/mac-mini.token"),
+        mac_base_path: PathBuf::from("/Users/leonardo"),
+        volume_base_path: PathBuf::from("/Volumes/ForgeSSD"),
+        ca_cert_path: PathBuf::from(".config/forge-mac-node/k3s-ca.crt"),
+        bearer_token_path: PathBuf::from(".config/forge-mac-node/mac-mini.token"),
         node_name: "mac-mini".to_string(),
         egress_namespace: "mac-egress".to_string(),
         lease_namespace: "kube-node-lease".to_string(),
-        outbox_dir: PathBuf::from("/Volumes/ForgeSSD/ide/bundles"),
-        quarantine_dir: PathBuf::from("/Volumes/ForgeSSD/ide/quarantine/empty-verify.git"),
+        outbox_dir: PathBuf::from("ide/bundles"),
+        quarantine_dir: PathBuf::from("ide/quarantine/empty-verify.git"),
         git_program: "/usr/bin/git".to_string(),
         ssh_program: "/usr/bin/ssh".to_string(),
         arch: "arm64".to_string(),
@@ -48,20 +53,16 @@ fn sample_config() -> MacNodeConfig {
             MacRepoEgressConfig {
                 name: "homelab".to_string(),
                 remote_url: "git@github.com:roachmaster/homelab.git".to_string(),
-                mirror_path: PathBuf::from("/Volumes/ForgeSSD/ide/mirrors/homelab.git"),
-                ssh_deploy_key_path: PathBuf::from(
-                    "/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519",
-                ),
-                known_hosts_path: PathBuf::from("/Users/leonardo/.ssh/known_hosts"),
+                mirror_path: PathBuf::from("ide/mirrors/homelab.git"),
+                ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_homelab_ed25519"),
+                known_hosts_path: PathBuf::from(".ssh/known_hosts"),
             },
             MacRepoEgressConfig {
                 name: "software-rf".to_string(),
                 remote_url: "git@github.com:roachmaster/software-rf.git".to_string(),
-                mirror_path: PathBuf::from("/Volumes/ForgeSSD/ide/mirrors/software-rf.git"),
-                ssh_deploy_key_path: PathBuf::from(
-                    "/Users/leonardo/.ssh/forge_mac_egress_software_rf_ed25519",
-                ),
-                known_hosts_path: PathBuf::from("/Users/leonardo/.ssh/known_hosts"),
+                mirror_path: PathBuf::from("ide/mirrors/software-rf.git"),
+                ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_software_rf_ed25519"),
+                known_hosts_path: PathBuf::from(".ssh/known_hosts"),
             },
         ],
     }
@@ -82,11 +83,17 @@ fn assemble_harness(cfg: MacNodeConfig) -> Harness {
         cfg.lease_namespace.clone(),
     );
     let proc = MemoryProcessClient::new();
-    let outbox_fs = MemoryFsClient::with_config(FsConfig::with_root(&cfg.outbox_dir));
+    let outbox_fs = MemoryFsClient::with_config(FsConfig::with_root(cfg.resolved_outbox_dir()));
     let host_mem = MemoryFsClient::new();
     for repo in &cfg.repos {
-        host_mem.seed_file(&repo.ssh_deploy_key_path, b"PRIVATE-DEPLOY-KEY".to_vec());
-        host_mem.seed_file(&repo.known_hosts_path, b"github.com ssh-ed25519 AAAA\n".to_vec());
+        host_mem.seed_file(
+            cfg.resolved_repo_ssh_deploy_key_path(repo),
+            b"PRIVATE-DEPLOY-KEY".to_vec(),
+        );
+        host_mem.seed_file(
+            cfg.resolved_repo_known_hosts_path(repo),
+            b"github.com ssh-ed25519 AAAA\n".to_vec(),
+        );
     }
     let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(host_mem));
 
@@ -211,7 +218,7 @@ fn happy_path_registers_node_renews_lease_ignores_foreign_pods_and_atomically_pu
 
     // Pre-seed a superseded old homelab bundle to verify post-mappings cleanup.
     h.outbox_fs.seed_file(
-        cfg.outbox_dir.join("homelab-00000000.bundle"),
+        cfg.resolved_outbox_dir().join("homelab-00000000.bundle"),
         b"OLD-BUNDLE".to_vec(),
     );
 
@@ -534,4 +541,242 @@ fn lease_lapse_restart_recovery_and_scoped_identity_enforce_b2_b8_and_b9() {
             },
         }))
         .is_err());
+}
+
+#[test]
+fn pruning_preserves_prefix_sharing_active_repos_and_keeps_mappings_valid() {
+    let mut cfg = sample_config();
+    cfg.repos[1] = MacRepoEgressConfig {
+        name: "homelab-tools".to_string(),
+        remote_url: "git@github.com:roachmaster/homelab-tools.git".to_string(),
+        mirror_path: PathBuf::from("ide/mirrors/homelab-tools.git"),
+        ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_homelab_tools_ed25519"),
+        known_hosts_path: PathBuf::from(".ssh/known_hosts"),
+    };
+    let h = assemble_harness(cfg);
+    let outbox_ops = FsService::from_io(h.outbox_fs.clone());
+
+    // Pre-populate active homelab-tools bundle + superseded homelab bundle + mappings.txt.
+    outbox_ops
+        .write_bytes(PathBuf::from("homelab-00000000.bundle"), b"OLD-HOMELAB".to_vec())
+        .unwrap();
+    outbox_ops
+        .write_bytes(
+            PathBuf::from("homelab-tools-484ec859.bundle"),
+            b"ACTIVE-TOOLS-V1".to_vec(),
+        )
+        .unwrap();
+    let initial_mappings = format!(
+        "# repo bundle mappings — generated 2026-12-08T00:00:00Z by forge-mac-node\n\
+         # repo  bundle  head_sha  bytes\n\
+         homelab homelab-00000000.bundle 0000000000000000000000000000000000000000 11\n\
+         homelab-tools homelab-tools-484ec859.bundle {SOFTWARE_RF_SHA} 15\n"
+    );
+    outbox_ops
+        .write_bytes(
+            PathBuf::from(MAPPINGS_FILENAME),
+            initial_mappings.into_bytes(),
+        )
+        .unwrap();
+
+    h.server.startup().unwrap();
+
+    // 1. Refresh ONLY `homelab`. `homelab-tools-484ec859.bundle` starts with `homelab-`,
+    //    so it must NOT be pruned when `homelab` refreshes.
+    h.kube.seed_pod(MacAssignedPod {
+        name: "pod-refresh-homelab".into(),
+        namespace: "mac-egress".into(),
+        uid: "uid-homelab-only".into(),
+        resource_version: "1".into(),
+        node_name: "mac-mini".into(),
+        container_name: "egress".into(),
+        phase: MacPodPhase::Pending,
+        deletion_timestamp: None,
+        tolerates_mac_egress: true,
+        requested_repos: vec!["homelab".into()],
+    });
+    script_successful_repo_git(&h.proc, HOMELAB_SHA, b"NEW-HOMELAB-V2");
+    let rep1 = h.server.reconcile_once().unwrap();
+    assert_eq!(rep1.processed_pods[0].final_phase, MacPodPhase::Succeeded);
+
+    assert!(!outbox_ops
+        .exists(PathBuf::from("homelab-00000000.bundle"))
+        .unwrap());
+    assert!(outbox_ops
+        .exists(PathBuf::from("homelab-2ac697d8.bundle"))
+        .unwrap());
+    assert!(outbox_ops
+        .exists(PathBuf::from("homelab-tools-484ec859.bundle"))
+        .unwrap());
+
+    // 2. Refresh BOTH `homelab` and `homelab-tools` together: both new active bundles remain,
+    //    and only superseded `homelab-tools-484ec859.bundle` is pruned.
+    let tools_v2_sha = "abcdef1234567890abcdef1234567890abcdef12";
+    h.kube.seed_pod(MacAssignedPod {
+        name: "pod-refresh-both".into(),
+        namespace: "mac-egress".into(),
+        uid: "uid-both".into(),
+        resource_version: "2".into(),
+        node_name: "mac-mini".into(),
+        container_name: "egress".into(),
+        phase: MacPodPhase::Pending,
+        deletion_timestamp: None,
+        tolerates_mac_egress: true,
+        requested_repos: Vec::new(),
+    });
+    script_successful_repo_git(&h.proc, HOMELAB_SHA, b"NEW-HOMELAB-V2");
+    script_successful_repo_git(&h.proc, tools_v2_sha, b"ACTIVE-TOOLS-V2");
+    let rep2 = h.server.reconcile_once().unwrap();
+    assert_eq!(rep2.processed_pods[0].final_phase, MacPodPhase::Succeeded);
+
+    assert!(outbox_ops
+        .exists(PathBuf::from("homelab-2ac697d8.bundle"))
+        .unwrap());
+    assert!(outbox_ops
+        .exists(PathBuf::from("homelab-tools-abcdef12.bundle"))
+        .unwrap());
+    assert!(!outbox_ops
+        .exists(PathBuf::from("homelab-tools-484ec859.bundle"))
+        .unwrap());
+
+    let raw = String::from_utf8(outbox_ops.read_bytes(PathBuf::from(MAPPINGS_FILENAME)).unwrap())
+        .unwrap();
+    let parsed = parse_mappings_txt(&raw).unwrap();
+    assert_eq!(parsed.len(), 2);
+    for row in &parsed {
+        assert!(
+            outbox_ops.exists(PathBuf::from(&row.bundle)).unwrap(),
+            "mappings.txt entry `{}` must exist in outbox",
+            row.bundle
+        );
+    }
+}
+
+struct BlockingFirstFetchProcessIo {
+    inner: MemoryProcessClient,
+    kube: MemoryMacKubeClient,
+    hold_first_fetch: std::sync::atomic::AtomicBool,
+}
+
+impl BlockingFirstFetchProcessIo {
+    fn new(inner: MemoryProcessClient, kube: MemoryMacKubeClient) -> Self {
+        Self {
+            inner,
+            kube,
+            hold_first_fetch: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+}
+
+impl IoClient for BlockingFirstFetchProcessIo {
+    type Request = ProcessRequest;
+    type Response = ProcessResponse;
+    type Error = ProcessError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let is_fetch = request.argv.iter().any(|a| a == "fetch");
+        if is_fetch
+            && self
+                .hold_first_fetch
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            let baseline_leases = self
+                .kube
+                .recorded_requests()
+                .into_iter()
+                .filter(|r| matches!(r, MacKubeRequest::RenewLease(_)))
+                .count();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                let current_leases = self
+                    .kube
+                    .recorded_requests()
+                    .into_iter()
+                    .filter(|r| matches!(r, MacKubeRequest::RenewLease(_)))
+                    .count();
+                if current_leases > baseline_leases {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.inner.execute(request)
+    }
+}
+
+#[test]
+fn lease_renews_independently_during_slow_egress_execution() {
+    let cfg = sample_config();
+    let kube = MemoryMacKubeClient::scoped(
+        cfg.node_name.clone(),
+        cfg.egress_namespace.clone(),
+        cfg.lease_namespace.clone(),
+    );
+    let mem_proc = MemoryProcessClient::new();
+    script_successful_repo_git(&mem_proc, HOMELAB_SHA, b"SLOW-PACK");
+    let blocking_proc: Arc<dyn ProcessOps> = Arc::new(ProcessService::from_io(
+        BlockingFirstFetchProcessIo::new(mem_proc, kube.clone()),
+    ));
+    let outbox_mem = MemoryFsClient::with_config(FsConfig::with_root(cfg.resolved_outbox_dir()));
+    let outbox_ops: Arc<dyn FsOps> = Arc::new(FsService::from_io(outbox_mem));
+    let host_mem = MemoryFsClient::new();
+    for repo in &cfg.repos {
+        host_mem.seed_file(
+            cfg.resolved_repo_ssh_deploy_key_path(repo),
+            b"PRIVATE-DEPLOY-KEY".to_vec(),
+        );
+        host_mem.seed_file(
+            cfg.resolved_repo_known_hosts_path(repo),
+            b"github.com ssh-ed25519 AAAA\n".to_vec(),
+        );
+    }
+    let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(host_mem));
+    let clock = Arc::new(FixedMacClock::new(1_796_739_339));
+    let server = MacNodeServer::with_clock(cfg, kube.clone(), blocking_proc, outbox_ops, host_fs, clock)
+        .with_heartbeat_interval(Duration::from_millis(15));
+
+    server.startup().unwrap();
+    kube.seed_pod(MacAssignedPod {
+        name: "slow-egress-pod".into(),
+        namespace: "mac-egress".into(),
+        uid: "uid-slow".into(),
+        resource_version: "1".into(),
+        node_name: "mac-mini".into(),
+        container_name: "egress".into(),
+        phase: MacPodPhase::Pending,
+        deletion_timestamp: None,
+        tolerates_mac_egress: true,
+        requested_repos: vec!["homelab".into()],
+    });
+
+    let report = server.reconcile_once().unwrap();
+    assert_eq!(report.processed_pods[0].final_phase, MacPodPhase::Succeeded);
+
+    let requests = kube.recorded_requests();
+    let running_idx = requests
+        .iter()
+        .position(|r| {
+            matches!(
+                r,
+                MacKubeRequest::PatchPodStatus(p) if matches!(p.outcome, MacPodOutcome::Running { .. })
+            )
+        })
+        .expect("expected Running status patch");
+    let succeeded_idx = requests
+        .iter()
+        .position(|r| {
+            matches!(
+                r,
+                MacKubeRequest::PatchPodStatus(p) if matches!(p.outcome, MacPodOutcome::Succeeded { .. })
+            )
+        })
+        .expect("expected Succeeded status patch");
+    let mid_flight_renewals = requests[running_idx..succeeded_idx]
+        .iter()
+        .filter(|r| matches!(r, MacKubeRequest::RenewLease(_)))
+        .count();
+    assert!(
+        mid_flight_renewals >= 1,
+        "expected >= 1 independent RenewLease while egress pod was Running, got {mid_flight_renewals}"
+    );
 }

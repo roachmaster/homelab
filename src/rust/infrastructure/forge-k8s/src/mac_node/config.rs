@@ -9,9 +9,6 @@ use std::path::{Component, Path, PathBuf};
 pub const DEFAULT_MAC_NODE_NAME: &str = "mac-mini";
 pub const DEFAULT_MAC_EGRESS_NAMESPACE: &str = "mac-egress";
 pub const DEFAULT_NODE_LEASE_NAMESPACE: &str = "kube-node-lease";
-pub const DEFAULT_OUTBOX_DIR: &str = "/Volumes/ForgeSSD/ide/bundles";
-pub const DEFAULT_QUARANTINE_DIR: &str = "/Volumes/ForgeSSD/ide/quarantine/empty-verify.git";
-pub const DEFAULT_KNOWN_HOSTS_PATH: &str = "/etc/ssh/ssh_known_hosts";
 
 pub const LABEL_FORGE_NODE: &str = "forge/node";
 pub const LABEL_FORGE_EGRESS: &str = "forge/egress";
@@ -45,31 +42,38 @@ impl Default for MacNodeCapacity {
     }
 }
 
-/// Per-repository egress configuration with an explicit Mac-local SSH deploy key.
+/// Per-repository egress configuration with paths resolved against `MacNodeConfig` base paths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacRepoEgressConfig {
     /// Short repository slug (RFC-1123 DNS label, e.g. `homelab`, `software-rf`).
     pub name: String,
     /// SSH upstream URL (e.g. `git@github.com:roachmaster/homelab.git`).
     pub remote_url: String,
-    /// Mac-local bare/mirror repository directory outside `outbox_dir`.
+    /// Bare/mirror repository path relative to `volume_base_path` (outside `outbox_dir`).
     pub mirror_path: PathBuf,
-    /// Required Mac-local SSH private deploy key path (never stored in cluster or Drive outbox).
+    /// Mac-local SSH private deploy key path relative to `mac_base_path` (outside `outbox_dir`).
     pub ssh_deploy_key_path: PathBuf,
-    /// Explicit Mac-local `known_hosts` file used under cleared environment execution.
-    #[serde(default = "default_known_hosts_path")]
+    /// Mac-local `known_hosts` file path relative to `mac_base_path` used under cleared env.
     pub known_hosts_path: PathBuf,
 }
 
 /// Validated startup configuration for the thin native macOS egress node process.
+///
+/// Mac-local credentials (`ca_cert_path`, `bearer_token_path`, `repos[].ssh_deploy_key_path`,
+/// `repos[].known_hosts_path`) are declared relative to `mac_base_path`; external volume paths
+/// (`outbox_dir`, `quarantine_dir`, `repos[].mirror_path`) are declared relative to `volume_base_path`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacNodeConfig {
     /// HTTPS URL of the K3s API server (e.g. `https://192.168.4.162:6443`).
     #[serde(default = "default_api_server_url")]
     pub api_server_url: String,
-    /// Explicit Mac-local PEM certificate bundle verifying the K3s API server TLS chain.
+    /// Absolute Mac host base path for Mac-local credentials and SSH state.
+    pub mac_base_path: PathBuf,
+    /// Absolute mounted external volume base path for Drive outbox, quarantine, and git mirrors.
+    pub volume_base_path: PathBuf,
+    /// PEM certificate bundle path relative to `mac_base_path` verifying the K3s API server TLS chain.
     pub ca_cert_path: PathBuf,
-    /// Explicit Mac-local file containing the node's scoped Kubernetes bearer token.
+    /// File path relative to `mac_base_path` containing the node's scoped Kubernetes bearer token.
     pub bearer_token_path: PathBuf,
     /// Registered Kubernetes Node name (`mac-mini`).
     #[serde(default = "default_mac_node_name")]
@@ -80,17 +84,13 @@ pub struct MacNodeConfig {
     /// Namespace holding `coordination.k8s.io/v1` NodeLease objects (`kube-node-lease`).
     #[serde(default = "default_lease_namespace")]
     pub lease_namespace: String,
-    /// Google Drive synced outbox folder (`/Volumes/ForgeSSD/ide/bundles`).
-    #[serde(default = "default_outbox_dir")]
+    /// Google Drive synced outbox folder relative to `volume_base_path`.
     pub outbox_dir: PathBuf,
-    /// Empty bare git directory outside `outbox_dir` used to verify bundles in isolation.
-    #[serde(default = "default_quarantine_dir")]
+    /// Empty bare git directory relative to `volume_base_path` (outside `outbox_dir`) for verification.
     pub quarantine_dir: PathBuf,
     /// Explicit path to `git` executable on the Mac host.
-    #[serde(default = "default_git_program")]
     pub git_program: String,
     /// Explicit path to `ssh` executable on the Mac host.
-    #[serde(default = "default_ssh_program")]
     pub ssh_program: String,
     /// Host CPU architecture reported on the Kubernetes Node (`arm64` or `amd64`).
     #[serde(default = "default_arch")]
@@ -129,10 +129,6 @@ fn default_pods_capacity() -> String {
     "4".to_string()
 }
 
-fn default_known_hosts_path() -> PathBuf {
-    PathBuf::from(DEFAULT_KNOWN_HOSTS_PATH)
-}
-
 fn default_api_server_url() -> String {
     "https://192.168.4.162:6443".to_string()
 }
@@ -147,22 +143,6 @@ fn default_egress_namespace() -> String {
 
 fn default_lease_namespace() -> String {
     DEFAULT_NODE_LEASE_NAMESPACE.to_string()
-}
-
-fn default_outbox_dir() -> PathBuf {
-    PathBuf::from(DEFAULT_OUTBOX_DIR)
-}
-
-fn default_quarantine_dir() -> PathBuf {
-    PathBuf::from(DEFAULT_QUARANTINE_DIR)
-}
-
-fn default_git_program() -> String {
-    "/usr/bin/git".to_string()
-}
-
-fn default_ssh_program() -> String {
-    "/usr/bin/ssh".to_string()
 }
 
 fn default_arch() -> String {
@@ -224,6 +204,40 @@ pub(crate) fn validate_strict_abs_path(field: &str, path: &Path) -> Result<(), K
     Ok(())
 }
 
+/// Enforce normalized relative paths containing only `[A-Za-z0-9._/-]` with normal components only.
+pub(crate) fn validate_strict_rel_path(field: &str, path: &Path) -> Result<(), K8sError> {
+    let raw = path.to_str().ok_or_else(|| {
+        K8sError::Config(format!("{field} must be valid UTF-8"))
+    })?;
+    if raw.is_empty() || path.is_absolute() || raw.starts_with('/') {
+        return Err(K8sError::Config(format!(
+            "{field} `{raw}` must be a non-empty relative path"
+        )));
+    }
+    if raw.ends_with('/') {
+        return Err(K8sError::Config(format!(
+            "{field} `{raw}` must not end with a trailing slash"
+        )));
+    }
+    if !raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-'))
+    {
+        return Err(K8sError::Config(format!(
+            "{field} `{raw}` contains characters outside [A-Za-z0-9._/-]"
+        )));
+    }
+    if !path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(K8sError::Config(format!(
+            "{field} `{raw}` must contain only normal path segments (no `.` or `..`)"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_outside_outbox(field: &str, path: &Path, outbox_dir: &Path) -> Result<(), K8sError> {
     validate_strict_abs_path(field, path)?;
     if path.starts_with(outbox_dir) || outbox_dir.starts_with(path) {
@@ -252,6 +266,41 @@ fn validate_ssh_remote_url(field: &str, url: &str) -> Result<(), K8sError> {
 }
 
 impl MacNodeConfig {
+    /// Resolve `ca_cert_path` beneath `mac_base_path`.
+    pub fn resolved_ca_cert_path(&self) -> PathBuf {
+        self.mac_base_path.join(&self.ca_cert_path)
+    }
+
+    /// Resolve `bearer_token_path` beneath `mac_base_path`.
+    pub fn resolved_bearer_token_path(&self) -> PathBuf {
+        self.mac_base_path.join(&self.bearer_token_path)
+    }
+
+    /// Resolve `outbox_dir` beneath `volume_base_path`.
+    pub fn resolved_outbox_dir(&self) -> PathBuf {
+        self.volume_base_path.join(&self.outbox_dir)
+    }
+
+    /// Resolve `quarantine_dir` beneath `volume_base_path`.
+    pub fn resolved_quarantine_dir(&self) -> PathBuf {
+        self.volume_base_path.join(&self.quarantine_dir)
+    }
+
+    /// Resolve a repository's `mirror_path` beneath `volume_base_path`.
+    pub fn resolved_repo_mirror_path(&self, repo: &MacRepoEgressConfig) -> PathBuf {
+        self.volume_base_path.join(&repo.mirror_path)
+    }
+
+    /// Resolve a repository's `ssh_deploy_key_path` beneath `mac_base_path`.
+    pub fn resolved_repo_ssh_deploy_key_path(&self, repo: &MacRepoEgressConfig) -> PathBuf {
+        self.mac_base_path.join(&repo.ssh_deploy_key_path)
+    }
+
+    /// Resolve a repository's `known_hosts_path` beneath `mac_base_path`.
+    pub fn resolved_repo_known_hosts_path(&self, repo: &MacRepoEgressConfig) -> PathBuf {
+        self.mac_base_path.join(&repo.known_hosts_path)
+    }
+
     /// Parse and validate `MacNodeConfig` from YAML text without performing any I/O.
     pub fn from_yaml_str(raw: &str) -> Result<Self, K8sError> {
         let cfg: Self = serde_yaml_ng::from_str(raw)
@@ -281,17 +330,29 @@ impl MacNodeConfig {
             ));
         }
 
-        validate_strict_abs_path("mac_node.outbox_dir", &self.outbox_dir)?;
-        validate_outside_outbox("mac_node.ca_cert_path", &self.ca_cert_path, &self.outbox_dir)?;
+        validate_strict_abs_path("mac_node.mac_base_path", &self.mac_base_path)?;
+        validate_strict_abs_path("mac_node.volume_base_path", &self.volume_base_path)?;
+        validate_strict_rel_path("mac_node.ca_cert_path", &self.ca_cert_path)?;
+        validate_strict_rel_path("mac_node.bearer_token_path", &self.bearer_token_path)?;
+        validate_strict_rel_path("mac_node.outbox_dir", &self.outbox_dir)?;
+        validate_strict_rel_path("mac_node.quarantine_dir", &self.quarantine_dir)?;
+
+        let resolved_outbox = self.resolved_outbox_dir();
+        let resolved_quarantine = self.resolved_quarantine_dir();
+        validate_outside_outbox(
+            "mac_node.ca_cert_path",
+            &self.resolved_ca_cert_path(),
+            &resolved_outbox,
+        )?;
         validate_outside_outbox(
             "mac_node.bearer_token_path",
-            &self.bearer_token_path,
-            &self.outbox_dir,
+            &self.resolved_bearer_token_path(),
+            &resolved_outbox,
         )?;
         validate_outside_outbox(
             "mac_node.quarantine_dir",
-            &self.quarantine_dir,
-            &self.outbox_dir,
+            &resolved_quarantine,
+            &resolved_outbox,
         )?;
         validate_strict_abs_path("mac_node.git_program", Path::new(&self.git_program))?;
         validate_strict_abs_path("mac_node.ssh_program", Path::new(&self.ssh_program))?;
@@ -354,18 +415,29 @@ impl MacNodeConfig {
                 )));
             }
             validate_ssh_remote_url("mac_node.repos[].remote_url", &repo.remote_url)?;
+            validate_strict_rel_path("mac_node.repos[].mirror_path", &repo.mirror_path)?;
+            validate_strict_rel_path(
+                "mac_node.repos[].ssh_deploy_key_path",
+                &repo.ssh_deploy_key_path,
+            )?;
+            validate_strict_rel_path("mac_node.repos[].known_hosts_path", &repo.known_hosts_path)?;
+
+            let resolved_mirror = self.resolved_repo_mirror_path(repo);
+            let resolved_key = self.resolved_repo_ssh_deploy_key_path(repo);
+            let resolved_known_hosts = self.resolved_repo_known_hosts_path(repo);
+
             validate_outside_outbox(
                 "mac_node.repos[].mirror_path",
-                &repo.mirror_path,
-                &self.outbox_dir,
+                &resolved_mirror,
+                &resolved_outbox,
             )?;
-            if !mirrors.insert(repo.mirror_path.as_path()) {
+            if !mirrors.insert(resolved_mirror.clone()) {
                 return Err(K8sError::Config(format!(
                     "duplicate mirror_path `{}` in mac_node.repos",
-                    repo.mirror_path.display()
+                    resolved_mirror.display()
                 )));
             }
-            if repo.mirror_path == self.quarantine_dir {
+            if resolved_mirror == resolved_quarantine {
                 return Err(K8sError::Config(format!(
                     "repo `{}` mirror_path must not equal quarantine_dir",
                     repo.name
@@ -373,13 +445,13 @@ impl MacNodeConfig {
             }
             validate_outside_outbox(
                 "mac_node.repos[].ssh_deploy_key_path",
-                &repo.ssh_deploy_key_path,
-                &self.outbox_dir,
+                &resolved_key,
+                &resolved_outbox,
             )?;
             validate_outside_outbox(
                 "mac_node.repos[].known_hosts_path",
-                &repo.known_hosts_path,
-                &self.outbox_dir,
+                &resolved_known_hosts,
+                &resolved_outbox,
             )?;
         }
         Ok(())

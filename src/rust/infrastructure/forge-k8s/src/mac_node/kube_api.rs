@@ -43,11 +43,12 @@ impl TlsMacKubeClient {
     /// Construct a TLS-pinned `ureq::Agent` after `Registry::freeze()`. Performs zero network I/O.
     pub fn from_config(config: MacNodeConfig, host_fs: Arc<dyn FsOps>) -> Result<Self, K8sError> {
         config.validate()?;
-        let ca_pem = host_fs.read_bytes(config.ca_cert_path.clone())?;
+        let ca_cert_path = config.resolved_ca_cert_path();
+        let ca_pem = host_fs.read_bytes(ca_cert_path.clone())?;
         if ca_pem.is_empty() || ca_pem.len() > MAX_CA_PEM_BYTES {
             return Err(K8sError::Config(format!(
                 "cluster CA bundle `{}` must be 1..={MAX_CA_PEM_BYTES} bytes",
-                config.ca_cert_path.display()
+                ca_cert_path.display()
             )));
         }
         let ca = ureq::tls::Certificate::from_pem(&ca_pem)
@@ -127,7 +128,7 @@ impl TlsMacKubeClient {
     fn read_bearer_header(&self) -> Result<String, K8sError> {
         let raw = self
             .host_fs
-            .read_bytes(self.config.bearer_token_path.clone())?;
+            .read_bytes(self.config.resolved_bearer_token_path())?;
         if raw.is_empty() || raw.len() > MAX_BEARER_TOKEN_BYTES {
             return Err(K8sError::Config(
                 "invalid Mac node Kubernetes bearer token length".into(),

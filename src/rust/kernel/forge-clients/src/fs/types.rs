@@ -231,6 +231,48 @@ impl FsConfig {
         }
     }
 
+    /// Refuse traversing through symlinked directories inside `self.root` for a single path.
+    pub(super) fn check_path_symlinks<F>(
+        &self,
+        target: &Path,
+        include_leaf: bool,
+        mut is_symlink: F,
+    ) -> Result<(), FsError>
+    where
+        F: FnMut(&Path) -> bool,
+    {
+        let Some(root) = &self.root else {
+            return Ok(());
+        };
+        if is_symlink(root) {
+            return Err(FsError::Io(format!(
+                "configured fs.root {} must not be a symlink",
+                root.display()
+            )));
+        }
+        let Ok(rel) = target.strip_prefix(root) else {
+            return Err(FsError::Configuration(format!(
+                "path {} escapes configured fs.root {}",
+                target.display(),
+                root.display()
+            )));
+        };
+        let segments: Vec<_> = rel.components().collect();
+        let mut cur = root.clone();
+        for (idx, seg) in segments.iter().enumerate() {
+            cur.push(seg.as_os_str());
+            let is_last = idx + 1 == segments.len();
+            if (!is_last || include_leaf) && is_symlink(&cur) {
+                return Err(FsError::Io(format!(
+                    "refusing symlink traversal at {} under fs.root {}",
+                    cur.display(),
+                    root.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse traversing through symlinked directories inside `self.root`.
     pub(super) fn check_request_symlinks<F>(
         &self,
@@ -240,37 +282,11 @@ impl FsConfig {
     where
         F: FnMut(&Path) -> bool,
     {
-        let Some(root) = &self.root else {
+        if self.root.is_none() {
             return Ok(());
-        };
+        }
         let mut check = |target: &Path, include_leaf: bool| -> Result<(), FsError> {
-            if is_symlink(root) {
-                return Err(FsError::Io(format!(
-                    "configured fs.root {} must not be a symlink",
-                    root.display()
-                )));
-            }
-            let Ok(rel) = target.strip_prefix(root) else {
-                return Err(FsError::Configuration(format!(
-                    "path {} escapes configured fs.root {}",
-                    target.display(),
-                    root.display()
-                )));
-            };
-            let segments: Vec<_> = rel.components().collect();
-            let mut cur = root.clone();
-            for (idx, seg) in segments.iter().enumerate() {
-                cur.push(seg.as_os_str());
-                let is_last = idx + 1 == segments.len();
-                if (!is_last || include_leaf) && is_symlink(&cur) {
-                    return Err(FsError::Io(format!(
-                        "refusing symlink traversal at {} under fs.root {}",
-                        cur.display(),
-                        root.display()
-                    )));
-                }
-            }
-            Ok(())
+            self.check_path_symlinks(target, include_leaf, &mut is_symlink)
         };
         match request {
             FsRequest::IsSymlink(p) | FsRequest::ReadLink(p) | FsRequest::RemoveFile(p) => {

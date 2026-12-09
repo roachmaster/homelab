@@ -26,13 +26,15 @@ const SOFTWARE_RF_SHA: &str = "484ec859a6ce6e80b45e95f7857773ad0a46c392";
 fn sample_mac_config() -> MacNodeConfig {
     MacNodeConfig {
         api_server_url: "https://192.168.4.162:6443".to_string(),
-        ca_cert_path: PathBuf::from("/Users/leonardo/.config/forge-mac-node/k3s-ca.crt"),
-        bearer_token_path: PathBuf::from("/Users/leonardo/.config/forge-mac-node/mac-mini.token"),
+        mac_base_path: PathBuf::from("/Users/leonardo"),
+        volume_base_path: PathBuf::from("/Volumes/ForgeSSD"),
+        ca_cert_path: PathBuf::from(".config/forge-mac-node/k3s-ca.crt"),
+        bearer_token_path: PathBuf::from(".config/forge-mac-node/mac-mini.token"),
         node_name: "mac-mini".to_string(),
         egress_namespace: "mac-egress".to_string(),
         lease_namespace: "kube-node-lease".to_string(),
-        outbox_dir: PathBuf::from("/Volumes/ForgeSSD/ide/bundles"),
-        quarantine_dir: PathBuf::from("/Volumes/ForgeSSD/ide/quarantine/empty-verify.git"),
+        outbox_dir: PathBuf::from("ide/bundles"),
+        quarantine_dir: PathBuf::from("ide/quarantine/empty-verify.git"),
         git_program: "/usr/bin/git".to_string(),
         ssh_program: "/usr/bin/ssh".to_string(),
         arch: "arm64".to_string(),
@@ -46,20 +48,16 @@ fn sample_mac_config() -> MacNodeConfig {
             MacRepoEgressConfig {
                 name: "homelab".to_string(),
                 remote_url: "git@github.com:roachmaster/homelab.git".to_string(),
-                mirror_path: PathBuf::from("/Volumes/ForgeSSD/ide/mirrors/homelab.git"),
-                ssh_deploy_key_path: PathBuf::from(
-                    "/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519",
-                ),
-                known_hosts_path: PathBuf::from("/Users/leonardo/.ssh/known_hosts"),
+                mirror_path: PathBuf::from("ide/mirrors/homelab.git"),
+                ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_homelab_ed25519"),
+                known_hosts_path: PathBuf::from(".ssh/known_hosts"),
             },
             MacRepoEgressConfig {
                 name: "software-rf".to_string(),
                 remote_url: "git@github.com:roachmaster/software-rf.git".to_string(),
-                mirror_path: PathBuf::from("/Volumes/ForgeSSD/ide/mirrors/software-rf.git"),
-                ssh_deploy_key_path: PathBuf::from(
-                    "/Users/leonardo/.ssh/forge_mac_egress_software_rf_ed25519",
-                ),
-                known_hosts_path: PathBuf::from("/Users/leonardo/.ssh/known_hosts"),
+                mirror_path: PathBuf::from("ide/mirrors/software-rf.git"),
+                ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_software_rf_ed25519"),
+                known_hosts_path: PathBuf::from(".ssh/known_hosts"),
             },
         ],
     }
@@ -86,11 +84,17 @@ impl MacNodeWorld {
             cfg.lease_namespace.clone(),
         );
         let proc = MemoryProcessClient::new();
-        let outbox_fs = MemoryFsClient::with_config(FsConfig::with_root(&cfg.outbox_dir));
+        let outbox_fs = MemoryFsClient::with_config(FsConfig::with_root(cfg.resolved_outbox_dir()));
         let host_mem = MemoryFsClient::new();
         for repo in &cfg.repos {
-            host_mem.seed_file(&repo.ssh_deploy_key_path, b"SSH-DEPLOY-KEY".to_vec());
-            host_mem.seed_file(&repo.known_hosts_path, b"github.com ssh-ed25519 AAAA\n".to_vec());
+            host_mem.seed_file(
+                cfg.resolved_repo_ssh_deploy_key_path(repo),
+                b"SSH-DEPLOY-KEY".to_vec(),
+            );
+            host_mem.seed_file(
+                cfg.resolved_repo_known_hosts_path(repo),
+                b"github.com ssh-ed25519 AAAA\n".to_vec(),
+            );
         }
         let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(host_mem));
 

@@ -385,6 +385,14 @@ impl IoClient for MemoryFsClient {
                         Some((to.join(rel), bytes.clone()))
                     })
                     .collect();
+                if self.config.root.is_some() {
+                    self.config
+                        .check_path_symlinks(&to, true, |p| st.symlinks.contains_key(p))?;
+                    for (dst, _) in &entries {
+                        self.config
+                            .check_path_symlinks(dst, true, |p| st.symlinks.contains_key(p))?;
+                    }
+                }
                 st.dirs.insert(to);
                 for (dst, bytes) in entries {
                     st.files.insert(dst, bytes);

@@ -633,10 +633,11 @@ where
         |payload, ctx| match payload {
             K8sPayload::MacNodeValidateConfig(path) => {
                 let cfg = MacValidateConfigTask::new(Arc::clone(&ctx.state.fs)).run(path)?;
+                let outbox_dir = cfg.resolved_outbox_dir();
                 Ok(K8sResponse::MacNodeConfigValidated {
                     node_name: cfg.node_name,
                     egress_namespace: cfg.egress_namespace,
-                    outbox_dir: cfg.outbox_dir,
+                    outbox_dir,
                     repos: cfg.repos.into_iter().map(|r| r.name).collect(),
                 })
             }

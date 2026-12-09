@@ -45,7 +45,7 @@ fn assemble_server(
     let clients_cfg = FacadeConfig::default()
         .with_process(ProcessCoreMode::production(ProcessConfig::default()))
         .with_fs(FsCoreMode::production(FsConfig::with_root(
-            config.outbox_dir.clone(),
+            config.resolved_outbox_dir(),
         )));
     let clients_group = register_clients(clients_cfg).map_err(|e| e.to_string())?;
     let mac_group = register_mac_node(config).map_err(|e| e.to_string())?;
@@ -125,7 +125,7 @@ fn run() -> Result<(), String> {
                 "valid mac-node config: node={} namespace={} outbox={} repos=[{}]",
                 cfg.node_name,
                 cfg.egress_namespace,
-                cfg.outbox_dir.display(),
+                cfg.resolved_outbox_dir().display(),
                 repos.join(", ")
             );
         }
