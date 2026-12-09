@@ -3,7 +3,6 @@ baseImage:
   from: docker.io/library/rust@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
   name: localhost/forge-base:rust-1.97.1-bookworm-v1
   workdir: /workspace
-  digest: sha256:999b805429592a4b4f201e523e546c496c3f80aeebe4e1ceb7bf410b8b3645e1
 
 persistence:
   claimName: forge-base-workspace
