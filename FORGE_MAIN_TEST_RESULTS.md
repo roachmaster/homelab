@@ -36,23 +36,20 @@ Steps 1–5 already PASSED on this same Rust code (the tree merged as PR #118; `
 - **Disk check:** `/` had `94G` available (`50%` used; threshold `>= 15G`).
 - **Logs:** `/workspace/step-logs/main-step7-backend-suites-run2.log` (initial failure), `/workspace/step-logs/main-step7-backend-suites-run3.log` (PASS)
 
-### Step 8: UI check — FAIL (native CI image re-run; supersedes forge-base run)
+### Step 8: UI check — PASS (node-base image re-run; supersedes forge-base run)
 
-- **Environment (re-run):** Mission Control pod (`localhost/forge-native-ci:noble-v1`, Ubuntu 24.04.5 LTS)
-  - `node --version`: `v18.19.1` (`/usr/bin/node`)
-  - `cargo --version`: not found (`bash: line 11: cargo: command not found`; no `cargo` or `rustc` installed or mounted in the pod; `/usr/local/cargo/bin` does not exist)
+- **Environment (re-run):** Mission Control pod (`localhost/forge-base:rust-1.97.1-bookworm-node-v1`)
+  - `node --version`: `v18.20.4` (`/usr/bin/node`)
+  - `cargo --version`: `cargo 1.97.1 (c980f4866 2026-06-30)` (`/usr/local/cargo/bin/cargo`)
+  - `rustc --version`: `rustc 1.97.1 (8bab26f4f 2026-07-14)`
   - `CARGO_HOME`: `/workspace/coverage/cargo`
 - **Command:** `make ui-check`
-- **Status:** FAIL (missing `cargo` / Rust toolchain in native CI pod image)
-- **Duration:** `0s` (`RC=2`)
-- **Disk check:** `/` had `86G` available (`54%` used; threshold `>= 15G`).
-- **Supersedes prior run:** This run supersedes the earlier `forge-base` pod run (`/workspace/step-logs/main-step8-ui-check.log`, `55s`, FAIL) which had `rustc 1.97.1`/`cargo` and passed both WASM/asset builds (`forge_portal_web.wasm`, `forge_game_scout.wasm`, `studio_worker.wasm`, `forge-ui-assets`) and the generated-asset reproducibility check, but lacked `node`. The `localhost/forge-native-ci:noble-v1` image (`native-ci-image.containerfile`) provides `node v18.19.1` (plus `postgresql-16`, `nats-server`, `helm`, and `cargo-llvm-cov`) but does not bake in `cargo`/`rustc` and no Rust toolchain was mounted into this pod. Because `make ui-check` invokes `cargo run ... -p forge-repo-tools --bin forge-repo -- ui check` (and `forge-repo ui check` itself runs `cargo` builds before `node --check`), Step 8 requires both `cargo`/`rustc` (with `wasm32-unknown-unknown`) and `node` in the same pod. No code defect was exposed.
-- **First error excerpt:**
-  ```text
-  /bin/sh: 1: cargo: not found
-  make: *** [Makefile:325: ui-check] Error 127
-  ```
+- **Status:** PASS
+- **Duration:** `8s` (`RC=0`, warm workspace build cache)
+- **Disk check:** `/` had `79G` available (`58%` used; threshold `>= 15G`).
+- **Supersedes prior runs:** This run supersedes the earlier `forge-base` pod run (`/workspace/step-logs/main-step8-ui-check.log`, `55s`, FAIL — had `rustc 1.97.1`/`cargo` and passed WASM/asset builds and reproducibility, but lacked `node`) and the intermediate `forge-native-ci:noble-v1` pod attempt (`0s`, FAIL — had `node v18.19.1` but lacked `cargo`/`rustc`). Running in `localhost/forge-base:rust-1.97.1-bookworm-node-v1` provides both the Rust 1.97.1 toolchain and `node v18.20.4` in the same pod, allowing `make ui-check` to execute end-to-end without any code changes.
+- **Result:** `PASS: deterministic generated assets, JavaScript grammar, real WASM ABI, isolated worker faults and input-presentation checks` (both reproducible 5-asset Portal builds, Portal/Workbench/Playtest/Studio WASM ABI and wire-parity checks, generated-worker fault harness, and input/source/checkbox/flow-diagram/list-detail presentation checks all passed).
 - **Log:** `/workspace/step-logs/main-step8-uicheck-nativeci.log`
 
-Step 8 re-run in progress (node-base image)
+Verdict: GREEN — Steps 6–8 all PASS (Step 6 boot-check PASS, Step 7 backend-suites SCOPE=branch PASS, Step 8 make ui-check PASS in localhost/forge-base:rust-1.97.1-bookworm-node-v1 in 8s).
 
