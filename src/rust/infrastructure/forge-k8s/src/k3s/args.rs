@@ -113,10 +113,9 @@ pub fn build_k3s_process_request(
             from,
             image,
             workdir,
-            recipe,
             stage,
         } => {
-            let containerfile = crate::base_image::containerfile(from, image, workdir, *recipe)?;
+            let containerfile = crate::base_image::containerfile(from, image, workdir)?;
             let mut argv = isolated_buildah(stage)?;
             argv.extend([
                 "bud".into(),

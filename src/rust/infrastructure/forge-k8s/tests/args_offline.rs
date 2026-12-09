@@ -1,5 +1,4 @@
 use forge_clients::process::{StdinPolicy, TimeoutPolicy};
-use forge_k8s::base_image::ImageRecipe;
 use forge_k8s::config::{HelmConfig, K3sConfig};
 use forge_k8s::helm::args::build_helm_process_request;
 use forge_k8s::k3s::args::build_k3s_process_request;
@@ -279,7 +278,6 @@ fn k3s_args_covers_all_request_variants_and_rejects_bad_inputs() {
             from: format!("docker.io/library/rust@sha256:{digest}"),
             image: "localhost/forge-base:v1".into(),
             workdir: "/app".into(),
-            recipe: ImageRecipe::default(),
             stage: PathBuf::from("/tmp/stage"),
         }
     )

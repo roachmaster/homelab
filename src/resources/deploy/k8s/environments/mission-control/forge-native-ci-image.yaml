@@ -1,6 +1,0 @@
-baseImage:
-  from: docker.io/library/ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
-  name: localhost/forge-native-ci:noble-v1
-  workdir: /workspace
-  recipe: native-ci
-  digest: sha256:7bc2f940b362b51b344e196cf11be07e1ea1f8d826b965deb48ab6daa02e537d

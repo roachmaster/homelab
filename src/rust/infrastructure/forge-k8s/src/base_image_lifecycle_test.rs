@@ -137,7 +137,6 @@ fn build_request() -> K3sRequest {
         from: base(),
         image: IMAGE.into(),
         workdir: "/workspace".into(),
-        recipe: ImageRecipe::Base,
         stage: STAGE.into(),
     }
 }
