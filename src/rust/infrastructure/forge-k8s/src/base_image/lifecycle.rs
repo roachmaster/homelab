@@ -40,7 +40,6 @@ struct Image {
     from: String,
     name: String,
     workdir: String,
-    digest: Option<String>,
 }
 
 
@@ -113,14 +112,6 @@ fn load(fs: &dyn FsOps, path: &Path) -> Result<Image, K8sError> {
         &values.base_image.name,
         &values.base_image.workdir,
     )?;
-    if values
-        .base_image
-        .digest
-        .as_deref()
-        .is_some_and(|value| !sha256_digest(value))
-    {
-        return Err(invalid("invalid baseImage.digest"));
-    }
     Ok(values.base_image)
 }
 
@@ -132,7 +123,7 @@ pub(crate) fn plan(fs: &dyn FsOps, file: &Path) -> Result<Report, K8sError> {
         base: image.from,
         containerfile,
         archive: None,
-        digest: image.digest,
+        digest: None,
     })
 }
 
@@ -144,19 +135,15 @@ pub(crate) fn build(
     let image = load(fs, &input.file)?;
     archive_path(&input.archive)?;
     if fs.exists(input.archive.clone())? {
-        let digest = image
-            .digest
-            .as_deref()
-            .ok_or_else(|| invalid("an existing OCI archive requires a pinned baseImage.digest"))?;
-        verify_archive(k3s, &input.archive, &image.name, digest)?;
-        import_verified(k3s, &input.archive, &image.name, digest)?;
+        let digest = verify_archive(k3s, &input.archive, &image.name)?;
+        import_verified(k3s, &input.archive, &image.name, &digest)?;
         let rendered = containerfile(&image.from, &image.name, &image.workdir)?;
         return Ok(Report {
             image: image.name,
             base: image.from,
             containerfile: rendered,
             archive: Some(input.archive),
-            digest: Some(digest.to_owned()),
+            digest: Some(digest),
         });
     }
     let parent = input
@@ -221,16 +208,12 @@ fn build_in(
     if !sha256_digest(digest) {
         return Err(invalid("invalid OCI digest"));
     }
-    if image
-        .digest
-        .as_deref()
-        .is_some_and(|pinned| pinned != digest)
-    {
+    let archived = verify_archive(k3s, &staged_archive, &image.name)?;
+    if archived != digest {
         return Err(invalid(
-            "built OCI manifest digest differs from baseImage.digest",
+            "exported OCI archive digest differs from the build digest",
         ));
     }
-    verify_archive(k3s, &staged_archive, &image.name, digest)?;
     // Authorize publication atomically without replacing an existing archive.
     let published = k3s.execute(K3sRequest::PublishOciArchive {
         from: staged_archive.clone(),
@@ -259,21 +242,16 @@ pub(crate) fn import(
     input: BuildInput,
 ) -> Result<(), K8sError> {
     let image = load(fs, &input.file)?;
-    let digest = image
-        .digest
-        .as_deref()
-        .ok_or_else(|| invalid("baseImage.digest is required to import a reviewed archive"))?;
     archive_path(&input.archive)?;
-    verify_archive(k3s, &input.archive, &image.name, digest)?;
-    import_verified(k3s, &input.archive, &image.name, digest)
+    let digest = verify_archive(k3s, &input.archive, &image.name)?;
+    import_verified(k3s, &input.archive, &image.name, &digest)
 }
 
 fn verify_archive(
     k3s: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
     archive: &Path,
     image: &str,
-    digest: &str,
-) -> Result<(), K8sError> {
+) -> Result<String, K8sError> {
     let index = read_entry(k3s, archive, "index.json")?;
     let index: Value =
         serde_json::from_slice(&index).map_err(|_| invalid("invalid OCI archive index"))?;
@@ -284,25 +262,23 @@ fn verify_archive(
     else {
         return Err(invalid("expected a single OCI image in the archive"));
     };
-    if manifest["digest"] != digest
-        || manifest
-            .pointer("/annotations/org.opencontainers.image.ref.name")
-            .and_then(Value::as_str)
-            != Some(image)
+    let digest = manifest["digest"].as_str().unwrap_or_default();
+    if manifest
+        .pointer("/annotations/org.opencontainers.image.ref.name")
+        .and_then(Value::as_str)
+        != Some(image)
+        || !sha256_digest(digest)
     {
         return Err(invalid(
             "OCI archive name or manifest digest differs from the declaration",
         ));
     }
-    let hash = digest
-        .strip_prefix("sha256:")
-        .filter(|_| sha256_digest(digest))
-        .ok_or_else(|| invalid("invalid OCI manifest digest"))?;
+    let hash = digest.strip_prefix("sha256:").expect("validated digest");
     let body = read_entry(k3s, archive, &format!("blobs/sha256/{hash}"))?;
     if format!("{:x}", Sha256::digest(&body)) != hash {
         return Err(invalid("OCI archive manifest checksum does not match"));
     }
-    Ok(())
+    Ok(digest.to_owned())
 }
 
 fn read_entry(
