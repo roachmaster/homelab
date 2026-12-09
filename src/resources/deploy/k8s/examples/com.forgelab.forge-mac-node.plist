@@ -22,7 +22,7 @@
     <string>__FORGE_CONFIG_PATH__</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>__FORGE_OUTBOX_DIR__</string>
+  <string>/var/tmp</string>
   <key>KeepAlive</key>
   <dict>
     <key>PathState</key>
