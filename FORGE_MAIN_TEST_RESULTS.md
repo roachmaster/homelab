@@ -1,55 +1,95 @@
 # Forge Main Branch Test Pass Results
 
-- **Tree:** `main` at `cb7560a88e999dfeaf44d46859b149d9c03052d7` (`cb7560a8`)
+- **Tree:** `main` at `2ac697d817193f7350b7e19fe3cded453d66d8b3` (`2ac697d8`, includes `692d72fe` and PR #123)
+- **Date:** `2026-12-09`
+- **Scope:** Full pass, steps 1–8 (compile, unit tests, and in-memory component tests on Mission Control pod)
 - **Branch:** `feature/agy`
-- **Environment:** Mission Control pod (`/workspace/homelab`), `rustc 1.97.1 (8bab26f4f 2026-07-14)`
-- **Disk check at start:** `/` has `95G` available (`50%` used; threshold `>= 15G`).
+- **Toolchain:**
+  - `rustc --version`: `rustc 1.97.1 (8bab26f4f 2026-07-14)`
+  - `node --version`: `v18.20.4`
+  - `rustup target list --installed`: `wasm32-unknown-unknown`, `x86_64-unknown-linux-gnu`
+  - `CARGO_HOME`: `/workspace/coverage/cargo`
+  - `TMPDIR`: pod default (`/tmp`)
+- **Disk check at start:** `/` has `66G` available (`65%` used; threshold `>= 15G`).
 
-## Steps 1–5 (Completed in earlier run — not re-run)
+## Step Results
 
-Steps 1–5 already PASSED on this same Rust code (the tree merged as PR #118; `main cb7560a8` adds only chart/YAML changes on top):
-- Step 1: `check-deps` — PASS (prior run)
-- Step 2: `make build` — PASS (prior run)
-- Step 3: `make check`, `make test-compile` — PASS (prior run)
-- Step 4: `make ci-ui-compile` — PASS (prior run)
-- Step 5: `FORGE_DISABLE_DISPOSABLE_POSTGRES=1 make test ALL_FEATURES=1` across all ten workspaces — PASS (prior run)
+### Step 1: Workspace membership and dependency policy gate — PASS
 
-## Steps 6–8
+- **Command:** `make check-deps`
+- **Status:** PASS
+- **Duration:** `9s`
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Result:** `31 shipping packages checked`; `392 distinct package identities across the ten shipping locks`; `PASS: 31 workspace packages satisfy the direct dependency policy and acyclic package graph`; `PASS: 29 in-memory negative architecture fixtures rejected`; `PASS: 40 independently resolved consumer profiles`.
+- **Log:** `/workspace/step-logs/pass2-step1-check-deps.log`
+
+### Step 2: Build and type-check all workspaces — PASS
+
+- **Command:** `make build ALL_FEATURES=1`, then `make check ALL_FEATURES=1`
+- **Status:** PASS
+- **Duration:** `990s` (`16m30s`: `make build ALL_FEATURES=1` `653s`, `make check ALL_FEATURES=1` `337s`)
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Result:** All workspaces built and checked cleanly (`BUILD_RC=0`, `CHECK_RC=0`).
+- **Log:** `/workspace/step-logs/pass2-step2-build-check.log`
+
+
+### Step 3: Compile debug test executables — PASS
+
+- **Command:** `make test-compile ALL_FEATURES=1`
+- **Status:** PASS
+- **Duration:** `42s`
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Result:** All debug test executables across all workspaces compiled cleanly (`STEP3_RC=0`).
+- **Log:** `/workspace/step-logs/pass2-step3-test-compile.log`
+
+
+### Step 4: Compile UI WASM modules, native asset generator, and hosts — PASS
+
+- **Command:** `make ci-ui-compile`
+- **Status:** PASS
+- **Duration:** `47s`
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Result:** All three browser WASM modules plus native asset generator and hosts compiled cleanly (`STEP4_RC=0`).
+- **Log:** `/workspace/step-logs/pass2-step4-ci-ui-compile.log`
+
+
+### Step 5: Unit and in-memory component tests — PASS
+
+- **Command:** `FORGE_DISABLE_DISPOSABLE_POSTGRES=1 make test ALL_FEATURES=1` (completed across all 10 workspace sets in order: sets 1–6 in `run2`, set 7 `authoring` in `sets-7-to-10`, sets 8–10 `infrastructure`/`interfaces`/`applications` in `sets-8-to-10`)
+- **Status:** PASS
+- **Duration:** `1231s` across the passing runs (`579s` sets 1–6 in `run2` + `392s` set 7 in `sets-7-to-10` + `260s` sets 8–10 in `sets-8-to-10`)
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Fixes applied during Step 5:**
+  - `9f294d22b`: `fix(forge-mcp): use trusted temp dir fallback in OAuthFixture for non-sticky /tmp`
+  - `d7f1d0ea1`: `fix(forge-scene): use trusted temp dir fallback for non-sticky /tmp in cooldown and saga harnesses`
+- **Result:** All 10 shipping workspace sets (`kernel`, `ci`, `ui`, `ide`, `runtime`, `game`, `authoring`, `infrastructure`, `interfaces`, `applications`) passed with `FORGE_DISABLE_DISPOSABLE_POSTGRES=1` and `ALL_FEATURES=1` (`SETS_8_TO_10_RC=0`). Note: `forge-host::host::runner::http::tests::dispatch::serving_a_health_request_and_stopping_releases_the_loopback_listener` failed once transiently ("stopped server left a listener") in `sets-7-to-10` and passed cleanly on rerun in `sets-8-to-10`.
+- **Logs:** `/workspace/step-logs/pass2-step5-test-all-features-run2.log`, `/workspace/step-logs/pass2-step5-sets-7-to-10.log`, `/workspace/step-logs/pass2-step5-sets-8-to-10.log`
 
 ### Step 6: Boot check — PASS
 
 - **Command:** `cargo run --manifest-path src/rust/authoring/Cargo.toml --locked --offline -p forge-repo-tools --bin forge-repo -- boot-check`
-- **Status:** PASS (after `make fetch-locked` to populate empty pod Cargo registry and fix `112a6bbdb`)
-- **Duration:** `46s` (verified run; initial cold run took `722s` and surfaced `forge-mcp / forge_mcp did not pass the register/freeze/create/acquire/execute test`)
-- **Fix applied:** `112a6bbdb` (`fix(forge-mcp): mount api boot module under crate::boot for boot-check`) — `forge-mcp/src/boot/mod.rs` previously only re-exported `crate::api::boot::*`, so unit tests ran under `api::boot::` rather than `boot::`.
-- **Result:** `Forge boot check passed 45 suites and 206 tests`
-- **Logs:** `/workspace/step-logs/main-step6-boot-check.log` (initial failure), `/workspace/step-logs/main-step6-boot-check-run2.log` (PASS)
+- **Status:** PASS
+- **Duration:** `757s` (`12m37s`)
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Result:** `Forge boot check passed 45 suites and 206 tests` (`STEP6_RC=0`).
+- **Log:** `/workspace/step-logs/pass2-step6-boot-check.log`
 
 ### Step 7: In-memory backend integrations — PASS
 
 - **Command:** `FORGE_DISABLE_DISPOSABLE_POSTGRES=1 make backend-suites SCOPE=branch`
-- **Status:** PASS (after fixes `2823ad5b2` and `086806c67`)
-- **Duration:** `411s` (`6m51s`; initial run failed at `133s` on `worker::cooldown::tests::record_withholds_then_expires` because the pod `/tmp` mount is `02777` without the sticky bit)
-- **Fixes applied:**
-  - `2823ad5b2` (`fix(forge-work): pick trusted temp dir for cooldown test when /tmp lacks sticky bit`)
-  - `086806c67` (`fix(forge-mcp): pick trusted temp dir for presence tests when /tmp lacks sticky bit`)
-- **Disk check:** `/` had `94G` available (`50%` used; threshold `>= 15G`).
-- **Logs:** `/workspace/step-logs/main-step7-backend-suites-run2.log` (initial failure), `/workspace/step-logs/main-step7-backend-suites-run3.log` (PASS)
+- **Status:** PASS
+- **Duration:** `214s` (`3m34s`)
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Result:** All branch-scoped in-memory backend suites passed with 0 failures (`Test summary OK: 2 suite(s), 15 passed, 0 failed, 0 ignored` on final BDD suites; `STEP7_RC=0`).
+- **Log:** `/workspace/step-logs/pass2-step7-backend-suites.log`
 
-### Step 8: UI check — PASS (node-base image re-run; supersedes forge-base run)
+### Step 8: Compiled modules and generated assets check — PASS
 
-- **Environment (re-run):** Mission Control pod (`localhost/forge-base:rust-1.97.1-bookworm-node-v1`)
-  - `node --version`: `v18.20.4` (`/usr/bin/node`)
-  - `cargo --version`: `cargo 1.97.1 (c980f4866 2026-06-30)` (`/usr/local/cargo/bin/cargo`)
-  - `rustc --version`: `rustc 1.97.1 (8bab26f4f 2026-07-14)`
-  - `CARGO_HOME`: `/workspace/coverage/cargo`
 - **Command:** `make ui-check`
 - **Status:** PASS
-- **Duration:** `8s` (`RC=0`, warm workspace build cache)
-- **Disk check:** `/` had `79G` available (`58%` used; threshold `>= 15G`).
-- **Supersedes prior runs:** This run supersedes the earlier `forge-base` pod run (`/workspace/step-logs/main-step8-ui-check.log`, `55s`, FAIL — had `rustc 1.97.1`/`cargo` and passed WASM/asset builds and reproducibility, but lacked `node`) and the intermediate `forge-native-ci:noble-v1` pod attempt (`0s`, FAIL — had `node v18.19.1` but lacked `cargo`/`rustc`). Running in `localhost/forge-base:rust-1.97.1-bookworm-node-v1` provides both the Rust 1.97.1 toolchain and `node v18.20.4` in the same pod, allowing `make ui-check` to execute end-to-end without any code changes.
-- **Result:** `PASS: deterministic generated assets, JavaScript grammar, real WASM ABI, isolated worker faults and input-presentation checks` (both reproducible 5-asset Portal builds, Portal/Workbench/Playtest/Studio WASM ABI and wire-parity checks, generated-worker fault harness, and input/source/checkbox/flow-diagram/list-detail presentation checks all passed).
-- **Log:** `/workspace/step-logs/main-step8-uicheck-nativeci.log`
+- **Duration:** `17s`
+- **Disk check:** `/` had `66G` available (`65%` used).
+- **Result:** `PASS: deterministic generated assets, JavaScript grammar, real WASM ABI, isolated worker faults and input-presentation checks` (`STEP8_RC=0`).
+- **Log:** `/workspace/step-logs/pass2-step8-ui-check.log`
 
-Verdict: GREEN — Steps 6–8 all PASS (Step 6 boot-check PASS, Step 7 backend-suites SCOPE=branch PASS, Step 8 make ui-check PASS in localhost/forge-base:rust-1.97.1-bookworm-node-v1 in 8s).
-
+Verdict: GREEN
