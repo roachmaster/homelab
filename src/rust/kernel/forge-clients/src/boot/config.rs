@@ -289,11 +289,14 @@ fn validate_fs_mode(mode: &FsCoreMode) -> Result<(), FacadeError> {
             .validate()
             .map_err(|err| FacadeError::Configuration(format!("fs config invalid: {err}"))),
         #[cfg(any(test, feature = "test-doubles"))]
-        CoreMode::Memory(_)
+        CoreMode::Memory(mem)
         | CoreMode::Spy {
-            inner: SpyInner::Memory(_),
+            inner: SpyInner::Memory(mem),
             ..
-        } => Ok(()),
+        } => mem
+            .config()
+            .validate()
+            .map_err(|err| FacadeError::Configuration(format!("fs config invalid: {err}"))),
         #[cfg(not(any(test, feature = "test-doubles")))]
         CoreMode::_MemoryDisabled(never, _)
         | CoreMode::Spy {

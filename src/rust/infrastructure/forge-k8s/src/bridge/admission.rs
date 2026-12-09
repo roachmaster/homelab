@@ -4,15 +4,16 @@ use super::{
     K8sBridgeContext, K8sCallerContext, EPHEMERAL_SMOKE_PREFIX, ROUTE_BASE_IMAGE_BUILD,
     ROUTE_BASE_IMAGE_IMPORT, ROUTE_HELM_INSTALL_CLI, ROUTE_HELM_UNINSTALL,
     ROUTE_HELM_UPGRADE_INSTALL, ROUTE_K3S_INSTALL, ROUTE_K3S_LIVE_SMOKE, ROUTE_K3S_NAMESPACES,
-    ROUTE_MCP_VERIFY_SECRET, ROUTE_POSTGRES_HOST_CLIENTS_STOP, ROUTE_POSTGRES_HOST_FENCE,
-    ROUTE_POSTGRES_HOST_MIGRATE, ROUTE_POSTGRES_INSTALL, ROUTE_POSTGRES_MANAGER_CLEAN,
-    ROUTE_POSTGRES_MANAGER_CREDENTIALS, ROUTE_POSTGRES_PLAN, ROUTE_POSTGRES_SCHEMA_APPLY,
-    ROUTE_POSTGRES_SQL, ROUTE_REMOVE_FIXTURE, ROUTE_RUNTIME_RELEASE_PROMOTE,
-    ROUTE_RUNTIME_RELEASE_STAGE, ROUTE_RUNTIME_RELEASE_VERIFY_CI, ROUTE_TCP_FORWARD_APPLY,
-    ROUTE_TUNNEL_APPLY,
+    ROUTE_MAC_NODE_VALIDATE_CONFIG, ROUTE_MCP_VERIFY_SECRET, ROUTE_POSTGRES_HOST_CLIENTS_STOP,
+    ROUTE_POSTGRES_HOST_FENCE, ROUTE_POSTGRES_HOST_MIGRATE, ROUTE_POSTGRES_INSTALL,
+    ROUTE_POSTGRES_MANAGER_CLEAN, ROUTE_POSTGRES_MANAGER_CREDENTIALS, ROUTE_POSTGRES_PLAN,
+    ROUTE_POSTGRES_SCHEMA_APPLY, ROUTE_POSTGRES_SQL, ROUTE_REMOVE_FIXTURE,
+    ROUTE_RUNTIME_RELEASE_PROMOTE, ROUTE_RUNTIME_RELEASE_STAGE, ROUTE_RUNTIME_RELEASE_VERIFY_CI,
+    ROUTE_TCP_FORWARD_APPLY, ROUTE_TUNNEL_APPLY,
 };
 use crate::config::K8sConfig;
 use crate::helm::postgres::POSTGRES_NAMESPACE;
+use crate::mac_node::DEFAULT_MAC_EGRESS_NAMESPACE;
 use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header};
 
 /// Admission policy enforcing authentication, namespace allowlist, and mutation authority
@@ -51,6 +52,15 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
             return Err(AdmissionDenied);
         }
         let dest = header.route().destination();
+        if dest == ROUTE_MAC_NODE_VALIDATE_CONFIG {
+            return if caller.target_namespace.is_none()
+                || caller.target_namespace.as_deref() == Some(DEFAULT_MAC_EGRESS_NAMESPACE)
+            {
+                Ok(())
+            } else {
+                Err(AdmissionDenied)
+            };
+        }
         if dest == super::ROUTE_AGENT_SMOKE_CHECK
             && caller.target_namespace.as_deref() != Some(crate::agent_smoke::NAMESPACE)
         {

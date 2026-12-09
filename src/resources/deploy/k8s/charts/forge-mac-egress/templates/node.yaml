@@ -1,0 +1,17 @@
+{{- if .Values.precreateNode }}
+apiVersion: v1
+kind: Node
+metadata:
+  name: {{ .Values.nodeName }}
+  labels:
+    kubernetes.io/hostname: {{ .Values.nodeName }}
+    kubernetes.io/os: darwin
+    kubernetes.io/arch: arm64
+    forge/node: {{ .Values.nodeName }}
+    forge/egress: google-drive
+spec:
+  taints:
+    - key: dedicated
+      value: mac-egress
+      effect: NoSchedule
+{{- end }}

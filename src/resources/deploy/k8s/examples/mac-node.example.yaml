@@ -1,0 +1,31 @@
+api_server_url: "https://192.168.4.162:6443"
+ca_cert_path: "/Users/leonardo/.config/forge-mac-node/k3s-ca.crt"
+bearer_token_path: "/Users/leonardo/.config/forge-mac-node/mac-mini.token"
+node_name: "mac-mini"
+egress_namespace: "mac-egress"
+lease_namespace: "kube-node-lease"
+outbox_dir: "/Volumes/ForgeSSD/ide/bundles"
+quarantine_dir: "/Volumes/ForgeSSD/ide/quarantine/empty-verify.git"
+git_program: "/usr/bin/git"
+ssh_program: "/usr/bin/ssh"
+arch: "arm64"
+lease_duration_secs: 40
+heartbeat_interval_secs: 10
+request_timeout_secs: 15
+git_timeout_secs: 120
+max_bundle_bytes: 134217728
+capacity:
+  cpu: "2"
+  memory: "4Gi"
+  pods: "4"
+repos:
+  - name: "homelab"
+    remote_url: "git@github.com:roachmaster/homelab.git"
+    mirror_path: "/Volumes/ForgeSSD/ide/mirrors/homelab.git"
+    ssh_deploy_key_path: "/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519"
+    known_hosts_path: "/Users/leonardo/.ssh/known_hosts"
+  - name: "software-rf"
+    remote_url: "git@github.com:roachmaster/software-rf.git"
+    mirror_path: "/Volumes/ForgeSSD/ide/mirrors/software-rf.git"
+    ssh_deploy_key_path: "/Users/leonardo/.ssh/forge_mac_egress_software_rf_ed25519"
+    known_hosts_path: "/Users/leonardo/.ssh/known_hosts"

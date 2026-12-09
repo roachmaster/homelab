@@ -222,6 +222,13 @@ static LIVE_SMOKE_ARGS: &[ArgumentDescriptor] = &[
     },
 ];
 
+static MAC_NODE_CONFIG_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
+    name: "file",
+    help: "Path to Mac node egress YAML configuration.",
+    data_type: DataType::Path,
+    presence: Presence::Required,
+}];
+
 static DESCRIPTORS: &[CommandDescriptor] = &[
     CommandDescriptor {
         name: "k3s.jetstream_configure",
@@ -473,6 +480,11 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         name: "k3s.live_smoke",
         help: "Run gated ephemeral live-cluster smoke test with guaranteed namespace cleanup.",
         arguments: LIVE_SMOKE_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.mac_node_validate_config",
+        help: "Validate Mac node Google Drive egress configuration and per-repo SSH deploy key rules.",
+        arguments: MAC_NODE_CONFIG_ARGS,
     },
 ];
 

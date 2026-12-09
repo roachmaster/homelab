@@ -1,0 +1,80 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: forge-mac-node-{{ .Values.nodeName }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/status"]
+    resourceNames: [{{ .Values.nodeName | quote }}]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: forge-mac-node-{{ .Values.nodeName }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: forge-mac-node-{{ .Values.nodeName }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.nodeServiceAccountName }}
+    namespace: {{ .Values.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forge-mac-node-lease-{{ .Values.nodeName }}
+  namespace: {{ .Values.leaseNamespace }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: [{{ .Values.nodeName | quote }}]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forge-mac-node-lease-{{ .Values.nodeName }}
+  namespace: {{ .Values.leaseNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forge-mac-node-lease-{{ .Values.nodeName }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.nodeServiceAccountName }}
+    namespace: {{ .Values.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forge-mac-node-egress
+  namespace: {{ .Values.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forge-mac-node-egress
+  namespace: {{ .Values.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forge-mac-node-egress
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.nodeServiceAccountName }}
+    namespace: {{ .Values.namespace }}

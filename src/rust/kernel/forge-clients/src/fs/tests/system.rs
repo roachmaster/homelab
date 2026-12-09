@@ -38,8 +38,11 @@ struct ScopedFs {
 
 impl ScopedFs {
     fn open(label: &str) -> Self {
-        let client = SystemFsClient::new(FsConfig::with_root(SCOPED_ROOT));
-        assert_eq!(client.config(), &FsConfig::with_root(SCOPED_ROOT));
+        assert_eq!(
+            SystemFsClient::new(FsConfig::with_root(SCOPED_ROOT)).config(),
+            &FsConfig::with_root(SCOPED_ROOT)
+        );
+        let client = SystemFsClient::new(FsConfig::default());
         let scope = std::env::temp_dir().join(unique_label(label));
         assert_eq!(
             client

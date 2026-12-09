@@ -77,6 +77,7 @@ pub const ROUTE_HELM_STATUS: &str = "helm.status";
 pub const ROUTE_HELM_CONTRACT_CHECK: &str = "helm.contract_check";
 pub const ROUTE_K3S_SERVICE_HEALTH: &str = "k3s.service_health";
 pub const ROUTE_K3S_LIVE_SMOKE: &str = "k3s.live_smoke";
+pub const ROUTE_MAC_NODE_VALIDATE_CONFIG: &str = "k3s.mac_node_validate_config";
 
 /// Finite variant tag verified against the registered [`RouteKey`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +123,7 @@ pub enum K8sKind {
     HelmContractCheck,
     K3sServiceHealth,
     K3sLiveSmoke,
+    MacNodeValidateConfig,
 }
 
 /// Typed dispatch payload routed across the `forge-k8s` [`Bridge`].
@@ -175,6 +177,7 @@ pub enum K8sPayload {
     HelmContractCheck(HelmContractCheckInput),
     K3sServiceHealth(HelmServiceHealthInput),
     K3sLiveSmoke(LiveK3sSmokeInput),
+    MacNodeValidateConfig(PathBuf),
 }
 
 impl Payload for K8sPayload {
@@ -223,6 +226,7 @@ impl Payload for K8sPayload {
             Self::HelmContractCheck(_) => K8sKind::HelmContractCheck,
             Self::K3sServiceHealth(_) => K8sKind::K3sServiceHealth,
             Self::K3sLiveSmoke(_) => K8sKind::K3sLiveSmoke,
+            Self::MacNodeValidateConfig(_) => K8sKind::MacNodeValidateConfig,
         }
     }
 }
@@ -266,6 +270,12 @@ pub enum K8sResponse {
     HelmContractCheck(HelmContractReport),
     K3sServiceHealth(HelmServiceHealthReport),
     K3sLiveSmoke(LiveK3sSmokeReport),
+    MacNodeConfigValidated {
+        node_name: String,
+        egress_namespace: String,
+        outbox_dir: PathBuf,
+        repos: Vec<String>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
