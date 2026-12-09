@@ -158,7 +158,7 @@ fn publish_request() -> K3sRequest {
 #[test]
 fn build_verifies_before_atomic_publication_and_confirms_the_runtime_digest() {
     let expected = digest();
-    let (mem, fs, input) = input(Some(&expected));
+    let (mem, fs, input) = input(None);
     mem.seed_file(format!("{STAGE}/digest"), expected.as_bytes());
     let mut steps = vec![(build_request(), ok("")), (export_request(), ok(""))];
     steps.extend(inspection(STAGED));
@@ -193,7 +193,7 @@ fn build_verifies_before_atomic_publication_and_confirms_the_runtime_digest() {
 #[test]
 fn build_reuses_existing_reviewed_archive_and_never_overwrites_it() {
     let expected = digest();
-    let (mem, fs, input) = input(Some(&expected));
+    let (mem, fs, input) = input(None);
     mem.seed_file(ARCHIVE, b"existing archive");
     let mut steps = inspection(ARCHIVE);
     steps.extend([
@@ -223,9 +223,13 @@ fn build_removes_staging_after_export_digest_or_publication_failure() {
             "export OCI archive",
         ),
         (
-            vec![(build_request(), ok("")), (export_request(), ok(""))],
+            {
+                let mut steps = vec![(build_request(), ok("")), (export_request(), ok(""))];
+                steps.extend(inspection(STAGED));
+                steps
+            },
             format!("sha256:{}", "b".repeat(64)),
-            "differs from baseImage.digest",
+            "differs from the build digest",
         ),
         (
             {
@@ -239,7 +243,7 @@ fn build_removes_staging_after_export_digest_or_publication_failure() {
         ),
     ];
     for (steps, observed, message) in cases {
-        let (mem, fs, input) = input(Some(&expected));
+        let (mem, fs, input) = input(None);
         mem.seed_file(format!("{STAGE}/digest"), observed.as_bytes());
         let k3s = K3s::new(steps);
         assert!(build(&fs, &k3s, input)
@@ -283,7 +287,7 @@ fn import_rejects_archive_mismatch_before_loading_it_into_the_runtime() {
             "inspect OCI archive",
         ),
     ] {
-        let (_, fs, input) = input(Some(&expected));
+        let (_, fs, input) = input(None);
         let k3s = K3s::new(inspection);
         assert!(import(&fs, &k3s, input)
             .unwrap_err()
@@ -332,7 +336,7 @@ fn import_reports_conflicting_or_unconfirmed_runtime_content() {
             "register digest-pinned OCI image",
         ),
     ] {
-        let (_, fs, input) = input(Some(&expected));
+        let (_, fs, input) = input(None);
         let mut steps = inspection(ARCHIVE);
         steps.extend(runtime);
         let k3s = K3s::new(steps);

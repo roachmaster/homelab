@@ -1,0 +1,6 @@
+apiVersion: v2
+name: forge-image-gc
+description: Prune orphan container images on the node, keeping declared images.
+type: application
+version: 0.1.0
+appVersion: "1.0"

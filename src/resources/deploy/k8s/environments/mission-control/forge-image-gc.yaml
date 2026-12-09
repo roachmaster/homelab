@@ -1,0 +1,7 @@
+# Mission Control values for the forge-image-gc CronJob: prune orphan
+# locally-created images nightly; the declared base image is kept.
+image: localhost/forge-base:rust-1.97.1-bookworm-v1
+schedule: "30 3 * * *"
+keepImages:
+  - localhost/forge-base:rust-1.97.1-bookworm-v1
+dryRun: false

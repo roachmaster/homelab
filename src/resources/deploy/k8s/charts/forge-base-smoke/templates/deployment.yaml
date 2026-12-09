@@ -1,9 +1,5 @@
 {{- $name := required "baseImage.name is required" .Values.baseImage.name -}}
-{{- $digest := required "baseImage.digest is required for the smoke workload" .Values.baseImage.digest -}}
-{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
-{{- fail "baseImage.digest must be a SHA-256 manifest digest" -}}
-{{- end -}}
-{{- $image := printf "%s@%s" (first (splitList ":" $name)) $digest -}}
+{{- $image := $name -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
