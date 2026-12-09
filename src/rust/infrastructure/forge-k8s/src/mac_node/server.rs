@@ -280,7 +280,24 @@ where
         let mut turns = Vec::new();
         let mut count = 0usize;
         let mut consecutive_failures = 0u32;
+        let mut needs_recovery = false;
         loop {
+            if needs_recovery {
+                match self.startup() {
+                    Ok(_) => {
+                        needs_recovery = false;
+                    }
+                    Err(err)
+                        if is_transient_kube_error(&err)
+                            && consecutive_failures < max_probe_retries =>
+                    {
+                        consecutive_failures += 1;
+                        sleeper.sleep(self.heartbeat_interval);
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
             match self.reconcile_once() {
                 Ok(report) => {
                     consecutive_failures = 0;
@@ -295,6 +312,7 @@ where
                     if is_transient_kube_error(&err)
                         && consecutive_failures < max_probe_retries =>
                 {
+                    needs_recovery = true;
                     consecutive_failures += 1;
                     sleeper.sleep(self.heartbeat_interval);
                 }

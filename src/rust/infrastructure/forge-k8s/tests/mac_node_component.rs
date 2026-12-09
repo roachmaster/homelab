@@ -854,3 +854,78 @@ fn serve_resilient_recovers_from_transient_http_probe_blips_and_fails_closed_on_
         .unwrap_err();
     assert!(matches!(err, K8sError::Admission(_)));
 }
+
+#[derive(Clone)]
+struct FailOnceOnStartedEventKubeClient {
+    inner: MemoryMacKubeClient,
+    fail_once: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl IoClient for FailOnceOnStartedEventKubeClient {
+    type Request = MacKubeRequest;
+    type Response = MacKubeResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        if matches!(&request, MacKubeRequest::EmitEvent(ev) if ev.reason == "Started")
+            && self
+                .fail_once
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(K8sError::HttpProbe(
+                "transient K3s API disconnect after patching Running".into(),
+            ));
+        }
+        self.inner.execute(request)
+    }
+}
+
+#[test]
+fn serve_resilient_recovers_orphaned_running_pod_after_transient_mid_pod_api_blip() {
+    let cfg = sample_config();
+    let base_kube = MemoryMacKubeClient::scoped(
+        cfg.node_name.clone(),
+        cfg.egress_namespace.clone(),
+        cfg.lease_namespace.clone(),
+    );
+    base_kube.seed_pod(MacAssignedPod {
+        name: "mid-pod-blip".into(),
+        namespace: "mac-egress".into(),
+        uid: "uid-mid-blip".into(),
+        resource_version: "1".into(),
+        node_name: "mac-mini".into(),
+        container_name: "egress".into(),
+        phase: MacPodPhase::Pending,
+        deletion_timestamp: None,
+        tolerates_mac_egress: true,
+        requested_repos: vec!["homelab".into()],
+    });
+    let flaky = FailOnceOnStartedEventKubeClient {
+        inner: base_kube.clone(),
+        fail_once: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    };
+    let outbox_fs = MemoryFsClient::with_config(FsConfig::with_root(cfg.resolved_outbox_dir()));
+    let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(MemoryFsClient::new()));
+    let server = MacNodeServer::with_clock(
+        cfg,
+        flaky,
+        Arc::new(ProcessService::from_io(MemoryProcessClient::new())),
+        Arc::new(FsService::from_io(outbox_fs)),
+        host_fs,
+        Arc::new(FixedMacClock::new(1_796_739_339)),
+    );
+
+    let (_startup, turns) = server.serve_resilient(Some(1), 3, &NoopSleeper).unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        base_kube.pod("mac-egress", "mid-pod-blip").unwrap().phase,
+        MacPodPhase::Failed
+    );
+    let patches = base_kube.status_patches();
+    assert_eq!(patches.len(), 2);
+    assert!(matches!(patches[0].outcome, MacPodOutcome::Running { .. }));
+    assert!(matches!(
+        &patches[1].outcome,
+        MacPodOutcome::Failed { reason, .. } if reason == "NodeRestarted"
+    ));
+}
