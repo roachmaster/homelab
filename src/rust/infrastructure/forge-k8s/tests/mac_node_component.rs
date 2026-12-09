@@ -303,6 +303,18 @@ fn happy_path_registers_node_renews_lease_ignores_foreign_pods_and_atomically_pu
     // B6 + A2: ProcessRequest environment hygiene & per-repo SSH deploy key verified.
     let git_calls = h.proc.recorded_requests();
     assert_eq!(git_calls.len(), 10);
+    // Explicit safe.directory passed per repo_dir on both mirror and quarantine git invocations.
+    assert_eq!(
+        &git_calls[0].argv[..6],
+        [
+            "/usr/bin/git",
+            "-c",
+            "safe.directory=/Volumes/ForgeSSD/ide/mirrors/homelab.git",
+            "--no-optional-locks",
+            "-C",
+            "/Volumes/ForgeSSD/ide/mirrors/homelab.git",
+        ]
+    );
     // Call 0 = homelab fetch (carries homelab deploy key in cleared env).
     match &git_calls[0].env {
         EnvPolicy::Cleared { retain, set } => {
@@ -319,9 +331,17 @@ fn happy_path_registers_node_renews_lease_ignores_foreign_pods_and_atomically_pu
         other => panic!("expected cleared env, got {other:?}"),
     }
     // Call 3 = homelab bundle verify runs in isolated quarantine_dir, not mirror_path!
-    assert!(git_calls[3]
-        .argv
-        .contains(&"/Volumes/ForgeSSD/ide/quarantine/empty-verify.git".to_string()));
+    assert_eq!(
+        &git_calls[3].argv[..6],
+        [
+            "/usr/bin/git",
+            "-c",
+            "safe.directory=/Volumes/ForgeSSD/ide/quarantine/empty-verify.git",
+            "--no-optional-locks",
+            "-C",
+            "/Volumes/ForgeSSD/ide/quarantine/empty-verify.git",
+        ]
+    );
 
     // B7: Outbox holds verified bundles + mappings.txt updated last; superseded old bundle pruned.
     let outbox_ops = FsService::from_io(h.outbox_fs.clone());

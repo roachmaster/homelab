@@ -4,12 +4,6 @@
 <dict>
   <key>Label</key>
   <string>com.forgelab.forge-mac-node</string>
-  <key>UserName</key>
-  <string>leonardorocha</string>
-  <key>GroupName</key>
-  <string>staff</string>
-  <key>InitGroups</key>
-  <true/>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/bin/forge-mac-node</string>
