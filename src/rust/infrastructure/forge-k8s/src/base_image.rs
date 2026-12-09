@@ -1,9 +1,8 @@
 //! Turn a pinned base-image declaration into a local OCI archive and K3s image.
 
 mod lifecycle;
-mod proxy_tools;
 
-pub use lifecycle::{BuildInput, ImageRecipe, Report};
+pub use lifecycle::{BuildInput, Report};
 pub(crate) use lifecycle::{
     archive_path, build, containerfile, import, plan, sha256_digest, validate_image,
 };

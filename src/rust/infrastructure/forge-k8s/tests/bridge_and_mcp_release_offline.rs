@@ -525,7 +525,7 @@ fn bridge_admission_and_remaining_routes_enforce_policy_and_dispatch() {
     let valid_base = PathBuf::from("/etc/forge/base-image.yaml");
     mem.seed_file(
         &valid_base,
-        b"baseImage:\n  from: docker.io/library/ubuntu:24.04\n  name: localhost/forge-base:dev\n  workdir: /workspace\n  digest: sha256:0000000000000000000000000000000000000000000000000000000000000001\n  recipe: base\n".to_vec(),
+        b"baseImage:\n  from: docker.io/library/ubuntu:24.04\n  name: localhost/forge-base:dev\n  workdir: /workspace\n  digest: sha256:0000000000000000000000000000000000000000000000000000000000000001\n".to_vec(),
     );
     let _ = bridge.dispatch(
         Envelope::new(
