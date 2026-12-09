@@ -3,3 +3,4 @@ baseImage:
   name: localhost/forge-native-ci:noble-v1
   workdir: /workspace
   recipe: native-ci
+  digest: sha256:7bc2f940b362b51b344e196cf11be07e1ea1f8d826b965deb48ab6daa02e537d
