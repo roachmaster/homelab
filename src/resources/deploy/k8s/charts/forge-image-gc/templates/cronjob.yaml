@@ -1,0 +1,47 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: forge-image-gc
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: gc
+              image: {{ .Values.image | quote }}
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sh", "/etc/forge-image-gc/prune.sh"]
+              env:
+                - name: DRY_RUN
+                  value: {{ .Values.dryRun | quote }}
+              securityContext:
+                runAsUser: 0
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/forge-image-gc
+                  readOnly: true
+                - name: containerd-sock
+                  mountPath: /run/k3s/containerd
+                - name: ctr-bin
+                  mountPath: /host-bin/ctr
+                  readOnly: true
+          volumes:
+            - name: config
+              configMap:
+                name: forge-image-gc
+                defaultMode: 0555
+            - name: containerd-sock
+              hostPath:
+                path: /run/k3s/containerd
+                type: Directory
+            - name: ctr-bin
+              hostPath:
+                path: /usr/local/bin/ctr
+                type: File

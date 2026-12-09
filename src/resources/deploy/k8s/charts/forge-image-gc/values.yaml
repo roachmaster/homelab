@@ -1,0 +1,7 @@
+# The single Forge base image runs the job; the keep-list names the image
+# references that must never be pruned (the declared base image).
+image: localhost/forge-base:rust-1.97.1-bookworm-v1
+schedule: "30 3 * * *"
+keepImages:
+  - localhost/forge-base:rust-1.97.1-bookworm-v1
+dryRun: false

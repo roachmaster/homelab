@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forge-image-gc
+data:
+  keep.txt: |
+    {{- range .Values.keepImages }}
+    {{ . }}
+    {{- end }}
+  prune.sh: |
+    #!/bin/sh
+    # Prune orphan locally-created images (localhost/*, import-*) that no
+    # container uses and that do not resolve to a protected digest.
+    # Protected: the keep-list refs and every image used by any container.
+    set -eu
+    CTR="/host-bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io"
+    KEEP_FILE=/etc/forge-image-gc/keep.txt
+    DRY_RUN=${DRY_RUN:-false}
+
+    DIGEST_OF() {
+      $CTR images list 2>/dev/null | awk -v n="$1" '$1 == n {print $3}'
+    }
+
+    PROTECTED_DIGESTS=""
+    for ref in $($CTR containers list 2>/dev/null | tail -n +2 | awk '{print $2}' | sort -u); do
+      d=$(DIGEST_OF "$ref")
+      [ -n "$d" ] && PROTECTED_DIGESTS="$PROTECTED_DIGESTS $d"
+    done
+    while read -r ref; do
+      [ -z "$ref" ] && continue
+      d=$(DIGEST_OF "$ref")
+      [ -n "$d" ] && PROTECTED_DIGESTS="$PROTECTED_DIGESTS $d"
+    done < "$KEEP_FILE"
+
+    USED_REFS=$($CTR containers list 2>/dev/null | tail -n +2 | awk '{print $2}' | sort -u)
+
+    $CTR images list -q 2>/dev/null | while read -r ref; do
+      case "$ref" in
+        localhost/*|import-*) ;;
+        *) continue ;;
+      esac
+      if grep -qx "$ref" "$KEEP_FILE"; then
+        echo "keep (declared): $ref"
+        continue
+      fi
+      if echo "$USED_REFS" | grep -qx "$ref"; then
+        echo "keep (in use): $ref"
+        continue
+      fi
+      d=$(DIGEST_OF "$ref")
+      if [ -n "$d" ] && echo "$PROTECTED_DIGESTS" | grep -qw "$d"; then
+        echo "keep (protected digest $d): $ref"
+        continue
+      fi
+      if [ "$DRY_RUN" = "true" ]; then
+        echo "would delete orphan: $ref"
+      else
+        echo "deleting orphan: $ref"
+        $CTR images rm "$ref" || echo "WARN: failed to delete $ref"
+      fi
+    done
+    echo "image GC run complete (dry_run=$DRY_RUN)"
