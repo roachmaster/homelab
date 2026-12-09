@@ -18,6 +18,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+const DEFAULT_SERVE_MAX_PROBE_RETRIES: u32 = 30;
+
 fn usage() -> &'static str {
     "Usage:
   forge-mac-node describe
@@ -150,7 +152,7 @@ fn run() -> Result<(), String> {
             let cfg = load_config(host_fs.as_ref(), path)?;
             let server = assemble_server(cfg, host_fs)?;
             let _ = server
-                .serve_bounded(None, &StdSleeper)
+                .serve_resilient(None, DEFAULT_SERVE_MAX_PROBE_RETRIES, &StdSleeper)
                 .map_err(|e| e.to_string())?;
         }
         _ => return Err(usage().to_string()),

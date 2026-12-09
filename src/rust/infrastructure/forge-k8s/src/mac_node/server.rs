@@ -51,6 +51,10 @@ pub struct MacReconcileReport {
     pub processed_pods: Vec<MacPodExecutionOutcome>,
 }
 
+fn is_transient_kube_error(err: &K8sError) -> bool {
+    matches!(err, K8sError::HttpProbe(_) | K8sError::NotReady(_))
+}
+
 /// Thin native macOS virtual-node server driving `MacKubeRequest`, `ProcessOps`, and rooted `FsOps`.
 pub struct MacNodeServer<K> {
     config: MacNodeConfig,
@@ -243,23 +247,59 @@ where
         })
     }
 
-    /// Run `startup()` followed by bounded or continuous `reconcile_once()` heartbeat turns.
+    /// Run `startup()` followed by bounded or continuous `reconcile_once()` turns with zero retries.
     pub fn serve_bounded(
         &self,
         max_turns: Option<usize>,
         sleeper: &dyn Sleeper,
     ) -> Result<(MacStartupReport, Vec<MacReconcileReport>), K8sError> {
-        let startup = self.startup()?;
+        self.serve_resilient(max_turns, 0, sleeper)
+    }
+
+    /// Run `startup()` and `reconcile_once()` with bounded in-process backoff on transient
+    /// K3s transport errors (`HttpProbe` / `NotReady`), while failing closed immediately on
+    /// configuration, validation, or admission errors.
+    pub fn serve_resilient(
+        &self,
+        max_turns: Option<usize>,
+        max_probe_retries: u32,
+        sleeper: &dyn Sleeper,
+    ) -> Result<(MacStartupReport, Vec<MacReconcileReport>), K8sError> {
+        let mut startup_failures = 0u32;
+        let startup = loop {
+            match self.startup() {
+                Ok(rep) => break rep,
+                Err(err) if is_transient_kube_error(&err) && startup_failures < max_probe_retries => {
+                    startup_failures += 1;
+                    sleeper.sleep(self.heartbeat_interval);
+                }
+                Err(err) => return Err(err),
+            }
+        };
+
         let mut turns = Vec::new();
         let mut count = 0usize;
+        let mut consecutive_failures = 0u32;
         loop {
-            let report = self.reconcile_once()?;
-            turns.push(report);
-            count += 1;
-            if max_turns.is_some_and(|limit| count >= limit) {
-                break;
+            match self.reconcile_once() {
+                Ok(report) => {
+                    consecutive_failures = 0;
+                    turns.push(report);
+                    count += 1;
+                    if max_turns.is_some_and(|limit| count >= limit) {
+                        break;
+                    }
+                    sleeper.sleep(self.heartbeat_interval);
+                }
+                Err(err)
+                    if is_transient_kube_error(&err)
+                        && consecutive_failures < max_probe_retries =>
+                {
+                    consecutive_failures += 1;
+                    sleeper.sleep(self.heartbeat_interval);
+                }
+                Err(err) => return Err(err),
             }
-            sleeper.sleep(self.heartbeat_interval);
         }
         Ok((startup, turns))
     }
