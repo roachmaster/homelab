@@ -450,12 +450,13 @@ fn checked_in_launchdaemon_plist_enforces_tn3179_system_daemon_and_outbox_pathst
         repo_root().join("src/resources/deploy/k8s/examples/com.forgelab.forge-mac-node.plist");
     let raw = std::fs::read_to_string(&plist_path).expect("LaunchDaemon plist example must exist");
 
-    // Must target root-owned /usr/local/bin binary, explicit UserName/GroupName/InitGroups,
-    // expanded absolute paths (no `~`), and KeepAlive PathState on /Volumes/ForgeSSD/ide/bundles.
+    // Must run as UID 0 root system LaunchDaemon (no UserName/GroupName/InitGroups so macOS TN3179
+    // allows LAN access), target /usr/local/bin/forge-mac-node, use expanded absolute paths
+    // (no `~`), and gate KeepAlive PathState on /Volumes/ForgeSSD/ide/bundles.
     assert!(raw.contains("<string>com.forgelab.forge-mac-node</string>"));
-    assert!(raw.contains("<key>UserName</key>"));
-    assert!(raw.contains("<key>GroupName</key>"));
-    assert!(raw.contains("<key>InitGroups</key>\n  <true/>"));
+    assert!(!raw.contains("<key>UserName</key>"));
+    assert!(!raw.contains("<key>GroupName</key>"));
+    assert!(!raw.contains("<key>InitGroups</key>"));
     assert!(raw.contains("<string>/usr/local/bin/forge-mac-node</string>"));
     assert!(raw.contains("<key>PathState</key>"));
     assert!(raw.contains("<key>/Volumes/ForgeSSD/ide/bundles</key>\n      <true/>"));

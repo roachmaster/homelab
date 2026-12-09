@@ -166,11 +166,14 @@ fn build_git_process_request(
     timeout_secs: u64,
     max_stdout: usize,
 ) -> ProcessRequest {
-    let mut argv = Vec::with_capacity(args.len() + 4);
+    let repo_dir_str = repo_dir.to_string_lossy().into_owned();
+    let mut argv = Vec::with_capacity(args.len() + 6);
     argv.push(git_program.to_string());
+    argv.push("-c".to_string());
+    argv.push(format!("safe.directory={repo_dir_str}"));
     argv.push("--no-optional-locks".to_string());
     argv.push("-C".to_string());
-    argv.push(repo_dir.to_string_lossy().into_owned());
+    argv.push(repo_dir_str);
     argv.extend(args.iter().map(|a| (*a).to_string()));
 
     ProcessRequest {
