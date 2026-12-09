@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS 15+ / macOS 26+ (Apple TN3179 Local Network Privacy) LaunchDaemon template.
+  Runs under the `system` domain as UID 0 (no `UserName` drop) because bare Mach-O
+  binaries running as non-root UIDs without an `.app` bundle identity are silently
+  denied LAN socket egress (`EHOSTUNREACH`) by the macOS Local Network filter.
+
+  `tools/macos/install-forge-mac-node` renders the `__FORGE_*__` placeholders from
+  the target operator account and validated `mac-node.yaml` before installing into
+  `/Library/LaunchDaemons/com.forgelab.forge-mac-node.plist` (`root:wheel`, `0644`).
+-->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -9,25 +19,27 @@
     <string>/usr/local/bin/forge-mac-node</string>
     <string>serve</string>
     <string>--config</string>
-    <string>/Users/leonardorocha/.config/forge-mac-node/mac-node.yaml</string>
+    <string>__FORGE_CONFIG_PATH__</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>/Volumes/ForgeSSD/ide/bundles</string>
+  <string>__FORGE_OUTBOX_DIR__</string>
   <key>KeepAlive</key>
   <dict>
     <key>PathState</key>
     <dict>
-      <key>/Volumes/ForgeSSD/ide/bundles</key>
+      <key>__FORGE_OUTBOX_DIR__</key>
       <true/>
     </dict>
   </dict>
+  <key>RunAtLoad</key>
+  <true/>
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>ProcessType</key>
   <string>Background</string>
   <key>StandardOutPath</key>
-  <string>/Users/leonardorocha/.local/state/forge-mac-node/stdout.log</string>
+  <string>__FORGE_STATE_DIR__/stdout.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/leonardorocha/.local/state/forge-mac-node/stderr.log</string>
+  <string>__FORGE_STATE_DIR__/stderr.log</string>
 </dict>
 </plist>

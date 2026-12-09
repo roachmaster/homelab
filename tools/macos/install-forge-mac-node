@@ -1,0 +1,245 @@
+#!/bin/bash
+# Install, validate, and bootstrap the headless `forge-mac-node` system LaunchDaemon on macOS.
+#
+# Contains zero embedded credentials, usernames, or IP addresses: all paths and
+# endpoints are read at runtime from the operator's local `mac-node.yaml` (outside Git).
+#
+# Usage:
+#   sudo ./tools/macos/install-forge-mac-node [--config /path/to/mac-node.yaml] [--binary /path/to/forge-mac-node]
+
+set -euo pipefail
+
+LABEL="com.forgelab.forge-mac-node"
+DEST_BIN="/usr/local/bin/forge-mac-node"
+DEST_PLIST="/Library/LaunchDaemons/${LABEL}.plist"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+PLIST_TEMPLATE="${REPO_ROOT}/src/resources/deploy/k8s/examples/${LABEL}.plist"
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "error: run with sudo so ${DEST_PLIST} can be installed and bootstrapped in launchd system domain" >&2
+  exit 1
+fi
+
+TARGET_USER="${FORGE_MAC_USER:-${SUDO_USER:-}}"
+if [[ -z "${TARGET_USER}" || "${TARGET_USER}" == "root" ]]; then
+  echo "error: set FORGE_MAC_USER=<macos-username> or invoke via sudo from your operator account" >&2
+  exit 1
+fi
+
+TARGET_UID="$(id -u "${TARGET_USER}")"
+TARGET_GID="$(id -g "${TARGET_USER}")"
+TARGET_HOME="$(dscl . -read "/Users/${TARGET_USER}" NFSHomeDirectory | awk '{print $2}')"
+if [[ -z "${TARGET_HOME}" || ! -d "${TARGET_HOME}" ]]; then
+  echo "error: unable to resolve home directory for user ${TARGET_USER}" >&2
+  exit 1
+fi
+
+CONFIG_PATH="${FORGE_MAC_NODE_CONFIG:-${TARGET_HOME}/.config/forge-mac-node/mac-node.yaml}"
+SOURCE_BIN="${FORGE_MAC_NODE_BIN:-}"
+STATE_DIR="${FORGE_MAC_NODE_STATE_DIR:-${TARGET_HOME}/.local/state/forge-mac-node}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config)
+      CONFIG_PATH="$2"
+      shift 2
+      ;;
+    --binary)
+      SOURCE_BIN="$2"
+      shift 2
+      ;;
+    --plist-template)
+      PLIST_TEMPLATE="$2"
+      shift 2
+      ;;
+    -h|--help)
+      echo "usage: sudo $0 [--config <mac-node.yaml>] [--binary <forge-mac-node>] [--plist-template <plist>]"
+      exit 0
+      ;;
+    *)
+      echo "error: unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "${SOURCE_BIN}" ]]; then
+  for candidate in \
+    "${REPO_ROOT}/src/rust/target/release/forge-mac-node" \
+    "${TARGET_HOME}/.local/bin/forge-mac-node" \
+    "${DEST_BIN}"; do
+    if [[ -x "${candidate}" ]]; then
+      SOURCE_BIN="${candidate}"
+      break
+    fi
+  done
+fi
+
+if [[ -z "${SOURCE_BIN}" || ! -x "${SOURCE_BIN}" ]]; then
+  echo "error: forge-mac-node binary not found; pass --binary <path> or build release binary first" >&2
+  exit 1
+fi
+if [[ ! -f "${CONFIG_PATH}" ]]; then
+  echo "error: config file not found at ${CONFIG_PATH}" >&2
+  exit 1
+fi
+if [[ ! -f "${PLIST_TEMPLATE}" ]]; then
+  echo "error: plist template not found at ${PLIST_TEMPLATE}" >&2
+  exit 1
+fi
+
+echo "==> Validating config and LaunchDaemon plist template..."
+"${SOURCE_BIN}" validate-config --config "${CONFIG_PATH}"
+
+# Parse non-secret paths & identifiers from mac-node.yaml using macOS system python3 (never printing token contents).
+PARSED_META="$(/usr/bin/python3 - "${CONFIG_PATH}" << 'PY'
+import json, os, re, stat, sys
+
+cfg_path = sys.argv[1]
+text = open(cfg_path, "r", encoding="utf-8").read()
+
+def scalar(key, default=""):
+    m = re.search(rf"^\s*{re.escape(key)}\s*:\s*\"?([^\"#\n]+)\"?", text, re.M)
+    return m.group(1).strip() if m else default
+
+mirrors = [m.strip() for m in re.findall(r"^\s*mirror_path\s*:\s*\"?([^\"#\n]+)\"?", text, re.M)]
+keys = [m.strip() for m in re.findall(r"^\s*ssh_deploy_key_path\s*:\s*\"?([^\"#\n]+)\"?", text, re.M)]
+token_path = scalar("bearer_token_path")
+
+for secret_file in [token_path] + keys:
+    if secret_file and os.path.exists(secret_file):
+        mode = stat.S_IMODE(os.stat(secret_file).st_mode)
+        if mode & 0o077:
+            sys.stderr.write(f"warning: tightening permissions to 0600 on {secret_file} (was {oct(mode)})\n")
+            os.chmod(secret_file, 0o600)
+
+print(json.dumps({
+    "api_server_url": scalar("api_server_url"),
+    "ca_cert_path": scalar("ca_cert_path"),
+    "bearer_token_path": token_path,
+    "node_name": scalar("node_name", "mac-mini"),
+    "lease_namespace": scalar("lease_namespace", "kube-node-lease"),
+    "outbox_dir": scalar("outbox_dir"),
+    "mirrors": mirrors,
+}))
+PY
+)"
+
+OUTBOX_DIR="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["outbox_dir"])' "${PARSED_META}")"
+if [[ -z "${OUTBOX_DIR}" || ! -d "${OUTBOX_DIR}" ]]; then
+  echo "error: outbox_dir '${OUTBOX_DIR}' does not exist; mount the external volume first" >&2
+  exit 1
+fi
+
+echo "==> Cleaning up any legacy user LaunchAgent (blocked by macOS TN3179 Local Network Privacy)..."
+launchctl bootout "gui/${TARGET_UID}/${LABEL}" 2>/dev/null || true
+rm -f "${TARGET_HOME}/Library/LaunchAgents/${LABEL}.plist"
+
+echo "==> Preparing log directory ${STATE_DIR}..."
+install -d -m 0755 -o "${TARGET_UID}" -g "${TARGET_GID}" "${STATE_DIR}"
+
+echo "==> Installing ${DEST_BIN} and rendering ${DEST_PLIST}..."
+if [[ "$(cd "$(dirname "${SOURCE_BIN}")" && pwd)/$(basename "${SOURCE_BIN}")" != "${DEST_BIN}" ]]; then
+  install -m 0755 -o root -g wheel "${SOURCE_BIN}" "${DEST_BIN}"
+fi
+
+TMP_PLIST="$(mktemp /tmp/forge-mac-node.plist.XXXXXX)"
+trap 'rm -f "${TMP_PLIST}"' EXIT
+
+/usr/bin/python3 - "${PLIST_TEMPLATE}" "${TMP_PLIST}" "${CONFIG_PATH}" "${OUTBOX_DIR}" "${STATE_DIR}" << 'PY'
+import sys
+tpl_path, out_path, cfg, outbox, state = sys.argv[1:6]
+content = open(tpl_path, "r", encoding="utf-8").read()
+content = (
+    content.replace("__FORGE_CONFIG_PATH__", cfg)
+    .replace("__FORGE_OUTBOX_DIR__", outbox)
+    .replace("__FORGE_STATE_DIR__", state)
+)
+open(out_path, "w", encoding="utf-8").write(content)
+PY
+
+plutil -lint "${TMP_PLIST}"
+install -m 0644 -o root -g wheel "${TMP_PLIST}" "${DEST_PLIST}"
+plutil -lint "${DEST_PLIST}"
+
+echo "==> Registering safe.directory entries in system and root git configs..."
+/usr/bin/python3 -c 'import json,sys; [print(m) for m in json.loads(sys.argv[1])["mirrors"]]' "${PARSED_META}" | while IFS= read -r mirror; do
+  [[ -n "${mirror}" ]] || continue
+  add_safe_dir() {
+    local git_bin="$1"
+    shift
+    if ! "${git_bin}" config "$@" --get-all safe.directory 2>/dev/null | grep -Fxq "${mirror}"; then
+      "${git_bin}" config "$@" --add safe.directory "${mirror}" 2>/dev/null || true
+    fi
+  }
+  for g in /usr/bin/git "$(command -v git || true)"; do
+    [[ -n "${g}" && -x "${g}" ]] || continue
+    add_safe_dir "${g}" --system
+    HOME=/var/root add_safe_dir "${g}" --global
+  done
+  add_safe_dir /usr/bin/git --file /etc/gitconfig
+done
+
+echo "==> Bootstrapping system LaunchDaemon ${LABEL}..."
+launchctl bootout "system/${LABEL}" 2>/dev/null || true
+launchctl bootstrap system "${DEST_PLIST}"
+launchctl kickstart -k "system/${LABEL}"
+
+echo "==> Waiting briefly for startup registration..."
+sleep 3
+
+echo "==> launchctl status:"
+launchctl print "system/${LABEL}" | grep -E "state =|pid =|last exit code =" || true
+
+echo "==> Live K3s Node & Lease status:"
+/usr/bin/python3 - "${PARSED_META}" << 'PY'
+import json, ssl, sys, urllib.request
+
+meta = json.loads(sys.argv[1])
+api = meta["api_server_url"].rstrip("/")
+ca = meta["ca_cert_path"]
+tok_path = meta["bearer_token_path"]
+node = meta["node_name"]
+lease_ns = meta["lease_namespace"]
+
+token = open(tok_path, "r", encoding="utf-8").read().strip()
+ctx = ssl.create_default_context(cafile=ca)
+
+def get_json(path):
+    req = urllib.request.Request(
+        f"{api}{path}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+node_obj = get_json(f"/api/v1/nodes/{node}")
+ready = [c for c in node_obj.get("status", {}).get("conditions", []) if c.get("type") == "Ready"]
+lease_obj = get_json(f"/apis/coordination.k8s.io/v1/namespaces/{lease_ns}/leases/{node}")
+spec = lease_obj.get("spec", {})
+print("Node Ready:", ready)
+print("NodeLease:", {
+    "holderIdentity": spec.get("holderIdentity"),
+    "leaseDurationSeconds": spec.get("leaseDurationSeconds"),
+    "renewTime": spec.get("renewTime"),
+})
+PY
+
+echo "==> Checking root git access across configured bare mirrors:"
+/usr/bin/python3 -c 'import json,sys; [print(m) for m in json.loads(sys.argv[1])["mirrors"]]' "${PARSED_META}" | while IFS= read -r mirror; do
+  [[ -n "${mirror}" && -d "${mirror}" ]] || continue
+  env -i PATH=/usr/bin:/bin /usr/bin/git --git-dir="${mirror}" rev-parse --verify HEAD >/dev/null
+  echo "git daemon-mode probe (${mirror}): OK"
+  HOME=/var/root /usr/bin/git --git-dir="${mirror}" rev-parse --verify HEAD >/dev/null
+  echo "git system-config probe (${mirror}): OK"
+done
+
+VOLUME_ROOT="$(df "${OUTBOX_DIR}" | tail -1 | awk '{print $NF}')"
+if [[ -n "${VOLUME_ROOT}" && "${VOLUME_ROOT}" == /Volumes/* ]]; then
+  echo "==> External volume ownership mode (${VOLUME_ROOT}):"
+  diskutil info "${VOLUME_ROOT}" | grep "Owners:" || true
+fi
+
+echo "==> Done."
