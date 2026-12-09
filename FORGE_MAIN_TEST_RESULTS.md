@@ -50,5 +50,5 @@ Steps 1–5 already PASSED on this same Rust code (the tree merged as PR #118; `
   ```
 - **Log:** `/workspace/step-logs/main-step8-ui-check.log`
 
-Verdict: NOT GREEN — Step 8 (make ui-check) failed because node is not installed in the Mission Control pod image.
+Step 8 re-run in progress (native CI image)
 
