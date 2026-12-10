@@ -290,10 +290,10 @@ sudo forge-k8s base-image build --file src/resources/deploy/k8s/environments/mis
 Builds run on the K3s node. To reuse an existing archive, run
 `sudo forge-k8s base-image import --file src/resources/deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar`.
 Forge checks the archive's image name and manifest against the declaration
-before importing it and verifies the local digest reference afterward. The
-smoke workload uses that reference. For a new recipe, choose a new image name
-and archive, omit `baseImage.digest` for the first build, and then record the
-reported digest before installing the smoke workload.
+before importing it. The tag is the image's identity: a build reports its
+manifest digest as a receipt, but no digest is recorded in the declaration,
+and the smoke workload uses the tagged reference. For a new recipe, choose a
+new tag and archive.
 
 ```sh
 sudo forge-k8s helm-apply --release forge-base-smoke --namespace cicd --chart forge-base-smoke --values src/resources/deploy/k8s/environments/mission-control/forge-base.yaml --config /etc/rancher/k3s/forge-k8s.yaml
