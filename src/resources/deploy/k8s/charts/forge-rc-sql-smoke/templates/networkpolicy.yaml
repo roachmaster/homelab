@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: forge-rc-sql-smoke
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      forge.thedevex.com/rc-sql-smoke: {{ .Release.Name | quote }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []

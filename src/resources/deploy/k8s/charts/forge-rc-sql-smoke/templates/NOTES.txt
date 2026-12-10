@@ -1,0 +1,6 @@
+Release Candidate SQL & Read/Write Saga Smoke Job: {{ .Release.Name }}
+Namespace: {{ .Release.Namespace }}
+Candidate Commit: {{ .Values.sourceCommit }}
+PostgreSQL Sidecar Image: {{ .Values.databaseImage }} (air-gapped Unix socket /run/postgresql)
+Runtime Image: {{ .Values.runtimeImage }}
+TTL After Finished: {{ default 3600 .Values.ttlSecondsAfterFinished }}s

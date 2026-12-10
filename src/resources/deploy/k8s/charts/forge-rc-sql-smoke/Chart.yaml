@@ -1,0 +1,8 @@
+apiVersion: v2
+name: forge-rc-sql-smoke
+description: >-
+  Air-gapped Release Candidate SQL bootstrap, double-apply idempotency, and external
+  Rust read/write saga smoke Job backed by an embedded PostgreSQL 16 Unix-socket sidecar.
+type: application
+version: 0.1.0
+appVersion: "16.16"
