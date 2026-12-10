@@ -187,7 +187,7 @@ BEGIN
   OR p_receipt->>'provider' IS DISTINCT FROM 'jenkins' OR (p_receipt->>'bundle_sha256'~'^[0-9a-f]{64}$') IS DISTINCT FROM true
   OR (p_receipt->>'check_receipt_sha256'~'^[0-9a-f]{64}$') IS DISTINCT FROM true OR (p_receipt->>'log_sha256'~'^[0-9a-f]{64}$') IS DISTINCT FROM true
   OR p_receipt->'coverage' IS DISTINCT FROM '{"scope":"main","browser":"required","database":"required_zero_skips","backend_suites":"all_four"}'::jsonb
-  OR p_receipt->'checks' IS DISTINCT FROM '[{"index":0,"argv":["/usr/bin/make","ci-verified"],"returncode":0},{"index":1,"argv":["/usr/bin/make","ui-qa"],"returncode":0},{"index":2,"argv":["/usr/bin/python3","-B","src/resources/deploy/mission-control/backend-suites.py","--scope","main"],"returncode":0}]'::jsonb
+  OR p_receipt->'checks' IS DISTINCT FROM '[{"index":0,"argv":["/usr/bin/make","ci-verified"],"returncode":0},{"index":1,"argv":["/usr/bin/make","ui-qa"],"returncode":0},{"index":2,"argv":["/usr/bin/python3","-B","deploy/mission-control/backend-suites.py","--scope","main"],"returncode":0}]'::jsonb
   THEN RAISE EXCEPTION 'Unverified main result' USING ERRCODE='P0009';END IF;
  END IF;
  UPDATE forge_agent.post_merge_verifications SET status=p_status,receipt=p_receipt,summary=p_summary,
