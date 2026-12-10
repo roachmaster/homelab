@@ -34,6 +34,10 @@ pub use gpu_worker::GpuWorkerApi;
 
 pub mod branch;
 pub mod jetstream_outbox;
+pub mod kernel_store;
+pub(crate) mod kernel_store_rows;
+#[cfg(test)]
+mod kernel_store_tests;
 pub(crate) mod projection;
 pub mod reconciler;
 pub mod retry_evidence;

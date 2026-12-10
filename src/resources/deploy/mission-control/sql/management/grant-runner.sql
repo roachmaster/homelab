@@ -230,6 +230,27 @@ SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=47) AS h
 \if :has_deadline_extension_events
 GRANT EXECUTE ON FUNCTION forge_coding_worker_api.renew_deadline(uuid,uuid,text) TO forge_coding_worker;
 \endif
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=83 AND name='fsm_event_kernel') AS has_fsm_event_kernel
+\gset
+\if :has_fsm_event_kernel
+GRANT USAGE ON SCHEMA forge_kernel
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_event_relay, forge_pg_proxy;
+GRANT SELECT ON forge_kernel.frozen_policies, forge_kernel.principals, forge_kernel.capability_grants
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy;
+GRANT INSERT, UPDATE ON forge_kernel.frozen_policies, forge_kernel.principals, forge_kernel.capability_grants
+    TO forge_agent, forge_pg_proxy;
+GRANT SELECT, INSERT, UPDATE ON forge_kernel.orchestrations
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy;
+GRANT SELECT ON forge_kernel.orchestrations TO forge_event_relay;
+GRANT SELECT, INSERT ON forge_kernel.artifacts, forge_kernel.sub_events
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy;
+GRANT SELECT ON forge_kernel.sub_events TO forge_event_relay;
+GRANT SELECT, INSERT ON forge_kernel.outbox
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy;
+GRANT SELECT, UPDATE, DELETE ON forge_kernel.outbox TO forge_event_relay;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA forge_kernel
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy, forge_event_relay;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in

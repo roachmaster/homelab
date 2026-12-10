@@ -12,9 +12,13 @@ pub use boot::compatibility::{client, factory, registrar};
 pub use boot::jetstream_worker;
 pub use boot::{config, publication_composition, runner_composition, worker_composition};
 pub(crate) use dao::projection::{work_projection, work_projection_cicd, work_projection_review};
+pub use boot::{
+    register_kernel_store, KernelStoreFactory, PgKernelStore, KERNEL_STORE_BINDING,
+    KERNEL_STORE_GROUP_ID,
+};
 pub use dao::{
-    branch, external_adapter, gpu_worker, jetstream_outbox, reconciler, retry_evidence, tx,
-    work_read_scope, work_rows, worker, worker_context, workflow_adapter,
+    branch, external_adapter, gpu_worker, jetstream_outbox, kernel_store, reconciler,
+    retry_evidence, tx, work_read_scope, work_rows, worker, worker_context, workflow_adapter,
 };
 pub(crate) use dao::{work_receipt_replay, work_transition};
 pub use io_client::error;

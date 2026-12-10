@@ -87,3 +87,9 @@ mod schema_sessions;
 pub use crate::dao::workspace_pod_grants::PgWriterGrants;
 mod workspace_grants;
 pub use workspace_grants::{register_workspace_supervisor, GrantFactory};
+
+pub mod kernel_store;
+pub use crate::dao::kernel_store::PgKernelStore;
+pub use kernel_store::{
+    register_kernel_store, KernelStoreFactory, KERNEL_STORE_BINDING, KERNEL_STORE_GROUP_ID,
+};

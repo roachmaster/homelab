@@ -687,5 +687,6 @@ ORDER BY version;
 \ir verify-release-build-orders.sql
 \ir verify-release-ref-promotion.sql
 \ir verify-workspace-verification-inputs.sql
+\ir verify-fsm-event-kernel.sql
 
 COMMIT;

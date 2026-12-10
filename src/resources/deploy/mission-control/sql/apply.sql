@@ -599,6 +599,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=82) A
 \ir migrations/0082_drop_stale_tables.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(82,'drop_stale_tables');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=83) AS apply_0083
+\gset
+\if :apply_0083
+\ir migrations/0083_fsm_event_kernel.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(83,'fsm_event_kernel');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else
