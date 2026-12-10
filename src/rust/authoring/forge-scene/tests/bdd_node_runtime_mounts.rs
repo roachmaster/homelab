@@ -69,7 +69,7 @@ fn rendered_node_release_launch_and_corruption_refusal() {
             let image=c["image"].as_str().unwrap_or("");
             let denied=w.pod.run(c,Some(&["/usr/bin/touch","/unexpected-root-write"]))?;
             ensure(w.boots[0].last().is_some_and(|o|o.name=="forge" && o.result.stdout==b"--config /opt/forge/private/config.json\n") &&
-                image.starts_with("localhost/forge-base@sha256:") && w.pod.init().iter().all(|i|i["image"]==image) &&
+                forge_k8s::base_image::is_valid_forge_base_ref(image) && w.pod.init().iter().all(|i|i["image"]==image) &&
                 c["command"]==json!(["/opt/forge/runtime/$(FORGE_ROLE)"]) && !denied.status.success() &&
                 String::from_utf8_lossy(&denied.stderr).contains("Read-only file system"),"unexpected role launch or writable root")
         })

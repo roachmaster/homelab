@@ -324,8 +324,8 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         );
         let image = run["image"].as_str().unwrap();
         assert!(
-            image.starts_with("localhost/forge-base@sha256:")
-                && image.len() == "localhost/forge-base@sha256:".len() + 64
+            forge_k8s::base_image::is_valid_forge_base_ref(image),
+            "invalid shared Forge base image: {image}"
         );
         assert_eq!(image, shared_image.get_or_insert_with(|| image.to_owned()));
         assert_eq!(init[0]["image"].as_str(), Some(image));

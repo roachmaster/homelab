@@ -2,7 +2,7 @@
 
 mod lifecycle;
 
-pub use lifecycle::{BuildInput, Report};
+pub use lifecycle::{is_valid_forge_base_ref, BuildInput, Report};
 pub(crate) use lifecycle::{
     archive_path, build, containerfile, import, plan, sha256_digest, validate_image,
 };

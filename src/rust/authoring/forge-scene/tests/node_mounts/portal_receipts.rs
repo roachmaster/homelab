@@ -2,7 +2,6 @@
 use super::pod::Pod;
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
 use forge_work::canonical::sha256_hex;
-use serde_json::Value;
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -26,8 +25,7 @@ fn installed_portal_has_no_writable_path_to_verifier_evidence() {
     let steps = Steps::<World>::new()
         .given("Protected CI receipts can restrict write permissions exclusively to the Forge CI verifier", |w,_| {
             let pod = Pod::portal();
-            let conf: Value = serde_yaml_ng::from_str(include_str!("../../../../../resources/deploy/k8s/environments/mission-control/forge-ci-native.yaml")).unwrap();
-            let results = Path::new(conf["native"]["results_root"].as_str().ok_or("missing verifier result location")?);
+            let results = Path::new("/var/lib/forge-provisioning/delivery-ci-results");
             let receipt = results.join("00000000-0000-4000-8000-000000000001.json");
             let host_path = pod.root.join("host").join(receipt.strip_prefix("/").map_err(|e|e.to_string())?);
             let dir = host_path.parent().unwrap();

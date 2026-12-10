@@ -10,9 +10,7 @@
 {{- if or (ne .Release.Namespace "cicd") (ne .Release.Name $name) .Values.release .Values.preview .Values.image -}}
 {{- fail "use the agent's dedicated cicd release and shared proxy infrastructure" -}}
 {{- end -}}
-{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $infra.image) -}}
-{{- fail "a digest-pinned shared base image is required" -}}
-{{- end -}}
+{{- include "forge-runtime.validateBaseImage" (default "" $infra.image) -}}
 {{- $security := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
 apiVersion: v1
 kind: PersistentVolumeClaim

@@ -1,7 +1,8 @@
 {{- if eq .Values.role "workspace-supervisor" -}}
 {{- $name := "forge-workspace-supervisor" -}}
 {{- $image := .Values.proxyInfrastructure.image -}}
-{{- if or (ne .Release.Name $name) (ne .Release.Namespace "cicd") (not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image)) -}}{{- fail "workspace supervisor requires the protected cicd release and pinned shared image" -}}{{- end -}}
+{{- if or (ne .Release.Name $name) (ne .Release.Namespace "cicd") -}}{{- fail "workspace supervisor requires the protected cicd release and shared image" -}}{{- end -}}
+{{- include "forge-runtime.validateBaseImage" (default "" $image) -}}
 {{- $agents := list "codex" "grok" "agy" "muse" -}}
 {{- $templates := dict -}}
 {{- range $agent := $agents }}

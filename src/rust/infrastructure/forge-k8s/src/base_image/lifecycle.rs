@@ -52,6 +52,26 @@ pub(crate) fn sha256_digest(value: &str) -> bool {
     })
 }
 
+fn base_tag_component(value: &str) -> bool {
+    value
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
+/// Accept an immutable tag (`!= "latest"`) or `@sha256:` receipt on `localhost/forge-base`.
+pub fn is_valid_forge_base_ref(image: &str) -> bool {
+    if let Some(tag) = image.strip_prefix("localhost/forge-base:") {
+        return tag != "latest" && base_tag_component(tag);
+    }
+    image
+        .strip_prefix("localhost/forge-base@")
+        .is_some_and(sha256_digest)
+}
+
 fn image_component(value: &str) -> bool {
     value
         .as_bytes()
