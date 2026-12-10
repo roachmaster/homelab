@@ -1,19 +1,25 @@
 //! Release-Candidate external SQL catalog, ACL/RLS, and DB saga smoke tests driven by
 //! `DbTestDriver` and `ConsumerDoubleHarness` (`MemoryBrokerDouble`).
 
-#![cfg(feature = "test-doubles")]
-
+#[cfg(feature = "test-doubles")]
 use forge_core::io_client::IoClient;
+#[cfg(feature = "test-doubles")]
 use forge_postgres::boot::rc_consumer_harness::{
     BroadcastDirective, ConsumerDoubleHarness, MemoryBrokerDouble, ReviewDirective, TaskDirective,
     TranscriptDisposition,
 };
+#[cfg(feature = "test-doubles")]
 use forge_postgres::boot::rc_db_driver::{DbTestDriver, RcSmokeTarget};
+#[cfg(feature = "test-doubles")]
 use forge_work::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION};
+#[cfg(feature = "test-doubles")]
 use serde_json::json;
+#[cfg(feature = "test-doubles")]
 use std::time::Duration;
+#[cfg(feature = "test-doubles")]
 use uuid::Uuid;
 
+#[cfg(feature = "test-doubles")]
 fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget) {
     let suffix = &Uuid::new_v4().simple().to_string()[..8];
     let target = base_target.with_owner(format!("{}-db-{suffix}", base_target.owner));
@@ -262,13 +268,29 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
 
 #[test]
 fn rc_external_db_driver_and_memory_consumer_harness_suite() {
-    let Some(target) = RcSmokeTarget::from_env_fail_closed() else {
-        return;
-    };
-    execute_full_db_driver_and_consumer_double_suite(&target);
+    #[cfg(feature = "test-doubles")]
+    {
+        let Some(target) = RcSmokeTarget::from_env_fail_closed() else {
+            return;
+        };
+        execute_full_db_driver_and_consumer_double_suite(&target);
+    }
+    // Driver modules are linked only with `test-doubles`. The case stays in this
+    // binary either way and uses the same unset-env skip as `from_env_fail_closed`.
+    #[cfg(not(feature = "test-doubles"))]
+    {
+        let enabled = std::env::var("FORGE_RC_SMOKE").unwrap_or_default();
+        match enabled.as_str() {
+            "" | "0" | "false" => {}
+            "1" | "true" => panic!(
+                "FORGE_RC_SMOKE=1 requires --features test-doubles to run the external SQL suite"
+            ),
+            other => panic!("FORGE_RC_SMOKE must be 0 or 1 (received `{other}`)"),
+        }
+    }
 }
 
-#[cfg(feature = "pg-fixture")]
+#[cfg(all(feature = "pg-fixture", feature = "test-doubles"))]
 #[test]
 fn rc_driver_and_memory_consumer_harness_pass_on_local_disposable_pg16() {
     if std::env::var("FORGE_RC_SMOKE").ok().as_deref() == Some("1") {

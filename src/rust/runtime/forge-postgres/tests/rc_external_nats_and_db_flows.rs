@@ -12,36 +12,44 @@
 //!    target observation, `FORGE_RELEASES` (`release-portal`, `release-pg-proxy`) fan-out with
 //!    `NakOnceThenAck` redelivery, and negative NATS server ACL rejection checks.
 
-#![cfg(all(feature = "test-doubles", feature = "jetstream"))]
-
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use forge_clients::jetstream::{PublishRequest, TASK_STREAM};
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use forge_postgres::boot::rc_consumer_harness::{
     BroadcastDirective, ReviewDirective, TaskDirective, TranscriptDisposition,
 };
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use forge_postgres::boot::rc_db_driver::{DbTestDriver, RcSmokeTarget};
-use forge_postgres::boot::rc_nats_harness::{
-    BrokerHarness, LiveNatsConsumerHarness, RcNatsConfig,
-};
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+use forge_postgres::boot::rc_nats_harness::{BrokerHarness, LiveNatsConsumerHarness, RcNatsConfig};
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use forge_work::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION};
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use serde_json::json;
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use std::sync::{Mutex, MutexGuard};
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use std::thread;
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use std::time::{Duration, Instant};
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use uuid::Uuid;
 
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 static LIVE_BROKER_LOCK: Mutex<()> = Mutex::new(());
 
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 fn acquire_broker_lock() -> MutexGuard<'static, ()> {
     LIVE_BROKER_LOCK.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 fn setup_live_rc_env(
     scope_tag: &str,
 ) -> Option<(DbTestDriver, BrokerHarness, LiveNatsConsumerHarness, String)> {
     let pg_base = RcSmokeTarget::from_env_fail_closed()?;
-    let nats_cfg = RcNatsConfig::from_env_fail_closed().unwrap_or_else(|| {
-        panic!("FORGE_RC_SMOKE=1 in NATS suite requires FORGE_RC_NATS_SMOKE=1")
-    });
+    let nats_cfg = RcNatsConfig::from_env_fail_closed()
+        .unwrap_or_else(|| panic!("FORGE_RC_SMOKE=1 in NATS suite requires FORGE_RC_NATS_SMOKE=1"));
     let suffix = &Uuid::new_v4().simple().to_string()[..8];
     let pg_target = pg_base.with_owner(format!("{}-{scope_tag}-{suffix}", pg_base.owner));
     let db = DbTestDriver::connect(pg_target).expect("connect DbTestDriver");
@@ -68,8 +76,8 @@ fn setup_live_rc_env(
     Some((db, broker, consumers, base_rev))
 }
 
-#[test]
-fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_roundtrip() {
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_roundtrip_body() {
     let _serial = acquire_broker_lock();
     let Some((db, broker, mut consumers, base_rev)) = setup_live_rc_env("flow1") else {
         return;
@@ -181,8 +189,8 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
         .contains("repaired result"));
 }
 
-#[test]
-fn rc_nats_02_direct_nats_payload_injection_dedup_inprogress_cancel_and_resolved_ack() {
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+fn rc_nats_02_direct_nats_payload_injection_dedup_inprogress_cancel_and_resolved_ack_body() {
     let _serial = acquire_broker_lock();
     let Some((db, broker, mut consumers, base_rev)) = setup_live_rc_env("flow2") else {
         return;
@@ -288,8 +296,8 @@ fn rc_nats_02_direct_nats_payload_injection_dedup_inprogress_cancel_and_resolved
     assert_eq!(db.inspect_task(task.task_id).unwrap().attempt_count, 1);
 }
 
-#[test]
-fn rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_alerts() {
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+fn rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_alerts_body() {
     let _serial = acquire_broker_lock();
     let Some((db, broker, mut consumers, base_rev)) = setup_live_rc_env("flow3") else {
         return;
@@ -339,7 +347,12 @@ fn rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_al
     loop {
         db.pump_delivery_advisory(&broker.publisher)
             .expect("pump max_deliver advisory");
-        if db.inspect_task(poison_task.task_id).unwrap().delivery_alerts == 1 {
+        if db
+            .inspect_task(poison_task.task_id)
+            .unwrap()
+            .delivery_alerts
+            == 1
+        {
             break;
         }
         assert!(
@@ -348,11 +361,14 @@ fn rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_al
         );
         thread::sleep(Duration::from_millis(40));
     }
-    assert_eq!(db.inspect_task(poison_task.task_id).unwrap().attempt_count, 0);
+    assert_eq!(
+        db.inspect_task(poison_task.task_id).unwrap().attempt_count,
+        0
+    );
 }
 
-#[test]
-fn rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences() {
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+fn rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences_body() {
     let _serial = acquire_broker_lock();
     let Some((db, broker, mut consumers, base_rev)) = setup_live_rc_env("flow4") else {
         return;
@@ -414,12 +430,61 @@ fn rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences() {
         consumers.step_release("portal").unwrap(),
         Some(rel_event.clone())
     );
-    assert_eq!(
-        consumers.step_release("pg-proxy").unwrap(),
-        Some(rel_event)
-    );
+    assert_eq!(consumers.step_release("pg-proxy").unwrap(), Some(rel_event));
 
     consumers
         .verify_broker_acl_fences()
         .expect("verify NATS role ACL fences");
+}
+
+#[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
+fn skip_live_rc_nats_suite_without_features() {
+    let smoke = std::env::var("FORGE_RC_SMOKE").unwrap_or_default();
+    match smoke.as_str() {
+        "" | "0" | "false" => return,
+        "1" | "true" => {}
+        other => panic!("FORGE_RC_SMOKE must be 0 or 1 (received `{other}`)"),
+    }
+    let nats = std::env::var("FORGE_RC_NATS_SMOKE").unwrap_or_default();
+    match nats.as_str() {
+        "" | "0" | "false" => {
+            panic!("FORGE_RC_SMOKE=1 in NATS suite requires FORGE_RC_NATS_SMOKE=1");
+        }
+        "1" | "true" => panic!(
+            "FORGE_RC_SMOKE=1 and FORGE_RC_NATS_SMOKE=1 require --features test-doubles,jetstream"
+        ),
+        other => panic!("FORGE_RC_NATS_SMOKE must be 0 or 1 (received `{other}`)"),
+    }
+}
+
+#[test]
+fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_roundtrip() {
+    #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+    rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_roundtrip_body();
+    #[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
+    skip_live_rc_nats_suite_without_features();
+}
+
+#[test]
+fn rc_nats_02_direct_nats_payload_injection_dedup_inprogress_cancel_and_resolved_ack() {
+    #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+    rc_nats_02_direct_nats_payload_injection_dedup_inprogress_cancel_and_resolved_ack_body();
+    #[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
+    skip_live_rc_nats_suite_without_features();
+}
+
+#[test]
+fn rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_alerts() {
+    #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+    rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_alerts_body();
+    #[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
+    skip_live_rc_nats_suite_without_features();
+}
+
+#[test]
+fn rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences() {
+    #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+    rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences_body();
+    #[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
+    skip_live_rc_nats_suite_without_features();
 }
