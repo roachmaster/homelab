@@ -99,6 +99,43 @@ impl MemoryKernelStore {
         })
     }
 
+    fn validate_artifact_binding(
+        referenced_sha: Option<&str>,
+        supplied: Option<&ArtifactBlob>,
+    ) -> Result<(), KernelError> {
+        if let Some(art) = supplied {
+            art.validate()?;
+            if let Some(digest) = referenced_sha {
+                if art.sha256 != digest {
+                    return Err(KernelError::Validation(format!(
+                        "supplied artifact sha256 `{}` does not match command artifact_sha256 `{digest}`",
+                        art.sha256
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_artifact_entitlement(
+        &self,
+        backing: &Backing,
+        referenced_sha: Option<&str>,
+        supplied: Option<&ArtifactBlob>,
+    ) -> Result<(), KernelError> {
+        Self::validate_artifact_binding(referenced_sha, supplied)?;
+        if let Some(digest) = referenced_sha {
+            if supplied.is_none() && !self.can_see_artifact(backing, digest) {
+                return Err(KernelError::Unauthorized(format!(
+                    "caller ({}, {}) is not entitled to reference artifact `{digest}` without supplying matching bytes",
+                    self.owner_id,
+                    self.visibility_boundary.as_str()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn claim_matches_event(spec: &ClaimSpec, existing: &SubEventRecord) -> bool {
         existing.idempotency_key == spec.idempotency_key
             && matches!(
@@ -383,9 +420,10 @@ impl IoClient for MemoryKernelStore {
                 now_unix_ms,
             } => {
                 self.check_write_scope(&command.owner_id, command.visibility_boundary)?;
-                if let Some(art) = &artifact {
-                    art.validate()?;
-                }
+                Self::validate_artifact_binding(
+                    command.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(w) = &wakeup {
                     super::relay::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
@@ -431,6 +469,11 @@ impl IoClient for MemoryKernelStore {
                 }
 
                 let (head, event) = evaluate_start(&command, now_unix_ms)?;
+                self.verify_artifact_entitlement(
+                    &guard,
+                    event.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(art) = artifact {
                     guard.artifacts.entry(art.sha256.clone()).or_insert(art);
                 }
@@ -476,9 +519,10 @@ impl IoClient for MemoryKernelStore {
                 wakeup,
                 now_unix_ms,
             } => {
-                if let Some(art) = &artifact {
-                    art.validate()?;
-                }
+                Self::validate_artifact_binding(
+                    command.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(w) = &wakeup {
                     super::relay::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
@@ -518,6 +562,11 @@ impl IoClient for MemoryKernelStore {
                 }
 
                 let (next_head, event) = evaluate_transition(&current, &command, now_unix_ms)?;
+                self.verify_artifact_entitlement(
+                    &guard,
+                    event.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(art) = artifact {
                     guard.artifacts.entry(art.sha256.clone()).or_insert(art);
                 }

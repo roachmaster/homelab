@@ -137,8 +137,18 @@ impl ReviewStorePort for PgReviewStore {
                     &[&review_id, &token],
                 )?;
                 if renewed {
+                    let lease_expires_at =
+                        crate::dao::kernel_dual_write::read_review_lease_expiry_tx(
+                            tx, review_id, token,
+                        )?;
                     crate::dao::kernel_dual_write::on_review_renew(
-                        tx, true, &owner, review_id, token, job,
+                        tx,
+                        true,
+                        &owner,
+                        review_id,
+                        token,
+                        job,
+                        lease_expires_at,
                     )?;
                 }
                 Ok(renewed)

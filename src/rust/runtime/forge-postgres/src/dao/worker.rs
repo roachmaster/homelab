@@ -570,8 +570,18 @@ impl WorkerApi {
                 &[&claim.attempt_id, &claim.attempt_token],
             )?;
             if ok {
+                let lease_expires_at = crate::dao::kernel_dual_write::read_attempt_lease_expiry_tx(
+                    tx,
+                    claim.attempt_id,
+                    claim.attempt_token,
+                )?;
                 crate::dao::kernel_dual_write::on_worker_renew(
-                    tx, true, &owner, claim, None, None,
+                    tx,
+                    true,
+                    &owner,
+                    claim,
+                    None,
+                    lease_expires_at,
                 )?;
             }
             Ok(ok)
@@ -619,13 +629,18 @@ impl WorkerApi {
                 })?;
             let status = RenewStatus::parse(&text)?;
             if status == RenewStatus::Renewed {
+                let lease_expires_at = crate::dao::kernel_dual_write::read_attempt_lease_expiry_tx(
+                    tx,
+                    claim.attempt_id,
+                    claim.attempt_token,
+                )?;
                 crate::dao::kernel_dual_write::on_worker_renew(
                     tx,
                     true,
                     &owner,
                     claim,
                     progress_signal,
-                    None,
+                    lease_expires_at,
                 )?;
             }
             Ok(status)
@@ -653,14 +668,22 @@ impl WorkerApi {
                 &[&claim.attempt_id, &claim.attempt_token, &progress_signal],
             )?;
             let parsed = payload.map(RenewDeadline::from_json).transpose()?;
-            if let Some(deadline) = parsed.as_ref().filter(|d| d.status == RenewStatus::Renewed) {
+            if parsed
+                .as_ref()
+                .is_some_and(|d| d.status == RenewStatus::Renewed)
+            {
+                let lease_expires_at = crate::dao::kernel_dual_write::read_attempt_lease_expiry_tx(
+                    tx,
+                    claim.attempt_id,
+                    claim.attempt_token,
+                )?;
                 crate::dao::kernel_dual_write::on_worker_renew(
                     tx,
                     true,
                     &owner,
                     claim,
                     progress_signal,
-                    deadline.deadline_at.as_deref(),
+                    lease_expires_at,
                 )?;
             }
             Ok(parsed)

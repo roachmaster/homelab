@@ -418,7 +418,7 @@ fn coding_repair_and_review_lifecycle_round_trips_through_outbox_relay() {
 
     // Cancel helper check on a separate queued task.
     let cancel_task = Uuid::new_v4();
-    let (c_start, _, _) = build_coding_start(CodingStartSpec {
+    let (c_start, c_art, _) = build_coding_start(CodingStartSpec {
         task_id: cancel_task,
         coding_event_id: Uuid::new_v4(),
         owner_id: "leo".into(),
@@ -441,7 +441,7 @@ fn coding_repair_and_review_lifecycle_round_trips_through_outbox_relay() {
     store
         .execute(KernelStoreRequest::Start {
             command: c_start,
-            artifact: None,
+            artifact: c_art,
             wakeup: None,
             now_unix_ms: now.load(Ordering::SeqCst),
         })
@@ -563,7 +563,7 @@ fn finding6_coding_lease_ttl_matches_legacy_60s_and_renew_is_monotonic() {
     let store = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
     let task_id = Uuid::new_v4();
     let t0 = 1_797_000_000_000i64;
-    let (start_cmd, _, _) = build_coding_start(CodingStartSpec {
+    let (start_cmd, start_art, _) = build_coding_start(CodingStartSpec {
         task_id,
         coding_event_id: Uuid::new_v4(),
         owner_id: "leo".into(),
@@ -586,7 +586,7 @@ fn finding6_coding_lease_ttl_matches_legacy_60s_and_renew_is_monotonic() {
     store
         .execute(KernelStoreRequest::Start {
             command: start_cmd,
-            artifact: None,
+            artifact: start_art,
             wakeup: None,
             now_unix_ms: t0,
         })
@@ -639,7 +639,7 @@ fn finding7_claim_replay_after_takeover_or_expiry_rejects_with_conflict() {
     let store = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
     let task_id = Uuid::new_v4();
     let t0 = 1_797_000_000_000i64;
-    let (start_cmd, _, _) = build_coding_start(CodingStartSpec {
+    let (start_cmd, start_art, _) = build_coding_start(CodingStartSpec {
         task_id,
         coding_event_id: Uuid::new_v4(),
         owner_id: "leo".into(),
@@ -662,7 +662,7 @@ fn finding7_claim_replay_after_takeover_or_expiry_rejects_with_conflict() {
     store
         .execute(KernelStoreRequest::Start {
             command: start_cmd,
-            artifact: None,
+            artifact: start_art,
             wakeup: None,
             now_unix_ms: t0,
         })
@@ -796,7 +796,7 @@ fn finding9_long_control_idempotency_keys_do_not_collide_under_normalization() {
     let store = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
     let task_id = Uuid::new_v4();
     let t0 = 1_797_000_000_000i64;
-    let (start_cmd, _, _) = build_coding_start(CodingStartSpec {
+    let (start_cmd, start_art, _) = build_coding_start(CodingStartSpec {
         task_id,
         coding_event_id: Uuid::new_v4(),
         owner_id: "leo".into(),
@@ -819,7 +819,7 @@ fn finding9_long_control_idempotency_keys_do_not_collide_under_normalization() {
     store
         .execute(KernelStoreRequest::Start {
             command: start_cmd,
-            artifact: None,
+            artifact: start_art,
             wakeup: None,
             now_unix_ms: t0,
         })

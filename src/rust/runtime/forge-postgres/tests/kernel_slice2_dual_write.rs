@@ -355,3 +355,219 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
     assert_eq!(cancelled_head.status, OrchestrationStatus::Cancelled);
     assert_eq!(final_events.last().unwrap().node_role, NodeRole::Terminal);
 }
+
+#[test]
+fn pre_slice2_external_task_review_claim_and_retired_profile_are_visible_to_external_timeline_on_pg16(
+) {
+    if !pg16_available() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let owner = "mission-control";
+    let host = cluster.root.to_string_lossy().into_owned();
+
+    // Current catalog only has internal codex-author; historical `retired-muse-v1` is absent.
+    let work_cfg = parse_work_config(&json!({
+        "owner": owner,
+        "allowed_projects": ["homelab"],
+        "allowed_modes": ["plan", "review", "implement"],
+        "profiles": {
+            "codex-author": {
+                "backend": "codex",
+                "model": "gpt-5",
+                "resource_profile": "forge-coding-v10",
+                "branch": "feature/codex"
+            }
+        }
+    }))
+    .unwrap();
+
+    let agent_pg = PgConfig {
+        host: host.clone(),
+        user: "forge_agent".into(),
+        ..PgConfig::new(owner)
+    };
+    let reconciler_pg = PgConfig {
+        host,
+        user: "forge_coding_reconciler".into(),
+        ..PgConfig::new(owner)
+    };
+    let runner = create_work_service(&work_cfg, &agent_pg).unwrap();
+    let external_reader = PgKernelStore::new(agent_pg, VisibilityBoundary::External);
+
+    let ext_recipe = json!({
+        "version": 2,
+        "backend": "muse",
+        "model": "external-runner",
+        "resource_profile": "forge-external-db-v2",
+        "mode": "implement"
+    });
+    let base_rev = "c885d26dcf16cf59aa7bf14229971d537f5a09c9";
+    let digest = "a".repeat(64);
+    let task_review_id = Uuid::new_v4();
+    let attempt_id = Uuid::new_v4();
+    let receipt_id = Uuid::new_v4();
+    let review_id = Uuid::new_v4();
+    let task_cancel_id = Uuid::new_v4();
+
+    // Seed pre-Slice-2 legacy rows directly into forge_agent.* with ZERO forge_kernel.orchestrations rows.
+    runtime.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        // 1. Pre-Slice-2 external task whose first kernel touch is native review_claim.
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_tasks ( \
+                    owner_id, project_alias, id, correlation_id, idempotency_key, intent_digest, \
+                    base_revision, mode, agent_profile, prompt, acceptance_criteria, pinned_recipe, \
+                    recipe_digest, status, revision, review_required, latest_attempt_id \
+                 ) VALUES ($1, 'homelab', $2, $2, 'legacy-ext-rev', $3, $4, 'implement', \
+                           'retired-muse-v1', 'Legacy external task', 'Visible externally', \
+                           $5, $3, 'awaiting_review', 2, true, $6)",
+                &[&owner, &task_review_id, &digest, &base_rev, &ext_recipe, &attempt_id],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_attempts ( \
+                    owner_id, project_alias, task_id, attempt_id, attempt_no, attempt_token, \
+                    agent_profile, pinned_recipe, recipe_digest, worker_role, worker_id, \
+                    worker_incarnation, unit_name, phase, reservation_active, lease_expires_at, \
+                    deadline_at, published_at, result_sha256 \
+                 ) VALUES ($1, 'homelab', $2, $3, 1, $4, 'retired-muse-v1', $5, $6, \
+                           'forge_coding_worker', 'ext-w1', $4, 'unit-legacy-ext', 'stopped', \
+                           false, NULL, clock_timestamp() + interval '1 hour', clock_timestamp(), $6)",
+                &[&owner, &task_review_id, &attempt_id, &Uuid::new_v4(), &ext_recipe, &digest],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_reconciliation_receipts ( \
+                    receipt_id, owner_id, project_alias, task_id, attempt_id, task_revision, \
+                    workspace_digest, stop_proof \
+                 ) VALUES ($1, $2, 'homelab', $3, $4, 2, $5, '{}'::jsonb)",
+                &[&receipt_id, &owner, &task_review_id, &attempt_id, &digest],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_reviews ( \
+                    review_id, owner_id, project_alias, task_id, attempt_id, \
+                    reconciliation_receipt_id, base_revision, workspace_digest, \
+                    parent_result_sha256, source_revision, review_no, round, status \
+                 ) VALUES ($1, $2, 'homelab', $3, $4, $5, $6, $7, $7, 2, 1, 0, 'pending')",
+                &[
+                    &review_id,
+                    &owner,
+                    &task_review_id,
+                    &attempt_id,
+                    &receipt_id,
+                    &base_rev,
+                    &digest,
+                ],
+            )
+            .await
+            .unwrap();
+
+        // 2. Pre-Slice-2 external task with retired profile whose first touch is WorkDestination::Cancel.
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_tasks ( \
+                    owner_id, project_alias, id, correlation_id, idempotency_key, intent_digest, \
+                    base_revision, mode, agent_profile, prompt, acceptance_criteria, pinned_recipe, \
+                    recipe_digest, status, revision, review_required \
+                 ) VALUES ($1, 'homelab', $2, $2, 'legacy-ext-cancel', $3, $4, 'implement', \
+                           'retired-muse-v1', 'Legacy retired task', 'Visible externally', \
+                           $5, $3, 'queued', 1, true)",
+                &[&owner, &task_cancel_id, &digest, &base_rev, &ext_recipe],
+            )
+            .await
+            .unwrap();
+    });
+
+    // First touch via native review_claim -> parent and child must be visible to external reader!
+    let pub_store = PgPublicationStore::new(reconciler_pg);
+    let claimed_job = pub_store
+        .review_claim("reconciler-ext-1")
+        .unwrap()
+        .expect("review_claim must claim pre-Slice-2 external review");
+    assert_eq!(
+        claimed_job["review_id"].as_str(),
+        Some(review_id.to_string().as_str())
+    );
+
+    let KernelStoreResponse::Timeline {
+        head: ext_parent, ..
+    } = external_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: task_review_id,
+            after_seq: 0,
+        })
+        .expect("external reader must observe pre-Slice-2 external parent seeded via review_claim")
+    else {
+        panic!("expected Timeline");
+    };
+    assert_eq!(ext_parent.visibility_boundary, VisibilityBoundary::External);
+
+    let KernelStoreResponse::Timeline {
+        head: ext_review, ..
+    } = external_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: review_id,
+            after_seq: 0,
+        })
+        .expect("external reader must observe child PeerReview seeded via review_claim")
+    else {
+        panic!("expected Timeline");
+    };
+    assert_eq!(ext_review.visibility_boundary, VisibilityBoundary::External);
+
+    // First touch via Cancel on retired profile -> must be visible to external reader!
+    let cancel_cmd = decode(
+        WorkDestination::Cancel,
+        "req-pg16-retired-cancel",
+        &json!({
+            "kind": "work_cancel",
+            "request_id": "req-pg16-retired-cancel",
+            "project_alias": "homelab",
+            "task_id": task_cancel_id.to_string(),
+            "expected_revision": 1,
+            "idempotency_key": "pg16-retired-cancel-1"
+        }),
+    )
+    .unwrap();
+    runner
+        .service
+        .dispatch(
+            WorkDestination::Cancel,
+            "req-pg16-retired-cancel",
+            cancel_cmd,
+            None,
+        )
+        .unwrap();
+
+    let KernelStoreResponse::Timeline {
+        head: ext_cancelled,
+        ..
+    } = external_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: task_cancel_id,
+            after_seq: 0,
+        })
+        .expect("external reader must observe retired-profile task seeded via Cancel")
+    else {
+        panic!("expected Timeline");
+    };
+    assert_eq!(
+        ext_cancelled.visibility_boundary,
+        VisibilityBoundary::External
+    );
+    assert_eq!(ext_cancelled.status, OrchestrationStatus::Cancelled);
+}

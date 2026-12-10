@@ -10,8 +10,8 @@ use crate::tx::Tx;
 use chrono::{DateTime, Utc};
 use forge_core::io_client::IoClient;
 use forge_work::kernel::{
-    ClaimSpec, KernelError, KernelStoreRequest, KernelStoreResponse, LifecycleKind, NodeRole,
-    OrchestrationStatus, StartOrchestrationCommand, SubEventPayload, TransitionAction,
+    ArtifactBlob, ClaimSpec, KernelError, KernelStoreRequest, KernelStoreResponse, LifecycleKind,
+    NodeRole, OrchestrationStatus, StartOrchestrationCommand, SubEventPayload, TransitionAction,
     TransitionCommand, UsageMetrics, VisibilityBoundary,
 };
 use serde_json::json;
@@ -627,4 +627,189 @@ fn pg_kernel_store_rejects_blank_usage_model_before_any_sql_write() {
             .any(|s| s.contains("UPDATE ") || s.contains("INSERT ")),
         "no UPDATE or INSERT statement may run when UsageMetrics.model is blank"
     );
+}
+
+#[test]
+fn confirm_finding1_pg_kernel_store_rejects_unentitled_or_mismatched_artifact_reference_before_write(
+) {
+    let tx_client = Arc::new(ScriptedTx::new());
+    let external_store = PgKernelStore::with_transactions(
+        "mission-control",
+        VisibilityBoundary::External,
+        tx_client.clone(),
+    );
+    let secret_sha = "a".repeat(64);
+    let decoy_blob = ArtifactBlob::from_bytes("text/plain", b"decoy bytes".to_vec()).unwrap();
+    let t0 = 1_796_860_000_000i64;
+    let ts = DateTime::from_timestamp_millis(t0).unwrap();
+
+    // Case 1: Start referencing secret_sha without bytes -> entitlement query returns empty ->
+    // rejected as Unauthorized BEFORE any INSERT into orchestrations or sub_events.
+    let start_corr = Uuid::new_v4();
+    tx_client.push(Ok(StatementResult::Affected(1))); // set_config
+    tx_client.push(Ok(StatementResult::Rows(Vec::new()))); // load_head FOR UPDATE -> empty
+    tx_client.push(Ok(StatementResult::Rows(Vec::new()))); // artifact entitlement check -> empty
+    let start_res = external_store.execute(KernelStoreRequest::Start {
+        command: StartOrchestrationCommand {
+            correlation_id: start_corr,
+            parent_correlation_id: None,
+            sub_event_id: Uuid::new_v4(),
+            owner_id: "mission-control".into(),
+            project_alias: "homelab".into(),
+            lifecycle_kind: LifecycleKind::CodingTask,
+            visibility_boundary: VisibilityBoundary::External,
+            initial_stage: "implement".into(),
+            initial_queue: Some("coding.muse".into()),
+            policy_digest: None,
+            overview: json!({"finding": 1}),
+            node_name: "coding.started".into(),
+            actor_id: "external-worker".into(),
+            idempotency_key: "f1-start-unentitled".into(),
+            causation_ids: Vec::new(),
+            artifact_sha256: Some(secret_sha.clone()),
+            title: "Unentitled artifact start".into(),
+            base_revision: None,
+            metadata: BTreeMap::new(),
+        },
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: t0,
+    });
+    assert!(
+        matches!(start_res, Err(KernelError::Unauthorized(_))),
+        "Start referencing unentitled artifact digest must fail with Unauthorized, got {start_res:?}"
+    );
+    assert_eq!(*tx_client.committed.lock().unwrap(), 0);
+    assert_eq!(*tx_client.rolled_back.lock().unwrap(), 1);
+    {
+        let sqls = tx_client.executed_sql.lock().unwrap();
+        assert!(
+            sqls.iter()
+                .any(|s| s.contains("FROM forge_kernel.artifacts")
+                    && s.contains("forge_kernel.sub_events")
+                    && s.contains("visibility_boundary")),
+            "Start must verify artifact read entitlement under caller boundary; saw: {sqls:?}"
+        );
+        assert!(
+            !sqls.iter().any(|s| s.contains("INSERT INTO ")),
+            "no INSERT may run when artifact reference is unauthorized; saw: {sqls:?}"
+        );
+    }
+
+    // Case 2: Transition referencing secret_sha without bytes -> entitlement query returns empty ->
+    // rejected as Unauthorized BEFORE any UPDATE or INSERT.
+    tx_client.executed_sql.lock().unwrap().clear();
+    let tx_corr = Uuid::new_v4();
+    tx_client.push(Ok(StatementResult::Affected(1))); // set_config
+    tx_client.push(Ok(StatementResult::Rows(vec![fixture_head_row(
+        tx_corr, 1, 1, ts,
+    )]))); // load_head FOR UPDATE
+    tx_client.push(Ok(StatementResult::Rows(Vec::new()))); // idempotency check -> empty
+    tx_client.push(Ok(StatementResult::Rows(Vec::new()))); // artifact entitlement check -> empty
+    let tx_res = external_store.execute(KernelStoreRequest::Transition {
+        correlation_id: tx_corr,
+        expected_version: 1,
+        expected_last_seq: 1,
+        command: TransitionCommand {
+            sub_event_id: Uuid::new_v4(),
+            node_name: "coding.blocked".into(),
+            actor_id: "external-worker".into(),
+            idempotency_key: "f1-tx-unentitled".into(),
+            causation_ids: Vec::new(),
+            artifact_sha256: Some(secret_sha.clone()),
+            action: TransitionAction::BlockStage {
+                lease_token: None,
+                blocker_code: "awaiting_review".into(),
+                detail: "unentitled ref".into(),
+            },
+        },
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: t0 + 1_000,
+    });
+    assert!(
+        matches!(tx_res, Err(KernelError::Unauthorized(_))),
+        "Transition referencing unentitled artifact digest must fail with Unauthorized, got {tx_res:?}"
+    );
+    assert_eq!(*tx_client.committed.lock().unwrap(), 0);
+    assert_eq!(*tx_client.rolled_back.lock().unwrap(), 2);
+    {
+        let sqls = tx_client.executed_sql.lock().unwrap();
+        assert!(
+            !sqls
+                .iter()
+                .any(|s| s.contains("UPDATE ") || s.contains("INSERT ")),
+            "no UPDATE/INSERT may run on unauthorized artifact ref; saw: {sqls:?}"
+        );
+    }
+
+    // Case 3: Decoy blob supplied whose sha256 != command.artifact_sha256 -> Validation before SQL!
+    tx_client.executed_sql.lock().unwrap().clear();
+    let decoy_res = external_store.execute(KernelStoreRequest::Transition {
+        correlation_id: tx_corr,
+        expected_version: 1,
+        expected_last_seq: 1,
+        command: TransitionCommand {
+            sub_event_id: Uuid::new_v4(),
+            node_name: "coding.decoy".into(),
+            actor_id: "external-worker".into(),
+            idempotency_key: "f1-tx-decoy".into(),
+            causation_ids: Vec::new(),
+            artifact_sha256: Some(secret_sha.clone()),
+            action: TransitionAction::BlockStage {
+                lease_token: None,
+                blocker_code: "awaiting_review".into(),
+                detail: "decoy ref".into(),
+            },
+        },
+        artifact: Some(decoy_blob.clone()),
+        wakeup: None,
+        now_unix_ms: t0 + 2_000,
+    });
+    assert!(
+        matches!(decoy_res, Err(KernelError::Validation(_))),
+        "mismatched decoy artifact blob must reject as Validation before SQL, got {decoy_res:?}"
+    );
+    assert!(
+        tx_client.executed_sql.lock().unwrap().is_empty(),
+        "mismatched decoy blob must be rejected before opening a transaction"
+    );
+
+    // Case 4: Entitled reference without bytes (entitlement query returns 1 row) succeeds!
+    tx_client.push(Ok(StatementResult::Affected(1))); // set_config
+    tx_client.push(Ok(StatementResult::Rows(vec![fixture_head_row(
+        tx_corr, 1, 1, ts,
+    )]))); // load_head
+    tx_client.push(Ok(StatementResult::Rows(Vec::new()))); // idempotency check
+    tx_client.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("entitled", Type::INT4, &1i32),
+    ])]))); // artifact entitlement check -> entitled
+    tx_client.push(Ok(StatementResult::Affected(1))); // UPDATE orchestrations
+    tx_client.push(Ok(StatementResult::Affected(1))); // INSERT sub_events
+    let ok_res = external_store.execute(KernelStoreRequest::Transition {
+        correlation_id: tx_corr,
+        expected_version: 1,
+        expected_last_seq: 1,
+        command: TransitionCommand {
+            sub_event_id: Uuid::new_v4(),
+            node_name: "coding.entitled".into(),
+            actor_id: "external-worker".into(),
+            idempotency_key: "f1-tx-entitled".into(),
+            causation_ids: Vec::new(),
+            artifact_sha256: Some(decoy_blob.sha256.clone()),
+            action: TransitionAction::BlockStage {
+                lease_token: None,
+                blocker_code: "awaiting_review".into(),
+                detail: "entitled ref".into(),
+            },
+        },
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: t0 + 3_000,
+    });
+    assert!(
+        matches!(ok_res, Ok(KernelStoreResponse::Committed(_))),
+        "entitled artifact reference without bytes must commit, got {ok_res:?}"
+    );
+    assert_eq!(*tx_client.committed.lock().unwrap(), 1);
 }

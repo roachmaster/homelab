@@ -392,7 +392,14 @@ fn finding6_pg_renew_lease_is_monotonic_wall_clock_fenced_and_worker_and_review_
     {
         let mut h = Handle(&client2);
         let mut tx = Tx::new(&mut h);
-        let res = on_worker_renew(&mut tx, true, "leo", &claim, None, None);
+        let res = on_worker_renew(
+            &mut tx,
+            true,
+            "leo",
+            &claim,
+            None,
+            ts + chrono::Duration::seconds(60),
+        );
         assert!(
             res.is_err(),
             "on_worker_renew must not silently succeed when kernel head holds a different lease token"
@@ -415,7 +422,14 @@ fn finding6_pg_renew_lease_is_monotonic_wall_clock_fenced_and_worker_and_review_
     {
         let mut h = Handle(&client2b);
         let mut tx = Tx::new(&mut h);
-        let res = on_worker_renew(&mut tx, true, "leo", &claim, None, None);
+        let res = on_worker_renew(
+            &mut tx,
+            true,
+            "leo",
+            &claim,
+            None,
+            ts + chrono::Duration::seconds(60),
+        );
         assert!(
             res.is_err(),
             "on_worker_renew must fail closed when kernel lease with same token is already expired"
@@ -446,7 +460,15 @@ fn finding6_pg_renew_lease_is_monotonic_wall_clock_fenced_and_worker_and_review_
     {
         let mut h = Handle(&client3);
         let mut tx = Tx::new(&mut h);
-        let res = on_review_renew(&mut tx, true, "leo", review_id, tok, &job);
+        let res = on_review_renew(
+            &mut tx,
+            true,
+            "leo",
+            review_id,
+            tok,
+            &job,
+            ts + chrono::Duration::seconds(60),
+        );
         assert!(
             res.is_err(),
             "on_review_renew must not silently succeed when review head holds a different lease token"

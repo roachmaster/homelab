@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 const MAX_OUTBOX_BATCH: usize = 256;
 
-const HEAD_COLUMNS: &str = "correlation_id, parent_correlation_id, owner_id, project_alias, \
+pub(super) const HEAD_COLUMNS: &str =
+    "correlation_id, parent_correlation_id, owner_id, project_alias, \
     lifecycle_kind, visibility_boundary, current_stage, status, assigned_queue, lease_holder, \
     lease_token, lease_expires_at, version, last_seq, policy_digest, overview, created_at, \
     updated_at, completed_at";
@@ -123,7 +124,10 @@ impl PgKernelStore {
     ) -> Result<(), KernelError> {
         match request {
             KernelStoreRequest::Start {
-                command, wakeup, ..
+                command,
+                artifact,
+                wakeup,
+                ..
             } => {
                 if command.owner_id != owner_id
                     || !visibility_boundary.can_observe(command.visibility_boundary)
@@ -135,16 +139,27 @@ impl PgKernelStore {
                         command.visibility_boundary.as_str()
                     )));
                 }
+                Self::validate_artifact_binding(
+                    command.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(w) = wakeup {
                     forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
             }
             KernelStoreRequest::Transition {
                 command,
-                wakeup: Some(w),
+                artifact,
+                wakeup,
                 ..
             } => {
-                forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
+                Self::validate_artifact_binding(
+                    command.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
+                if let Some(w) = wakeup {
+                    forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
+                }
             }
             KernelStoreRequest::RenewLease { lease_ttl_secs, .. }
                 if !(1..=86_400).contains(lease_ttl_secs) =>
@@ -209,6 +224,65 @@ impl PgKernelStore {
         outcome.map_err(map_adapter_err)
     }
 
+    fn validate_artifact_binding(
+        referenced_sha: Option<&str>,
+        supplied: Option<&ArtifactBlob>,
+    ) -> Result<(), KernelError> {
+        if let Some(art) = supplied {
+            art.validate()?;
+            if let Some(digest) = referenced_sha {
+                if art.sha256 != digest {
+                    return Err(KernelError::Validation(format!(
+                        "supplied artifact sha256 `{}` does not match command artifact_sha256 `{digest}`",
+                        art.sha256
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_artifact_entitlement_tx(
+        tx: &mut Tx<'_, '_>,
+        owner_id: &str,
+        visibility_boundary: VisibilityBoundary,
+        referenced_sha: Option<&str>,
+        supplied: Option<&ArtifactBlob>,
+    ) -> Result<(), KernelError> {
+        Self::validate_artifact_binding(referenced_sha, supplied)?;
+        let Some(digest) = referenced_sha else {
+            return Ok(());
+        };
+        if supplied.is_some() {
+            return Ok(());
+        }
+        let boundary = visibility_boundary.as_str();
+        let rows = tx
+            .query_rows(
+                "SELECT 1 AS entitled \
+                   FROM forge_kernel.artifacts a \
+                  WHERE a.sha256 = $1 \
+                    AND EXISTS ( \
+                        SELECT 1 \
+                          FROM forge_kernel.sub_events se \
+                          JOIN forge_kernel.orchestrations o \
+                            ON o.correlation_id = se.correlation_id \
+                         WHERE se.artifact_sha256 = a.sha256 \
+                           AND o.owner_id = $2 \
+                           AND ($3 = 'internal' OR o.visibility_boundary = 'external') \
+                    ) \
+                  LIMIT 1",
+                &[&digest, &owner_id, &boundary],
+            )
+            .map_err(map_adapter_err)?;
+        if rows.is_empty() {
+            return Err(KernelError::Unauthorized(format!(
+                "store ({owner_id}, {boundary}) is not entitled to reference artifact `{digest}` without supplying matching bytes"
+            )));
+        }
+        Ok(())
+    }
+
     fn insert_artifact_tx(tx: &mut Tx<'_, '_>, art: &ArtifactBlob) -> Result<(), KernelError> {
         art.validate()?;
         let byte_len = i32::try_from(art.body.len())
@@ -222,7 +296,10 @@ impl PgKernelStore {
         Ok(())
     }
 
-    fn insert_sub_event_tx(tx: &mut Tx<'_, '_>, ev: &SubEventRecord) -> Result<(), KernelError> {
+    pub(super) fn insert_sub_event_tx(
+        tx: &mut Tx<'_, '_>,
+        ev: &SubEventRecord,
+    ) -> Result<(), KernelError> {
         ev.payload.validate()?;
         let created_at = ms_to_utc(ev.created_at_ms)?;
         let role = ev.node_role.as_str();
@@ -294,7 +371,7 @@ impl PgKernelStore {
         rows.first().map(decode_head).transpose()
     }
 
-    fn find_event_by_idempotency_tx(
+    pub(super) fn find_event_by_idempotency_tx(
         tx: &mut Tx<'_, '_>,
         correlation_id: Uuid,
         idempotency_key: &str,
@@ -323,7 +400,7 @@ impl PgKernelStore {
         rows.first().map(decode_sub_event).transpose()
     }
 
-    fn claim_matches_event(spec: &ClaimSpec, existing: &SubEventRecord) -> bool {
+    pub(super) fn claim_matches_event(spec: &ClaimSpec, existing: &SubEventRecord) -> bool {
         existing.idempotency_key == spec.idempotency_key
             && matches!(
                 &existing.payload,
@@ -344,46 +421,17 @@ impl PgKernelStore {
         expected_last_seq: i64,
         next: &OrchestrationHead,
     ) -> Result<(), KernelError> {
-        let status = next.status.as_str();
         let lease_exp = next.lease_expires_at_ms.map(ms_to_utc).transpose()?;
-        let updated_at = ms_to_utc(next.updated_at_ms)?;
-        let completed_at = next.completed_at_ms.map(ms_to_utc).transpose()?;
-        let affected = tx
-            .execute_count(
-                "UPDATE forge_kernel.orchestrations \
-                    SET current_stage = $1, status = $2, assigned_queue = $3, \
-                        lease_holder = $4, lease_token = $5, lease_expires_at = $6, \
-                        version = $7, last_seq = $8, overview = $9, \
-                        updated_at = $10, completed_at = $11 \
-                  WHERE correlation_id = $12 AND version = $13 AND last_seq = $14",
-                &[
-                    &next.current_stage,
-                    &status,
-                    &next.assigned_queue,
-                    &next.lease_holder,
-                    &next.lease_token,
-                    &lease_exp,
-                    &next.version,
-                    &next.last_seq,
-                    &next.overview,
-                    &updated_at,
-                    &completed_at,
-                    &next.correlation_id,
-                    &expected_version,
-                    &expected_last_seq,
-                ],
-            )
-            .map_err(map_adapter_err)?;
-        if affected != 1 {
-            return Err(KernelError::Conflict(format!(
-                "CAS rejected for `{}` at v{expected_version}/s{expected_last_seq}",
-                next.correlation_id
-            )));
-        }
-        Ok(())
+        Self::update_head_cas_with_exact_expiry_tx(
+            tx,
+            expected_version,
+            expected_last_seq,
+            next,
+            lease_exp,
+        )
     }
 
-    fn claim_lease_still_active(head: &OrchestrationHead, spec: &ClaimSpec) -> bool {
+    pub(super) fn claim_lease_still_active(head: &OrchestrationHead, spec: &ClaimSpec) -> bool {
         head.status == forge_work::kernel::OrchestrationStatus::Leased
             && head.assigned_queue.as_deref() == Some(spec.queue.as_str())
             && head.lease_holder.as_deref() == Some(spec.holder.as_str())
@@ -594,6 +642,13 @@ impl PgKernelStore {
                 }
 
                 let (head, event) = evaluate_start(&command, now_unix_ms)?;
+                Self::verify_artifact_entitlement_tx(
+                    tx,
+                    owner_id,
+                    visibility_boundary,
+                    event.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(art) = &artifact {
                     Self::insert_artifact_tx(tx, art)?;
                 }
@@ -684,10 +739,31 @@ impl PgKernelStore {
                     )));
                 }
                 let (next_head, event) = evaluate_transition(&current, &command, now_unix_ms)?;
+                Self::verify_artifact_entitlement_tx(
+                    tx,
+                    owner_id,
+                    visibility_boundary,
+                    event.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(art) = &artifact {
                     Self::insert_artifact_tx(tx, art)?;
                 }
-                Self::update_head_cas_tx(tx, expected_version, expected_last_seq, &next_head)?;
+                let preserve_lease_expiry = current.status
+                    == forge_work::kernel::OrchestrationStatus::Leased
+                    && next_head.status == forge_work::kernel::OrchestrationStatus::Leased
+                    && current.lease_token == next_head.lease_token
+                    && current.lease_expires_at_ms == next_head.lease_expires_at_ms;
+                if preserve_lease_expiry {
+                    Self::update_head_cas_preserving_lease_expiry_tx(
+                        tx,
+                        expected_version,
+                        expected_last_seq,
+                        &next_head,
+                    )?;
+                } else {
+                    Self::update_head_cas_tx(tx, expected_version, expected_last_seq, &next_head)?;
+                }
                 Self::insert_sub_event_tx(tx, &event)?;
                 if let Some(w) = &wakeup {
                     Self::insert_outbox_tx(
