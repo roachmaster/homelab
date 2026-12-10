@@ -1,0 +1,118 @@
+{{- if .Values.enableJetstreamSidecar -}}
+{{- $name := .Release.Name -}}
+{{- $agents := list "codex" "agy" "grok" "muse" -}}
+{{- $releases := list "portal" "mcp" "source-agent" "ci" "pg-proxy" -}}
+{{- $roles := list "admin" "publisher" "worker" -}}
+{{- range $a := $agents -}}
+{{- $roles = append $roles (printf "workspace-%s" $a) -}}
+{{- end -}}
+{{- range $r := $releases -}}
+{{- $roles = append $roles (printf "release-%s" $r) -}}
+{{- end -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ printf "%s-nats-creds" $name }}
+  labels:
+    app.kubernetes.io/name: forge-rc-smoke
+    app.kubernetes.io/instance: {{ $name | quote }}
+type: Opaque
+stringData:
+  {{- range $role := $roles }}
+  {{ printf "%s-username" $role }}: {{ $role | quote }}
+  {{ printf "%s-password" $role }}: {{ printf "f%s" (randAlphaNum 47) | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-nats-config" $name }}
+  labels:
+    app.kubernetes.io/name: forge-rc-smoke
+    app.kubernetes.io/instance: {{ $name | quote }}
+data:
+  nats-server.conf: |
+    listen: "127.0.0.1:4222"
+    http: "127.0.0.1:8222"
+    server_name: "forge-rc-jetstream"
+    debug: false
+    trace: false
+    max_payload: 65536
+
+    jetstream {
+      store_dir: "/nats-data/jetstream"
+      max_memory_store: 33554432
+      max_file_store: 536870912
+      sync_interval: always
+    }
+
+    authorization {
+      users: [
+        {{- range $agent := $agents }}
+        {
+          user: {{ printf "workspace-%s" $agent | quote }}
+          password: $FORGE_JS_WORKSPACE_{{ upper $agent }}_PASSWORD
+          permissions: {
+            publish: [
+              "$JS.API.STREAM.INFO.FORGE_WORKSPACES",
+              {{ printf "$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.%s" $agent | quote }},
+              {{ printf "$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.%s" $agent | quote }},
+              {{ printf "$JS.ACK.FORGE_WORKSPACES.%s.>" $agent | quote }}
+            ]
+            subscribe: [{{ printf "_INBOX.FORGE.WORKSPACE.%s.>" (upper $agent) | quote }}]
+          }
+        }
+        {{- end }}
+        { user: "admin", password: $FORGE_JS_ADMIN_PASSWORD }
+        {
+          user: "publisher"
+          password: $FORGE_JS_PUBLISHER_PASSWORD
+          permissions: {
+            publish: [
+              "forge.tasks.dispatch",
+              "forge.tasks.dispatch.>",
+              "forge.releases.ready",
+              "forge.workspaces.wake",
+              "$JS.API.STREAM.INFO.FORGE_TASK_ADVISORIES",
+              "$JS.API.STREAM.MSG.GET.FORGE_TASKS",
+              "$JS.API.CONSUMER.INFO.FORGE_TASK_ADVISORIES.forge-relay",
+              "$JS.API.CONSUMER.MSG.NEXT.FORGE_TASK_ADVISORIES.forge-relay",
+              "$JS.ACK.FORGE_TASK_ADVISORIES.forge-relay.>",
+              "$JS.API.STREAM.INFO.FORGE_TASKS",
+              "$JS.API.STREAM.INFO.FORGE_RELEASES",
+              "$JS.API.STREAM.INFO.FORGE_WORKSPACES"
+            ]
+            subscribe: ["_INBOX.FORGE.PUBLISHER.>"]
+          }
+        }
+        {
+          user: "worker"
+          password: $FORGE_JS_WORKER_PASSWORD
+          permissions: {
+            publish: [
+              "$JS.API.STREAM.INFO.FORGE_TASKS",
+              "$JS.API.CONSUMER.INFO.FORGE_TASKS.>",
+              "$JS.API.CONSUMER.MSG.NEXT.FORGE_TASKS.>",
+              "$JS.ACK.FORGE_TASKS.>"
+            ]
+            subscribe: ["_INBOX.FORGE.WORKER.>"]
+          }
+        }
+        {{- range $role := $releases }}
+        {
+          user: {{ printf "release-%s" $role | quote }}
+          password: $FORGE_JS_RELEASE_{{ $role | replace "-" "_" | upper }}_PASSWORD
+          permissions: {
+            publish: [
+              "$JS.API.STREAM.INFO.FORGE_RELEASES",
+              {{ printf "$JS.API.CONSUMER.INFO.FORGE_RELEASES.%s" $role | quote }},
+              {{ printf "$JS.API.CONSUMER.MSG.NEXT.FORGE_RELEASES.%s" $role | quote }},
+              {{ printf "$JS.ACK.FORGE_RELEASES.%s.>" $role | quote }}
+            ]
+            subscribe: [{{ printf "_INBOX.FORGE.RELEASE.%s.>" (upper $role) | quote }}]
+          }
+        }
+        {{- end }}
+      ]
+    }
+{{- end }}

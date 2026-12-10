@@ -1,0 +1,26 @@
+# Unified Release-Candidate embedded PostgreSQL 16 + NATS 2.15.3 JetStream smoke defaults.
+# Explicit version tags only across every container image.
+databaseImage: docker.io/postgres:16.16-bookworm
+brokerImage: docker.io/library/nats:2.15.3-alpine
+runtimeImage: localhost/forge-base:rust-1.97.1-bookworm-v2
+
+enableJetstreamSidecar: true
+taskMaxDeliver: 2
+
+nodeHostname: mission-control
+ownerId: rc-smoke-mission-control
+
+# Supply the 40-hex candidate commit and checked-out source directory at install time.
+sourceCommit: ""
+sourcePath: ""
+
+# Optional prebuilt external smoke test binary path on the node.
+# When empty, the Job compiles and runs both rc_external_sql_and_saga and
+# rc_external_nats_and_db_flows offline using the read-only toolchain and Cargo registry.
+smokeBinaryPath: ""
+toolchainHostPath: /home/lrocha/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu
+cargoRegistryHostPath: /home/lrocha/.cargo/registry
+cargoJobs: 2
+
+activeDeadlineSeconds: 900
+ttlSecondsAfterFinished: 3600

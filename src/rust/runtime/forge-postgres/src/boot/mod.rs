@@ -34,6 +34,16 @@ pub use crud::{register_crud, CrudConfig, CrudFactory, CrudGrant};
 
 #[cfg(any(test, feature = "test-doubles"))]
 pub use registration::memory;
+#[cfg(any(test, feature = "test-doubles"))]
+pub mod rc_consumer_harness;
+#[cfg(any(test, feature = "test-doubles"))]
+mod rc_db_audit;
+#[cfg(any(test, feature = "test-doubles"))]
+pub mod rc_db_driver;
+#[cfg(any(test, feature = "test-doubles"))]
+pub mod rc_memory_broker;
+#[cfg(all(any(test, feature = "test-doubles"), feature = "jetstream"))]
+pub mod rc_nats_harness;
 
 pub use registration::{
     register, register_with, register_with_facade, BootError, Config, DeliveryStoreFactory,
