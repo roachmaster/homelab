@@ -123,7 +123,10 @@ impl PgKernelStore {
     ) -> Result<(), KernelError> {
         match request {
             KernelStoreRequest::Start {
-                command, wakeup, ..
+                command,
+                artifact,
+                wakeup,
+                ..
             } => {
                 if command.owner_id != owner_id
                     || !visibility_boundary.can_observe(command.visibility_boundary)
@@ -135,16 +138,27 @@ impl PgKernelStore {
                         command.visibility_boundary.as_str()
                     )));
                 }
+                Self::validate_artifact_binding(
+                    command.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(w) = wakeup {
                     forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
             }
             KernelStoreRequest::Transition {
                 command,
-                wakeup: Some(w),
+                artifact,
+                wakeup,
                 ..
             } => {
-                forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
+                Self::validate_artifact_binding(
+                    command.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
+                if let Some(w) = wakeup {
+                    forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
+                }
             }
             KernelStoreRequest::RenewLease { lease_ttl_secs, .. }
                 if !(1..=86_400).contains(lease_ttl_secs) =>
@@ -207,6 +221,65 @@ impl PgKernelStore {
             return Err(kerr);
         }
         outcome.map_err(map_adapter_err)
+    }
+
+    fn validate_artifact_binding(
+        referenced_sha: Option<&str>,
+        supplied: Option<&ArtifactBlob>,
+    ) -> Result<(), KernelError> {
+        if let Some(art) = supplied {
+            art.validate()?;
+            if let Some(digest) = referenced_sha {
+                if art.sha256 != digest {
+                    return Err(KernelError::Validation(format!(
+                        "supplied artifact sha256 `{}` does not match command artifact_sha256 `{digest}`",
+                        art.sha256
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_artifact_entitlement_tx(
+        tx: &mut Tx<'_, '_>,
+        owner_id: &str,
+        visibility_boundary: VisibilityBoundary,
+        referenced_sha: Option<&str>,
+        supplied: Option<&ArtifactBlob>,
+    ) -> Result<(), KernelError> {
+        Self::validate_artifact_binding(referenced_sha, supplied)?;
+        let Some(digest) = referenced_sha else {
+            return Ok(());
+        };
+        if supplied.is_some() {
+            return Ok(());
+        }
+        let boundary = visibility_boundary.as_str();
+        let rows = tx
+            .query_rows(
+                "SELECT 1 AS entitled \
+                   FROM forge_kernel.artifacts a \
+                  WHERE a.sha256 = $1 \
+                    AND EXISTS ( \
+                        SELECT 1 \
+                          FROM forge_kernel.sub_events se \
+                          JOIN forge_kernel.orchestrations o \
+                            ON o.correlation_id = se.correlation_id \
+                         WHERE se.artifact_sha256 = a.sha256 \
+                           AND o.owner_id = $2 \
+                           AND ($3 = 'internal' OR o.visibility_boundary = 'external') \
+                    ) \
+                  LIMIT 1",
+                &[&digest, &owner_id, &boundary],
+            )
+            .map_err(map_adapter_err)?;
+        if rows.is_empty() {
+            return Err(KernelError::Unauthorized(format!(
+                "store ({owner_id}, {boundary}) is not entitled to reference artifact `{digest}` without supplying matching bytes"
+            )));
+        }
+        Ok(())
     }
 
     fn insert_artifact_tx(tx: &mut Tx<'_, '_>, art: &ArtifactBlob) -> Result<(), KernelError> {
@@ -594,6 +667,13 @@ impl PgKernelStore {
                 }
 
                 let (head, event) = evaluate_start(&command, now_unix_ms)?;
+                Self::verify_artifact_entitlement_tx(
+                    tx,
+                    owner_id,
+                    visibility_boundary,
+                    event.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(art) = &artifact {
                     Self::insert_artifact_tx(tx, art)?;
                 }
@@ -684,6 +764,13 @@ impl PgKernelStore {
                     )));
                 }
                 let (next_head, event) = evaluate_transition(&current, &command, now_unix_ms)?;
+                Self::verify_artifact_entitlement_tx(
+                    tx,
+                    owner_id,
+                    visibility_boundary,
+                    event.artifact_sha256.as_deref(),
+                    artifact.as_ref(),
+                )?;
                 if let Some(art) = &artifact {
                     Self::insert_artifact_tx(tx, art)?;
                 }

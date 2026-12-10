@@ -9,6 +9,8 @@ pub mod relay;
 pub mod types;
 
 #[cfg(test)]
+mod confirm_defect_tests;
+#[cfg(test)]
 mod slice2_tests;
 #[cfg(test)]
 mod tests;

@@ -482,3 +482,170 @@ fn pg_kernel_store_enforces_outbox_boundary_rls_lost_claim_replay_and_usage_chec
     });
     assert!(matches!(blank_err, Err(KernelError::Validation(_))));
 }
+
+#[test]
+fn pg_kernel_store_rejects_unentitled_artifact_reference_across_boundaries_on_pg16() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let worker_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new("mission-control")
+    };
+    let other_owner_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new("other-owner")
+    };
+    let internal_store = PgKernelStore::new(worker_cfg.clone(), VisibilityBoundary::Internal);
+    let external_store = PgKernelStore::new(worker_cfg, VisibilityBoundary::External);
+    let other_owner_store = PgKernelStore::new(other_owner_cfg, VisibilityBoundary::Internal);
+
+    let t0 = 1_796_860_100_000i64;
+    let int_art =
+        ArtifactBlob::from_bytes("text/plain", b"pg16 internal secret artifact".to_vec()).unwrap();
+    let int_id = Uuid::new_v4();
+    let mut int_cmd = make_start(
+        int_id,
+        VisibilityBoundary::Internal,
+        Some("q:f1"),
+        "pg16-f1-int-start",
+    );
+    int_cmd.artifact_sha256 = Some(int_art.sha256.clone());
+    internal_store
+        .execute(KernelStoreRequest::Start {
+            command: int_cmd,
+            artifact: Some(int_art.clone()),
+            wakeup: None,
+            now_unix_ms: t0,
+        })
+        .unwrap();
+
+    // External cannot attach int_art via Start without supplying matching bytes.
+    let mut attack_start = make_start(
+        Uuid::new_v4(),
+        VisibilityBoundary::External,
+        Some("q:f1"),
+        "pg16-f1-attack-start",
+    );
+    attack_start.artifact_sha256 = Some(int_art.sha256.clone());
+    let start_err = external_store.execute(KernelStoreRequest::Start {
+        command: attack_start,
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: t0 + 1_000,
+    });
+    assert!(matches!(start_err, Err(KernelError::Unauthorized(_))));
+
+    // External starts a clean orchestration, then tries to attach int_art via Transition.
+    let ext_id = Uuid::new_v4();
+    external_store
+        .execute(KernelStoreRequest::Start {
+            command: make_start(
+                ext_id,
+                VisibilityBoundary::External,
+                Some("q:f1"),
+                "pg16-f1-ext-start",
+            ),
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: t0 + 2_000,
+        })
+        .unwrap();
+
+    let tx_err = external_store.execute(KernelStoreRequest::Transition {
+        correlation_id: ext_id,
+        expected_version: 1,
+        expected_last_seq: 1,
+        command: TransitionCommand {
+            sub_event_id: Uuid::new_v4(),
+            node_name: "pg16.attack_tx".into(),
+            actor_id: "external-worker".into(),
+            idempotency_key: "pg16-f1-attack-tx".into(),
+            causation_ids: Vec::new(),
+            artifact_sha256: Some(int_art.sha256.clone()),
+            action: TransitionAction::BlockStage {
+                lease_token: None,
+                blocker_code: "awaiting_review".into(),
+                detail: "attempt to attach internal artifact on PG16".into(),
+            },
+        },
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: t0 + 3_000,
+    });
+    assert!(matches!(tx_err, Err(KernelError::Unauthorized(_))));
+
+    // External still cannot load int_art under migration 0085 RLS.
+    assert_eq!(
+        external_store
+            .execute(KernelStoreRequest::LoadArtifact {
+                sha256: int_art.sha256.clone(),
+            })
+            .unwrap(),
+        KernelStoreResponse::ArtifactLoaded(None)
+    );
+
+    // Cross-owner cannot attach int_art either.
+    let mut other_cmd = make_start(
+        Uuid::new_v4(),
+        VisibilityBoundary::Internal,
+        Some("q:f1"),
+        "pg16-f1-other-owner",
+    );
+    other_cmd.owner_id = "other-owner".into();
+    other_cmd.artifact_sha256 = Some(int_art.sha256.clone());
+    let other_err = other_owner_store.execute(KernelStoreRequest::Start {
+        command: other_cmd,
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: t0 + 4_000,
+    });
+    assert!(matches!(other_err, Err(KernelError::Unauthorized(_))));
+
+    // Legitimate path: external supplies matching bytes on Transition, then reuses digest without bytes.
+    let ext_art =
+        ArtifactBlob::from_bytes("text/plain", b"pg16 external artifact".to_vec()).unwrap();
+    external_store
+        .execute(KernelStoreRequest::Transition {
+            correlation_id: ext_id,
+            expected_version: 1,
+            expected_last_seq: 1,
+            command: TransitionCommand {
+                sub_event_id: Uuid::new_v4(),
+                node_name: "pg16.ext_attach".into(),
+                actor_id: "external-worker".into(),
+                idempotency_key: "pg16-f1-ext-attach".into(),
+                causation_ids: Vec::new(),
+                artifact_sha256: Some(ext_art.sha256.clone()),
+                action: TransitionAction::BlockStage {
+                    lease_token: None,
+                    blocker_code: "awaiting_review".into(),
+                    detail: "legitimate external artifact".into(),
+                },
+            },
+            artifact: Some(ext_art.clone()),
+            wakeup: None,
+            now_unix_ms: t0 + 5_000,
+        })
+        .unwrap();
+
+    let mut reuse_cmd = make_start(
+        Uuid::new_v4(),
+        VisibilityBoundary::External,
+        Some("q:f1"),
+        "pg16-f1-ext-reuse",
+    );
+    reuse_cmd.artifact_sha256 = Some(ext_art.sha256.clone());
+    let reused = external_store
+        .execute(KernelStoreRequest::Start {
+            command: reuse_cmd,
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: t0 + 6_000,
+        })
+        .unwrap();
+    assert!(matches!(reused, KernelStoreResponse::Committed(_)));
+}
