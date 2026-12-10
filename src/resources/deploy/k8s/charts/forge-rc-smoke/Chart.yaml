@@ -1,0 +1,9 @@
+apiVersion: v2
+name: forge-rc-smoke
+description: >-
+  Unified air-gapped Release Candidate SQL bootstrap, double-apply idempotency,
+  DbTestDriver, and ConsumerDoubleHarness external smoke Job backed by embedded
+  PostgreSQL 16 and NATS 2.15.3 JetStream sidecars.
+type: application
+version: 0.1.0
+appVersion: "16.16-2.15.3"

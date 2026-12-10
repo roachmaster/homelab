@@ -1,0 +1,530 @@
+{{- $name := .Release.Name -}}
+{{- $ns := .Release.Namespace -}}
+{{- if and (ne $ns "cicd") (not (regexMatch "^forge-rc-smoke-[a-z0-9-]+-fixture$" $ns)) -}}
+{{- fail "forge-rc-smoke must run in cicd or a disposable *-fixture namespace" -}}
+{{- end -}}
+{{- $commit := default "" .Values.sourceCommit -}}
+{{- if not (regexMatch "^[0-9a-f]{40}$" $commit) -}}
+{{- fail "specify the full 40-hex candidate sourceCommit" -}}
+{{- end -}}
+{{- $dbImage := default "" .Values.databaseImage -}}
+{{- if or (not $dbImage) (hasSuffix ":latest" $dbImage) (contains "@sha256:" $dbImage) -}}
+{{- fail "databaseImage must use an explicit version tag" -}}
+{{- end -}}
+{{- $brokerImage := default "" .Values.brokerImage -}}
+{{- if and .Values.enableJetstreamSidecar (or (not $brokerImage) (hasSuffix ":latest" $brokerImage) (contains "@sha256:" $brokerImage) (not (regexMatch "^docker[.]io/library/nats:[0-9]+[.][0-9]+[.][0-9]+-alpine$" $brokerImage))) -}}
+{{- fail "brokerImage must use an official version-tagged NATS Alpine image" -}}
+{{- end -}}
+{{- $runtimeImage := default "" .Values.runtimeImage -}}
+{{- if or (hasSuffix ":latest" $runtimeImage) (contains "@sha256:" $runtimeImage) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $runtimeImage)) -}}
+{{- fail "runtimeImage must use an explicit version tag on localhost/forge-base" -}}
+{{- end -}}
+{{- $sourcePath := default "" .Values.sourcePath -}}
+{{- if or (not $sourcePath) (not (hasPrefix "/" $sourcePath)) -}}
+{{- fail "specify an absolute local sourcePath containing the candidate checkout" -}}
+{{- end -}}
+{{- $smokeBinary := default "" .Values.smokeBinaryPath -}}
+{{- if and $smokeBinary (not (hasPrefix "/" $smokeBinary)) -}}
+{{- fail "smokeBinaryPath must be empty or an absolute host file path" -}}
+{{- end -}}
+{{- $ownerId := default "rc-smoke-mission-control" .Values.ownerId -}}
+{{- $jobs := toString (int (default 2 .Values.cargoJobs)) -}}
+{{- $maxDeliver := toString (int (default 2 .Values.taskMaxDeliver)) -}}
+{{- $sqlWorkdir := "/source/src/resources/deploy/mission-control/sql" -}}
+{{- $agents := list "codex" "agy" "grok" "muse" -}}
+{{- $releases := list "portal" "mcp" "source-agent" "ci" "pg-proxy" -}}
+{{- $roles := list "admin" "publisher" "worker" -}}
+{{- range $a := $agents -}}
+{{- $roles = append $roles (printf "workspace-%s" $a) -}}
+{{- end -}}
+{{- range $r := $releases -}}
+{{- $roles = append $roles (printf "release-%s" $r) -}}
+{{- end -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: forge-rc-smoke
+    app.kubernetes.io/instance: {{ $name | quote }}
+  annotations:
+    forge.thedevex.com/source-commit: {{ $commit | quote }}
+    forge.thedevex.com/runtime-role: rc-smoke
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ int (default 900 .Values.activeDeadlineSeconds) }}
+  ttlSecondsAfterFinished: {{ int (default 3600 .Values.ttlSecondsAfterFinished) }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: forge-rc-smoke
+        app.kubernetes.io/instance: {{ $name | quote }}
+        forge.thedevex.com/rc-smoke: {{ $name | quote }}
+    spec:
+      {{- if .Values.nodeHostname }}
+      nodeSelector:
+        kubernetes.io/hostname: {{ .Values.nodeHostname | quote }}
+      {{- end }}
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: init-pgdata
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/lib/postgresql/16/bin/initdb"]
+          args:
+            - "-D"
+            - "/pgdata/data"
+            - "--username=postgres"
+            - "--auth=trust"
+            - "--no-locale"
+            - "--encoding=UTF8"
+          securityContext: &pgRestricted
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: pgdata, mountPath: /pgdata}
+            - {name: tmp, mountPath: /tmp}
+        - name: postgres
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          command: ["/usr/lib/postgresql/16/bin/postgres"]
+          args:
+            - "-D"
+            - "/pgdata/data"
+            - "-k"
+            - "/run/postgresql"
+            - "-c"
+            - "listen_addresses="
+            - "-c"
+            - "unix_socket_permissions=0770"
+          startupProbe:
+            exec:
+              command:
+                - "/usr/lib/postgresql/16/bin/pg_isready"
+                - "-h"
+                - "/run/postgresql"
+                - "-U"
+                - "postgres"
+                - "-d"
+                - "postgres"
+            periodSeconds: 1
+            failureThreshold: 30
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          securityContext: *pgRestricted
+          volumeMounts:
+            - {name: pgdata, mountPath: /pgdata}
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+        {{- if .Values.enableJetstreamSidecar }}
+        - name: nats
+          image: {{ $brokerImage | quote }}
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          command: ["/usr/local/bin/nats-server"]
+          args: ["--config", "/etc/nats/nats-server.conf"]
+          env:
+            {{- range $role := $roles }}
+            - name: FORGE_JS_{{ $role | replace "-" "_" | upper }}_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-nats-creds" $name | quote }}
+                  key: {{ printf "%s-password" $role | quote }}
+            {{- end }}
+          startupProbe:
+            exec:
+              command:
+                - "/usr/bin/wget"
+                - "-q"
+                - "-T"
+                - "2"
+                - "-O"
+                - "/dev/null"
+                - "http://127.0.0.1:8222/healthz?js-enabled-only=true"
+            periodSeconds: 1
+            failureThreshold: 30
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext: &rustRestricted
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: nats-config, mountPath: /etc/nats, readOnly: true}
+            - {name: nats-data, mountPath: /nats-data}
+            - {name: tmp, mountPath: /tmp}
+        {{- end }}
+        - name: sql-provision
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          workingDir: {{ $sqlWorkdir | quote }}
+          command: ["/usr/bin/psql"]
+          args:
+            - "-X"
+            - "-w"
+            - "-h"
+            - "/run/postgresql"
+            - "-U"
+            - "postgres"
+            - "-d"
+            - "postgres"
+            - "-v"
+            - "ON_ERROR_STOP=1"
+            - "-f"
+            - "provision.sql"
+          securityContext: *pgRestricted
+          volumeMounts:
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: sql-preflight
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          workingDir: {{ $sqlWorkdir | quote }}
+          command: ["/usr/bin/psql"]
+          args:
+            - "-X"
+            - "-w"
+            - "-h"
+            - "/run/postgresql"
+            - "-U"
+            - "postgres"
+            - "-d"
+            - "forge_agent"
+            - "-v"
+            - "ON_ERROR_STOP=1"
+            - "-v"
+            - "forge_schema_preflight=on"
+            - "-c"
+            - "SET ROLE forge_agent_owner"
+            - "-f"
+            - "apply.sql"
+          securityContext: *pgRestricted
+          volumeMounts:
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: sql-apply-first
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          workingDir: {{ $sqlWorkdir | quote }}
+          command: ["/usr/bin/psql"]
+          args:
+            - "-X"
+            - "-w"
+            - "-h"
+            - "/run/postgresql"
+            - "-U"
+            - "postgres"
+            - "-d"
+            - "forge_agent"
+            - "-v"
+            - "ON_ERROR_STOP=1"
+            - "-c"
+            - "SET ROLE forge_agent_owner"
+            - "-f"
+            - "apply.sql"
+            - "-f"
+            - "management/grant-runner.sql"
+            - "-f"
+            - "management/verify.sql"
+          securityContext: *pgRestricted
+          volumeMounts:
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: sql-apply-idempotent
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          workingDir: {{ $sqlWorkdir | quote }}
+          command: ["/usr/bin/psql"]
+          args:
+            - "-X"
+            - "-w"
+            - "-h"
+            - "/run/postgresql"
+            - "-U"
+            - "postgres"
+            - "-d"
+            - "forge_agent"
+            - "-v"
+            - "ON_ERROR_STOP=1"
+            - "-c"
+            - "SET ROLE forge_agent_owner"
+            - "-f"
+            - "apply.sql"
+            - "-f"
+            - "management/grant-runner.sql"
+            - "-f"
+            - "management/verify.sql"
+          securityContext: *pgRestricted
+          volumeMounts:
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: sql-verify-runner-privileges
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          workingDir: {{ $sqlWorkdir | quote }}
+          command: ["/usr/bin/psql"]
+          args:
+            - "-X"
+            - "-w"
+            - "-h"
+            - "/run/postgresql"
+            - "-U"
+            - "forge_agent"
+            - "-d"
+            - "forge_agent"
+            - "-v"
+            - "ON_ERROR_STOP=1"
+            - "-f"
+            - "management/verify-runner-privileges.sql"
+          securityContext: *pgRestricted
+          volumeMounts:
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: sql-verify-transcript-smoke
+          image: {{ $dbImage | quote }}
+          imagePullPolicy: IfNotPresent
+          workingDir: {{ $sqlWorkdir | quote }}
+          command: ["/usr/bin/psql"]
+          args:
+            - "-X"
+            - "-w"
+            - "-h"
+            - "/run/postgresql"
+            - "-U"
+            - "forge_agent"
+            - "-d"
+            - "forge_agent"
+            - "-v"
+            - "ON_ERROR_STOP=1"
+            - "-f"
+            - "tests/schema.sql"
+          securityContext: *pgRestricted
+          volumeMounts:
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        {{- if $smokeBinary }}
+        - name: stage-smoke-binary
+          image: {{ $runtimeImage | quote }}
+          imagePullPolicy: Never
+          command:
+            - "/usr/bin/install"
+            - "-m"
+            - "0555"
+            - "/smoke-binary-source"
+            - "/runtime/rc-smoke-runner"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: smoke-binary-source, mountPath: /smoke-binary-source, readOnly: true}
+            - {name: runtime, mountPath: /runtime}
+        {{- else }}
+        - name: prepare-cargo-scratch
+          image: {{ $runtimeImage | quote }}
+          imagePullPolicy: Never
+          command:
+            - "/usr/bin/install"
+            - "-d"
+            - "-m"
+            - "0700"
+            - "/scratch/cargo/registry"
+            - "/scratch/target"
+            - "/scratch/tmp"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: scratch, mountPath: /scratch}
+        {{- end }}
+      containers:
+        - name: rc-driver-and-harness-smoke
+          image: {{ $runtimeImage | quote }}
+          imagePullPolicy: Never
+          workingDir: /source
+          {{- if $smokeBinary }}
+          command: ["/runtime/rc-smoke-runner"]
+          args: ["--nocapture"]
+          {{- else }}
+          command: ["/forge-rust/bin/cargo"]
+          args:
+            - "test"
+            - "--manifest-path"
+            - "src/rust/runtime/Cargo.toml"
+            - "--offline"
+            - "--locked"
+            - "--jobs"
+            - {{ $jobs | quote }}
+            - "-p"
+            - "forge-postgres"
+            - "--features"
+            {{- if .Values.enableJetstreamSidecar }}
+            - "test-doubles,jetstream"
+            {{- else }}
+            - "test-doubles"
+            {{- end }}
+            - "--test"
+            - "rc_external_sql_and_saga"
+            {{- if .Values.enableJetstreamSidecar }}
+            - "--test"
+            - "rc_external_nats_and_db_flows"
+            {{- end }}
+            - "--"
+            - "--nocapture"
+          {{- end }}
+          env:
+            - name: FORGE_ROLE
+              value: rc-smoke
+            - name: FORGE_RC_SMOKE
+              value: "1"
+            - name: FORGE_RC_PG_HOST
+              value: /run/postgresql
+            - name: FORGE_RC_PG_PORT
+              value: "5432"
+            - name: FORGE_RC_PG_DBNAME
+              value: forge_agent
+            - name: FORGE_RC_OWNER
+              value: {{ $ownerId | quote }}
+            {{- if .Values.enableJetstreamSidecar }}
+            - name: FORGE_RC_NATS_SMOKE
+              value: "1"
+            - name: FORGE_RC_NATS_URL
+              value: "nats://127.0.0.1:4222"
+            - name: FORGE_RC_NATS_CREDS_DIR
+              value: /run/forge-rc-nats-creds
+            - name: FORGE_RC_TASK_MAX_DELIVER
+              value: {{ $maxDeliver | quote }}
+            {{- end }}
+            - name: FORGE_DISABLE_DISPOSABLE_POSTGRES
+              value: "1"
+            - name: HOME
+              value: /scratch
+            - name: TMPDIR
+              value: /scratch/tmp
+            {{- if not $smokeBinary }}
+            - name: CARGO_HOME
+              value: /scratch/cargo
+            - name: CARGO_TARGET_DIR
+              value: /scratch/target
+            - name: PATH
+              value: "/forge-rust/bin:/usr/local/bin:/usr/bin:/bin"
+            {{- end }}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits:
+              cpu: {{ $jobs | quote }}
+              memory: 6Gi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: socket, mountPath: /run/postgresql}
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: scratch, mountPath: /scratch}
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.enableJetstreamSidecar }}
+            - {name: nats-creds, mountPath: /run/forge-rc-nats-creds, readOnly: true}
+            {{- end }}
+            {{- if $smokeBinary }}
+            - {name: runtime, mountPath: /runtime, readOnly: true}
+            {{- else }}
+            - {name: toolchain, mountPath: /forge-rust, readOnly: true}
+            - {name: registry, mountPath: /scratch/cargo/registry, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: pgdata
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: socket
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: scratch
+          emptyDir:
+            sizeLimit: 8Gi
+        {{- if .Values.enableJetstreamSidecar }}
+        - name: nats-data
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: nats-config
+          configMap:
+            name: {{ printf "%s-nats-config" $name | quote }}
+        - name: nats-creds
+          secret:
+            secretName: {{ printf "%s-nats-creds" $name | quote }}
+            defaultMode: 256
+            items:
+              {{- range $role := $roles }}
+              - key: {{ printf "%s-username" $role | quote }}
+                path: {{ printf "%s/username" $role | quote }}
+              - key: {{ printf "%s-password" $role | quote }}
+                path: {{ printf "%s/password" $role | quote }}
+              {{- end }}
+        {{- end }}
+        - name: source
+          hostPath:
+            path: {{ $sourcePath | quote }}
+            type: Directory
+        {{- if $smokeBinary }}
+        - name: runtime
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: smoke-binary-source
+          hostPath:
+            path: {{ $smokeBinary | quote }}
+            type: File
+        {{- else }}
+        - name: toolchain
+          hostPath:
+            path: {{ required "specify toolchainHostPath" .Values.toolchainHostPath | quote }}
+            type: Directory
+        - name: registry
+          hostPath:
+            path: {{ required "specify cargoRegistryHostPath" .Values.cargoRegistryHostPath | quote }}
+            type: Directory
+        {{- end }}

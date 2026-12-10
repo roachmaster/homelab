@@ -77,6 +77,7 @@ fn mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_lat
         "charts/forge-hello/values.yaml",
         "charts/forge-agent-workbench/values.yaml",
         "charts/forge-pod-gc/values.yaml",
+        "charts/forge-rc-smoke/values.yaml",
         "charts/forge-rc-sql-smoke/values.yaml",
         "charts/forge-runtime/values.yaml",
         "examples/mcp-postgres-values.example.yaml",

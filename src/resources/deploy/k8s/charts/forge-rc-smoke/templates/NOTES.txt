@@ -1,0 +1,7 @@
+Unified Release Candidate SQL, NATS JetStream, DbTestDriver & ConsumerDoubleHarness Smoke Job: {{ .Release.Name }}
+Namespace: {{ .Release.Namespace }}
+Candidate Commit: {{ .Values.sourceCommit }}
+PostgreSQL Sidecar: {{ .Values.databaseImage }} (/run/postgresql)
+NATS JetStream Sidecar: {{ ternary .Values.brokerImage "disabled" .Values.enableJetstreamSidecar }} (127.0.0.1:4222)
+Runtime Image: {{ .Values.runtimeImage }}
+TTL After Finished: {{ default 3600 .Values.ttlSecondsAfterFinished }}s

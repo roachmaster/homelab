@@ -42,6 +42,7 @@ const ONESHOT_JOB_TEMPLATES: &[&str] = &[
     "charts/forge-agent-coverage/templates/job.yaml",
     "charts/forge-mac-egress/templates/job.yaml",
     "charts/forge-mcp-postgres/templates/job.yaml",
+    "charts/forge-rc-smoke/templates/job.yaml",
     "charts/forge-rc-sql-smoke/templates/job.yaml",
     "charts/forge-runtime-build/templates/job.yaml",
     "charts/forge-runtime-smoke/templates/ci-build.yaml",
