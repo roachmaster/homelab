@@ -2,3 +2,5 @@ role: agent-proxy
 agentProxy:
   agent: muse
   branch: feature/muse
+proxyInfrastructure:
+  manageDistributionClaims: true

@@ -6,3 +6,5 @@ release:
   binaryPath: /opt/homelab-forge/mcp/releases/20261128-a93c733c-compact/forge-mcp-db
 endpoint:
   bridgeImage: docker.io/library/haproxy:3.2-alpine
+proxyInfrastructure:
+  manageDistributionClaims: true

@@ -9,3 +9,5 @@ release:
 postgres:
   # The chart generates the operator bearer token inside Kubernetes.
   credentialsSecret: forge-pg-proxy-credentials
+proxyInfrastructure:
+  manageDistributionClaims: true
