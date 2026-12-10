@@ -1,5 +1,5 @@
 {{- define "forge-runtime.validateBaseImage" -}}
-{{- if or (hasSuffix ":latest" .) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" .) (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" .))) -}}
+{{- if or (hasSuffix ":latest" .) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" .))) -}}
 {{- fail "the shared Forge base image must reference an immutable tag or manifest digest on localhost/forge-base (never :latest)" -}}
 {{- end -}}
 {{- end -}}

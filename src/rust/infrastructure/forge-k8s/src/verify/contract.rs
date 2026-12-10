@@ -4,7 +4,7 @@ use crate::config::HelmConfig;
 use crate::error::K8sError;
 use crate::helm::parse::parse_rendered_documents;
 use crate::port::{HelmRequest, HelmResponse};
-use crate::validation::{validate_chart_path, validate_dns_label, validate_pinned_image_digest};
+use crate::validation::{validate_chart_path, validate_dns_label};
 use forge_core::io_client::IoClient;
 use forge_core::task::Task;
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,6 @@ pub struct HelmContractCheckInput {
     pub values_files: Vec<PathBuf>,
     pub set_values: BTreeMap<String, String>,
     pub set_string_values: BTreeMap<String, String>,
-    pub require_pinned_digest: bool,
     pub require_network_policy: bool,
 }
 
@@ -38,7 +37,6 @@ impl HelmContractCheckInput {
             values_files: Vec::new(),
             set_values: BTreeMap::new(),
             set_string_values: BTreeMap::new(),
-            require_pinned_digest: true,
             require_network_policy: true,
         }
     }
@@ -61,7 +59,6 @@ pub struct HelmContractReport {
 
 fn verify_rendered_contract(
     docs: &[YamlValue],
-    require_pinned_digest: bool,
     require_network_policy: bool,
 ) -> Result<(String, String, String, Option<String>, String, bool), Vec<String>> {
     let mut violations = Vec::new();
@@ -225,12 +222,6 @@ fn verify_rendered_contract(
                     }
                     if image.is_empty() {
                         violations.push(format!("Container `{cname}` missing `image`"));
-                    } else if require_pinned_digest {
-                        if let Err(K8sError::ContractViolation(errs)) =
-                            validate_pinned_image_digest(image)
-                        {
-                            violations.extend(errs);
-                        }
                     } else if image.contains(":latest") {
                         violations.push(format!("Container `{cname}` must not use `:latest` tag"));
                     }
@@ -332,11 +323,10 @@ fn verify_rendered_contract(
 /// Inspect already-rendered multi-document YAML against Forge's static Helm contract rules.
 pub fn validate_rendered_manifest(
     manifest_yaml: &str,
-    require_pinned_digest: bool,
     require_network_policy: bool,
 ) -> Result<HelmContractReport, K8sError> {
     let docs = parse_rendered_documents(manifest_yaml)?;
-    match verify_rendered_contract(&docs, require_pinned_digest, require_network_policy) {
+    match verify_rendered_contract(&docs, require_network_policy) {
         Ok((
             deployment_name,
             service_name,
@@ -412,11 +402,7 @@ where
             });
         }
 
-        let mut report = validate_rendered_manifest(
-            &templ.stdout,
-            input.require_pinned_digest,
-            input.require_network_policy,
-        )?;
+        let mut report = validate_rendered_manifest(&templ.stdout, input.require_network_policy)?;
         report.release = input.release;
         report.namespace = input.namespace;
         Ok(report)

@@ -2,7 +2,7 @@
 {{- fail "Forge Cargo target GC belongs in cicd" -}}
 {{- end -}}
 {{- $image := required "specify the shared Forge base image" .Values.image -}}
-{{- if or (hasSuffix ":latest" $image) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image) (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image))) -}}
+{{- if or (hasSuffix ":latest" $image) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image))) -}}
 {{- fail "image must reference an immutable tag or manifest digest on localhost/forge-base (never :latest)" -}}
 {{- end -}}
 {{- $claim := required "specify distributionClaim" .Values.distributionClaim -}}

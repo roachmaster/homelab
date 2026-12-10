@@ -48,7 +48,7 @@ impl IoClient for K3s {
 }
 
 fn base() -> String {
-    format!("docker.io/library/rust@sha256:{}", "a".repeat(64))
+    "docker.io/library/rust:1.97.1-bookworm".to_string()
 }
 
 fn digest() -> String {
@@ -349,20 +349,17 @@ fn import_reports_conflicting_or_unconfirmed_runtime_content() {
 }
 
 #[test]
-fn forge_base_ref_validator_accepts_immutable_tags_and_digests_and_rejects_latest() {
+fn forge_base_ref_validator_accepts_versioned_tags_and_rejects_latest_and_digests() {
     assert!(is_valid_forge_base_ref(
         "localhost/forge-base:rust-1.97.1-bookworm-v2"
     ));
-    assert!(is_valid_forge_base_ref(&format!(
-        "localhost/forge-base@sha256:{}",
-        "9".repeat(64)
-    )));
     for bad in [
         "",
         "localhost/forge-base:latest",
         "localhost/forge-base:",
         "localhost/forge-base:-bad",
         "localhost/forge-base@sha256:fixture",
+        "localhost/forge-base@sha256:9999999999999999999999999999999999999999999999999999999999999999",
         "localhost/other:rust-1.97.1-bookworm-v2",
         "docker.io/library/rust:1.97.1-bookworm",
     ] {

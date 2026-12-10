@@ -846,7 +846,6 @@ fn cli_binary_exercises_usage_describe_validate_and_subcommand_error_paths() {
             "r",
             "--chart",
             "/tmp/missing",
-            "--no-digest-check",
             "--config",
             &cfg_str,
         ],
