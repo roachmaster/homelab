@@ -37,6 +37,7 @@ pub mod jetstream_outbox;
 pub(crate) mod kernel_dual_write;
 #[cfg(test)]
 mod kernel_dual_write_confirm_tests;
+pub(crate) mod kernel_dual_write_review;
 #[cfg(test)]
 mod kernel_dual_write_tests;
 pub(crate) mod kernel_dual_write_worker;

@@ -291,14 +291,33 @@ impl PgPublicationStore {
                     &format!("SELECT forge_coding_reconciler_api.{function}($1)"),
                     &[&worker_id],
                 )?;
-                if let Some(job) = &claimed {
-                    crate::dao::kernel_dual_write::on_review_claim(
-                        tx,
-                        kernel_enabled,
-                        &owner,
-                        &worker_id,
-                        job,
-                    )?;
+                if kernel_enabled {
+                    if let Some(job) = &claimed {
+                        let parse_id = |key: &str| {
+                            job.get(key)
+                                .and_then(Value::as_str)
+                                .and_then(|s| Uuid::parse_str(s).ok())
+                                .ok_or_else(|| {
+                                    AdapterError::Protocol(format!("claimed review lacks {key}"))
+                                })
+                        };
+                        let review_id = parse_id("review_id")?;
+                        let lease_token = parse_id("lease_token")?;
+                        let lease_expires_at =
+                            crate::dao::kernel_dual_write::read_review_lease_expiry_tx(
+                                tx,
+                                review_id,
+                                lease_token,
+                            )?;
+                        crate::dao::kernel_dual_write::on_review_claim(
+                            tx,
+                            true,
+                            &owner,
+                            &worker_id,
+                            job,
+                            lease_expires_at,
+                        )?;
+                    }
                 }
                 Ok(claimed)
             })
