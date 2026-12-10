@@ -1,0 +1,6 @@
+apiVersion: v2
+name: forge-pod-gc
+description: Hourly K3s terminal-pod reaper CronJob across managed Forge namespaces
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -1,0 +1,145 @@
+{{- if ne .Release.Namespace "cicd" -}}
+{{- fail "Forge Pod GC belongs in cicd" -}}
+{{- end -}}
+{{- $image := required "specify the shared Forge base image" .Values.image -}}
+{{- if or (hasSuffix ":latest" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- fail "image must reference a versioned tag on localhost/forge-base (never :latest)" -}}
+{{- end -}}
+{{- if .Values.automountServiceAccountToken -}}
+{{- fail "automountServiceAccountToken must remain false; use projected credentials" -}}
+{{- end -}}
+{{- if not .Values.readOnlyRootFilesystem -}}
+{{- fail "readOnlyRootFilesystem must remain true" -}}
+{{- end -}}
+{{- $claim := required "specify distributionClaim" .Values.distributionClaim -}}
+{{- if regexMatch "^forge-(agy|codex|grok|muse)-(proxy-smoke-workspace|writer-evidence)$" $claim -}}
+{{- fail "agent-owned PVCs cannot supply the reviewed reaper binary" -}}
+{{- end -}}
+{{- $binarySubPath := required "specify binarySubPath inside distributionClaim" .Values.binarySubPath -}}
+{{- if or (hasPrefix "/" $binarySubPath) (contains ".." $binarySubPath) -}}
+{{- fail "binarySubPath must be a clean relative path under /distribution" -}}
+{{- end -}}
+{{- $namespaces := .Values.namespaces | default list -}}
+{{- if eq (len $namespaces) 0 -}}
+{{- fail "namespaces must list at least one managed namespace" -}}
+{{- end -}}
+{{- range $ns := $namespaces -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $ns) -}}
+{{- fail (printf "invalid managed namespace %q" $ns) -}}
+{{- end -}}
+{{- end -}}
+{{- $failedMin := int64 .Values.failedMinAgeSecs -}}
+{{- $succeededMin := int64 .Values.succeededMinAgeSecs -}}
+{{- $writerMin := int64 .Values.workspaceWriterMinAgeSecs -}}
+{{- if or (lt $failedMin 60) (lt $succeededMin 60) -}}
+{{- fail "failedMinAgeSecs and succeededMinAgeSecs must be >= 60" -}}
+{{- end -}}
+{{- if or (lt $writerMin $failedMin) (lt $writerMin $succeededMin) -}}
+{{- fail "workspaceWriterMinAgeSecs must be >= failedMinAgeSecs and succeededMinAgeSecs" -}}
+{{- end -}}
+{{- $maxDeletes := int64 .Values.maxDeletesPerRun -}}
+{{- if or (lt $maxDeletes 1) (gt $maxDeletes 1000) -}}
+{{- fail "maxDeletesPerRun must be in 1..=1000" -}}
+{{- end -}}
+{{- $tokenExp := int64 (default 600 .Values.tokenExpirationSeconds) -}}
+{{- if lt $tokenExp 600 -}}
+{{- fail "tokenExpirationSeconds must be >= 600" -}}
+{{- end -}}
+{{- $modeFlag := ternary "--dry-run" "--enforce" (default false .Values.dryRun) -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  schedule: {{ required "set the pod GC schedule" .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 2
+  successfulJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: {{ int (default 300 .Values.activeDeadlineSeconds) }}
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ .Release.Name | quote }}
+            forge.thedevex.com/maintenance-role: pod-gc
+        spec:
+          nodeSelector: {kubernetes.io/hostname: mission-control}
+          serviceAccountName: {{ .Release.Name }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10083
+            runAsGroup: 10083
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: stage-reaper
+              image: {{ $image | quote }}
+              imagePullPolicy: Never
+              command:
+                - /usr/bin/install
+                - -m
+                - "0555"
+                - {{ printf "/distribution/%s" $binarySubPath | quote }}
+                - /run/forge-pod-gc/forge-pod-gc
+              env:
+                - {name: FORGE_ROLE, value: pod-gc}
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 200m, memory: 128Mi}
+              securityContext: &nonrootRestricted
+                runAsNonRoot: true
+                runAsUser: 10083
+                runAsGroup: 10083
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: distribution, mountPath: /distribution, readOnly: true}
+                - {name: reaper-bin, mountPath: /run/forge-pod-gc}
+          containers:
+            - name: reap-pods
+              image: {{ $image | quote }}
+              imagePullPolicy: Never
+              command:
+                - /run/forge-pod-gc/forge-pod-gc
+                - reap
+                - --namespaces
+                - {{ join "," $namespaces | quote }}
+                - --failed-min-age-secs
+                - {{ printf "%d" $failedMin | quote }}
+                - --succeeded-min-age-secs
+                - {{ printf "%d" $succeededMin | quote }}
+                - --workspace-writer-min-age-secs
+                - {{ printf "%d" $writerMin | quote }}
+                - --max-deletes
+                - {{ printf "%d" $maxDeletes | quote }}
+                - {{ $modeFlag | quote }}
+              env:
+                - {name: FORGE_ROLE, value: pod-gc}
+              resources:
+                requests: {cpu: 15m, memory: 24Mi}
+                limits: {cpu: 250m, memory: 128Mi}
+              securityContext: *nonrootRestricted
+              volumeMounts:
+                - {name: reaper-bin, mountPath: /run/forge-pod-gc, readOnly: true}
+                - {name: credentials, mountPath: /run/forge-kube, readOnly: true}
+          volumes:
+            - name: distribution
+              persistentVolumeClaim: {claimName: {{ $claim | quote }}, readOnly: true}
+            - name: reaper-bin
+              emptyDir: {sizeLimit: 32Mi}
+            - name: credentials
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      expirationSeconds: {{ $tokenExp }}
+                      path: token
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - {key: ca.crt, path: ca.crt}

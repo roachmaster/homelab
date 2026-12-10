@@ -111,6 +111,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   backoffLimit: 0
+  ttlSecondsAfterFinished: {{ int (default 3600 .Values.ttlSecondsAfterFinished) }}
   {{- if $login }}
   activeDeadlineSeconds: {{ add 1200 $delay }}
   {{- end }}

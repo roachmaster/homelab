@@ -59,6 +59,7 @@ metadata:
   name: {{ $name }}
 spec:
   replicas: 1
+  revisionHistoryLimit: 2
   strategy: {type: Recreate}
   selector:
     matchLabels: {app.kubernetes.io/instance: {{ $name }}}

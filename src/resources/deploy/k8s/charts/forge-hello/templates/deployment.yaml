@@ -8,6 +8,7 @@ metadata:
     {{- include "forge-hello.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: {{ int (default 2 .Values.revisionHistoryLimit) }}
   selector:
     matchLabels:
       {{- include "forge-hello.selectorLabels" . | nindent 6 }}

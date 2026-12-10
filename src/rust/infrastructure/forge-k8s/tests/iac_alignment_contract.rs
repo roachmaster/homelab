@@ -102,6 +102,7 @@ fn mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_
         "forge-pg-proxy.yaml",
         "forge-ci.yaml",
         "forge-cargo-target-gc.yaml",
+        "forge-pod-gc.yaml",
         "forge-image-gc.yaml",
         "forge-agy-coverage.yaml",
         "forge-codex-coverage.yaml",
@@ -193,6 +194,12 @@ fn helm_renders_tag_identified_mission_control_declarations_and_rejects_latest()
             "cicd",
             "forge-agent-workbench",
             "forge-muse-workbench.yaml",
+        ),
+        (
+            "forge-pod-gc",
+            "cicd",
+            "forge-pod-gc",
+            "forge-pod-gc.yaml",
         ),
     ] {
         let out = render

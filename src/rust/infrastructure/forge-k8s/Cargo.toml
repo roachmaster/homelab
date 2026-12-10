@@ -14,6 +14,10 @@ path = "src/bin/forge-k8s.rs"
 name = "forge-mac-node"
 path = "src/bin/forge-mac-node.rs"
 
+[[bin]]
+name = "forge-pod-gc"
+path = "src/bin/forge-pod-gc.rs"
+
 [features]
 default = []
 test-doubles = ["forge-clients/test-doubles"]

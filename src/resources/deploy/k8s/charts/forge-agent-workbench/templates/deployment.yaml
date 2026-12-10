@@ -19,6 +19,7 @@ metadata:
     forge.thedevex.com/workbench-agent: {{ $agent }}
 spec:
   replicas: {{ int (default 1 .Values.replicas) }}
+  revisionHistoryLimit: {{ int (default 2 .Values.revisionHistoryLimit) }}
   strategy: {type: Recreate}
   selector:
     matchLabels:

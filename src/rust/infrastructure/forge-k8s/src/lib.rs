@@ -17,6 +17,7 @@ pub mod jetstream;
 pub mod k3s;
 pub mod mac_node;
 mod manager_draft;
+pub mod pod_gc;
 pub mod port;
 mod postgres_host_migration;
 pub mod recorded;

@@ -158,6 +158,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   backoffLimit: 0
+  ttlSecondsAfterFinished: {{ int (default 3600 .Values.ttlSecondsAfterFinished) }}
   template:
     metadata:
       labels: {forge.thedevex.com/coverage-run: {{ .Release.Name | quote }}}

@@ -1,0 +1,6 @@
+Forge Pod GC ({{ .Release.Name }}) is configured in namespace {{ .Release.Namespace }}.
+
+Schedule: {{ .Values.schedule }}
+Distribution binary: /distribution/{{ .Values.binarySubPath }}
+Managed namespaces: {{ join ", " .Values.namespaces }}
+Retention floors: Failed={{ .Values.failedMinAgeSecs }}s, Succeeded={{ .Values.succeededMinAgeSecs }}s, WorkspaceWriter={{ .Values.workspaceWriterMinAgeSecs }}s

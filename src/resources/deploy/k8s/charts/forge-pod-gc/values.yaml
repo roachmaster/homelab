@@ -1,0 +1,30 @@
+# Single Forge base container image (versioned tag on localhost/forge-base; mutable tags are rejected).
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
+schedule: "45 * * * *"
+activeDeadlineSeconds: 300
+automountServiceAccountToken: false
+readOnlyRootFilesystem: true
+tokenExpirationSeconds: 600
+
+# Shared binary distribution PVC publishing reviewed main binaries (including forge-pod-gc).
+distributionClaim: forge-main-binaries
+binarySubPath: current/bin/forge-pod-gc
+
+# Managed namespaces scoped via per-namespace Role + RoleBinding (zero ClusterRole).
+namespaces:
+  - cicd
+  - mission-control
+  - database
+  - mac-egress
+  - kube-system
+
+# Explicit /32 K3s API endpoint CIDRs permitted by the default-deny NetworkPolicy.
+apiCidrs:
+  - 10.43.0.1/32
+  - 192.168.4.162/32
+
+failedMinAgeSecs: 1800
+succeededMinAgeSecs: 3600
+workspaceWriterMinAgeSecs: 7200
+maxDeletesPerRun: 200
+dryRun: false
