@@ -84,7 +84,6 @@ pub(super) fn qualify(
     digest: &str,
 ) -> Result<(), String> {
     let image = format!("localhost/forge-base@{digest}");
-    forge_k8s::validation::validate_pinned_image_digest(&image).map_err(|e| e.to_string())?;
     if !digest.starts_with("sha256:")
         || digest.len() != 71
         || digest[7..].bytes().all(|b| b == b'0')

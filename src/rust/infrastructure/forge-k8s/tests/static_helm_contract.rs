@@ -165,7 +165,6 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
             ":latest",
         ),
         true,
-        true,
     )
     .unwrap_err();
     assert!(
@@ -179,7 +178,6 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
             "automountServiceAccountToken: true",
         ),
         true,
-        true,
     )
     .unwrap_err();
     assert!(
@@ -189,7 +187,6 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
     // Broken 3: missing /readyz probe -> RED
     let err = validate_rendered_manifest(
         &VALID_RENDERED.replace("path: /readyz", "path: /wrong"),
-        true,
         true,
     )
     .unwrap_err();
@@ -203,7 +200,6 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
             "forge.mission-control/contract: service",
             "forge.mission-control/contract: other",
         ),
-        true,
         true,
     )
     .unwrap_err();

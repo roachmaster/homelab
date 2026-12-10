@@ -275,7 +275,7 @@ fn k3s_args_covers_all_request_variants_and_rejects_bad_inputs() {
     assert!(build_k3s_process_request(
         &c,
         &K3sRequest::BuildBaseImage {
-            from: format!("docker.io/library/rust@sha256:{digest}"),
+            from: "docker.io/library/rust:1.97.1-bookworm".to_string(),
             image: "localhost/forge-base:v1".into(),
             workdir: "/app".into(),
             stage: PathBuf::from("/tmp/stage"),

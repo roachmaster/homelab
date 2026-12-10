@@ -36,7 +36,7 @@ use forge_k8s::port::{
 };
 use forge_k8s::validation::{
     validate_api_host, validate_chart_path, validate_dns_label, validate_https_url,
-    validate_label_selector, validate_pinned_image_digest, validate_safe_token, validate_set_pair,
+    validate_label_selector, validate_safe_token, validate_set_pair,
 };
 use forge_k8s::verify::smoke::LiveK3sSmokeInput;
 use std::collections::BTreeMap;
@@ -132,17 +132,6 @@ fn validators_enforce_dns_paths_flags_and_immutable_digests() {
     assert!(validate_set_pair("--bad", "x").is_err());
     assert!(validate_set_pair("a=b", "x").is_err());
     assert!(validate_set_pair("k", "bad\nline").is_err());
-
-    assert!(validate_pinned_image_digest(
-        "ghcr.io/homelab-forge/forge-hello-service@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    )
-    .is_ok());
-    assert!(
-        validate_pinned_image_digest("ghcr.io/homelab-forge/forge-hello-service:latest").is_err()
-    );
-    assert!(
-        validate_pinned_image_digest("ghcr.io/homelab-forge/forge-hello-service:v1.0.0").is_err()
-    );
 
     assert!(validate_https_url("url", "https://get.k3s.io").is_ok());
     assert!(validate_https_url("url", "http://get.k3s.io").is_err());
@@ -292,9 +281,10 @@ fn describe_catalog_validates_cleanly_without_io() {
 
 #[test]
 fn sanitized_example_yaml_loads_and_validates_through_crate_validator() {
-    let raw =
-        std::fs::read_to_string(repo_root().join("src/resources/deploy/k8s/examples/k8s-config.example.yaml"))
-            .expect("example config must exist");
+    let raw = std::fs::read_to_string(
+        repo_root().join("src/resources/deploy/k8s/examples/k8s-config.example.yaml"),
+    )
+    .expect("example config must exist");
     let parsed = K8sConfig::from_yaml_str(&raw).expect("example config must validate");
     assert_eq!(parsed, K8sConfig::default());
 }
@@ -630,7 +620,6 @@ fn bridge_rejects_unauthenticated_disallowed_namespace_mutation_and_mismatch_wit
                     probe_port: 8080,
                     probe_timeout_ms: 1000,
                     wait_timeout_secs: 30,
-                    require_pinned_digest: true,
                     require_network_policy: true,
                     keep_namespace: false,
                     receipt_output_path: None,
