@@ -79,5 +79,49 @@ BEGIN
             RAISE EXCEPTION 'Append-only kernel privilege violated for role %', runtime_writer;
         END IF;
     END LOOP;
+
+    -- Verify migration 0084 outbox boundary RLS and nonblank usage.model check when applied.
+    IF EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version = 84) THEN
+        IF NOT EXISTS (
+            SELECT FROM forge_agent.schema_migrations
+             WHERE version = 84 AND name = 'fsm_kernel_outbox_boundary_rls'
+        ) THEN
+            RAISE EXCEPTION 'Unexpected migration 0084 name';
+        END IF;
+
+        IF EXISTS (
+            SELECT FROM pg_catalog.pg_policies
+             WHERE schemaname = 'forge_kernel'
+               AND tablename = 'outbox'
+               AND policyname = 'outbox_owner_isolation'
+        ) THEN
+            RAISE EXCEPTION 'Legacy owner-only policy outbox_owner_isolation must be dropped by migration 0084';
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT FROM pg_catalog.pg_policies
+             WHERE schemaname = 'forge_kernel'
+               AND tablename = 'outbox'
+               AND policyname = 'outbox_boundary_isolation'
+               AND qual LIKE '%forge.kernel_owner%'
+               AND qual LIKE '%forge.kernel_boundary%'
+               AND qual LIKE '%orchestrations%'
+               AND with_check LIKE '%forge.kernel_owner%'
+               AND with_check LIKE '%forge.kernel_boundary%'
+               AND with_check LIKE '%orchestrations%'
+        ) THEN
+            RAISE EXCEPTION 'Missing or incomplete boundary-enforcing policy outbox_boundary_isolation on forge_kernel.outbox';
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT FROM pg_catalog.pg_constraint c
+             WHERE c.conrelid = 'forge_kernel.sub_events'::regclass
+               AND c.conname = 'sub_events_usage_model_nonblank_check'
+               AND c.contype = 'c'
+               AND c.convalidated
+        ) THEN
+            RAISE EXCEPTION 'Missing or unvalidated constraint sub_events_usage_model_nonblank_check on forge_kernel.sub_events';
+        END IF;
+    END IF;
 END;
 $verify$;

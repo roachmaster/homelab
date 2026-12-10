@@ -1,12 +1,10 @@
 //! Deterministic in-memory `IoClient` implementation of the FSM Event-Store Kernel.
 
-use super::fsm::{
-    evaluate_start, evaluate_transition, TransitionAction, TransitionCommand,
-};
+use super::fsm::{evaluate_start, evaluate_transition, TransitionAction, TransitionCommand};
 use super::port::{ClaimSpec, CommittedEvent, KernelStoreRequest, KernelStoreResponse};
 use super::types::{
     ArtifactBlob, KernelError, OrchestrationHead, OrchestrationStatus, OutboxRecord, OutboxWakeup,
-    SubEventRecord, VisibilityBoundary,
+    SubEventPayload, SubEventRecord, VisibilityBoundary,
 };
 use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
@@ -78,6 +76,32 @@ impl MemoryKernelStore {
                 .can_observe(head.visibility_boundary)
     }
 
+    fn can_see_outbox(
+        &self,
+        orchestrations: &BTreeMap<Uuid, OrchestrationHead>,
+        row: &OutboxRecord,
+    ) -> bool {
+        row.owner_id == self.owner_id
+            && orchestrations
+                .get(&row.correlation_id)
+                .is_some_and(|head| self.can_see(head))
+    }
+
+    fn claim_matches_event(spec: &ClaimSpec, existing: &SubEventRecord) -> bool {
+        existing.idempotency_key == spec.idempotency_key
+            && matches!(
+                &existing.payload,
+                SubEventPayload::StageLeased {
+                    queue,
+                    holder,
+                    lease_token,
+                    ..
+                } if queue == &spec.queue
+                    && holder == &spec.holder
+                    && *lease_token == spec.lease_token
+            )
+    }
+
     fn check_write_scope(
         &self,
         owner_id: &str,
@@ -124,13 +148,45 @@ impl MemoryKernelStore {
             .lock()
             .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
 
+        // First check if this exact claim sub_event_id already committed in the caller's visible
+        // scope (matching Postgres RLS on forge_kernel.sub_events) so lost-claim retries recover
+        // deterministically before lease expiry without double-claiming another candidate.
+        if let Some((head, existing)) = guard.events.iter().find_map(|(corr_id, list)| {
+            let head = guard
+                .orchestrations
+                .get(corr_id)
+                .filter(|h| self.can_see(h))?;
+            list.iter()
+                .find(|ev| ev.sub_event_id == spec.sub_event_id)
+                .map(|ev| (head.clone(), ev.clone()))
+        }) {
+            if !Self::claim_matches_event(&spec, &existing) {
+                return Err(KernelError::Conflict(format!(
+                    "sub_event_id `{}` already committed for a different event",
+                    spec.sub_event_id
+                )));
+            }
+            return Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
+                head,
+                event: existing,
+                replayed: true,
+            })));
+        }
+
+        let is_same_active_lease = |h: &OrchestrationHead| {
+            h.status == OrchestrationStatus::Leased
+                && h.lease_holder.as_deref() == Some(spec.holder.as_str())
+                && h.lease_token == Some(spec.lease_token)
+        };
+
         let mut candidates: Vec<Uuid> = guard
             .orchestrations
             .values()
             .filter(|h| {
                 self.can_see(h)
                     && h.assigned_queue.as_deref() == Some(spec.queue.as_str())
-                    && (h.status == OrchestrationStatus::Queued
+                    && (is_same_active_lease(h)
+                        || h.status == OrchestrationStatus::Queued
                         || (h.status == OrchestrationStatus::Leased
                             && h.lease_expires_at_ms
                                 .is_some_and(|exp| exp <= spec.now_unix_ms)))
@@ -140,8 +196,9 @@ impl MemoryKernelStore {
         candidates.sort_by(|a, b| {
             let ha = &guard.orchestrations[a];
             let hb = &guard.orchestrations[b];
-            ha.updated_at_ms
-                .cmp(&hb.updated_at_ms)
+            (!is_same_active_lease(ha))
+                .cmp(&(!is_same_active_lease(hb)))
+                .then_with(|| ha.updated_at_ms.cmp(&hb.updated_at_ms))
                 .then_with(|| ha.correlation_id.cmp(&hb.correlation_id))
         });
 
@@ -152,7 +209,10 @@ impl MemoryKernelStore {
         if let Some(existing) = guard
             .events
             .get(&chosen_id)
-            .and_then(|list| list.iter().find(|e| e.idempotency_key == spec.idempotency_key))
+            .and_then(|list| {
+                list.iter()
+                    .find(|e| e.idempotency_key == spec.idempotency_key)
+            })
             .cloned()
         {
             return Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
@@ -178,6 +238,16 @@ impl MemoryKernelStore {
             },
         };
         let (next_head, event) = evaluate_transition(&current, &cmd, spec.now_unix_ms)?;
+        if guard
+            .events
+            .values()
+            .any(|list| list.iter().any(|ev| ev.sub_event_id == event.sub_event_id))
+        {
+            return Err(KernelError::Conflict(format!(
+                "sub_event_id `{}` already committed",
+                event.sub_event_id
+            )));
+        }
         guard.orchestrations.insert(chosen_id, next_head.clone());
         guard
             .events
@@ -377,12 +447,7 @@ impl IoClient for MemoryKernelStore {
                 let events = guard
                     .events
                     .get(&correlation_id)
-                    .map(|list| {
-                        list.iter()
-                            .filter(|e| e.seq > after_seq)
-                            .cloned()
-                            .collect()
-                    })
+                    .map(|list| list.iter().filter(|e| e.seq > after_seq).cloned().collect())
                     .unwrap_or_default();
                 Ok(KernelStoreResponse::Timeline { head, events })
             }
@@ -446,9 +511,12 @@ impl IoClient for MemoryKernelStore {
                     .backing
                     .lock()
                     .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+                let backing = &mut *guard;
                 let mut reserved = Vec::new();
-                for row in &mut guard.outbox {
-                    if row.owner_id != self.owner_id || row.confirmed_at_ms.is_some() {
+                for row in &mut backing.outbox {
+                    if !self.can_see_outbox(&backing.orchestrations, row)
+                        || row.confirmed_at_ms.is_some()
+                    {
                         continue;
                     }
                     let available = row.reserved_until_ms.is_none_or(|exp| exp <= now_unix_ms)
@@ -473,9 +541,10 @@ impl IoClient for MemoryKernelStore {
                     .backing
                     .lock()
                     .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+                let backing = &mut *guard;
                 let mut confirmed_count = 0usize;
-                for row in &mut guard.outbox {
-                    if row.owner_id == self.owner_id
+                for row in &mut backing.outbox {
+                    if self.can_see_outbox(&backing.orchestrations, row)
                         && row.confirmed_at_ms.is_none()
                         && row.relay_session == Some(relay_session)
                         && outbox_seqs.contains(&row.outbox_seq)
@@ -496,10 +565,12 @@ impl IoClient for MemoryKernelStore {
                     .backing
                     .lock()
                     .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+                let backing = &mut *guard;
+                let orchestrations = &backing.orchestrations;
                 let mut pruned_count = 0usize;
-                guard.outbox.retain(|row| {
+                backing.outbox.retain(|row| {
                     if pruned_count < limit
-                        && row.owner_id == self.owner_id
+                        && self.can_see_outbox(orchestrations, row)
                         && row.confirmed_at_ms.is_some()
                     {
                         pruned_count += 1;

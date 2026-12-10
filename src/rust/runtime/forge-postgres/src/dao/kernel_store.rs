@@ -11,8 +11,8 @@ use crate::tx::Tx;
 use forge_core::io_client::IoClient;
 use forge_work::kernel::{
     evaluate_start, evaluate_transition, ArtifactBlob, ClaimSpec, CommittedEvent, KernelError,
-    KernelStoreRequest, KernelStoreResponse, OrchestrationHead, OutboxWakeup, SubEventRecord,
-    TransitionAction, TransitionCommand, VisibilityBoundary,
+    KernelStoreRequest, KernelStoreResponse, OrchestrationHead, OutboxWakeup, SubEventPayload,
+    SubEventRecord, TransitionAction, TransitionCommand, VisibilityBoundary,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -70,28 +70,33 @@ impl PgKernelStore {
         &self,
         body: impl FnOnce(&mut Tx<'_, '_>) -> Result<T, KernelError>,
     ) -> Result<T, KernelError> {
+        self.run_tx_with_mode(TransactionMode::Default, body)
+    }
+
+    /// Execute one ACID SQL transaction under an explicit isolation `mode`.
+    fn run_tx_with_mode<T>(
+        &self,
+        mode: TransactionMode,
+        body: impl FnOnce(&mut Tx<'_, '_>) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
         let owner = self.owner_id.clone();
         let boundary = self.visibility_boundary.as_str();
         let mut domain_error: Option<KernelError> = None;
-        let outcome = execute_transaction(
-            self.transactions.as_ref(),
-            TransactionMode::Default,
-            |tx| {
-                tx.call_void(
-                    "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
-                            pg_catalog.set_config('forge.kernel_boundary', $2, true)",
-                    &[&owner, &boundary],
-                )?;
-                match body(tx) {
-                    Ok(val) => Ok(val),
-                    Err(kerr) => {
-                        let msg = kerr.to_string();
-                        domain_error = Some(kerr);
-                        Err(AdapterError::OutcomeConflict(msg))
-                    }
+        let outcome = execute_transaction(self.transactions.as_ref(), mode, |tx| {
+            tx.call_void(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                        pg_catalog.set_config('forge.kernel_boundary', $2, true)",
+                &[&owner, &boundary],
+            )?;
+            match body(tx) {
+                Ok(val) => Ok(val),
+                Err(kerr) => {
+                    let msg = kerr.to_string();
+                    domain_error = Some(kerr);
+                    Err(AdapterError::OutcomeConflict(msg))
                 }
-            },
-        );
+            }
+        });
         if let Some(kerr) = domain_error {
             return Err(kerr);
         }
@@ -112,6 +117,7 @@ impl PgKernelStore {
     }
 
     fn insert_sub_event_tx(tx: &mut Tx<'_, '_>, ev: &SubEventRecord) -> Result<(), KernelError> {
+        ev.payload.validate()?;
         let created_at = ms_to_utc(ev.created_at_ms)?;
         let role = ev.node_role.as_str();
         let payload_json = ev.payload.to_json_value();
@@ -197,6 +203,35 @@ impl PgKernelStore {
         rows.first().map(decode_sub_event).transpose()
     }
 
+    fn find_event_by_sub_event_id_tx(
+        tx: &mut Tx<'_, '_>,
+        sub_event_id: Uuid,
+    ) -> Result<Option<SubEventRecord>, KernelError> {
+        let sql = format!(
+            "SELECT {SUB_EVENT_COLUMNS} FROM forge_kernel.sub_events \
+             WHERE sub_event_id = $1"
+        );
+        let rows = tx
+            .query_rows(&sql, &[&sub_event_id])
+            .map_err(map_adapter_err)?;
+        rows.first().map(decode_sub_event).transpose()
+    }
+
+    fn claim_matches_event(spec: &ClaimSpec, existing: &SubEventRecord) -> bool {
+        existing.idempotency_key == spec.idempotency_key
+            && matches!(
+                &existing.payload,
+                SubEventPayload::StageLeased {
+                    queue,
+                    holder,
+                    lease_token,
+                    ..
+                } if queue == &spec.queue
+                    && holder == &spec.holder
+                    && *lease_token == spec.lease_token
+            )
+    }
+
     fn update_head_cas_tx(
         tx: &mut Tx<'_, '_>,
         expected_version: i64,
@@ -247,18 +282,55 @@ impl PgKernelStore {
         tx: &mut Tx<'_, '_>,
         spec: ClaimSpec,
     ) -> Result<Option<CommittedEvent>, KernelError> {
+        // Recover lost-claim retries before candidate selection so an already-leased row
+        // replays idempotently instead of returning None or colliding on sub_event_id.
+        if let Some(existing) = Self::find_event_by_sub_event_id_tx(tx, spec.sub_event_id)? {
+            if !Self::claim_matches_event(&spec, &existing) {
+                return Err(KernelError::Conflict(format!(
+                    "sub_event_id `{}` already committed for a different event",
+                    spec.sub_event_id
+                )));
+            }
+            let head =
+                Self::load_head_tx(tx, existing.correlation_id, false)?.ok_or_else(|| {
+                    KernelError::NotFound(format!(
+                        "orchestration `{}` not found for replayed claim",
+                        existing.correlation_id
+                    ))
+                })?;
+            return Ok(Some(CommittedEvent {
+                head,
+                event: existing,
+                replayed: true,
+            }));
+        }
+
         let now_dt = ms_to_utc(spec.now_unix_ms)?;
         let sql = format!(
             "SELECT {HEAD_COLUMNS} FROM forge_kernel.orchestrations \
               WHERE owner_id = $1 \
                 AND assigned_queue = $2 \
-                AND (status = 'queued' OR (status = 'leased' AND lease_expires_at <= $3)) \
-              ORDER BY updated_at ASC, correlation_id ASC \
+                AND ( \
+                    (status = 'leased' AND lease_holder = $4 AND lease_token = $5) \
+                    OR status = 'queued' \
+                    OR (status = 'leased' AND lease_expires_at <= $3) \
+                ) \
+              ORDER BY (status = 'leased' AND lease_holder = $4 AND lease_token = $5) DESC, \
+                       updated_at ASC, correlation_id ASC \
               LIMIT 1 \
               FOR UPDATE SKIP LOCKED"
         );
         let rows = tx
-            .query_rows(&sql, &[&self.owner_id, &spec.queue, &now_dt])
+            .query_rows(
+                &sql,
+                &[
+                    &self.owner_id,
+                    &spec.queue,
+                    &now_dt,
+                    &spec.holder,
+                    &spec.lease_token,
+                ],
+            )
             .map_err(map_adapter_err)?;
         let Some(row) = rows.first() else {
             return Ok(None);
@@ -461,7 +533,7 @@ impl IoClient for PgKernelStore {
             KernelStoreRequest::LoadTimeline {
                 correlation_id,
                 after_seq,
-            } => self.run_tx(|tx| {
+            } => self.run_tx_with_mode(TransactionMode::RepeatableRead, |tx| {
                 let head = Self::load_head_tx(tx, correlation_id, false)?.ok_or_else(|| {
                     KernelError::NotFound(format!("orchestration `{correlation_id}` not found"))
                 })?;
@@ -498,9 +570,7 @@ impl IoClient for PgKernelStore {
             }),
             KernelStoreRequest::StoreArtifact(art) => self.run_tx(|tx| {
                 Self::insert_artifact_tx(tx, &art)?;
-                Ok(KernelStoreResponse::ArtifactStored {
-                    sha256: art.sha256,
-                })
+                Ok(KernelStoreResponse::ArtifactStored { sha256: art.sha256 })
             }),
             KernelStoreRequest::LoadArtifact { sha256 } => self.run_tx(|tx| {
                 let rows = tx
@@ -558,7 +628,13 @@ impl IoClient for PgKernelStore {
                               RETURNING outbox_seq, owner_id, correlation_id, sub_event_id, \
                                         stream_name, subject, payload, relay_session, \
                                         reserved_until, confirmed_at, created_at",
-                            &[&self.owner_id, &relay_session, &reserved_until, &now_dt, &lim],
+                            &[
+                                &self.owner_id,
+                                &relay_session,
+                                &reserved_until,
+                                &now_dt,
+                                &lim,
+                            ],
                         )
                         .map_err(map_adapter_err)?;
                     let mut out = Vec::with_capacity(rows.len());
