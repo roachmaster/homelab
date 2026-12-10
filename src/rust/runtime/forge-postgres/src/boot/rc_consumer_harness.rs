@@ -753,6 +753,7 @@ impl ConsumerDoubleHarness {
 mod tests {
     use super::*;
     use crate::boot::delivery_advisory::AdvisoryPull;
+    use crate::io_client::task_notification::TaskPull;
     use forge_work::event_delivery::DELIVERY_SCHEMA_VERSION;
 
     #[test]
@@ -806,8 +807,7 @@ mod tests {
         assert!(harness.step_task("grok-primary").unwrap().is_some());
         assert!(harness.step_task("grok-primary").unwrap().is_some());
         assert!(
-            broker
-                .pull("grok-primary", Duration::from_millis(10))
+            TaskPull::pull(&broker, "grok-primary", Duration::from_millis(10))
                 .unwrap()
                 .is_none(),
             "poison task must stop redelivering after max_deliver == 2"
