@@ -54,6 +54,7 @@ metadata:
   name: {{ .Release.Name }}-gateway
 spec:
   replicas: 1
+  revisionHistoryLimit: 2
   selector:
     matchLabels:
       {{- include "forge-mcp-postgres.selector" . | nindent 6 }}

@@ -54,6 +54,7 @@ metadata:
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels: {forge.thedevex.com/runtime-smoke: {{ $name }}}

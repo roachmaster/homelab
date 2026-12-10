@@ -229,6 +229,13 @@ static MAC_NODE_CONFIG_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
     presence: Presence::Required,
 }];
 
+static POD_GC_ARGS: &[ArgumentDescriptor] = &[ArgumentDescriptor {
+    name: "file",
+    help: "Optional pod-gc YAML configuration overriding default namespace and age floors.",
+    data_type: DataType::Path,
+    presence: Presence::Optional { default: None },
+}];
+
 static DESCRIPTORS: &[CommandDescriptor] = &[
     CommandDescriptor {
         name: "k3s.jetstream_configure",
@@ -485,6 +492,11 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         name: "k3s.mac_node_validate_config",
         help: "Validate Mac node Google Drive egress configuration and per-repo SSH deploy key rules.",
         arguments: MAC_NODE_CONFIG_ARGS,
+    },
+    CommandDescriptor {
+        name: "k3s.pod_gc",
+        help: "Reap aged terminal K3s pods across managed namespaces while protecting active pods.",
+        arguments: POD_GC_ARGS,
     },
 ];
 

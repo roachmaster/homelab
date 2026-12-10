@@ -76,6 +76,7 @@ fn mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_lat
         "charts/forge-mcp-postgres/values.yaml",
         "charts/forge-hello/values.yaml",
         "charts/forge-agent-workbench/values.yaml",
+        "charts/forge-pod-gc/values.yaml",
         "charts/forge-runtime/values.yaml",
         "examples/mcp-postgres-values.example.yaml",
     ] {
@@ -178,6 +179,12 @@ fn helm_renders_tag_only_mission_control_releases_without_hardcoded_shas() {
             "mac-egress",
             "forge-mac-egress",
             vec![env_dir.join("forge-mac-egress.yaml")],
+        ),
+        (
+            "forge-pod-gc",
+            "cicd",
+            "forge-pod-gc",
+            vec![env_dir.join("forge-pod-gc.yaml")],
         ),
         (
             "postgres-manager",

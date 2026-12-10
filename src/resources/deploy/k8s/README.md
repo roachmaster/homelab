@@ -431,6 +431,40 @@ kubectl exec -n cicd deploy/forge-muse-workbench -c workbench -- /usr/bin/env
 kubectl exec -n cicd deploy/forge-codex-workbench -c workbench -- /usr/bin/env
 ```
 
+### Pod, ReplicaSet, and Job hygiene (`forge-pod-gc`)
+
+Three complementary controls keep K3s object history and container metadata
+bounded on Mission Control without external shell scripts:
+
+1. **Deployment ReplicaSet ceiling (`revisionHistoryLimit: 2`)**: every Forge
+   `Deployment` template retains at most two inactive `ReplicaSet` revisions so
+   rollouts do not accumulate ten historical generations per release.
+2. **One-shot Job TTL (`ttlSecondsAfterFinished: 3600`)**: standalone Forge
+   `Job` templates (`forge-agent-coverage`, `forge-mac-egress`,
+   `forge-mcp-postgres`, `forge-runtime-build`, `forge-runtime-smoke`, and
+   `postgres-manager`) declare a one-hour post-completion TTL so Kubernetes'
+   TTL-after-finished controller prunes completed and failed Jobs together with
+   their owned Pods. Lease-fenced `forge-ws-<lease>` writer Jobs managed by
+   `forge-workspace-supervisor` omit `ttlSecondsAfterFinished` so supervisor
+   receipt reconciliation remains authoritative.
+3. **Hourly terminal-pod reaper (`charts/forge-pod-gc`)**: the pure-Rust
+   `forge-pod-gc` binary (`forge-k8s --bin forge-pod-gc`), staged at
+   `/distribution/current/bin/forge-pod-gc` on `forge-main-binaries`, runs at
+   `45 * * * *` (30 minutes offset from `forge-cargo-target-gc` at `15 * * * *`)
+   as unprivileged UID `10083` with namespace-scoped `Role`/`RoleBinding`s
+   (`get`, `list`, `delete` on `pods` only across `cicd`, `mission-control`,
+   `database`, `mac-egress`, and `kube-system`). It reaps `Failed` pods
+   (including orphaned `Init:ContainerStatusUnknown` and `ErrImageNeverPull`
+   debris) older than 30 minutes (`1800s`) and `Succeeded` pods older than 1
+   hour (`3600s`), never touches `Pending`, `Running`, `Unknown`, or terminating
+   pods, and enforces a 2-hour (`7200s`) floor on pods carrying
+   `forge.thedevex.com/workspace-lease`.
+
+```sh
+helm upgrade --install forge-pod-gc src/resources/deploy/k8s/charts/forge-pod-gc \
+  -n cicd -f src/resources/deploy/k8s/environments/mission-control/forge-pod-gc.yaml
+```
+
 ### Agent coverage jobs
 
 The `forge-agent-coverage` chart uses each agent's retained workspace PVC.

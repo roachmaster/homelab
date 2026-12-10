@@ -8,6 +8,7 @@ workspaceClaim: ""
 distributionClaim: forge-main-binaries
 mountDistribution: true
 replicas: 1
+revisionHistoryLimit: 2
 tmpSizeLimit: 4Gi
 
 resources:
