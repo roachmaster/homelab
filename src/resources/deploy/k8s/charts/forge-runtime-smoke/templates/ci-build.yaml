@@ -18,7 +18,7 @@
 {{- if or (ne $name (printf "forge-ci-smoke-%s" (substr 0 8 $commit))) (and (ne .Release.Namespace "cicd") (not (regexMatch (printf "^%s-[0-9a-f]{8}-fixture$" $name) .Release.Namespace))) -}}
 {{- fail "the main rebuild must use its disposable planner fixture" -}}
 {{- end -}}
-{{- if or (not (regexMatch "^/mnt/data/forge-homelab/external-delivery/submissions/[0-9a-f-]{36}/candidate[.]bundle$" $bundle)) (not (regexMatch "^/mnt/data/homelab-build/[A-Za-z0-9][A-Za-z0-9.-]*/cargo-registry[A-Za-z0-9-]*[.]tar$" $registry)) (hasSuffix ":latest" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- if or (not (regexMatch "^/mnt/data/forge-homelab/external-delivery/submissions/[0-9a-f-]{36}/candidate[.]bundle$" $bundle)) (not (regexMatch "^/mnt/data/homelab-build/[A-Za-z0-9][A-Za-z0-9.-]*/cargo-registry[A-Za-z0-9-]*[.]tar$" $registry)) (and (hasSuffix ":latest" $image) (ne $image "localhost/forge-base:latest")) (contains "@sha256:" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
 {{- fail "use the main verifier bundle, declared locked registry archive and pinned base" -}}
 {{- end }}
 apiVersion: v1

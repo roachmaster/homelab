@@ -36,8 +36,8 @@
 {{- fail "coverage release must identify its agent, phase and run number" -}}
 {{- end -}}
 {{- $image := required "specify the shared Forge base image" .Values.image -}}
-{{- if or (hasSuffix ":latest" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
-{{- fail "coverage requires a versioned tag on localhost/forge-base (never :latest)" -}}
+{{- if or (and (hasSuffix ":latest" $image) (ne $image "localhost/forge-base:latest")) (contains "@sha256:" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- fail "coverage requires localhost/forge-base:latest or another localhost/forge-base tag without a digest" -}}
 {{- end -}}
 {{- $root := "/workspace/coverage" -}}
 {{- $rust := "/forge-rust" -}}

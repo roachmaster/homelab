@@ -16,8 +16,8 @@
 {{- fail "specify the full main source commit" -}}
 {{- end -}}
 {{- $buildImage := default "" .Values.image -}}
-{{- if or (hasSuffix ":latest" $buildImage) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $buildImage)) -}}
-{{- fail "specify a versioned tag on localhost/forge-base (never :latest)" -}}
+{{- if or (and (hasSuffix ":latest" $buildImage) (ne $buildImage "localhost/forge-base:latest")) (contains "@sha256:" $buildImage) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $buildImage)) -}}
+{{- fail "specify localhost/forge-base:latest or another localhost/forge-base tag without a digest" -}}
 {{- end -}}
 {{- if not (regexMatch "^/mnt/data/homelab-build/[a-zA-Z0-9][a-zA-Z0-9-]*/source$" (default "" .Values.sourcePath)) -}}
 {{- fail "use the provisioned build directory and its source snapshot" -}}

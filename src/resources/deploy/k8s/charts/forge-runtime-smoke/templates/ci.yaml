@@ -13,7 +13,7 @@
 {{- if ne $name (printf "forge-ci-smoke-%s" (substr 0 8 $commit)) -}}
 {{- fail "the smoke release name must identify its main commit" -}}
 {{- end -}}
-{{- if or (not (regexMatch "^/mnt/data/homelab-build/[A-Za-z0-9][A-Za-z0-9-]*/output/target/release/forge-ci-service$" $source)) (hasSuffix ":latest" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- if or (not (regexMatch "^/mnt/data/homelab-build/[A-Za-z0-9][A-Za-z0-9-]*/output/target/release/forge-ci-service$" $source)) (and (hasSuffix ":latest" $image) (ne $image "localhost/forge-base:latest")) (contains "@sha256:" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
 {{- fail "use the local main build artifact and immutable Forge base image" -}}
 {{- end }}
 apiVersion: v1

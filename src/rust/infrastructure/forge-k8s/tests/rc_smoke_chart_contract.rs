@@ -244,7 +244,7 @@ fn forge_rc_smoke_renders_dual_sidecar_and_db_only_modes_and_rejects_bad_inputs(
         ("smokeBinaryPath", "relative/bin"),
         ("databaseImage", "docker.io/postgres:latest"),
         ("brokerImage", "docker.io/library/nats:latest"),
-        ("runtimeImage", "localhost/forge-base:latest"),
+        ("runtimeImage", "docker.io/library/rust:latest"),
     ] {
         let mut bad_strings = base_strings.clone();
         bad_strings.insert(key.into(), bad_val.into());
@@ -258,4 +258,27 @@ fn forge_rc_smoke_renders_dual_sidecar_and_db_only_modes_and_rejects_bad_inputs(
             "expected render rejection for {key}={bad_val}"
         );
     }
+
+    let mut canonical_runtime = base_strings.clone();
+    canonical_runtime.insert("runtimeImage".into(), "localhost/forge-base:latest".into());
+    assert!(
+        render
+            .run(HelmTemplateInput {
+                set_string_values: canonical_runtime,
+                ..base_input.clone()
+            })
+            .is_ok(),
+        "localhost/forge-base:latest must render"
+    );
+    let mut digested_runtime = base_strings;
+    digested_runtime.insert(
+        "runtimeImage".into(),
+        format!("localhost/forge-base:latest@sha256:{}", "e".repeat(64)),
+    );
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: digested_runtime,
+            ..base_input
+        })
+        .is_err());
 }

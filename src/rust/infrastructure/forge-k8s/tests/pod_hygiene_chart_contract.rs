@@ -241,6 +241,22 @@ fn helm_renders_forge_pod_gc_and_verifies_deployment_and_job_hygiene_limits() {
             set_string_values: [("image".into(), "localhost/forge-base:latest".into())].into(),
             ..base_pod_gc.clone()
         })
+        .is_ok());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [("image".into(), "docker.io/library/rust:latest".into())].into(),
+            ..base_pod_gc.clone()
+        })
+        .is_err());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [(
+                "image".into(),
+                format!("localhost/forge-base:latest@sha256:{}", "a".repeat(64)),
+            )]
+            .into(),
+            ..base_pod_gc.clone()
+        })
         .is_err());
     assert!(render
         .run(HelmTemplateInput {

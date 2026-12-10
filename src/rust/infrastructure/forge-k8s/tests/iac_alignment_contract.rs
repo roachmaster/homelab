@@ -131,7 +131,7 @@ fn mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_
 
 #[test]
 #[ignore = "requires helm binary installed on host"]
-fn helm_renders_tag_identified_mission_control_declarations_and_rejects_latest() {
+fn helm_renders_tag_identified_mission_control_declarations_and_rejects_foreign_latest() {
     let k8s_root = repo_root().join("src/resources/deploy/k8s");
     let mut helm = K8sConfig::default().helm;
     helm.chart_root = k8s_root.join("charts");
@@ -216,7 +216,7 @@ fn helm_renders_tag_identified_mission_control_declarations_and_rejects_latest()
         assert!(!docs.is_empty(), "{release} rendered zero documents");
     }
 
-    let bad_latest = render.run(HelmTemplateInput {
+    let canonical_latest = render.run(HelmTemplateInput {
         release: "forge-pg-proxy".into(),
         namespace: "database".into(),
         chart_dir: "forge-runtime".into(),
@@ -224,5 +224,27 @@ fn helm_renders_tag_identified_mission_control_declarations_and_rejects_latest()
         set_values: BTreeMap::new(),
         set_string_values: [("image".into(), "localhost/forge-base:latest".into())].into(),
     });
-    assert!(bad_latest.is_err());
+    assert!(canonical_latest.is_ok());
+    let foreign_latest = render.run(HelmTemplateInput {
+        release: "forge-pg-proxy".into(),
+        namespace: "database".into(),
+        chart_dir: "forge-runtime".into(),
+        values_files: vec![k8s_root.join("environments/mission-control/forge-pg-proxy.yaml")],
+        set_values: BTreeMap::new(),
+        set_string_values: [("image".into(), "docker.io/library/rust:latest".into())].into(),
+    });
+    assert!(foreign_latest.is_err());
+    let digested = render.run(HelmTemplateInput {
+        release: "forge-pg-proxy".into(),
+        namespace: "database".into(),
+        chart_dir: "forge-runtime".into(),
+        values_files: vec![k8s_root.join("environments/mission-control/forge-pg-proxy.yaml")],
+        set_values: BTreeMap::new(),
+        set_string_values: [(
+            "image".into(),
+            format!("localhost/forge-base:latest@sha256:{}", "d".repeat(64)),
+        )]
+        .into(),
+    });
+    assert!(digested.is_err());
 }

@@ -16,8 +16,8 @@
 {{- fail "workbench branch must match the agent's assigned feature/<agent> branch" -}}
 {{- end -}}
 {{- $image := required "specify the shared Forge base image" .Values.image -}}
-{{- if or (hasSuffix ":latest" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
-{{- fail "image must reference a versioned tag on localhost/forge-base (never :latest)" -}}
+{{- if or (and (hasSuffix ":latest" $image) (ne $image "localhost/forge-base:latest")) (contains "@sha256:" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- fail "image must be localhost/forge-base:latest or another localhost/forge-base tag without a digest" -}}
 {{- end -}}
 {{- $expectedClaim := printf "forge-%s-proxy-smoke-workspace" $agent -}}
 {{- $workspaceClaim := default $expectedClaim .Values.workspaceClaim -}}

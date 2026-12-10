@@ -143,7 +143,8 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
     assert_eq!(netpol["spec"]["ingress"], serde_json::json!([]));
     assert_eq!(netpol["spec"]["egress"], serde_json::json!([]));
 
-    // Reject wrong namespace and :latest image tag.
+    // Reject wrong namespace, non-local :latest, and any digest pin.
+    // localhost/forge-base:latest is the one permitted mutable tag.
     assert!(render
         .run(HelmTemplateInput {
             namespace: "default".into(),
@@ -153,6 +154,22 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
     assert!(render
         .run(HelmTemplateInput {
             set_string_values: [("image".into(), "localhost/forge-base:latest".into())].into(),
+            ..base_input.clone()
+        })
+        .is_ok());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [("image".into(), "docker.io/library/rust:latest".into())].into(),
+            ..base_input.clone()
+        })
+        .is_err());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [(
+                "image".into(),
+                format!("localhost/forge-base@sha256:{}", "b".repeat(64)),
+            )]
+            .into(),
             ..base_input
         })
         .is_err());

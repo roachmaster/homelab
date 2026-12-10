@@ -349,21 +349,49 @@ fn import_reports_conflicting_or_unconfirmed_runtime_content() {
 }
 
 #[test]
-fn forge_base_ref_validator_accepts_versioned_tags_and_rejects_latest_and_digests() {
+fn forge_base_ref_validator_accepts_latest_and_versioned_tags_and_rejects_digests() {
     assert!(is_valid_forge_base_ref(
         "localhost/forge-base:rust-1.97.1-bookworm-v2"
     ));
+    assert!(is_valid_forge_base_ref("localhost/forge-base:latest"));
     let full_digest = format!("localhost/forge-base@sha256:{}", "9".repeat(64));
+    let tagged_digest = format!("localhost/forge-base:latest@sha256:{}", "9".repeat(64));
     for bad in [
         "",
-        "localhost/forge-base:latest",
         "localhost/forge-base:",
         "localhost/forge-base:-bad",
         "localhost/forge-base@sha256:fixture",
         full_digest.as_str(),
+        tagged_digest.as_str(),
         "localhost/other:rust-1.97.1-bookworm-v2",
+        "localhost/other:latest",
         "docker.io/library/rust:1.97.1-bookworm",
+        "docker.io/library/rust:latest",
     ] {
         assert!(!is_valid_forge_base_ref(bad), "unexpectedly accepted {bad}");
     }
+
+    let source = "docker.io/library/rust:1.97.1-bookworm";
+    assert!(validate_image(source, "localhost/forge-base:latest", "/workspace").is_ok());
+    assert!(validate_image(
+        source,
+        "localhost/forge-base:rust-1.97.1-bookworm-v2",
+        "/workspace"
+    )
+    .is_ok());
+    assert!(validate_image(
+        "docker.io/library/rust:latest",
+        "localhost/forge-base:latest",
+        "/workspace"
+    )
+    .is_err());
+    assert!(validate_image(source, "localhost/other:latest", "/workspace").is_err());
+    assert!(validate_image(
+        "docker.io/library/postgres:latest",
+        "localhost/forge-base:latest",
+        "/workspace"
+    )
+    .is_err());
+    assert!(validate_image(source, &tagged_digest, "/workspace").is_err());
+    assert!(validate_image(source, &full_digest, "/workspace").is_err());
 }
