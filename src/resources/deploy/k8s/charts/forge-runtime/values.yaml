@@ -1,6 +1,10 @@
 proxyInfrastructure:
   image: localhost/forge-base:rust-1.97.1-bookworm-v2
   distributionClaim: forge-main-binaries
+  # Exactly one release per namespace renders the distribution claims
+  # (the current owner); every other release mounts them by name and
+  # must leave this false, or Helm ownership blocks its upgrades.
+  manageDistributionClaims: false
   proxyBootstrapSubPath: current/bin/forge-proxy-bootstrap
   workspaceControlSubPath: current/bin/forge-workspace-control
   # Interactive SSH -> kubectl exec workbench seats admitted alongside headless

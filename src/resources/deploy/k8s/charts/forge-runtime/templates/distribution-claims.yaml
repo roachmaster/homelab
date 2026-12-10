@@ -1,3 +1,4 @@
+{{- if .Values.proxyInfrastructure.manageDistributionClaims }}
 {{- range $stage, $claim := .Values.proxyInfrastructure.distributionClaims }}
 ---
 apiVersion: v1
@@ -11,4 +12,5 @@ spec:
   storageClassName: {{ $.Values.proxyInfrastructure.storageClass | quote }}
   resources:
     requests: {storage: {{ $.Values.proxyInfrastructure.distributionSize | quote }}}
+{{- end }}
 {{- end }}
