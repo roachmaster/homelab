@@ -64,8 +64,16 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             .unwrap()
             .iter()
             .any(|v| v.get("hostPath").is_some()));
-        assert_eq!(spec["initContainers"][0]["command"][1], "--writer");
-        assert_eq!(spec["initContainers"][1]["command"][1], "--await-grant");
+        assert_eq!(spec["initContainers"][0]["name"], "stage-writer-tools");
+        assert_eq!(spec["initContainers"][0]["command"][0], "/usr/bin/install");
+        assert_eq!(
+            spec["initContainers"][1]["command"],
+            serde_json::json!([
+                "/run/forge-tools/forge-proxy-bootstrap",
+                "--writer"
+            ])
+        );
+        assert_eq!(spec["initContainers"][2]["command"][1], "--await-grant");
         assert_eq!(
             spec["containers"][0]["command"][0],
             "/run/forge-version/forge-workspace-job"
@@ -125,4 +133,16 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         assert_eq!(r["resources"], serde_json::json!(["configmaps"]));
         assert_eq!(r["resourceNames"].as_array().unwrap().len(), 4);
     }
+    let sup_pod = &get("Deployment", "forge-workspace-supervisor")["spec"]["template"]["spec"];
+    assert_eq!(
+        sup_pod["initContainers"][0]["name"],
+        "stage-supervisor-tools"
+    );
+    assert_eq!(
+        sup_pod["containers"][0]["command"],
+        serde_json::json!([
+            "/run/forge-tools/forge-workspace-control",
+            "--supervise"
+        ])
+    );
 }

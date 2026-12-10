@@ -113,3 +113,27 @@
 {{- end -}}
 {{- $claim -}}
 {{- end -}}
+
+{{- define "forge-runtime.proxyBootstrapSubPath" -}}
+{{- $subPath := required "configure proxyInfrastructure.proxyBootstrapSubPath" .Values.proxyInfrastructure.proxyBootstrapSubPath -}}
+{{- if or (hasPrefix "/" $subPath) (contains ".." $subPath) (ne (base $subPath) "forge-proxy-bootstrap") -}}
+{{- fail "proxyBootstrapSubPath must be a clean relative path under /distribution ending in forge-proxy-bootstrap" -}}
+{{- end -}}
+{{- $subPath -}}
+{{- end -}}
+
+{{- define "forge-runtime.workspaceControlSubPath" -}}
+{{- $subPath := required "configure proxyInfrastructure.workspaceControlSubPath" .Values.proxyInfrastructure.workspaceControlSubPath -}}
+{{- if or (hasPrefix "/" $subPath) (contains ".." $subPath) (ne (base $subPath) "forge-workspace-control") -}}
+{{- fail "workspaceControlSubPath must be a clean relative path under /distribution ending in forge-workspace-control" -}}
+{{- end -}}
+{{- $subPath -}}
+{{- end -}}
+
+{{- define "forge-runtime.validateInteractiveAgents" -}}
+{{- range (.Values.proxyInfrastructure.interactiveAgents | default list) -}}
+{{- if not (has . (list "codex" "muse")) -}}
+{{- fail (printf "unsupported interactive workbench agent %q (only codex and muse are eligible)" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

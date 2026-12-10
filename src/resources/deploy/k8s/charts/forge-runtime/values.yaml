@@ -1,6 +1,13 @@
 proxyInfrastructure:
   image: localhost/forge-base:rust-1.97.1-bookworm-v2
   distributionClaim: forge-main-binaries
+  proxyBootstrapSubPath: current/bin/forge-proxy-bootstrap
+  workspaceControlSubPath: current/bin/forge-workspace-control
+  # Interactive SSH -> kubectl exec workbench seats admitted alongside headless
+  # writer Jobs. agy and grok remain strictly headless-Job-only.
+  interactiveAgents:
+    - codex
+    - muse
   # Declarative stage claims: one PVC per pipeline stage. The chart renders
   # one PersistentVolumeClaim per entry; promotion copies qualified binaries
   # main -> releaseCandidate -> release. distributionClaim must name one of

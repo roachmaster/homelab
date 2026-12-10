@@ -210,14 +210,22 @@ fn a_replacement_bootstraps_from_the_same_assigned_checkout_and_cache() {
                         && proxy["env"].as_sequence().unwrap().iter().any(|v| {
                             v["name"] == "FORGE_AGENT_BRANCH" && v["value"] == branch.as_str()
                         })
-                        && pod["initContainers"][0]["volumeMounts"]
+                        && pod["initContainers"][0]["name"] == "stage-proxy-tools"
+                        && pod["initContainers"]
                             .as_sequence()
                             .unwrap()
                             .iter()
-                            .any(|v| {
-                                v["name"] == "workspace"
-                                    && v["subPath"] == "binaries"
-                                    && v["mountPath"] == "/workspace/binaries"
+                            .any(|c| {
+                                c["name"] == "stage-verified-bundle"
+                                    && c["volumeMounts"]
+                                        .as_sequence()
+                                        .unwrap()
+                                        .iter()
+                                        .any(|v| {
+                                            v["name"] == "workspace"
+                                                && v["subPath"] == "binaries"
+                                                && v["mountPath"] == "/workspace/binaries"
+                                        })
                             }),
                     "assigned proxy/initializer do not share the retained claim",
                 )?;

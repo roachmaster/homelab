@@ -1,4 +1,6 @@
 {{- if eq .Values.role "workspace-supervisor" }}
+{{- include "forge-runtime.validateInteractiveAgents" . -}}
+{{- $interactive := .Values.proxyInfrastructure.interactiveAgents | default list -}}
 {{- range $agent := list "codex" "grok" "agy" "muse" }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -25,6 +27,15 @@ spec:
         has(object.metadata.labels) && 'forge.thedevex.com/coverage-run' in object.metadata.labels &&
         object.metadata.labels['forge.thedevex.com/coverage-run'].matches('^forge-{{ $agent }}-coverage-(implement|baseline|verify|login)-[0-9]+$') &&
         !variables.writer
+    - name: workbench
+      {{- if has $agent $interactive }}
+      expression: >-
+        has(object.metadata.labels) && 'forge.thedevex.com/workbench-agent' in object.metadata.labels &&
+        object.metadata.labels['forge.thedevex.com/workbench-agent'] == '{{ $agent }}' &&
+        !variables.writer && !variables.cache
+      {{- else }}
+      expression: "false"
+      {{- end }}
   validations:
     - expression: >-
         !variables.cache || ((request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:job-controller']) &&
@@ -56,7 +67,34 @@ spec:
         (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace))
       message: Only the assigned canonical Job Pod may write its checkout or receive its grant.
     - expression: >-
-        variables.writer || variables.cache || ((request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller']) &&
+        !variables.workbench || ((request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller']) &&
+        has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
+          has(r.controller) && r.controller && r.kind == 'ReplicaSet' && r.apiVersion == 'apps/v1' &&
+          r.name.startsWith('forge-{{ $agent }}-workbench-')) &&
+        object.spec.automountServiceAccountToken == false &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace) &&
+        !object.spec.volumes.exists(v,
+          (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-workspace$') &&
+            v.persistentVolumeClaim.claimName != 'forge-{{ $agent }}-proxy-smoke-workspace')) &&
+        object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
+          (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+          size(object.spec.containers) == 1 &&
+          object.spec.containers.all(c,
+            c.name == 'workbench' && c.image == '{{ $.Values.proxyInfrastructure.image }}' &&
+            c.command == ['/usr/bin/sleep', 'infinity'] && (!has(c.args) || size(c.args) == 0) &&
+            (!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
+            has(c.volumeMounts) && c.volumeMounts.all(m,m.name != v.name || (
+              m.subPath in ['homelab', 'coverage', 'home', 'binaries'] &&
+              m.mountPath == '/workspace/' + m.subPath &&
+              (!has(m.subPathExpr) || m.subPathExpr == ''))))))
+      message: Only an approved interactive workbench ReplicaSet Pod may mount its own workspace subpaths without writer grants or evidence.
+    - expression: >-
+        variables.writer || variables.cache || variables.workbench || ((request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller']) &&
         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,has(r.controller) && r.controller && r.kind == 'ReplicaSet' &&
         r.apiVersion == 'apps/v1' && r.name.startsWith('forge-{{ $agent }}-proxy-smoke-')) &&
         !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
@@ -67,7 +105,7 @@ spec:
           object.spec.initContainers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
             (!has(c.volumeMounts) || c.volumeMounts.all(m,m.name != v.name ||
               (c.name == 'stage-verified-bundle' && c.image == '{{ $.Values.proxyInfrastructure.image }}' &&
-               c.command == ['/usr/lib/forge/forge-proxy-bootstrap'] && (!has(c.args) || size(c.args) == 0) &&
+               c.command == ['/run/forge-tools/forge-proxy-bootstrap'] && (!has(c.args) || size(c.args) == 0) &&
                m.subPath == 'binaries' && m.mountPath == '/workspace/binaries' &&
                (!has(m.subPathExpr) || m.subPathExpr == '')))))))
       message: The proxy may stage its binaries and may only read its checkout.

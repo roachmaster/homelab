@@ -1,0 +1,38 @@
+{{- include "forge-agent-workbench.validate" . -}}
+{{- $agent := .Values.agent -}}
+{{- $name := printf "forge-%s-workbench" $agent -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: forge-agent-workbench
+    app.kubernetes.io/instance: {{ $name }}
+    forge.thedevex.com/role: agent-workbench
+    forge.thedevex.com/workbench-agent: {{ $agent }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $name }}
+      forge.thedevex.com/workbench-agent: {{ $agent }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    {{- if .Values.egress.allowJetstream }}
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: forge-jetstream}}
+      ports: [{port: 4222, protocol: TCP}]
+    {{- end }}
+    {{- if .Values.egress.allowPublicGit }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with .Values.egress.blockedCidrs }}
+            except: {{ . | toJson }}
+            {{- end }}
+      ports: [{port: 443, protocol: TCP}, {port: 22, protocol: TCP}]
+    {{- end }}

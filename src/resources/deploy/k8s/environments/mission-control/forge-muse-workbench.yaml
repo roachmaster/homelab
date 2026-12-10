@@ -1,0 +1,8 @@
+# Mission Control declarative interactive workbench seat for Muse SSH -> kubectl exec
+# work inside Muse's isolated 64Gi forge-muse-proxy-smoke-workspace PVC (uid 0 + bwrap parity).
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
+agent: muse
+branch: feature/muse
+workspaceClaim: forge-muse-proxy-smoke-workspace
+distributionClaim: forge-main-binaries
+mountDistribution: true
