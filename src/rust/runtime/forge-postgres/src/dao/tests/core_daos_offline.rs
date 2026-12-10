@@ -457,10 +457,6 @@ fn work_rows_read_scope_replay_transition_catalog_and_projections_work_offline()
             "SELECT h.required_green",
             ScriptedReply::Rows(vec![FixtureRow::new().bool("required_green", true)]),
         );
-        sessions.on_sql(
-            "jenkins_events WHERE owner_id=$1",
-            ScriptedReply::Rows(vec![]),
-        );
         assert!(review(
             tx,
             &store,

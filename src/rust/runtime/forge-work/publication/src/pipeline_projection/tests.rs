@@ -122,7 +122,7 @@ fn correlation_runs_sort_by_recorded_time_not_timestamp_spelling() {
         branch_state: None,
         waiting_on_branch_owner: false,
         stage_results: vec![],
-        jenkins_events: vec![
+        lifecycle_events: vec![
             event("later", "2026-11-28T00:00:00.001Z", 1),
             event("earlier", "2026-11-28T00:00:00Z", 2),
         ],
@@ -219,7 +219,7 @@ fn hosted_checks_can_correlate_a_queued_build_without_an_action_id() {
         branch_state: None,
         waiting_on_branch_owner: true,
         stage_results: vec![],
-        jenkins_events: vec![json!({
+        lifecycle_events: vec![json!({
             "sequence":1,"job_name":"feature-checks","queue_id":"17","commit_sha":"candidate-fixture",
             "branch":"feature/codex","event_kind":"build_queued","occurred_at":220
         })],

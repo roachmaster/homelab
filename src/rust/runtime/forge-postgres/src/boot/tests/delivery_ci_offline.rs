@@ -1,7 +1,6 @@
-//! Offline tests for `publication_composition`, `ci_event_delivery`, `task_delivery`,
+//! Offline tests for `publication_composition`, `task_delivery`,
 //! and `dao::workspace_jobs` (`SyncOrders` / `RepairOrders`).
 
-use crate::boot::ci_event_delivery::compose_ci_events_with;
 use crate::boot::memory::{test_pg_config, FixtureRow, ScriptedReply, ScriptedSessionProvider};
 use crate::boot::publication_composition::{
     create_publication_worker_with, PublicationCompositionDeps,
@@ -9,7 +8,6 @@ use crate::boot::publication_composition::{
 use crate::boot::task_delivery::WorkerDelivery;
 use crate::dao::workspace_jobs::{RepairOrders, SyncOrders, WorkspaceOrders};
 use crate::io_client::task_notification::{DeliveryReply, TaskNotification, TaskPull};
-use forge_ci_common::config::parse_jenkins_config;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_work::event_delivery::{DeliveryError, DeliveryEvent, DeliveryKind};
@@ -18,8 +16,7 @@ use forge_work::publication::jenkins_observer::JenkinsObserverError;
 use forge_work::publication::publication::PublicationListenerPort;
 use forge_work::publication::publication_clients::{CommandExecutor, PublicationResult};
 use forge_work::publication::publication_config::{
-    parse_config as parse_publication_config, JenkinsDatabaseConfig, JenkinsEventsConfig,
-    PublicationConfig,
+    parse_config as parse_publication_config, PublicationConfig,
 };
 use forge_work::publication::trusted_delivery::JenkinsObserverPort;
 use forge_work::worker::config::WorkerConfig;
@@ -187,23 +184,8 @@ fn base_pub_cfg(root: &Path) -> PublicationConfig {
     parse_publication_config(&raw, &worker, None).unwrap()
 }
 
-fn valid_jenkins_cfg(
-    owner: &str,
-    project: &str,
-    job: &str,
-) -> forge_ci_common::config::JenkinsConfig {
-    parse_jenkins_config(&json!({
-        "owner": owner,
-        "allowed_projects": [project],
-        "allowed_instances": {"primary": {"origin": "http://127.0.0.1:18084"}},
-        "allowed_jobs": {project: [job]},
-        "consumers": [{"name": "observer", "handler": "observation", "event_kinds": ["build_completed"]}]
-    }))
-    .unwrap()
-}
-
 #[test]
-fn publication_composition_and_ci_event_delivery_run_offline() {
+fn publication_composition_runs_offline() {
     let tmp = TempDir::new("pub-compose");
     let sp = ScriptedSessionProvider::new();
     let pg = test_pg_config("leonardo");
@@ -223,8 +205,7 @@ fn publication_composition_and_ci_event_delivery_run_offline() {
             .unwrap();
     assert!(w.merger.is_some());
 
-    // 2. compose_ci_events_with error paths + happy path
-    let jenkins_cfg_path = tmp.0.join("jenkins-events.json");
+    // 2. Jenkins + branch-first-v1 mode in create_publication_worker_with
     let delivery_cfg_path = tmp.0.join("jenkins-delivery.json");
     let jenkins_bin = tmp.0.join("jenkins-bin");
     write_priv(&jenkins_bin, b"abc");
@@ -260,17 +241,6 @@ fn publication_composition_and_ci_event_delivery_run_offline() {
         }))
         .unwrap(),
     );
-    write_priv(
-        &jenkins_cfg_path,
-        &serde_json::to_vec(&json!({
-            "owner": "leonardo",
-            "allowed_projects": ["homelab"],
-            "allowed_instances": {"primary": {"origin": "http://127.0.0.1:18084"}},
-            "allowed_jobs": {"homelab": ["forge-native-candidate"]},
-            "consumers": [{"name": "observer", "handler": "observation", "event_kinds": ["build_completed"]}]
-        }))
-        .unwrap(),
-    );
 
     let mut w_jpub = worker_cfg(&tmp.0);
     w_jpub.state_root = tmp.0.join("jpub-state");
@@ -288,79 +258,6 @@ fn publication_composition_and_ci_event_delivery_run_offline() {
         None,
     )
     .unwrap();
-    jcfg_pub.jenkins_events = Some(JenkinsEventsConfig {
-        config_path: jenkins_cfg_path.clone(),
-        instance: "primary".into(),
-        database: JenkinsDatabaseConfig {
-            host: tmp.0.join("pg"),
-            port: 5432,
-            name: "forge_agent".into(),
-            user: "forge_agent".into(),
-            reconciler_user: "forge_coding_reconciler".into(),
-            passfile: None,
-            proxy: None,
-        },
-    });
-    let saved_deliv = jcfg_pub.jenkins_delivery_config.take();
-    assert!(compose_ci_events_with(
-        &jcfg_pub,
-        &valid_jenkins_cfg("other", "homelab", "forge-native-candidate"),
-        Some(sp.session_factory(&pg)),
-    )
-    .is_err());
-    assert!(compose_ci_events_with(
-        &jcfg_pub,
-        &valid_jenkins_cfg("leonardo", "homelab", "forge-native-candidate"),
-        Some(sp.session_factory(&pg)),
-    )
-    .is_err());
-
-    jcfg_pub.jenkins_delivery_config = saved_deliv;
-    assert!(compose_ci_events_with(
-        &jcfg_pub,
-        &valid_jenkins_cfg("leonardo", "homelab", "other-job"),
-        Some(sp.session_factory(&pg)),
-    )
-    .is_err());
-
-    let selected = valid_jenkins_cfg("leonardo", "homelab", "forge-native-candidate");
-    let (mut emitter, lookup, instance, _drain) =
-        compose_ci_events_with(&jcfg_pub, &selected, Some(sp.session_factory(&pg))).unwrap();
-    assert_eq!(instance, "primary");
-
-    sp.on_sql(
-        "FROM forge_agent.jenkins_events",
-        ScriptedReply::Rows(Vec::new()),
-    );
-    assert!(lookup("homelab", "forge-native-candidate", &sha40('a'))
-        .unwrap()
-        .is_empty());
-
-    let event = forge_ci_common::events::JenkinsEventEmit::create(
-        forge_ci_common::events::JenkinsEventEmitParams {
-            project_alias: "homelab".into(),
-            jenkins_instance: "primary".into(),
-            job_name: "forge-native-candidate".into(),
-            delivery_id: "d-1".into(),
-            event_kind: "build_completed".into(),
-            occurred_at: "2026-12-05T12:00:00Z".into(),
-            summary: "ok".into(),
-            build_number: Some(42),
-            build_result: Some("success".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    sp.on_sql(
-        "forge_jenkins_api.emit_event",
-        ScriptedReply::OptionalRow(Some(FixtureRow::new().json(
-            "emit_event",
-            json!({"event_id": Uuid::new_v4().to_string(), "sequence": 1, "replayed": false}),
-        ))),
-    );
-    let _ = emitter.emit(&event);
-
-    // 3. Jenkins + branch-first-v1 mode in create_publication_worker_with
     jcfg_pub.merge_enabled = true;
     jcfg_pub.native_delivery_mode = "branch-first-v1".into();
     let w2 = create_publication_worker_with(

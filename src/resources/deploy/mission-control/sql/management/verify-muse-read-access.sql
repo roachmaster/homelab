@@ -12,9 +12,6 @@ DECLARE
 BEGIN
     SELECT oid INTO reader FROM pg_roles WHERE rolname='muse_events';
     IF reader IS NULL THEN RETURN; END IF;
-    IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=27 AND name='jenkins_events') THEN
-        allowed_tables:=allowed_tables||ARRAY['jenkins_events','jenkins_event_deliveries','jenkins_observations'];
-    END IF;
     IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=28 AND name='post_merge_verification') THEN
         allowed_tables:=allowed_tables||ARRAY['post_merge_verification_grants','post_merge_verifications','post_merge_remediations'];
     END IF;
@@ -22,7 +19,7 @@ BEGIN
         allowed_tables:=allowed_tables||ARRAY['delivery_projects','delivery_capability_grants','delivery_lineages','delivery_ledger','delivery_post_merge_links','delivery_task_lineages','delivery_project_main_heads','delivery_operations'];
     END IF;
     IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=41 AND name='agent_branch_and_cicd_stages') THEN
-        allowed_tables:=allowed_tables||ARRAY['agent_branch_state','jenkins_stage_results','jenkins_stage_log_chunks'];
+        allowed_tables:=allowed_tables||ARRAY['agent_branch_state'];
     END IF;
     -- Migrations 0044 (identity catalog) and 0045 (deadline extensions)
     -- deliberately REVOKE muse_events access on their tables, so those

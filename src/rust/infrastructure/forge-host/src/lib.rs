@@ -4,8 +4,6 @@ pub mod boot;
 #[cfg(feature = "host")]
 mod host;
 #[cfg(feature = "host")]
-pub(crate) use host::runner_inference;
-#[cfg(feature = "host")]
 pub use host::{
     gpu_proxy, runner_http, workspace_subscription, workspace_supervisor, workspace_wake,
 };

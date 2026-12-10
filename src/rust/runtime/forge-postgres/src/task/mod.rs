@@ -16,5 +16,4 @@ pub use command::{
 };
 pub use run::CrudTask;
 
-pub mod inference_runs;
 pub mod proxy;

@@ -3,9 +3,6 @@
 mod admin;
 mod admin_statements;
 pub(crate) mod catalog;
-pub(crate) mod ci_event_transaction;
-pub(crate) mod ci_events;
-pub(crate) mod ci_observations;
 mod exact_delete;
 mod execute;
 pub mod gpu_worker;
@@ -29,7 +26,7 @@ pub(crate) use repair_receipt::RepairReceiptDao;
 
 pub use session::DatabaseSession;
 pub use strategies::{external_adapter, workflow_adapter};
-pub(crate) use strategies::{inference_runs, work_repair, work_submission};
+pub(crate) use strategies::{work_repair, work_submission};
 
 pub(crate) use postfix_ledger::PostfixLedgerDao;
 

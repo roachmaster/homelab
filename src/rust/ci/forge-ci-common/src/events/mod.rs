@@ -1,7 +1,5 @@
 //! Pure domain value types, validation, and canonical
-//! digests for Jenkins events (jenkins_events.py, ported
-//! forward from S5: the S4 lifecycle tracker consumes these
-//! types, and S5's store/emitter will build on them).
+//! digests for CI lifecycle events.
 
 mod records;
 mod types;

@@ -90,9 +90,7 @@ fn runner_http_rejects_bad_headers_methods_tokens_and_bodies() {
             connect_timeout: Duration::from_secs(5),
             statement_timeout: Duration::from_secs(5),
         },
-        inference_model: None,
         work: None,
-        jenkins: None,
         usage: None,
     });
 

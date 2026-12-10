@@ -104,65 +104,17 @@ pub(crate) fn correlation(
         )
         .map_err(work_err)?;
     let mut ids = Vec::new();
-    let mut correlations = vec![task.correlation];
     for row in family {
         ids.push(col::<Uuid>(&row, "id")?);
-        let correlation = col::<Uuid>(&row, "correlation_id")?;
-        if !correlations.contains(&correlation) {
-            correlations.push(correlation);
-        }
     }
-    let mut commits = Vec::new();
     let mut hosted = Vec::new();
     if !ids.is_empty() {
-        for row in tx
-            .query_rows(
-                queries::CANDIDATE_COMMITS_FOR_TASKS,
-                &[&store.owner, &task.project, &ids],
-            )
-            .map_err(work_err)?
-        {
-            commits.push(col::<String>(&row, "candidate_commit")?);
-        }
         hosted = rows(
             tx,
             queries::HOSTED_OBSERVATIONS_FOR_TASKS,
             &[&store.owner, &task.project, &ids],
         )?;
     }
-    let (main_action, main_commit) = crate::work_read_cicd::delivery_main_binding(delivery);
-    let stages = if can_select(tx, "forge_agent.jenkins_stage_results")? {
-        rows(
-            tx,
-            queries::STAGE_RESULTS_FOR_CORRELATIONS,
-            &[
-                &store.owner,
-                &task.project,
-                &correlations,
-                &main_action,
-                &main_commit,
-            ],
-        )?
-    } else {
-        Vec::new()
-    };
-    let events = if can_select(tx, "forge_agent.jenkins_events")? {
-        let correlations: Vec<String> = correlations.iter().map(Uuid::to_string).collect();
-        rows(
-            tx,
-            queries::JENKINS_EVENTS_FOR_FAMILY,
-            &[
-                &store.owner,
-                &task.project,
-                &correlations,
-                &commits,
-                &main_action,
-                &main_commit,
-            ],
-        )?
-    } else {
-        Vec::new()
-    };
     let mut main_runs = Vec::new();
     let mut release = None;
     if let Some(delivery) = delivery {
@@ -189,8 +141,8 @@ pub(crate) fn correlation(
                 correlation_id: task.correlation.to_string(),
                 branch_state: Some(branch),
                 waiting_on_branch_owner: waiting,
-                stage_results: stages,
-                jenkins_events: events,
+                stage_results: Vec::new(),
+                lifecycle_events: Vec::new(),
                 hosted_observations: hosted,
                 post_merge_runs: main_runs,
                 release_status: release,

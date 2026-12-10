@@ -14,8 +14,7 @@ forge_macros::render_template!(
     "ci/forge-ci-common/resources/string_enums.schema.yaml",
 );
 
-/// Python jenkins_events.coerce_event_kind: an event-kind value string
-/// maps to the enum; anything else is invalid.
+/// Coerce an event-kind value string to the enum; anything else is invalid.
 pub fn coerce_event_kind(value: &str) -> Result<JenkinsEventKind, String> {
     JenkinsEventKind::parse(value)
 }

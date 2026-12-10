@@ -186,9 +186,7 @@ fn pipeline(
     project: &str,
     review: Option<&Value>,
 ) -> Result<Value, WorkError> {
-    use forge_work::publication::pipeline_projection::{
-        self, ProjectStagesParams, NATIVE_JENKINS_JOB,
-    };
+    use forge_work::publication::pipeline_projection::{self, ProjectStagesParams};
     let Some(review) = review.filter(|review| review["candidate_commit"].is_string()) else {
         return Ok(pipeline_projection::no_run());
     };
@@ -208,7 +206,6 @@ fn pipeline(
                 .collect::<Vec<_>>(),
         )
     });
-    let events=rows(tx,"SELECT event_kind,build_number,queue_id,commit_sha,build_result,stage_name,stage_status,occurred_at,sequence FROM forge_agent.jenkins_events WHERE owner_id=$1 AND project_alias=$2 AND job_name=$3 AND commit_sha=$4 ORDER BY sequence",&[&store.owner,&project,&NATIVE_JENKINS_JOB,&candidate])?;
     let now = tx
         .call_scalar::<f64>(
             "SELECT extract(epoch FROM clock_timestamp())::double precision",
@@ -218,7 +215,7 @@ fn pipeline(
     Ok(pipeline_projection::project_pipeline_stages(
         ProjectStagesParams {
             plan,
-            events: pipeline_projection::select_latest_build_events(&events),
+            events: Vec::new(),
             observation,
             findings: review["findings"].as_array().cloned().unwrap_or_default(),
             now,

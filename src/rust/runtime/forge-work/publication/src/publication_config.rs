@@ -78,13 +78,6 @@ pub fn absolute_path_str(text: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn validate_jenkins_identifier(value: &Value, label: &str) -> Result<String, String> {
-    match value.as_str() {
-        Some(text) if is_identifier(text) => Ok(text.to_string()),
-        _ => Err(format!("Invalid Jenkins {label}")),
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProxyConfig {
     pub url: String,
@@ -127,31 +120,6 @@ pub fn parse_proxy(value: Option<&Value>) -> Result<Option<ProxyConfig>, String>
     }))
 }
 
-/// The Jenkins events database configuration: the publication
-/// worker's own database roles are EXECUTE-only and cannot write
-/// the events table, so the events store connects with its own
-/// credential.
-#[derive(Debug, Clone, PartialEq)]
-pub struct JenkinsDatabaseConfig {
-    pub host: PathBuf,
-    pub port: u16,
-    pub name: String,
-    pub user: String,
-    pub reconciler_user: String,
-    pub passfile: Option<PathBuf>,
-    pub proxy: Option<ProxyConfig>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct JenkinsEventsConfig {
-    /// The deployment's Jenkins config file (allowed
-    /// instances/jobs/projects).
-    pub config_path: PathBuf,
-    /// The instance alias this worker emits as.
-    pub instance: String,
-    pub database: JenkinsDatabaseConfig,
-}
-
 #[derive(Debug, Clone)]
 pub struct PublicationConfig {
     pub worker: WorkerConfig,
@@ -176,7 +144,6 @@ pub struct PublicationConfig {
     pub source_observation_interval_seconds: i64,
     pub release_enabled: bool,
     pub release_actor_sha256: Option<String>,
-    pub jenkins_events: Option<JenkinsEventsConfig>,
     pub native_identity_protocol: String,
     pub native_identity_after: Option<String>,
     pub branch_policy: String,
@@ -589,7 +556,6 @@ pub fn parse_config(
     } else if actor_present {
         return Err("Unused portal release actor".to_string());
     }
-    let jenkins_events = parse_jenkins_events(object.get("jenkins_events"), &hosted_provider)?;
     let branch_policy = match object.get("branch_policy") {
         None => PERSISTENT_BRANCH_POLICY.to_string(),
         Some(Value::String(text)) => crate::worker::agent_branch::validate_branch_policy(text)
@@ -663,77 +629,11 @@ pub fn parse_config(
         source_observation_interval_seconds: interval,
         release_enabled,
         release_actor_sha256: actor_digest,
-        jenkins_events,
         native_identity_protocol,
         native_identity_after,
         branch_policy,
         agent_branches: frozen_agent_branches,
     })
-}
-
-fn parse_jenkins_events(
-    raw: Option<&Value>,
-    hosted_provider: &str,
-) -> Result<Option<JenkinsEventsConfig>, String> {
-    // Shape validation only; the factory validates against the
-    // JenkinsConfig.
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    if raw.is_null() {
-        return Ok(None);
-    }
-    if hosted_provider != "jenkins" {
-        return Err("Unused Jenkins events configuration".to_string());
-    }
-    let Some(object) = raw.as_object() else {
-        return Err("Invalid Jenkins events configuration fields".to_string());
-    };
-    if object.len() != 3
-        || !object.contains_key("config")
-        || !object.contains_key("instance")
-        || !object.contains_key("database")
-    {
-        return Err("Invalid Jenkins events configuration fields".to_string());
-    }
-    let instance = validate_jenkins_identifier(&object["instance"], "jenkins_instance")?;
-    let db = &object["database"];
-    let Some(db_object) = db.as_object() else {
-        return Err("Invalid Jenkins events database configuration".to_string());
-    };
-    if !["host", "port", "name", "user"]
-        .iter()
-        .all(|required| db_object.contains_key(*required))
-        || !db_object.keys().all(|key| {
-            ["host", "port", "name", "user", "passfile", "proxy"].contains(&key.as_str())
-        })
-    {
-        return Err("Invalid Jenkins events database configuration".to_string());
-    }
-    let port = match &db_object["port"] {
-        Value::Number(number) => number
-            .as_i64()
-            .filter(|port| (1..=65535).contains(port))
-            .ok_or_else(|| "Invalid Jenkins events database port".to_string())?,
-        _ => return Err("Invalid Jenkins events database port".to_string()),
-    };
-    let database = JenkinsDatabaseConfig {
-        host: absolute_path(&db_object["host"])?,
-        port: port as u16,
-        name: identifier(&db_object["name"])?,
-        user: identifier(&db_object["user"])?,
-        reconciler_user: "forge_coding_reconciler".to_string(),
-        passfile: match db_object.get("passfile") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(absolute_path(value)?),
-        },
-        proxy: parse_proxy(db_object.get("proxy"))?,
-    };
-    Ok(Some(JenkinsEventsConfig {
-        config_path: absolute_path(&object["config"])?,
-        instance,
-        database,
-    }))
 }
 
 const MAX_WORKER_CONFIG_BYTES: usize = 64 * 1024;

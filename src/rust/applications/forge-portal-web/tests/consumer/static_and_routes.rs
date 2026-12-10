@@ -165,7 +165,7 @@ fn design_reference_serves_only_the_fixed_documents_and_images() {
         assert!(response.contains("href=\"/design/characters\""));
         assert!(response.contains("href=\"/design/forge-providers\""));
         assert!(response.contains("href=\"/design/chat-dispatch\""));
-        assert!(response.contains("href=\"/design/mail\""));
+        assert!(!response.contains("href=\"/design/mail\""));
         assert!(response.contains("href=\"/design/game-studio\""));
         assert!(response.contains("href=\"/design/game-physics\""));
         assert!(response.contains("href=\"/design/game-asset-pipeline\""));
@@ -401,16 +401,7 @@ fn design_reference_serves_only_the_fixed_documents_and_images() {
     }
     for path in ["/design/mail", "/design/mail/"] {
         let response = request("GET", path);
-        assert!(response.starts_with("HTTP/1.1 200 OK"));
-        assert!(response.contains("Content-Type: text/html; charset=utf-8"));
-        assert!(response.contains("Retired portal view"));
-        assert!(
-            response.contains("Saved PostgreSQL Mail threads and backend contracts are preserved.")
-        );
-        assert!(response.contains("href=\"/#agents\""));
-        assert!(!response.contains("href=\"/#mail\""));
-        assert!(response.contains("href=\"/design/forge-ide-mail-wireframe.svg\""));
-        assert!(response.contains("href=\"/design/mail-dispatch-sequence.svg\""));
+        assert!(response.starts_with("HTTP/1.1 404 Not Found"));
     }
     for path in ["/design/game-studio", "/design/game-studio/"] {
         let response = request("GET", path);

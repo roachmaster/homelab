@@ -12,11 +12,6 @@
 //! them. Emission is additive observability only: a failed
 //! emission never changes the verification result.
 //!
-//! The event-stream LifecycleProducer in the same Python
-//! module is PRESENT BUT UNWIRED upstream; it is ported at
-//! the end of this file (S5), still unwired. Wiring both
-//! producers would duplicate events and corrupt
-//! jenkins_observations.stage_name.
 //! Python's LOG.warning calls have no counterpart in this
 //! crate and are omitted (the observable behavior — intents,
 //! state, counts — is unchanged).
@@ -632,20 +627,37 @@ impl IntentDrain {
     }
 }
 
-mod producer_drain;
-mod producer_history;
-mod producer_progress;
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
 
-pub use producer_history::{
-    create_lifecycle_producer, iso_from_epoch, map_build_result, map_stage_status, parse_iso_epoch,
-    producer_lifecycle_delivery_id, producer_stage_delivery_id, LifecycleProducer,
-    BACKOFF_BASE_SECONDS, BACKOFF_CAP_SECONDS, BACKOFF_MULTIPLIER, EMITTED_FILE, HISTORY_FILE,
-    INTENTS_FILE, LIFECYCLE_ORDER, MAX_INTENT_AGE_SECONDS, PRODUCER_ACTOR, PROGRESS_MAX_BYTES,
-    PROGRESS_STATE_FILE, RECONCILIATION_FILE, STAGE_COMPLETED, STAGE_STARTED,
-};
+/// Format epoch seconds as UTC ISO-8601 (fractional seconds only when nonzero).
+pub fn iso_from_epoch(epoch_seconds: f64) -> String {
+    let mut secs = epoch_seconds.floor() as i64;
+    let mut micros = ((epoch_seconds - secs as f64) * 1_000_000.0).round() as i64;
+    if micros >= 1_000_000 {
+        secs += 1;
+        micros -= 1_000_000;
+    }
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    if micros != 0 {
+        format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{micros:06}Z")
+    } else {
+        format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+    }
+}
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod producer_tests;

@@ -448,18 +448,6 @@ impl DisposablePostgresCluster {
         .await
     }
 
-    pub async fn reset_jenkins_tables(&self) -> Result<(), String> {
-        self.reset_retry_events().await?;
-        self.admin_exec(
-            &[
-                "TRUNCATE forge_agent.jenkins_events, forge_agent.jenkins_event_deliveries, \
-               forge_agent.jenkins_observations CASCADE",
-            ],
-            false,
-        )
-        .await
-    }
-
     pub async fn grant_worker(
         &self,
         owner_id: &str,

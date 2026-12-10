@@ -28,7 +28,6 @@ string_arrays:
       - source_observation_interval_seconds
       - release_enabled
       - release_actor_sha256
-      - jenkins_events
       - native_identity_protocol
       - native_identity_after
       - branch_policy

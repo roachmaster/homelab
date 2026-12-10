@@ -7,11 +7,9 @@
 //! `IoClient`, and exports in-memory doubles under `boot::memory`.
 
 mod admin;
-mod ci_event_delivery;
 mod connection;
 mod crud;
 mod gpu;
-mod inference_runs;
 pub mod main_verification;
 mod notifications;
 mod postfix_ledger;
@@ -38,13 +36,13 @@ pub use crud::{register_crud, CrudConfig, CrudFactory, CrudGrant};
 pub use registration::memory;
 
 pub use registration::{
-    register, register_with, register_with_facade, BootError, CiEventStoreFactory, Config,
-    DeliveryStoreFactory, Factories, GenericFactories, GpuStoreFactory, InjectedFactory,
-    ProofFsFactory, ProofFsRequest, ProofFsResponse, ProxyBootFactory, PublicationStoreFactory,
-    ReviewStoreFactory, SessionFactory, SystemProofFs, UsageStoreFactory, WorkStoreFactory,
-    CI_EVENT_STORE_BINDING, FS_BINDING, GROUP_ID, PROXY_BINDING, PUBLICATION_STORE_BINDING,
-    RECONCILER_SESSION_BINDING, USAGE_STORE_BINDING, WORKER_SESSION_BINDING, WORKER_STORE_BINDING,
-    WORK_EXTERNAL_BINDING, WORK_STORE_BINDING,
+    register, register_with, register_with_facade, BootError, Config, DeliveryStoreFactory,
+    Factories, GenericFactories, GpuStoreFactory, InjectedFactory, ProofFsFactory, ProofFsRequest,
+    ProofFsResponse, ProxyBootFactory, PublicationStoreFactory, ReviewStoreFactory, SessionFactory,
+    SystemProofFs, UsageStoreFactory, WorkStoreFactory, CI_EVENT_STORE_BINDING, FS_BINDING,
+    GROUP_ID, PROXY_BINDING, PUBLICATION_STORE_BINDING, RECONCILER_SESSION_BINDING,
+    USAGE_STORE_BINDING, WORKER_SESSION_BINDING, WORKER_STORE_BINDING, WORK_EXTERNAL_BINDING,
+    WORK_STORE_BINDING,
 };
 
 pub(crate) use workflow_transactions::native_transactions;
@@ -63,10 +61,6 @@ pub use session_registration::{register_reconciler, register_worker};
 pub(crate) use proxy_transport::proxy_clients;
 
 pub(crate) use gpu::{compose_gpu_store, gpu_passfile_config};
-
-pub(crate) use inference_runs::inference_runs;
-
-pub(crate) use ci_event_delivery::{compose_ci_events_with, SharedCiObserver};
 
 pub(crate) mod compatibility;
 pub mod config;

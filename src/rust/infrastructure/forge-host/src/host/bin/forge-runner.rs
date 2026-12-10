@@ -1,10 +1,9 @@
-//! Authenticated Mission Control runner for work, Jenkins, usage, workspace and
-//! asynchronous model runs. Dispatch mode reconciles distributed GPU results.
+//! Authenticated Mission Control runner for work, usage, and workspace APIs.
 
 use std::collections::HashMap;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use forge_host::runner_http::{
     configured_listener, load_task_control_token, load_task_submit_token, load_token,
@@ -92,45 +91,6 @@ fn main() {
         None => None,
     };
 
-    // Jenkins service + its event consumer.
-    let jenkins_config = match forge_ci_common::config::load_jenkins_config(
-        environ
-            .get(forge_ci_common::config::CONFIG_ENV_VAR)
-            .map(String::as_str),
-    ) {
-        Ok(config) => config,
-        Err(error) => fail(&format!("jenkins config failed: {error}")),
-    };
-    let mut jenkins_consumer = None;
-    let jenkins_service = match jenkins_config {
-        Some(config) => {
-            let store_config = config.clone();
-            let store_factory: forge_ci_common::consumer::StoreFactory = Arc::new(move || {
-                let pg =
-                    runner_pg_config(&store_config.owner).expect("runner database configuration");
-                Box::new(forge_postgres::ci_event_store::PgCiEventStore::new(
-                    store_config.clone(),
-                    pg,
-                )) as Box<dyn forge_ci_common::store::JenkinsStorePort>
-            });
-            match forge_ci_common::api::create_jenkins_service(
-                Some(config),
-                store_factory,
-                None,
-                "jenkins-consumer",
-                !api_only,
-            ) {
-                Ok(Some(mut service)) => {
-                    jenkins_consumer = service.consumer_worker.take();
-                    Some(Arc::new(Mutex::new(service)))
-                }
-                Ok(None) => None,
-                Err(error) => fail(&format!("jenkins service failed: {error}")),
-            }
-        }
-        None => None,
-    };
-
     let stop = Arc::new(AtomicBool::new(false));
     {
         let stop = Arc::clone(&stop);
@@ -145,78 +105,19 @@ fn main() {
         Err(error) => fail(&format!("unable to bind 127.0.0.1:{port}: {error}")),
     };
 
-    // Background services (runner.py's background_services):
-    // start the workflow coordinator thread and the Jenkins
-    // consumer, then report ready.
+    // Background services: start the workflow coordinator thread, then report ready.
     let workspace = runner_pg_config("mission-control").unwrap_or_else(|e| fail(&e));
-    let inference_model =
-        (environ.get("FORGE_RUNNER_MODE").map(String::as_str) == Some("dispatch")).then(|| {
-            let default = environ
-                .get("FORGE_RUNNER_MODEL")
-                .map(String::as_str)
-                .unwrap_or(forge_postgres::inference_runs::DEFAULT_MODEL);
-            if !matches!(
-                default,
-                forge_postgres::inference_runs::DEFAULT_MODEL
-                    | forge_postgres::inference_runs::SECOND_MODEL
-            ) {
-                fail("Invalid configured runner model")
-            }
-            default.to_owned()
-        });
-    // In dispatch mode, a successful database scan is the readiness witness.
-    // API-only processes intentionally start no claimants.
-    let ready = Arc::new(AtomicBool::new(api_only || inference_model.is_none()));
+    let ready = Arc::new(AtomicBool::new(true));
     let mut background: Vec<std::thread::JoinHandle<()>> = Vec::new();
-    let mut consumer_thread = None;
     if !api_only {
-        if inference_model.is_some() {
-            let pg = workspace.clone();
-            let stop = stop.clone();
-            let ready = Arc::clone(&ready);
-            background.push(std::thread::spawn(move || {
-                while !stop.load(Ordering::SeqCst) {
-                    match forge_postgres::inference_runs::reconcile(&pg) {
-                        Ok(processed) => {
-                            ready.store(true, Ordering::SeqCst);
-                            if processed == forge_postgres::inference_runs::RECONCILE_BATCH {
-                                continue;
-                            }
-                        }
-                        Err(_) => {
-                            ready.store(false, Ordering::SeqCst);
-                            eprintln!("GPU completion scan unavailable");
-                        }
-                    }
-                    for _ in 0..20 {
-                        if stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                    }
-                }
-            }));
-        }
         if let (Some(start), Some(service)) = (workflow_thread, &work_service) {
             background.push(start.spawn(Arc::clone(service), Arc::clone(&stop)));
-        }
-        if let Some(mut consumer) = jenkins_consumer {
-            let stop = Arc::clone(&consumer.stop);
-            consumer_thread = Some((
-                stop,
-                std::thread::spawn(move || {
-                    consumer.run();
-                    consumer
-                }),
-            ));
         }
     }
 
     let services = Arc::new(Services {
         workspace,
-        inference_model,
         work: work_service,
-        jenkins: jenkins_service,
         usage: usage_service,
     });
     serve_with_credentials(
@@ -231,11 +132,5 @@ fn main() {
     stop.store(true, Ordering::SeqCst);
     for handle in background {
         let _ = handle.join();
-    }
-    if let Some((consumer_stop, handle)) = consumer_thread {
-        consumer_stop.store(true, Ordering::SeqCst);
-        if let Ok(mut consumer) = handle.join() {
-            let _ = consumer.close(6.0);
-        }
     }
 }

@@ -23,7 +23,7 @@ impl World {
             branch_state: Some(json!({"branch_name":"feature/codex"})),
             waiting_on_branch_owner: false,
             stage_results: std::mem::take(&mut self.receipt_rows),
-            jenkins_events: std::mem::take(&mut self.lifecycle),
+            lifecycle_events: std::mem::take(&mut self.lifecycle),
             hosted_observations: std::mem::take(&mut self.hosted),
             post_merge_runs: std::mem::take(&mut self.post_merge),
             release_status: self.release.take(),

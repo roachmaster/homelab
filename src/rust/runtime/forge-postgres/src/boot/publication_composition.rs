@@ -21,7 +21,6 @@ use std::time::Duration;
 use forge_core::provider::Factory;
 use serde_json::{json, Value};
 
-use forge_ci_common::config::load_jenkins_config;
 use forge_work::worker::agent_branch::{AgentBranchProvider, PERSISTENT_BRANCH_POLICY};
 use forge_work::worker::config::WorkerConfig;
 use forge_work::worker::consumer_cache::configured_consumer_caches;
@@ -45,7 +44,6 @@ use forge_work::publication::delivery_worker::ReleaseWorker;
 use forge_work::publication::durable_files::{effective_uid, read_private};
 use forge_work::publication::external_identity::GitArtifactsProvider;
 use forge_work::publication::hosted_checks::GitHubHostedChecksProvider;
-use forge_work::publication::jenkins_lifecycle::IntentDrain;
 use forge_work::publication::merge::{GitHubExactTreeMergeProvider, MergeBranchPort, MergeWorker};
 use forge_work::publication::native_identity_provider::{
     NativeVerificationIdentityFactory, NativeVerificationIdentityProvider,
@@ -68,7 +66,7 @@ use forge_work::publication::source_revision::VerifiedSourceSyncProvider;
 use forge_work::publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
 use forge_work::publication::trusted_delivery_provider::DeliveryProviderFactory;
 
-use crate::boot::{compose_ci_events_with, DatabaseSessionFactory, SharedCiObserver};
+use crate::boot::DatabaseSessionFactory;
 use crate::config::PgConfig;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
 use crate::external_delivery_adapter::PgBranchProvider;
@@ -121,6 +119,44 @@ pub(super) fn provider_string(error: ProviderError) -> String {
         ProviderError::Publication(publication) => publication.to_string(),
         ProviderError::Other(message) => message,
         ProviderError::SourceArtifacts(error) => error.code,
+    }
+}
+
+struct SharedCiObserver(Arc<Mutex<Box<dyn JenkinsObserverPort>>>);
+
+impl JenkinsObserverPort for SharedCiObserver {
+    fn find(
+        &mut self,
+        job: &str,
+        expected: &Value,
+    ) -> Result<
+        Option<(String, Value)>,
+        forge_work::publication::jenkins_observer::JenkinsObserverError,
+    > {
+        self.0
+            .lock()
+            .map_err(|_| {
+                forge_work::publication::jenkins_observer::JenkinsObserverError::Unavailable(
+                    "observer lock unavailable".into(),
+                )
+            })?
+            .find(job, expected)
+    }
+
+    fn assert_scope(
+        &mut self,
+        job: &str,
+        endpoint: &str,
+        parameters: &[String],
+    ) -> Result<(), forge_work::publication::jenkins_observer::JenkinsObserverError> {
+        self.0
+            .lock()
+            .map_err(|_| {
+                forge_work::publication::jenkins_observer::JenkinsObserverError::Unavailable(
+                    "observer lock unavailable".into(),
+                )
+            })?
+            .assert_scope(job, endpoint, parameters)
     }
 }
 
@@ -455,7 +491,7 @@ pub fn create_publication_worker_with(
     let pulls = GitHubPullRequestClient::new(config.clone(), (deps.make_executor)());
 
     let mut native_shared: Option<SharedNativeCi> = None;
-    let mut jenkins_drain: Option<IntentDrain> = None;
+    let jenkins_drain = None;
     let mut repair_for_review: Option<Box<dyn RepairSourcesPort>> = None;
     let mut repair_for_merge: Option<Box<dyn forge_work::publication::merge::MergeRepairPort>> =
         None;
@@ -466,33 +502,15 @@ pub fn create_publication_worker_with(
     let merge_hosted: Box<dyn HostedChecksPort>;
 
     if config.hosted_provider == "jenkins" {
-        let (emitter, event_lookup, instance, drain_emitter) = match &config.jenkins_events {
-            Some(_) => {
-                let selected = load_jenkins_config(Some(
-                    config
-                        .jenkins_events
-                        .as_ref()
-                        .expect("checked")
-                        .config_path
-                        .to_string_lossy()
-                        .as_ref(),
-                ))?
-                .ok_or_else(|| "Jenkins events configuration is unavailable".to_string())?;
-                let (emitter, lookup, instance, drain) =
-                    compose_ci_events_with(config, &selected, Some(deps.sessions.clone()))?;
-                (Some(emitter), Some(lookup), Some(instance), Some(drain))
-            }
-            None => (None, None, None, None),
-        };
         let options = NativeJenkinsOptions {
             client: Some(GitHubPullRequestClient::new(
                 config.clone(),
                 (deps.make_executor)(),
             )),
             stop: Some(Arc::clone(&stop)),
-            emitter,
-            event_lookup,
-            jenkins_instance: instance,
+            emitter: None,
+            event_lookup: None,
+            jenkins_instance: None,
             identity_provider: make_identity_provider(config, Arc::clone(&deps.git_port))?,
             branch_provider: make_branch_provider(config, &deps.sessions)?
                 .map(|provider| Box::new(provider) as Box<dyn BranchProviderObject>),
@@ -510,10 +528,6 @@ pub fn create_publication_worker_with(
             options,
         )?;
         let shared = SharedNativeCi::new(native);
-        if let Some(drain_emitter) = drain_emitter {
-            let actions = shared.lock().delivery.config.state_root.join("actions");
-            jenkins_drain = Some(IntentDrain::new(actions, drain_emitter, 2.0));
-        }
         if config.native_delivery_mode == "branch-first-v1" {
             let repair = || -> FactoryResult<BranchFirstRepairProvider> {
                 Ok(BranchFirstRepairProvider::new(

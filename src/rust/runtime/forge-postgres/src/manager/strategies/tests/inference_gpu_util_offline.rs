@@ -1,5 +1,5 @@
 //! Offline ScriptedSessionProvider & in-memory double tests for:
-//! inference_runs (manager & dao), gpu_store (DirectGpuStore), postfix_ledger,
+//! gpu_store (DirectGpuStore), postfix_ledger,
 //! util/workspace_snapshot, and task/admin + manager/admin + dao/admin.
 
 use crate::boot::memory::{FixtureRow, ScriptedReply, ScriptedSessionProvider};
@@ -13,7 +13,6 @@ use crate::io_client::{
 use crate::manager::admin::{AdminGrant, AdminManager};
 use crate::manager::strategies::delivery::publication_store_adapter::RetryingPublicationListener;
 use crate::manager::strategies::gpu_store::{job_from_json, DirectGpuStore};
-use crate::manager::strategies::inference_runs::InferenceRunsManager;
 use crate::manager::strategies::postfix_ledger::PgPostfixLedger;
 use crate::task::{
     AdminAction, AdminColumn, AdminColumnType, AdminError, AdminInput, AdminKeyValue,
@@ -26,7 +25,7 @@ use forge_work::native_ci_postfix::PostfixLedgerPort;
 use forge_work::worker::gpu::GpuStorePort;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -69,179 +68,6 @@ impl IoClient for MockAdminClient {
             )])))),
         }
     }
-}
-
-#[test]
-fn inference_runs_manager_and_dao_work_offline() {
-    let sessions = ScriptedSessionProvider::new();
-    let uid = Uuid::new_v4();
-    let tok = Uuid::new_v4();
-
-    sessions.on_sql("pg_advisory_xact_lock", ScriptedReply::Affected(1));
-    sessions.on_sql(
-        "forge_pg_proxy_api.ide_run_admit",
-        ScriptedReply::json_col(json!({
-            "run_id": uid.to_string(),
-            "conversation_id": uid.to_string(),
-            "status": "queued",
-        })),
-    );
-    sessions.on_sql(
-        "SELECT to_jsonb(t) FROM (SELECT r.id run_id",
-        ScriptedReply::json_col(json!({
-            "run_id": uid.to_string(),
-            "conversation_id": uid.to_string(),
-            "status": "completed",
-            "model": "qwen2.5-coder:32b",
-            "chat_id": Value::Null,
-            "revision": Value::Null,
-            "answer": "hello",
-            "finish_reason": "stop",
-        })),
-    );
-    sessions.on_sql(
-        "SELECT coalesce(jsonb_agg(to_jsonb(page)",
-        ScriptedReply::json_col(json!([{"sequence": 1, "type": "completed", "data": {}, "recorded_at": "2026-12-05T12:00:00+00:00"}])),
-    );
-
-    let dao =
-        crate::dao::strategies::inference_runs::InferenceRunsDao::new(Arc::new(sessions.clone()));
-    let mgr = InferenceRunsManager::new(dao);
-    let m = crate::manager::strategies::inference_runs::DEFAULT_MODEL;
-
-    let sub = mgr
-        .submit(
-            &json!({
-                "messages": [{"role": "user", "content": "hi"}],
-                "max_tokens": 128,
-                "temperature": 0.0,
-                "stream": false,
-            }),
-            Some("req-1"),
-            m,
-            false,
-        )
-        .unwrap();
-    assert_eq!(sub["status"], "queued");
-
-    // Validation rejections
-    assert!(mgr
-        .submit(
-            &json!({"stream": true, "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            m,
-            false
-        )
-        .is_err());
-    assert!(mgr
-        .submit(
-            &json!({"messages": [{"role": "assistant", "content": "hi"}]}),
-            None,
-            m,
-            false
-        )
-        .is_err());
-    assert!(mgr
-        .submit(
-            &json!({"messages": [{"role": "user", "content": "hi"}], "max_tokens": 9999}),
-            None,
-            m,
-            false
-        )
-        .is_err());
-    assert!(mgr
-        .submit(
-            &json!({"messages": [{"role": "user", "content": "hi"}]}),
-            Some("bad key!"),
-            m,
-            false
-        )
-        .is_err());
-
-    // Error mapping in admit response
-    for code in [
-        "conversation_not_found",
-        "invalid_request",
-        "queue_full",
-        "conversation_limit",
-        "conflict",
-    ] {
-        sessions.on_sql(
-            "forge_pg_proxy_api.ide_run_admit",
-            ScriptedReply::json_col(json!({"error": code})),
-        );
-        assert!(mgr
-            .submit(
-                &json!({"messages": [{"role": "user", "content": "hi"}]}),
-                None,
-                m,
-                false
-            )
-            .is_err());
-    }
-
-    // Lookup detail & events
-    let detail = mgr.lookup(&uid.to_string(), None).unwrap();
-    assert_eq!(detail["answer"], "hello");
-    assert!(detail.get("chat_id").is_none());
-    let ev = mgr.lookup(&uid.to_string(), Some(0)).unwrap();
-    assert_eq!(ev["events"].as_array().unwrap().len(), 1);
-    assert!(mgr.lookup("not-a-uuid", None).is_err());
-
-    // Reconcile: step 1 result_ready completed, step 2 lease_expired retry, step 3 empty
-    let step = Arc::new(Mutex::new(0u8));
-    let step_c = step.clone();
-    sessions.on_sql_fn("FOR UPDATE OF r SKIP LOCKED LIMIT 1", move |_| {
-        let mut s = step_c.lock().unwrap();
-        *s += 1;
-        let row = match *s {
-            1 => FixtureRow::new()
-                .uuid("id", uid)
-                .uuid("conversation_id", uid)
-                .text("status", "result_ready")
-                .opt_uuid("attempt_token", Some(tok))
-                .i32("attempt_no", 1)
-                .bool("expired", false),
-            2 => FixtureRow::new()
-                .uuid("id", uid)
-                .uuid("conversation_id", uid)
-                .text("status", "running")
-                .opt_uuid("attempt_token", Some(tok))
-                .i32("attempt_no", 1)
-                .bool("expired", false),
-            _ => return Ok(crate::io_client::StatementResult::Rows(vec![])),
-        };
-        Ok(crate::io_client::StatementResult::Rows(vec![row.build()]))
-    });
-    sessions.on_sql(
-        "SELECT outcome FROM forge_agent.inference_results",
-        ScriptedReply::json_col(
-            json!({"answer": "done", "usage": {"tokens": 5}, "finish_reason": "length"}),
-        ),
-    );
-    sessions.on_sql(
-        "UPDATE forge_agent.runs SET status='queued'",
-        ScriptedReply::Affected(1),
-    );
-    sessions.on_sql(
-        "UPDATE forge_agent.runs SET status=$2",
-        ScriptedReply::Affected(1),
-    );
-    sessions.on_sql(
-        "INSERT INTO forge_agent.messages",
-        ScriptedReply::Affected(1),
-    );
-    sessions.on_sql(
-        "INSERT INTO forge_agent.run_events",
-        ScriptedReply::Affected(1),
-    );
-    sessions.on_sql(
-        "DELETE FROM forge_agent.inference_results",
-        ScriptedReply::Affected(1),
-    );
-    sessions.on_sql("pg_notify", ScriptedReply::Affected(1));
-
-    assert_eq!(mgr.reconcile().unwrap(), 2);
 }
 
 #[test]

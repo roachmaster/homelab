@@ -54,7 +54,6 @@ pub(super) const BODY: &[Node] = &[
                 doc_row!("/design/previous-chats", "Previous chats", "A menu sandbox with retention and deletion states."),
                 doc_row!("/design/chat-history", "Chat history data design", "Conversation storage, retention, and deletion."),
                 doc_row!("/design/chat-dispatch", "PostgreSQL dispatch", "Background inference between Mission Control and Forge GPU."),
-                doc_row!("/design/mail", "Mail design", "Long-running model replies and archived threads."),
             ),
         ),
         element!(Section [Id = "game-development", Class = "index-panel", AriaLabelledby = "game-development-title"];

@@ -3,8 +3,8 @@ use super::markup::escape;
 use super::{
     agent_autonomy, characters, coding_agents, content_identity, dispatch, docs, feedback_loop,
     forge_providers, forge_workers, game_asset_pipeline, game_engine, game_physics, history, home,
-    implementation, landing, mail, playtest, previous_chats, render, render_element, text,
-    wireframes, workspace, Attribute, Node, Tag,
+    implementation, landing, playtest, previous_chats, render, render_element, text, wireframes,
+    workspace, Attribute, Node, Tag,
 };
 use std::fmt::Write;
 
@@ -19,7 +19,6 @@ pub enum DesignPage {
     ForgeProviders,
     ChatHistory,
     ChatDispatch,
-    Mail,
     GameStudio,
     GamePhysics,
     GameAssetPipeline,
@@ -47,9 +46,7 @@ impl DesignPage {
             | Self::AgentFeedback
             | Self::ContentIdentity
             | Self::AgentAutonomy => Some("forge-foundations"),
-            Self::PreviousChats | Self::ChatHistory | Self::ChatDispatch | Self::Mail => {
-                Some("chat-and-mail")
-            }
+            Self::PreviousChats | Self::ChatHistory | Self::ChatDispatch => Some("chat-and-mail"),
             Self::Characters | Self::GameStudio | Self::GamePhysics | Self::GameAssetPipeline => {
                 Some("game-development")
             }
@@ -110,12 +107,6 @@ impl DesignPage {
                 "/design",
                 "Back to Design",
                 dispatch::BODY,
-            ),
-            Self::Mail => (
-                "Mail design · Forge IDE",
-                "/design",
-                "Back to Design",
-                mail::BODY,
             ),
             Self::GameStudio => (
                 "Extending Homelab with a Rust Game Engine · Forge IDE",

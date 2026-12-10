@@ -120,9 +120,7 @@ fn fixture_services() -> Services {
     workspace.statement_timeout = Duration::from_millis(50);
     Services {
         workspace,
-        inference_model: None,
         work: None,
-        jenkins: None,
         usage: None,
     }
 }
@@ -306,24 +304,14 @@ fn failure_envelope(kind: &str, request_id: &str, code: &str) -> Value {
 }
 
 #[test]
-fn jenkins_and_usage_replies_keep_their_route_specific_envelopes() {
+fn usage_replies_keep_their_route_specific_envelopes() {
     let auth = bearer_auth(FAKE_TOKEN);
-    for (destination, kind, valid, failure) in [
-        (
-            "ci.jenkins.events.list",
-            "jenkins_failed",
-            br#"{"project_alias":"homelab"}"#.as_slice(),
-            br#"{"project_alias":1}"#.as_slice(),
-        ),
-        (
-            "ide.usage.overview",
-            "usage_failed",
-            br#"{"kind":"usage_overview","request_id":"req-1","project_alias":"homelab"}"#
-                .as_slice(),
-            br#"{"kind":"usage_overview","request_id":"unbound","project_alias":"homelab"}"#
-                .as_slice(),
-        ),
-    ] {
+    for (destination, kind, valid, failure) in [(
+        "ide.usage.overview",
+        "usage_failed",
+        br#"{"kind":"usage_overview","request_id":"req-1","project_alias":"homelab"}"#.as_slice(),
+        br#"{"kind":"usage_overview","request_id":"unbound","project_alias":"homelab"}"#.as_slice(),
+    )] {
         let headers = [
             ("Authorization", auth.as_str()),
             ("Forge-Envelope-Version", "1"),
@@ -688,10 +676,9 @@ fn handle_connection_malformed_and_rejected_dispatch_input() {
         )
     );
 
-    // Unknown actions under each API prefix and retired history destinations return 404 envelopes.
+    // Unknown actions under each API prefix and retired destinations return 404 envelopes.
     for (destination, req_id, kind) in [
         ("ide.work.unknown", "req-work-404", "work_failed"),
-        ("ci.jenkins.unknown", "req-jenkins-404", "jenkins_failed"),
         ("ide.usage.unknown", "req-usage-404", "usage_failed"),
         (
             "ide.chat.history.list",
@@ -706,27 +693,7 @@ fn handle_connection_malformed_and_rejected_dispatch_input() {
         );
     }
 
-    // Valid Jenkins and Usage dispatches with absent optional providers return 503 unavailable.
-    let jenkins_body: &[u8] = br#"{"project_alias":"homelab"}"#;
-    let jenkins_len = jenkins_body.len().to_string();
-    let mut jenkins_headers = dispatch_headers(&auth, "ci.jenkins.events.list", "req-jenkins-off");
-    jenkins_headers.push(("Content-Type", "application/json; charset=utf-8"));
-    jenkins_headers.push(("Content-Length", &jenkins_len));
-    assert_eq!(
-        send_request(
-            "POST",
-            DISPATCH_PATH,
-            &jenkins_headers,
-            Some(jenkins_body),
-            true,
-            None
-        ),
-        (
-            503,
-            failure_envelope("jenkins_failed", "req-jenkins-off", "unavailable")
-        )
-    );
-
+    // Valid Usage dispatch with absent optional provider returns 503 unavailable.
     let usage_body =
         br#"{"kind":"usage_overview","request_id":"req-usage-off","project_alias":"homelab"}"#;
     let usage_headers = dispatch_headers(&auth, "ide.usage.overview", "req-usage-off");

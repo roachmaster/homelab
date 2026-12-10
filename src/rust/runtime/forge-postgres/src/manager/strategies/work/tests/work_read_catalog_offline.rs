@@ -128,10 +128,6 @@ fn work_read_get_list_events_result_and_cicd_stage_log_work_offline() {
         ScriptedReply::Rows(vec![]),
     );
     sessions.on_sql(
-        "FROM forge_agent.jenkins_stage_results",
-        ScriptedReply::Rows(vec![]),
-    );
-    sessions.on_sql(
         "delivery_retry_projection",
         ScriptedReply::json_col(json!({"scope": "active"})),
     );
@@ -424,86 +420,27 @@ fn work_read_get_list_events_result_and_cicd_stage_log_work_offline() {
             .opt_uuid("workflow_id", Some(uid))
             .opt_uuid("repair_root_task_id", None)]),
     );
-    sessions.on_sql(
-        "OR id = $5 OR repair_root_task_id = $5",
-        ScriptedReply::Rows(vec![FixtureRow::new()
-            .uuid("id", uid)
-            .uuid("correlation_id", cid)]),
-    );
-    let console_bytes = b"console ok".to_vec();
-    let console_sha = sha64_bytes(&console_bytes);
-    sessions.on_sql(
-        "SELECT forge_agent.delivery_projection",
-        ScriptedReply::Rows(vec![FixtureRow::new().opt_json(
-            "value",
-            Some(json!({
-                "verification": {"verification_id": uid.to_string(), "commit_sha": sha40('a')}
-            })),
-        )]),
-    );
-    sessions.on_sql(
-        "to_regclass('forge_agent.jenkins_stage_results')",
-        ScriptedReply::Rows(vec![FixtureRow::new().bool("present", true)]),
-    );
-    sessions.on_sql(
-        "SELECT stage_index, phase_id",
-        ScriptedReply::Rows(vec![FixtureRow::new()
-            .i32("stage_index", 0)
-            .text("phase_id", "test")
-            .text("logical_stage_id", "unit")
-            .text("label", "Unit")
-            .text("status", "failed")
-            .opt_i32("returncode", Some(1))
-            .opt_i32("tests_passed", Some(3))
-            .opt_i32("tests_failed", Some(1))
-            .opt_i32("tests_skipped", Some(0))
-            .opt_json(
-                "test_summary",
-                Some(json!({"cases": [{"name": "t1", "status": "fail"}]})),
-            )
-            .opt_text("error_excerpt", Some("panic here"))
-            .opt_text("log_sha256", Some(&console_sha))
-            .i32("log_byte_count", console_bytes.len() as i32)
-            .i32("log_chunk_count", 1)]),
-    );
-    sessions.on_sql(
-        "FROM forge_agent.jenkins_stage_log_chunks",
-        ScriptedReply::Rows(vec![FixtureRow::new()
-            .i32("stage_index", 0)
-            .i32("chunk_index", 0)
-            .i32("byte_offset", 0)
-            .i32("byte_len", console_bytes.len() as i32)
-            .text("chunk_sha256", &console_sha)
-            .bytes("chunk_bytes", console_bytes)]),
-    );
-    assert_eq!(
-        st.cicd_stage_log("homelab", uid, cid, uid, "unit", "errors", None, true)
-            .unwrap()
-            .content,
-        "panic here"
-    );
-    assert!(st
-        .cicd_stage_log("homelab", uid, cid, uid, "unit", "tests", None, true)
-        .unwrap()
-        .content
-        .contains("Tests: 3 passed, 1 failed"));
-    let con = work_read_cicd::cicd_stage_log(
-        &st,
-        "homelab",
-        uid,
-        cid,
-        uid,
-        LogPage {
-            stage_id: "unit",
-            view: "console",
-            cursor_token: None,
-            limit_bytes: 4,
-        },
-        true,
-    )
-    .unwrap();
-    assert_eq!(con.content, "cons");
-    assert!(con.truncated);
+    assert!(matches!(
+        st.cicd_stage_log("homelab", uid, cid, uid, "unit", "errors", None, true),
+        Err(forge_work::WorkError::NotFound { .. })
+    ));
+    assert!(matches!(
+        work_read_cicd::cicd_stage_log(
+            &st,
+            "homelab",
+            uid,
+            cid,
+            uid,
+            LogPage {
+                stage_id: "unit",
+                view: "console",
+                cursor_token: None,
+                limit_bytes: 4,
+            },
+            true,
+        ),
+        Err(forge_work::WorkError::NotFound { .. })
+    ));
     assert!(st
         .cicd_stage_log("homelab", uid, cid, uid, "unit", "bad_view", None, false)
         .is_err());

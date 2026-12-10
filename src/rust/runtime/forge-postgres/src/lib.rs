@@ -38,8 +38,8 @@ pub use manager::strategies::worker::{
     review_store, usage_store_adapter, worker_adapter, worker_adapter_reconciler,
 };
 pub use manager::strategies::{gpu_store as gpu_adapter, postfix_ledger};
-pub use manager::{ci_event_store, work_store};
-pub use task::{inference_runs, proxy};
+pub use manager::work_store;
+pub use task::proxy;
 pub use util::work_common;
 pub(crate) use util::workspace_snapshot;
 
