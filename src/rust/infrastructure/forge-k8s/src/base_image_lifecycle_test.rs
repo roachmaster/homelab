@@ -351,7 +351,7 @@ fn import_reports_conflicting_or_unconfirmed_runtime_content() {
 #[test]
 fn forge_base_ref_validator_accepts_immutable_tags_and_digests_and_rejects_latest() {
     assert!(is_valid_forge_base_ref(
-        "localhost/forge-base:rust-1.97.1-bookworm-v1"
+        "localhost/forge-base:rust-1.97.1-bookworm-v2"
     ));
     assert!(is_valid_forge_base_ref(&format!(
         "localhost/forge-base@sha256:{}",
@@ -363,7 +363,7 @@ fn forge_base_ref_validator_accepts_immutable_tags_and_digests_and_rejects_lates
         "localhost/forge-base:",
         "localhost/forge-base:-bad",
         "localhost/forge-base@sha256:fixture",
-        "localhost/other:rust-1.97.1-bookworm-v1",
+        "localhost/other:rust-1.97.1-bookworm-v2",
         "docker.io/library/rust:1.97.1-bookworm",
     ] {
         assert!(!is_valid_forge_base_ref(bad), "unexpectedly accepted {bad}");

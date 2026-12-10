@@ -1,5 +1,5 @@
 role: ci
-image: localhost/forge-base:rust-1.97.1-bookworm-v1
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
 # Populate from the reviewed main bundle before applying this declaration.
 release: null
 ci:

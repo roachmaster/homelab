@@ -1,7 +1,7 @@
 agent: codex
 phase: baseline
 scope: workspace
-image: localhost/forge-base:rust-1.97.1-bookworm-v1
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
 
 # Use the same local revision selected by the Codex proxy.
 sourceRevision: null

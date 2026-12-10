@@ -15,7 +15,7 @@ use forge_k8s::{
 };
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
 
-const CANONICAL_BASE_TAG: &str = "localhost/forge-base:rust-1.97.1-bookworm-v1";
+const CANONICAL_BASE_TAG: &str = "localhost/forge-base:rust-1.97.1-bookworm-v2";
 const PRUNED_PRE_CONVERGENCE_DIGEST: &str =
     "a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050";
 
