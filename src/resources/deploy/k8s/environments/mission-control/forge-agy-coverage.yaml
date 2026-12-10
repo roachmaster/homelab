@@ -1,7 +1,7 @@
 agent: agy
 phase: baseline
 image: localhost/forge-base:rust-1.97.1-bookworm-v2
-cliSha256: df8abb2cbdec63537fef6ff2dc4b9cc5791b5de73630dfcc0e6c83339d18d6c9
+cliSha256: fc82b2d1a2bd7e70eca6aca6e77094cc05026be44ded2de33019f5cb5749ae10
 assignment: >-
   Implement one small coverage batch for src/rust/runtime/forge-work/worker on feature/agy.
   Read AGENTS.md and .agents/skills/improve-forge-coverage/SKILL.md.
