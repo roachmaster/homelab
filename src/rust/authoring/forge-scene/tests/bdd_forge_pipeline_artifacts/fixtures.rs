@@ -28,11 +28,7 @@ pub(super) fn completed_job(role: RuntimeRole) -> Vec<u8> {
     } else if role == RuntimeRole::WorkspaceControl {
         args.extend(["--no-default-features", "--features", "host"]);
     }
-    let image = if role == RuntimeRole::Ci {
-        super::planner::image()
-    } else {
-        format!("localhost/forge-base@sha256:{}", "b".repeat(64))
-    };
+    let image = super::planner::image();
     serde_json::to_vec(&json!({
         "metadata": {
             "uid": "build-fixture",

@@ -610,7 +610,6 @@ fn service_health_and_gated_live_smoke_prove_receipts_and_fail_closed_cleanup() 
         probe_port: 8080,
         probe_timeout_ms: 1000,
         wait_timeout_secs: 60,
-        require_pinned_digest: true,
         require_network_policy: true,
         keep_namespace: false,
         receipt_output_path: Some(PathBuf::from("/tmp/smoke-receipt.json")),

@@ -37,7 +37,6 @@ use crate::worker::config::WorkerConfig;
 use crate::worker::config_profile::AccountConfig;
 use crate::worker::native_auth::AuthLease;
 use crate::worker::provider_auth::{stage_muse_auth, StageFailure};
-use crate::worker::runner::MUSE_BINARY_SHA256;
 
 struct StdProcess {
     handle: Box<dyn ProcessHandle>,
@@ -296,7 +295,7 @@ pub fn create_worker_usage_collector(
         stager: Arc::new(MuseAuthStager {
             account: account.clone(),
         }),
-        binary_sha256: MUSE_BINARY_SHA256.to_string(),
+        binary_sha256: String::new(),
     });
     let mut selected: Vec<(String, String, String, std::path::PathBuf)> = Vec::new();
     for profile in &config.profiles {

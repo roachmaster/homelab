@@ -1,4 +1,4 @@
-# Single Forge base container image (immutable version tag per PR #123 or sha256 digest).
+# Single Forge base container image (versioned tag on localhost/forge-base; mutable tags are rejected).
 image: localhost/forge-base:rust-1.97.1-bookworm-v2
 schedule: "15 * * * *"
 activeDeadlineSeconds: 600

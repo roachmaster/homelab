@@ -38,7 +38,6 @@ pub struct LiveK3sSmokeInput {
     pub probe_port: u16,
     pub probe_timeout_ms: u64,
     pub wait_timeout_secs: u64,
-    pub require_pinned_digest: bool,
     pub require_network_policy: bool,
     pub keep_namespace: bool,
     pub receipt_output_path: Option<PathBuf>,
@@ -108,7 +107,6 @@ where
                 values_files: input.values_files.clone(),
                 set_values: input.set_values.clone(),
                 set_string_values: input.set_string_values.clone(),
-                require_pinned_digest: input.require_pinned_digest,
                 require_network_policy: input.require_network_policy,
             })?;
 

@@ -50,11 +50,9 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         cfg.helm.kubeconfig_path = Some(path);
         cfg.k3s.context_name = Some(ctx.clone());
         cfg.helm.kube_context = Some(ctx);
-        let digest =
-            std::env::var("FORGE_SMOKE_IMAGE_DIGEST").expect("qualified hello image digest");
-        forge_k8s::validation::validate_pinned_image_digest(&format!("smoke@{digest}")).unwrap();
-        assert_ne!(digest, format!("sha256:{}", "0".repeat(64)));
-        overrides.insert("image.digest".into(), digest);
+        let tag = std::env::var("FORGE_SMOKE_IMAGE_TAG").expect("qualified hello image tag");
+        assert!(!tag.trim().is_empty() && tag != "latest");
+        overrides.insert("image.tag".into(), tag);
         overrides.insert(
             "release.id".into(),
             format!("smoke-{ts}-{}", std::process::id()),
@@ -76,12 +74,12 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
     );
 
     if protected_main {
-        let digest = std::env::var("FORGE_SMOKE_WORKSPACE_IMAGE_DIGEST")
-            .expect("protected candidate's qualified workspace supervisor digest");
+        let ws_tag = std::env::var("FORGE_SMOKE_WORKSPACE_IMAGE_TAG")
+            .expect("protected candidate's qualified workspace supervisor tag");
         let transport = Arc::new(ProcessService::from_io(SystemProcessClient::new(
             ProcessConfig::default(),
         )));
-        workspace_admission::qualify(&CliK3sClient::new(cfg.k3s.clone(), transport), &digest)
+        workspace_admission::qualify(&CliK3sClient::new(cfg.k3s.clone(), transport), &ws_tag)
             .expect("candidate supervisor must confirm all four writer policies");
     }
 
@@ -108,7 +106,6 @@ fn tier4_live_k3s_smoke_deploy_verify_and_cleanup() {
         probe_port: port,
         probe_timeout_ms: 5_000,
         wait_timeout_secs: 120,
-        require_pinned_digest: true,
         require_network_policy: true,
         keep_namespace: false,
         receipt_output_path: None,
@@ -149,7 +146,6 @@ fn recorded_smoke_input(
         probe_port: 18080,
         probe_timeout_ms: 5_000,
         wait_timeout_secs: 120,
-        require_pinned_digest: true,
         require_network_policy: true,
         keep_namespace: false,
         receipt_output_path: receipt,

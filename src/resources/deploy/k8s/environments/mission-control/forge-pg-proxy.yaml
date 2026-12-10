@@ -1,10 +1,9 @@
 image: localhost/forge-base:rust-1.97.1-bookworm-v2
 role: pg-proxy
-# Fill from a reviewed main release and its binary checksum before applying.
+# Select the reviewed main release directory before applying.
 release:
   sourceRef: "refs/heads/main"
   commit: "48f17e71533d4337de8dbbe26de58061c55f329c"
-  sha256: "e8b515988ffcdb3b7d10e518450a9bee0d561201fab0f64a728af8e5c36a5319"
   binaryPath: "/opt/homelab-forge/releases/forge-runtime-48f17e71533d4337de8dbbe26de58061c55f329c/bin/forge-pg-proxy"
   buildUid: "7eb2ee35-0f3b-4c60-87be-43ade09530e7"
 postgres:

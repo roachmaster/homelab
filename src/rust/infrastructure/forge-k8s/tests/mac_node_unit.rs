@@ -297,7 +297,8 @@ fn checked_in_forge_mac_egress_chart_enforces_rbac_admission_job_and_optional_cr
 
     let values = std::fs::read_to_string(chart.join("values.yaml")).unwrap();
     assert!(!values.contains(":latest"));
-    assert!(values.contains("@sha256:"));
+    assert!(!values.contains("@sha256:"));
+    assert!(values.contains("roleImage: \"ghcr.io/homelab-forge/forge-mac-egress-role:v1\""));
     assert!(values.contains("automountServiceAccountToken: false"));
     assert!(values.contains("readOnlyRootFilesystem: true"));
     assert!(values.contains("job:\n  enabled: true"));

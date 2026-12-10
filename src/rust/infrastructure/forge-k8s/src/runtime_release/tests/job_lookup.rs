@@ -88,7 +88,7 @@ fn peer_job_uses_its_own_checkout_registry_and_target_at_the_verifiers_paths() {
         "metadata":{"uid":"isolated-build","annotations":{"forge.thedevex.com/source-commit":input.commit}},
         "status":{"conditions":[{"type":"Complete","status":"True"}]},
         "spec":{"template":{"spec":{"volumes":[{"name":"source","hostPath":{"path":"/mnt/data/homelab-build/isolated/source","type":"Directory"}},{"name":"output","hostPath":{"path":"/mnt/data/homelab-build/isolated/output","type":"Directory"}}],"containers":[{
-            "workingDir":super::PEER_SOURCE,"image":format!("localhost/forge-base@sha256:{}","a".repeat(64)),
+            "workingDir":super::PEER_SOURCE,"image":"localhost/forge-base:rust-1.97.1-bookworm-v2",
             "command":["/usr/local/cargo/bin/cargo"],"args":["build","--manifest-path","src/rust/ci/Cargo.toml","--locked","--offline","--release","-p","forge-ci","--bin","forge-ci-service"],
             "volumeMounts":[{"name":"source","mountPath":super::PEER_SOURCE,"readOnly":true},{"name":"output","mountPath":super::PEER_SCRATCH},{"name":"output","mountPath":super::PEER_CARGO,"subPath":"cargo"}],
             "env":[{"name":"CARGO_HOME","value":super::PEER_CARGO},{"name":"CARGO_TARGET_DIR","value":super::PEER_TARGET},{"name":"CARGO_BUILD_JOBS","value":"4"},{"name":"RUSTUP_HOME","value":"/usr/local/rustup"}]

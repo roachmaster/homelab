@@ -1,7 +1,6 @@
 agent: grok
 phase: baseline
 image: localhost/forge-base:rust-1.97.1-bookworm-v2
-cliSha256: 4a7e09e96ebdd84cb9ed132594a3f2221a3ab6c3408a9df75563cb1de1bfa993
 assignment: >-
   Implement one small coverage batch for src/rust/runtime/forge-work/publication on feature/grok.
   Read AGENTS.md and .agents/skills/improve-forge-coverage/SKILL.md.

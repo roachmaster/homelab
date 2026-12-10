@@ -3,7 +3,7 @@ postgres:
   database: homelab
   adminSecret: postgres
   adminPasswordKey: postgres-password
-  clientImage: docker.io/library/postgres@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+  clientImage: docker.io/library/postgres:18.7
   podLabels:
     app.kubernetes.io/name: postgres
     app.kubernetes.io/instance: postgres

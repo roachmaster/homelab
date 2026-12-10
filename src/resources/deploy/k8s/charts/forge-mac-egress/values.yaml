@@ -9,8 +9,8 @@ workloadServiceAccountName: mac-egress-workload
 automountServiceAccountToken: false
 readOnlyRootFilesystem: true
 
-# Declarative role placeholder pinned by immutable sha256 digest (no container pull occurs on mac-mini).
-roleImage: "ghcr.io/homelab-forge/forge-mac-egress-role@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Declarative role placeholder identified by version tag (no container pull occurs on mac-mini).
+roleImage: "ghcr.io/homelab-forge/forge-mac-egress-role:v1"
 
 # Comma-separated repository slugs configured on mac-mini (empty runs all node-configured repos).
 repos: "homelab,software-rf"

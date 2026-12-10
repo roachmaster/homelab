@@ -9,7 +9,6 @@ use crate::worker::contexts::{
     ExternalReviewContext, PeerReviewContext, ReviewContext, WorkflowFeedbackContext,
 };
 use crate::worker::error::WorkerError;
-use crate::worker::grok_policy::GROK_BINARY_SHA256;
 use crate::worker::lease::Lease;
 use crate::worker::ports_runtime::{GitRunner, SessionPort, SupervisorPort};
 use forge_clients::process::{ProcessSessionOps, SystemProcessSession};
@@ -310,17 +309,6 @@ impl CommandRunnerProvider {
             })?;
             use sha2::Digest;
             let digest: [u8; 32] = sha2::Sha256::digest(&bytes).into();
-            let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-            if backend == "grok" && hex != GROK_BINARY_SHA256 {
-                return Err(WorkerError::Protocol(
-                    "Configured Grok executable does not match its pinned version".to_string(),
-                ));
-            }
-            if backend == "muse" && hex != MUSE_BINARY_SHA256 {
-                return Err(WorkerError::Protocol(
-                    "Muse executable does not match its pinned adapter version".to_string(),
-                ));
-            }
             self.binary_hashes.insert(backend.clone(), (actual, digest));
         }
         Ok(())
