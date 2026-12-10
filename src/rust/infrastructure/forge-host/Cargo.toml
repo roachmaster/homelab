@@ -72,6 +72,11 @@ path = "src/host/bin/forge-gpu-worker.rs"
 required-features = ["host"]
 
 [[bin]]
+name = "forge-mac-drive-worker"
+path = "src/host/bin/forge-mac-drive-worker.rs"
+required-features = ["host"]
+
+[[bin]]
 name = "forge-publication-worker"
 path = "src/host/bin/forge-publication-worker.rs"
 required-features = ["host"]

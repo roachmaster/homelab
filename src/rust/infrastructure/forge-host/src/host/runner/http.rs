@@ -479,8 +479,8 @@ fn dispatch(
             let Some(service) = &services.drive_packets else {
                 return failed(api, Some(correlation), 503, "unavailable");
             };
-            match service.dispatch(route, correlation, command) {
-                Ok(accepted) => drive_packet::accepted_response(&accepted),
+            match service.dispatch_route(route, correlation, command) {
+                Ok(outcome) => drive_packet::dispatch_response(&outcome),
                 Err(error) => drive_packet::failed(Some(correlation), &error),
             }
         }
@@ -497,8 +497,9 @@ fn task_submit_route(method: &str, path: &str, headers: &Headers) -> bool {
 fn drive_packet_route(method: &str, path: &str, headers: &Headers) -> bool {
     method == "POST"
         && path == CANONICAL_DISPATCH
-        && dispatch_destination(headers).as_deref()
-            == Ok(drive_packet::DRIVE_PACKET_NOTIFY_DESTINATION)
+        && dispatch_destination(headers)
+            .ok()
+            .is_some_and(|dest| drive_packet::handles(&dest))
 }
 
 fn handle_connection(

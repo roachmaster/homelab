@@ -4,6 +4,7 @@
 //! cannot live inside the crates they compose.
 
 pub mod gpu_proxy;
+pub mod mac_drive;
 
 mod runner;
 mod workspace;

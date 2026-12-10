@@ -1,6 +1,10 @@
 //! Admitted Drive packet orchestration service backed by `KernelStoreRequest` (`PgKernelStore`
 //! in production, `MemoryKernelStore` in offline tests).
 
+use super::settlement_types::{
+    DrivePacketClaimDisposition, DrivePacketClaimInput, DrivePacketDispatchOutcome,
+    DrivePacketSettleInput, DrivePacketSettled,
+};
 use super::types::{
     DrivePacketAccepted, DrivePacketCommand, DrivePacketError, DrivePacketManifest,
     DrivePacketNotifyInput, DrivePacketRoute, DRIVE_PACKET_MEDIA_TYPE, MAC_DRIVE_INGEST_PROFILE,
@@ -19,27 +23,86 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 /// Fixed UUIDv5 namespace isolating Drive packet correlation and sub-event identities.
-const DRIVE_PACKET_NAMESPACE: Uuid = Uuid::from_bytes([
+pub(crate) const DRIVE_PACKET_NAMESPACE: Uuid = Uuid::from_bytes([
     0x6a, 0x41, 0xd8, 0x92, 0x5c, 0x1e, 0x4b, 0x73, 0x9f, 0x24, 0x3b, 0x87, 0xc0, 0x55, 0xe1, 0x19,
 ]);
 
-/// Object-safe port consumed by the runner's `/forge/v1/dispatch` router.
+/// Object-safe port consumed by the runner's `/forge/v1/dispatch` router and worker clients.
 pub trait DrivePacketDispatchPort: Send + Sync {
+    /// Admit a `drive.packet.notify` command (Slice A compatibility surface).
     fn dispatch(
         &self,
         route: DrivePacketRoute,
         correlation: &str,
         command: DrivePacketCommand,
     ) -> Result<DrivePacketAccepted, DrivePacketError>;
+
+    /// Dispatch any `DrivePacketRoute` (`Notify`, `Claim`, or `Settle`).
+    fn dispatch_route(
+        &self,
+        route: DrivePacketRoute,
+        correlation: &str,
+        command: DrivePacketCommand,
+    ) -> Result<DrivePacketDispatchOutcome, DrivePacketError> {
+        match (route, command) {
+            (DrivePacketRoute::Notify, cmd @ DrivePacketCommand::Notify(_)) => self
+                .dispatch(route, correlation, cmd)
+                .map(DrivePacketDispatchOutcome::Notified),
+            (DrivePacketRoute::Claim, DrivePacketCommand::Claim(input)) => {
+                if input.request_id != correlation {
+                    return Err(DrivePacketError::invalid(
+                        "command request_id disagrees with Forge-Request-Id",
+                    ));
+                }
+                let request_id = input.request_id.clone();
+                let disposition = self.claim(input)?;
+                Ok(DrivePacketDispatchOutcome::Claimed {
+                    request_id,
+                    disposition,
+                })
+            }
+            (DrivePacketRoute::Settle, DrivePacketCommand::Settle(input)) => {
+                if input.request_id != correlation {
+                    return Err(DrivePacketError::invalid(
+                        "command request_id disagrees with Forge-Request-Id",
+                    ));
+                }
+                self.settle(input).map(DrivePacketDispatchOutcome::Settled)
+            }
+            _ => Err(DrivePacketError::invalid(
+                "command variant disagrees with selected DrivePacketRoute",
+            )),
+        }
+    }
+
+    /// Durably claim a `mac.drive.ingest` orchestration and load its verified manifest.
+    fn claim(
+        &self,
+        _input: DrivePacketClaimInput,
+    ) -> Result<DrivePacketClaimDisposition, DrivePacketError> {
+        Err(DrivePacketError::Unavailable(
+            "drive packet claim is not supported by this dispatch port".into(),
+        ))
+    }
+
+    /// Settle a leased `mac.drive.ingest` orchestration and enqueue `FORGE_WORKSPACES` on `main`.
+    fn settle(
+        &self,
+        _input: DrivePacketSettleInput,
+    ) -> Result<DrivePacketSettled, DrivePacketError> {
+        Err(DrivePacketError::Unavailable(
+            "drive packet settle is not supported by this dispatch port".into(),
+        ))
+    }
 }
 
-/// Capability service committing orchestration head, `seq = 1` sub-event, manifest artifact,
-/// and JetStream outbox wakeup in a single `KernelStoreRequest::Start` transaction.
+/// Capability service committing orchestration head, sub-events, immutable manifest/receipt
+/// artifacts, and JetStream outbox wakeups in atomic `KernelStoreRequest` transactions.
 pub struct DrivePacketService<S> {
-    owner_id: String,
-    allowed_projects: BTreeSet<String>,
-    store: S,
-    clock_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
+    pub(crate) owner_id: String,
+    pub(crate) allowed_projects: BTreeSet<String>,
+    pub(crate) store: S,
+    pub(crate) clock_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
 impl<S> DrivePacketService<S> {
@@ -107,7 +170,26 @@ where
                 let input = raw.normalize_and_validate()?;
                 self.admit_notify(input)
             }
+            _ => Err(DrivePacketError::invalid(
+                "dispatch() accepts only DrivePacketRoute::Notify; use dispatch_route()",
+            )),
         }
+    }
+
+    fn claim(
+        &self,
+        input: DrivePacketClaimInput,
+    ) -> Result<DrivePacketClaimDisposition, DrivePacketError> {
+        let input = input.normalize_and_validate()?;
+        self.admit_claim(input)
+    }
+
+    fn settle(
+        &self,
+        input: DrivePacketSettleInput,
+    ) -> Result<DrivePacketSettled, DrivePacketError> {
+        let input = input.normalize_and_validate()?;
+        self.admit_settle(input)
     }
 }
 
@@ -245,8 +327,8 @@ where
     }
 }
 
-fn derive_uuid(scope: &str, owner: &str, project_alias: &str, idempotency_key: &str) -> Uuid {
-    let material = format!("{scope}\0{owner}\0{project_alias}\0{idempotency_key}");
+pub(crate) fn derive_uuid(scope: &str, owner: &str, subject: &str, idempotency_key: &str) -> Uuid {
+    let material = format!("{scope}\0{owner}\0{subject}\0{idempotency_key}");
     Uuid::new_v5(&DRIVE_PACKET_NAMESPACE, material.as_bytes())
 }
 
@@ -289,7 +371,7 @@ fn build_metadata(
     meta
 }
 
-fn map_kernel_error(error: KernelError) -> DrivePacketError {
+pub(crate) fn map_kernel_error(error: KernelError) -> DrivePacketError {
     match error {
         KernelError::Validation(msg) | KernelError::PayloadCodec(msg) => {
             DrivePacketError::invalid(msg)

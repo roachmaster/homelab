@@ -1,8 +1,14 @@
-//! Finite domain types and strict validation rules for Google Drive packet ingress.
+//! Finite domain types and strict validation rules for Google Drive packet ingress and settlement.
 
+use super::settlement_types::{DrivePacketClaimInput, DrivePacketSettleInput};
 use serde_json::{Map, Value};
 use std::fmt;
+pub use uuid::Uuid as DrivePacketUuid;
 use uuid::Uuid;
+
+pub fn fresh_drive_uuid() -> DrivePacketUuid {
+    Uuid::new_v4()
+}
 
 pub const DRIVE_PACKET_NOTIFY_DESTINATION: &str = "drive.packet.notify";
 pub const DRIVE_PACKET_MEDIA_TYPE: &str = "application/vnd.forge.drive-packet.v1+json";
@@ -15,6 +21,8 @@ pub const MAX_REQUEST_BYTES: usize = 32 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrivePacketRoute {
     Notify,
+    Claim,
+    Settle,
 }
 
 /// Finite packet classification telling the Mac mini ingest worker which flow to run.
@@ -42,6 +50,14 @@ impl DrivePacketKind {
         }
     }
 
+    pub const fn terminal_stage(self) -> &'static str {
+        match self {
+            Self::Plan => "drive.plan_ingested",
+            Self::CandidateTest => "drive.candidate_tested",
+            Self::PullRequest => "drive.pull_request_pushed",
+        }
+    }
+
     pub const fn requires_code_target(self) -> bool {
         matches!(self, Self::CandidateTest | Self::PullRequest)
     }
@@ -60,6 +76,8 @@ impl DrivePacketKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DrivePacketCommand {
     Notify(DrivePacketNotifyInput),
+    Claim(DrivePacketClaimInput),
+    Settle(DrivePacketSettleInput),
 }
 
 /// Validated notification input admitted onto `forge_kernel`.
@@ -99,6 +117,24 @@ pub struct DrivePacketManifest {
 }
 
 impl DrivePacketManifest {
+    /// Select the primary hashed artifact basename verified against `packet_sha256`.
+    pub fn primary_file_name(&self) -> Result<&str, DrivePacketError> {
+        let selected = match self.packet_kind {
+            DrivePacketKind::Plan => self
+                .manifest_file_name
+                .as_deref()
+                .or(self.patch_file_name.as_deref())
+                .or(self.bundle_file_name.as_deref()),
+            DrivePacketKind::CandidateTest | DrivePacketKind::PullRequest => self
+                .patch_file_name
+                .as_deref()
+                .or(self.bundle_file_name.as_deref()),
+        };
+        selected.ok_or_else(|| {
+            DrivePacketError::invalid("manifest has no primary artifact file basename to verify")
+        })
+    }
+
     /// Encode deterministically (BTree-ordered `serde_json::Map` keys) for SHA-256 addressing.
     pub fn to_json_bytes(&self) -> Result<Vec<u8>, DrivePacketError> {
         let mut map = Map::new();
@@ -157,6 +193,10 @@ impl DrivePacketManifest {
             .map_err(|_| DrivePacketError::invalid("manifest is not valid UTF-8"))?;
         let val = crate::strict_json::parse_strict(text)
             .map_err(|_| DrivePacketError::invalid("manifest is not strict JSON"))?;
+        Self::from_json_value(&val)
+    }
+
+    pub fn from_json_value(val: &Value) -> Result<Self, DrivePacketError> {
         let obj = val
             .as_object()
             .ok_or_else(|| DrivePacketError::invalid("manifest must be a JSON object"))?;
@@ -343,7 +383,7 @@ impl DrivePacketNotifyInput {
     }
 }
 
-fn opt_json_str(value: Option<&str>) -> Value {
+pub(crate) fn opt_json_str(value: Option<&str>) -> Value {
     match value {
         Some(s) => Value::String(s.to_string()),
         None => Value::Null,
@@ -371,7 +411,7 @@ fn opt_manifest_str(
     }
 }
 
-fn valid_alias(value: &str, max_len: usize) -> bool {
+pub(crate) fn valid_alias(value: &str, max_len: usize) -> bool {
     !value.is_empty()
         && value.len() <= max_len
         && value
@@ -404,7 +444,7 @@ fn valid_relative_drive_path(path: &str) -> bool {
         })
 }
 
-fn valid_file_basename(name: &str) -> bool {
+pub(crate) fn valid_file_basename(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 192
         && name != "."
@@ -415,7 +455,7 @@ fn valid_file_basename(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-fn valid_git_branch(branch: &str) -> bool {
+pub(crate) fn valid_git_branch(branch: &str) -> bool {
     !branch.is_empty()
         && branch.len() <= 128
         && !branch.starts_with('/')
@@ -435,7 +475,7 @@ fn valid_git_branch(branch: &str) -> bool {
         })
 }
 
-fn valid_idempotency_key(value: &str) -> bool {
+pub(crate) fn valid_idempotency_key(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value
@@ -443,7 +483,11 @@ fn valid_idempotency_key(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'/' | b'-'))
 }
 
-fn normalize_hex(raw: &str, expected_len: usize, field: &str) -> Result<String, DrivePacketError> {
+pub(crate) fn normalize_hex(
+    raw: &str,
+    expected_len: usize,
+    field: &str,
+) -> Result<String, DrivePacketError> {
     if raw.len() != expected_len || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(DrivePacketError::invalid(format!(
             "{field} must be a {expected_len}-character hex digest"
