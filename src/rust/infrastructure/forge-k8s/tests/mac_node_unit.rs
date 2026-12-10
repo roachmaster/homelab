@@ -40,8 +40,8 @@ fn repo_root() -> PathBuf {
 
 fn valid_sample_config() -> MacNodeConfig {
     MacNodeConfig {
-        api_server_url: "https://192.168.4.162:6443".to_string(),
-        mac_base_path: PathBuf::from("/Users/leonardo"),
+        api_server_url: "https://198.51.100.10:6443".to_string(),
+        mac_base_path: PathBuf::from("/Users/example-operator"),
         volume_base_path: PathBuf::from("/Volumes/ForgeSSD"),
         ca_cert_path: PathBuf::from(".config/forge-mac-node/k3s-ca.crt"),
         bearer_token_path: PathBuf::from(".config/forge-mac-node/mac-mini.token"),
@@ -62,14 +62,14 @@ fn valid_sample_config() -> MacNodeConfig {
         repos: vec![
             MacRepoEgressConfig {
                 name: "homelab".to_string(),
-                remote_url: "git@github.com:roachmaster/homelab.git".to_string(),
+                remote_url: "git@github.com:<GITHUB_OWNER>/homelab.git".to_string(),
                 mirror_path: PathBuf::from("ide/mirrors/homelab.git"),
                 ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_homelab_ed25519"),
                 known_hosts_path: PathBuf::from(".ssh/known_hosts"),
             },
             MacRepoEgressConfig {
                 name: "software-rf".to_string(),
-                remote_url: "git@github.com:roachmaster/software-rf.git".to_string(),
+                remote_url: "git@github.com:<GITHUB_OWNER>/software-rf.git".to_string(),
                 mirror_path: PathBuf::from("ide/mirrors/software-rf.git"),
                 ssh_deploy_key_path: PathBuf::from(".ssh/forge_mac_egress_software_rf_ed25519"),
                 known_hosts_path: PathBuf::from(".ssh/known_hosts"),
@@ -88,11 +88,11 @@ fn mac_node_example_yaml_validates_and_enforces_per_repo_ssh_deploy_key_rules() 
     // Base path + relative path resolution for Mac-local and external-volume paths.
     assert_eq!(
         parsed.resolved_ca_cert_path(),
-        PathBuf::from("/Users/leonardo/.config/forge-mac-node/k3s-ca.crt")
+        PathBuf::from("/Users/example-operator/.config/forge-mac-node/k3s-ca.crt")
     );
     assert_eq!(
         parsed.resolved_bearer_token_path(),
-        PathBuf::from("/Users/leonardo/.config/forge-mac-node/mac-mini.token")
+        PathBuf::from("/Users/example-operator/.config/forge-mac-node/mac-mini.token")
     );
     assert_eq!(
         parsed.resolved_outbox_dir(),
@@ -108,11 +108,11 @@ fn mac_node_example_yaml_validates_and_enforces_per_repo_ssh_deploy_key_rules() 
     );
     assert_eq!(
         parsed.resolved_repo_ssh_deploy_key_path(&parsed.repos[0]),
-        PathBuf::from("/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519")
+        PathBuf::from("/Users/example-operator/.ssh/forge_mac_egress_homelab_ed25519")
     );
     assert_eq!(
         parsed.resolved_repo_known_hosts_path(&parsed.repos[0]),
-        PathBuf::from("/Users/leonardo/.ssh/known_hosts")
+        PathBuf::from("/Users/example-operator/.ssh/known_hosts")
     );
 
     // Missing ssh_deploy_key_path in YAML must fail deserialization immediately.
@@ -451,15 +451,15 @@ fn checked_in_launchdaemon_plist_enforces_tn3179_system_daemon_and_outbox_pathst
     let raw = std::fs::read_to_string(&plist_path).expect("LaunchDaemon plist example must exist");
 
     // Must run as UID 0 root system LaunchDaemon (no UserName/GroupName/InitGroups so macOS TN3179
-    // allows LAN access), target /usr/local/bin/forge-mac-node, use expanded absolute paths
-    // (no `~`), and gate KeepAlive PathState on /Volumes/ForgeSSD/ide/bundles.
+    // allows LAN access), target /usr/local/bin/forge-mac-node, use expanded/templated paths
+    // (no `~`), and gate KeepAlive PathState on the templated outbox directory.
     assert!(raw.contains("<string>com.forgelab.forge-mac-node</string>"));
     assert!(!raw.contains("<key>UserName</key>"));
     assert!(!raw.contains("<key>GroupName</key>"));
     assert!(!raw.contains("<key>InitGroups</key>"));
     assert!(raw.contains("<string>/usr/local/bin/forge-mac-node</string>"));
     assert!(raw.contains("<key>PathState</key>"));
-    assert!(raw.contains("<key>/Volumes/ForgeSSD/ide/bundles</key>\n      <true/>"));
+    assert!(raw.contains("<key>__FORGE_OUTBOX_DIR__</key>\n      <true/>"));
     assert!(!raw.contains("~/."));
     assert!(!raw.contains("LaunchAgents"));
 }
