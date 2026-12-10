@@ -2,14 +2,15 @@
 //!
 //! Owns role-scoped `PgSession` factories over the embedded `/run/postgresql` sidecar,
 //! verifies migration catalog / ACL / RLS boundaries, drives inbound `WorkApiService`
-//! commands, pumps `OutboxRelay` and `consume_advisory` turns, exercises `PgKernelStore`,
-//! and produces authoritative `TaskDbSnapshot` observations without raw driver dials.
+//! commands, pumps dual `PgKernelOutbox` + `PgOutbox` and `consume_advisory` turns,
+//! exercises `PgKernelStore`, and verifies Slice 2 single-transaction dual-write parity.
 
 use crate::boot::delivery_advisory::{consume_advisory, AdvisoryPull};
 use crate::boot::rc_db_audit;
+use crate::boot::rc_kernel_verifier::{self, DualOutboxReceipt, KernelLineageSnapshot};
 use crate::boot::runner_composition::create_work_service;
 use crate::jetstream_outbox::{PgDeliveryAlerts, PgOutbox};
-use crate::{AdvertisedProfile, AdvertisedProject, PgConfig, PgSession, WorkerApi};
+use crate::{AdvertisedProfile, AdvertisedProject, PgConfig, PgKernelOutbox, PgSession, WorkerApi};
 use forge_core::io_client::IoClient;
 use forge_work::event_delivery::{
     DeliveryError, DeliveryEvent, OutboxRelay, OutboxRequest, OutboxResponse, PublishReceipt,
@@ -203,6 +204,13 @@ pub fn default_rc_work_config(owner: &str) -> WorkApiConfig {
                 "resource_profile": "forge-coding-v10",
                 "branch": "feature/codex",
                 "execution_enabled": true
+            },
+            "muse-primary": {
+                "backend": "codex",
+                "model": "gpt-5",
+                "resource_profile": "forge-coding-v10",
+                "branch": "feature/muse",
+                "execution_enabled": true
             }
         }
     }))
@@ -218,6 +226,33 @@ impl IoClient for OutboxRef<'_> {
 
     fn execute(&self, request: OutboxRequest) -> Result<OutboxResponse, DeliveryError> {
         self.0.execute(request)
+    }
+}
+
+struct KernelOutboxRef<'a>(&'a PgKernelOutbox);
+
+impl IoClient for KernelOutboxRef<'_> {
+    type Request = OutboxRequest;
+    type Response = OutboxResponse;
+    type Error = DeliveryError;
+
+    fn execute(&self, request: OutboxRequest) -> Result<OutboxResponse, DeliveryError> {
+        self.0.execute(request)
+    }
+}
+
+struct PublisherRef<'a, P>(&'a P);
+
+impl<P> IoClient for PublisherRef<'_, P>
+where
+    P: IoClient<Request = DeliveryEvent, Response = PublishReceipt, Error = DeliveryError>,
+{
+    type Request = DeliveryEvent;
+    type Response = PublishReceipt;
+    type Error = DeliveryError;
+
+    fn execute(&self, event: DeliveryEvent) -> Result<PublishReceipt, DeliveryError> {
+        self.0.execute(event)
     }
 }
 
@@ -238,13 +273,14 @@ pub struct DbTestDriver {
     target: RcSmokeTarget,
     work_config: WorkApiConfig,
     work_service: Arc<WorkApiService>,
+    kernel_outbox: PgKernelOutbox,
     task_outbox: PgOutbox,
     workspace_outbox: PgOutbox,
 }
 
 impl DbTestDriver {
     /// Connect fail-closed to `target`, enroll `target.owner` in `jetstream_relay_owners`,
-    /// and construct the inbound `WorkApiService` and relay outboxes.
+    /// and construct the inbound `WorkApiService` and dual (`PgKernelOutbox` + `PgOutbox`) relays.
     pub fn connect(target: RcSmokeTarget) -> Result<Self, String> {
         let mut admin = PgSession::connect(target.role_config("postgres"))
             .map_err(|e| format!("connect postgres over `{}`: {e}", target.socket_dir))?;
@@ -265,9 +301,32 @@ impl DbTestDriver {
             target,
             work_config,
             work_service: runner.service,
+            kernel_outbox: PgKernelOutbox::new(relay_pg.clone()),
             task_outbox: PgOutbox::new(relay_pg.clone()),
             workspace_outbox: PgOutbox::new(relay_pg).workspace_wakeups(),
         })
+    }
+
+    /// Fence `forge_agent.jetstream_relay_owners` exclusively to `self.owner()` during
+    /// serialized multi-test runs so cross-tenant unpumped outbox rows cannot interleave.
+    pub fn isolate_relay_owner(&self) -> Result<(), String> {
+        let mut admin =
+            PgSession::connect(self.target.role_config("postgres")).map_err(|e| e.to_string())?;
+        let owner = self.owner();
+        admin
+            .in_tx(|tx| {
+                tx.execute_count(
+                    "DELETE FROM forge_agent.jetstream_relay_owners WHERE owner_id <> $1",
+                    &[&owner],
+                )?;
+                tx.execute_count(
+                    "INSERT INTO forge_agent.jetstream_relay_owners (owner_id) \
+                     VALUES ($1) ON CONFLICT DO NOTHING",
+                    &[&owner],
+                )?;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())
     }
 
     pub fn target(&self) -> &RcSmokeTarget {
@@ -289,8 +348,8 @@ impl DbTestDriver {
     }
 
     pub fn grant_worker(&self, profile: &str, modes: &[&str]) -> Result<(), String> {
-        let mut admin = PgSession::connect(self.target.role_config("postgres"))
-            .map_err(|e| e.to_string())?;
+        let mut admin =
+            PgSession::connect(self.target.role_config("postgres")).map_err(|e| e.to_string())?;
         let worker_role = "forge_coding_worker";
         let owner = self.owner();
         let project = "homelab";
@@ -465,6 +524,83 @@ impl DbTestDriver {
             .unwrap_or(expected_revision + 1))
     }
 
+    /// Issue `ReviewDecision::RetryInfrastructure`, appending a successor review row and
+    /// spawning a second `LifecycleKind::PeerReview` child orchestration under `task_id`.
+    pub fn decide_review_retry_infra(
+        &self,
+        task_id: Uuid,
+        expected_revision: i64,
+        review_id: Uuid,
+        profile: &str,
+        idempotency_key: &str,
+    ) -> Result<Uuid, String> {
+        let req_id = format!("req-{idempotency_key}");
+        let cmd = decode(
+            WorkDestination::ReviewDecide,
+            &req_id,
+            &json!({
+                "kind": "work_review_decide",
+                "request_id": req_id,
+                "project_alias": "homelab",
+                "task_id": task_id.to_string(),
+                "expected_revision": expected_revision,
+                "idempotency_key": idempotency_key,
+                "note": "Retry peer review after transient infrastructure handoff",
+                "review_id": review_id.to_string(),
+                "decision": "retry_infrastructure",
+                "agent_profile": profile,
+                "findings": []
+            }),
+        )
+        .map_err(|e| format!("decode review retry_infrastructure: {e:?}"))?;
+        let (_, reply) = self
+            .work_service
+            .dispatch(WorkDestination::ReviewDecide, &req_id, cmd, None)
+            .map_err(|e| format!("dispatch review retry_infrastructure: {e:?}"))?;
+        reply["event"]["review_id"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .ok_or_else(|| format!("missing successor review_id in {reply}"))
+    }
+
+    /// Issue `ReviewDecision::Escalate`, transitioning the parent `CodingTask` orchestration
+    /// to `OrchestrationStatus::Escalated`.
+    pub fn decide_review_escalate(
+        &self,
+        task_id: Uuid,
+        expected_revision: i64,
+        review_id: Uuid,
+        profile: &str,
+        idempotency_key: &str,
+    ) -> Result<i64, String> {
+        let req_id = format!("req-{idempotency_key}");
+        let cmd = decode(
+            WorkDestination::ReviewDecide,
+            &req_id,
+            &json!({
+                "kind": "work_review_decide",
+                "request_id": req_id,
+                "project_alias": "homelab",
+                "task_id": task_id.to_string(),
+                "expected_revision": expected_revision,
+                "idempotency_key": idempotency_key,
+                "note": "Escalate task to operator handoff after review verdict",
+                "review_id": review_id.to_string(),
+                "decision": "escalate",
+                "agent_profile": profile,
+                "findings": []
+            }),
+        )
+        .map_err(|e| format!("decode review escalate: {e:?}"))?;
+        let (_, reply) = self
+            .work_service
+            .dispatch(WorkDestination::ReviewDecide, &req_id, cmd, None)
+            .map_err(|e| format!("dispatch review escalate: {e:?}"))?;
+        Ok(reply["event"]["revision"]
+            .as_i64()
+            .unwrap_or(expected_revision + 1))
+    }
+
     pub fn cancel_task(
         &self,
         task_id: Uuid,
@@ -524,8 +660,8 @@ impl DbTestDriver {
         root_task_id: Uuid,
         merge_commit: &str,
     ) -> Result<(), String> {
-        let mut admin = PgSession::connect(self.target.role_config("postgres"))
-            .map_err(|e| e.to_string())?;
+        let mut admin =
+            PgSession::connect(self.target.role_config("postgres")).map_err(|e| e.to_string())?;
         let owner = self.owner();
         let tree_sha = "f".repeat(40);
         admin
@@ -541,7 +677,7 @@ impl DbTestDriver {
             .map_err(|e| format!("seed post_merge_verifications: {e}"))
     }
 
-    /// Pump pending `FORGE_TASKS` outbox wakeups to `publisher` and confirm receipts in DB.
+    /// Pump pending legacy `forge_agent.jetstream_outbox` `FORGE_TASKS` wakeups to `publisher`.
     pub fn pump_task_outbox<P>(&self, publisher: P, limit: usize) -> Result<usize, String>
     where
         P: IoClient<Request = DeliveryEvent, Response = PublishReceipt, Error = DeliveryError>,
@@ -550,10 +686,46 @@ impl DbTestDriver {
         relay.run_once(limit).map_err(|e| e.to_string())
     }
 
-    /// Prune confirmed `FORGE_TASKS` outbox rows as `forge_event_relay`.
+    /// Prune confirmed legacy `FORGE_TASKS` outbox rows as `forge_event_relay`.
     pub fn prune_confirmed_task_outbox(&self, limit: usize) -> Result<usize, String> {
         let relay = OutboxRelay::new(OutboxRef(&self.task_outbox), NoopPublisher);
         relay.prune_confirmed(limit).map_err(|e| e.to_string())
+    }
+
+    /// Pump pending `forge_kernel.outbox` `FORGE_TASKS` wakeups via `PgKernelOutbox`.
+    pub fn pump_kernel_task_outbox<P>(&self, publisher: P, limit: usize) -> Result<usize, String>
+    where
+        P: IoClient<Request = DeliveryEvent, Response = PublishReceipt, Error = DeliveryError>,
+    {
+        let relay = OutboxRelay::new(KernelOutboxRef(&self.kernel_outbox), publisher);
+        relay.run_once(limit).map_err(|e| e.to_string())
+    }
+
+    /// Prune confirmed `forge_kernel.outbox` rows via `PgKernelOutbox`.
+    pub fn prune_confirmed_kernel_outbox(&self, limit: usize) -> Result<usize, String> {
+        let relay = OutboxRelay::new(KernelOutboxRef(&self.kernel_outbox), NoopPublisher);
+        relay.prune_confirmed(limit).map_err(|e| e.to_string())
+    }
+
+    /// Pump and prune BOTH `PgKernelOutbox` and `PgOutbox` in `forge-event-relay` order.
+    pub fn pump_dual_task_outbox<P>(
+        &self,
+        publisher: P,
+        limit: usize,
+    ) -> Result<DualOutboxReceipt, String>
+    where
+        P: IoClient<Request = DeliveryEvent, Response = PublishReceipt, Error = DeliveryError>,
+    {
+        let kernel_published = self.pump_kernel_task_outbox(PublisherRef(&publisher), limit)?;
+        let legacy_published = self.pump_task_outbox(PublisherRef(&publisher), limit)?;
+        let kernel_pruned = self.prune_confirmed_kernel_outbox(limit)?;
+        let legacy_pruned = self.prune_confirmed_task_outbox(limit)?;
+        Ok(DualOutboxReceipt {
+            kernel_published,
+            legacy_published,
+            kernel_pruned,
+            legacy_pruned,
+        })
     }
 
     /// Pump pending `FORGE_WORKSPACES` merge wakeups to `publisher` and confirm receipts in DB.
@@ -610,8 +782,8 @@ impl DbTestDriver {
             .map(Vec::len)
             .unwrap_or(0);
 
-        let mut admin = PgSession::connect(self.target.role_config("postgres"))
-            .map_err(|e| e.to_string())?;
+        let mut admin =
+            PgSession::connect(self.target.role_config("postgres")).map_err(|e| e.to_string())?;
         let owner = self.owner();
         let attempt_count: i64 = admin
             .call_scalar(
@@ -633,9 +805,7 @@ impl DbTestDriver {
             .map_err(|e| e.to_string())?;
         let mut published_outbox_sequences = Vec::with_capacity(outbox_rows.len());
         for row in &outbox_rows {
-            let seq: Option<i64> = row
-                .try_get("stream_sequence")
-                .map_err(|e| e.to_string())?;
+            let seq: Option<i64> = row.try_get("stream_sequence").map_err(|e| e.to_string())?;
             if let Some(s) = seq {
                 published_outbox_sequences.push(s);
             }
@@ -670,6 +840,18 @@ impl DbTestDriver {
             delivery_alerts,
             publication_rows,
         })
+    }
+
+    /// Load parent `CodingTask`, child `PeerReview` timelines, and verified artifact digests.
+    pub fn inspect_kernel_lineage(&self, task_id: Uuid) -> Result<KernelLineageSnapshot, String> {
+        rc_kernel_verifier::inspect_kernel_lineage(&self.target, task_id)
+    }
+
+    /// Assert 1-to-1 status, child-review, frozen-policy, and artifact parity across
+    /// `forge_agent` and `forge_kernel` for `task_id`.
+    pub fn assert_dual_write_parity(&self, task_id: Uuid) -> Result<KernelLineageSnapshot, String> {
+        let legacy = self.inspect_task(task_id)?;
+        rc_kernel_verifier::assert_dual_write_parity(&self.target, &legacy)
     }
 
     /// Exercise `forge_kernel` (`0083`/`0084`) end-to-end `ReleasePromotion` FSM and outbox saga.
