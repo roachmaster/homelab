@@ -1,0 +1,622 @@
+//! Production PostgreSQL `IoClient` adapter (`PgKernelStore`) for `forge_kernel`.
+
+use super::kernel_store_rows::{
+    decode_head, decode_outbox, decode_sub_event, map_adapter_err, ms_to_utc,
+};
+use crate::boot::native_transactions;
+use crate::config::PgConfig;
+use crate::error::AdapterError;
+use crate::io_client::{execute_transaction, TransactionClient, TransactionMode};
+use crate::tx::Tx;
+use forge_core::io_client::IoClient;
+use forge_work::kernel::{
+    evaluate_start, evaluate_transition, ArtifactBlob, ClaimSpec, CommittedEvent, KernelError,
+    KernelStoreRequest, KernelStoreResponse, OrchestrationHead, OutboxWakeup, SubEventRecord,
+    TransitionAction, TransitionCommand, VisibilityBoundary,
+};
+use std::sync::Arc;
+use uuid::Uuid;
+
+const MAX_OUTBOX_BATCH: usize = 256;
+
+const HEAD_COLUMNS: &str = "correlation_id, parent_correlation_id, owner_id, project_alias, \
+    lifecycle_kind, visibility_boundary, current_stage, status, assigned_queue, lease_holder, \
+    lease_token, lease_expires_at, version, last_seq, policy_digest, overview, created_at, \
+    updated_at, completed_at";
+
+const SUB_EVENT_COLUMNS: &str = "correlation_id, seq, sub_event_id, node_role, node_kind, \
+    node_name, actor_id, idempotency_key, causation_ids, artifact_sha256, payload, created_at";
+
+/// ACID PostgreSQL `IoClient` backing `forge_work::kernel` over `forge_kernel.*`.
+#[derive(Clone)]
+pub struct PgKernelStore {
+    owner_id: String,
+    visibility_boundary: VisibilityBoundary,
+    transactions: Arc<dyn TransactionClient>,
+}
+
+impl PgKernelStore {
+    pub fn new(config: PgConfig, visibility_boundary: VisibilityBoundary) -> Self {
+        let owner_id = config.owner.clone();
+        Self {
+            owner_id,
+            visibility_boundary,
+            transactions: native_transactions(config),
+        }
+    }
+
+    pub fn with_transactions(
+        owner_id: impl Into<String>,
+        visibility_boundary: VisibilityBoundary,
+        transactions: Arc<dyn TransactionClient>,
+    ) -> Self {
+        Self {
+            owner_id: owner_id.into(),
+            visibility_boundary,
+            transactions,
+        }
+    }
+
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+
+    pub const fn visibility_boundary(&self) -> VisibilityBoundary {
+        self.visibility_boundary
+    }
+
+    /// Execute one ACID SQL transaction, rolling back on any `KernelError` or `AdapterError`.
+    fn run_tx<T>(
+        &self,
+        body: impl FnOnce(&mut Tx<'_, '_>) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        let owner = self.owner_id.clone();
+        let boundary = self.visibility_boundary.as_str();
+        let mut domain_error: Option<KernelError> = None;
+        let outcome = execute_transaction(
+            self.transactions.as_ref(),
+            TransactionMode::Default,
+            |tx| {
+                tx.call_void(
+                    "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                            pg_catalog.set_config('forge.kernel_boundary', $2, true)",
+                    &[&owner, &boundary],
+                )?;
+                match body(tx) {
+                    Ok(val) => Ok(val),
+                    Err(kerr) => {
+                        let msg = kerr.to_string();
+                        domain_error = Some(kerr);
+                        Err(AdapterError::OutcomeConflict(msg))
+                    }
+                }
+            },
+        );
+        if let Some(kerr) = domain_error {
+            return Err(kerr);
+        }
+        outcome.map_err(map_adapter_err)
+    }
+
+    fn insert_artifact_tx(tx: &mut Tx<'_, '_>, art: &ArtifactBlob) -> Result<(), KernelError> {
+        art.validate()?;
+        let byte_len = i32::try_from(art.body.len())
+            .map_err(|_| KernelError::Validation("artifact size overflow".into()))?;
+        tx.execute_count(
+            "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT (sha256) DO NOTHING",
+            &[&art.sha256, &art.media_type, &byte_len, &art.body],
+        )
+        .map_err(map_adapter_err)?;
+        Ok(())
+    }
+
+    fn insert_sub_event_tx(tx: &mut Tx<'_, '_>, ev: &SubEventRecord) -> Result<(), KernelError> {
+        let created_at = ms_to_utc(ev.created_at_ms)?;
+        let role = ev.node_role.as_str();
+        let payload_json = ev.payload.to_json_value();
+        tx.execute_count(
+            "INSERT INTO forge_kernel.sub_events ( \
+                correlation_id, seq, sub_event_id, node_role, node_kind, node_name, actor_id, \
+                idempotency_key, causation_ids, artifact_sha256, payload, created_at \
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+            &[
+                &ev.correlation_id,
+                &ev.seq,
+                &ev.sub_event_id,
+                &role,
+                &ev.node_kind,
+                &ev.node_name,
+                &ev.actor_id,
+                &ev.idempotency_key,
+                &ev.causation_ids,
+                &ev.artifact_sha256,
+                &payload_json,
+                &created_at,
+            ],
+        )
+        .map_err(map_adapter_err)?;
+        Ok(())
+    }
+
+    fn insert_outbox_tx(
+        tx: &mut Tx<'_, '_>,
+        owner_id: &str,
+        correlation_id: Uuid,
+        sub_event_id: Uuid,
+        wakeup: &OutboxWakeup,
+        now_unix_ms: i64,
+    ) -> Result<(), KernelError> {
+        wakeup.validate()?;
+        let created_at = ms_to_utc(now_unix_ms)?;
+        tx.execute_count(
+            "INSERT INTO forge_kernel.outbox ( \
+                owner_id, correlation_id, sub_event_id, stream_name, subject, payload, created_at \
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            &[
+                &owner_id,
+                &correlation_id,
+                &sub_event_id,
+                &wakeup.stream_name,
+                &wakeup.subject,
+                &wakeup.payload,
+                &created_at,
+            ],
+        )
+        .map_err(map_adapter_err)?;
+        Ok(())
+    }
+
+    fn load_head_tx(
+        tx: &mut Tx<'_, '_>,
+        correlation_id: Uuid,
+        for_update: bool,
+    ) -> Result<Option<OrchestrationHead>, KernelError> {
+        let lock = if for_update { " FOR UPDATE" } else { "" };
+        let sql = format!(
+            "SELECT {HEAD_COLUMNS} FROM forge_kernel.orchestrations WHERE correlation_id = $1{lock}"
+        );
+        let rows = tx
+            .query_rows(&sql, &[&correlation_id])
+            .map_err(map_adapter_err)?;
+        rows.first().map(decode_head).transpose()
+    }
+
+    fn find_event_by_idempotency_tx(
+        tx: &mut Tx<'_, '_>,
+        correlation_id: Uuid,
+        idempotency_key: &str,
+    ) -> Result<Option<SubEventRecord>, KernelError> {
+        let sql = format!(
+            "SELECT {SUB_EVENT_COLUMNS} FROM forge_kernel.sub_events \
+             WHERE correlation_id = $1 AND idempotency_key = $2"
+        );
+        let rows = tx
+            .query_rows(&sql, &[&correlation_id, &idempotency_key])
+            .map_err(map_adapter_err)?;
+        rows.first().map(decode_sub_event).transpose()
+    }
+
+    fn update_head_cas_tx(
+        tx: &mut Tx<'_, '_>,
+        expected_version: i64,
+        expected_last_seq: i64,
+        next: &OrchestrationHead,
+    ) -> Result<(), KernelError> {
+        let status = next.status.as_str();
+        let lease_exp = next.lease_expires_at_ms.map(ms_to_utc).transpose()?;
+        let updated_at = ms_to_utc(next.updated_at_ms)?;
+        let completed_at = next.completed_at_ms.map(ms_to_utc).transpose()?;
+        let affected = tx
+            .execute_count(
+                "UPDATE forge_kernel.orchestrations \
+                    SET current_stage = $1, status = $2, assigned_queue = $3, \
+                        lease_holder = $4, lease_token = $5, lease_expires_at = $6, \
+                        version = $7, last_seq = $8, overview = $9, \
+                        updated_at = $10, completed_at = $11 \
+                  WHERE correlation_id = $12 AND version = $13 AND last_seq = $14",
+                &[
+                    &next.current_stage,
+                    &status,
+                    &next.assigned_queue,
+                    &next.lease_holder,
+                    &next.lease_token,
+                    &lease_exp,
+                    &next.version,
+                    &next.last_seq,
+                    &next.overview,
+                    &updated_at,
+                    &completed_at,
+                    &next.correlation_id,
+                    &expected_version,
+                    &expected_last_seq,
+                ],
+            )
+            .map_err(map_adapter_err)?;
+        if affected != 1 {
+            return Err(KernelError::Conflict(format!(
+                "CAS rejected for `{}` at v{expected_version}/s{expected_last_seq}",
+                next.correlation_id
+            )));
+        }
+        Ok(())
+    }
+
+    fn claim_next_tx(
+        &self,
+        tx: &mut Tx<'_, '_>,
+        spec: ClaimSpec,
+    ) -> Result<Option<CommittedEvent>, KernelError> {
+        let now_dt = ms_to_utc(spec.now_unix_ms)?;
+        let sql = format!(
+            "SELECT {HEAD_COLUMNS} FROM forge_kernel.orchestrations \
+              WHERE owner_id = $1 \
+                AND assigned_queue = $2 \
+                AND (status = 'queued' OR (status = 'leased' AND lease_expires_at <= $3)) \
+              ORDER BY updated_at ASC, correlation_id ASC \
+              LIMIT 1 \
+              FOR UPDATE SKIP LOCKED"
+        );
+        let rows = tx
+            .query_rows(&sql, &[&self.owner_id, &spec.queue, &now_dt])
+            .map_err(map_adapter_err)?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let current = decode_head(row)?;
+        if let Some(existing) =
+            Self::find_event_by_idempotency_tx(tx, current.correlation_id, &spec.idempotency_key)?
+        {
+            return Ok(Some(CommittedEvent {
+                head: current,
+                event: existing,
+                replayed: true,
+            }));
+        }
+
+        let cmd = TransitionCommand {
+            sub_event_id: spec.sub_event_id,
+            node_name: spec.node_name,
+            actor_id: spec.holder.clone(),
+            idempotency_key: spec.idempotency_key,
+            causation_ids: Vec::new(),
+            artifact_sha256: None,
+            action: TransitionAction::AcquireLease {
+                stage: current.current_stage.clone(),
+                queue: spec.queue,
+                holder: spec.holder,
+                lease_token: spec.lease_token,
+                lease_ttl_secs: spec.lease_ttl_secs,
+            },
+        };
+        let (next_head, event) = evaluate_transition(&current, &cmd, spec.now_unix_ms)?;
+        Self::update_head_cas_tx(tx, current.version, current.last_seq, &next_head)?;
+        Self::insert_sub_event_tx(tx, &event)?;
+        Ok(Some(CommittedEvent {
+            head: next_head,
+            event,
+            replayed: false,
+        }))
+    }
+}
+
+impl IoClient for PgKernelStore {
+    type Request = KernelStoreRequest;
+    type Response = KernelStoreResponse;
+    type Error = KernelError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        match request {
+            KernelStoreRequest::Start {
+                command,
+                artifact,
+                wakeup,
+                now_unix_ms,
+            } => {
+                if command.owner_id != self.owner_id
+                    || !self
+                        .visibility_boundary
+                        .can_observe(command.visibility_boundary)
+                {
+                    return Err(KernelError::Unauthorized(format!(
+                        "store ({}, {}) cannot start ({}, {})",
+                        self.owner_id,
+                        self.visibility_boundary.as_str(),
+                        command.owner_id,
+                        command.visibility_boundary.as_str()
+                    )));
+                }
+                self.run_tx(|tx| {
+                    if let Some(existing_head) =
+                        Self::load_head_tx(tx, command.correlation_id, true)?
+                    {
+                        if let Some(existing_ev) = Self::find_event_by_idempotency_tx(
+                            tx,
+                            command.correlation_id,
+                            &command.idempotency_key,
+                        )? {
+                            if existing_ev.seq == 1 {
+                                return Ok(KernelStoreResponse::Committed(CommittedEvent {
+                                    head: existing_head,
+                                    event: existing_ev,
+                                    replayed: true,
+                                }));
+                            }
+                        }
+                        return Err(KernelError::Conflict(format!(
+                            "orchestration `{}` already exists",
+                            command.correlation_id
+                        )));
+                    }
+                    if let Some(parent_id) = command.parent_correlation_id {
+                        if Self::load_head_tx(tx, parent_id, false)?.is_none() {
+                            return Err(KernelError::NotFound(format!(
+                                "parent orchestration `{parent_id}` not visible"
+                            )));
+                        }
+                    }
+
+                    let (head, event) = evaluate_start(&command, now_unix_ms)?;
+                    if let Some(art) = &artifact {
+                        Self::insert_artifact_tx(tx, art)?;
+                    }
+                    let created_at = ms_to_utc(head.created_at_ms)?;
+                    let kind = head.lifecycle_kind.as_str();
+                    let boundary = head.visibility_boundary.as_str();
+                    let status = head.status.as_str();
+                    tx.execute_count(
+                        "INSERT INTO forge_kernel.orchestrations ( \
+                            correlation_id, parent_correlation_id, owner_id, project_alias, \
+                            lifecycle_kind, visibility_boundary, current_stage, status, \
+                            assigned_queue, version, last_seq, policy_digest, overview, \
+                            created_at, updated_at \
+                         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, 1, $10, $11, $12, $12)",
+                        &[
+                            &head.correlation_id,
+                            &head.parent_correlation_id,
+                            &head.owner_id,
+                            &head.project_alias,
+                            &kind,
+                            &boundary,
+                            &head.current_stage,
+                            &status,
+                            &head.assigned_queue,
+                            &head.policy_digest,
+                            &head.overview,
+                            &created_at,
+                        ],
+                    )
+                    .map_err(map_adapter_err)?;
+                    Self::insert_sub_event_tx(tx, &event)?;
+                    if let Some(w) = &wakeup {
+                        Self::insert_outbox_tx(
+                            tx,
+                            &head.owner_id,
+                            head.correlation_id,
+                            event.sub_event_id,
+                            w,
+                            now_unix_ms,
+                        )?;
+                    }
+                    Ok(KernelStoreResponse::Committed(CommittedEvent {
+                        head,
+                        event,
+                        replayed: false,
+                    }))
+                })
+            }
+            KernelStoreRequest::ClaimNext(spec) => self
+                .run_tx(|tx| self.claim_next_tx(tx, spec))
+                .map(KernelStoreResponse::Claimed),
+            KernelStoreRequest::Transition {
+                correlation_id,
+                expected_version,
+                expected_last_seq,
+                command,
+                artifact,
+                wakeup,
+                now_unix_ms,
+            } => self.run_tx(|tx| {
+                let current = Self::load_head_tx(tx, correlation_id, true)?.ok_or_else(|| {
+                    KernelError::NotFound(format!("orchestration `{correlation_id}` not found"))
+                })?;
+                if let Some(existing_ev) = Self::find_event_by_idempotency_tx(
+                    tx,
+                    correlation_id,
+                    &command.idempotency_key,
+                )? {
+                    return Ok(KernelStoreResponse::Committed(CommittedEvent {
+                        head: current,
+                        event: existing_ev,
+                        replayed: true,
+                    }));
+                }
+                if current.version != expected_version || current.last_seq != expected_last_seq {
+                    return Err(KernelError::Conflict(format!(
+                        "stale CAS version on `{correlation_id}` (v{expected_version})",
+                    )));
+                }
+                let (next_head, event) = evaluate_transition(&current, &command, now_unix_ms)?;
+                if let Some(art) = &artifact {
+                    Self::insert_artifact_tx(tx, art)?;
+                }
+                Self::update_head_cas_tx(tx, expected_version, expected_last_seq, &next_head)?;
+                Self::insert_sub_event_tx(tx, &event)?;
+                if let Some(w) = &wakeup {
+                    Self::insert_outbox_tx(
+                        tx,
+                        &next_head.owner_id,
+                        correlation_id,
+                        event.sub_event_id,
+                        w,
+                        now_unix_ms,
+                    )?;
+                }
+                Ok(KernelStoreResponse::Committed(CommittedEvent {
+                    head: next_head,
+                    event,
+                    replayed: false,
+                }))
+            }),
+            KernelStoreRequest::LoadTimeline {
+                correlation_id,
+                after_seq,
+            } => self.run_tx(|tx| {
+                let head = Self::load_head_tx(tx, correlation_id, false)?.ok_or_else(|| {
+                    KernelError::NotFound(format!("orchestration `{correlation_id}` not found"))
+                })?;
+                let sql = format!(
+                    "SELECT {SUB_EVENT_COLUMNS} FROM forge_kernel.sub_events \
+                      WHERE correlation_id = $1 AND seq > $2 \
+                      ORDER BY seq ASC"
+                );
+                let rows = tx
+                    .query_rows(&sql, &[&correlation_id, &after_seq])
+                    .map_err(map_adapter_err)?;
+                let mut events = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    events.push(decode_sub_event(row)?);
+                }
+                Ok(KernelStoreResponse::Timeline { head, events })
+            }),
+            KernelStoreRequest::ListChildren {
+                parent_correlation_id,
+            } => self.run_tx(|tx| {
+                let sql = format!(
+                    "SELECT {HEAD_COLUMNS} FROM forge_kernel.orchestrations \
+                      WHERE parent_correlation_id = $1 \
+                      ORDER BY created_at ASC, correlation_id ASC"
+                );
+                let rows = tx
+                    .query_rows(&sql, &[&parent_correlation_id])
+                    .map_err(map_adapter_err)?;
+                let mut children = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    children.push(decode_head(row)?);
+                }
+                Ok(KernelStoreResponse::Children(children))
+            }),
+            KernelStoreRequest::StoreArtifact(art) => self.run_tx(|tx| {
+                Self::insert_artifact_tx(tx, &art)?;
+                Ok(KernelStoreResponse::ArtifactStored {
+                    sha256: art.sha256,
+                })
+            }),
+            KernelStoreRequest::LoadArtifact { sha256 } => self.run_tx(|tx| {
+                let rows = tx
+                    .query_rows(
+                        "SELECT sha256, media_type, body FROM forge_kernel.artifacts \
+                          WHERE sha256 = $1",
+                        &[&sha256],
+                    )
+                    .map_err(map_adapter_err)?;
+                let Some(row) = rows.first() else {
+                    return Ok(KernelStoreResponse::ArtifactLoaded(None));
+                };
+                let col = |e: crate::io_client::ColumnError| KernelError::Store(e.to_string());
+                let blob = ArtifactBlob {
+                    sha256: row.try_get("sha256").map_err(col)?,
+                    media_type: row.try_get("media_type").map_err(col)?,
+                    body: row.try_get("body").map_err(col)?,
+                };
+                blob.validate()?;
+                Ok(KernelStoreResponse::ArtifactLoaded(Some(blob)))
+            }),
+            KernelStoreRequest::ReserveOutbox {
+                relay_session,
+                limit,
+                lease_ttl_secs,
+                now_unix_ms,
+            } => {
+                if !(1..=MAX_OUTBOX_BATCH).contains(&limit) {
+                    return Err(KernelError::Validation(format!(
+                        "outbox batch limit must be 1..={MAX_OUTBOX_BATCH}"
+                    )));
+                }
+                let now_dt = ms_to_utc(now_unix_ms)?;
+                let ttl_ms = i64::try_from(lease_ttl_secs)
+                    .unwrap_or(30)
+                    .saturating_mul(1000);
+                let reserved_until = ms_to_utc(now_unix_ms.saturating_add(ttl_ms))?;
+                let lim = i64::try_from(limit).unwrap_or(32);
+                self.run_tx(|tx| {
+                    let rows = tx
+                        .query_rows(
+                            "UPDATE forge_kernel.outbox \
+                                SET relay_session = $2, reserved_until = $3 \
+                              WHERE outbox_seq IN ( \
+                                  SELECT outbox_seq FROM forge_kernel.outbox \
+                                   WHERE owner_id = $1 \
+                                     AND confirmed_at IS NULL \
+                                     AND (reserved_until IS NULL
+                                          OR reserved_until <= $4
+                                          OR relay_session = $2) \
+                                   ORDER BY outbox_seq ASC \
+                                   LIMIT $5 \
+                                   FOR UPDATE SKIP LOCKED \
+                              ) \
+                              RETURNING outbox_seq, owner_id, correlation_id, sub_event_id, \
+                                        stream_name, subject, payload, relay_session, \
+                                        reserved_until, confirmed_at, created_at",
+                            &[&self.owner_id, &relay_session, &reserved_until, &now_dt, &lim],
+                        )
+                        .map_err(map_adapter_err)?;
+                    let mut out = Vec::with_capacity(rows.len());
+                    for r in &rows {
+                        out.push(decode_outbox(r)?);
+                    }
+                    out.sort_by_key(|r| r.outbox_seq);
+                    Ok(KernelStoreResponse::OutboxReserved(out))
+                })
+            }
+            KernelStoreRequest::ConfirmOutbox {
+                relay_session,
+                outbox_seqs,
+                now_unix_ms,
+            } => {
+                let confirmed_dt = ms_to_utc(now_unix_ms)?;
+                self.run_tx(|tx| {
+                    let count = tx
+                        .execute_count(
+                            "UPDATE forge_kernel.outbox \
+                                SET confirmed_at = $3 \
+                              WHERE owner_id = $1 \
+                                AND relay_session = $2 \
+                                AND confirmed_at IS NULL \
+                                AND outbox_seq = ANY($4)",
+                            &[&self.owner_id, &relay_session, &confirmed_dt, &outbox_seqs],
+                        )
+                        .map_err(map_adapter_err)?;
+                    Ok(KernelStoreResponse::OutboxConfirmed {
+                        confirmed_count: usize::try_from(count).unwrap_or(0),
+                    })
+                })
+            }
+            KernelStoreRequest::PruneOutbox { limit } => {
+                if !(1..=MAX_OUTBOX_BATCH).contains(&limit) {
+                    return Err(KernelError::Validation(format!(
+                        "outbox prune limit must be 1..={MAX_OUTBOX_BATCH}"
+                    )));
+                }
+                let lim = i64::try_from(limit).unwrap_or(32);
+                self.run_tx(|tx| {
+                    let count = tx
+                        .execute_count(
+                            "DELETE FROM forge_kernel.outbox \
+                              WHERE outbox_seq IN ( \
+                                  SELECT outbox_seq FROM forge_kernel.outbox \
+                                   WHERE owner_id = $1 AND confirmed_at IS NOT NULL \
+                                   ORDER BY outbox_seq ASC \
+                                   LIMIT $2 \
+                              )",
+                            &[&self.owner_id, &lim],
+                        )
+                        .map_err(map_adapter_err)?;
+                    Ok(KernelStoreResponse::OutboxPruned {
+                        pruned_count: usize::try_from(count).unwrap_or(0),
+                    })
+                })
+            }
+        }
+    }
+}

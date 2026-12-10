@@ -25,6 +25,7 @@ pub mod external_workflow;
 pub mod feedback;
 pub mod flow_config;
 pub mod handoff_context;
+pub mod kernel;
 pub mod model_route;
 pub mod muse_intake;
 pub mod native_ci_completion;
