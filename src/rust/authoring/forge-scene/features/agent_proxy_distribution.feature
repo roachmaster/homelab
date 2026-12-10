@@ -17,10 +17,6 @@ Feature: Agent proxies start from the base container and the global binaries PVC
   branch, and it copies the latest stable agent binaries from the
   global PVC into its own long-term PVC.
 
-  Background:
-    Given the global binaries PVC holds the stable agent binaries in versioned directories
-    And a symlink named "latest" in the global PVC points at the current stable version
-
   Scenario: A proxy pod is only the base container
     Given an agent proxy release for any agent
     When its pod is created
@@ -35,6 +31,7 @@ Feature: Agent proxies start from the base container and the global binaries PVC
     And it records no source commit for the workspace or the binaries
 
   Scenario: Startup copies the latest stable binaries through the symlink
+    Given the global binaries PVC holds the stable agent binaries in versioned directories
     Given the global PVC's "latest" symlink points at a stable version
     When the proxy pod starts
     Then the pod copies the agent binaries the symlink resolves to
@@ -42,6 +39,7 @@ Feature: Agent proxies start from the base container and the global binaries PVC
     And the running agent binary is the pod's own copy, not the shared one
 
   Scenario: Publishing a new stable version does not change running proxies
+    Given the global binaries PVC holds the stable agent binaries in versioned directories
     Given a new stable version directory is published to the global PVC
     And the "latest" symlink still points at the previous version
     When a proxy pod starts
@@ -49,6 +47,7 @@ Feature: Agent proxies start from the base container and the global binaries PVC
     And the unpublished version is not copied
 
   Scenario: Flipping the symlink is the whole binary upgrade
+    Given the global binaries PVC holds the stable agent binaries in versioned directories
     Given the "latest" symlink is flipped to a newer stable version
     When a proxy pod next starts
     Then the pod copies the newer version's binaries
