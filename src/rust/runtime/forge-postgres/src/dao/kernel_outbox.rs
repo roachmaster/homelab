@@ -4,12 +4,58 @@ use super::kernel_store::PgKernelStore;
 use crate::config::PgConfig;
 use crate::io_client::TransactionClient;
 use forge_core::io_client::IoClient;
-use forge_work::event_delivery::{DeliveryError, OutboxRequest, OutboxResponse};
-use forge_work::kernel::{
-    KernelOutboxAdapter, VisibilityBoundary, DEFAULT_OUTBOX_LEASE_TTL_SECS,
-};
+use forge_work::event_delivery::{DeliveryError, OutboxRequest, OutboxResponse, RelayRetry};
+use forge_work::kernel::{KernelOutboxAdapter, VisibilityBoundary, DEFAULT_OUTBOX_LEASE_TTL_SECS};
 use std::sync::Arc;
+use std::time::Instant;
 use uuid::Uuid;
+
+/// Outcome of one dual-relay turn where legacy and kernel relays are strictly isolated.
+#[derive(Debug)]
+pub struct DualRelayTurn {
+    pub legacy: Result<usize, DeliveryError>,
+    pub kernel: Option<Result<usize, DeliveryError>>,
+    pub kernel_log: Option<String>,
+}
+
+/// Run the legacy outbox relay unconditionally and step the kernel outbox relay on its own
+/// independent retry schedule so a failing kernel row never blocks legacy task or release wakeups.
+pub fn step_dual_relays<L, K>(
+    now: Instant,
+    kernel_retry: &mut RelayRetry,
+    next_kernel: &mut Instant,
+    mut run_legacy: L,
+    mut run_kernel: K,
+) -> DualRelayTurn
+where
+    L: FnMut() -> Result<usize, DeliveryError>,
+    K: FnMut() -> Result<usize, DeliveryError>,
+{
+    let legacy = run_legacy();
+    let mut kernel = None;
+    let mut kernel_log = None;
+    if now >= *next_kernel {
+        match run_kernel() {
+            Ok(published) => {
+                kernel_retry.reset();
+                *next_kernel = now;
+                kernel = Some(Ok(published));
+            }
+            Err(error) => {
+                if !kernel_retry.recovering() {
+                    kernel_log = Some(format!("forge-event-relay kernel outbox: {error}"));
+                }
+                *next_kernel = now + kernel_retry.failure_delay();
+                kernel = Some(Err(error));
+            }
+        }
+    }
+    DualRelayTurn {
+        legacy,
+        kernel,
+        kernel_log,
+    }
+}
 
 /// Scoped PostgreSQL outbox client driving `OutboxRelay` from `forge_kernel.outbox`.
 pub struct PgKernelOutbox {
@@ -179,8 +225,9 @@ mod tests {
             relay_session,
             Arc::new(|| 1_700_000_000_000),
         );
-        let OutboxResponse::Pending(events) =
-            outbox.execute(OutboxRequest::Pending { limit: 16 }).unwrap()
+        let OutboxResponse::Pending(events) = outbox
+            .execute(OutboxRequest::Pending { limit: 16 })
+            .unwrap()
         else {
             panic!("expected Pending");
         };
@@ -209,5 +256,45 @@ mod tests {
             .execute(OutboxRequest::PruneConfirmed { limit: 16 })
             .unwrap();
         assert_eq!(pruned, OutboxResponse::Pruned(1));
+    }
+
+    #[test]
+    fn finding8_step_dual_relays_isolates_kernel_errors_from_legacy_dispatch() {
+        let mut kernel_retry = RelayRetry::default();
+        let t0 = Instant::now();
+        let mut next_kernel = t0;
+
+        // Turn 1: kernel relay fails with an invalid event error; legacy relay STILL publishes 3 events!
+        let turn1 = step_dual_relays(
+            t0,
+            &mut kernel_retry,
+            &mut next_kernel,
+            || Ok(3),
+            || Err(DeliveryError::InvalidEvent("corrupt kernel outbox row")),
+        );
+        assert_eq!(turn1.legacy.unwrap(), 3);
+        assert!(matches!(
+            turn1.kernel,
+            Some(Err(DeliveryError::InvalidEvent(_)))
+        ));
+        assert!(turn1.kernel_log.is_some());
+        assert!(kernel_retry.recovering());
+        assert!(next_kernel > t0);
+
+        // Turn 2 (during kernel backoff window): kernel relay is skipped; legacy still drains 2 events!
+        let mut kernel_called = false;
+        let turn2 = step_dual_relays(
+            t0,
+            &mut kernel_retry,
+            &mut next_kernel,
+            || Ok(2),
+            || {
+                kernel_called = true;
+                Ok(0)
+            },
+        );
+        assert_eq!(turn2.legacy.unwrap(), 2);
+        assert!(turn2.kernel.is_none());
+        assert!(!kernel_called);
     }
 }

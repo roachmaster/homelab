@@ -1,7 +1,7 @@
 //! Transport-neutral adapter bridging `KernelStoreRequest` outbox rows onto `OutboxRelay`.
 
 use super::port::{KernelStoreRequest, KernelStoreResponse};
-use super::types::{KernelError, OutboxRecord};
+use super::types::{KernelError, OutboxRecord, OutboxWakeup};
 use crate::event_delivery::{
     DeliveryError, DeliveryEvent, OutboxRequest, OutboxResponse, MAX_BATCH,
 };
@@ -28,6 +28,31 @@ fn map_kernel_err(err: KernelError) -> DeliveryError {
         }
         other => DeliveryError::Store(other.to_string()),
     }
+}
+
+/// Validate that a kernel `OutboxWakeup` satisfies the `DeliveryEvent` contract
+/// (`schema_version`, `event_id == sub_event_id`, `stream_name`, and `subject`)
+/// before persisting it into `forge_kernel.outbox`.
+pub fn validate_outbox_delivery(
+    sub_event_id: Uuid,
+    wakeup: &OutboxWakeup,
+) -> Result<DeliveryEvent, KernelError> {
+    wakeup.validate()?;
+    let bytes = serde_json::to_vec(&wakeup.payload)
+        .map_err(|e| KernelError::Validation(format!("cannot serialize outbox payload: {e}")))?;
+    let event = DeliveryEvent::from_payload(&bytes)
+        .map_err(|e| KernelError::Validation(format!("invalid outbox delivery event: {e}")))?;
+    if event.event_id != sub_event_id {
+        return Err(KernelError::Validation(
+            "outbox payload event_id must match sub_event_id".into(),
+        ));
+    }
+    if event.stream() != wakeup.stream_name || event.subject() != wakeup.subject {
+        return Err(KernelError::Validation(
+            "outbox stream_name or subject does not match DeliveryEvent routing".into(),
+        ));
+    }
+    Ok(event)
 }
 
 fn decode_outbox_delivery(record: &OutboxRecord) -> Result<DeliveryEvent, DeliveryError> {

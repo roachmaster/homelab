@@ -9,12 +9,13 @@ use super::kernel_store_rows::map_adapter_err;
 use crate::tx::Tx;
 use crate::work_store::PgWorkStore;
 use chrono::Utc;
-use forge_work::decision_requests::ReviewDecideRequest;
+use forge_work::decision_requests::{ReviewDecideRequest, ReviewDecision};
 use forge_work::kernel::{
     build_coding_accept, build_coding_cancel, build_coding_resume, build_coding_start,
     build_parent_review_decision, coding_queue_name, normalize_stage_name, CodingStartSpec,
     KernelError, KernelStoreRequest, KernelStoreResponse, LifecycleKind, OrchestrationHead,
-    OrchestrationStatus, ParentReviewDecisionSpec, StartOrchestrationCommand, VisibilityBoundary,
+    OrchestrationStatus, ParentReviewDecisionSpec, RepairDispatchTarget, StartOrchestrationCommand,
+    VisibilityBoundary,
 };
 use forge_work::work_requests::{AcceptRequest, CancelRequest, ResumeRequest, SubmitRequest};
 use serde_json::{json, Value};
@@ -44,6 +45,21 @@ fn is_hex64(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+const FROZEN_POLICY_KIND: &str = "workflow_snapshot";
+
+fn store_visibility_boundary(store: &PgWorkStore, agent_profile: &str) -> VisibilityBoundary {
+    let is_external = store
+        .catalog
+        .as_ref()
+        .and_then(|config| config.profile(agent_profile))
+        .is_some_and(|profile| profile.is_external());
+    if is_external {
+        VisibilityBoundary::External
+    } else {
+        VisibilityBoundary::Internal
+    }
+}
+
 pub(super) struct SeedSpec<'a> {
     pub task_id: Uuid,
     pub owner_id: &'a str,
@@ -52,6 +68,7 @@ pub(super) struct SeedSpec<'a> {
     pub agent_profile: &'a str,
     pub base_revision: Option<&'a str>,
     pub actor_id: &'a str,
+    pub visibility_boundary: VisibilityBoundary,
 }
 
 /// Ensure a parent `CodingTask` orchestration exists in `forge_kernel.orchestrations`
@@ -88,7 +105,7 @@ pub(super) fn ensure_coding_head_tx(
         owner_id: seed.owner_id.to_string(),
         project_alias: seed.project_alias.to_string(),
         lifecycle_kind: LifecycleKind::CodingTask,
-        visibility_boundary: VisibilityBoundary::Internal,
+        visibility_boundary: seed.visibility_boundary,
         initial_stage: stage,
         initial_queue: Some(queue),
         policy_digest: None,
@@ -149,14 +166,49 @@ pub(crate) fn on_submit(
             .and_then(Value::as_str)
             .filter(|d| is_hex64(d))
         {
-            tx.execute_count(
-                "INSERT INTO forge_kernel.frozen_policies \
-                 (policy_digest, schema_version, policy_body) \
-                 VALUES ($1, 1, $2) ON CONFLICT (policy_digest) DO NOTHING",
-                &[&digest, &snapshot],
-            )
-            .map_err(map_adapter_err)
-            .map_err(to_work_err)?;
+            if !snapshot.is_object() {
+                return Err(to_work_err(KernelError::Validation(
+                    "frozen policy spec must be a JSON object".into(),
+                )));
+            }
+            let inserted = tx
+                .execute_count(
+                    "INSERT INTO forge_kernel.frozen_policies \
+                     (policy_digest, policy_kind, spec) \
+                     VALUES ($1, $2, $3) ON CONFLICT (policy_digest) DO NOTHING",
+                    &[&digest, &FROZEN_POLICY_KIND, &snapshot],
+                )
+                .map_err(map_adapter_err)
+                .map_err(to_work_err)?;
+            if inserted == 0 {
+                let rows = tx
+                    .query_rows(
+                        "SELECT policy_kind, spec FROM forge_kernel.frozen_policies \
+                          WHERE policy_digest = $1",
+                        &[&digest],
+                    )
+                    .map_err(map_adapter_err)
+                    .map_err(to_work_err)?;
+                let Some(row) = rows.first() else {
+                    return Err(to_work_err(KernelError::Conflict(format!(
+                        "frozen policy `{digest}` missing after conflict"
+                    ))));
+                };
+                let existing_kind: String = row
+                    .try_get("policy_kind")
+                    .map_err(|e| to_work_err(KernelError::Store(e.to_string())))?;
+                let existing_spec: Value = row
+                    .try_get("spec")
+                    .map_err(|e| to_work_err(KernelError::Store(e.to_string())))?;
+                if existing_kind != FROZEN_POLICY_KIND
+                    || forge_work::canonical::canonical_json(&existing_spec)
+                        != forge_work::canonical::canonical_json(snapshot)
+                {
+                    return Err(to_work_err(KernelError::Conflict(format!(
+                        "frozen policy digest `{digest}` conflicts with existing content"
+                    ))));
+                }
+            }
             frozen_digest = Some(digest.to_string());
         }
     }
@@ -224,6 +276,7 @@ pub(crate) fn on_resume(
             agent_profile: &request.agent_profile,
             base_revision: None,
             actor_id: &request.actor.id,
+            visibility_boundary: store_visibility_boundary(store, &request.agent_profile),
         },
         ts,
     )
@@ -281,6 +334,7 @@ pub(crate) fn on_cancel(
             agent_profile,
             base_revision: None,
             actor_id: &request.actor.id,
+            visibility_boundary: store_visibility_boundary(store, agent_profile),
         },
         ts,
     )
@@ -336,6 +390,7 @@ pub(crate) fn on_accept(
             agent_profile,
             base_revision: None,
             actor_id: &request.actor.id,
+            visibility_boundary: store_visibility_boundary(store, agent_profile),
         },
         ts,
     )
@@ -369,24 +424,32 @@ pub(crate) fn on_accept(
 }
 
 /// Same-transaction dual-write on `WorkDecisionPort::review_decide`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn on_review_decide(
     tx: &mut Tx<'_, '_>,
     store: &PgWorkStore,
     request: &ReviewDecideRequest,
     mode: &str,
+    task_agent_profile: &str,
     coding_event_id: Uuid,
     retry_review_id: Option<Uuid>,
+    repair_task_id: Option<Uuid>,
 ) -> Result<(), forge_work::WorkError> {
     if !store.kernel_dual_write {
         return Ok(());
     }
     let ts = now_ms();
+    let seed_profile = if task_agent_profile.trim().is_empty() {
+        "codex"
+    } else {
+        task_agent_profile
+    };
     let profile = request
         .agent_profile
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("codex");
+        .unwrap_or(seed_profile);
     let head = ensure_coding_head_tx(
         tx,
         SeedSpec {
@@ -394,13 +457,48 @@ pub(crate) fn on_review_decide(
             owner_id: &store.owner,
             project_alias: &request.project_alias,
             mode,
-            agent_profile: profile,
+            agent_profile: seed_profile,
             base_revision: None,
             actor_id: &request.actor.id,
+            visibility_boundary: store_visibility_boundary(store, seed_profile),
         },
         ts,
     )
     .map_err(to_work_err)?;
+
+    let repair_target = if request.decision == ReviewDecision::Repair {
+        let target_task_id = repair_task_id.unwrap_or(request.task_id);
+        let sql = if target_task_id == request.task_id {
+            "SELECT event_id FROM forge_agent.coding_events \
+              WHERE owner_id = $1 AND project_alias = $2 AND task_id = $3 \
+                AND event_kind = 'resumed' \
+              ORDER BY sequence DESC LIMIT 1"
+        } else {
+            "SELECT event_id FROM forge_agent.coding_events \
+              WHERE owner_id = $1 AND project_alias = $2 AND task_id = $3 \
+                AND event_kind = 'queued' AND sequence = 1 \
+              LIMIT 1"
+        };
+        let rows = tx
+            .query_rows(
+                sql,
+                &[&store.owner, &request.project_alias, &target_task_id],
+            )
+            .map_err(map_adapter_err)
+            .map_err(to_work_err)?;
+        let dispatch_event_id: Uuid = rows
+            .first()
+            .ok_or_else(|| forge_work::WorkError::store("repair dispatch event missing"))?
+            .try_get("event_id")
+            .map_err(|e| forge_work::WorkError::store(e.to_string()))?;
+        Some(RepairDispatchTarget {
+            target_task_id,
+            dispatch_event_id,
+        })
+    } else {
+        None
+    };
+
     let plan = build_parent_review_decision(ParentReviewDecisionSpec {
         task_id: request.task_id,
         review_id: request.review_id,
@@ -413,9 +511,43 @@ pub(crate) fn on_review_decide(
         actor_id: &request.actor.id,
         idempotency_key: &request.idempotency_key,
         retry_review_id,
+        repair_target,
         visibility_boundary: head.visibility_boundary,
     })
     .map_err(to_work_err)?;
+
+    if let Some((child_cmd, child_wakeup)) = plan.repair_child {
+        if !head.status.is_terminal() {
+            PgKernelStore::execute_in_tx(
+                tx,
+                &store.owner,
+                VisibilityBoundary::Internal,
+                KernelStoreRequest::Transition {
+                    correlation_id: request.task_id,
+                    expected_version: head.version,
+                    expected_last_seq: head.last_seq,
+                    command: plan.parent_transition,
+                    artifact: None,
+                    wakeup: None,
+                    now_unix_ms: ts,
+                },
+            )
+            .map_err(to_work_err)?;
+        }
+        PgKernelStore::execute_in_tx(
+            tx,
+            &store.owner,
+            VisibilityBoundary::Internal,
+            KernelStoreRequest::Start {
+                command: child_cmd,
+                artifact: None,
+                wakeup: Some(child_wakeup),
+                now_unix_ms: ts,
+            },
+        )
+        .map_err(to_work_err)?;
+        return Ok(());
+    }
 
     PgKernelStore::execute_in_tx(
         tx,

@@ -5,6 +5,7 @@ use super::kernel_store::PgKernelStore;
 use super::worker::{Claim, PublishReceipt};
 use crate::error::AdapterError;
 use crate::tx::Tx;
+use chrono::DateTime;
 use forge_work::kernel::{
     build_coding_checkpoint, build_coding_claim_spec, build_coding_publish, build_coding_stop,
     build_review_claim_spec, build_review_finish, build_review_start, coding_queue_name,
@@ -15,6 +16,88 @@ use forge_work::kernel::{
 };
 use serde_json::Value;
 use uuid::Uuid;
+
+fn is_external_resource_profile(resource_profile: &str) -> bool {
+    forge_work::pinned_recipe::external_policy(resource_profile).is_some()
+        || resource_profile.starts_with("forge-external-")
+}
+
+fn claim_visibility_boundary(claim: &Claim) -> VisibilityBoundary {
+    let is_external = claim
+        .recipe
+        .get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|m| m == "external-runner")
+        || claim
+            .recipe
+            .get("resource_profile")
+            .and_then(Value::as_str)
+            .is_some_and(is_external_resource_profile);
+    if is_external {
+        VisibilityBoundary::External
+    } else {
+        VisibilityBoundary::Internal
+    }
+}
+
+fn review_job_visibility_boundary(job: &Value) -> VisibilityBoundary {
+    let explicit_external = job
+        .get("visibility_boundary")
+        .and_then(Value::as_str)
+        .is_some_and(|b| b == "external");
+    let recipe_external = job.get("pinned_recipe").is_some_and(|recipe| {
+        recipe
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m == "external-runner")
+            || recipe
+                .get("resource_profile")
+                .and_then(Value::as_str)
+                .is_some_and(is_external_resource_profile)
+    });
+    let top_resource_external = job
+        .get("resource_profile")
+        .and_then(Value::as_str)
+        .is_some_and(is_external_resource_profile);
+    if explicit_external || recipe_external || top_resource_external {
+        VisibilityBoundary::External
+    } else {
+        VisibilityBoundary::Internal
+    }
+}
+
+fn parse_rfc3339_ms(raw: &str) -> Option<i64> {
+    DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
+/// Derive a kernel lease TTL (seconds) bounded by the legacy 60s window and
+/// the authoritative `lease_expires_at` / `deadline_at` timestamps so the kernel
+/// never retains a live lease past the admitted attempt deadline.
+fn coding_lease_ttl_secs(
+    now_unix_ms: i64,
+    lease_expires_at: Option<&str>,
+    deadline_at: Option<&str>,
+) -> u64 {
+    let default_ms = i64::try_from(DEFAULT_CODING_LEASE_TTL_SECS)
+        .unwrap_or(60)
+        .saturating_mul(1000);
+    let mut target_ms = now_unix_ms.saturating_add(default_ms);
+    if let Some(exp_ms) = lease_expires_at.and_then(parse_rfc3339_ms) {
+        target_ms = target_ms.min(exp_ms);
+    }
+    if let Some(dl_ms) = deadline_at.and_then(parse_rfc3339_ms) {
+        target_ms = target_ms.min(dl_ms);
+    }
+    let remaining_ms = target_ms.saturating_sub(now_unix_ms);
+    let secs = if remaining_ms <= 0 {
+        1
+    } else {
+        u64::try_from((remaining_ms + 999) / 1000).unwrap_or(1)
+    };
+    secs.clamp(1, DEFAULT_CODING_LEASE_TTL_SECS)
+}
 
 fn to_adapter_err(err: KernelError) -> AdapterError {
     match err {
@@ -33,6 +116,7 @@ fn ensure_coding_leased_tx(
     owner_id: &str,
     claim: &Claim,
     task_id: Uuid,
+    lease_ttl_secs: u64,
     now_unix_ms: i64,
 ) -> Result<OrchestrationHead, KernelError> {
     let mut head = ensure_coding_head_tx(
@@ -45,10 +129,16 @@ fn ensure_coding_leased_tx(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
+            visibility_boundary: claim_visibility_boundary(claim),
         },
         now_unix_ms,
     )?;
-    if head.status == OrchestrationStatus::Leased && head.lease_token == Some(claim.attempt_token) {
+    if head.status == OrchestrationStatus::Leased
+        && head.lease_token == Some(claim.attempt_token)
+        && head
+            .lease_expires_at_ms
+            .is_some_and(|exp| exp > now_unix_ms)
+    {
         return Ok(head);
     }
     let target_queue = coding_queue_name(&claim.agent_profile);
@@ -94,7 +184,7 @@ fn ensure_coding_leased_tx(
         &claim.worker_id,
         claim.attempt_id,
         claim.attempt_token,
-        DEFAULT_CODING_LEASE_TTL_SECS,
+        lease_ttl_secs,
         now_unix_ms,
     );
     match PgKernelStore::execute_in_tx(
@@ -123,7 +213,9 @@ pub(crate) fn on_worker_claim(
     }
     let task_id = Uuid::parse_str(&claim.task_id)
         .map_err(|_| AdapterError::Protocol("claimed task_id is not a UUID".into()))?;
-    ensure_coding_leased_tx(tx, owner_id, claim, task_id, now_ms())
+    let ts = now_ms();
+    let ttl = coding_lease_ttl_secs(ts, Some(&claim.lease_expires_at), Some(&claim.deadline_at));
+    ensure_coding_leased_tx(tx, owner_id, claim, task_id, ttl, ts)
         .map(|_| ())
         .map_err(to_adapter_err)
 }
@@ -135,6 +227,7 @@ pub(crate) fn on_worker_renew(
     owner_id: &str,
     claim: &Claim,
     progress_signal: Option<&str>,
+    deadline_override: Option<&str>,
 ) -> Result<(), AdapterError> {
     if !enabled {
         return Ok(());
@@ -143,6 +236,8 @@ pub(crate) fn on_worker_renew(
         return Ok(());
     };
     let ts = now_ms();
+    let deadline_ref = deadline_override.or(Some(claim.deadline_at.as_str()));
+    let ttl = coding_lease_ttl_secs(ts, None, deadline_ref);
     let resp = PgKernelStore::execute_in_tx(
         tx,
         owner_id,
@@ -150,12 +245,44 @@ pub(crate) fn on_worker_renew(
         KernelStoreRequest::RenewLease {
             correlation_id: task_id,
             lease_token: claim.attempt_token,
-            lease_ttl_secs: DEFAULT_CODING_LEASE_TTL_SECS,
+            lease_ttl_secs: ttl,
             now_unix_ms: ts,
         },
     )
     .map_err(to_adapter_err)?;
-    if let (KernelStoreResponse::LeaseRenewed(Some(head)), Some(sig)) = (resp, progress_signal) {
+    let head = match resp {
+        KernelStoreResponse::LeaseRenewed(Some(head)) => head,
+        KernelStoreResponse::LeaseRenewed(None) => {
+            // Reconcile pre-cutover active legacy leases that have no kernel head yet,
+            // but fail closed if the kernel head already holds a different lease or state.
+            let existing = PgKernelStore::load_head_in_tx(
+                tx,
+                owner_id,
+                VisibilityBoundary::Internal,
+                task_id,
+                true,
+            )
+            .map_err(to_adapter_err)?;
+            let can_seed_or_rebind = match existing {
+                None => true,
+                Some(ref h) if h.status == OrchestrationStatus::Queued => true,
+                Some(_) => false,
+            };
+            if !can_seed_or_rebind {
+                return Err(AdapterError::OutcomeConflict(
+                    "kernel lease expired or superseded during worker renew".into(),
+                ));
+            }
+            ensure_coding_leased_tx(tx, owner_id, claim, task_id, ttl, ts)
+                .map_err(to_adapter_err)?
+        }
+        _ => {
+            return Err(AdapterError::Protocol(
+                "unexpected RenewLease response during worker renew".into(),
+            ));
+        }
+    };
+    if let Some(sig) = progress_signal {
         let trimmed = sig.trim();
         if !trimmed.is_empty() {
             let sub_id = Uuid::new_v4();
@@ -205,8 +332,6 @@ pub(crate) fn on_worker_checkpoint(
     let task_id = Uuid::parse_str(&claim.task_id)
         .map_err(|_| AdapterError::Protocol("checkpoint task_id is not a UUID".into()))?;
     let ts = now_ms();
-    let head =
-        ensure_coding_leased_tx(tx, owner_id, claim, task_id, ts).map_err(to_adapter_err)?;
     let sub_id = Uuid::new_v5(
         &Uuid::NAMESPACE_URL,
         format!("ckpt:{}:{idem_suffix}", claim.attempt_id).as_bytes(),
@@ -220,6 +345,20 @@ pub(crate) fn on_worker_checkpoint(
         idem_suffix,
         None,
     );
+    if PgKernelStore::has_event_in_tx(
+        tx,
+        owner_id,
+        VisibilityBoundary::Internal,
+        task_id,
+        &cmd.idempotency_key,
+    )
+    .map_err(to_adapter_err)?
+    {
+        return Ok(());
+    }
+    let ttl = coding_lease_ttl_secs(ts, None, Some(&claim.deadline_at));
+    let head =
+        ensure_coding_leased_tx(tx, owner_id, claim, task_id, ttl, ts).map_err(to_adapter_err)?;
     PgKernelStore::execute_in_tx(
         tx,
         owner_id,
@@ -255,8 +394,6 @@ pub(crate) fn on_worker_publish(
         return Ok(());
     }
     let ts = now_ms();
-    let head = ensure_coding_leased_tx(tx, owner_id, claim, receipt.task_id, ts)
-        .map_err(to_adapter_err)?;
     let review_required = receipt.status != "completed";
     let sub_id = Uuid::new_v5(
         &Uuid::NAMESPACE_URL,
@@ -278,6 +415,24 @@ pub(crate) fn on_worker_publish(
         usage_json,
     })
     .map_err(to_adapter_err)?;
+
+    // Resolve an already-committed publish replay BEFORE any lease or requeue side effects,
+    // so retrying a publish on an awaiting_review (Blocked) head never emits a spurious requeue.
+    if PgKernelStore::has_event_in_tx(
+        tx,
+        owner_id,
+        VisibilityBoundary::Internal,
+        receipt.task_id,
+        &cmd.idempotency_key,
+    )
+    .map_err(to_adapter_err)?
+    {
+        return Ok(());
+    }
+
+    let ttl = coding_lease_ttl_secs(ts, None, Some(&claim.deadline_at));
+    let head = ensure_coding_leased_tx(tx, owner_id, claim, receipt.task_id, ttl, ts)
+        .map_err(to_adapter_err)?;
 
     PgKernelStore::execute_in_tx(
         tx,
@@ -322,6 +477,7 @@ pub(crate) fn on_worker_stop(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
+            visibility_boundary: claim_visibility_boundary(claim),
         },
         ts,
     )
@@ -378,6 +534,7 @@ pub(crate) fn on_worker_queue_review(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
+            visibility_boundary: claim_visibility_boundary(claim),
         },
         ts,
     )
@@ -421,10 +578,12 @@ fn ensure_review_head_tx(
     review_id: Uuid,
     task_id: Uuid,
     project_alias: &str,
+    agent_profile: &str,
     phase: &str,
     base_revision: Option<&str>,
     attempt_id: Option<Uuid>,
     actor_id: &str,
+    parent_boundary: VisibilityBoundary,
     now_unix_ms: i64,
 ) -> Result<OrchestrationHead, KernelError> {
     let parent = ensure_coding_head_tx(
@@ -434,19 +593,16 @@ fn ensure_review_head_tx(
             owner_id,
             project_alias,
             mode: "implement",
-            agent_profile: "codex",
+            agent_profile,
             base_revision,
             actor_id,
+            visibility_boundary: parent_boundary,
         },
         now_unix_ms,
     )?;
-    if let Some(existing) = PgKernelStore::load_head_in_tx(
-        tx,
-        owner_id,
-        VisibilityBoundary::Internal,
-        review_id,
-        true,
-    )? {
+    if let Some(existing) =
+        PgKernelStore::load_head_in_tx(tx, owner_id, VisibilityBoundary::Internal, review_id, true)?
+    {
         return Ok(existing);
     }
     let sub_id = Uuid::new_v5(
@@ -477,7 +633,9 @@ fn ensure_review_head_tx(
         },
     )? {
         KernelStoreResponse::Committed(c) => Ok(c.head),
-        _ => Err(KernelError::Store("unexpected review Start response".into())),
+        _ => Err(KernelError::Store(
+            "unexpected review Start response".into(),
+        )),
     }
 }
 
@@ -510,6 +668,11 @@ pub(crate) fn on_review_claim(
         .and_then(Value::as_str)
         .unwrap_or("homelab");
     let phase = job.get("phase").and_then(Value::as_str).unwrap_or("local");
+    let agent_profile = job
+        .get("agent_profile")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("codex");
     let base_rev = job.get("base_revision").and_then(Value::as_str);
     let ts = now_ms();
 
@@ -519,17 +682,22 @@ pub(crate) fn on_review_claim(
         review_id,
         task_id,
         project_alias,
+        agent_profile,
         phase,
         base_rev,
         attempt_id,
         worker_id,
+        review_job_visibility_boundary(job),
         ts,
     )
     .map_err(to_adapter_err)?;
     if head.status.is_terminal() {
         return Ok(());
     }
-    if head.status == OrchestrationStatus::Leased && head.lease_token == Some(lease_token) {
+    if head.status == OrchestrationStatus::Leased
+        && head.lease_token == Some(lease_token)
+        && head.lease_expires_at_ms.is_some_and(|exp| exp > ts)
+    {
         return Ok(());
     }
     if head.status != OrchestrationStatus::Queued {
@@ -588,11 +756,12 @@ pub(crate) fn on_review_renew(
     owner_id: &str,
     review_id: Uuid,
     lease_token: Uuid,
+    job: &Value,
 ) -> Result<(), AdapterError> {
     if !enabled {
         return Ok(());
     }
-    PgKernelStore::execute_in_tx(
+    let resp = PgKernelStore::execute_in_tx(
         tx,
         owner_id,
         VisibilityBoundary::Internal,
@@ -603,11 +772,38 @@ pub(crate) fn on_review_renew(
             now_unix_ms: now_ms(),
         },
     )
-    .map(|_| ())
-    .map_err(to_adapter_err)
+    .map_err(to_adapter_err)?;
+    match resp {
+        KernelStoreResponse::LeaseRenewed(Some(_)) => Ok(()),
+        KernelStoreResponse::LeaseRenewed(None) => {
+            let existing = PgKernelStore::load_head_in_tx(
+                tx,
+                owner_id,
+                VisibilityBoundary::Internal,
+                review_id,
+                true,
+            )
+            .map_err(to_adapter_err)?;
+            let can_seed_or_rebind = match existing {
+                None => true,
+                Some(ref h) if h.status == OrchestrationStatus::Queued => true,
+                Some(_) => false,
+            };
+            if !can_seed_or_rebind {
+                return Err(AdapterError::OutcomeConflict(
+                    "kernel review lease expired or superseded during review renew".into(),
+                ));
+            }
+            on_review_claim(tx, true, owner_id, "reconciler", job)
+        }
+        _ => Err(AdapterError::Protocol(
+            "unexpected RenewLease response during review renew".into(),
+        )),
+    }
 }
 
 /// Same-transaction dual-write when `PgReviewStore::review_finish` commits a review verdict.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn on_review_finish(
     tx: &mut Tx<'_, '_>,
     enabled: bool,
@@ -633,6 +829,11 @@ pub(crate) fn on_review_finish(
         .and_then(Value::as_str)
         .unwrap_or("homelab");
     let phase = job.get("phase").and_then(Value::as_str).unwrap_or("local");
+    let agent_profile = job
+        .get("agent_profile")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("codex");
     let base_rev = job.get("base_revision").and_then(Value::as_str);
     let attempt_id = job
         .get("attempt_id")
@@ -640,16 +841,46 @@ pub(crate) fn on_review_finish(
         .and_then(|s| Uuid::parse_str(s).ok());
     let ts = now_ms();
 
+    let receipt_status = receipt
+        .get("status")
+        .and_then(Value::as_str)
+        .or_else(|| outcome.get("disposition").and_then(Value::as_str))
+        .unwrap_or("awaiting_review");
+    let (cmds, mut artifact) = build_review_finish(ReviewFinishSpec {
+        review_id,
+        lease_token,
+        actor_id: "reconciler",
+        outcome,
+        receipt_status,
+    })
+    .map_err(to_adapter_err)?;
+
+    if let Some(last_cmd) = cmds.last() {
+        if PgKernelStore::has_event_in_tx(
+            tx,
+            owner_id,
+            VisibilityBoundary::Internal,
+            review_id,
+            &last_cmd.idempotency_key,
+        )
+        .map_err(to_adapter_err)?
+        {
+            return Ok(());
+        }
+    }
+
     let mut head = ensure_review_head_tx(
         tx,
         owner_id,
         review_id,
         task_id,
         project_alias,
+        agent_profile,
         phase,
         base_rev,
         attempt_id,
         "reconciler",
+        review_job_visibility_boundary(job),
         ts,
     )
     .map_err(to_adapter_err)?;
@@ -673,20 +904,6 @@ pub(crate) fn on_review_finish(
             head = c.head;
         }
     }
-
-    let receipt_status = receipt
-        .get("status")
-        .and_then(Value::as_str)
-        .or_else(|| outcome.get("disposition").and_then(Value::as_str))
-        .unwrap_or("awaiting_review");
-    let (cmds, mut artifact) = build_review_finish(ReviewFinishSpec {
-        review_id,
-        lease_token,
-        actor_id: "reconciler",
-        outcome,
-        receipt_status,
-    })
-    .map_err(to_adapter_err)?;
 
     for cmd in cmds {
         if let KernelStoreResponse::Committed(step) = PgKernelStore::execute_in_tx(

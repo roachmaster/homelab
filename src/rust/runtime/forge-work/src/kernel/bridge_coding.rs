@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-pub const DEFAULT_CODING_LEASE_TTL_SECS: u64 = 300;
+pub const DEFAULT_CODING_LEASE_TTL_SECS: u64 = 60;
 
 /// Canonical worker queue identifier for a coding `agent_profile`.
 pub fn coding_queue_name(agent_profile: &str) -> String {
@@ -22,9 +22,7 @@ pub fn normalize_stage_name(raw: &str, fallback: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(64));
     for ch in raw.chars() {
         let lower = ch.to_ascii_lowercase();
-        if lower.is_ascii_lowercase()
-            || lower.is_ascii_digit()
-            || matches!(lower, '_' | '.' | '-')
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() || matches!(lower, '_' | '.' | '-')
         {
             out.push(lower);
         } else if ch.is_whitespace() || ch == '/' || ch == ':' {
@@ -41,28 +39,42 @@ pub fn normalize_stage_name(raw: &str, fallback: &str) -> String {
     }
 }
 
-/// Sanitize an arbitrary client idempotency key or label to a safe kernel identifier.
+/// Sanitize an arbitrary client idempotency key or label to a safe kernel identifier
+/// without truncating or collapsing distinct long/punctuated keys.
 pub fn normalize_kernel_key(prefix: &str, raw: &str) -> String {
-    let mut out = String::from(prefix);
-    if !out.is_empty() && !out.ends_with(':') {
-        out.push(':');
-    }
-    for byte in raw.bytes() {
+    let mut clean_prefix = String::with_capacity(prefix.len().min(48));
+    for byte in prefix.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'/' | b'-') {
-            out.push(char::from(byte));
+            clean_prefix.push(char::from(byte));
         } else {
-            out.push('_');
+            clean_prefix.push('_');
         }
-        if out.len() >= 128 {
-            out.truncate(128);
+        if clean_prefix.len() == 48 {
             break;
         }
     }
-    if out.is_empty() {
-        "idem:default".into()
-    } else {
-        out
+    while clean_prefix.ends_with(':') {
+        clean_prefix.pop();
     }
+    if clean_prefix.is_empty() {
+        clean_prefix.push_str("idem");
+    }
+
+    let raw_safe = !raw.is_empty()
+        && !raw.starts_with("sha256:")
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'/' | b'-'));
+    if raw_safe && clean_prefix.len() + 1 + raw.len() <= 128 {
+        return format!("{clean_prefix}:{raw}");
+    }
+
+    let mut material = Vec::with_capacity(prefix.len() + 1 + raw.len());
+    material.extend_from_slice(prefix.as_bytes());
+    material.push(0);
+    material.extend_from_slice(raw.as_bytes());
+    let digest = crate::canonical::sha256_hex(&material);
+    format!("{clean_prefix}:sha256:{digest}")
 }
 
 /// Build a `FORGE_TASKS` wakeup sharing `event_id` as `Nats-Msg-Id`.
@@ -82,8 +94,8 @@ pub fn task_dispatch_wakeup(
     let bytes = delivery
         .to_payload()
         .map_err(|e| KernelError::Validation(e.to_string()))?;
-    let payload: Value = serde_json::from_slice(&bytes)
-        .map_err(|e| KernelError::PayloadCodec(e.to_string()))?;
+    let payload: Value =
+        serde_json::from_slice(&bytes).map_err(|e| KernelError::PayloadCodec(e.to_string()))?;
     let wakeup = OutboxWakeup {
         stream_name: delivery.stream().to_string(),
         subject: delivery.subject(),
@@ -118,7 +130,14 @@ pub struct CodingStartSpec {
 /// Build `(StartOrchestrationCommand, Option<ArtifactBlob>, OutboxWakeup)` for task admission.
 pub fn build_coding_start(
     spec: CodingStartSpec,
-) -> Result<(StartOrchestrationCommand, Option<ArtifactBlob>, OutboxWakeup), KernelError> {
+) -> Result<
+    (
+        StartOrchestrationCommand,
+        Option<ArtifactBlob>,
+        OutboxWakeup,
+    ),
+    KernelError,
+> {
     let stage = normalize_stage_name(&spec.mode, "implement");
     let queue = coding_queue_name(&spec.agent_profile);
     let artifact_doc = json!({
@@ -128,8 +147,8 @@ pub fn build_coding_start(
         "defect": spec.defect,
         "recipe_digest": spec.recipe_digest,
     });
-    let artifact_bytes = serde_json::to_vec(&artifact_doc)
-        .map_err(|e| KernelError::PayloadCodec(e.to_string()))?;
+    let artifact_bytes =
+        serde_json::to_vec(&artifact_doc).map_err(|e| KernelError::PayloadCodec(e.to_string()))?;
     let artifact = ArtifactBlob::from_bytes("application/json", artifact_bytes)?;
 
     let mut metadata = BTreeMap::new();
@@ -229,7 +248,7 @@ pub fn build_coding_claim_spec(
         sub_event_id: attempt_id,
         node_name: "coding.attempt_claimed".into(),
         idempotency_key: format!("claim:{attempt_id}"),
-        lease_ttl_secs: lease_ttl_secs.clamp(5, 86_400),
+        lease_ttl_secs: lease_ttl_secs.clamp(1, 86_400),
         now_unix_ms,
     }
 }
@@ -328,56 +347,54 @@ pub fn build_coding_publish(
     let stage = normalize_stage_name(spec.mode, "implement");
     let clean_summary = non_empty_text(spec.summary, "attempt published");
 
-    let (node_name, action) = if matches!(
-        spec.outcome,
-        "succeeded" | "completed" | "awaiting_review"
-    ) {
-        if spec.outcome == "awaiting_review" || spec.review_required {
+    let (node_name, action) =
+        if matches!(spec.outcome, "succeeded" | "completed" | "awaiting_review") {
+            if spec.outcome == "awaiting_review" || spec.review_required {
+                (
+                    "coding.awaiting_review",
+                    TransitionAction::BlockStage {
+                        lease_token: Some(spec.attempt_token),
+                        blocker_code: "awaiting_review".into(),
+                        detail: clean_summary,
+                    },
+                )
+            } else {
+                (
+                    "coding.completed",
+                    TransitionAction::CompleteSucceeded {
+                        lease_token: Some(spec.attempt_token),
+                        final_stage: stage,
+                        result_revision: spec.result_revision,
+                        summary: clean_summary,
+                        usage,
+                    },
+                )
+            }
+        } else if spec.outcome == "needs_reconcile" {
             (
-                "coding.awaiting_review",
+                "coding.needs_reconcile",
                 TransitionAction::BlockStage {
                     lease_token: Some(spec.attempt_token),
-                    blocker_code: "awaiting_review".into(),
+                    blocker_code: "needs_reconcile".into(),
                     detail: clean_summary,
                 },
             )
         } else {
+            let code = spec
+                .failure_cause
+                .map(|c| normalize_stage_name(c, "attempt_failed"))
+                .unwrap_or_else(|| "attempt_failed".into());
             (
-                "coding.completed",
-                TransitionAction::CompleteSucceeded {
+                "coding.failed",
+                TransitionAction::CompleteFailed {
                     lease_token: Some(spec.attempt_token),
                     final_stage: stage,
-                    result_revision: spec.result_revision,
-                    summary: clean_summary,
+                    error_code: code,
+                    detail: clean_summary,
                     usage,
                 },
             )
-        }
-    } else if spec.outcome == "needs_reconcile" {
-        (
-            "coding.needs_reconcile",
-            TransitionAction::BlockStage {
-                lease_token: Some(spec.attempt_token),
-                blocker_code: "needs_reconcile".into(),
-                detail: clean_summary,
-            },
-        )
-    } else {
-        let code = spec
-            .failure_cause
-            .map(|c| normalize_stage_name(c, "attempt_failed"))
-            .unwrap_or_else(|| "attempt_failed".into());
-        (
-            "coding.failed",
-            TransitionAction::CompleteFailed {
-                lease_token: Some(spec.attempt_token),
-                final_stage: stage,
-                error_code: code,
-                detail: clean_summary,
-                usage,
-            },
-        )
-    };
+        };
 
     let cmd = TransitionCommand {
         sub_event_id: spec.sub_event_id,

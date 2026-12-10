@@ -66,7 +66,7 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
         .enable_all()
         .build()
         .unwrap();
-    let mut cluster = DisposablePostgresCluster::start().unwrap();
+    let cluster = DisposablePostgresCluster::start().unwrap();
     let owner = "mission-control";
     let host = cluster.root.to_string_lossy().into_owned();
 
@@ -253,7 +253,10 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
         .review_claim("reconciler-1")
         .unwrap()
         .expect("claimed review job");
-    assert_eq!(review_job["review_id"].as_str(), Some(review_id_str.as_str()));
+    assert_eq!(
+        review_job["review_id"].as_str(),
+        Some(review_id_str.as_str())
+    );
 
     let rev_store = PgReviewStore::new(DatabaseSessionFactory::new(reconciler_pg));
     assert!(rev_store.review_renew(&review_job).unwrap());
@@ -274,7 +277,10 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
             }),
         )
         .unwrap();
-    assert_eq!(fin_receipt["review_id"].as_str(), Some(review_id_str.as_str()));
+    assert_eq!(
+        fin_receipt["review_id"].as_str(),
+        Some(review_id_str.as_str())
+    );
 
     // 4. Verify parent CodingTask timeline + child PeerReview timeline in forge_kernel!
     let KernelStoreResponse::Timeline {

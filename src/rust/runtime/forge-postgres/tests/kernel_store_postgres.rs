@@ -7,9 +7,9 @@ use forge_core::io_client::IoClient;
 use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
 use forge_postgres::{PgConfig, PgKernelStore};
 use forge_work::kernel::{
-    ArtifactBlob, ClaimSpec, KernelError, KernelStoreRequest, KernelStoreResponse, LifecycleKind,
-    NodeRole, OrchestrationStatus, OutboxWakeup, StartOrchestrationCommand, TransitionAction,
-    TransitionCommand, UsageMetrics, VisibilityBoundary,
+    task_dispatch_wakeup, ArtifactBlob, ClaimSpec, KernelError, KernelStoreRequest,
+    KernelStoreResponse, LifecycleKind, NodeRole, OrchestrationStatus, StartOrchestrationCommand,
+    TransitionAction, TransitionCommand, UsageMetrics, VisibilityBoundary,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -76,15 +76,12 @@ fn pg_kernel_store_executes_lifecycle_rls_isolation_outbox_pruning_and_append_on
         Some("codex:implement"),
         "start-int-1",
     );
+    let start_wakeup = task_dispatch_wakeup(start_cmd.sub_event_id, internal_id, "codex").unwrap();
     let KernelStoreResponse::Committed(started) = internal_store
         .execute(KernelStoreRequest::Start {
             command: start_cmd.clone(),
             artifact: None,
-            wakeup: Some(OutboxWakeup {
-                stream_name: "FORGE_TASKS".into(),
-                subject: "forge.tasks.codex".into(),
-                payload: json!({"correlation_id": internal_id.to_string()}),
-            }),
+            wakeup: Some(start_wakeup),
             now_unix_ms: t0,
         })
         .unwrap()
@@ -307,41 +304,63 @@ fn pg_kernel_store_enforces_outbox_boundary_rls_lost_claim_replay_and_usage_chec
     let int_id = Uuid::new_v4();
     let ext_id = Uuid::new_v4();
 
-    // Finding 1: External relay must not reserve, confirm, or prune internal outbox wakeups.
+    // Finding 1 & Slice 2 Finding 2: External relay/reader must not observe internal outbox wakeups
+    // OR load internal artifacts by known digest (migration 0084 outbox RLS + migration 0085 artifact RLS).
+    let int_art =
+        ArtifactBlob::from_bytes("text/plain", b"internal secret prompt".to_vec()).unwrap();
+    let ext_art = ArtifactBlob::from_bytes("text/plain", b"external prompt".to_vec()).unwrap();
+    let mut int_cmd = make_start(
+        int_id,
+        VisibilityBoundary::Internal,
+        Some("q:defects"),
+        "start-def-int",
+    );
+    int_cmd.artifact_sha256 = Some(int_art.sha256.clone());
+    let int_wakeup = task_dispatch_wakeup(int_cmd.sub_event_id, int_id, "codex").unwrap();
     internal_store
         .execute(KernelStoreRequest::Start {
-            command: make_start(
-                int_id,
-                VisibilityBoundary::Internal,
-                Some("q:defects"),
-                "start-def-int",
-            ),
-            artifact: None,
-            wakeup: Some(OutboxWakeup {
-                stream_name: "FORGE_TASKS".into(),
-                subject: "forge.tasks.internal".into(),
-                payload: json!({"correlation_id": int_id.to_string()}),
-            }),
+            command: int_cmd,
+            artifact: Some(int_art.clone()),
+            wakeup: Some(int_wakeup),
             now_unix_ms: t0,
         })
         .unwrap();
+    let mut ext_cmd = make_start(
+        ext_id,
+        VisibilityBoundary::External,
+        Some("q:defects"),
+        "start-def-ext",
+    );
+    ext_cmd.artifact_sha256 = Some(ext_art.sha256.clone());
+    let ext_wakeup = task_dispatch_wakeup(ext_cmd.sub_event_id, ext_id, "muse").unwrap();
     external_store
         .execute(KernelStoreRequest::Start {
-            command: make_start(
-                ext_id,
-                VisibilityBoundary::External,
-                Some("q:defects"),
-                "start-def-ext",
-            ),
-            artifact: None,
-            wakeup: Some(OutboxWakeup {
-                stream_name: "FORGE_TASKS".into(),
-                subject: "forge.tasks.external".into(),
-                payload: json!({"correlation_id": ext_id.to_string()}),
-            }),
+            command: ext_cmd,
+            artifact: Some(ext_art.clone()),
+            wakeup: Some(ext_wakeup),
             now_unix_ms: t0 + 1_000,
         })
         .unwrap();
+
+    // Artifact RLS & SQL boundary check: external_store must NOT load int_art even knowing its sha256.
+    let ext_load_int = external_store
+        .execute(KernelStoreRequest::LoadArtifact {
+            sha256: int_art.sha256.clone(),
+        })
+        .unwrap();
+    assert!(matches!(
+        ext_load_int,
+        KernelStoreResponse::ArtifactLoaded(None)
+    ));
+    let ext_load_ext = external_store
+        .execute(KernelStoreRequest::LoadArtifact {
+            sha256: ext_art.sha256.clone(),
+        })
+        .unwrap();
+    assert!(matches!(
+        ext_load_ext,
+        KernelStoreResponse::ArtifactLoaded(Some(_))
+    ));
 
     let ext_session = Uuid::new_v4();
     let KernelStoreResponse::OutboxReserved(ext_rows) = external_relay

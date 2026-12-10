@@ -21,8 +21,8 @@ pub use bridge_coding::{
 };
 pub use bridge_review::{
     build_parent_review_decision, build_review_claim_spec, build_review_finish, build_review_start,
-    ParentReviewDecisionSpec, ReviewDecisionPlan, ReviewFinishSpec, ReviewStartSpec,
-    DEFAULT_REVIEW_LEASE_TTL_SECS, PUBLICATION_MERGE_QUEUE, REVIEW_QUEUE_NAME,
+    ParentReviewDecisionSpec, RepairDispatchTarget, ReviewDecisionPlan, ReviewFinishSpec,
+    ReviewStartSpec, DEFAULT_REVIEW_LEASE_TTL_SECS, PUBLICATION_MERGE_QUEUE, REVIEW_QUEUE_NAME,
 };
 pub use fsm::{
     evaluate_start, evaluate_transition, StartOrchestrationCommand, TransitionAction,
@@ -30,7 +30,7 @@ pub use fsm::{
 };
 pub use memory::MemoryKernelStore;
 pub use port::{ClaimSpec, CommittedEvent, KernelStoreRequest, KernelStoreResponse};
-pub use relay::{KernelOutboxAdapter, DEFAULT_OUTBOX_LEASE_TTL_SECS};
+pub use relay::{validate_outbox_delivery, KernelOutboxAdapter, DEFAULT_OUTBOX_LEASE_TTL_SECS};
 pub use types::{
     ArtifactBlob, KernelError, LifecycleKind, NodeRole, OrchestrationHead, OrchestrationStatus,
     OutboxRecord, OutboxWakeup, SubEventPayload, SubEventRecord, UsageMetrics, VisibilityBoundary,

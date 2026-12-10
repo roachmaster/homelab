@@ -2,7 +2,8 @@
 
 use super::bridge_coding::{
     build_coding_accept, build_coding_cancel, build_coding_checkpoint, build_coding_claim_spec,
-    build_coding_publish, build_coding_start, CodingPublishSpec, CodingStartSpec,
+    build_coding_publish, build_coding_resume, build_coding_start, normalize_kernel_key,
+    CodingPublishSpec, CodingStartSpec, DEFAULT_CODING_LEASE_TTL_SECS,
 };
 use super::bridge_review::{
     build_parent_review_decision, build_review_claim_spec, build_review_finish, build_review_start,
@@ -11,7 +12,9 @@ use super::bridge_review::{
 use super::memory::MemoryKernelStore;
 use super::port::{KernelStoreRequest, KernelStoreResponse};
 use super::relay::KernelOutboxAdapter;
-use super::types::{OrchestrationStatus, SubEventPayload, VisibilityBoundary};
+use super::types::{
+    KernelError, OrchestrationStatus, OutboxWakeup, SubEventPayload, VisibilityBoundary,
+};
 use crate::decision_requests::ReviewDecision;
 use crate::event_delivery::{
     DeliveryError, DeliveryEvent, DeliveryKind, OutboxRelay, PublishReceipt,
@@ -114,15 +117,14 @@ fn coding_repair_and_review_lifecycle_round_trips_through_outbox_relay() {
     let attempt_1 = Uuid::new_v4();
     let token_1 = Uuid::new_v4();
     now.fetch_add(1_000, Ordering::SeqCst);
-    let claim_spec =
-        build_coding_claim_spec(
-            "codex",
-            "worker-1",
-            attempt_1,
-            token_1,
-            60,
-            now.load(Ordering::SeqCst),
-        );
+    let claim_spec = build_coding_claim_spec(
+        "codex",
+        "worker-1",
+        attempt_1,
+        token_1,
+        60,
+        now.load(Ordering::SeqCst),
+    );
     let KernelStoreResponse::Claimed(Some(claimed_1)) = store
         .execute(KernelStoreRequest::ClaimById {
             correlation_id: task_id,
@@ -362,6 +364,7 @@ fn coding_repair_and_review_lifecycle_round_trips_through_outbox_relay() {
         actor_id: "leo",
         idempotency_key: "decide-repair-1",
         retry_review_id: None,
+        repair_target: None,
         visibility_boundary: VisibilityBoundary::Internal,
     })
     .unwrap();
@@ -380,7 +383,10 @@ fn coding_repair_and_review_lifecycle_round_trips_through_outbox_relay() {
         panic!("expected repair transition");
     };
     assert_eq!(after_repair.head.status, OrchestrationStatus::Queued);
-    assert_eq!(after_repair.head.assigned_queue.as_deref(), Some("coding.muse"));
+    assert_eq!(
+        after_repair.head.assigned_queue.as_deref(),
+        Some("coding.muse")
+    );
 
     // Relay publishes the repair wakeup to `forge.tasks.dispatch.muse`, then prunes rows.
     assert_eq!(relay.run_once(16).unwrap(), 1);
@@ -459,4 +465,419 @@ fn coding_repair_and_review_lifecycle_round_trips_through_outbox_relay() {
         cancelled.event.payload,
         SubEventPayload::LifecycleCancelled { .. }
     ));
+}
+
+#[test]
+fn finding2_external_boundary_cannot_load_internal_artifact_by_known_digest() {
+    let internal = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
+    let external = internal.with_boundary(VisibilityBoundary::External);
+
+    let int_task = Uuid::new_v4();
+    let (int_cmd, int_art, _) = build_coding_start(CodingStartSpec {
+        task_id: int_task,
+        coding_event_id: Uuid::new_v4(),
+        owner_id: "leo".into(),
+        project_alias: "homelab".into(),
+        title: "Internal secret prompt".into(),
+        base_revision: "c885d26dcf16cf59aa7bf14229971d537f5a09c9".into(),
+        mode: "implement".into(),
+        agent_profile: "codex".into(),
+        task_kind: "feature".into(),
+        recipe_digest: "a".repeat(64),
+        policy_digest: None,
+        prompt: "SECRET INTERNAL PROMPT".into(),
+        acceptance_criteria: "Private criteria".into(),
+        defect: None,
+        actor_id: "leo".into(),
+        idempotency_key: "submit-int-art".into(),
+        visibility_boundary: VisibilityBoundary::Internal,
+    })
+    .unwrap();
+    let int_sha = int_art.as_ref().unwrap().sha256.clone();
+    internal
+        .execute(KernelStoreRequest::Start {
+            command: int_cmd,
+            artifact: int_art,
+            wakeup: None,
+            now_unix_ms: 1_797_000_000_000,
+        })
+        .unwrap();
+
+    let ext_task = Uuid::new_v4();
+    let (ext_cmd, ext_art, _) = build_coding_start(CodingStartSpec {
+        task_id: ext_task,
+        coding_event_id: Uuid::new_v4(),
+        owner_id: "leo".into(),
+        project_alias: "homelab".into(),
+        title: "External prompt".into(),
+        base_revision: "c885d26dcf16cf59aa7bf14229971d537f5a09c9".into(),
+        mode: "plan".into(),
+        agent_profile: "muse".into(),
+        task_kind: "feature".into(),
+        recipe_digest: "b".repeat(64),
+        policy_digest: None,
+        prompt: "PUBLIC EXTERNAL PROMPT".into(),
+        acceptance_criteria: "External criteria".into(),
+        defect: None,
+        actor_id: "leo".into(),
+        idempotency_key: "submit-ext-art".into(),
+        visibility_boundary: VisibilityBoundary::External,
+    })
+    .unwrap();
+    let ext_sha = ext_art.as_ref().unwrap().sha256.clone();
+    internal
+        .execute(KernelStoreRequest::Start {
+            command: ext_cmd,
+            artifact: ext_art,
+            wakeup: None,
+            now_unix_ms: 1_797_000_001_000,
+        })
+        .unwrap();
+
+    // External boundary must NOT read the internal artifact even when knowing its exact digest.
+    let loaded_int = external
+        .execute(KernelStoreRequest::LoadArtifact { sha256: int_sha })
+        .unwrap();
+    assert!(
+        matches!(loaded_int, KernelStoreResponse::ArtifactLoaded(None)),
+        "external reader must not load internal artifact, got {loaded_int:?}"
+    );
+
+    // External boundary CAN read its own external artifact.
+    let loaded_ext = external
+        .execute(KernelStoreRequest::LoadArtifact { sha256: ext_sha })
+        .unwrap();
+    assert!(matches!(
+        loaded_ext,
+        KernelStoreResponse::ArtifactLoaded(Some(_))
+    ));
+}
+
+#[test]
+fn finding6_coding_lease_ttl_matches_legacy_60s_and_renew_is_monotonic() {
+    assert_eq!(
+        DEFAULT_CODING_LEASE_TTL_SECS, 60,
+        "coding lease TTL must match legacy 60s instead of 300s"
+    );
+
+    let store = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
+    let task_id = Uuid::new_v4();
+    let t0 = 1_797_000_000_000i64;
+    let (start_cmd, _, _) = build_coding_start(CodingStartSpec {
+        task_id,
+        coding_event_id: Uuid::new_v4(),
+        owner_id: "leo".into(),
+        project_alias: "homelab".into(),
+        title: "Monotonic renewal".into(),
+        base_revision: "c885d26dcf16cf59aa7bf14229971d537f5a09c9".into(),
+        mode: "implement".into(),
+        agent_profile: "codex".into(),
+        task_kind: "feature".into(),
+        recipe_digest: "a".repeat(64),
+        policy_digest: None,
+        prompt: "p".into(),
+        acceptance_criteria: "a".into(),
+        defect: None,
+        actor_id: "leo".into(),
+        idempotency_key: "submit-f6".into(),
+        visibility_boundary: VisibilityBoundary::Internal,
+    })
+    .unwrap();
+    store
+        .execute(KernelStoreRequest::Start {
+            command: start_cmd,
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: t0,
+        })
+        .unwrap();
+
+    let tok = Uuid::new_v4();
+    let claim_spec = build_coding_claim_spec("codex", "w1", Uuid::new_v4(), tok, 60, t0);
+    store
+        .execute(KernelStoreRequest::ClaimById {
+            correlation_id: task_id,
+            spec: claim_spec,
+        })
+        .unwrap();
+
+    // Later renewal extends expiry to t0 + 90_000.
+    let KernelStoreResponse::LeaseRenewed(Some(later)) = store
+        .execute(KernelStoreRequest::RenewLease {
+            correlation_id: task_id,
+            lease_token: tok,
+            lease_ttl_secs: 60,
+            now_unix_ms: t0 + 30_000,
+        })
+        .unwrap()
+    else {
+        panic!("expected renewal");
+    };
+    assert_eq!(later.lease_expires_at_ms, Some(t0 + 90_000));
+
+    // Delayed earlier renewal (now = t0 + 10_000, ttl = 60 -> t0 + 70_000) must NOT shorten expiry.
+    let KernelStoreResponse::LeaseRenewed(Some(after_delayed)) = store
+        .execute(KernelStoreRequest::RenewLease {
+            correlation_id: task_id,
+            lease_token: tok,
+            lease_ttl_secs: 60,
+            now_unix_ms: t0 + 10_000,
+        })
+        .unwrap()
+    else {
+        panic!("expected monotonic renewal");
+    };
+    assert_eq!(
+        after_delayed.lease_expires_at_ms,
+        Some(t0 + 90_000),
+        "delayed renewal must never shorten lease_expires_at"
+    );
+}
+
+#[test]
+fn finding7_claim_replay_after_takeover_or_expiry_rejects_with_conflict() {
+    let store = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
+    let task_id = Uuid::new_v4();
+    let t0 = 1_797_000_000_000i64;
+    let (start_cmd, _, _) = build_coding_start(CodingStartSpec {
+        task_id,
+        coding_event_id: Uuid::new_v4(),
+        owner_id: "leo".into(),
+        project_alias: "homelab".into(),
+        title: "Takeover claim replay".into(),
+        base_revision: "c885d26dcf16cf59aa7bf14229971d537f5a09c9".into(),
+        mode: "implement".into(),
+        agent_profile: "codex".into(),
+        task_kind: "feature".into(),
+        recipe_digest: "a".repeat(64),
+        policy_digest: None,
+        prompt: "p".into(),
+        acceptance_criteria: "a".into(),
+        defect: None,
+        actor_id: "leo".into(),
+        idempotency_key: "submit-f7".into(),
+        visibility_boundary: VisibilityBoundary::Internal,
+    })
+    .unwrap();
+    store
+        .execute(KernelStoreRequest::Start {
+            command: start_cmd,
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: t0,
+        })
+        .unwrap();
+
+    // Worker 1 claims task_id.
+    let att1 = Uuid::new_v4();
+    let tok1 = Uuid::new_v4();
+    let spec1 = build_coding_claim_spec("codex", "worker-1", att1, tok1, 60, t0);
+    let KernelStoreResponse::Claimed(Some(c1)) = store
+        .execute(KernelStoreRequest::ClaimById {
+            correlation_id: task_id,
+            spec: spec1.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("worker-1 claim");
+    };
+    assert_eq!(c1.head.lease_token, Some(tok1));
+
+    // After lease expiry (t0 + 61_000), worker 1's stale retry must Conflict, not replay.
+    let mut expired_retry = spec1.clone();
+    expired_retry.now_unix_ms = t0 + 61_000;
+    let expired_res = store.execute(KernelStoreRequest::ClaimById {
+        correlation_id: task_id,
+        spec: expired_retry,
+    });
+    assert!(
+        matches!(expired_res, Err(KernelError::Conflict(_))),
+        "expired claim replay must return Conflict, got {expired_res:?}"
+    );
+
+    // Worker 2 takes over at t0 + 62_000.
+    let att2 = Uuid::new_v4();
+    let tok2 = Uuid::new_v4();
+    let spec2 = build_coding_claim_spec("codex", "worker-2", att2, tok2, 60, t0 + 62_000);
+    let KernelStoreResponse::Claimed(Some(c2)) = store
+        .execute(KernelStoreRequest::ClaimById {
+            correlation_id: task_id,
+            spec: spec2,
+        })
+        .unwrap()
+    else {
+        panic!("worker-2 takeover");
+    };
+    assert_eq!(c2.head.lease_token, Some(tok2));
+
+    // Worker 1 retries original ClaimById AND ClaimNext: must Conflict, never return tok2!
+    let mut superseded_retry = spec1;
+    superseded_retry.now_unix_ms = t0 + 65_000;
+    let by_id = store.execute(KernelStoreRequest::ClaimById {
+        correlation_id: task_id,
+        spec: superseded_retry.clone(),
+    });
+    assert!(
+        matches!(by_id, Err(KernelError::Conflict(_))),
+        "superseded ClaimById replay must Conflict, got {by_id:?}"
+    );
+    let next = store.execute(KernelStoreRequest::ClaimNext(superseded_retry));
+    assert!(
+        matches!(next, Err(KernelError::Conflict(_))),
+        "superseded ClaimNext replay must Conflict, got {next:?}"
+    );
+}
+
+#[test]
+fn finding8_kernel_store_rejects_invalid_outbox_delivery_payload_before_enqueue() {
+    let store = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
+    let task_id = Uuid::new_v4();
+    let (start_cmd, _, _) = build_coding_start(CodingStartSpec {
+        task_id,
+        coding_event_id: Uuid::new_v4(),
+        owner_id: "leo".into(),
+        project_alias: "homelab".into(),
+        title: "Bad wakeup".into(),
+        base_revision: "c885d26dcf16cf59aa7bf14229971d537f5a09c9".into(),
+        mode: "implement".into(),
+        agent_profile: "codex".into(),
+        task_kind: "feature".into(),
+        recipe_digest: "a".repeat(64),
+        policy_digest: None,
+        prompt: "p".into(),
+        acceptance_criteria: "a".into(),
+        defect: None,
+        actor_id: "leo".into(),
+        idempotency_key: "submit-f8".into(),
+        visibility_boundary: VisibilityBoundary::Internal,
+    })
+    .unwrap();
+    let bad_wakeup = OutboxWakeup {
+        stream_name: "FORGE_TASKS".into(),
+        subject: "forge.tasks.dispatch.codex".into(),
+        payload: json!({"not_a_delivery_event": true}),
+    };
+    let res = store.execute(KernelStoreRequest::Start {
+        command: start_cmd,
+        artifact: None,
+        wakeup: Some(bad_wakeup),
+        now_unix_ms: 1_797_000_000_000,
+    });
+    assert!(
+        matches!(res, Err(KernelError::Validation(_))),
+        "incompatible outbox delivery payload must be rejected before enqueue, got {res:?}"
+    );
+}
+
+#[test]
+fn finding9_long_control_idempotency_keys_do_not_collide_under_normalization() {
+    let key_a = format!("{}a", "k".repeat(127));
+    let key_b = format!("{}b", "k".repeat(127));
+    assert_eq!(key_a.len(), 128);
+    assert_eq!(key_b.len(), 128);
+
+    let norm_a = normalize_kernel_key("resume", &key_a);
+    let norm_b = normalize_kernel_key("resume", &key_b);
+    assert!(norm_a.len() <= 128 && norm_b.len() <= 128);
+    assert_ne!(
+        norm_a, norm_b,
+        "distinct 128-byte keys must not collapse under truncation"
+    );
+
+    let space_key = normalize_kernel_key("resume", "foo bar");
+    let under_key = normalize_kernel_key("resume", "foo_bar");
+    assert_ne!(
+        space_key, under_key,
+        "distinct keys differing in punctuation vs underscore must not collide"
+    );
+
+    // End-to-end check: two resumes on the same task with 128-byte keys sharing 127-byte prefix
+    // must commit two distinct transitions and emit two outbox wakeups (no false replay).
+    let store = MemoryKernelStore::new("leo", VisibilityBoundary::Internal);
+    let task_id = Uuid::new_v4();
+    let t0 = 1_797_000_000_000i64;
+    let (start_cmd, _, _) = build_coding_start(CodingStartSpec {
+        task_id,
+        coding_event_id: Uuid::new_v4(),
+        owner_id: "leo".into(),
+        project_alias: "homelab".into(),
+        title: "Long key resumes".into(),
+        base_revision: "c885d26dcf16cf59aa7bf14229971d537f5a09c9".into(),
+        mode: "implement".into(),
+        agent_profile: "codex".into(),
+        task_kind: "feature".into(),
+        recipe_digest: "a".repeat(64),
+        policy_digest: None,
+        prompt: "p".into(),
+        acceptance_criteria: "a".into(),
+        defect: None,
+        actor_id: "leo".into(),
+        idempotency_key: "submit-f9".into(),
+        visibility_boundary: VisibilityBoundary::Internal,
+    })
+    .unwrap();
+    store
+        .execute(KernelStoreRequest::Start {
+            command: start_cmd,
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: t0,
+        })
+        .unwrap();
+
+    let (cmd1, w1) = build_coding_resume(
+        task_id,
+        Uuid::new_v4(),
+        "implement",
+        "codex",
+        "leo",
+        &key_a,
+        None,
+    )
+    .unwrap();
+    let KernelStoreResponse::Committed(r1) = store
+        .execute(KernelStoreRequest::Transition {
+            correlation_id: task_id,
+            expected_version: 1,
+            expected_last_seq: 1,
+            command: cmd1,
+            artifact: None,
+            wakeup: Some(w1),
+            now_unix_ms: t0 + 1_000,
+        })
+        .unwrap()
+    else {
+        panic!("first resume");
+    };
+    assert!(!r1.replayed);
+
+    let (cmd2, w2) = build_coding_resume(
+        task_id,
+        Uuid::new_v4(),
+        "implement",
+        "codex",
+        "leo",
+        &key_b,
+        None,
+    )
+    .unwrap();
+    let KernelStoreResponse::Committed(r2) = store
+        .execute(KernelStoreRequest::Transition {
+            correlation_id: task_id,
+            expected_version: r1.head.version,
+            expected_last_seq: r1.head.last_seq,
+            command: cmd2,
+            artifact: None,
+            wakeup: Some(w2),
+            now_unix_ms: t0 + 2_000,
+        })
+        .unwrap()
+    else {
+        panic!("second resume");
+    };
+    assert!(
+        !r2.replayed,
+        "second distinct 128-byte resume key must NOT replay the first transition"
+    );
+    assert_eq!(r2.head.last_seq, 3);
 }

@@ -165,6 +165,7 @@ fn apply_review_decide(
         "review_id": request.review_id.to_string(),
     });
     let mut retry_review_id: Option<Uuid> = None;
+    let mut repair_task_uuid: Option<Uuid> = None;
     let review_id_params: &[&(dyn ToSql + Sync)] = &[&request.review_id];
     match request.decision {
         forge_work::decision_requests::ReviewDecision::Approve => {
@@ -347,6 +348,7 @@ fn apply_review_decide(
                 .flatten();
             let repair_task_id = repair_task_id
                 .ok_or_else(|| forge_work::WorkError::store("schedule_repair returned no id"))?;
+            repair_task_uuid = repair_task_id.parse::<Uuid>().ok();
             result["repair_task_id"] = Value::String(repair_task_id.clone());
             result["status"] = Value::String(if repair_task_id == request.task_id.to_string() {
                 "queued".to_string()
@@ -411,8 +413,10 @@ fn apply_review_decide(
         store,
         request,
         &task.mode,
+        &outcome.task.agent_profile,
         outcome.receipt_id,
         retry_review_id,
+        repair_task_uuid,
     )?;
     Ok(outcome.with_recorded_receipt(result.clone()))
 }

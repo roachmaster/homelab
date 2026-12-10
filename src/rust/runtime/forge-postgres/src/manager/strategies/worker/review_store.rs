@@ -138,7 +138,7 @@ impl ReviewStorePort for PgReviewStore {
                 )?;
                 if renewed {
                     crate::dao::kernel_dual_write::on_review_renew(
-                        tx, true, &owner, review_id, token,
+                        tx, true, &owner, review_id, token, job,
                     )?;
                 }
                 Ok(renewed)

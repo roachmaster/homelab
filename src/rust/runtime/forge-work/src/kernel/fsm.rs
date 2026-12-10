@@ -326,9 +326,9 @@ pub fn evaluate_transition(
                     "lease holder must be 1..=128 non-blank bytes".into(),
                 ));
             }
-            if !(5..=86_400).contains(lease_ttl_secs) {
+            if !(1..=86_400).contains(lease_ttl_secs) {
                 return Err(KernelError::Validation(
-                    "lease_ttl_secs must be between 5 and 86400 seconds".into(),
+                    "lease_ttl_secs must be between 1 and 86400 seconds".into(),
                 ));
             }
             let claimable = match head.status {

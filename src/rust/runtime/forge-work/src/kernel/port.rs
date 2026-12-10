@@ -1,9 +1,7 @@
 //! Driven `IoClient` port contract for `MemoryKernelStore` and `PgKernelStore`.
 
 use super::fsm::{StartOrchestrationCommand, TransitionCommand};
-use super::types::{
-    ArtifactBlob, OrchestrationHead, OutboxRecord, OutboxWakeup, SubEventRecord,
-};
+use super::types::{ArtifactBlob, OrchestrationHead, OutboxRecord, OutboxWakeup, SubEventRecord};
 use uuid::Uuid;
 
 /// Receipt returned after committing or idempotently replaying a kernel event.
@@ -67,15 +65,11 @@ pub enum KernelStoreRequest {
         after_seq: i64,
     },
     /// List direct child orchestrations for `parent_correlation_id` ordered by creation.
-    ListChildren {
-        parent_correlation_id: Uuid,
-    },
+    ListChildren { parent_correlation_id: Uuid },
     /// Store a content-addressed artifact idempotently (`ON CONFLICT (sha256) DO NOTHING`).
     StoreArtifact(ArtifactBlob),
     /// Load a content-addressed artifact by lowercase 64-hex SHA-256 digest.
-    LoadArtifact {
-        sha256: String,
-    },
+    LoadArtifact { sha256: String },
     /// Reserve up to `limit` unconfirmed outbox wakeups for `relay_session`.
     ReserveOutbox {
         relay_session: Uuid,
@@ -90,9 +84,7 @@ pub enum KernelStoreRequest {
         now_unix_ms: i64,
     },
     /// Prune up to `limit` confirmed outbox rows without touching `sub_events`.
-    PruneOutbox {
-        limit: usize,
-    },
+    PruneOutbox { limit: usize },
 }
 
 /// Typed responses returned by `KernelStoreRequest`.

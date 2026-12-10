@@ -92,6 +92,18 @@ impl PgKernelStore {
         Self::load_head_tx(tx, correlation_id, for_update)
     }
 
+    /// Check whether a sub-event with `idempotency_key` already committed for `correlation_id`.
+    pub fn has_event_in_tx(
+        tx: &mut Tx<'_, '_>,
+        owner_id: &str,
+        visibility_boundary: VisibilityBoundary,
+        correlation_id: Uuid,
+        idempotency_key: &str,
+    ) -> Result<bool, KernelError> {
+        Self::bind_rls_scope_tx(tx, owner_id, visibility_boundary)?;
+        Ok(Self::find_event_by_idempotency_tx(tx, correlation_id, idempotency_key)?.is_some())
+    }
+
     /// Execute one `KernelStoreRequest` inside a caller's active PostgreSQL transaction `tx`.
     pub fn execute_in_tx(
         tx: &mut Tx<'_, '_>,
@@ -101,7 +113,7 @@ impl PgKernelStore {
     ) -> Result<KernelStoreResponse, KernelError> {
         Self::prevalidate_request(owner_id, visibility_boundary, &request)?;
         Self::bind_rls_scope_tx(tx, owner_id, visibility_boundary)?;
-        Self::execute_bound_tx(tx, owner_id, request)
+        Self::execute_bound_tx(tx, owner_id, visibility_boundary, request)
     }
 
     fn prevalidate_request(
@@ -110,7 +122,9 @@ impl PgKernelStore {
         request: &KernelStoreRequest,
     ) -> Result<(), KernelError> {
         match request {
-            KernelStoreRequest::Start { command, .. } => {
+            KernelStoreRequest::Start {
+                command, wakeup, ..
+            } => {
                 if command.owner_id != owner_id
                     || !visibility_boundary.can_observe(command.visibility_boundary)
                 {
@@ -121,11 +135,21 @@ impl PgKernelStore {
                         command.visibility_boundary.as_str()
                     )));
                 }
+                if let Some(w) = wakeup {
+                    forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
+                }
+            }
+            KernelStoreRequest::Transition {
+                command, wakeup, ..
+            } => {
+                if let Some(w) = wakeup {
+                    forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
+                }
             }
             KernelStoreRequest::RenewLease { lease_ttl_secs, .. } => {
-                if !(5..=86_400).contains(lease_ttl_secs) {
+                if !(1..=86_400).contains(lease_ttl_secs) {
                     return Err(KernelError::Validation(
-                        "lease_ttl_secs must be between 5 and 86400 seconds".into(),
+                        "lease_ttl_secs must be between 1 and 86400 seconds".into(),
                     ));
                 }
             }
@@ -235,7 +259,7 @@ impl PgKernelStore {
         wakeup: &OutboxWakeup,
         now_unix_ms: i64,
     ) -> Result<(), KernelError> {
-        wakeup.validate()?;
+        forge_work::kernel::validate_outbox_delivery(sub_event_id, wakeup)?;
         let created_at = ms_to_utc(now_unix_ms)?;
         tx.execute_count(
             "INSERT INTO forge_kernel.outbox ( \
@@ -359,6 +383,16 @@ impl PgKernelStore {
         Ok(())
     }
 
+    fn claim_lease_still_active(head: &OrchestrationHead, spec: &ClaimSpec) -> bool {
+        head.status == forge_work::kernel::OrchestrationStatus::Leased
+            && head.assigned_queue.as_deref() == Some(spec.queue.as_str())
+            && head.lease_holder.as_deref() == Some(spec.holder.as_str())
+            && head.lease_token == Some(spec.lease_token)
+            && head
+                .lease_expires_at_ms
+                .is_some_and(|exp| exp > spec.now_unix_ms)
+    }
+
     fn commit_claim_on_head_tx(
         tx: &mut Tx<'_, '_>,
         current: OrchestrationHead,
@@ -367,6 +401,18 @@ impl PgKernelStore {
         if let Some(existing) =
             Self::find_event_by_idempotency_tx(tx, current.correlation_id, &spec.idempotency_key)?
         {
+            if !Self::claim_matches_event(&spec, &existing) {
+                return Err(KernelError::Conflict(format!(
+                    "claim idempotency_key `{}` already committed for a different event",
+                    spec.idempotency_key
+                )));
+            }
+            if !Self::claim_lease_still_active(&current, &spec) {
+                return Err(KernelError::Conflict(format!(
+                    "claim `{}` for orchestration `{}` is expired or superseded",
+                    spec.idempotency_key, current.correlation_id
+                )));
+            }
             return Ok(Some(CommittedEvent {
                 head: current,
                 event: existing,
@@ -420,6 +466,12 @@ impl PgKernelStore {
                         existing.correlation_id
                     ))
                 })?;
+            if !Self::claim_lease_still_active(&head, &spec) {
+                return Err(KernelError::Conflict(format!(
+                    "claim `{}` for orchestration `{}` is expired or superseded",
+                    spec.idempotency_key, head.correlation_id
+                )));
+            }
             return Ok(Some(CommittedEvent {
                 head,
                 event: existing,
@@ -486,11 +538,12 @@ impl PgKernelStore {
         let next_exp = ms_to_utc(now_unix_ms.saturating_add(ttl_ms))?;
         let sql = format!(
             "UPDATE forge_kernel.orchestrations \
-                SET lease_expires_at = $1, updated_at = $2 \
+                SET lease_expires_at = GREATEST(lease_expires_at, $1), \
+                    updated_at = GREATEST(updated_at, $2, pg_catalog.clock_timestamp()) \
               WHERE correlation_id = $3 \
                 AND status = 'leased' \
                 AND lease_token = $4 \
-                AND lease_expires_at > $2 \
+                AND lease_expires_at > GREATEST($2, pg_catalog.clock_timestamp()) \
               RETURNING {HEAD_COLUMNS}"
         );
         let rows = tx
@@ -502,8 +555,10 @@ impl PgKernelStore {
     fn execute_bound_tx(
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
+        visibility_boundary: VisibilityBoundary,
         request: KernelStoreRequest,
     ) -> Result<KernelStoreResponse, KernelError> {
+        let boundary = visibility_boundary.as_str();
         match request {
             KernelStoreRequest::Start {
                 command,
@@ -598,14 +653,8 @@ impl PgKernelStore {
                 lease_token,
                 lease_ttl_secs,
                 now_unix_ms,
-            } => Self::renew_lease_tx(
-                tx,
-                correlation_id,
-                lease_token,
-                lease_ttl_secs,
-                now_unix_ms,
-            )
-            .map(KernelStoreResponse::LeaseRenewed),
+            } => Self::renew_lease_tx(tx, correlation_id, lease_token, lease_ttl_secs, now_unix_ms)
+                .map(KernelStoreResponse::LeaseRenewed),
             KernelStoreRequest::Transition {
                 correlation_id,
                 expected_version,
@@ -696,16 +745,24 @@ impl PgKernelStore {
             }
             KernelStoreRequest::StoreArtifact(art) => {
                 Self::insert_artifact_tx(tx, &art)?;
-                Ok(KernelStoreResponse::ArtifactStored {
-                    sha256: art.sha256,
-                })
+                Ok(KernelStoreResponse::ArtifactStored { sha256: art.sha256 })
             }
             KernelStoreRequest::LoadArtifact { sha256 } => {
                 let rows = tx
                     .query_rows(
-                        "SELECT sha256, media_type, body FROM forge_kernel.artifacts \
-                          WHERE sha256 = $1",
-                        &[&sha256],
+                        "SELECT a.sha256, a.media_type, a.body \
+                           FROM forge_kernel.artifacts a \
+                          WHERE a.sha256 = $1 \
+                            AND EXISTS ( \
+                                SELECT 1 \
+                                  FROM forge_kernel.sub_events se \
+                                  JOIN forge_kernel.orchestrations o \
+                                    ON o.correlation_id = se.correlation_id \
+                                 WHERE se.artifact_sha256 = a.sha256 \
+                                   AND o.owner_id = $2 \
+                                   AND ($3 = 'internal' OR o.visibility_boundary = 'external') \
+                            )",
+                        &[&sha256, &owner_id, &boundary],
                     )
                     .map_err(map_adapter_err)?;
                 let Some(row) = rows.first() else {
@@ -737,20 +794,33 @@ impl PgKernelStore {
                         "UPDATE forge_kernel.outbox \
                             SET relay_session = $2, reserved_until = $3 \
                           WHERE outbox_seq IN ( \
-                              SELECT outbox_seq FROM forge_kernel.outbox \
-                               WHERE owner_id = $1 \
-                                 AND confirmed_at IS NULL \
-                                 AND (reserved_until IS NULL
-                                      OR reserved_until <= $4
-                                      OR relay_session = $2) \
-                               ORDER BY outbox_seq ASC \
+                              SELECT ob.outbox_seq FROM forge_kernel.outbox ob \
+                               WHERE ob.owner_id = $1 \
+                                 AND ob.confirmed_at IS NULL \
+                                 AND (ob.reserved_until IS NULL \
+                                      OR ob.reserved_until <= $4 \
+                                      OR ob.relay_session = $2) \
+                                 AND EXISTS ( \
+                                     SELECT 1 FROM forge_kernel.orchestrations o \
+                                      WHERE o.correlation_id = ob.correlation_id \
+                                        AND o.owner_id = $1 \
+                                        AND ($6 = 'internal' OR o.visibility_boundary = 'external') \
+                                 ) \
+                               ORDER BY ob.outbox_seq ASC \
                                LIMIT $5 \
                                FOR UPDATE SKIP LOCKED \
                           ) \
                           RETURNING outbox_seq, owner_id, correlation_id, sub_event_id, \
                                     stream_name, subject, payload, relay_session, \
                                     reserved_until, confirmed_at, created_at",
-                        &[&owner_id, &relay_session, &reserved_until, &now_dt, &lim],
+                        &[
+                            &owner_id,
+                            &relay_session,
+                            &reserved_until,
+                            &now_dt,
+                            &lim,
+                            &boundary,
+                        ],
                     )
                     .map_err(map_adapter_err)?;
                 let mut out = Vec::with_capacity(rows.len());
@@ -768,13 +838,25 @@ impl PgKernelStore {
                 let confirmed_dt = ms_to_utc(now_unix_ms)?;
                 let count = tx
                     .execute_count(
-                        "UPDATE forge_kernel.outbox \
+                        "UPDATE forge_kernel.outbox ob \
                             SET confirmed_at = $3 \
-                          WHERE owner_id = $1 \
-                            AND relay_session = $2 \
-                            AND confirmed_at IS NULL \
-                            AND outbox_seq = ANY($4)",
-                        &[&owner_id, &relay_session, &confirmed_dt, &outbox_seqs],
+                          WHERE ob.owner_id = $1 \
+                            AND ob.relay_session = $2 \
+                            AND ob.confirmed_at IS NULL \
+                            AND ob.outbox_seq = ANY($4) \
+                            AND EXISTS ( \
+                                SELECT 1 FROM forge_kernel.orchestrations o \
+                                 WHERE o.correlation_id = ob.correlation_id \
+                                   AND o.owner_id = $1 \
+                                   AND ($5 = 'internal' OR o.visibility_boundary = 'external') \
+                            )",
+                        &[
+                            &owner_id,
+                            &relay_session,
+                            &confirmed_dt,
+                            &outbox_seqs,
+                            &boundary,
+                        ],
                     )
                     .map_err(map_adapter_err)?;
                 Ok(KernelStoreResponse::OutboxConfirmed {
@@ -787,12 +869,19 @@ impl PgKernelStore {
                     .execute_count(
                         "DELETE FROM forge_kernel.outbox \
                           WHERE outbox_seq IN ( \
-                              SELECT outbox_seq FROM forge_kernel.outbox \
-                               WHERE owner_id = $1 AND confirmed_at IS NOT NULL \
-                               ORDER BY outbox_seq ASC \
+                              SELECT ob.outbox_seq FROM forge_kernel.outbox ob \
+                               WHERE ob.owner_id = $1 \
+                                 AND ob.confirmed_at IS NOT NULL \
+                                 AND EXISTS ( \
+                                     SELECT 1 FROM forge_kernel.orchestrations o \
+                                      WHERE o.correlation_id = ob.correlation_id \
+                                        AND o.owner_id = $1 \
+                                        AND ($3 = 'internal' OR o.visibility_boundary = 'external') \
+                                 ) \
+                               ORDER BY ob.outbox_seq ASC \
                                LIMIT $2 \
                           )",
-                        &[&owner_id, &lim],
+                        &[&owner_id, &lim, &boundary],
                     )
                     .map_err(map_adapter_err)?;
                 Ok(KernelStoreResponse::OutboxPruned {
@@ -811,10 +900,13 @@ impl IoClient for PgKernelStore {
     fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
         Self::prevalidate_request(&self.owner_id, self.visibility_boundary, &request)?;
         let owner = self.owner_id.clone();
+        let boundary = self.visibility_boundary;
         let mode = match request {
             KernelStoreRequest::LoadTimeline { .. } => TransactionMode::RepeatableRead,
             _ => TransactionMode::Default,
         };
-        self.run_tx_with_mode(mode, |tx| Self::execute_bound_tx(tx, &owner, request))
+        self.run_tx_with_mode(mode, |tx| {
+            Self::execute_bound_tx(tx, &owner, boundary, request)
+        })
     }
 }

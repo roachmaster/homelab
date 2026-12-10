@@ -611,6 +611,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=84) A
 \ir migrations/0084_fsm_kernel_outbox_boundary_rls.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(84,'fsm_kernel_outbox_boundary_rls');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=85) AS apply_0085
+\gset
+\if :apply_0085
+\ir migrations/0085_fsm_kernel_artifact_boundary_rls.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(85,'fsm_kernel_artifact_boundary_rls');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

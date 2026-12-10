@@ -6,9 +6,7 @@ use super::bridge_coding::{
 };
 use super::fsm::{StartOrchestrationCommand, TransitionAction, TransitionCommand};
 use super::port::ClaimSpec;
-use super::types::{
-    ArtifactBlob, KernelError, LifecycleKind, OutboxWakeup, VisibilityBoundary,
-};
+use super::types::{ArtifactBlob, KernelError, LifecycleKind, OutboxWakeup, VisibilityBoundary};
 use crate::decision_requests::ReviewDecision;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -85,7 +83,7 @@ pub fn build_review_claim_spec(
         sub_event_id: Uuid::new_v5(&Uuid::NAMESPACE_OID, lease_token.as_bytes()),
         node_name: "review.claimed".into(),
         idempotency_key: format!("review_claim:{lease_token}"),
-        lease_ttl_secs: lease_ttl_secs.clamp(5, 86_400),
+        lease_ttl_secs: lease_ttl_secs.clamp(1, 86_400),
         now_unix_ms,
     }
 }
@@ -114,8 +112,8 @@ pub fn build_review_finish(
         .and_then(|a| u32::try_from(a.len()).ok())
         .unwrap_or(0);
     let artifact = if findings_count > 0 {
-        let bytes = serde_json::to_vec(&findings)
-            .map_err(|e| KernelError::PayloadCodec(e.to_string()))?;
+        let bytes =
+            serde_json::to_vec(&findings).map_err(|e| KernelError::PayloadCodec(e.to_string()))?;
         Some(ArtifactBlob::from_bytes("application/json", bytes)?)
     } else {
         None
@@ -216,12 +214,24 @@ pub fn build_review_finish(
     Ok((commands, artifact))
 }
 
-/// Planned kernel effects on the parent `CodingTask` and retry child for `review_decide`.
+/// Actual legacy scheduling target emitted by `coding_schedule_repair`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RepairDispatchTarget {
+    /// Task ID that will actually be claimed (`task_id` for in-place repair,
+    /// or the newly created child task ID when a new workspace is spawned).
+    pub target_task_id: Uuid,
+    /// Legacy `coding_events.event_id` captured by the legacy JetStream outbox
+    /// (`'resumed'` on the parent for in-place repair, or `'queued'` on the child).
+    pub dispatch_event_id: Uuid,
+}
+
+/// Planned kernel effects on the parent `CodingTask` and any child orchestration for `review_decide`.
 #[derive(Clone, Debug)]
 pub struct ReviewDecisionPlan {
     pub parent_transition: TransitionCommand,
     pub parent_wakeup: Option<OutboxWakeup>,
     pub retry_review_child: Option<StartOrchestrationCommand>,
+    pub repair_child: Option<(StartOrchestrationCommand, OutboxWakeup)>,
 }
 
 /// Input specification for mapping `WorkDecisionPort::review_decide` onto kernel commands.
@@ -238,11 +248,12 @@ pub struct ParentReviewDecisionSpec<'a> {
     pub actor_id: &'a str,
     pub idempotency_key: &'a str,
     pub retry_review_id: Option<Uuid>,
+    pub repair_target: Option<RepairDispatchTarget>,
     pub visibility_boundary: VisibilityBoundary,
 }
 
 /// Map `ReviewDecision` (`Approve`, `Repair`, `RetryInfrastructure`, `Escalate`, `Cancel`)
-/// onto the parent `CodingTask` orchestration and any successor `PeerReview` child.
+/// onto the parent `CodingTask` orchestration and any successor `PeerReview` or repair child.
 pub fn build_parent_review_decision(
     spec: ParentReviewDecisionSpec<'_>,
 ) -> Result<ReviewDecisionPlan, KernelError> {
@@ -267,14 +278,75 @@ pub fn build_parent_review_decision(
             },
             parent_wakeup: None,
             retry_review_child: None,
+            repair_child: None,
         }),
         ReviewDecision::Repair => {
             let queue = coding_queue_name(spec.agent_profile);
+            let target = spec.repair_target.unwrap_or(RepairDispatchTarget {
+                target_task_id: spec.task_id,
+                dispatch_event_id: spec.coding_event_id,
+            });
+            if target.target_task_id != spec.task_id {
+                let child_wakeup = task_dispatch_wakeup(
+                    target.dispatch_event_id,
+                    target.target_task_id,
+                    spec.agent_profile,
+                )?;
+                let mut metadata = BTreeMap::new();
+                metadata.insert("mode".into(), "implement".into());
+                metadata.insert("agent_profile".into(), spec.agent_profile.to_string());
+                metadata.insert("parent_task_id".into(), spec.task_id.to_string());
+                metadata.insert("repair_source_review_id".into(), spec.review_id.to_string());
+                let child_cmd = StartOrchestrationCommand {
+                    correlation_id: target.target_task_id,
+                    parent_correlation_id: Some(spec.task_id),
+                    sub_event_id: target.dispatch_event_id,
+                    owner_id: spec.owner_id.to_string(),
+                    project_alias: spec.project_alias.to_string(),
+                    lifecycle_kind: LifecycleKind::CodingTask,
+                    visibility_boundary: spec.visibility_boundary,
+                    initial_stage: "repair".into(),
+                    initial_queue: Some(queue),
+                    policy_digest: None,
+                    overview: json!({
+                        "mode": "implement",
+                        "agent_profile": spec.agent_profile,
+                        "parent_task_id": spec.task_id.to_string(),
+                        "repair_source_review_id": spec.review_id.to_string(),
+                    }),
+                    node_name: "coding.repair_child_queued".into(),
+                    actor_id: actor.clone(),
+                    idempotency_key: format!("repair_child:{}", target.target_task_id),
+                    causation_ids: vec![spec.review_id],
+                    artifact_sha256: None,
+                    title: "Repair task".into(),
+                    base_revision: None,
+                    metadata,
+                };
+                return Ok(ReviewDecisionPlan {
+                    parent_transition: TransitionCommand {
+                        sub_event_id: spec.coding_event_id,
+                        node_name: "coding.repair_delegated".into(),
+                        actor_id: actor,
+                        idempotency_key: idem,
+                        causation_ids: vec![spec.review_id],
+                        artifact_sha256: None,
+                        action: TransitionAction::BlockStage {
+                            lease_token: None,
+                            blocker_code: "delegated_repair".into(),
+                            detail: clean_note,
+                        },
+                    },
+                    parent_wakeup: None,
+                    retry_review_child: None,
+                    repair_child: Some((child_cmd, child_wakeup)),
+                });
+            }
             let wakeup =
-                task_dispatch_wakeup(spec.coding_event_id, spec.task_id, spec.agent_profile)?;
+                task_dispatch_wakeup(target.dispatch_event_id, spec.task_id, spec.agent_profile)?;
             Ok(ReviewDecisionPlan {
                 parent_transition: TransitionCommand {
-                    sub_event_id: spec.coding_event_id,
+                    sub_event_id: target.dispatch_event_id,
                     node_name: "coding.repair_queued".into(),
                     actor_id: actor,
                     idempotency_key: idem,
@@ -288,6 +360,7 @@ pub fn build_parent_review_decision(
                 },
                 parent_wakeup: Some(wakeup),
                 retry_review_child: None,
+                repair_child: None,
             })
         }
         ReviewDecision::RetryInfrastructure => {
@@ -325,6 +398,7 @@ pub fn build_parent_review_decision(
                 },
                 parent_wakeup: None,
                 retry_review_child: child,
+                repair_child: None,
             })
         }
         ReviewDecision::Escalate => Ok(ReviewDecisionPlan {
@@ -342,6 +416,7 @@ pub fn build_parent_review_decision(
             },
             parent_wakeup: None,
             retry_review_child: None,
+            repair_child: None,
         }),
         ReviewDecision::Cancel => Ok(ReviewDecisionPlan {
             parent_transition: TransitionCommand {
@@ -355,6 +430,7 @@ pub fn build_parent_review_decision(
             },
             parent_wakeup: None,
             retry_review_child: None,
+            repair_child: None,
         }),
     }
 }

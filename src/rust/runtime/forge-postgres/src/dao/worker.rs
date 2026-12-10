@@ -479,7 +479,9 @@ impl WorkerApi {
                 "SELECT forge_coding_worker_api.claim($1, $2, $3)",
                 &[&worker_id, &incarnation, &profiles],
             )?;
-            let decoded = payload.map(|payload| decode_claim(tx, payload)).transpose()?;
+            let decoded = payload
+                .map(|payload| decode_claim(tx, payload))
+                .transpose()?;
             if let Some(claim) = &decoded {
                 crate::dao::kernel_dual_write::on_worker_claim(tx, kernel_enabled, &owner, claim)?;
             }
@@ -568,7 +570,9 @@ impl WorkerApi {
                 &[&claim.attempt_id, &claim.attempt_token],
             )?;
             if ok {
-                crate::dao::kernel_dual_write::on_worker_renew(tx, true, &owner, claim, None)?;
+                crate::dao::kernel_dual_write::on_worker_renew(
+                    tx, true, &owner, claim, None, None,
+                )?;
             }
             Ok(ok)
         })
@@ -621,6 +625,7 @@ impl WorkerApi {
                     &owner,
                     claim,
                     progress_signal,
+                    None,
                 )?;
             }
             Ok(status)
@@ -648,16 +653,14 @@ impl WorkerApi {
                 &[&claim.attempt_id, &claim.attempt_token, &progress_signal],
             )?;
             let parsed = payload.map(RenewDeadline::from_json).transpose()?;
-            if parsed
-                .as_ref()
-                .is_some_and(|d| d.status == RenewStatus::Renewed)
-            {
+            if let Some(deadline) = parsed.as_ref().filter(|d| d.status == RenewStatus::Renewed) {
                 crate::dao::kernel_dual_write::on_worker_renew(
                     tx,
                     true,
                     &owner,
                     claim,
                     progress_signal,
+                    deadline.deadline_at.as_deref(),
                 )?;
             }
             Ok(parsed)

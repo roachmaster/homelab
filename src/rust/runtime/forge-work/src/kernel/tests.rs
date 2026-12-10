@@ -3,8 +3,8 @@
 use super::{
     evaluate_start, evaluate_transition, ArtifactBlob, ClaimSpec, KernelError, KernelStoreRequest,
     KernelStoreResponse, LifecycleKind, MemoryKernelStore, NodeRole, OrchestrationStatus,
-    OutboxWakeup, StartOrchestrationCommand, SubEventPayload, TransitionAction, TransitionCommand,
-    UsageMetrics, VisibilityBoundary,
+    StartOrchestrationCommand, SubEventPayload, TransitionAction, TransitionCommand, UsageMetrics,
+    VisibilityBoundary,
 };
 use forge_core::io_client::IoClient;
 use serde_json::json;
@@ -136,11 +136,9 @@ fn memory_kernel_store_runs_full_lifecycle_idempotency_cas_and_lease_recovery() 
         VisibilityBoundary::Internal,
         Some("codex:implement"),
     );
-    let wakeup = OutboxWakeup {
-        stream_name: "FORGE_TASKS".into(),
-        subject: "forge.tasks.codex".into(),
-        payload: json!({"correlation_id": corr_id.to_string()}),
-    };
+    let wakeup =
+        super::bridge_coding::task_dispatch_wakeup(start_cmd.sub_event_id, corr_id, "codex")
+            .unwrap();
     let KernelStoreResponse::Committed(started) = store
         .execute(KernelStoreRequest::Start {
             command: start_cmd.clone(),
@@ -416,27 +414,25 @@ fn external_boundary_cannot_reserve_confirm_or_prune_internal_outbox_wakeups() {
 
     let int_id = Uuid::new_v4();
     let ext_id = Uuid::new_v4();
+    let int_cmd = sample_start(int_id, VisibilityBoundary::Internal, Some("shared:queue"));
+    let int_wakeup =
+        super::bridge_coding::task_dispatch_wakeup(int_cmd.sub_event_id, int_id, "codex").unwrap();
     internal
         .execute(KernelStoreRequest::Start {
-            command: sample_start(int_id, VisibilityBoundary::Internal, Some("shared:queue")),
+            command: int_cmd,
             artifact: None,
-            wakeup: Some(OutboxWakeup {
-                stream_name: "FORGE_TASKS".into(),
-                subject: "forge.tasks.internal".into(),
-                payload: json!({"correlation_id": int_id.to_string()}),
-            }),
+            wakeup: Some(int_wakeup),
             now_unix_ms: 1_000,
         })
         .unwrap();
+    let ext_cmd = sample_start(ext_id, VisibilityBoundary::External, Some("shared:queue"));
+    let ext_wakeup =
+        super::bridge_coding::task_dispatch_wakeup(ext_cmd.sub_event_id, ext_id, "muse").unwrap();
     external
         .execute(KernelStoreRequest::Start {
-            command: sample_start(ext_id, VisibilityBoundary::External, Some("shared:queue")),
+            command: ext_cmd,
             artifact: None,
-            wakeup: Some(OutboxWakeup {
-                stream_name: "FORGE_TASKS".into(),
-                subject: "forge.tasks.external".into(),
-                payload: json!({"correlation_id": ext_id.to_string()}),
-            }),
+            wakeup: Some(ext_wakeup),
             now_unix_ms: 2_000,
         })
         .unwrap();

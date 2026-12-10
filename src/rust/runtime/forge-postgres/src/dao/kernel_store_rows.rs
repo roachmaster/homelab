@@ -11,9 +11,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub(crate) fn ms_to_utc(ms: i64) -> Result<DateTime<Utc>, KernelError> {
-    DateTime::from_timestamp_millis(ms).ok_or_else(|| {
-        KernelError::Validation(format!("unix timestamp out of range: {ms}ms"))
-    })
+    DateTime::from_timestamp_millis(ms)
+        .ok_or_else(|| KernelError::Validation(format!("unix timestamp out of range: {ms}ms")))
 }
 
 pub(crate) fn map_adapter_err(err: AdapterError) -> KernelError {
@@ -28,10 +27,7 @@ pub(crate) fn map_adapter_err(err: AdapterError) -> KernelError {
             Some("42501") => KernelError::Unauthorized(message),
             Some("23505" | "40001" | "40P01") => KernelError::Conflict(message),
             Some("23503" | "23514" | "22023") => KernelError::Validation(message),
-            _ => KernelError::Store(format!(
-                "[{}] {message}",
-                state.as_deref().unwrap_or("sql")
-            )),
+            _ => KernelError::Store(format!("[{}] {message}", state.as_deref().unwrap_or("sql"))),
         },
     }
 }

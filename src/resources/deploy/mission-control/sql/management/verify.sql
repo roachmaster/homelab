@@ -245,6 +245,13 @@ BEGIN
         RAISE EXCEPTION 'Forge stale-table removal migration 0082 is missing';
     END IF;
 
+    IF NOT EXISTS (
+        SELECT 1 FROM forge_agent.schema_migrations
+        WHERE version = 83 AND name = 'fsm_event_kernel'
+    ) THEN
+        RAISE EXCEPTION 'Forge FSM event-store kernel migration 0083 is missing';
+    END IF;
+
     -- Pin PostgreSQL 16 deparsed definitions without executing stored code.
     -- Whitespace outside quoted values is ignored; other changes fail closed.
     FOR expected IN
