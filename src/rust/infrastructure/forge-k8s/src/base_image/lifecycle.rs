@@ -42,7 +42,6 @@ struct Image {
     workdir: String,
 }
 
-
 pub(crate) fn sha256_digest(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hash| {
         hash.len() == 64
@@ -62,14 +61,12 @@ fn base_tag_component(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
-/// Accept an immutable tag (`!= "latest"`) or `@sha256:` receipt on `localhost/forge-base`.
+/// Accept a versioned tag (`!= "latest"`) on `localhost/forge-base`.
 pub fn is_valid_forge_base_ref(image: &str) -> bool {
     if let Some(tag) = image.strip_prefix("localhost/forge-base:") {
         return tag != "latest" && base_tag_component(tag);
     }
-    image
-        .strip_prefix("localhost/forge-base@")
-        .is_some_and(sha256_digest)
+    false
 }
 
 fn image_component(value: &str) -> bool {
@@ -83,10 +80,12 @@ fn image_component(value: &str) -> bool {
 }
 
 pub(crate) fn validate_image(base: &str, image: &str, workdir: &str) -> Result<(), K8sError> {
-    let source_pinned = base.rsplit_once('@').is_some_and(|(repo, digest)| {
-        repo.split('/').count() >= 2
+    let source_tagged = base.rsplit_once(':').is_some_and(|(repo, tag)| {
+        !repo.contains('@')
+            && repo.split('/').count() >= 2
             && repo.split('/').all(image_component)
-            && sha256_digest(digest)
+            && image_component(tag)
+            && tag != "latest"
     });
     let local_tag = image
         .strip_prefix("localhost/")
@@ -97,8 +96,10 @@ pub(crate) fn validate_image(base: &str, image: &str, workdir: &str) -> Result<(
     let absolute_workdir = workdir
         .strip_prefix('/')
         .is_some_and(|path| path.split('/').all(image_component));
-    if !source_pinned || !local_tag || !absolute_workdir {
-        return Err(invalid("base image requires a pinned source, a versioned localhost destination and an absolute workdir"));
+    if !source_tagged || !local_tag || !absolute_workdir {
+        return Err(invalid(
+            "base image requires a tagged source, a versioned localhost destination and an absolute workdir",
+        ));
     }
     Ok(())
 }
@@ -435,9 +436,8 @@ mod tests {
         assert!(rendered.contains(
             "RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]"
         ));
-        assert!(rendered.contains(
-            "RUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]"
-        ));
+        assert!(rendered
+            .contains("RUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]"));
         assert!(rendered.contains(
             "RUN [\"tar\", \"-xzf\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"-C\", \"/usr/local/bin\", \"--strip-components=1\", \"linux-amd64/helm\"]"
         ));
@@ -445,5 +445,4 @@ mod tests {
         assert!(validate_image(&image.from, &image.name, "/workspace\nRUN id").is_err());
         assert!(validate_image("docker.io/library/rust", &image.name, "/workspace").is_err());
     }
-
 }

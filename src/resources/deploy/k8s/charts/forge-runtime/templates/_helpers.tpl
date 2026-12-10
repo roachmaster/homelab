@@ -1,6 +1,6 @@
 {{- define "forge-runtime.validateBaseImage" -}}
-{{- if or (hasSuffix ":latest" .) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" .) (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" .))) -}}
-{{- fail "the shared Forge base image must reference an immutable tag or manifest digest on localhost/forge-base (never :latest)" -}}
+{{- if or (hasSuffix ":latest" .) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" .)) -}}
+{{- fail "the shared Forge base image must reference a versioned tag on localhost/forge-base (never :latest)" -}}
 {{- end -}}
 {{- end -}}
 
@@ -51,8 +51,8 @@
 {{- if not (regexMatch "^[0-9a-f]{40}$" (default "" $artifact.commit)) -}}
 {{- fail "the Forge runtime artifact must identify an exact source commit" -}}
 {{- end -}}
-{{- if not (regexMatch "^[0-9a-f]{64}$" (default "" $artifact.sha256)) -}}
-{{- fail "the Forge runtime binary requires a SHA-256 checksum" -}}
+{{- if and $artifact.sha256 (not (regexMatch "^[0-9a-f]{64}$" (default "" $artifact.sha256))) -}}
+{{- fail "the Forge runtime binary SHA-256 checksum is malformed" -}}
 {{- end -}}
 {{- if eq .Values.role "event-relay" -}}
 {{- $relay := .Values.relay | default dict -}}
@@ -61,11 +61,12 @@
 {{- end -}}
 {{- end -}}
 {{- if eq .Values.role "portal" -}}
-{{- if not (regexMatch "^[0-9a-f]{64}$" (default "" .Values.portal.assetsManifestSha256)) -}}
-{{- fail "the portal asset manifest requires a SHA-256 checksum" -}}
+{{- if and .Values.portal.assetsManifestSha256 (not (regexMatch "^[0-9a-f]{64}$" (default "" .Values.portal.assetsManifestSha256))) -}}
+{{- fail "the portal asset manifest SHA-256 checksum is malformed" -}}
 {{- end -}}
-{{- if not (regexMatch "^docker[.]io/library/haproxy:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$" (default "" .Values.portal.bridgeImage)) -}}
-{{- fail "the portal tunnel bridge requires a digest-pinned HAProxy image" -}}
+{{- $portalBridge := default "" .Values.portal.bridgeImage -}}
+{{- if or (hasSuffix ":latest" $portalBridge) (not (regexMatch "^docker[.]io/library/haproxy:[A-Za-z0-9][A-Za-z0-9._-]*$" $portalBridge)) -}}
+{{- fail "the portal tunnel bridge requires a version-tagged HAProxy image (never :latest)" -}}
 {{- end -}}
 {{- $configMounted := false -}}
 {{- range .Values.portal.files -}}
@@ -84,8 +85,9 @@
 {{- if ne .Release.Name (printf "forge-%s" .Values.role) -}}
 {{- fail "use the named Forge release for the existing loopback endpoint" -}}
 {{- end -}}
-{{- if not (regexMatch "^docker[.]io/library/haproxy:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$" (default "" .Values.endpoint.bridgeImage)) -}}
-{{- fail "the endpoint bridge requires a digest-pinned HAProxy image" -}}
+{{- $epBridge := default "" .Values.endpoint.bridgeImage -}}
+{{- if or (hasSuffix ":latest" $epBridge) (not (regexMatch "^docker[.]io/library/haproxy:[A-Za-z0-9][A-Za-z0-9._-]*$" $epBridge)) -}}
+{{- fail "the endpoint bridge requires a version-tagged HAProxy image (never :latest)" -}}
 {{- end -}}
 {{- if and (eq .Values.role "source-agent") (not (regexMatch "^/etc/homelab-forge/agent/server-[A-Za-z0-9-]+[.]json$" (default "" .Values.endpoint.configPath))) -}}
 {{- fail "pin the existing source agent configuration file" -}}

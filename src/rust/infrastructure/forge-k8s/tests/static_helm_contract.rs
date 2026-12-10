@@ -105,7 +105,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: forge-hello-service
-          image: "ghcr.io/homelab-forge/forge-hello-service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          image: "ghcr.io/homelab-forge/forge-hello-service:v1"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -161,10 +161,9 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
     // Broken 1: :latest mutable tag -> RED
     let err = validate_rendered_manifest(
         &VALID_RENDERED.replace(
-            "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            ":v1",
             ":latest",
         ),
-        true,
         true,
     )
     .unwrap_err();
@@ -179,7 +178,6 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
             "automountServiceAccountToken: true",
         ),
         true,
-        true,
     )
     .unwrap_err();
     assert!(
@@ -189,7 +187,6 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
     // Broken 3: missing /readyz probe -> RED
     let err = validate_rendered_manifest(
         &VALID_RENDERED.replace("path: /readyz", "path: /wrong"),
-        true,
         true,
     )
     .unwrap_err();
@@ -203,7 +200,6 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
             "forge.mission-control/contract: service",
             "forge.mission-control/contract: other",
         ),
-        true,
         true,
     )
     .unwrap_err();
@@ -476,7 +472,7 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
             ),
             (
                 "image".into(),
-                format!("localhost/forge-base@sha256:{}", "c".repeat(64)),
+                "localhost/forge-base:rust-1.97.1-bookworm-v2".into(),
             ),
         ]
         .into(),
@@ -647,16 +643,15 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
         .iter()
         .position(|c| c["name"] == "stage-job-cli")
         .unwrap();
-    let check = init.iter().position(|c| c["name"] == "verify-cli").unwrap();
-    assert!(stage < check);
+    assert!(init.iter().all(|c| c["name"] != "verify-cli"));
     let source = init[stage]["command"].as_sequence().unwrap();
     assert_eq!(source[source.len() - 2], "/agent-bin/active/bin/grok");
     assert_eq!(source.last().unwrap().as_str(), Some("/job-cli/grok"));
-    assert!(config["data"]["cli.sha256"]
-        .as_str()
+    assert!(config["data"]
+        .as_mapping()
         .unwrap()
-        .ends_with("  /job-cli/grok\n"));
-    assert_eq!(init[check]["command"][3], "/assignment/cli.sha256");
+        .get("cli.sha256")
+        .is_none());
     let main = &spec["containers"][0];
     assert_eq!(main["command"][0], "/job-cli/grok");
     for c in init.iter().skip(stage + 1).chain(std::iter::once(main)) {
@@ -667,7 +662,7 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
             }
         }
     }
-    for c in [&init[check], main] {
+    for c in [main] {
         assert!(c["volumeMounts"]
             .as_sequence()
             .unwrap()

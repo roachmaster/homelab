@@ -36,8 +36,8 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
 {{- define "forge-hello.image" -}}
-{{- $digest := required "image.digest (@sha256:...) must be specified; mutable tags like :latest are forbidden" .Values.image.digest -}}
-{{- printf "%s@%s" .Values.image.repository $digest -}}
+{{- $tag := required "image.tag must be specified" .Values.image.tag -}}
+{{- printf "%s:%s" .Values.image.repository $tag -}}
 {{- end -}}
 
 {{- define "forge-hello.contractAnnotations" -}}

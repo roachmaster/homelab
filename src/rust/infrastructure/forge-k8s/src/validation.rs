@@ -169,30 +169,6 @@ pub fn validate_set_pair(key: &str, value: &str) -> Result<(), K8sError> {
     Ok(())
 }
 
-/// Enforce immutable `@sha256:<64 hex>` digest pinning and forbid `:latest` tags.
-pub fn validate_pinned_image_digest(image_ref: &str) -> Result<(), K8sError> {
-    if image_ref.contains(":latest") {
-        return Err(K8sError::ContractViolation(vec![format!(
-            "image `{image_ref}` uses mutable `:latest` tag instead of an immutable @sha256 digest"
-        )]));
-    }
-    let Some((_, digest)) = image_ref.split_once("@sha256:") else {
-        return Err(K8sError::ContractViolation(vec![format!(
-            "image `{image_ref}` must be pinned by `@sha256:<64 hex chars>`"
-        )]));
-    };
-    if digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(K8sError::ContractViolation(vec![format!(
-            "image `{image_ref}` has malformed sha256 digest"
-        )]));
-    }
-    Ok(())
-}
-
 /// Validate an HTTPS URL used for GPG key or installer retrieval.
 pub fn validate_https_url(field: &str, url: &str) -> Result<(), K8sError> {
     if !url.starts_with("https://") || url.len() <= 8 {

@@ -81,15 +81,11 @@ fn instance(bytes: &[u8], image: &str) -> Result<Instance, String> {
 
 pub(super) fn qualify(
     cluster: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
-    digest: &str,
+    tag: &str,
 ) -> Result<(), String> {
-    let image = format!("localhost/forge-base@{digest}");
-    forge_k8s::validation::validate_pinned_image_digest(&image).map_err(|e| e.to_string())?;
-    if !digest.starts_with("sha256:")
-        || digest.len() != 71
-        || digest[7..].bytes().all(|b| b == b'0')
-    {
-        return Err("expected a qualified workspace image manifest digest".into());
+    let image = format!("localhost/forge-base:{tag}");
+    if !forge_k8s::base_image::is_valid_forge_base_ref(&image) {
+        return Err("expected a version-tagged localhost/forge-base image".into());
     }
     let execute = |request| {
         let r = cluster.execute(request).map_err(|e| e.to_string())?;
@@ -174,11 +170,11 @@ mod tests {
 
     #[test]
     fn admission_smoke_requires_the_same_candidate_container_before_and_after_exec() {
-        let digest = format!("sha256:{}", "a".repeat(64));
+        let tag = "rust-1.97.1-bookworm-v2";
         let pod = json!({"metadata": {"name":"forge-workspace-supervisor-a1-b2","namespace":"cicd",
             "uid":"pod-a","labels":{"app.kubernetes.io/name":SUPERVISOR}},
             "spec":{"serviceAccountName":SUPERVISOR,"containers":[{"name":"supervisor",
-            "image":format!("localhost/forge-base@{digest}")}]},
+            "image":format!("localhost/forge-base:{tag}")}]},
             "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],
             "containerStatuses":[{"name":"supervisor","ready":true,"state":{"running":{}},
             "imageID":"sha256:config","containerID":"containerd://a"}]}});
@@ -208,7 +204,7 @@ mod tests {
                 ),
                 executions: Mutex::default(),
             };
-            assert_eq!(qualify(&cluster, &digest).is_ok(), ok);
+            assert_eq!(qualify(&cluster, tag).is_ok(), ok);
             assert_eq!(
                 cluster.executions.lock().unwrap().as_slice(),
                 vec!["forge-workspace-supervisor-a1-b2"; expected_calls]

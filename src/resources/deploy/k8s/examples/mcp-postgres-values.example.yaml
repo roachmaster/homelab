@@ -1,7 +1,7 @@
 gateway:
   enabled: true
   # Layer after the tracked load-balancer declaration. Pin the reviewed image digest.
-  image: ghcr.io/homelab-forge/forge-mcp-db@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  image: ghcr.io/homelab-forge/forge-mcp-db:v1
   tokenSecret: forge-mcp-verifiers
   grants:
     - subject: static:000000000001

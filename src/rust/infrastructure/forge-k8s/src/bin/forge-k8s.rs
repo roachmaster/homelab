@@ -95,7 +95,7 @@ fn usage() -> &'static str {
   forge-k8s fixture-remove --namespace <forge-name-fixture> --config <config.yaml>
   forge-k8s helm-status --release <name> --namespace <ns> [--config <config.yaml>]
   forge-k8s helm-remove --release <name> --namespace <ns> [--config <config.yaml>]
-  forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--no-digest-check] [--config <config.yaml>]
+  forge-k8s helm-contract --release <name> --chart <dir> --namespace <ns> [--config <config.yaml>]
   forge-k8s health --release <name> --namespace <ns> [--config <config.yaml>]
   forge-k8s live-smoke --i-understand-live-cluster --namespace <ns> --release <name> --chart <dir> --host <host> --port <port> [--config <config.yaml>]"
 }
@@ -420,7 +420,8 @@ fn run() -> Result<(), String> {
         }
         "postgres-schema-check" | "postgres-schema-render" | "postgres-schema-apply" => {
             let path = PathBuf::from(
-                flag_value(&args, "--sql-root").unwrap_or("src/resources/deploy/mission-control/sql"),
+                flag_value(&args, "--sql-root")
+                    .unwrap_or("src/resources/deploy/mission-control/sql"),
             );
             let (action, route, caller) = match cmd {
                 "postgres-schema-apply" => (
@@ -886,9 +887,6 @@ fn run() -> Result<(), String> {
             let chart = flag_value(&args, "--chart").ok_or("missing --chart")?;
             let namespace = flag_value(&args, "--namespace").unwrap_or("mission-control");
             let mut input = HelmContractCheckInput::for_chart(release, chart, namespace);
-            if args.iter().any(|a| a == "--no-digest-check") {
-                input.require_pinned_digest = false;
-            }
             let env = Envelope::new(
                 header(ROUTE_HELM_CONTRACT_CHECK, "cli-contract")?,
                 K8sPayload::HelmContractCheck(input),
@@ -948,7 +946,6 @@ fn run() -> Result<(), String> {
                     probe_port: port,
                     probe_timeout_ms: 3_000,
                     wait_timeout_secs: 90,
-                    require_pinned_digest: true,
                     require_network_policy: true,
                     keep_namespace: false,
                     receipt_output_path: None,

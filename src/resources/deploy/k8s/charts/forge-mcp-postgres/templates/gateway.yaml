@@ -1,7 +1,7 @@
 {{- if .Values.gateway.enabled }}
 {{- $image := required "gateway.image is required" .Values.gateway.image -}}
-{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) -}}
-{{- fail "gateway.image must use an immutable SHA-256 digest" -}}
+{{- if or (hasSuffix ":latest" $image) (contains "@sha256:" $image) (not (regexMatch "^[A-Za-z0-9./_-]+:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- fail "gateway.image must use an explicit version tag (never :latest)" -}}
 {{- end -}}
 {{- $ip := .Values.gateway.clusterIP -}}
 {{- $hostname := .Values.cloudflare.hostname -}}

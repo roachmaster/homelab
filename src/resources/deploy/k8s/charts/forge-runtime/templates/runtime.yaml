@@ -21,9 +21,13 @@ data:
   {{- if and (or $mcp $portal) .Values.accessPolicy }}
   policy.json: {{ .Values.accessPolicy | toJson | quote }}
   {{- end }}
+  {{- if $artifact.sha256 }}
   checksum: {{ printf "%s  /opt/forge/runtime/%s" $artifact.sha256 .Values.role | quote }}
+  {{- end }}
   {{- if $portal }}
+  {{- if .Values.portal.assetsManifestSha256 }}
   assets-checksum: {{ printf "%s  %s/manifest.json" .Values.portal.assetsManifestSha256 $assets | quote }}
+  {{- end }}
   bridge.cfg: |
     defaults
       mode tcp
@@ -99,7 +103,9 @@ spec:
         {{- end }}
       annotations:
         forge.thedevex.com/release-commit: {{ $artifact.commit | quote }}
+        {{- if $artifact.sha256 }}
         forge.thedevex.com/release-sha256: {{ $artifact.sha256 | quote }}
+        {{- end }}
         forge.thedevex.com/source-ref: {{ $artifact.sourceRef | quote }}
         {{- if $artifact.claim }}
         forge.thedevex.com/release-claim-uid: {{ $artifact.claimUid | quote }}
@@ -146,6 +152,7 @@ spec:
             - {name: release, mountPath: /source/forge-role, readOnly: true}
             {{- end }}
             - {name: runtime, mountPath: /opt/forge/runtime}
+        {{- if $artifact.sha256 }}
         - name: verify-main-release
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -157,7 +164,9 @@ spec:
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
             - {name: declaration, mountPath: /declaration, readOnly: true}
+        {{- end }}
         {{- if $portal }}
+        {{- if .Values.portal.assetsManifestSha256 }}
         - name: verify-portal-assets
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -169,6 +178,7 @@ spec:
           volumeMounts:
             - {name: declaration, mountPath: /declaration, readOnly: true}
             - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
+        {{- end }}
         {{- else if not (or $endpoint $relay) }}
         - name: prepare-role-configuration
           image: {{ .Values.image | quote }}

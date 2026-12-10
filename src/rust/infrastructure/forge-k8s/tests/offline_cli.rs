@@ -147,7 +147,7 @@ fn cli_plans_the_base_image_without_provisioning() {
         .unwrap()
         .starts_with("localhost/forge-base:"));
     let containerfile = plan["containerfile"].as_str().unwrap();
-    assert!(containerfile.contains("FROM docker.io/library/rust@sha256:"));
+    assert!(containerfile.contains("FROM docker.io/library/rust:1.97.1-bookworm"));
     assert!(containerfile.contains("WORKDIR /workspace"));
     assert_eq!(plan["archive"], Value::Null);
 }

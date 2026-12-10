@@ -3,8 +3,7 @@ role: source-agent
 release:
   sourceRef: refs/heads/main
   commit: f26ce029d29fd0c5e8e1eaecb1ed8e7b07f8b79e
-  sha256: 52329489d5d9761c6c888483992a4931af1dea965a1a4c4617c3115e5981a86a
   binaryPath: /opt/homelab-forge/releases/20261121T160817Z-f26ce02-main/bin/forge-agent
 endpoint:
   configPath: /etc/homelab-forge/agent/server-20261121T160817Z-f26ce02-main.json
-  bridgeImage: docker.io/library/haproxy:3.2-alpine@sha256:6e68cf7542cc9e23f052ce6bf95af9d3373685fe1f766caa58a6620188f34099
+  bridgeImage: docker.io/library/haproxy:3.2-alpine

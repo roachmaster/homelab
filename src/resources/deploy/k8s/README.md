@@ -290,10 +290,10 @@ sudo forge-k8s base-image build --file src/resources/deploy/k8s/environments/mis
 Builds run on the K3s node. To reuse an existing archive, run
 `sudo forge-k8s base-image import --file src/resources/deploy/k8s/environments/mission-control/forge-base.yaml --archive /mnt/data/forge-base.oci.tar`.
 Forge checks the archive's image name and manifest against the declaration
-before importing it and verifies the local digest reference afterward. The
-smoke workload uses that reference. For a new recipe, choose a new image name
-and archive, omit `baseImage.digest` for the first build, and then record the
-reported digest before installing the smoke workload.
+before importing it. The tag is the image's identity: a build reports its
+manifest digest as a receipt, but no digest is recorded in the declaration,
+and the smoke workload uses the tagged reference. For a new recipe, choose a
+new tag and archive.
 
 ```sh
 sudo forge-k8s helm-apply --release forge-base-smoke --namespace cicd --chart forge-base-smoke --values src/resources/deploy/k8s/environments/mission-control/forge-base.yaml --config /etc/rancher/k3s/forge-k8s.yaml
@@ -613,7 +613,7 @@ and broker outages.
 ## Hello-World Proof Loop
 
 1. Build container image from `src/resources/deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).
-2. Pin the immutable image `@sha256:...` digest in `src/resources/deploy/k8s/charts/forge-hello/values.yaml`.
+2. Tag the built image and set that tag as `image.tag` in `src/resources/deploy/k8s/charts/forge-hello/values.yaml`.
 3. Verify the four test tiers:
    - Tier 1 (`unit_contracts`): validators, argv builders, parsers, `DescribeCommand`, bootstrap & admission rejections.
    - Tier 2 (`component_workflows`): `MemoryProcessClient` + `MemoryFsClient` + `MemoryHttpProbeClient` driving every `forge-k8s` Task.

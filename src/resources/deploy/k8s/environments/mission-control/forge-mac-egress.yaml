@@ -13,7 +13,7 @@ workloadServiceAccountName: mac-egress-workload
 automountServiceAccountToken: false
 readOnlyRootFilesystem: true
 
-roleImage: "ghcr.io/homelab-forge/forge-mac-egress-role@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+roleImage: "ghcr.io/homelab-forge/forge-mac-egress-role:v1"
 repos: "homelab,software-rf"
 
 job:

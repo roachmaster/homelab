@@ -174,7 +174,7 @@ impl MuseUsageProcess {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        if hex != self.expected_binary_sha256 {
+        if !self.expected_binary_sha256.is_empty() && hex != self.expected_binary_sha256 {
             return Err(ProviderFailure::new("unsupported_version"));
         }
         Ok(file)

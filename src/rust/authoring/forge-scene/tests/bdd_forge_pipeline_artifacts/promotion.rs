@@ -2,6 +2,9 @@
 
 use super::fixtures::{completed_job, BINARY, MAIN};
 use super::{smoke_receipt, ARTIFACT, SMOKE_RECEIPT};
+use forge_ci_common::native_policy::{
+    native_coverage, native_gate_contract, native_phases_for_scope,
+};
 use forge_clients::{
     boot::{FsCoreMode, ProcessCoreMode},
     fs::{FsService, MemoryFsClient},
@@ -12,9 +15,6 @@ use forge_core::{
     bootstrap::Registry,
     ingress::{Envelope, Header, RouteKey},
     provider::Factory,
-};
-use forge_ci_common::native_policy::{
-    native_coverage, native_gate_contract, native_phases_for_scope,
 };
 use forge_k8s::{
     assembly::register as register_k8s,
@@ -222,7 +222,15 @@ impl World {
                 "forge.thedevex.com/release-commit":MAIN,
                 "forge.thedevex.com/release-sha256":sha256_hex(BINARY),
                 "forge.thedevex.com/release-claim-uid":CLAIM_UID
-            }},"spec":observation::pod("pg-proxy","forge-pg-proxy","forge-pg-proxy",CLAIM,MAIN,&format!("localhost/forge-base@sha256:{}","b".repeat(64))) }},
+            }},
+            "spec":observation::pod(
+                "pg-proxy",
+                "forge-pg-proxy",
+                "forge-pg-proxy",
+                CLAIM,
+                MAIN,
+                &super::planner::image(),
+            )}},
             "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,"availableReplicas":1,"readyReplicas":1}
         }]});
         readback["items"][0]["status"]["readyReplicas"] = ready.into();
@@ -239,7 +247,7 @@ impl World {
     }
     fn status_with_checksum(&self, revision: &str, digest: &str) {
         self.proc.push_exit(0,json!({"version":7,"info":{"status":"deployed"},"name":"forge-pg-proxy","namespace":"database",
-            "config":{"image":format!("localhost/forge-base@sha256:{}","b".repeat(64)),"role":"pg-proxy",
+            "config":{"image":super::planner::image(),"role":"pg-proxy",
             "release":{"sourceRef":"refs/heads/main","commit":revision,"sha256":sha256_hex(BINARY),"claim":CLAIM,"claimUid":CLAIM_UID}}}).to_string().into_bytes(), vec![]);
         self.proc.push_exit(0,json!({"metadata":{"name":"forge-pg-proxy","namespace":"database",
             "annotations":{"meta.helm.sh/release-name":"forge-pg-proxy","meta.helm.sh/release-namespace":"database"}},

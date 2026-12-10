@@ -163,9 +163,9 @@ fn every_helm_release_uses_the_shared_rust_image() {
                 let recipe = yaml(root().join("environments/mission-control/forge-base.yaml"))?;
                 ensure(
                     recipe["baseImage"]["name"].as_str() == Some(image)
-                        && recipe["baseImage"]["from"]
-                            .as_str()
-                            .is_some_and(|v| v.starts_with("docker.io/library/rust@sha256:")),
+                        && recipe["baseImage"]["from"].as_str().is_some_and(|v| {
+                            v.starts_with("docker.io/library/rust:") && !v.ends_with(":latest")
+                        }),
                     "wrong base recipe",
                 )?;
                 for pod in &w.pods {

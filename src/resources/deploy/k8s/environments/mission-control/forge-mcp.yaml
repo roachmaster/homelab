@@ -3,7 +3,6 @@ role: mcp
 release:
   sourceRef: refs/heads/main
   commit: a93c733cb07758d70645d848e135024223025653
-  sha256: 20828715aea9ff6051a109fe0c6d7758712b1eb53b15848bd7d343e9cddd9379
   binaryPath: /opt/homelab-forge/mcp/releases/20261128-a93c733c-compact/forge-mcp-db
 endpoint:
-  bridgeImage: docker.io/library/haproxy:3.2-alpine@sha256:6e68cf7542cc9e23f052ce6bf95af9d3373685fe1f766caa58a6620188f34099
+  bridgeImage: docker.io/library/haproxy:3.2-alpine

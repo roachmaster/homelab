@@ -150,7 +150,7 @@ fn writable_build_outputs_require_independent_source_and_digest_attestation() {
         canonical_paths: false,
         peers: false,
         uid: "job-id".into(),
-        image: format!("localhost/forge-base@sha256:{}", "e".repeat(64)),
+        image: "localhost/forge-base:rust-1.97.1-bookworm-v2".into(),
     };
     let main_path = Path::new(SMOKE_RESULTS_ROOT).join(format!("{ACTION}.json"));
     let raw = receipt().to_string();
