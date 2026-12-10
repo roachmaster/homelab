@@ -191,6 +191,15 @@ pub struct UsageMetrics {
 }
 
 impl UsageMetrics {
+    pub fn validate(&self) -> Result<(), KernelError> {
+        if self.model.trim().is_empty() {
+            return Err(KernelError::Validation(
+                "usage.model must not be blank".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn to_json_value(&self) -> Value {
         json!({
             "input_tokens": self.input_tokens,
@@ -307,6 +316,28 @@ impl SubEventPayload {
             | Self::LifecycleCancelled { .. }
             | Self::LifecycleEscalated { .. } => NodeRole::Terminal,
         }
+    }
+
+    /// Enforce payload size ceiling and strict JSON codec round-trip invariants before persistence.
+    pub fn validate(&self) -> Result<(), KernelError> {
+        match self {
+            Self::LifecycleSucceeded { usage, .. } | Self::LifecycleFailed { usage, .. } => {
+                if let Some(u) = usage {
+                    u.validate()?;
+                }
+            }
+            _ => {}
+        }
+        let encoded = self.to_json_value();
+        if encoded.to_string().len() > MAX_PAYLOAD_BYTES {
+            return Err(KernelError::Validation(format!(
+                "sub_event payload exceeds {MAX_PAYLOAD_BYTES} bytes; use ArtifactBlob"
+            )));
+        }
+        Self::from_json_value(self.node_kind(), &encoded).map_err(|err| {
+            KernelError::Validation(format!("sub_event payload violates codec invariant: {err}"))
+        })?;
+        Ok(())
     }
 
     pub fn to_json_value(&self) -> Value {
@@ -751,8 +782,7 @@ fn req_u64(obj: &Map<String, Value>, key: &str) -> Result<u64, KernelError> {
 
 fn req_uuid(obj: &Map<String, Value>, key: &str) -> Result<Uuid, KernelError> {
     let raw = req_non_empty_str(obj, key)?;
-    Uuid::parse_str(&raw)
-        .map_err(|_| KernelError::PayloadCodec(format!("invalid UUID in `{key}`")))
+    Uuid::parse_str(&raw).map_err(|_| KernelError::PayloadCodec(format!("invalid UUID in `{key}`")))
 }
 
 fn opt_usage(obj: &Map<String, Value>) -> Result<Option<UsageMetrics>, KernelError> {

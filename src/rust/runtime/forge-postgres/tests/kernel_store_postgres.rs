@@ -271,7 +271,195 @@ fn pg_kernel_store_executes_lifecycle_rls_isolation_outbox_pruning_and_append_on
         .unwrap();
     let denied = rt.block_on(async {
         let client = cluster.connect("forge_coding_worker").await.unwrap();
-        client.execute("DELETE FROM forge_kernel.sub_events", &[]).await
+        client
+            .execute("DELETE FROM forge_kernel.sub_events", &[])
+            .await
     });
-    assert!(denied.is_err(), "sub_events must reject DELETE by worker roles");
+    assert!(
+        denied.is_err(),
+        "sub_events must reject DELETE by worker roles"
+    );
+}
+
+#[test]
+fn pg_kernel_store_enforces_outbox_boundary_rls_lost_claim_replay_and_usage_check() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let worker_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new("mission-control")
+    };
+    let relay_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_event_relay".into(),
+        ..PgConfig::new("mission-control")
+    };
+
+    let internal_store = PgKernelStore::new(worker_cfg.clone(), VisibilityBoundary::Internal);
+    let external_store = PgKernelStore::new(worker_cfg, VisibilityBoundary::External);
+    let internal_relay = PgKernelStore::new(relay_cfg.clone(), VisibilityBoundary::Internal);
+    let external_relay = PgKernelStore::new(relay_cfg, VisibilityBoundary::External);
+
+    let t0 = 1_796_850_100_000i64;
+    let int_id = Uuid::new_v4();
+    let ext_id = Uuid::new_v4();
+
+    // Finding 1: External relay must not reserve, confirm, or prune internal outbox wakeups.
+    internal_store
+        .execute(KernelStoreRequest::Start {
+            command: make_start(
+                int_id,
+                VisibilityBoundary::Internal,
+                Some("q:defects"),
+                "start-def-int",
+            ),
+            artifact: None,
+            wakeup: Some(OutboxWakeup {
+                stream_name: "FORGE_TASKS".into(),
+                subject: "forge.tasks.internal".into(),
+                payload: json!({"correlation_id": int_id.to_string()}),
+            }),
+            now_unix_ms: t0,
+        })
+        .unwrap();
+    external_store
+        .execute(KernelStoreRequest::Start {
+            command: make_start(
+                ext_id,
+                VisibilityBoundary::External,
+                Some("q:defects"),
+                "start-def-ext",
+            ),
+            artifact: None,
+            wakeup: Some(OutboxWakeup {
+                stream_name: "FORGE_TASKS".into(),
+                subject: "forge.tasks.external".into(),
+                payload: json!({"correlation_id": ext_id.to_string()}),
+            }),
+            now_unix_ms: t0 + 1_000,
+        })
+        .unwrap();
+
+    let ext_session = Uuid::new_v4();
+    let KernelStoreResponse::OutboxReserved(ext_rows) = external_relay
+        .execute(KernelStoreRequest::ReserveOutbox {
+            relay_session: ext_session,
+            limit: 16,
+            lease_ttl_secs: 30,
+            now_unix_ms: t0 + 2_000,
+        })
+        .unwrap()
+    else {
+        panic!("expected OutboxReserved");
+    };
+    assert_eq!(ext_rows.len(), 1);
+    assert_eq!(ext_rows[0].correlation_id, ext_id);
+
+    let int_session = Uuid::new_v4();
+    let KernelStoreResponse::OutboxReserved(int_rows) = internal_relay
+        .execute(KernelStoreRequest::ReserveOutbox {
+            relay_session: int_session,
+            limit: 16,
+            lease_ttl_secs: 30,
+            now_unix_ms: t0 + 2_100,
+        })
+        .unwrap()
+    else {
+        panic!("expected OutboxReserved");
+    };
+    assert_eq!(int_rows.len(), 1);
+    assert_eq!(int_rows[0].correlation_id, int_id);
+
+    let KernelStoreResponse::OutboxConfirmed { confirmed_count } = external_relay
+        .execute(KernelStoreRequest::ConfirmOutbox {
+            relay_session: int_session,
+            outbox_seqs: vec![int_rows[0].outbox_seq],
+            now_unix_ms: t0 + 2_200,
+        })
+        .unwrap()
+    else {
+        panic!("expected OutboxConfirmed");
+    };
+    assert_eq!(confirmed_count, 0);
+
+    internal_relay
+        .execute(KernelStoreRequest::ConfirmOutbox {
+            relay_session: int_session,
+            outbox_seqs: vec![int_rows[0].outbox_seq],
+            now_unix_ms: t0 + 2_300,
+        })
+        .unwrap();
+    let KernelStoreResponse::OutboxPruned { pruned_count } = external_relay
+        .execute(KernelStoreRequest::PruneOutbox { limit: 16 })
+        .unwrap()
+    else {
+        panic!("expected OutboxPruned");
+    };
+    assert_eq!(pruned_count, 0);
+
+    // Finding 2: Lost-claim retry before lease expiry replays int_id instead of failing or claiming ext_id.
+    let claim_spec = ClaimSpec {
+        queue: "q:defects".into(),
+        holder: "worker-pg-1".into(),
+        lease_token: Uuid::new_v4(),
+        sub_event_id: Uuid::new_v4(),
+        node_name: "pg_claim_1".into(),
+        idempotency_key: "pg-claim-1".into(),
+        lease_ttl_secs: 60,
+        now_unix_ms: t0 + 3_000,
+    };
+    let KernelStoreResponse::Claimed(Some(first_claim)) = internal_store
+        .execute(KernelStoreRequest::ClaimNext(claim_spec.clone()))
+        .unwrap()
+    else {
+        panic!("expected Claimed(Some)");
+    };
+    assert!(!first_claim.replayed);
+    assert_eq!(first_claim.head.correlation_id, int_id);
+
+    let mut retry_spec = claim_spec.clone();
+    retry_spec.now_unix_ms = t0 + 5_000;
+    let KernelStoreResponse::Claimed(Some(replayed_claim)) = internal_store
+        .execute(KernelStoreRequest::ClaimNext(retry_spec))
+        .unwrap()
+    else {
+        panic!("expected replayed Claimed(Some)");
+    };
+    assert!(replayed_claim.replayed);
+    assert_eq!(replayed_claim.head.correlation_id, int_id);
+    assert_eq!(replayed_claim.event, first_claim.event);
+
+    // Finding 4: Blank UsageMetrics.model is rejected before committing to PG.
+    let blank_err = internal_store.execute(KernelStoreRequest::Transition {
+        correlation_id: int_id,
+        expected_version: first_claim.head.version,
+        expected_last_seq: first_claim.head.last_seq,
+        command: TransitionCommand {
+            sub_event_id: Uuid::new_v4(),
+            node_name: "blank_usage".into(),
+            actor_id: "worker-pg-1".into(),
+            idempotency_key: "blank-usage-1".into(),
+            causation_ids: Vec::new(),
+            artifact_sha256: None,
+            action: TransitionAction::CompleteSucceeded {
+                lease_token: Some(claim_spec.lease_token),
+                final_stage: "implement".into(),
+                result_revision: None,
+                summary: "should fail".into(),
+                usage: Some(UsageMetrics {
+                    input_tokens: 1,
+                    output_tokens: 1,
+                    latency_ms: 1,
+                    model: "".into(),
+                }),
+            },
+        },
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: t0 + 6_000,
+    });
+    assert!(matches!(blank_err, Err(KernelError::Validation(_))));
 }

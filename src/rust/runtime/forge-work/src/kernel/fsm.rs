@@ -3,7 +3,6 @@
 use super::types::{
     validate_identifier, KernelError, LifecycleKind, OrchestrationHead, OrchestrationStatus,
     SubEventPayload, SubEventRecord, UsageMetrics, VisibilityBoundary, MAX_OVERVIEW_BYTES,
-    MAX_PAYLOAD_BYTES,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -110,11 +109,9 @@ fn validate_stage_name(field: &str, val: &str) -> Result<(), KernelError> {
     }
     let first = val.as_bytes()[0];
     if !first.is_ascii_lowercase()
-        || !val
-            .bytes()
-            .all(|b| {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-')
-            })
+        || !val.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-')
+        })
     {
         return Err(KernelError::Validation(format!(
             "{field} `{val}` must match ^[a-z][a-z0-9_.-]{{0,63}}$"
@@ -145,13 +142,19 @@ fn validate_overview(overview: &Value) -> Result<(), KernelError> {
     Ok(())
 }
 
-fn validate_payload_size(payload: &SubEventPayload) -> Result<(), KernelError> {
-    if payload.to_json_value().to_string().len() > MAX_PAYLOAD_BYTES {
-        return Err(KernelError::Validation(format!(
-            "sub_event payload exceeds {MAX_PAYLOAD_BYTES} bytes; use ArtifactBlob"
-        )));
+fn validate_optional_non_blank(field: &str, val: &Option<String>) -> Result<(), KernelError> {
+    if let Some(s) = val {
+        if s.trim().is_empty() {
+            return Err(KernelError::Validation(format!(
+                "{field} must not be blank when present"
+            )));
+        }
     }
     Ok(())
+}
+
+fn validate_payload(payload: &SubEventPayload) -> Result<(), KernelError> {
+    payload.validate()
 }
 
 fn verify_active_lease(head: &OrchestrationHead, expected: Uuid) -> Result<(), KernelError> {
@@ -197,6 +200,7 @@ pub fn evaluate_start(
     if let Some(art) = &cmd.artifact_sha256 {
         validate_hex64("artifact_sha256", art)?;
     }
+    validate_optional_non_blank("base_revision", &cmd.base_revision)?;
     validate_overview(&cmd.overview)?;
 
     let status = if cmd.initial_queue.is_some() {
@@ -210,7 +214,7 @@ pub fn evaluate_start(
         initial_queue: cmd.initial_queue.clone(),
         metadata: cmd.metadata.clone(),
     };
-    validate_payload_size(&payload)?;
+    validate_payload(&payload)?;
 
     let head = OrchestrationHead {
         correlation_id: cmd.correlation_id,
@@ -287,6 +291,7 @@ pub fn evaluate_transition(
         } => {
             validate_stage_name("stage", stage)?;
             validate_identifier("queue", queue, 96)?;
+            validate_optional_non_blank("reason", reason)?;
             next.current_stage = stage.clone();
             next.status = OrchestrationStatus::Queued;
             next.assigned_queue = Some(queue.clone());
@@ -447,10 +452,19 @@ pub fn evaluate_transition(
                 verify_active_lease(head, *tok)?;
             }
             validate_stage_name("final_stage", final_stage)?;
+            validate_optional_non_blank("result_revision", result_revision)?;
             if summary.trim().is_empty() {
                 return Err(KernelError::Validation("summary must not be empty".into()));
             }
-            finish_terminal(&mut next, final_stage, OrchestrationStatus::Succeeded, now_unix_ms);
+            if let Some(metrics) = usage {
+                metrics.validate()?;
+            }
+            finish_terminal(
+                &mut next,
+                final_stage,
+                OrchestrationStatus::Succeeded,
+                now_unix_ms,
+            );
             SubEventPayload::LifecycleSucceeded {
                 final_stage: final_stage.clone(),
                 result_revision: result_revision.clone(),
@@ -473,7 +487,15 @@ pub fn evaluate_transition(
             if detail.trim().is_empty() {
                 return Err(KernelError::Validation("detail must not be empty".into()));
             }
-            finish_terminal(&mut next, final_stage, OrchestrationStatus::Failed, now_unix_ms);
+            if let Some(metrics) = usage {
+                metrics.validate()?;
+            }
+            finish_terminal(
+                &mut next,
+                final_stage,
+                OrchestrationStatus::Failed,
+                now_unix_ms,
+            );
             SubEventPayload::LifecycleFailed {
                 final_stage: final_stage.clone(),
                 error_code: error_code.clone(),
@@ -517,7 +539,7 @@ pub fn evaluate_transition(
         }
     };
 
-    validate_payload_size(&payload)?;
+    validate_payload(&payload)?;
     let event = SubEventRecord {
         correlation_id: head.correlation_id,
         seq: next.last_seq,
