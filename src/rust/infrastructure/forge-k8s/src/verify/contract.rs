@@ -222,7 +222,9 @@ fn verify_rendered_contract(
                     }
                     if image.is_empty() {
                         violations.push(format!("Container `{cname}` missing `image`"));
-                    } else if image.contains("@sha256:") {
+                    } else if image.starts_with("localhost/forge-base")
+                        && image.contains("@sha256:")
+                    {
                         violations.push(format!(
                             "Container `{cname}` must not use an @sha256: digest pin"
                         ));

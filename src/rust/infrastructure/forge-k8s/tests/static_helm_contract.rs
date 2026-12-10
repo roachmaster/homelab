@@ -175,8 +175,8 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
         matches!(err, K8sError::ContractViolation(v) if v.iter().any(|s| s.contains(":latest")))
     );
 
-    // Broken 1b: any @sha256: digest pin -> RED
-    let err = validate_rendered_manifest(
+    // Application images may still be digest-pinned. A forge-base digest pin is RED.
+    assert!(validate_rendered_manifest(
         &VALID_RENDERED.replace(
             "ghcr.io/homelab-forge/forge-hello-service:v1",
             &format!(
@@ -186,10 +186,7 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
         ),
         true,
     )
-    .unwrap_err();
-    assert!(
-        matches!(err, K8sError::ContractViolation(v) if v.iter().any(|s| s.contains("@sha256:")))
-    );
+    .is_ok());
     let err = validate_rendered_manifest(
         &VALID_RENDERED.replace(
             "ghcr.io/homelab-forge/forge-hello-service:v1",
@@ -501,10 +498,7 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
                 "artifact".into(),
                 "/mnt/data/homelab-build/test-main/output/target/release/forge-ci-service".into(),
             ),
-            (
-                "image".into(),
-                "localhost/forge-base:latest".into(),
-            ),
+            ("image".into(), "localhost/forge-base:latest".into()),
         ]
         .into(),
     };
