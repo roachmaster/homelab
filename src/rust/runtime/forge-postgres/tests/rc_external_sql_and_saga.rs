@@ -96,7 +96,8 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
     assert_eq!(submit_relay.kernel_published, 1);
     assert_eq!(submit_relay.legacy_published, 1);
     assert!(submit_relay.kernel_pruned >= 1);
-    assert!(submit_relay.legacy_pruned >= 1);
+    // M66 retains confirmed legacy jetstream_outbox rows for 30 days while PgKernelOutbox prunes immediately.
+    assert_eq!(submit_relay.legacy_pruned, 0);
     assert_eq!(
         driver
             .inspect_kernel_lineage(task.task_id)

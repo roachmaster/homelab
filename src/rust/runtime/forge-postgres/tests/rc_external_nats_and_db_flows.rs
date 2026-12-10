@@ -113,7 +113,9 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
     assert_eq!(dual_submit.kernel_published, 1);
     assert_eq!(dual_submit.legacy_published, 1);
     assert!(dual_submit.kernel_pruned >= 1);
-    assert!(dual_submit.legacy_pruned >= 1);
+    // M66 retains confirmed legacy jetstream_outbox rows for 30 days (verified below via
+    // published_outbox_sequences.len() == 1), while PgKernelOutbox prunes immediately.
+    assert_eq!(dual_submit.legacy_pruned, 0);
 
     let snap_published = db.inspect_task(task.task_id).unwrap();
     assert_eq!(snap_published.published_outbox_sequences.len(), 1);
@@ -521,7 +523,8 @@ fn rc_nats_05_dual_outbox_dedup_review_retry_and_escalation_kernel_lineage_round
     assert_eq!(relay_receipt.kernel_published, 1);
     assert_eq!(relay_receipt.legacy_published, 1);
     assert_eq!(relay_receipt.kernel_pruned, 1);
-    assert_eq!(relay_receipt.legacy_pruned, 1);
+    // M66 retains confirmed legacy jetstream_outbox rows for 30 days.
+    assert_eq!(relay_receipt.legacy_pruned, 0);
 
     consumers.script_task(
         "muse-primary",
