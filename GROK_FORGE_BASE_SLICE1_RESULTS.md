@@ -116,4 +116,14 @@ The base-image Containerfile recipe was not changed. Upstream tags `docker.io/li
 - `e506f8e7a` Point forge-base declarations and contract constants at localhost/forge-base:latest.
 - `4f0edafa5` Limit the contract digest ban to forge-base image references.
 
+## Resume confirmation
+
+A previous run had already landed the four commits above and a Verdict line. That Verdict line was deleted before this pass. The implementation was left as committed; the gates were re-run on toolchain rustc 1.97.1 (8bab26f4f 2026-07-14), cargo 1.97.1, helm v4.3.2, with `CARGO_HOME=/workspace/coverage/cargo` and `RUSTUP_HOME=/usr/local/rustup`.
+
+`cargo test --manifest-path src/rust/infrastructure/Cargo.toml -p forge-k8s --offline --no-fail-fast -- --test-threads=8` exited 0. 31 targets, 140 passed, 0 failed, 20 ignored. The passing set includes `forge_base_ref_validator_accepts_latest_and_versioned_tags_and_rejects_digests`, `contract_task_passes_compliant_render_and_rejects_broken_manifests_red`, `mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_manifests`, and `mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_latest_tags`. Ignored tests are the helm-binary, live-cluster, and disposable-JetStream cases.
+
+The same helm template commands listed under Gate outcomes were re-run from `src/resources/deploy/k8s` with `sourceCommit` set to 40 `a` characters and `sha256` set to 64 `b` characters. All 13 forge-base renders exited 0, including the two extra RC smoke charts. The image-gc render contains `image: "localhost/forge-base:latest"`, `imagePullPolicy: Never`, and `keep.txt` containing `localhost/forge-base:latest`. The five rejection renders exited 1 with the same messages recorded above. The forge-ci role render still fails closed on the missing release receipt.
+
+`cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-repo-tools --offline --bin forge-repo -- check-core-layers` exited 0 (`Core layer check: 0 error(s)`). `cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-repo-tools --offline --bin forge-repo -- check-no-hardcoded-shas` exited 1 (`unknown subcommand`). The binary's subcommands do not include a repository image-digest scan. The closest tree check remains `mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_latest_tags`, which passed in the suite above.
+
 Verdict: PASS
