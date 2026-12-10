@@ -1,0 +1,35 @@
+# Mission Control values for the standing forge-mac-egress release in mac-egress.
+# Pre-creates and scopes the mac-mini Stage 1 egress worker (RBAC, Lease access in
+# kube-node-lease, ValidatingAdmissionPolicy, default-deny NetworkPolicy, and
+# bundle refresh dispatch for homelab and software-rf).
+createNamespace: true
+namespace: mac-egress
+leaseNamespace: kube-node-lease
+nodeName: mac-mini
+precreateNode: true
+
+nodeServiceAccountName: mac-mini-node
+workloadServiceAccountName: mac-egress-workload
+automountServiceAccountToken: false
+readOnlyRootFilesystem: true
+
+roleImage: "ghcr.io/homelab-forge/forge-mac-egress-role@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+repos: "homelab,software-rf"
+
+job:
+  enabled: true
+  name: mac-egress-refresh
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+
+cronjob:
+  enabled: false
+  name: mac-egress-scheduled
+  schedule: "0 */6 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 0
+  activeDeadlineSeconds: 600

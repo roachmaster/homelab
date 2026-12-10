@@ -1,3 +1,9 @@
+{{- define "forge-runtime.validateBaseImage" -}}
+{{- if or (hasSuffix ":latest" .) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" .) (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" .))) -}}
+{{- fail "the shared Forge base image must reference an immutable tag or manifest digest on localhost/forge-base (never :latest)" -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "forge-runtime.validate" -}}
 {{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") -}}
 {{- $role := get $roles (default "" .Values.role) -}}
@@ -10,9 +16,7 @@
 {{- if and (eq .Values.role "ci") (eq .Release.Name "forge-ci") -}}
 {{- fail "the forge-ci release uses the native CI execution chart" -}}
 {{- end -}}
-{{- if not (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" (default "" .Values.image)) -}}
-{{- fail "the shared Forge base image must be pinned by manifest digest" -}}
-{{- end -}}
+{{- include "forge-runtime.validateBaseImage" (default "" .Values.image) -}}
 {{- $artifact := default .Values.release .Values.preview -}}
 {{- if .Values.preview -}}
 {{- if or .Values.release (ne .Values.role "ci") (ne .Release.Name "forge-ci-preview") -}}

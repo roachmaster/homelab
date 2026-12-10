@@ -361,7 +361,7 @@ socket. The role deployment does not require migration 55.
 
 The four existing cicd releases retain their agent workspace claims. Each
 environment declaration supplies the identity and its persistent feature branch.
-The chart supplies the shared digest-pinned base image and mounts
+The chart supplies the shared tag-identified base image (`localhost/forge-base:rust-1.97.1-bookworm-v1`) and mounts
 the main stage distribution claim read-only in the init container. Each
 pipeline stage has its own distribution PersistentVolumeClaim, declared in
 `proxyInfrastructure.distributionClaims` and rendered by the chart:
@@ -369,8 +369,8 @@ pipeline stage has its own distribution PersistentVolumeClaim, declared in
 (release candidate), and `forge-release-binaries` (release). Promotion
 copies qualified binaries main -> release candidate -> release. The mounted
 claim exposes an atomically published `latest` symlink. Both trusted startup tools
-come from the shared OCI image. Forge builds that image using
-`environments/mission-control/forge-proxy-base.yaml`. It admits each binary
+come from the shared OCI image declared in
+`environments/mission-control/forge-base.yaml`. It admits each binary
 only with its protected main smoke receipt and a matching, root-owned
 `forge-runtime-<role>-<commit>/bin/forge-<role>` release. The common
 `proxyInfrastructure.image` digest currently identifies the earlier base.
@@ -508,38 +508,17 @@ For a diagnostic smoke in `cicd`, render the same chart with `role: ci`,
 Use release `forge-ci-smoke-<first-eight-commit-characters>`. Remove it
 with Forge once the three checks are recorded.
 
-Mission Control's isolated preview uses release `forge-ci-preview` in
-`cicd` and overlays `forge-ci-preview.yaml` after `forge-ci.yaml`. Forge
-built its pinned feature snapshot in the shared Bookworm base image.
-The preview uses pod loopback and its own Secret.
+### Native CI retirement note
 
-### Native CI execution role
+The legacy `forge-ci-native.yaml`, `forge-ci-preview.yaml`, and `forge-ci-log-retention` declarations (which targeted the retired `localhost/forge-native-ci` image and `/mnt/data/{forge-homelab,homelab-build}` host trees swept on 2026-12-09) have been retired. The policy checksum fixtures under `charts/forge-native-ci/files/` remain tracked for `forge-ci-common` offline policy verification until mechanical `forge-ci` restoration on the single `localhost/forge-base` image lands.
 
-The native CI chart defaults to peer workspaces. Roll forward with the
-qualified service release and the installed peer pipeline pins, following the
-[protected release procedure](../../../../docs/architecture/release-procedure.md).
-The retained single-root pins require an explicit `workspaceLayout=single`
-when rehearsing or restoring that release.
+### Mac Mini Stage 1 egress release
 
-`environments/mission-control/forge-ci-native.yaml` declares
-`cicd/forge-ci`. Its Ubuntu-based execution image supports the released
-verifier and the reviewed toolchain. The pod stages and checks the
-main-release supervisor, protected launcher policy and offline Cargo
-registry. The K3s relay serves the existing authenticated loopback
-address `127.0.0.1:8792`. The pod uses the existing token, queue, work,
-and receipt paths.
+`environments/mission-control/forge-mac-egress.yaml` tracks the standing `forge-mac-egress` release in the `mac-egress` namespace for the `mac-mini` egress worker (`tools/macos/install-forge-mac-node`):
 
-Drain the host queue before using `forge-k8s host-service ci disable`.
-Render and apply the declaration using `forge-k8s helm-render` and
-`forge-k8s helm-apply` with chart `forge-native-ci`. Verify the
-authenticated health endpoint and next run number after the cutover.
-Remove the K3s release before returning the queue to the host unit.
-
-The Mission Control kubelet rotates container logs at 10 MiB and retains
-five files per container. The CI service caps captured run output at 8 MiB
-per run. The `forge-ci-log-retention` CronJob expires numbered run logs
-after 14 days. The ledger and protected verifier receipts have separate
-storage.
+```sh
+sudo forge-k8s helm-apply --release forge-mac-egress --namespace mac-egress --chart forge-mac-egress --values src/resources/deploy/k8s/environments/mission-control/forge-mac-egress.yaml --config /etc/rancher/k3s/forge-k8s.yaml
+```
 
 ### MCP and source inspection roles
 

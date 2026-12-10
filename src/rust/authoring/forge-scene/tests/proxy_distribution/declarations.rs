@@ -157,20 +157,12 @@ fn every_helm_release_uses_the_shared_rust_image() {
                     .as_str()
                     .ok_or("missing image")?;
                 ensure(
-                    image
-                        .strip_prefix("localhost/forge-base@sha256:")
-                        .is_some_and(|digest| {
-                            digest.len() == 64
-                                && digest
-                                    .bytes()
-                                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                        }),
+                    forge_k8s::base_image::is_valid_forge_base_ref(image),
                     "unpinned base",
                 )?;
-                let recipe =
-                    yaml(root().join("environments/mission-control/forge-proxy-base.yaml"))?;
+                let recipe = yaml(root().join("environments/mission-control/forge-base.yaml"))?;
                 ensure(
-                    recipe["baseImage"]["recipe"] == "proxy-base"
+                    recipe["baseImage"]["name"].as_str() == Some(image)
                         && recipe["baseImage"]["from"]
                             .as_str()
                             .is_some_and(|v| v.starts_with("docker.io/library/rust@sha256:")),

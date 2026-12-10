@@ -1,5 +1,0 @@
-apiVersion: v2
-name: forge-ci-log-retention
-description: Age limit for captured Forge CI output during host-to-K3s migration
-type: application
-version: 0.1.0

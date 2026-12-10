@@ -378,12 +378,8 @@ pub(super) fn completed_build(
     }
     let image = container["image"]
         .as_str()
-        .filter(|image| {
-            image
-                .strip_prefix("localhost/forge-base@")
-                .is_some_and(crate::base_image::sha256_digest)
-        })
-        .ok_or_else(|| invalid("runtime build Job has no digest-pinned Forge base image"))?;
+        .filter(|image| crate::base_image::is_valid_forge_base_ref(image))
+        .ok_or_else(|| invalid("runtime build Job has no approved Forge base image"))?;
     if canonical_paths {
         validate_canonical_builder(spec, input, peers)?;
     }

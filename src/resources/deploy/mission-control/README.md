@@ -1,4 +1,7 @@
-# Mission Control service lifecycle
+# Mission Control service lifecycle (Superseded by K3s IaC)
+
+> **Superseded (2026-12-09):** Mission Control workloads, PostgreSQL 16 (`database/postgres16`), NATS JetStream (`cicd/forge-jetstream`), Stage 1 Mac Node egress (`mac-egress/forge-mac-egress`), and storage/image hygiene CronJobs are now managed declaratively on K3s under [`src/resources/deploy/k8s/`](../k8s/README.md) backed by `/mnt/data/k3s-storage`.
+> The pre-K3s `systemd` unit instructions and `/mnt/data/forge-homelab/*` host paths below (retired and swept on 2026-12-09) are retained strictly as historical migration reference. Do not run `setup-postgres.sh` or provision host units from this directory on the active K3s node.
 
 Mission Control uses native systemd services. The [Forge IDE system inventory](../../docs/architecture/forge-ide-system-inventory.yaml) is the master list of services, TCP listeners, dependencies, and proposed components. Forge GPU continues to serve private SYCL inference.
 

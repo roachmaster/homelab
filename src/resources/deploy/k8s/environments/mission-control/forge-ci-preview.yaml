@@ -1,7 +1,0 @@
-# Apply as a second values file after forge-ci.yaml for cicd/forge-ci-preview.
-preview:
-  sourceRef: refs/heads/feature/codex
-  commit: '690598b1b6695609b798a3bf8513d23746ff853b'
-  sha256: '522893b1ff5a78e0ffc81c60f7301aed91e9e86e8bfdf503ba3f2c4d64571789'
-  binaryPath: /mnt/data/homelab-build/forge-ci-preview-wCB5LSnP/output/target/release/forge-ci-service
-  buildUid: '4d89bb43-038b-4078-bd97-a88305ae6713'
