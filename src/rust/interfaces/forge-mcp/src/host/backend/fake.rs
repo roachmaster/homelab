@@ -4,7 +4,8 @@
 //! nothing.
 
 use crate::{
-    EventView, McError, McRequest, McResponse, MissionControlPort, WorkView, WorkflowView,
+    DrivePacketReceipt, EventView, McError, McRequest, McResponse, MissionControlPort, WorkView,
+    WorkflowView,
 };
 
 pub struct FakePort;
@@ -45,6 +46,19 @@ impl MissionControlPort for FakePort {
             }),
             McRequest::WorkCancel { task_id, .. } => Ok(McResponse::Cancelled { task_id }),
             McRequest::Decide(d) => Ok(McResponse::Decided { task_id: d.task_id }),
+            McRequest::DrivePacketNotify(notify) => {
+                Ok(McResponse::DrivePacketNotified(DrivePacketReceipt {
+                    correlation_id: uuid::Uuid::new_v4().to_string(),
+                    sub_event_id: uuid::Uuid::new_v4().to_string(),
+                    project_alias: notify.project_alias,
+                    packet_kind: notify.packet_kind.as_str().into(),
+                    current_stage: format!("drive.{}", notify.packet_kind.as_str()),
+                    assigned_queue: "mac.drive.ingest".into(),
+                    manifest_sha256: notify.packet_sha256,
+                    status: "queued".into(),
+                    sequence: 1,
+                }))
+            }
         }
     }
 }

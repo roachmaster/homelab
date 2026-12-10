@@ -5,7 +5,7 @@
 //! and dispatch grants decide.
 
 use crate::host::read_client::{PostgresReader, ReadClient, ReadRequest};
-use crate::{McError, McRequest, McResponse, MissionControlPort};
+use crate::{DrivePacketReceipt, McError, McRequest, McResponse, MissionControlPort};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -62,12 +62,9 @@ impl LivePort {
         let value: Value = resp.json().await.map_err(|e| McError::Unavailable {
             detail: format!("dispatch reply: {e}"),
         })?;
-        // Dispatch reports domain rejections as a non-2xx status with
-        // a work_failed envelope ({code, reason?}); a bare {"error"}
-        // body is the correlation-less form. Either is a failure -
-        // never a success with an empty receipt.
+        let event_kind = value.pointer("/event/kind").and_then(Value::as_str);
         let failed = !status.is_success()
-            || value.pointer("/event/kind").and_then(Value::as_str) == Some("work_failed")
+            || matches!(event_kind, Some("work_failed" | "drive_packet_failed"))
             || value.get("error").is_some();
         if failed {
             let code = value
@@ -79,10 +76,6 @@ impl LivePort {
                 .pointer("/event/reason")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            // result_mismatch is deliberately NOT collapsed further:
-            // until the dispatch contract distinguishes stale base /
-            // stale digest / revoked grant (dispatch-digest-diagnosis
-            // defect), the detail names all three rather than guessing.
             if code.contains("result_mismatch") || reason.contains("result_mismatch") {
                 return Err(McError::Unavailable {
                     detail: "dispatch result_mismatch: stale base, stale digest, or revoked \
@@ -120,8 +113,6 @@ impl MissionControlPort for LivePort {
                         submit.dispatch_body(&request_id),
                     )
                     .await?;
-                // The reply envelope is {event: {kind: work_submitted,
-                // task_id, ...}} - the receipt fields live under event.
                 let task_id = value
                     .pointer("/event/task_id")
                     .and_then(Value::as_str)
@@ -148,15 +139,46 @@ impl MissionControlPort for LivePort {
                 Ok(McResponse::Cancelled { task_id })
             }
             McRequest::Decide(decide) => {
-                // The runner's plan-decide contract (work_api.decode):
-                // kind work_plan_decide, decision resume|revise, and
-                // the plan identity (attempt + digest) the decision
-                // binds to - a body missing any of these is a 400.
                 let body = decide.dispatch_body(&uuid::Uuid::new_v4().to_string());
                 self.dispatch("ide.work.plan.decide", body).await?;
                 Ok(McResponse::Decided {
                     task_id: decide.task_id,
                 })
+            }
+            McRequest::DrivePacketNotify(notify) => {
+                let request_id = uuid::Uuid::new_v4().to_string();
+                let value = self
+                    .dispatch(
+                        crate::DRIVE_PACKET_NOTIFY_DESTINATION,
+                        notify.dispatch_body(&request_id),
+                    )
+                    .await?;
+                let req_field = |ptr: &str| -> Result<String, McError> {
+                    value
+                        .pointer(ptr)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .ok_or_else(|| McError::Unavailable {
+                            detail: format!("dispatch drive_packet_notify reply missing {ptr}"),
+                        })
+                };
+                let sequence = value
+                    .pointer("/event/sequence")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| McError::Unavailable {
+                        detail: "dispatch drive_packet_notify reply missing /event/sequence".into(),
+                    })?;
+                Ok(McResponse::DrivePacketNotified(DrivePacketReceipt {
+                    correlation_id: req_field("/event/correlation_id")?,
+                    sub_event_id: req_field("/event/sub_event_id")?,
+                    project_alias: req_field("/event/project_alias")?,
+                    packet_kind: req_field("/event/packet_kind")?,
+                    current_stage: req_field("/event/current_stage")?,
+                    assigned_queue: req_field("/event/assigned_queue")?,
+                    manifest_sha256: req_field("/event/manifest_sha256")?,
+                    status: req_field("/event/status")?,
+                    sequence,
+                }))
             }
         }
     }

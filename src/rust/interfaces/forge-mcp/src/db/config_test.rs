@@ -20,6 +20,7 @@ fn defaults_apply() {
     assert_eq!(config.listen_port, 8791);
     assert_eq!(config.max_rows, 500);
     assert!(!config.oauth.enabled);
+    assert!(config.drive_packet_notify.is_none());
 }
 
 #[test]
@@ -78,4 +79,23 @@ fn task_submission_requires_static_scope_and_a_private_dispatch_transport() {
     config["task_submit"]["grants"][0]["subject"] = "static:000000000001".into();
     config["task_submit"]["dispatch_url"] = "http://example.test/v1/dispatch".into();
     assert!(load(&config.to_string()).is_err());
+}
+
+#[test]
+fn drive_packet_notify_accepts_static_or_oauth_grants_on_canonical_dispatch_only() {
+    let mut cfg = serde_json::json!({
+        "drive_packet_notify": {
+            "dispatch_url": "http://127.0.0.1:18083/forge/v1/dispatch",
+            "credential_file": "/run/credentials/drive-packet.token",
+            "grants": [{
+                "subject": "oauth:hmcpc_0123456789abcdef",
+                "project_alias": "homelab",
+                "allowed_kinds": ["plan", "candidate_test", "pull_request"]
+            }]
+        }
+    });
+    assert!(load(&cfg.to_string()).unwrap().drive_packet_notify.is_some());
+    cfg["drive_packet_notify"]["dispatch_url"] =
+        "http://127.0.0.1:18083/v1/dispatch".into();
+    assert!(load(&cfg.to_string()).is_err());
 }

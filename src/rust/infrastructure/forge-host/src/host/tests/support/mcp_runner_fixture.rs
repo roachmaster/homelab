@@ -29,6 +29,9 @@ impl Harness {
         pg.host = cluster.root.to_string_lossy().into_owned();
         pg.user = "forge_agent".into();
         let service = create_work_service(&work, &pg).unwrap().service;
+        let drive_svc =
+            forge_postgres::runner_composition::create_drive_packet_service(&work, &pg).unwrap();
+        let drive_packets = Arc::new(drive_svc);
 
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -64,7 +67,13 @@ impl Harness {
             reader_token,
             lost_reply,
             ..
-        } = connect(&cluster.root, pg, service, drop_first_control.then_some(2));
+        } = connect(
+            &cluster.root,
+            pg,
+            service,
+            drive_packets,
+            drop_first_control.then_some(2),
+        );
         Self {
             _runner: runner,
             cluster,
@@ -86,7 +95,8 @@ pub(super) fn work_config() -> forge_work::work_config::WorkApiConfig {
         },
         "project_workflows":{"homelab":{"author_profile":"grok-primary","reviewer_profile":"codex-primary"}},
         "workflow_policy_compatibility":"forge-frozen-workflow-roles-v1"
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 pub(super) struct Connected {
@@ -103,12 +113,14 @@ pub(super) fn connect(
     root: &std::path::Path,
     pg: PgConfig,
     service: Arc<forge_work::work_api::WorkApiService>,
+    drive_packets: Arc<dyn forge_work::drive_packet::DrivePacketDispatchPort>,
     lose_first_of: Option<usize>,
 ) -> Connected {
     let services = Arc::new(Services {
         workspace: pg,
         work: Some(service),
         usage: None,
+        drive_packets: Some(drive_packets),
     });
     let token_hex = "a".repeat(64);
     let credential = root.join("mcp-submit.token");
@@ -132,12 +144,23 @@ pub(super) fn connect(
         .unwrap()
         .write_all(control_token.as_bytes())
         .unwrap();
+    let drive_token = "4".repeat(64);
+    let drive_file = root.join("mcp-drive.token");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&drive_file)
+        .unwrap()
+        .write_all(drive_token.as_bytes())
+        .unwrap();
     let upstream = listener.local_addr().unwrap();
+    let canonical_url = format!("http://{upstream}/forge/v1/dispatch");
     let (control_url, lost_reply) = if let Some(count) = lose_first_of {
         let (url, join) = lost_response::forward_control(upstream, count);
         (url, Some(join))
     } else {
-        (format!("http://{upstream}/forge/v1/dispatch"), None)
+        (canonical_url.clone(), None)
     };
     let stop = Arc::new(AtomicBool::new(false));
     let shutdown = stop.clone();
@@ -145,12 +168,13 @@ pub(super) fn connect(
     let runner = Runner {
         stop,
         thread: Some(std::thread::spawn(move || {
-            serve_with_credentials(
+            forge_host::runner_http::serve_with_scoped_credentials(
                 listener,
                 services,
                 Arc::new("b".repeat(64)),
                 Some(Arc::new(restricted)),
                 Some(Arc::new(control_token)),
+                Some(Arc::new(drive_token)),
                 Arc::new(AtomicBool::new(true)),
                 shutdown,
             )
@@ -197,19 +221,57 @@ pub(super) fn connect(
         )
         .unwrap();
     let config = root.join("mcp-server.json");
-    std::fs::write(&config, json!({
-        "allowed_hosts":["mcp.fixture"],"token_file":store,
-        "dsn":format!("host={} dbname=forge_agent user=homelab_mcp",root.display()),
-        "statement_timeout_ms":1000,
-        "task_control":{"dispatch_url":control_url, "credential_file":control_file,
-            "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","operation":"cancel"},
-            {"subject":format!("static:{id}"),"project_alias":"homelab","operation":"decide","agent_profile":"grok-primary"},
-            {"subject":format!("static:{other_id}"),"project_alias":"homelab","operation":"decide","agent_profile":"grok-primary"}]},
-        "task_submit":{
-            "dispatch_url":endpoint, "credential_file":credential,
-            "grants":[{"subject":format!("static:{id}"),"project_alias":"homelab","agent_profile":"grok-primary"}]
-        }
-    }).to_string()).unwrap();
+    std::fs::write(
+        &config,
+        json!({
+            "allowed_hosts":["mcp.fixture"],"token_file":store,
+            "dsn":format!("host={} dbname=forge_agent user=homelab_mcp",root.display()),
+            "statement_timeout_ms":1000,
+            "task_control": {
+                "dispatch_url": control_url,
+                "credential_file": control_file,
+                "grants": [
+                    {
+                        "subject": format!("static:{id}"),
+                        "project_alias": "homelab",
+                        "operation": "cancel"
+                    },
+                    {
+                        "subject": format!("static:{id}"),
+                        "project_alias": "homelab",
+                        "operation": "decide",
+                        "agent_profile": "grok-primary"
+                    },
+                    {
+                        "subject": format!("static:{other_id}"),
+                        "project_alias": "homelab",
+                        "operation": "decide",
+                        "agent_profile": "grok-primary"
+                    }
+                ]
+            },
+            "task_submit": {
+                "dispatch_url": endpoint,
+                "credential_file": credential,
+                "grants": [{
+                    "subject": format!("static:{id}"),
+                    "project_alias": "homelab",
+                    "agent_profile": "grok-primary"
+                }]
+            },
+            "drive_packet_notify": {
+                "dispatch_url": canonical_url,
+                "credential_file": drive_file,
+                "grants": [{
+                    "subject": format!("static:{id}"),
+                    "project_alias": "homelab",
+                    "allowed_kinds": ["plan", "candidate_test"]
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
     let app = forge_mcp::db::boot::assemble_gateway(
         Arc::new(load_config(config.to_str().unwrap()).unwrap()),
         true,

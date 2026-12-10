@@ -20,6 +20,7 @@ pub fn input_schema(name: &str) -> Map<String, Value> {
             "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 500 } }
         }),
         crate::WORK_SUBMIT_TOOL => crate::WorkSubmit::input_schema(),
+        crate::DRIVE_PACKET_NOTIFY_TOOL => crate::DrivePacketNotify::input_schema(),
         "forge.work_cancel" => json!({
             "type": "object",
             "properties": {

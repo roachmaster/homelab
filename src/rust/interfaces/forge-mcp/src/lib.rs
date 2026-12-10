@@ -12,7 +12,9 @@ pub mod db;
 pub mod host;
 
 pub use contract::{
-    parse_tool_call, response_to_json, tool_descriptor, Decide, EventView, McError, McRequest,
-    McResponse, MissionControlPort, ToolDescriptor, WorkSubmit, WorkView, WorkflowView,
-    TASK_AUTHORING_PROMPT, TOOLS, WORK_SUBMIT_DESTINATION, WORK_SUBMIT_TOOL,
+    parse_tool_call, response_to_json, tool_descriptor, Decide, DrivePacketKind, DrivePacketNotify,
+    DrivePacketReceipt, EventView, McError, McRequest, McResponse, MissionControlPort,
+    ToolDescriptor, WorkSubmit, WorkView, WorkflowView, DRIVE_PACKET_NOTIFY_DESTINATION,
+    DRIVE_PACKET_NOTIFY_TOOL, TASK_AUTHORING_PROMPT, TOOLS, WORK_SUBMIT_DESTINATION,
+    WORK_SUBMIT_TOOL,
 };

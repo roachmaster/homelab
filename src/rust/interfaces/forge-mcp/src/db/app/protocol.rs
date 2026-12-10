@@ -150,7 +150,8 @@ pub(super) fn tool_scopes(name: &str) -> Option<&'static str> {
         | "heartbeat"
         | "forge.work_cancel"
         | "forge.decide"
-        | crate::WORK_SUBMIT_TOOL => Some("read"),
+        | crate::WORK_SUBMIT_TOOL
+        | crate::DRIVE_PACKET_NOTIFY_TOOL => Some("read"),
         _ => None,
     }
 }

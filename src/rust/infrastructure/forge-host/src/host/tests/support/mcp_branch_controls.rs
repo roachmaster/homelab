@@ -40,7 +40,18 @@ impl World {
         pg.user = "forge_agent".into();
         let sessions = DatabaseSessionFactory::with_transport(pg.clone(), Arc::new(db.clone()));
         let runner = create_work_service_with(&work, sessions).map_err(|e| e.to_string())?;
-        let http = connect(&dir, pg, runner.service, lose_first_of);
+        let drive_packets = Arc::new(
+            forge_work::drive_packet::DrivePacketService::new(
+                work.owner.clone(),
+                std::collections::BTreeSet::from(["homelab".to_string()]),
+                forge_work::kernel::MemoryKernelStore::new(
+                    work.owner.clone(),
+                    forge_work::kernel::VisibilityBoundary::External,
+                ),
+            )
+            .map_err(|e| e.to_string())?,
+        );
+        let http = connect(&dir, pg, runner.service, drive_packets, lose_first_of);
         self.fixture = Some(Fixture { http, db, dir });
         Ok(())
     }

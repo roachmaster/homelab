@@ -25,6 +25,7 @@ pub enum McRequest {
         expected_revision: u64,
     },
     Decide(Box<Decide>),
+    DrivePacketNotify(Box<DrivePacketNotify>),
 }
 
 /// Submission payload; mirrors the dispatch `work_submit` DTO field for
@@ -43,6 +44,9 @@ pub struct WorkSubmit {
 
 pub const WORK_SUBMIT_TOOL: &str = "forge.work_submit";
 pub const WORK_SUBMIT_DESTINATION: &str = "ide.work.submit";
+
+pub const DRIVE_PACKET_NOTIFY_TOOL: &str = "forge_drive_packet_notify";
+pub const DRIVE_PACKET_NOTIFY_DESTINATION: &str = "drive.packet.notify";
 
 impl WorkSubmit {
     pub fn dispatch_body(&self, request_id: &str) -> Value {
@@ -74,6 +78,188 @@ impl WorkSubmit {
             },
             "required": ["project_alias", "base_revision", "agent_profile", "prompt",
                          "acceptance_criteria", "idempotency_key", "workflow_policy_digest"],
+            "additionalProperties": false
+        })
+    }
+}
+
+/// Finite classification of staged Google Drive packets for Mac mini execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrivePacketKind {
+    Plan,
+    CandidateTest,
+    PullRequest,
+}
+
+impl DrivePacketKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::CandidateTest => "candidate_test",
+            Self::PullRequest => "pull_request",
+        }
+    }
+
+    pub const fn requires_code_target(self) -> bool {
+        matches!(self, Self::CandidateTest | Self::PullRequest)
+    }
+}
+
+/// Notification payload for `forge_drive_packet_notify` projecting 1:1 onto
+/// `POST /forge/v1/dispatch` with `Forge-Destination: drive.packet.notify`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrivePacketNotify {
+    pub project_alias: String,
+    pub packet_kind: DrivePacketKind,
+    pub drive_folder_path: String,
+    #[serde(default)]
+    pub drive_folder_id: Option<String>,
+    #[serde(default)]
+    pub patch_file_name: Option<String>,
+    #[serde(default)]
+    pub bundle_file_name: Option<String>,
+    #[serde(default)]
+    pub manifest_file_name: Option<String>,
+    pub packet_sha256: String,
+    #[serde(default)]
+    pub base_revision: Option<String>,
+    #[serde(default)]
+    pub target_branch: Option<String>,
+    pub summary: String,
+    pub idempotency_key: String,
+}
+
+impl DrivePacketNotify {
+    /// Reject malformed paths, digests, git branch refs, and missing code-target fields
+    /// before any runner HTTP or database effect.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !valid_alias(&self.project_alias, 64) {
+            return Err("project_alias must be 1..=64 ASCII identifier characters");
+        }
+        if !valid_relative_drive_path(&self.drive_folder_path) {
+            return Err(
+                "drive_folder_path must be a relative slash-delimited path without traversal",
+            );
+        }
+        if self
+            .drive_folder_id
+            .as_deref()
+            .is_some_and(|id| !valid_drive_id(id))
+        {
+            return Err("drive_folder_id must be 1..=128 [A-Za-z0-9_-] characters");
+        }
+        for name in [
+            self.patch_file_name.as_deref(),
+            self.bundle_file_name.as_deref(),
+            self.manifest_file_name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !valid_file_basename(name) {
+                return Err("packet file names must be single safe basenames");
+            }
+        }
+        if self.packet_sha256.len() != 64
+            || !self.packet_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("packet_sha256 must be a 64-character hex digest");
+        }
+        if let Some(rev) = &self.base_revision {
+            if rev.len() != 40 || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("base_revision must be a 40-character hex git revision");
+            }
+        }
+        if let Some(branch) = &self.target_branch {
+            if !valid_git_branch(branch) {
+                return Err("target_branch must be a valid git branch name");
+            }
+        }
+        if self.packet_kind.requires_code_target() {
+            if self.base_revision.is_none() || self.target_branch.is_none() {
+                return Err(
+                    "base_revision and target_branch are required for code packets",
+                );
+            }
+            if self.patch_file_name.is_none() && self.bundle_file_name.is_none() {
+                return Err(
+                    "patch_file_name or bundle_file_name is required for code packets",
+                );
+            }
+        }
+        if self.summary.trim().is_empty()
+            || self.summary.len() > 256
+            || self.summary.chars().any(char::is_control)
+        {
+            return Err("summary must be 1..=256 non-blank printable bytes");
+        }
+        if self.idempotency_key.is_empty()
+            || self.idempotency_key.len() > 128
+            || !self
+                .idempotency_key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'/' | b'-'))
+        {
+            return Err("idempotency_key must be 1..=128 [A-Za-z0-9_.:/-] characters");
+        }
+        Ok(())
+    }
+
+    pub fn dispatch_body(&self, request_id: &str) -> Value {
+        json!({
+            "kind": "drive_packet_notify",
+            "request_id": request_id,
+            "project_alias": self.project_alias,
+            "packet_kind": self.packet_kind.as_str(),
+            "drive_folder_path": self.drive_folder_path,
+            "drive_folder_id": self.drive_folder_id,
+            "patch_file_name": self.patch_file_name,
+            "bundle_file_name": self.bundle_file_name,
+            "manifest_file_name": self.manifest_file_name,
+            "packet_sha256": self.packet_sha256,
+            "base_revision": self.base_revision,
+            "target_branch": self.target_branch,
+            "summary": self.summary,
+            "idempotency_key": self.idempotency_key,
+        })
+    }
+
+    pub fn input_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "project_alias": {"type": "string", "minLength": 1, "maxLength": 64},
+                "packet_kind": {
+                    "type": "string",
+                    "enum": ["plan", "candidate_test", "pull_request"],
+                    "description": "Packet kind selecting the Mac mini ingestion flow."
+                },
+                "drive_folder_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "description": "Relative Google Drive folder path (e.g. ide/homelab-slice-a)."
+                },
+                "drive_folder_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "patch_file_name": {"type": "string", "minLength": 1, "maxLength": 192},
+                "bundle_file_name": {"type": "string", "minLength": 1, "maxLength": 192},
+                "manifest_file_name": {"type": "string", "minLength": 1, "maxLength": 192},
+                "packet_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+                "base_revision": {"type": "string", "pattern": "^[0-9a-fA-F]{40}$"},
+                "target_branch": {"type": "string", "minLength": 1, "maxLength": 128},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 256},
+                "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 128}
+            },
+            "required": [
+                "project_alias",
+                "packet_kind",
+                "drive_folder_path",
+                "packet_sha256",
+                "summary",
+                "idempotency_key"
+            ],
             "additionalProperties": false
         })
     }
@@ -119,4 +305,69 @@ impl Decide {
             "plan_sha256":self.plan_sha256,"decision":if self.approve {"resume"} else {"revise"},
             "agent_profile":self.agent_profile,"idempotency_key":self.idempotency_key,"note":self.note})
     }
+}
+
+fn valid_alias(value: &str, max_len: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn valid_drive_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn valid_relative_drive_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 256
+        && !path.starts_with('/')
+        && !path.ends_with('/')
+        && !path.contains('\\')
+        && path.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment.len() <= 128
+                && segment != "."
+                && segment != ".."
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
+}
+
+fn valid_file_basename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 192
+        && name != "."
+        && name != ".."
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn valid_git_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 128
+        && !branch.starts_with('/')
+        && !branch.starts_with('-')
+        && !branch.starts_with('.')
+        && !branch.ends_with('/')
+        && !branch.ends_with('.')
+        && !branch.ends_with(".lock")
+        && !branch.contains("..")
+        && !branch.contains("@{")
+        && !branch.contains("//")
+        && branch
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+        && branch.bytes().all(|b| {
+            b.is_ascii_graphic()
+                && !matches!(b, b'\\' | b'~' | b'^' | b':' | b'?' | b'*' | b'[')
+        })
 }

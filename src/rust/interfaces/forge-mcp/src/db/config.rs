@@ -6,6 +6,7 @@ use std::fmt;
 
 use serde_json::Value;
 
+pub use crate::db::drive_packet::Config as DrivePacketConfig;
 pub use crate::db::postgres_admin::Config as PostgresAdminConfig;
 pub use crate::db::task_control::Config as TaskControlConfig;
 pub use crate::db::task_submit::Config as TaskSubmitConfig;
@@ -101,9 +102,10 @@ pub struct Config {
     pub postgres_admin: Option<PostgresAdminConfig>,
     pub task_control: Option<TaskControlConfig>,
     pub task_submit: Option<TaskSubmitConfig>,
+    pub drive_packet_notify: Option<DrivePacketConfig>,
 }
 
-const TOP_LEVEL_KEYS: [&str; 22] = [
+const TOP_LEVEL_KEYS: [&str; 23] = [
     "listen",
     "listen_mode",
     "dsn_password_file",
@@ -126,6 +128,7 @@ const TOP_LEVEL_KEYS: [&str; 22] = [
     "postgres_admin",
     "task_submit",
     "task_control",
+    "drive_packet_notify",
 ];
 
 const OAUTH_KEYS: [&str; 9] = [
@@ -410,6 +413,11 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
         task_submit: object
             .get("task_submit")
             .map(crate::db::task_submit::Config::load)
+            .transpose()
+            .map_err(|message| ConfigError(message.into()))?,
+        drive_packet_notify: object
+            .get("drive_packet_notify")
+            .map(DrivePacketConfig::load)
             .transpose()
             .map_err(|message| ConfigError(message.into()))?,
         postgres_admin: object
