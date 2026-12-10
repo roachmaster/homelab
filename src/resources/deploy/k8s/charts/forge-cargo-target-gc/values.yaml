@@ -1,5 +1,5 @@
 # Single Forge base container image (immutable version tag per PR #123 or sha256 digest).
-image: localhost/forge-base:rust-1.97.1-bookworm-v1
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
 schedule: "15 * * * *"
 activeDeadlineSeconds: 600
 automountServiceAccountToken: false

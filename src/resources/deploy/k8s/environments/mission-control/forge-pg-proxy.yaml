@@ -1,4 +1,4 @@
-image: localhost/forge-base:rust-1.97.1-bookworm-v1
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
 role: pg-proxy
 # Fill from a reviewed main release and its binary checksum before applying.
 release:

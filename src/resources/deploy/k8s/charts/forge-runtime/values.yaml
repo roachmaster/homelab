@@ -1,5 +1,5 @@
 proxyInfrastructure:
-  image: localhost/forge-base:rust-1.97.1-bookworm-v1
+  image: localhost/forge-base:rust-1.97.1-bookworm-v2
   distributionClaim: forge-main-binaries
   # Declarative stage claims: one PVC per pipeline stage. The chart renders
   # one PersistentVolumeClaim per entry; promotion copies qualified binaries

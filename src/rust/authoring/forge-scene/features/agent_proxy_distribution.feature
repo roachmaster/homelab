@@ -11,57 +11,58 @@
 
 Feature: Agent proxies start from the base container and the global binaries PVC
   Every agent proxy runs the same digest-pinned base image carrying
-  the basic Rust tools. At startup the pod brings its own workspace
-  and its own binaries up to date by copying, not by proving pins:
-  it syncs its workspace with the latest main and its feature
-  branch, and it copies the latest stable agent binaries from the
-  global PVC into its own long-term PVC.
+  the basic Rust tools. The global binaries PVC holds stable Forge
+  proxy and vendor agent CLI binaries in versioned directories behind
+  one atomic symlink named "latest". At startup the pod brings its
+  own binaries up to date by copying into its own long-term PVC
+  rather than proving chart pins.
 
   Scenario: A proxy pod is only the base container
-    Given an agent proxy release for any agent
-    When its pod is created
-    Then the pod runs the shared base image with the basic Rust tools
-    And no per-agent image is built for the proxy
+    Given Forge can deploy an agent proxy release for any configured agent
+    When Kubernetes creates the agent proxy pod
+    Then the pod runs the shared digest-pinned base image with the basic Rust tools
+    And no per-agent container image is built for the proxy
 
   Scenario: The deployment configuration knows only the agent and its branch
-    Given an agent proxy release is configured
-    When the configuration is read
-    Then it names the agent identity
-    And it names the agent's assigned feature branch
-    And it records no source commit for the workspace or the binaries
+    Given Forge can read an agent proxy deployment declaration
+    When the proxy release configuration is inspected
+    Then the declaration names only the agent identity and its assigned feature branch
+    And the declaration records no source commit, CLI path, or binary checksum pin
 
-  Scenario: Startup copies the latest stable binaries through the symlink
-    Given the global binaries PVC holds the stable agent binaries in versioned directories
-    Given the global PVC's "latest" symlink points at a stable version
+  Scenario: Startup copies the latest stable binaries atomically through the symlink
+    Given the global binaries PVC can expose versioned agent and proxy binaries behind a "latest" symlink
+    And the proxy pod can stage files onto its own long-term PVC
     When the proxy pod starts
-    Then the pod copies the agent binaries the symlink resolves to
-    And the copies land in the pod's own long-term PVC
-    And the running agent binary is the pod's own copy, not the shared one
+    Then the pod copies the stable Forge and agent CLI binaries resolved by "latest" via a temporary path and atomic rename
+    And the pod verifies the copied bytes against the selected version directory manifest before execution
+    And the running process executes its own local PVC copy rather than the shared global PVC file
 
   Scenario: Publishing a new stable version does not change running proxies
-    Given the global binaries PVC holds the stable agent binaries in versioned directories
-    Given a new stable version directory is published to the global PVC
-    And the "latest" symlink still points at the previous version
-    When a proxy pod starts
-    Then the pod copies the version the symlink names
-    And the unpublished version is not copied
+    Given a publisher can write a new version directory to the global binaries PVC before updating "latest"
+    When a proxy pod starts while "latest" still targets the previous stable directory
+    Then the pod copies the version named by the "latest" symlink
+    And the unpromoted version directory is ignored and running proxy pods continue undisturbed
 
   Scenario: Flipping the symlink is the whole binary upgrade
-    Given the global binaries PVC holds the stable agent binaries in versioned directories
-    Given the "latest" symlink is flipped to a newer stable version
-    When a proxy pod next starts
-    Then the pod copies the newer version's binaries
-    And no chart value, checksum, or pin changes anywhere
+    Given an operator or release job can atomically repoint the "latest" symlink to a newer verified directory
+    When a proxy pod next starts or refreshes its binary between tasks
+    Then the pod stages and runs the newer version's binaries on its own PVC
+    And no Helm chart value, checksum field, or commit pin changes anywhere
+
+  Scenario: Unreadable global binaries fall back to a previously staged local copy
+    Given a returning proxy pod can retain its last verified binaries on its own long-term PVC
+    When the proxy pod restarts while the global "latest" target is unreadable or missing
+    Then a returning pod starts from its existing verified local PVC copy and records a degraded binary refresh warning
+    And a brand-new pod with no prior local copy fails startup closed before accepting work
 
   Scenario: A moved branch tip never blocks a proxy startup
-    Given the feature branch tip moved after the chart was last edited
-    When the proxy pod starts
-    Then the pod starts on the new tip
-    And no exact-commit value in the chart or values is checked first
+    Given an assigned feature branch can advance after the Helm release was installed
+    When the proxy pod starts after the branch tip has moved
+    Then the pod starts cleanly on the current branch state
+    And no exact-commit value in the chart or values file is consulted first
 
-  Scenario: A proxy runs only unit and in-memory tests
-    Given the proxy workspace is checked out on its feature branch
-    When the proxy's branch-stage checks run
-    Then the unit tests run
-    And the in-memory tests run
-    And no test against a real external component runs in the proxy
+  Scenario: A proxy runs all offline hermetic branch checks without external services
+    Given the proxy can execute branch-stage verification inside its persistent workspace
+    When the proxy runs its required branch-stage checks
+    Then formatting, repository architecture guards, compilation, unit tests, component tests, and in-memory suites run with line coverage above 85 percent
+    And no test requiring a live external service or real browser runs inside the proxy
