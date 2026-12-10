@@ -1,11 +1,11 @@
 //! The runner's HTTP surface (runner.py): bearer auth on every
 //! path, GET /health, and the versioned POST /v1/dispatch that
-//! routes by Forge-Destination prefix to the Jenkins, work and
-//! usage APIs. Destinations owned by the retired runner-comms
-//! modules (chat history, mail, model runs) fall through to the
-//! chat-history failure shape, exactly as an unknown destination
-//! does in Python; the comms surfaces themselves are deleted,
-//! not ported.
+//! routes by Forge-Destination prefix to the Jenkins, work,
+//! usage, and Drive packet APIs. Destinations owned by the retired
+//! runner-comms modules (chat history, mail, model runs) fall
+//! through to the chat-history failure shape, exactly as an
+//! unknown destination does in Python; the comms surfaces
+//! themselves are deleted, not ported.
 //!
 //! Wire discipline mirrors runner.py + chat_history_api.py:
 //! exactly one Authorization header on the dispatch path,
@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use forge_work::drive_packet::{self, DrivePacketDispatchPort, DrivePacketError};
 use forge_work::work_api::{self, WorkApiService};
 use forge_work::WorkError;
 
@@ -36,6 +37,7 @@ pub struct Services {
     pub workspace: forge_postgres::PgConfig,
     pub work: Option<Arc<WorkApiService>>,
     pub usage: Option<Arc<forge_usage::api::UsageService>>,
+    pub drive_packets: Option<Arc<dyn DrivePacketDispatchPort>>,
 }
 
 type Headers = Vec<(String, String)>;
@@ -102,6 +104,7 @@ fn dispatch_destination(headers: &Headers) -> Result<String, ()> {
 enum Api {
     Work,
     Usage,
+    DrivePacket,
     History,
 }
 
@@ -114,6 +117,11 @@ fn select_api(headers: &Headers) -> Api {
         .any(|value| forge_usage::api::handles(value))
     {
         Api::Usage
+    } else if destinations
+        .iter()
+        .any(|value| drive_packet::handles(value))
+    {
+        Api::DrivePacket
     } else {
         Api::History
     }
@@ -151,7 +159,21 @@ fn failed(api: Api, correlation: Option<&str>, status: u16, code: &str) -> (u16,
             correlation,
             &forge_usage::store::RejectedError::new(status, code),
         ),
+        Api::DrivePacket => drive_packet::failed(
+            correlation,
+            &DrivePacketError::rejected(status, code_static(code), code),
+        ),
         Api::History => history_failed(correlation, status, code),
+    }
+}
+
+fn code_static(code: &str) -> &'static str {
+    match code {
+        "invalid_request" => "invalid_request",
+        "denied" => "denied",
+        "not_found" => "not_found",
+        "conflict" => "conflict",
+        _ => "unavailable",
     }
 }
 
@@ -331,13 +353,16 @@ fn plan_submission(command: &work_api::WorkCommand) -> bool {
         && input.workflow_policy_id.is_none() && input.workflow_policy_digest.is_some())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch(
     services: &Services,
     headers: &Headers,
     raw_body: &[u8],
     body_headers_ok: bool,
+    canonical_path: bool,
     task_submit_only: bool,
     control_only: bool,
+    drive_packet_only: bool,
 ) -> (u16, Value) {
     let api = select_api(headers);
     let correlation = request_id(headers);
@@ -347,6 +372,9 @@ fn dispatch(
     let correlation = correlation.as_str();
     match api {
         Api::Work => {
+            if drive_packet_only {
+                return failed(api, Some(correlation), 403, "denied");
+            }
             let (route, versions) = match work_api::destination(headers) {
                 Ok(pair) => pair,
                 Err(error) => return work_api::failed(Some(correlation), &error),
@@ -390,6 +418,9 @@ fn dispatch(
             work_api::defect_metadata_response(response, versions.defect_metadata)
         }
         Api::Usage => {
+            if task_submit_only || control_only || drive_packet_only {
+                return failed(api, Some(correlation), 403, "denied");
+            }
             let destination = match dispatch_destination(headers) {
                 Ok(destination) => destination,
                 Err(()) => return failed(api, Some(correlation), 400, "invalid_request"),
@@ -419,6 +450,40 @@ fn dispatch(
                 Err(error) => usage_store_failed(Some(correlation), &error),
             }
         }
+        Api::DrivePacket => {
+            if !canonical_path {
+                return failed(api, Some(correlation), 404, "not_found");
+            }
+            if task_submit_only || control_only {
+                return failed(api, Some(correlation), 403, "denied");
+            }
+            let destination = match dispatch_destination(headers) {
+                Ok(destination) => destination,
+                Err(()) => return failed(api, Some(correlation), 400, "invalid_request"),
+            };
+            let route = match drive_packet::destination(&destination) {
+                Ok(route) => route,
+                Err(error) => return drive_packet::failed(Some(correlation), &error),
+            };
+            if !body_headers_ok {
+                return failed(api, Some(correlation), 400, "invalid_request");
+            }
+            let body = match parse_body(raw_body, drive_packet::MAX_REQUEST_BYTES) {
+                Ok(body) => body,
+                Err(()) => return failed(api, Some(correlation), 400, "invalid_request"),
+            };
+            let command = match drive_packet::decode(route, correlation, &body) {
+                Ok(command) => command,
+                Err(error) => return drive_packet::failed(Some(correlation), &error),
+            };
+            let Some(service) = &services.drive_packets else {
+                return failed(api, Some(correlation), 503, "unavailable");
+            };
+            match service.dispatch(route, correlation, command) {
+                Ok(accepted) => drive_packet::accepted_response(&accepted),
+                Err(error) => drive_packet::failed(Some(correlation), &error),
+            }
+        }
         Api::History => failed(api, Some(correlation), 404, "not_found"),
     }
 }
@@ -429,12 +494,20 @@ fn task_submit_route(method: &str, path: &str, headers: &Headers) -> bool {
         && dispatch_destination(headers).as_deref() == Ok("ide.work.submit")
 }
 
+fn drive_packet_route(method: &str, path: &str, headers: &Headers) -> bool {
+    method == "POST"
+        && path == CANONICAL_DISPATCH
+        && dispatch_destination(headers).as_deref()
+            == Ok(drive_packet::DRIVE_PACKET_NOTIFY_DESTINATION)
+}
+
 fn handle_connection(
     mut stream: TcpStream,
     services: &Services,
     token: &str,
     task_submit_token: Option<&str>,
     control_token: Option<&str>,
+    drive_packet_token: Option<&str>,
     ready: &AtomicBool,
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
@@ -475,7 +548,15 @@ fn handle_connection(
         respond(&mut stream, 403, &json!({"error":"denied"}));
         return;
     }
-    if !authorized && !task_submit_only && !control_only {
+    let drive_packet_only = !authorized
+        && authorization.len() == 1
+        && drive_packet_token
+            .is_some_and(|tok| constant_time_eq(authorization[0], &format!("Bearer {tok}")));
+    if drive_packet_only && !drive_packet_route(&request.method, &request.path, &request.headers) {
+        respond(&mut stream, 403, &json!({"error": "denied"}));
+        return;
+    }
+    if !authorized && !task_submit_only && !control_only && !drive_packet_only {
         respond(&mut stream, 401, &json!({"error": "unauthorized"}));
         return;
     }
@@ -513,8 +594,10 @@ fn handle_connection(
             &request.headers,
             &request.body,
             request.body_headers_ok,
+            request.path == CANONICAL_DISPATCH,
             task_submit_only,
             control_only,
+            drive_packet_only,
         );
         if serde_json::to_string(&body)
             .map(|text| text.len())
@@ -587,6 +670,30 @@ pub fn serve_with_credentials(
     ready: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) {
+    serve_with_scoped_credentials(
+        listener,
+        services,
+        token,
+        task_submit_token,
+        control_token,
+        None,
+        ready,
+        stop,
+    )
+}
+
+/// Serve operator, task-submission, task-control, and Drive-packet scoped credentials.
+#[allow(clippy::too_many_arguments)]
+pub fn serve_with_scoped_credentials(
+    listener: TcpListener,
+    services: Arc<Services>,
+    token: Arc<String>,
+    task_submit_token: Option<Arc<String>>,
+    control_token: Option<Arc<String>>,
+    drive_packet_token: Option<Arc<String>>,
+    ready: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) {
     let _ = listener.set_nonblocking(true);
     let slots = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
@@ -603,6 +710,7 @@ pub fn serve_with_credentials(
                 let ready = Arc::clone(&ready);
                 let task_submit_token = task_submit_token.clone();
                 let control_token = control_token.clone();
+                let drive_packet_token = drive_packet_token.clone();
                 std::thread::spawn(move || {
                     handle_connection(
                         stream,
@@ -610,6 +718,7 @@ pub fn serve_with_credentials(
                         &token,
                         task_submit_token.as_deref().map(String::as_str),
                         control_token.as_deref().map(String::as_str),
+                        drive_packet_token.as_deref().map(String::as_str),
                         &ready,
                     );
                     slots.fetch_sub(1, Ordering::SeqCst);
@@ -683,6 +792,20 @@ pub fn load_task_control_token(
     let mut reserved = vec![runner];
     reserved.extend(submit);
     load_scoped_token(env, "task-control.token", &reserved)
+}
+
+/// Independent least-privilege credential scoped exclusively to `POST /forge/v1/dispatch`
+/// with `Forge-Destination: drive.packet.notify`.
+pub fn load_drive_packet_token(
+    env: &std::collections::HashMap<String, String>,
+    runner: &str,
+    submit: Option<&str>,
+    control: Option<&str>,
+) -> Result<Option<String>, String> {
+    let mut reserved = vec![runner];
+    reserved.extend(submit);
+    reserved.extend(control);
+    load_scoped_token(env, "drive-packet.token", &reserved)
 }
 
 fn load_scoped_token(

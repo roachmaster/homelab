@@ -1,12 +1,15 @@
-//! Builds the work and usage service entry points from selected PostgreSQL ports.
+//! Builds the work, drive-packet, and usage service entry points from selected PostgreSQL ports.
 
 use super::{
     ChannelExternalControl, ChannelNativeControl, PgPolicyIdentity, PgWorkCatalog,
     WorkflowThreadStart,
 };
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use forge_work::drive_packet::DrivePacketService;
+use forge_work::kernel::VisibilityBoundary;
 use forge_work::work_api::{ExternalControlPort, WorkApiService};
 use forge_work::work_config::WorkApiConfig;
 use forge_work::work_error::WorkError;
@@ -14,7 +17,7 @@ use forge_work::workflow_policy::CatalogProfile;
 
 use crate::boot::{work_store::pg_work_store_with_transactions, DatabaseSessionFactory};
 use crate::config::PgConfig;
-use crate::dao::{catalog::CatalogDao, WorkflowTransactions};
+use crate::dao::{catalog::CatalogDao, kernel_store::PgKernelStore, WorkflowTransactions};
 use crate::manager::{bridge_catalog, profile_label};
 use crate::worker_composition::passfile_password;
 
@@ -153,6 +156,23 @@ pub fn create_work_service_with(
             receiver,
         },
     })
+}
+
+/// Build the runner's `drive.packet.notify` capability service over `PgKernelStore`
+/// scoped to `VisibilityBoundary::External`.
+pub fn create_drive_packet_service(
+    config: &WorkApiConfig,
+    pg: &PgConfig,
+) -> Result<DrivePacketService<PgKernelStore>, WorkError> {
+    if config.owner != pg.owner {
+        return Err(WorkError::store("Runner database owner mismatch"));
+    }
+    pg.validate()
+        .map_err(|e| WorkError::store(format!("invalid runner PgConfig: {e}")))?;
+    let allowed: BTreeSet<String> = config.allowed_projects.iter().cloned().collect();
+    let store = PgKernelStore::new(pg.clone(), VisibilityBoundary::External);
+    DrivePacketService::new(config.owner.clone(), allowed, store)
+        .map_err(|e| WorkError::store(e.to_string()))
 }
 
 // ---------------------------------------------------------------------

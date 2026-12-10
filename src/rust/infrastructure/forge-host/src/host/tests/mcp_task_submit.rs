@@ -4,7 +4,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use forge_host::runner_http::{serve_with_credentials, Services};
+use forge_host::runner_http::Services;
 use forge_mcp::db::app::McpApp;
 use forge_mcp::db::auth::{generate_token, salted_token_hash};
 use forge_mcp::db::config::load_config;
@@ -115,8 +115,8 @@ fn authenticated_mcp_submission_commits_one_task_and_one_queued_event() {
             .await
             .unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].get::<_,String>(0),first["task_id"]);
-        assert_eq!(rows[1].get::<_,String>(1),"cancelled");
+        assert_eq!(rows[1].get::<_, String>(0), first["task_id"]);
+        assert_eq!(rows[1].get::<_, String>(1), "cancelled");
         assert_eq!(rows[0].get::<_, String>(0), first["task_id"]);
         assert_eq!(rows[0].get::<_, String>(1), "queued");
         assert_eq!(rows[0].get::<_, i64>(2), 1);
@@ -138,3 +138,6 @@ mod branch_controls;
 
 #[path = "support/runner_review_decision.rs"]
 mod runner_review_decision;
+
+#[path = "support/mcp_drive_packet.rs"]
+mod mcp_drive_packet;

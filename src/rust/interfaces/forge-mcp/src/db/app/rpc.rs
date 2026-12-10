@@ -1,4 +1,4 @@
-//! JSON-RPC method dispatch and read-only SQL/task/presence tool handlers.
+//! JSON-RPC method dispatch and read-only SQL/task/presence/drive-packet tool handlers.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,6 +47,7 @@ pub struct McpApp {
     task_reader: Option<crate::db::task_read::TaskReader>,
     task_controls: Option<crate::db::task_control::Controls>,
     task_submitter: Option<crate::db::task_submit::Submitter>,
+    drive_packet_notifier: Option<crate::db::drive_packet::Notifier>,
     pub limiter: Arc<FailureLimiter>,
     pub login_limiter: Arc<FailureLimiter>,
     pub(super) slots: Slots,
@@ -73,6 +74,10 @@ impl McpApp {
             .task_submit
             .clone()
             .map(crate::db::task_submit::Submitter::new);
+        let drive_packet_notifier = config
+            .drive_packet_notify
+            .clone()
+            .map(crate::db::drive_packet::Notifier::new);
         let postgres_admin = config
             .postgres_admin
             .as_ref()
@@ -100,6 +105,7 @@ impl McpApp {
             task_reader: None,
             task_controls,
             task_submitter,
+            drive_packet_notifier,
             limiter,
             presence: None,
             oauth: None,
@@ -121,6 +127,14 @@ impl McpApp {
         self
     }
 
+    /// Substitute the Drive-packet notification transport without changing grant checks.
+    pub fn with_drive_packet_client(mut self, client: Arc<crate::db::SubmitClient>) -> Self {
+        if let Some(notifier) = &mut self.drive_packet_notifier {
+            notifier.bind(client);
+        }
+        self
+    }
+
     /// Substitute the control transport without changing subject or operation checks.
     pub fn with_task_control_client(mut self, client: Arc<crate::db::SubmitClient>) -> Self {
         if let Some(controls) = &mut self.task_controls {
@@ -133,6 +147,12 @@ impl McpApp {
         self.task_submitter
             .as_ref()
             .is_some_and(|submitter| submitter.discoverable(principal))
+    }
+
+    fn can_notify_drive_packet(&self, principal: &Principal) -> bool {
+        self.drive_packet_notifier
+            .as_ref()
+            .is_some_and(|notifier| notifier.discoverable(principal))
     }
 
     /// handle_rpc(): a JSON-RPC response, or None for notifications.
@@ -179,7 +199,8 @@ impl McpApp {
                     Some(value) if PROTOCOL_VERSIONS.contains(&value) => value,
                     _ => PROTOCOL_VERSIONS[0],
                 };
-                let title = if self.can_submit(principal) {
+                let title = if self.can_submit(principal) || self.can_notify_drive_packet(principal)
+                {
                     "Homelab Forge MCP"
                 } else {
                     "Homelab PostgreSQL (read-only)"
@@ -216,6 +237,12 @@ impl McpApp {
                         .as_array_mut()
                         .unwrap()
                         .push(crate::db::task_submit::tool_json());
+                }
+                if self.can_notify_drive_packet(principal) {
+                    tools
+                        .as_array_mut()
+                        .unwrap()
+                        .push(crate::db::drive_packet::tool_json());
                 }
                 Some(result_response(request_id, json!({"tools": tools})))
             }
@@ -292,6 +319,12 @@ impl McpApp {
                 .as_ref()
                 .ok_or_else(|| "task submission is not enabled".to_string())
                 .and_then(|submitter| submitter.submit(principal, &arguments))
+                .map(|receipt| view.result(receipt)),
+            crate::DRIVE_PACKET_NOTIFY_TOOL => self
+                .drive_packet_notifier
+                .as_ref()
+                .ok_or_else(|| "drive packet notification is not enabled".to_string())
+                .and_then(|notifier| notifier.notify(principal, &arguments))
                 .map(|receipt| view.result(receipt)),
             _ => unreachable!(),
         };

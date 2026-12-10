@@ -1,7 +1,9 @@
 //! In-memory boot clients and registrar for `forge-mcp`.
 
 use super::{BootError, ClientFactory, Factories, MISSION_CONTROL_BINDING};
-use crate::contract::{EventView, McError, McRequest, McResponse, WorkView, WorkflowView};
+use crate::contract::{
+    DrivePacketReceipt, EventView, McError, McRequest, McResponse, WorkView, WorkflowView,
+};
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
@@ -86,6 +88,19 @@ impl IoClient for FakePort {
             McRequest::Decide(decide) => Ok(McResponse::Decided {
                 task_id: decide.task_id,
             }),
+            McRequest::DrivePacketNotify(notify) => {
+                Ok(McResponse::DrivePacketNotified(DrivePacketReceipt {
+                    correlation_id: format!("corr-{}", notify.idempotency_key),
+                    sub_event_id: format!("ev-{}", notify.idempotency_key),
+                    project_alias: notify.project_alias,
+                    packet_kind: notify.packet_kind.as_str().into(),
+                    current_stage: format!("drive.{}", notify.packet_kind.as_str()),
+                    assigned_queue: "mac.drive.ingest".into(),
+                    manifest_sha256: notify.packet_sha256,
+                    status: "queued".into(),
+                    sequence: 1,
+                }))
+            }
         }
     }
 }

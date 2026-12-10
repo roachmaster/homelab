@@ -122,6 +122,7 @@ fn fixture_services() -> Services {
         workspace,
         work: None,
         usage: None,
+        drive_packets: None,
     }
 }
 

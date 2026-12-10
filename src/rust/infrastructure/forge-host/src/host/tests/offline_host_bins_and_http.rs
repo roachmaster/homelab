@@ -193,6 +193,7 @@ fn runner_http_serves_health_auth_failures_and_dispatch_over_loopback() {
         },
         work: None,
         usage: None,
+        drive_packets: None,
     });
 
     let srv_stop = Arc::clone(&stop);

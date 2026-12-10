@@ -22,6 +22,7 @@ pub mod credential_store;
 
 mod credential_file;
 mod dispatch_wire;
+mod drive_packet;
 mod postgres_admin;
 
 mod task_control;

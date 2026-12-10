@@ -10,6 +10,7 @@ pub mod control_replay;
 pub mod decision_requests;
 pub mod defect;
 pub mod diagnostic;
+pub mod drive_packet;
 pub mod event_delivery;
 pub mod event_projection;
 pub mod execution_policy;

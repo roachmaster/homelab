@@ -47,6 +47,7 @@ fn page_app() -> McpApp {
             postgres_admin: None,
             task_submit: None,
             task_control: None,
+            drive_packet_notify: None,
         }),
         Arc::new(NoAuth),
         Backend::new("invalid-unselected-dsn".into(), 100),

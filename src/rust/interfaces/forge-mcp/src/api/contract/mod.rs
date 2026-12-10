@@ -17,5 +17,9 @@ pub use error::McError;
 pub use port::MissionControlPort;
 pub use prompt::TASK_AUTHORING_PROMPT;
 pub use registry::{tool_descriptor, ToolDescriptor, TOOLS};
-pub use request::{Decide, McRequest, WorkSubmit, WORK_SUBMIT_DESTINATION, WORK_SUBMIT_TOOL};
-pub use response::{EventView, McResponse, WorkView, WorkflowView};
+pub use request::{
+    Decide, DrivePacketKind, DrivePacketNotify, McRequest, WorkSubmit,
+    DRIVE_PACKET_NOTIFY_DESTINATION, DRIVE_PACKET_NOTIFY_TOOL, WORK_SUBMIT_DESTINATION,
+    WORK_SUBMIT_TOOL,
+};
+pub use response::{DrivePacketReceipt, EventView, McResponse, WorkView, WorkflowView};

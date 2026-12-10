@@ -1,4 +1,4 @@
-//! Authenticated Mission Control runner for work, usage, and workspace APIs.
+//! Authenticated Mission Control runner for work, drive-packet, usage, and workspace APIs.
 
 use std::collections::HashMap;
 use std::net::TcpListener;
@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use forge_host::runner_http::{
-    configured_listener, load_task_control_token, load_task_submit_token, load_token,
-    load_work_config, serve_with_credentials, Services,
+    configured_listener, load_drive_packet_token, load_task_control_token, load_task_submit_token,
+    load_token, load_work_config, serve_with_scoped_credentials, Services,
 };
 use forge_postgres::runner_composition::{
-    create_usage_service, create_work_service, runner_pg_config,
+    create_drive_packet_service, create_usage_service, create_work_service, runner_pg_config,
 };
+use forge_work::drive_packet::DrivePacketDispatchPort;
 
 fn fail(message: &str) -> ! {
     eprintln!("forge-runner: {message}");
@@ -42,8 +43,18 @@ fn main() {
     .unwrap_or_else(|error| fail(&error))
     .map(Arc::new);
 
-    // Work service (its own config load) + workflow thread start.
+    let drive_packet_token = load_drive_packet_token(
+        &environ,
+        &token,
+        task_submit_token.as_deref().map(String::as_str),
+        control_token.as_deref().map(String::as_str),
+    )
+    .unwrap_or_else(|error| fail(&error))
+    .map(Arc::new);
+
+    // Work + Drive packet services (config load) + workflow thread start.
     let mut work_service = None;
+    let mut drive_packet_service: Option<Arc<dyn DrivePacketDispatchPort>> = None;
     let mut workflow_thread = None;
     let mut work_config = None;
     if let Some(path) = environ.get(forge_work::work_config::CONFIG_ENV_VAR) {
@@ -55,6 +66,10 @@ fn main() {
             Ok(pg) => pg,
             Err(error) => fail(&error),
         };
+        match create_drive_packet_service(&config, &pg) {
+            Ok(svc) => drive_packet_service = Some(Arc::new(svc)),
+            Err(error) => fail(&format!("drive packet service failed: {error}")),
+        }
         match create_work_service(&config, &pg) {
             Ok(runner_work) => {
                 work_service = Some(runner_work.service);
@@ -119,13 +134,15 @@ fn main() {
         workspace,
         work: work_service,
         usage: usage_service,
+        drive_packets: drive_packet_service,
     });
-    serve_with_credentials(
+    serve_with_scoped_credentials(
         listener,
         services,
         Arc::new(token),
         task_submit_token,
         control_token,
+        drive_packet_token,
         ready,
         Arc::clone(&stop),
     );

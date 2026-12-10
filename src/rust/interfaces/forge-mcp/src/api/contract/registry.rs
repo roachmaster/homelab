@@ -1,5 +1,7 @@
 //! Static MCP tool registry descriptors.
 
+use super::request::DRIVE_PACKET_NOTIFY_TOOL;
+
 /// Static description of one MCP tool. The registry is data, so the
 /// protocol layer, the help surface, and the contract tests all derive
 /// from the same descriptors — no drift between docs and behavior.
@@ -47,6 +49,12 @@ pub const TOOLS: &[ToolDescriptor] = &[
         read_only: false,
         destructive: true,
         summary: "Approve (resume) or send back (revise) a plan through the runner dispatch API.",
+    },
+    ToolDescriptor {
+        name: DRIVE_PACKET_NOTIFY_TOOL,
+        read_only: false,
+        destructive: false,
+        summary: "Notify Mission Control of a staged Google Drive packet.",
     },
 ];
 

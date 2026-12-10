@@ -1,7 +1,8 @@
 //! Contract, registry, error taxonomy, and JSON codec unit tests.
 
 use crate::contract::{
-    parse_tool_call, response_to_json, McError, McRequest, McResponse, TOOLS, WORK_SUBMIT_TOOL,
+    parse_tool_call, response_to_json, DrivePacketKind, DrivePacketReceipt, McError, McRequest,
+    McResponse, DRIVE_PACKET_NOTIFY_TOOL, TOOLS, WORK_SUBMIT_TOOL,
 };
 use serde_json::{json, Value};
 
@@ -26,6 +27,14 @@ fn registry_entries_all_parse() {
                 "project_alias": "homelab", "task_id": "t1", "expected_revision": 3,
                 "plan_attempt_id": "a1", "plan_sha256": "s", "agent_profile": "codex-primary",
                 "approve": true, "idempotency_key": "k"
+            }),
+            DRIVE_PACKET_NOTIFY_TOOL => json!({
+                "project_alias": "homelab",
+                "packet_kind": "plan",
+                "drive_folder_path": "ide/homelab-slice-a",
+                "packet_sha256": "a".repeat(64),
+                "summary": "Review Slice A plan",
+                "idempotency_key": "drive-plan-1"
             }),
             other => panic!("registry tool {other} has no test payload"),
         };
@@ -135,6 +144,66 @@ fn work_submit_preserves_admission_inputs_in_the_dispatch_request() {
     let error = parse_tool_call(WORK_SUBMIT_TOOL, &rejected).unwrap_err();
     assert_eq!(error.code(), "invalid_args");
     assert!(error.message().contains("unknown field `mode`"));
+}
+
+#[test]
+fn drive_packet_notify_validates_paths_branches_and_projects_dispatch_body() {
+    let args = json!({
+        "project_alias": "homelab",
+        "packet_kind": "pull_request",
+        "drive_folder_path": "ide/homelab-drive-packet-automation-slice-a",
+        "patch_file_name": "slice-a.patch",
+        "bundle_file_name": "slice-a-bundle.zip",
+        "packet_sha256": "f".repeat(64),
+        "base_revision": "e".repeat(40),
+        "target_branch": "feat/drive-packet-slice-a",
+        "summary": "Stage Slice A PR packet",
+        "idempotency_key": "drive-pr-1"
+    });
+    let McRequest::DrivePacketNotify(notify) =
+        parse_tool_call(DRIVE_PACKET_NOTIFY_TOOL, &args).unwrap()
+    else {
+        panic!("expected DrivePacketNotify");
+    };
+    assert_eq!(notify.packet_kind, DrivePacketKind::PullRequest);
+    let projected = notify.dispatch_body("req-99");
+    assert_eq!(projected["kind"], "drive_packet_notify");
+    assert_eq!(projected["request_id"], "req-99");
+    assert_eq!(projected["packet_kind"], "pull_request");
+
+    let mut bad_traversal = args.clone();
+    bad_traversal["drive_folder_path"] = json!("ide/../secret");
+    assert_eq!(
+        parse_tool_call(DRIVE_PACKET_NOTIFY_TOOL, &bad_traversal)
+            .unwrap_err()
+            .code(),
+        "invalid_args"
+    );
+
+    let mut missing_branch = args;
+    missing_branch.as_object_mut().unwrap().remove("target_branch");
+    assert_eq!(
+        parse_tool_call(DRIVE_PACKET_NOTIFY_TOOL, &missing_branch)
+            .unwrap_err()
+            .code(),
+        "invalid_args"
+    );
+
+    let receipt = DrivePacketReceipt {
+        correlation_id: "00000000-0000-0000-0000-000000000001".into(),
+        sub_event_id: "00000000-0000-0000-0000-000000000002".into(),
+        project_alias: "homelab".into(),
+        packet_kind: "pull_request".into(),
+        current_stage: "drive.pull_request".into(),
+        assigned_queue: "mac.drive.ingest".into(),
+        manifest_sha256: "c".repeat(64),
+        status: "queued".into(),
+        sequence: 1,
+    };
+    assert_eq!(
+        response_to_json(&McResponse::DrivePacketNotified(receipt))["drive_packet"]["sequence"],
+        1
+    );
 }
 
 #[test]

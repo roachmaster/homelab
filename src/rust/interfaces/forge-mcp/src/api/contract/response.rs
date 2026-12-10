@@ -10,6 +10,20 @@ pub enum McResponse {
     Submitted { task_id: String },
     Cancelled { task_id: String },
     Decided { task_id: String },
+    DrivePacketNotified(DrivePacketReceipt),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrivePacketReceipt {
+    pub correlation_id: String,
+    pub sub_event_id: String,
+    pub project_alias: String,
+    pub packet_kind: String,
+    pub current_stage: String,
+    pub assigned_queue: String,
+    pub manifest_sha256: String,
+    pub status: String,
+    pub sequence: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

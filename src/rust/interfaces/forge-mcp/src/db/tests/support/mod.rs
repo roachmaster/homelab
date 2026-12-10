@@ -60,6 +60,7 @@ pub fn app_with_submit(
         postgres_admin: None,
         task_submit,
         task_control: None,
+        drive_packet_notify: None,
     };
     McpApp::new(
         Arc::new(config),
