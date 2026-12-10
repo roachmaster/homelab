@@ -19,6 +19,7 @@ pub mod consumer_cache;
 pub mod contexts;
 pub mod cooldown;
 pub mod diagnostic;
+pub mod drive_ingest;
 pub mod error;
 pub mod external_identity;
 pub mod gpu;

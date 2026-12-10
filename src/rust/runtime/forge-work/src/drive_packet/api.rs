@@ -1,12 +1,16 @@
-//! Edge codec and `/forge/v1/dispatch` header/variant projection for `drive.packet.notify`.
+//! Edge codec and `/forge/v1/dispatch` header/variant projection for Drive packet routes.
 
+use super::settlement_codec::{claimed_response, decode_claim, decode_settle, settled_response};
+use super::settlement_types::{
+    DrivePacketDispatchOutcome, DRIVE_PACKET_CLAIM_DESTINATION, DRIVE_PACKET_SETTLE_DESTINATION,
+};
 use super::types::{
     DrivePacketAccepted, DrivePacketCommand, DrivePacketError, DrivePacketKind,
     DrivePacketNotifyInput, DrivePacketRoute, DRIVE_PACKET_NOTIFY_DESTINATION,
 };
 use serde_json::{json, Map, Value};
 
-const ALLOWED_KEYS: [&str; 13] = [
+const ALLOWED_NOTIFY_KEYS: [&str; 13] = [
     "kind",
     "request_id",
     "project_alias",
@@ -24,15 +28,22 @@ const ALLOWED_KEYS: [&str; 13] = [
 
 const IDEMPOTENCY_KEY_FIELD: &str = "idempotency_key";
 
-/// Return `true` when `Forge-Destination` selects the Drive packet capability.
+/// Return `true` when `Forge-Destination` selects any Drive packet capability route.
 pub fn handles(destination: &str) -> bool {
-    destination == DRIVE_PACKET_NOTIFY_DESTINATION
+    matches!(
+        destination,
+        DRIVE_PACKET_NOTIFY_DESTINATION
+            | DRIVE_PACKET_CLAIM_DESTINATION
+            | DRIVE_PACKET_SETTLE_DESTINATION
+    )
 }
 
 /// Resolve a `Forge-Destination` header value into a typed `DrivePacketRoute`.
 pub fn destination(destination: &str) -> Result<DrivePacketRoute, DrivePacketError> {
     match destination {
         DRIVE_PACKET_NOTIFY_DESTINATION => Ok(DrivePacketRoute::Notify),
+        DRIVE_PACKET_CLAIM_DESTINATION => Ok(DrivePacketRoute::Claim),
+        DRIVE_PACKET_SETTLE_DESTINATION => Ok(DrivePacketRoute::Settle),
         _ => Err(DrivePacketError::rejected(
             404,
             "not_found",
@@ -97,6 +108,8 @@ pub fn decode(
             .normalize_and_validate()?;
             Ok(DrivePacketCommand::Notify(input))
         }
+        DrivePacketRoute::Claim => decode_claim(correlation, obj),
+        DrivePacketRoute::Settle => decode_settle(correlation, obj),
     }
 }
 
@@ -122,6 +135,18 @@ pub fn accepted_response(accepted: &DrivePacketAccepted) -> (u16, Value) {
             }
         }),
     )
+}
+
+/// Render any `DrivePacketDispatchOutcome` (`Notify`, `Claim`, or `Settle`) as `(status, body)`.
+pub fn dispatch_response(outcome: &DrivePacketDispatchOutcome) -> (u16, Value) {
+    match outcome {
+        DrivePacketDispatchOutcome::Notified(accepted) => accepted_response(accepted),
+        DrivePacketDispatchOutcome::Claimed {
+            request_id,
+            disposition,
+        } => claimed_response(request_id, disposition),
+        DrivePacketDispatchOutcome::Settled(settled) => settled_response(settled),
+    }
 }
 
 /// Render a rejected or unavailable `DrivePacketError` in the runner dispatch failure shape.
