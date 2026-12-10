@@ -613,7 +613,7 @@ and broker outages.
 ## Hello-World Proof Loop
 
 1. Build container image from `src/resources/deploy/k8s/containers/forge-hello-service.Dockerfile` (multi-stage Rust builder -> non-root UID 10001 runtime exposing `/hello`, `/healthz`, `/readyz`).
-2. Pin the immutable image `@sha256:...` digest in `src/resources/deploy/k8s/charts/forge-hello/values.yaml`.
+2. Tag the built image and set that tag as `image.tag` in `src/resources/deploy/k8s/charts/forge-hello/values.yaml`.
 3. Verify the four test tiers:
    - Tier 1 (`unit_contracts`): validators, argv builders, parsers, `DescribeCommand`, bootstrap & admission rejections.
    - Tier 2 (`component_workflows`): `MemoryProcessClient` + `MemoryFsClient` + `MemoryHttpProbeClient` driving every `forge-k8s` Task.
