@@ -262,7 +262,9 @@ impl DrivePacketNotifyInput {
     /// Normalize hex digests and enforce path, git ref, and packet-kind invariants.
     pub fn normalize_and_validate(mut self) -> Result<Self, DrivePacketError> {
         if self.request_id.trim().is_empty() || self.request_id.len() > 256 {
-            return Err(DrivePacketError::invalid("request_id must be 1..=256 bytes"));
+            return Err(DrivePacketError::invalid(
+                "request_id must be 1..=256 bytes",
+            ));
         }
         if !valid_alias(&self.project_alias, 64) {
             return Err(DrivePacketError::invalid(
@@ -429,8 +431,7 @@ fn valid_git_branch(branch: &str) -> bool {
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
         && branch.bytes().all(|b| {
-            b.is_ascii_graphic()
-                && !matches!(b, b'\\' | b'~' | b'^' | b':' | b'?' | b'*' | b'[')
+            b.is_ascii_graphic() && !matches!(b, b'\\' | b'~' | b'^' | b':' | b'?' | b'*' | b'[')
         })
 }
 

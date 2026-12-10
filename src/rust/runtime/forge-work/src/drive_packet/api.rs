@@ -51,7 +51,9 @@ pub fn decode(
     body: &Value,
 ) -> Result<DrivePacketCommand, DrivePacketError> {
     let Some(obj) = body.as_object() else {
-        return Err(DrivePacketError::invalid("dispatch body must be a JSON object"));
+        return Err(DrivePacketError::invalid(
+            "dispatch body must be a JSON object",
+        ));
     };
     for key in obj.keys() {
         if key != IDEMPOTENCY_KEY_FIELD && !ALLOWED_KEYS.contains(&key.as_str()) {

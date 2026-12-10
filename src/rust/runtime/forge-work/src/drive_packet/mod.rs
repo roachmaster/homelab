@@ -1,16 +1,15 @@
-//! Capability-owned Google Drive packet notification contract, kernel admission
-//! service, and `forge_kernel.outbox` JetStream relay adapter.
+//! Capability-owned Google Drive packet notification contract and kernel admission
+//! service. JetStream publication uses the landed `kernel::KernelOutboxAdapter`.
 
 mod api;
-mod relay;
 mod service;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
+pub use crate::kernel::KernelOutboxAdapter;
 pub use api::{accepted_response, decode, destination, failed, handles};
-pub use relay::KernelOutboxAdapter;
 pub use service::{DrivePacketDispatchPort, DrivePacketService};
 pub use types::{
     DrivePacketAccepted, DrivePacketCommand, DrivePacketError, DrivePacketKind,

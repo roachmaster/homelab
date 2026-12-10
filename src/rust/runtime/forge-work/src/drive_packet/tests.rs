@@ -1,5 +1,5 @@
 //! Offline unit tests for Drive packet validation, single-transaction kernel admission,
-//! idempotent replay, conflict rejection, and `KernelOutboxAdapter` relay delivery.
+//! idempotent replay, conflict rejection, and landed `KernelOutboxAdapter` relay delivery.
 
 use super::{
     accepted_response, decode, destination, failed, handles, DrivePacketDispatchPort,
@@ -206,7 +206,10 @@ fn service_commits_orchestration_artifact_and_outbox_atomically_with_replay_and_
     assert_eq!(blob.media_type, DRIVE_PACKET_MEDIA_TYPE);
     let manifest = DrivePacketManifest::from_json_bytes(&blob.body).unwrap();
     assert_eq!(manifest.packet_sha256, "a".repeat(64));
-    assert_eq!(manifest.base_revision.as_deref(), Some("e".repeat(40).as_str()));
+    assert_eq!(
+        manifest.base_revision.as_deref(),
+        Some("e".repeat(40).as_str())
+    );
     assert_eq!(
         manifest.target_branch.as_deref(),
         Some("feat/drive-packet-slice-a")
@@ -246,7 +249,7 @@ fn service_commits_orchestration_artifact_and_outbox_atomically_with_replay_and_
     // Relay outbox through KernelOutboxAdapter + OutboxRelay, including transient broker failure.
     let now = Arc::new(Mutex::new(1_796_900_005_000i64));
     let clock_now = Arc::clone(&now);
-    let outbox_adapter = KernelOutboxAdapter::with_options(
+    let outbox_adapter = KernelOutboxAdapter::with_session_and_clock(
         relay_store,
         Uuid::new_v4(),
         30,

@@ -14,7 +14,6 @@ use forge_work::event_delivery::{
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-use uuid::Uuid;
 
 #[derive(Clone, Default)]
 struct SpyPublisher(Arc<Mutex<Vec<DeliveryEvent>>>);
@@ -117,8 +116,8 @@ fn mcp_drive_packet_notify_commits_replays_relays_and_rolls_back_atomically_on_p
     assert_eq!(first["structuredContent"], second["structuredContent"]);
 
     let receipt = &first["structuredContent"];
-    let corr_id = Uuid::parse_str(receipt["correlation_id"].as_str().unwrap()).unwrap();
-    let sub_ev_id = Uuid::parse_str(receipt["sub_event_id"].as_str().unwrap()).unwrap();
+    let corr_id = receipt["correlation_id"].as_str().unwrap();
+    let sub_ev_id = receipt["sub_event_id"].as_str().unwrap();
 
     // 4. Relay committed outbox row via PgKernelOutbox under forge_event_relay role.
     let relay_pg = PgConfig {
@@ -132,15 +131,15 @@ fn mcp_drive_packet_notify_commits_replays_relays_and_rolls_back_atomically_on_p
     assert_eq!(relay.prune_confirmed(16).unwrap(), 1);
     let published = spy.0.lock().unwrap().clone();
     assert_eq!(published.len(), 1);
-    assert_eq!(published[0].event_id, sub_ev_id);
+    assert_eq!(published[0].event_id.to_string(), sub_ev_id);
     assert_eq!(published[0].subject(), MAC_DRIVE_INGEST_SUBJECT);
-    assert_eq!(
-        published[0].kind,
-        DeliveryKind::TaskDispatch {
-            task_id: corr_id,
-            profile: MAC_DRIVE_INGEST_PROFILE.into(),
+    match &published[0].kind {
+        DeliveryKind::TaskDispatch { task_id, profile } => {
+            assert_eq!(task_id.to_string(), corr_id);
+            assert_eq!(profile, MAC_DRIVE_INGEST_PROFILE);
         }
-    );
+        other => panic!("expected task dispatch, got {other:?}"),
+    }
 
     // 5. Prove single-transaction rollback: fail the final forge_kernel.outbox INSERT via trigger
     // and assert neither orchestrations, sub_events, nor artifacts retain partial state.

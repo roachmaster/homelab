@@ -218,6 +218,7 @@ fn send_raw(
             FAKE_TOKEN,
             submit_token.as_deref(),
             Some("restricted-control-fixture"),
+            None,
             &ready,
         );
     });

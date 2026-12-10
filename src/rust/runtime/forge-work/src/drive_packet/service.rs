@@ -6,9 +6,7 @@ use super::types::{
     DrivePacketNotifyInput, DrivePacketRoute, DRIVE_PACKET_MEDIA_TYPE, MAC_DRIVE_INGEST_PROFILE,
     MAC_DRIVE_INGEST_QUEUE, MAC_DRIVE_INGEST_SUBJECT,
 };
-use crate::event_delivery::{
-    DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION, TASK_STREAM,
-};
+use crate::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION, TASK_STREAM};
 use crate::kernel::{
     ArtifactBlob, KernelError, KernelStoreRequest, KernelStoreResponse, LifecycleKind,
     OutboxWakeup, StartOrchestrationCommand, VisibilityBoundary,
@@ -89,11 +87,8 @@ impl<S> DrivePacketService<S> {
 
 impl<S> DrivePacketDispatchPort for DrivePacketService<S>
 where
-    S: IoClient<
-            Request = KernelStoreRequest,
-            Response = KernelStoreResponse,
-            Error = KernelError,
-        > + Send
+    S: IoClient<Request = KernelStoreRequest, Response = KernelStoreResponse, Error = KernelError>
+        + Send
         + Sync,
 {
     fn dispatch(
@@ -118,11 +113,7 @@ where
 
 impl<S> DrivePacketService<S>
 where
-    S: IoClient<
-        Request = KernelStoreRequest,
-        Response = KernelStoreResponse,
-        Error = KernelError,
-    >,
+    S: IoClient<Request = KernelStoreRequest, Response = KernelStoreResponse, Error = KernelError>,
 {
     fn admit_notify(
         &self,

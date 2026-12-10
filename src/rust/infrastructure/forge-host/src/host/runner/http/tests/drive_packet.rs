@@ -6,11 +6,11 @@ use super::super::{
     find, load_drive_packet_token, serve_with_scoped_credentials, Services, CANONICAL_DISPATCH,
     DISPATCH_PATH,
 };
+use forge_core::io_client::IoClient;
 use forge_work::drive_packet::{DrivePacketService, DRIVE_PACKET_NOTIFY_DESTINATION};
 use forge_work::kernel::{
     KernelStoreRequest, KernelStoreResponse, MemoryKernelStore, VisibilityBoundary,
 };
-use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
@@ -18,7 +18,6 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use uuid::Uuid;
 
 const OPERATOR_TOKEN: &str = "11111111111111111111111111111111";
 const SUBMIT_TOKEN: &str = "22222222222222222222222222222222";
@@ -82,7 +81,11 @@ fn sample_packet(req_id: &str, idem: &str) -> Value {
 
 #[test]
 fn load_drive_packet_token_rejects_collisions_with_operator_submit_or_control_credentials() {
-    let dir = std::env::temp_dir().join(format!("forge-drive-tok-{}", Uuid::new_v4()));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("forge-drive-tok-{nanos}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut env = HashMap::new();
     env.insert(
@@ -90,8 +93,13 @@ fn load_drive_packet_token_rejects_collisions_with_operator_submit_or_control_cr
         dir.display().to_string(),
     );
     assert_eq!(
-        load_drive_packet_token(&env, OPERATOR_TOKEN, Some(SUBMIT_TOKEN), Some(CONTROL_TOKEN))
-            .unwrap(),
+        load_drive_packet_token(
+            &env,
+            OPERATOR_TOKEN,
+            Some(SUBMIT_TOKEN),
+            Some(CONTROL_TOKEN)
+        )
+        .unwrap(),
         None
     );
 
@@ -107,9 +115,14 @@ fn load_drive_packet_token_rejects_collisions_with_operator_submit_or_control_cr
 
     std::fs::write(&tok_path, format!("{DRIVE_TOKEN}\n")).unwrap();
     assert_eq!(
-        load_drive_packet_token(&env, OPERATOR_TOKEN, Some(SUBMIT_TOKEN), Some(CONTROL_TOKEN))
-            .unwrap()
-            .as_deref(),
+        load_drive_packet_token(
+            &env,
+            OPERATOR_TOKEN,
+            Some(SUBMIT_TOKEN),
+            Some(CONTROL_TOKEN)
+        )
+        .unwrap()
+        .as_deref(),
         Some(DRIVE_TOKEN)
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -239,9 +252,11 @@ fn canonical_dispatch_admits_drive_packet_token_enforces_scope_and_commits_kerne
     );
 
     // 4. Verify single outbox wakeup row was persisted in the kernel store.
+    let relay_session =
+        forge_work::kernel::KernelOutboxAdapter::new(relay_view.clone()).relay_session();
     let KernelStoreResponse::OutboxReserved(rows) = relay_view
         .execute(KernelStoreRequest::ReserveOutbox {
-            relay_session: Uuid::new_v4(),
+            relay_session,
             limit: 16,
             lease_ttl_secs: 30,
             now_unix_ms: 1_796_920_001_000,
