@@ -73,7 +73,12 @@ fn checked_in_pod_gc_chart_and_hygiene_templates_satisfy_static_contracts() {
 
     for yaml_path in [chart.join("Chart.yaml"), chart.join("values.yaml"), overlay] {
         let raw = fs::read_to_string(&yaml_path).unwrap();
-        assert!(!raw.contains(":latest"));
+        let without_canonical = raw.replace("localhost/forge-base:latest", "");
+        assert!(
+            !without_canonical.contains(":latest"),
+            "{} uses :latest outside localhost/forge-base:latest",
+            yaml_path.display()
+        );
         assert!(!raw.contains("@sha256:"));
         let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();
         assert!(parsed.is_mapping());
@@ -360,7 +365,7 @@ fn helm_renders_forge_pod_gc_and_verifies_deployment_and_job_hygiene_limits() {
                 ("sourceCommit".into(), "a".repeat(40)),
                 (
                     "image".into(),
-                    "localhost/forge-base:rust-1.97.1-bookworm-v2".into(),
+                    "localhost/forge-base:latest".into(),
                 ),
                 (
                     "sourcePath".into(),

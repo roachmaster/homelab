@@ -66,7 +66,7 @@ fn healthy_replay_requires_the_exact_read_only_binary_mount() {
         commit: MAIN.into(),
         sha256: "a".repeat(64),
     };
-    let image = "localhost/forge-base:rust-1.97.1-bookworm-v2";
+    let image = "localhost/forge-base:latest";
     let spec = observation::pod("ci", "forge-ci-service", "ci", "binaries", MAIN, image);
     let mut deployment = json!({"items":[{
         "metadata":{"name":"ci","namespace":"cicd","generation":1,"annotations":{

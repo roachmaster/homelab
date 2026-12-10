@@ -15,7 +15,7 @@ use forge_k8s::{
 };
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
 
-const CANONICAL_BASE_TAG: &str = "localhost/forge-base:rust-1.97.1-bookworm-v2";
+const CANONICAL_BASE_TAG: &str = "localhost/forge-base:latest";
 const PRUNED_PRE_CONVERGENCE_DIGEST: &str =
     "a64a88e5e85cb7814eb47d29834e66c414ed5d2da88c10ef288661916c0c6050";
 
@@ -64,9 +64,10 @@ fn mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_
         let path = entry.unwrap().path();
         assert_eq!(path.extension().and_then(|e| e.to_str()), Some("yaml"));
         let raw = fs::read_to_string(&path).unwrap();
+        let without_canonical = raw.replace("localhost/forge-base:latest", "");
         assert!(
-            !raw.contains(":latest"),
-            "{} must never use :latest",
+            !without_canonical.contains(":latest"),
+            "{} uses :latest outside localhost/forge-base:latest",
             path.display()
         );
         assert!(

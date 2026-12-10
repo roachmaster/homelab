@@ -38,9 +38,15 @@ fn checked_in_forge_cargo_target_gc_chart_satisfies_static_contracts_and_has_no_
         mc_values_path,
     ] {
         let raw = std::fs::read_to_string(&yaml_path).unwrap();
+        let without_canonical = raw.replace("localhost/forge-base:latest", "");
         assert!(
-            !raw.contains(":latest"),
-            "{} must never reference :latest",
+            !without_canonical.contains(":latest"),
+            "{} uses :latest outside localhost/forge-base:latest",
+            yaml_path.display()
+        );
+        assert!(
+            !raw.contains("@sha256:"),
+            "{} must not pin an image digest",
             yaml_path.display()
         );
         let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();

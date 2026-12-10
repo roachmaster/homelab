@@ -503,7 +503,7 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
             ),
             (
                 "image".into(),
-                "localhost/forge-base:rust-1.97.1-bookworm-v2".into(),
+                "localhost/forge-base:latest".into(),
             ),
         ]
         .into(),

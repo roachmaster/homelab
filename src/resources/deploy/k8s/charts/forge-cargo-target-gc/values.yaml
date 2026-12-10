@@ -1,5 +1,5 @@
-# Single Forge base container image (versioned tag on localhost/forge-base; mutable tags are rejected).
-image: localhost/forge-base:rust-1.97.1-bookworm-v2
+# Canonical Forge base image. Upstream images stay version-tagged.
+image: localhost/forge-base:latest
 schedule: "15 * * * *"
 activeDeadlineSeconds: 600
 automountServiceAccountToken: false

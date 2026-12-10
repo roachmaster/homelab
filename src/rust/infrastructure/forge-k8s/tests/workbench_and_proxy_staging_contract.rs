@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
 };
 
-const CANONICAL_BASE_TAG: &str = "localhost/forge-base:rust-1.97.1-bookworm-v2";
+const CANONICAL_BASE_TAG: &str = "localhost/forge-base:latest";
 
 fn repo_root() -> PathBuf {
     let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");

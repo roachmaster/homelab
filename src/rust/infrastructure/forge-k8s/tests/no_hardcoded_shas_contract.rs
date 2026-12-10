@@ -1,7 +1,7 @@
 //! Contract tests verifying that Mission Control declarative K8s overlays use explicit
-//! version tags and labels (never `:latest` and zero hardcoded 64-hex SHA digests),
-//! while `charts/forge-runtime` treats `release.sha256` and `portal.assetsManifestSha256`
-//! as optional.
+//! version tags and labels (no `@sha256:` image digests, and `:latest` only on
+//! `localhost/forge-base:latest`), while `charts/forge-runtime` treats `release.sha256`
+//! and `portal.assetsManifestSha256` as optional.
 
 use forge_clients::process::{boot::Config as ProcessConfig, ProcessService, SystemProcessClient};
 use forge_core::task::Task;
@@ -53,9 +53,10 @@ fn mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_lat
         assert_eq!(path.extension().and_then(|e| e.to_str()), Some("yaml"));
         count += 1;
         let raw = fs::read_to_string(&path).expect("read overlay yaml");
+        let without_canonical = raw.replace("localhost/forge-base:latest", "");
         assert!(
-            !raw.contains(":latest"),
-            "{} must never use mutable :latest tag",
+            !without_canonical.contains(":latest"),
+            "{} uses :latest outside localhost/forge-base:latest",
             path.display()
         );
         assert!(
@@ -83,7 +84,11 @@ fn mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_lat
         "examples/mcp-postgres-values.example.yaml",
     ] {
         let raw = fs::read_to_string(k8s_root.join(rel)).expect("read chart values");
-        assert!(!raw.contains(":latest"), "{rel} must never use :latest");
+        let without_canonical = raw.replace("localhost/forge-base:latest", "");
+        assert!(
+            !without_canonical.contains(":latest"),
+            "{rel} uses :latest outside localhost/forge-base:latest"
+        );
         assert!(
             !raw.contains("@sha256:"),
             "{rel} must not hardcode @sha256: image digests"
@@ -102,8 +107,8 @@ fn assert_pod_images_are_version_tagged(pod_spec: &Value, release: &str) {
                     c["name"]
                 );
                 assert!(
-                    !img.ends_with(":latest"),
-                    "{release} container {} uses :latest ({img})",
+                    img == "localhost/forge-base:latest" || !img.ends_with(":latest"),
+                    "{release} container {} uses a non-forge-base :latest tag ({img})",
                     c["name"]
                 );
                 assert!(

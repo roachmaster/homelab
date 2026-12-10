@@ -1,7 +1,7 @@
 # The image builder and smoke workload share the same local image name.
 baseImage:
   from: docker.io/library/rust:1.97.1-bookworm
-  name: localhost/forge-base:rust-1.97.1-bookworm-v2
+  name: localhost/forge-base:latest
   workdir: /workspace
 
 persistence:
